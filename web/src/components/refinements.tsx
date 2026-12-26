@@ -52,11 +52,12 @@ function RefinementList({ viewer }: { viewer: string }) {
     }, undefined, false);
   }, [live, visibility]);
   useLiveSubjects([visibility], foldersKey);
-  useLiveSubjects([visibility, ...(folders.data ?? []).map((folder) => liveSubject.refinement(folder.folder_id))], cardsKey);
+  useLiveSubjects([visibility, liveSubject.refinementCards(viewer)], cardsKey);
 
   const error = folders.error ?? cards.error;
   const current = scoped && !folders.isFetching && cards.isFetchedAfterMount && cards.data?.revision === visibilityRevision;
   const byWorkflow = new Map(folders.data?.map((folder) => [folder.folder_id, folder]));
+  const emptyNotice = byWorkflow.size ? "No saved refinements yet." : "No workflows available.";
   const visible = current && cards.data ? cards.data.rows.flatMap((card) => {
     const folder = byWorkflow.get(card.workflowId);
     return folder ? [{ card, folder }] : [];
@@ -76,6 +77,7 @@ function RefinementList({ viewer }: { viewer: string }) {
       ) : current && visible.length > 0 ? (
         <ul aria-label="Saved refinement cards" className="divide-y divide-border-soft">
           {visible.map(({ card, folder }) => (
+            // The service groups a workflow's builds by saved run, or by tree when there is no run.
             <li key={JSON.stringify([card.workflowId, card.workRun, card.workRun === null ? card.tree : null])}>
               <SavedRefinement card={card} folder={folder} owned={folder.owner_id === viewer} />
             </li>
@@ -83,7 +85,7 @@ function RefinementList({ viewer }: { viewer: string }) {
         </ul>
       ) : (
         <p role="status" className="p-4 text-[12.5px] text-muted">
-          {current ? (byWorkflow.size ? "No saved refinements yet." : "No workflows available.") : "Loading refinements…"}
+          {current ? emptyNotice : "Loading refinements…"}
         </p>
       )}
     </section>

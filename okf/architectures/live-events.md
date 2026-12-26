@@ -653,6 +653,7 @@ writes send neither subject.
 | `refinement` | workflow id, optionally followed by a round id | whoever may read the workflow, by `readable_trace_folders` (`guarded` kind; `PARTED` in `live_changes.py` reads the workflow out of a round's key). The first form changes with anything in the workflow's refinement, the second with that round. Sent by `notify_refinement` when the refinement service or one of its jobs says so through `/internal/refinement` (2026-12-22, STA-1390, [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)), by the control worker for each answer to a [run-ended event](trace-data.md#the-run-ended-event-sta-1364), and by the app for an owner's press, a logged event call, and a saved or cleared sign-in or key choice (STA-1441); the workflow list, its runs and its settings page re-read on it |
 | `refinement_evals` | user id | that user (`self` kind): one of their evals changed, without saying which; sent like `refinement`, and by the app's own cancel route for the person who pressed it. The list of evals and one eval's page read again on it (STA-1394) |
 | `refinement_models` | user id | that user (`self` kind): their model catalog changed or a model change may have been saved. The owner's workflow and lane settings and the settings read on the eval form re-read on it (STA-1631) |
+| `refinement_cards` | user id | that user may subscribe. On delivery their current workflow-list access is checked against the internal candidate workflows. The public notice says the list changed and names no workflow (STA-1651) |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `gateway_call_deletion` | user id | that user: changes to their call-record deletion status, including completion or requeue, when the Settings page falls back from Zero, and immediate cutoff wakes for open Settings > API keys run-calls panels (STA-510) |
@@ -1141,11 +1142,15 @@ tab listens until its `end`. After `ready`, the tab accepts old frames only for
 subjects the replacement admitted. A quiet, completed drain adds no reads for unchanged subjects.
 A change heard on both streams can still cause another read.
 
-The Refinements page (STA-1651) uses `trace_folders:<viewer>` to refresh the workflow
-scope and the signed card list. It also re-reads cards on `refinement:<workflow>`
-for every workflow in scope, including workflows with no cards. After a scope notice
-or a recovered gap, it withholds card responses from reads begun before that revision.
-It displays cards from the current workflow list after both reads succeed.
+The Refinements page (STA-1651) listens to `trace_folders:<viewer>` for workflow scope
+and `refinement_cards:<viewer>` for saved cards, including the first card of a workflow.
+The app targets the workflow's owner and stored share recipients in its internal
+notification. Before delivering the card-list subject, the stream reauthenticates the
+viewer and checks the affected workflows against the list read's access rule.
+The browser receives the account's aggregate subject. Internal candidates wait with
+guarded changes during frame batching, identity retry and stream retirement. After a
+scope notice or a recovered gap, the page withholds card responses from reads begun
+before that revision. It displays cards from the current workflow list after both reads succeed.
 
 A further change opens a replacement even if the current stream has sent
 neither an id nor `ready`. In that case the tab cannot request retirement.

@@ -768,6 +768,8 @@ supplies and shows supplied form times and agent sessions to workflow owners.
 Plan links use the card's workflow and the named round. Separate messages cover denied
 reads, an unconfigured service, and a successful empty list. Other failures replace
 the cards with a Retry button.
+The list follows one viewer-scoped refinement notice. Delivery uses the same listed-workflow
+access check as the signed read, including when a share ends before a notice is delivered.
 
 One person's evals are read the same way, with a claim that names them and no workflow (STA-1394).
 STA-1397 adds `GET /refinement/evals/{id}/reasons`, `.../tasks/{task}/files` (with `?path=` for

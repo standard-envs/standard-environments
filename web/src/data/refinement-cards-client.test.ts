@@ -45,6 +45,16 @@ it("keeps wire ties stable and treats tree-only cards as distinct entries", asyn
   expect(result[2]).toMatchObject({ workRun: null, title: undefined, goal: undefined });
 });
 
+it("matches the service's wire ordering across offsets and sub-millisecond times", async () => {
+  const batch = documentOf(saved(1), saved(2), saved(3), saved(4));
+  batch.cards[0].created_at = "2026-12-04T11:00:00.000001+00:00";
+  batch.cards[1].created_at = "2026-12-04T11:00:00.000002+00:00";
+  batch.cards[2].created_at = null;
+  batch.cards[3].created_at = "2026-12-04T12:00:00.000001+02:00";
+  const result = await answer(batch);
+  expect(result.map((card) => card.workRun)).toEqual(["work-4", "work-2", "work-1", "work-3"]);
+});
+
 const wrongWorkflow = documentOf(saved(1));
 wrongWorkflow.rounds[0].workflow = workflowId(2);
 const invalidAddress = documentOf(saved(1));

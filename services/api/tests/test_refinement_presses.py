@@ -41,7 +41,14 @@ from ge_core.ports.identity import Principal
 ONE = f"/refinement/workflows/{WORKFLOW}"
 ABOUT = f"refinement:{WORKFLOW}"
 MODEL_SUBJECT = f"refinement_models:{OWNER.user_id}"
-MODEL_NOTICE = f"notify __live_refinement_models__:{json.dumps([ABOUT, MODEL_SUBJECT])}"
+CARD_NOTICES = " ".join(
+    f"__live_refinement_cards__:{json.dumps([viewer, str(WORKFLOW)])}"
+    for viewer in sorted((OWNER.user_id, SHAREE.user_id))
+)
+MODEL_NOTICE = (
+    f"notify __live_refinement_models__:{json.dumps([ABOUT, MODEL_SUBJECT])} "
+    f"{CARD_NOTICES}"
+)
 SWITCH = (f"{ONE}/switch", {"lane": "mac", "on": False})
 GROUP = (f"{ONE}/settings/group", {"lane": "mac", "value": "off"})
 MODELS = (f"{ONE}/models", {"cli": "codex", "model": "team-model"})
@@ -100,6 +107,10 @@ class Rows(Store):
         self.log.append("read")
         found = (await self._selected(statement))[:1]
         return found[0][0] if found else None
+
+    async def scalars(self, statement: Any) -> list[Any]:
+        """The first value of each selected row."""
+        return [row[0] for row in await self.execute(statement)]
 
     async def _selected(self, statement: Any) -> list[tuple[Any, ...]]:
         """The rows *statement* selects."""
@@ -222,7 +233,8 @@ async def test_the_owners_press_reaches_the_service_and_tells_the_open_pages(
         "read",
         "commit",
         "call",
-        f"notify {ABOUT} {ABOUT}:run-1 {ABOUT}:run-2",
+        "read",
+        f"notify {ABOUT} {ABOUT}:run-1 {ABOUT}:run-2 {CARD_NOTICES}",
         "commit",
     ]
 
@@ -318,7 +330,7 @@ async def test_owner_adds_a_model_with_service_defaults(world: Presses) -> None:
         True,
         [str(WORKFLOW)],
     )
-    assert world.store.log == ["read", "commit", "call", MODEL_NOTICE, "commit"]
+    assert world.store.log == ["read", "commit", "call", "read", MODEL_NOTICE, "commit"]
 
 
 @pytest.mark.parametrize(
@@ -527,8 +539,8 @@ async def test_a_press_without_an_answer_tells_the_pages_to_read_again(
     world.answer = answer
     got = await world.press(OWNER, *press)
     assert (got.status_code, got.json()) == (503, {"detail": UNAVAILABLE})
-    subject = MODEL_NOTICE if press == MODELS else f"notify {ABOUT}"
-    notice = [subject, "commit"] if told else []
+    subject = MODEL_NOTICE if press == MODELS else f"notify {ABOUT} {CARD_NOTICES}"
+    notice = ["read", subject, "commit"] if told else []
     assert world.store.log == ["read", "commit", "call", *notice]
 
 
@@ -909,7 +921,9 @@ async def test_a_comment_goes_to_its_rounds_own_address_as_typed(
     claim = _claim(call)
     assert (claim["may_act"], claim["workflows"]) == (True, [str(WORKFLOW)])
     assert answer.status_code == 200
-    assert f"notify {ABOUT} {ABOUT}:run-1 {ABOUT}:run-2" in world.store.log
+    assert (
+        f"notify {ABOUT} {ABOUT}:run-1 {ABOUT}:run-2 {CARD_NOTICES}" in world.store.log
+    )
 
 
 @pytest.mark.parametrize(

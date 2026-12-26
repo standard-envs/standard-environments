@@ -8,6 +8,8 @@ import { emitChange, FakeSource, installFakeEventSource, liveWrapper, streamSubj
 import { Refinements } from "./refinements";
 
 const VIEWER = PRESETS.contributor;
+const CARDS = `refinement_cards:${VIEWER.userId}`;
+const VISIBILITY = `trace_folders:${VIEWER.userId}`;
 
 /** A workflow as returned by the app's folder list. */
 function folder(n: number, owner = VIEWER.userId) {
@@ -104,16 +106,16 @@ it("removes a revoked share during an old read and keeps it off screen after an 
 
   expect(await screen.findByRole("heading", { name: "Saved card 2" })).toBeVisible();
   expect(screen.getByText(/saved-owner-session/u)).toBeVisible();
-  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${workflowId(2)}`));
-  act(() => emitChange([`refinement:${workflowId(2)}`]));
+  await waitFor(() => expect(streamSubjects()).toEqual([CARDS, VISIBILITY]));
+  act(() => emitChange([CARDS]));
   await waitFor(() => expect(reads).toBe(2));
   share = false;
-  act(() => emitChange([`trace_folders:${VIEWER.userId}`]));
+  act(() => emitChange([VISIBILITY]));
   expect(screen.queryByText("Saved card 2")).toBeNull();
   await act(async () => pending.resolve(Response.json([initial])));
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not read refinements.");
   expect(screen.queryByText("Goal 2")).toBeNull();
-  await waitFor(() => expect(streamSubjects()).not.toContain(`refinement:${workflowId(2)}`));
+  expect(streamSubjects()).toEqual([CARDS, VISIBILITY]);
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("heading", { name: "Saved card 1" })).toBeVisible();
   expect(screen.queryByText("Saved card 2")).toBeNull();
@@ -123,25 +125,27 @@ it("removes a revoked share during an old read and keeps it off screen after an 
 it("follows the first card of an empty workflow and the first card after another workflow becomes readable", async () => {
   let scope = [folder(1)];
   let cards = [documentOf()];
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+  const read = vi.fn(async (path: string) => {
     if (path === "/api/ge/trace-folders") return Response.json(scope);
     if (path === "/api/ge/refinement/refinements") return Response.json(cards);
     throw new Error(`Unexpected read ${path}`);
-  }));
+  });
+  vi.stubGlobal("fetch", read);
   renderCards();
   expect(await screen.findByText("No saved refinements yet.")).toBeVisible();
-  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${workflowId(1)}`));
+  await waitFor(() => expect(streamSubjects()).toEqual([CARDS, VISIBILITY]));
 
   cards = [documentOf(saved(1))];
-  act(() => emitChange([`refinement:${workflowId(1)}`]));
+  act(() => emitChange([CARDS]));
   expect(await screen.findByRole("heading", { name: "Saved card 1" })).toBeVisible();
 
   scope = [folder(1), folder(2, "other")];
-  act(() => emitChange([`trace_folders:${VIEWER.userId}`]));
-  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${workflowId(2)}`));
+  act(() => emitChange([VISIBILITY]));
+  await waitFor(() => expect(read.mock.calls.filter(([path]) => path === "/api/ge/trace-folders")).toHaveLength(2));
   cards = [documentOf(saved(1), saved(2))];
-  act(() => emitChange([`refinement:${workflowId(2)}`]));
+  act(() => emitChange([CARDS]));
   expect(await screen.findByRole("heading", { name: "Saved card 2" })).toBeVisible();
+  expect(streamSubjects()).toEqual([CARDS, VISIBILITY]);
 });
 
 it("recovers a missed share removal when the live connection returns", async () => {
@@ -154,11 +158,10 @@ it("recovers a missed share removal when the live connection returns", async () 
   renderCards();
   expect(await screen.findByText("Goal 1")).toBeVisible();
   const stream = FakeSource.instances.at(-1)!;
-  const visibility = `trace_folders:${VIEWER.userId}`;
   sharing = false;
   act(() => {
     stream.onerror?.();
-    stream.emit("ready", JSON.stringify([visibility]));
+    stream.emit("ready", JSON.stringify([CARDS, VISIBILITY]));
   });
   expect(screen.queryByText("Goal 1")).toBeNull();
   expect(await screen.findByText("No workflows available.")).toBeVisible();

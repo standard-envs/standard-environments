@@ -17,6 +17,7 @@ from ge_api.db.session import get_sessionmaker
 from ge_api.deps import CurrentUser, get_services
 from ge_api.services.live_changes import (
     BATCH_SECONDS,
+    REFINEMENT_CARDS_SUBJECT,
     held_with_guarded,
     live_wakes,
     notify_stream_retirement,
@@ -24,6 +25,7 @@ from ge_api.services.live_changes import (
     readable_subjects,
     refresh_privileged_subjects,
 )
+from ge_api.services.traces import readable_trace_folders
 from ge_core.ports.identity import IdentityUnavailable, Principal
 
 router = APIRouter(prefix="/live", tags=["live"])
@@ -50,6 +52,7 @@ async def stream_changes(
     # revalidate before changed frames, and every content re-read goes through REST.
     async with factory() as db:
         subjects = await readable_subjects(db, principal, s or ())
+    cards_subject = f"{REFINEMENT_CARDS_SUBJECT}:{principal.user_id}"
 
     async def current_principal(user_id: str) -> Principal | None:
         """Reauthenticate the presented credential for the original account."""
@@ -89,20 +92,47 @@ async def stream_changes(
 
             async def reauthenticate(
                 delivering: frozenset[str] = frozenset(),
-            ) -> frozenset[str] | None:
-                """Retry unavailable identity checks with bounded failure backoff."""
+                card_workflows: frozenset[UUID] = frozenset(),
+            ) -> tuple[frozenset[str] | None, bool]:
+                """Recheck delivery access, backing off on identity failure."""
                 # polling-allowed: retry stream_changes.frames.reauthenticate backoff
                 delay = _AUTH_RETRY_SECONDS
                 while True:
                     try:
                         async with factory() as db:
-                            return await refresh_privileged_subjects(
+                            viewer = None
+                            if card_workflows:
+                                viewer = await current_principal(principal.user_id)
+                                if viewer is None:
+                                    return None, False
+
+                            async def resolve(
+                                user_id: str, checked: Principal | None = viewer
+                            ) -> Principal | None:
+                                """Reuse the card check's identity."""
+                                return (
+                                    checked
+                                    if checked is not None
+                                    else await current_principal(user_id)
+                                )
+
+                            current = await refresh_privileged_subjects(
                                 db,
                                 principal,
                                 live.subjects,
-                                current_principal,
+                                resolve,
                                 delivering,
                             )
+                            cards_changed = (
+                                viewer is not None
+                                and cards_subject in (current or ())
+                                and bool(
+                                    await readable_trace_folders(
+                                        db, viewer, card_workflows, listed_only=True
+                                    )
+                                )
+                            )
+                            return current, cards_changed
                     except IdentityUnavailable:
                         await asyncio.sleep(delay)
                         delay = min(delay * 2, _AUTH_RETRY_MAX_SECONDS)
@@ -119,8 +149,8 @@ async def stream_changes(
                 )
 
             retirement = asyncio.create_task(request_retirement()) if retire else None
-            auth: asyncio.Task[frozenset[str] | None] | None = asyncio.create_task(
-                reauthenticate()
+            auth: asyncio.Task[tuple[frozenset[str] | None, bool]] | None = (
+                asyncio.create_task(reauthenticate())
             )
             account: asyncio.Task[Principal | None] | None = None
             check_account = bool(privileged_subjects(subjects))
@@ -138,6 +168,8 @@ async def stream_changes(
             limited_ready = False
             pending: set[str] = set()
             active: set[str] = set()
+            pending_cards: set[UUID] = set()
+            active_cards: set[UUID] = set()
             pending_resync = active_resync = False
             try:
                 if shutdown is not None and shutdown.is_set():
@@ -173,6 +205,8 @@ async def stream_changes(
                     if wake in done:
                         live.wake.clear()
                         changed, resync, heartbeat = live.take()
+                        pending_cards.update(live.card_workflows)
+                        live.card_workflows.clear()
                     wake = None
                     private = privileged_subjects(live.subjects)
                     held = private | held_with_guarded(changed)
@@ -195,10 +229,12 @@ async def stream_changes(
                     messages: list[str] = []
                     ready_before_auth = ready
                     if auth is not None and auth in done:
-                        current = auth.result()
+                        current, cards_changed = auth.result()
                         auth = None
                         live_wakes.restrict(live, current or frozenset())
                         pending.intersection_update(live.subjects)
+                        if cards_subject not in live.subjects:
+                            pending_cards.clear()
                         if initial:
                             initial = False
                             if not ready or limited_ready:
@@ -211,12 +247,16 @@ async def stream_changes(
                             if active_resync and live.subjects:
                                 messages.append("event: resync\ndata: {}\n\n")
                                 deferred_public_resync = False
-                            elif active:
-                                if batch is not None:
-                                    pending.update(active)
-                                else:
-                                    public.update(active)
+                            elif batch is not None:
+                                pending.update(active)
+                                if cards_changed:
+                                    pending_cards.update(active_cards)
+                            else:
+                                public.update(active)
+                                if cards_changed:
+                                    public.add(cards_subject)
                             active.clear()
+                            active_cards.clear()
                             active_resync = False
                         public.intersection_update(live.subjects)
                         public_resync &= bool(live.subjects)
@@ -238,6 +278,8 @@ async def stream_changes(
                             live_wakes.restrict(live, frozenset())
                             pending.clear()
                             active.clear()
+                            pending_cards.clear()
+                            active_cards.clear()
                             public_pending.clear()
                             public_active.clear()
                             public_pending_resync = public_active_resync = False
@@ -283,10 +325,17 @@ async def stream_changes(
                             f"event: ready\ndata: {json.dumps(sorted(safe))}\n\n"
                         )
                         ready = limited_ready = True
-                    if auth is None and batch is None and (pending or pending_resync):
+                    if (
+                        auth is None
+                        and batch is None
+                        and (pending or pending_resync or pending_cards)
+                    ):
                         active, pending = pending, set()
+                        active_cards, pending_cards = pending_cards, set()
                         active_resync, pending_resync = pending_resync, False
-                        auth = asyncio.create_task(reauthenticate(frozenset(active)))
+                        auth = asyncio.create_task(
+                            reauthenticate(frozenset(active), frozenset(active_cards))
+                        )
                     if heartbeat:
                         messages.append("event: heartbeat\ndata: {}\n\n")
                     if deferred_public_resync and (
@@ -306,9 +355,12 @@ async def stream_changes(
                         live.retiring
                         and live.safe_to_end
                         and not live.changed
+                        and not live.card_workflows
                         and not live.resync
                         and not pending
                         and not active
+                        and not pending_cards
+                        and not active_cards
                         and not public_pending
                         and not public_active
                         and not pending_resync

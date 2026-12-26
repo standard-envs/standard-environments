@@ -74,8 +74,9 @@ groups, draft visibility and actions (decisions 2–3).
 
 [STA-1651](https://linear.app/standard-environments/issue/STA-1651) renders the signed
 list in Evaluations → Refinements. The service selects the groups, text, round order
-and plan to open. The app combines batches by the supplied card timestamp and uses
-the existing workflow notices to refresh the read (decisions 2–3).
+and plan to open. The app combines batches by the supplied card timestamp. When
+the service announces a workflow change, the app checks the viewer's listed-workflow
+access before sending a card-list notice on the existing stream (decisions 2–3).
 
 ## Context
 

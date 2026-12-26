@@ -81,6 +81,7 @@ function cardsOf(document: z.infer<typeof documentSchema>): RefinementCard[] {
 
 /** Interleave batches by the hosted service's descending wire timestamp, with null last. */
 function newestFirst(left: RefinementCard, right: RefinementCard): number {
+  // The service compares these strings, including their offsets and sub-millisecond precision.
   const leftAt = left.createdAt ?? "";
   const rightAt = right.createdAt ?? "";
   if (leftAt === rightAt) return 0;

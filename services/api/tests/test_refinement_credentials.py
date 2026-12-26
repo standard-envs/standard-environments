@@ -3,6 +3,7 @@ or change it."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -242,7 +243,11 @@ async def test_clearing_a_choice_leaves_no_row_behind(page: Page) -> None:
 
 async def test_a_saved_or_cleared_choice_is_announced_as_it_commits(page: Page) -> None:
     """The owner's other tabs read the choice again; a refused save says nothing."""
-    saved = [f"notify refinement:{WORKFLOW}", "commit"]
+    cards = " ".join(
+        f"__live_refinement_cards__:{json.dumps([viewer.user_id, str(WORKFLOW)])}"
+        for viewer in (OWNER, SHAREE)
+    )
+    saved = [f"notify refinement:{WORKFLOW} {cards}", "commit"]
     work = page.save("Work")
     assert (await page.choose(work)).status_code == 200
     assert page.store.log == saved

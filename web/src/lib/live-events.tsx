@@ -695,6 +695,8 @@ export const liveSubject = {
   /** Anything in a workflow's refinement changed: a setting, a switch, an event or one of its rounds, for
    *  whoever may read the workflow; the server checks at each delivery. */
   refinement: (workflowId: string | null | undefined) => (workflowId ? `refinement:${workflowId}` : null),
+  /** A readable workflow's saved refinements changed. The stream names the viewer alone. */
+  refinementCards: (id: string | null | undefined) => (id ? `refinement_cards:${id}` : null),
   /** One round of that workflow changed, or something its page shows beside it. */
   refinementRound: (workflowId: string | null | undefined, round: string | null | undefined) =>
     workflowId && round ? `refinement:${workflowId}:${round}` : null,
