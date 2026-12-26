@@ -133,7 +133,12 @@ function folders(ids: string[] = [FIRST], { owner = USER, runs = [] as WorkflowR
     list.push(item);
     byLane.set(item.lane, list);
   }
-  const lanes = [...byLane.entries()].map(([name, list]) => ({ name, runs: list.length, newest: list[0]! }));
+  const lanes = [...byLane.entries()].map(([name, list]) => ({
+    name,
+    runs: list.length,
+    newest: list[0]!,
+    has_open_run: list.some((each) => each.ended_at === null),
+  }));
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue(made);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async (id) => ({
     ...made.find((each) => each.folder_id === id)!, groups: [], refinement: setUp ? { repository } : null,
@@ -385,7 +390,7 @@ it("offers Hide while a lane is off, one it would keep listed too, and not where
     folder_id: SECOND, owner_id: USER, name: "Tests", created_at: "2026-12-04T10:00:00Z", groups: [], refinement: { repository: null },
   });
   vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue([
-    { name: "web", runs: 1, newest: run("web", "second", { workflow_id: SECOND }) },
+    { name: "web", runs: 1, has_open_run: false, newest: run("web", "second", { workflow_id: SECOND }) },
   ]);
   renderWorkflow(SECOND);
   await screen.findByRole("listitem", { name: "web lane" });
@@ -662,6 +667,14 @@ it("keeps an off lane listed while the group holds its plan or an unfinished mas
     rounds: [master("m1", "plan_ready", "docs"), master("m0", "pr_opened", "mobile")],
   };
   expect(["billing", "docs", "mobile"].map((name) => hideable({ name, runs: [] }, records))).toEqual([false, false, true]);
+});
+
+it("keeps an off lane visible when hasOpenRun is true even if its newest run ended", () => {
+  const ended = [{ ended_at: "2026-12-22T01:00:00Z" }];
+  const records = { workflow: null, lanes: [], runs: [], rounds: [] };
+  expect(hideable({ name: "older-open", runs: ended, hasOpenRun: true }, records)).toBe(false);
+  expect(hideable({ name: "all-ended", runs: ended, hasOpenRun: false }, records)).toBe(true);
+  expect(hideable({ name: "newest-open", runs: [{ ended_at: null }], hasOpenRun: true }, records)).toBe(false);
 });
 
 it("leaves an owner whom Settings, Plugins leaves out only the way to turn a lane off", async () => {

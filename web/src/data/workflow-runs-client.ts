@@ -84,6 +84,7 @@ export const workflowLaneListSchema = z.object({
       name: z.string().min(1),
       runs: z.number().int().positive(),
       newest: workflowRunSchema,
+      has_open_run: z.boolean(),
     }),
   ),
 });

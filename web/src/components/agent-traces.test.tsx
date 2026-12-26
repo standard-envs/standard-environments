@@ -68,6 +68,7 @@ it("summarizes lane and run counts on level 1 without calling runs or inferring 
   vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue([{
     name: "mac",
     runs: 3,
+    has_open_run: true,
     newest: {
       run_id: "r-live", workflow_id: FOLDER.folder_id, lane: "mac", folder: "2026-12-22-000000-r-live",
       name: "live-run", source_url: null, started_at: "2026-12-22T00:00:00Z",

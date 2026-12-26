@@ -40,13 +40,16 @@ export function isOn(records: WorkflowRecords, lane: string): boolean {
 }
 
 /** Whether "Hide the lanes that are off" leaves a lane out: it is off, and nothing of it runs or waits for its owner. */
-// Only the runs loaded so far are seen: a lane with an older one still going comes back once that page is loaded.
 export function hideable(
-  lane: { readonly name: string; readonly runs: readonly { readonly ended_at: string | null }[] },
+  lane: {
+    readonly name: string;
+    readonly runs: readonly { readonly ended_at: string | null }[];
+    readonly hasOpenRun?: boolean;
+  },
   records: WorkflowRecords,
 ): boolean {
   if (isOn(records, lane.name)) return false;
-  if (lane.runs.some((run) => run.ended_at === null)) return false;
+  if (lane.hasOpenRun || lane.runs.some((run) => run.ended_at === null)) return false;
   // An import runs before its round exists.
   if ((records.runs ?? []).some((run) => run.lane === lane.name && run.importingSince !== null)) return false;
   // A plan the group holds, or one a master still at work drew from, is reviewed on that master.

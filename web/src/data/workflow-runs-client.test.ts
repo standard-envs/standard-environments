@@ -139,10 +139,10 @@ describe("workflow run client", () => {
     await expect(fetchWorkflowRun(WORKFLOW_ID, RUN_ID)).rejects.toThrow();
   });
 
-  it("reads each lane with its count and newest run", async () => {
+  it("reads each lane with its count, newest run, and open-run flag", async () => {
     const newest: Record<string, unknown> = { ...makeRun() };
     delete newest.sessions;
-    const lanes = [{ name: "default", runs: 3, newest }];
+    const lanes = [{ name: "default", runs: 3, newest, has_open_run: true }];
     const fetchMock = vi.fn(async () => Response.json({ lanes }, { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -151,6 +151,11 @@ describe("workflow run client", () => {
       method: "GET",
       signal: undefined,
     });
+
+    fetchMock.mockResolvedValue(
+      Response.json({ lanes: [{ name: "default", runs: 3, newest }] }, { status: 200 }),
+    );
+    await expect(fetchWorkflowLanes(WORKFLOW_ID)).rejects.toThrow();
 
     fetchMock.mockResolvedValue(Response.json({ detail: "Workflow not found" }, { status: 404 }));
     await expect(fetchWorkflowLanes(WORKFLOW_ID)).rejects.toMatchObject({

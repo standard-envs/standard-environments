@@ -135,7 +135,12 @@ function show(shape: Shape = {}) {
     byLane.set(run.lane, list);
   }
   vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue(
-    [...byLane.entries()].map(([name, list]) => ({ name, runs: list.length, newest: list[0]! })),
+    [...byLane.entries()].map(([name, list]) => ({
+      name,
+      runs: list.length,
+      newest: list[0]!,
+      has_open_run: list.some((item) => item.ended_at === null),
+    })),
   );
   const { Wrapper } = liveWrapper();
   render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });

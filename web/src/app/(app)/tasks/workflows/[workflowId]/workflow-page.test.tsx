@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AgentTraces } from "@/components/agent-traces";
+import * as analysesApi from "@/data/analyses-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { recordsOf, refinementKeys } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
@@ -59,8 +60,13 @@ function run(laneName: string, name: string, over: Partial<WorkflowRun> = {}): W
 }
 
 /** One workflow lane summary row. */
-function laneRow(name: string, runs = 3, newest: Partial<WorkflowRun> = {}): WorkflowLane {
-  return { name, runs, newest: run(name, "nightly", newest) };
+function laneRow(
+  name: string,
+  runs = 3,
+  newest: Partial<WorkflowRun> = {},
+  hasOpenRun = newest.ended_at === null,
+): WorkflowLane {
+  return { name, runs, newest: run(name, "nightly", newest), has_open_run: hasOpenRun };
 }
 
 /** One uploaded trace group. */
@@ -101,6 +107,12 @@ function service(answer: { status?: number; body: unknown } = doc()) {
       return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
     }
     made.calls.push(path);
+    if (path.endsWith("/refinements")) {
+      return new Response(
+        JSON.stringify({ format: 1, refinements: [], refinement_texts: [], rounds: [], pull_requests: [], earlier: 0 }),
+        { status: 200 },
+      );
+    }
     return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
   }));
   return made;
@@ -376,17 +388,54 @@ it("turns a lane on and groups it from the workflow's own page", async () => {
   ]));
 });
 
-it("hides the lanes that are off from the page too, but not one whose newest run is still going", async () => {
-  app({ lanes: [laneRow("mac"), laneRow("linux", 2, { ended_at: null })] });
+it("hides off lanes with all runs ended, while keeping older-running and newest-running lanes visible", async () => {
+  app({
+    lanes: [
+      laneRow("all-ended", 2, { ended_at: ago(10) }, false),
+      laneRow("older-open", 2, { ended_at: ago(10) }, true),
+      laneRow("newest-open", 2, { ended_at: null }, true),
+    ],
+  });
   service(doc({
     workflows: [workflowRecord({ hide_off: true })],
-    lanes: [laneRecord("mac", { on: false, status: "off" }), laneRecord("linux", { on: false, status: "off" })],
+    lanes: [
+      laneRecord("all-ended", { on: false, status: "off" }),
+      laneRecord("older-open", { on: false, status: "off" }),
+      laneRecord("newest-open", { on: false, status: "off" }),
+    ],
   }));
   renderPage();
 
   expect(await screen.findByRole("checkbox", { name: "Hide the lanes that are off" })).toBeChecked();
-  expect(screen.getByRole("listitem", { name: "linux lane" })).toBeInTheDocument();
-  expect(screen.queryByRole("listitem", { name: "mac lane" })).not.toBeInTheDocument();
+  expect(screen.getByRole("listitem", { name: "older-open lane" })).toBeInTheDocument();
+  expect(screen.getByRole("listitem", { name: "newest-open lane" })).toBeInTheDocument();
+  expect(screen.queryByRole("listitem", { name: "all-ended lane" })).not.toBeInTheDocument();
+  // An older open run is not labeled as newest running.
+  expect(within(screen.getByRole("listitem", { name: "older-open lane" })).queryByText("newest running")).toBeNull();
+  expect(within(screen.getByRole("listitem", { name: "newest-open lane" })).getByText("newest running")).toBeInTheDocument();
+});
+
+it("shows the workflow's problem on level 2", async () => {
+  app();
+  service(doc({
+    workflows: [workflowRecord({ problem: { code: "manifest", summary: "Its se.toml does not pass the checker." } })],
+  }));
+  renderPage();
+  expect(await screen.findByText("Its se.toml does not pass the checker.")).toBeInTheDocument();
+});
+
+it("gives someone the workflow is shared with the same lane statuses and counts and no buttons", async () => {
+  app({ owner: "someone-else" });
+  const switched = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+    plugin: "", version: "", targets: [], refusal: null,
+  });
+  service(doc({ lanes: [laneRecord("mac", { status: "working", runs: 12, open: 3 })] }));
+  renderPage();
+  expect(await screen.findByText("Working")).toBeInTheDocument();
+  expect(screen.getByText("12 runs · 3 not refined yet")).toBeInTheDocument();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  await waitFor(() => expect(switched).toHaveResolved());
+  expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
 });
 
 it("shows what changed while the reader was away, with no notice, on coming back", async () => {

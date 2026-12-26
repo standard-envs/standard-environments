@@ -212,7 +212,11 @@ function LaneList({
       ? entries.filter(
           (entry) =>
             !hideable(
-              { name: entry.name, runs: entry.lane ? [entry.lane.newest] : [] },
+              {
+                name: entry.name,
+                runs: entry.lane ? [entry.lane.newest] : [],
+                hasOpenRun: entry.lane?.has_open_run,
+              },
               records,
             ),
         )
