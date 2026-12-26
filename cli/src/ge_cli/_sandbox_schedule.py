@@ -8,7 +8,7 @@ from typing import Annotated, Any
 import httpx
 import typer
 
-from ge_cli import COMMAND, _push, _sandbox, _sandbox_template
+from ge_cli import COMMAND, _push, _sandbox, _sandbox_mcp, _sandbox_template
 from ge_cli_core.sandbox_manifest import SandboxInvalid, duration
 
 app = typer.Typer(help="Manage sandbox schedules.", no_args_is_help=True)
@@ -222,6 +222,29 @@ def _print_schedule_summary(
         typer.echo(f"{label.ljust(width)}  {value}")
 
 
+def _personal_mcp_servers(
+    effective_mcp: list[str],
+    user_id: str,
+    login: _push.Login,
+    client: httpx.Client,
+) -> list[tuple[str, str]]:
+    """Return sorted `(name, key)` pairs for the caller's own MCP connections."""
+    data = _sandbox_mcp._connections(login, client)
+    connections = _sandbox._field(data, "connections")
+    servers = _sandbox._field(data, "servers")
+    display = {spec["key"]: spec["name"] for spec in servers}
+    personal_key = f"user:{user_id}"
+    found = [
+        (display.get(key, key), key)
+        for key in dict.fromkeys(effective_mcp)
+        if any(
+            row["server"] == key and row["owner_key"] == personal_key
+            for row in connections
+        )
+    ]
+    return sorted(found)
+
+
 def _confirm_personal_keys(
     setup: dict[str, Any],
     effective_names: list[str],
@@ -231,37 +254,49 @@ def _confirm_personal_keys(
     login: _push.Login,
     client: httpx.Client,
     always_warn_and_ask: bool = False,
+    effective_mcp: list[str] | None = None,
+    explicit_mcp: list[str] | None = None,
 ) -> list[str]:
-    """Confirm personal keys in shared workspaces; return all selected."""
+    """Confirm personal keys and MCP connections; return selected personal keys."""
     org_id, org_name = _sandbox._workspace(login, client)
     is_own = org_id is None and setup.get("organization_id") is None
-    if is_own or not effective_names:
+    mcp_names = list(effective_mcp or ()) if org_id is None and not is_own else []
+    if is_own or (not effective_names and not mcp_names):
         return []
     user_id = _push.whoami(login, client)
-    params = {"organization_id": str(org_id)} if org_id else None
-    preview = _sandbox.request(
-        "GET", "/sandbox-secrets", login=login, client=client, params=params
-    )
     personal_key = f"user:{user_id}"
-    entries = _sandbox._field(preview, "entries")
-    personal = sorted(
-        {
-            name
-            for name in effective_names
-            if any(
-                entry["name"] == name
-                and entry["selected"]
-                and entry["owner_key"] == personal_key
-                for entry in entries
-            )
-        }
-    )
+    personal: list[str] = []
+    if effective_names:
+        params = {"organization_id": str(org_id)} if org_id else None
+        preview = _sandbox.request(
+            "GET", "/sandbox-secrets", login=login, client=client, params=params
+        )
+        entries = _sandbox._field(preview, "entries")
+        personal = sorted(
+            {
+                name
+                for name in effective_names
+                if any(
+                    entry["name"] == name
+                    and entry["selected"]
+                    and entry["owner_key"] == personal_key
+                    for entry in entries
+                )
+            }
+        )
     explicit = set(explicit_names or ())
-    unconfirmed = [name for name in personal if name not in explicit]
-    to_warn = personal if always_warn_and_ask else unconfirmed
-    if to_warn:
+    unconfirmed_keys = [name for name in personal if name not in explicit]
+    keys_to_warn = personal if always_warn_and_ask else unconfirmed_keys
+    personal_servers = (
+        _personal_mcp_servers(mcp_names, user_id, login, client) if mcp_names else []
+    )
+    explicit_servers = set(explicit_mcp or ())
+    servers_to_warn = [
+        item for item in personal_servers if item[1] not in explicit_servers
+    ]
+    if keys_to_warn or servers_to_warn:
         where = _sandbox._cell(org_name or "your organization") if org_id else None
-        for name in to_warn:
+        for name in keys_to_warn:
             label = _sandbox._cell(name)
             if where is not None:
                 message = (
@@ -273,17 +308,30 @@ def _confirm_personal_keys(
                     "while the sandbox runs."
                 )
             typer.echo(message, err=True)
+        for display_name, _ in servers_to_warn:
+            typer.echo(
+                f"{_sandbox._cell(display_name)}: Others can edit this setup, so they "
+                "can use this while the sandbox runs.",
+                err=True,
+            )
         if not _sandbox._is_tty():
-            if unconfirmed:
-                flags = " ".join(
+            if unconfirmed_keys or servers_to_warn:
+                flags = [
                     f"--secret {_sandbox._cell(name)}" for name in effective_names
-                )
+                ] + [f"--static-mcp {_sandbox._cell(key)}" for key in mcp_names]
                 raise _push.PushRefused(
                     f"cannot ask without a terminal, so nothing was {action}; "
-                    f"add: {flags}"
+                    f"add: {' '.join(flags)}"
                 )
-        elif not _sandbox._confirm("Use your own keys?"):
-            raise _push.PushRefused(f"nothing was {action}")
+        else:
+            if keys_to_warn and servers_to_warn:
+                question = "Use your own keys and MCP connections?"
+            elif servers_to_warn:
+                question = "Use your own MCP connections?"
+            else:
+                question = "Use your own keys?"
+            if not _sandbox._confirm(question):
+                raise _push.PushRefused(f"nothing was {action}")
     return personal
 
 
@@ -614,6 +662,7 @@ def schedule_rm(
 def schedule_run(
     schedule_id: _ScheduleIdArg,
     secret: _SecretOption = None,
+    static_mcp: _McpOption = None,
     as_json: _JsonOption = False,
 ) -> None:
     """Launch a sandbox now from a schedule's setup and overrides."""
@@ -635,6 +684,11 @@ def schedule_run(
                 if secret is not None
                 else list(stored_overrides.get("secrets", access["secrets"]))
             )
+            effective_mcp = (
+                list(static_mcp)
+                if static_mcp is not None
+                else list(stored_overrides.get("mcp", access["mcp"]))
+            )
             _confirm_personal_keys(
                 setup,
                 effective_secrets,
@@ -642,6 +696,8 @@ def schedule_run(
                 action="launched",
                 login=login,
                 client=http,
+                effective_mcp=effective_mcp,
+                explicit_mcp=static_mcp,
             )
             body: dict[str, Any] = {
                 "setup_id": current["setup_id"],
@@ -659,6 +715,8 @@ def schedule_run(
             )
             if secret is not None:
                 body["secrets"] = list(secret)
+            if static_mcp is not None:
+                body["mcp"] = list(static_mcp)
             advice = f"the sandbox may be running; check `{COMMAND} sandbox ls`"
             with _sandbox._unsure(advice):
                 launched = _sandbox.request(

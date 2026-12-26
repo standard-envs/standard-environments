@@ -198,6 +198,7 @@ def test_schedule_create_maps_overrides_and_sends_personal_secrets(
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": "user-1"})
@@ -294,6 +295,7 @@ def test_create_with_explicit_personal_secret_three_cases(
     entries = [_secret_entry("MY_KEY", owner_key="user:user-1")]
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": "user-1"})
@@ -370,6 +372,7 @@ def test_update_with_explicit_personal_secret_warns_and_asks_on_tty(
     entries = [_secret_entry("MY_KEY", owner_key="user:user-1")]
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": "user-1"})
@@ -420,6 +423,7 @@ def test_personal_workspace_shared_setup_warning_text(
     entries = [_secret_entry("MY_KEY", owner_key="user:user-1")]
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": "user-1"})
@@ -456,6 +460,7 @@ def test_create_non_tty_personal_key_refuses_and_lists_all_secrets(
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": "user-1"})
@@ -545,6 +550,7 @@ def test_schedule_ls_formats_filters_quiet_and_json(
     ]
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/sandbox-schedules":
             return httpx.Response(200, json=rows)
@@ -585,6 +591,7 @@ def test_schedule_inspect_filters_list_and_missing_exits_2(
     row = _schedule_row(overrides={"on_timeout": "delete", "privileged": False})
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/sandbox-schedules":
             return httpx.Response(200, json=[row])
@@ -619,6 +626,7 @@ def test_schedule_update_enabled_only_skips_setup_and_secrets(
     captured: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if request.method == "PATCH" and path == f"/sandbox-schedules/{SCHED_ID}":
             body = json.loads(request.content)
@@ -658,6 +666,7 @@ def test_schedule_update_merges_overrides_drops_matching_setup_list_and_clears_p
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": "user-1"})
@@ -723,6 +732,7 @@ def test_schedule_update_without_secret_flag_confirms_existing_personal_key(
     existing = _schedule_row(overrides={"secrets": ["MY_KEY"]})
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": "user-1"})
@@ -774,6 +784,7 @@ def test_schedule_rm_prompts_and_deletes(monkeypatch: pytest.MonkeyPatch) -> Non
     deleted: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if request.method == "DELETE" and path == f"/sandbox-schedules/{SCHED_ID}":
             deleted.append(path)
@@ -822,6 +833,7 @@ def test_schedule_run_forwards_all_overrides_and_never_patches_schedule(
     )
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": "user-1"})
@@ -885,6 +897,7 @@ def test_schedule_update_drops_reordered_setup_equal_lists(
     existing = _schedule_row(overrides={"secrets": ["OLD"], "mcp": ["old-mcp"]})
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": "user-1"})
@@ -938,6 +951,7 @@ def test_schedule_run_secret_override_setup_on_timeout_and_409(
     detail = "This setup has a newer revision. Load it and try again."
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/identity/current":
             return httpx.Response(200, json={"user_id": "user-1"})
@@ -991,6 +1005,7 @@ def test_schedule_run_preserves_every_409_detail(
     existing = _schedule_row(prompt="hi", overrides={})
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
         path = request.url.path.removeprefix("/api/ge")
         if path == "/sandbox-schedules":
             return httpx.Response(200, json=[existing])
@@ -1008,6 +1023,221 @@ def test_schedule_run_preserves_every_409_detail(
     result = CliRunner().invoke(app, ["sandbox", "schedule", "run", SCHED_ID])
     assert result.exit_code == 2
     assert detail in result.output
+
+
+def _connection_entry(server: str, *, owner_key: str = "user:user-1") -> dict[str, Any]:
+    """Build a server-shaped connection row from `GET /sandbox-connections`."""
+    return {
+        "connection_id": "77777777-7777-4777-8777-777777777777",
+        "user_id": "user-1",
+        "organization_id": None if owner_key.startswith("user:") else ORG_ID,
+        "owner_key": owner_key,
+        "server": server,
+        "url": f"https://{server}.example.com/mcp",
+        "state": "connected",
+        "sign_in": "oauth",
+        "secret_id": None,
+        "secret_name": None,
+        "secret_revoked": False,
+        "account_label": "me@example.com",
+        "approved_by": "user-1",
+        "approved_by_name": "Me",
+        "allowed_tools": None,
+        "created_at": "2026-12-23T09:00:00Z",
+    }
+
+
+def _connections_payload(
+    servers: list[dict[str, str]], connections: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Build a server-shaped `SandboxConnectionsRead` response payload."""
+    return {"servers": servers, "connections": connections}
+
+
+def test_schedule_run_tty_asks_once_for_personal_keys_and_mcp_servers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`run` in a personal workspace warns for keys and MCP servers and asks once."""
+    launched: list[dict[str, Any]] = []
+    prompts: list[str] = []
+    entries = [_secret_entry("MY_KEY", owner_key="user:user-1")]
+    payload = _connections_payload(
+        [{"key": "linear", "name": "Linear"}, {"key": "github", "name": "GitHub"}],
+        [
+            _connection_entry("linear", owner_key="user:user-1"),
+            _connection_entry("github", owner_key=f"org_member:{ORG_ID}"),
+        ],
+    )
+    existing = _schedule_row(overrides={"mcp": ["linear", "github"]})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": "user-1"})
+        if path == "/sandbox-schedules":
+            return httpx.Response(200, json=[existing])
+        if path == f"/sandbox-setups/{SETUP_ID}":
+            return httpx.Response(200, json=_setup_row(org=ORG_ID, secrets=["MY_KEY"]))
+        if path == "/sandbox-workspace":
+            return httpx.Response(200, json={"organization_id": None, "name": None})
+        if path == "/sandbox-secrets":
+            return httpx.Response(200, json={"presets": {}, "entries": entries})
+        if path == "/sandbox-connections":
+            return httpx.Response(200, json=payload)
+        if request.method == "POST" and path == "/sandboxes":
+            launched.append(json.loads(request.content))
+            return httpx.Response(201, json=_sandbox_row())
+        raise AssertionError(f"unexpected {request.method} {path}")
+
+    def confirm_approve(msg: str) -> bool:
+        """Record the single confirmation prompt and approve it."""
+        prompts.append(msg)
+        return True
+
+    _mock_http(monkeypatch, handler)
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: True)
+    monkeypatch.setattr("ge_cli._sandbox._confirm", confirm_approve)
+
+    result = CliRunner().invoke(app, ["sandbox", "schedule", "run", SCHED_ID])
+    assert result.exit_code == 0, result.output
+    assert (
+        "MY_KEY: Others can edit this setup, so they can use this while the "
+        "sandbox runs."
+    ) in result.output
+    assert (
+        "Linear: Others can edit this setup, so they can use this while the "
+        "sandbox runs."
+    ) in result.output
+    assert "GitHub:" not in result.output
+    assert len(prompts) == 1
+    assert len(launched) == 1
+
+
+def test_schedule_run_non_tty_unnamed_mcp_refuses_and_lists_all_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-TTY `run` refuses unnamed personal MCP servers and lists both flag types."""
+    launched: list[dict[str, Any]] = []
+    entries = [_secret_entry("MY_KEY", owner_key="user:user-1")]
+    payload = _connections_payload(
+        [{"key": "linear", "name": "Linear"}],
+        [_connection_entry("linear", owner_key="user:user-1")],
+    )
+    existing = _schedule_row(overrides={"mcp": ["linear"]})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": "user-1"})
+        if path == "/sandbox-schedules":
+            return httpx.Response(200, json=[existing])
+        if path == f"/sandbox-setups/{SETUP_ID}":
+            return httpx.Response(200, json=_setup_row(org=ORG_ID, secrets=["MY_KEY"]))
+        if path == "/sandbox-workspace":
+            return httpx.Response(200, json={"organization_id": None, "name": None})
+        if path == "/sandbox-secrets":
+            return httpx.Response(200, json={"presets": {}, "entries": entries})
+        if path == "/sandbox-connections":
+            return httpx.Response(200, json=payload)
+        if request.method == "POST" and path == "/sandboxes":
+            launched.append(json.loads(request.content))
+            return httpx.Response(201, json=_sandbox_row())
+        raise AssertionError(f"unexpected {request.method} {path}")
+
+    _mock_http(monkeypatch, handler)
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: False)
+
+    result = CliRunner().invoke(
+        app, ["sandbox", "schedule", "run", SCHED_ID, "--secret", "MY_KEY"]
+    )
+    assert result.exit_code == 2
+    assert (
+        "Linear: Others can edit this setup, so they can use this while the "
+        "sandbox runs."
+    ) in result.output
+    assert "--secret MY_KEY" in result.output
+    assert "--static-mcp linear" in result.output
+    assert "nothing was launched" in result.output
+    assert launched == []
+
+
+def test_schedule_run_with_static_mcp_skips_prompt_and_sends_mcp_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`run --static-mcp linear` skips prompting in non-TTY and sends `mcp`."""
+    launched: list[dict[str, Any]] = []
+    payload = _connections_payload(
+        [{"key": "linear", "name": "Linear"}],
+        [_connection_entry("linear", owner_key="user:user-1")],
+    )
+    existing = _schedule_row(prompt="hi", overrides={"mcp": ["notion"]})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/identity/current":
+            return httpx.Response(200, json={"user_id": "user-1"})
+        if path == "/sandbox-schedules":
+            return httpx.Response(200, json=[existing])
+        if path == f"/sandbox-setups/{SETUP_ID}":
+            return httpx.Response(200, json=_setup_row(org=ORG_ID, secrets=[]))
+        if path == "/sandbox-workspace":
+            return httpx.Response(200, json={"organization_id": None, "name": None})
+        if path == "/sandbox-connections":
+            return httpx.Response(200, json=payload)
+        if request.method == "POST" and path == "/sandboxes":
+            launched.append(json.loads(request.content))
+            return httpx.Response(201, json=_sandbox_row())
+        raise AssertionError(f"unexpected {request.method} {path}")
+
+    _mock_http(monkeypatch, handler)
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: False)
+
+    result = CliRunner().invoke(
+        app, ["sandbox", "schedule", "run", SCHED_ID, "--static-mcp", "linear"]
+    )
+    assert result.exit_code == 0, result.output
+    assert launched == [
+        {
+            "setup_id": SETUP_ID,
+            "revision_id": REV_ID,
+            "mcp": ["linear"],
+            "prompt": "hi",
+            "on_timeout": "delete",
+        }
+    ]
+
+
+def test_schedule_run_in_org_workspace_asks_nothing_about_mcp_servers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In an org workspace `run` never queries `/sandbox-connections` or asks."""
+    launched: list[dict[str, Any]] = []
+    existing = _schedule_row(prompt="hi", overrides={"mcp": ["linear"]})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Serve mock API responses for this test."""
+        path = request.url.path.removeprefix("/api/ge")
+        if path == "/sandbox-schedules":
+            return httpx.Response(200, json=[existing])
+        if path == f"/sandbox-setups/{SETUP_ID}":
+            return httpx.Response(200, json=_setup_row(org=ORG_ID, secrets=[]))
+        if path == "/sandbox-workspace":
+            return httpx.Response(200, json={"organization_id": ORG_ID, "name": "Acme"})
+        if request.method == "POST" and path == "/sandboxes":
+            launched.append(json.loads(request.content))
+            return httpx.Response(201, json=_sandbox_row())
+        raise AssertionError(f"unexpected {request.method} {path}")
+
+    seen = _mock_http(monkeypatch, handler)
+    monkeypatch.setattr("ge_cli._sandbox._is_tty", lambda: False)
+
+    result = CliRunner().invoke(app, ["sandbox", "schedule", "run", SCHED_ID])
+    assert result.exit_code == 0, result.output
+    assert all(path != "/sandbox-connections" for _, path, _ in seen)
+    assert len(launched) == 1
 
 
 def test_schedule_404_reports_no_sandboxes(monkeypatch: pytest.MonkeyPatch) -> None:
