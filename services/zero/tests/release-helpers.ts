@@ -96,7 +96,7 @@ export function unblockFifo(gate: string): void {
 }
 
 /** Host tools the scripts may run. docker, nft, and curl are never linked, so a missing stub cannot reach them. */
-const HOST_TOOLS = ['awk', 'base64', 'basename', 'bash', 'cat', 'chmod', 'comm', 'cp', 'cut', 'date', 'diff', 'dirname',
+const HOST_TOOLS = ['awk', 'basename', 'bash', 'cat', 'chmod', 'comm', 'cp', 'cut', 'date', 'diff', 'dirname',
   'find', 'flock', 'grep', 'head', 'id', 'install', 'jq', 'ln', 'ls', 'mkdir', 'mkfifo', 'mktemp', 'mv', 'paste',
   'python3', 'readlink', 'rm', 'sed', 'sort', 'stat', 'tail', 'tee', 'timeout', 'touch', 'tr', 'uname', 'wc', 'xargs'];
 
@@ -208,7 +208,7 @@ case "$url" in
     if [ -p "$TEST_STATE/reports-stall" ]; then [[ " $* " == *" --max-time "* ]] && exit 28; read -r _ <"$TEST_STATE/reports-stall"; fi
     echo report >>"$TEST_STATE/order"
     prev=; for a in "$@"; do [ "$prev" = --data ] && body="$a"; prev="$a"; done
-    printf -- '--data %s vm=%s\\n' "$(jq -r '.messages[0].data' <<<"$body" | base64 --decode)" "$(jq -r '.messages[0].attributes.vm' <<<"$body")" >>"$TEST_STATE/reports" ;;
+    printf -- '--data %s vm=%s\\n' "$(jq -r '.messages[0].data | @base64d' <<<"$body")" "$(jq -r '.messages[0].attributes.vm' <<<"$body")" >>"$TEST_STATE/reports" ;;
   *:pull)
     test -s "$TEST_STATE/pulls" || exit 22
     line="$(head -n 1 "$TEST_STATE/pulls")"; sed -i 1d "$TEST_STATE/pulls"

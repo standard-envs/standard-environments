@@ -66,6 +66,7 @@ ${READY}`;
 set -euo pipefail
 cat >"$TEST_STATE/nft-rule"
 `;
+  writeFileSync(join(bin, 'base64'), '#!/bin/sh\nexit 2\n', {mode: 0o755});
   writeFileSync(join(bin, 'curl'), curl);
   writeFileSync(join(bin, 'docker'), docker);
   writeFileSync(join(bin, 'nft'), nft);
@@ -100,6 +101,11 @@ cat >"$TEST_STATE/nft-rule"
     assert.match(readFileSync(join(directory, 'nft-rule'), 'utf8'), /tcp dport 4848 redirect to :24848/);
     assert.equal(existsSync(join(dataDir, 'green')), true);
     assert.equal(existsSync(join(dataDir, 'litestream')), true);
+    writeFileSync(join(directory, 'published'), JSON.stringify({payload: {data: 'fixture!bad'}}));
+    const malformed = spawnScript([helper.pathname], helperEnv);
+    assert.notEqual(malformed.status, 0);
+    assert.doesNotMatch(malformed.stderr, /fixture/);
+    assert.equal(readFileSync(join(config, 'zero.env'), 'utf8'), environment);
     rmSync(join(directory, 'published'));
     const unavailable = spawnScript([helper.pathname], helperEnv);
     assert.notEqual(unavailable.status, 0);

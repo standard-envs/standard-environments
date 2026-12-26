@@ -341,3 +341,17 @@
   status: pass
   method: "Checked the standby pull and readiness clauses of the schema release paragraph against ge-zero-release.sh 15-19, 365-398, 443-451, 587-598 and 613-622. Other sections outside this check."
   details: "A failed pull can use a local image. The start and log waits share a budget."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T19:53:05.266547Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0011 128\u2013135 and main-vm.md 165 against main_vm.tf 8 and 260\u2013263, billing_job.tf 19, release_events.tf 32\u201335 and 51\u201374, ge-release.sh 54\u201393 and 425\u2013462, ge-zero-release.sh 52\u201359 and 719\u2013721. Other sections outside this check."
+  details: "Main and billing share release permissions. Main streams up to 1,000 queued reports per publish and keeps a refused batch for retry."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T19:53:05.266547Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0011 128\u2013135 and main-vm.md 165 against main_vm.tf 8 and 260\u2013263, billing_job.tf 19, release_events.tf 32\u201335 and 51\u201374, ge-release.sh 54\u201393 and 425\u2013462, ge-zero-release.sh 52\u201359 and 719\u2013721. Other sections outside this check."
+  details: "Main and billing share release permissions. Main streams up to 1,000 queued reports per publish and keeps a refused batch for retry."

@@ -52,7 +52,7 @@ bearer() { printf 'Authorization: Bearer %s\n' "$1"; }
 report() {
   local topic="" token message
   echo "ge-zero-release: $1"
-  message="$(jq -cn --arg data "$(printf '%s' "$1" | base64 -w0)" '{messages: [{data: $data, attributes: {vm: "zero"}}]}')"
+  message="$(jq -cn --arg text "$1" '{messages: [{data: ($text | @base64), attributes: {vm: "zero"}}]}')"
   topic="$(attribute ge-release-report-topic)" && [ -n "$topic" ] && token="$(access_token)" \
     && request "$request_seconds" -fsS -X POST -H @<(bearer "$token") -H 'Content-Type: application/json' --data "$message" \
       "$pubsub/v1/$topic:publish" >/dev/null 2>&1 \

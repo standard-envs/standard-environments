@@ -126,8 +126,11 @@ nightly window this ADR first set.
    write. Zero queues its restart with `--no-block` because the agent starts after
    `ge-zero.service`, which needs the same lock.
    Each VM publishes to its own topic (`ge-dev-<vm>-release-reports`). Terraform grants
-   publication there to that VM's account. The main VM batches reports by generation in
-   `release.owed` and retries a failed publish on the next pass. If it cannot append a
+   publication there to that VM's account. Main shares its runtime account with the
+   `ge-billing` job, which can acknowledge main's notifications and publish main's reports.
+   Main queues reports with their generations in `release.owed`. It sends batches of up
+   to 1,000 messages through curl's stdin, retaining a failed batch and later reports
+   for the next pass (2026-12-26, PR 4210). If it cannot append a
    report, it tries to publish that report once. Zero retries the pass after a failed
    publish and reports the current running attempt again when it reconciles that image.
    Deploy reads each VM's report subscription from metadata before writing. Its

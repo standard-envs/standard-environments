@@ -24,7 +24,7 @@ token="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/
 secret="$(metadata ge-zero-env-secret)"
 trap 'rm -f "$config_dir/zero.env.new.$$" "$config_dir/.env.new.$$" "$config_dir/active-slot.new.$$"' EXIT
 curl -fsS -H "Authorization: Bearer $token" "https://secretmanager.googleapis.com/v1/projects/$project/secrets/$secret/versions/latest:access" \
-  | jq -er .payload.data | base64 --decode >"$config_dir/zero.env.new.$$"
+  | jq -ej '.payload.data | strings | try @base64d catch error("invalid base64 in Zero environment")' >"$config_dir/zero.env.new.$$"
 test -s "$config_dir/zero.env.new.$$"
 chmod 0600 "$config_dir/zero.env.new.$$"
 mv "$config_dir/zero.env.new.$$" "$config_dir/zero.env"

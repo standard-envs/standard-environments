@@ -236,6 +236,7 @@ class Vm:
     reports: list[str] = field(default_factory=list)
     generations: list[str] = field(default_factory=list)
     refuse_reports: bool = False
+    refuse_generation: str | None = None
     # Each pull answers the next entry's ack ids ([] is the server's empty answer),
     # then 503 once none are left.
     pulls: list[list[str]] = field(default_factory=list)
@@ -340,8 +341,14 @@ def _handler(state: Vm) -> type[BaseHTTPRequestHandler]:
         def _publish(self, messages: list[dict[str, Any]]) -> None:
             """Record each report; one not marked as this VM's (attribute `vm`) is
             refused, so every report the agent sends must carry it."""
-            if state.refuse_reports or any(
-                m["attributes"].get("vm") != "main" for m in messages
+            if (
+                state.refuse_reports
+                or len(messages) > 1000
+                or any(
+                    m["attributes"].get("vm") != "main"
+                    or m["attributes"]["generation"] == state.refuse_generation
+                    for m in messages
+                )
             ):
                 self._send(400)
                 return
@@ -1422,6 +1429,44 @@ def test_a_kept_report_is_still_sent_after_a_newer_generations_report(
         f"{RELEASE['commit']} healthy",
         "7777777 healthy",
     ]
+
+
+def test_restart_replays_only_unsent_batches(watcher: Watcher) -> None:
+    """A refusal after a full Pub/Sub request leaves that suffix for the next pass."""
+    generations = [str(1730000000000000 + n) for n in range(1001)]
+    data = base64.b64encode(f"{RELEASE['commit']} healthy".encode()).decode()
+    owed = watcher.root / "release.owed"
+    with owed.open("w") as queue:
+        for generation in generations:
+            message = {
+                "data": data,
+                "attributes": {"vm": "main", "generation": generation},
+            }
+            print(
+                json.dumps({"messages": [message]}, separators=(",", ":")), file=queue
+            )
+    watcher.state.refuse_generation = generations[-1]
+
+    watcher.once()
+    assert watcher.state.generations == generations[:-1]
+    assert owed.exists()
+
+    watcher.state.refuse_generation = None
+    watcher.once()
+    assert watcher.state.generations == generations
+    assert not owed.exists()
+
+
+def test_main_report_without_gnu_base64(watcher: Watcher, tmp_path: Path) -> None:
+    """The agent must preserve report text on a host without GNU base64."""
+    tool = tmp_path / "bin" / "base64"
+    tool.write_text("#!/bin/sh\nexit 2\n")
+    tool.chmod(0o755)
+    watcher.state.release = "none"
+
+    watcher.once()
+
+    assert watcher.state.reports == ["none stopped"]
 
 
 def test_a_kept_line_cut_short_is_skipped_and_the_whole_ones_are_sent(

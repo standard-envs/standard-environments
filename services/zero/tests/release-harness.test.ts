@@ -332,6 +332,20 @@ test('a host whose GNU timeout is named gtimeout still gives the scripts timeout
     assert.equal(readlinkSync(join(bin, 'timeout')), join(host, 'gtimeout'));
   });
 
+test('a Zero report survives a host without GNU base64',
+  /** Verify the agent and the harness preserve the image and attempt without GNU flags. */
+  t => {
+    const zero = vm(undefined);
+    t.after(zero.clean);
+    const tool = join(zero.directory, 'bin', 'base64');
+    rmSync(tool, {force: true});
+    writeFileSync(tool, '#!/bin/sh\nexit 2\n', {mode: 0o755});
+    const report = `running ${OLD} attempt a1`;
+    const result = zero.call('report', report);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.reports(), `--data ${report} vm=zero\n`);
+  });
+
 test('the access token reaches curl through a header pipe, never its command line',
   /** Verify the pull, ack, zero.json read and report keep the token out of `ps`, as the main VM agent's header file does. */
   t => {
