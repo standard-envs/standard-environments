@@ -1731,9 +1731,11 @@ authorization and durable evidence rules.
   to find publication candidates and retained runs; it has no timer. A publication that
   reaches cleanup starts `DatasetCliRunFollowupWorkflow` as a detached child
   (`dataset_workflow.py`), and that child's `dataset_cli_run_followup` activity runs the
-  same script. An import failure and a script that cannot start each fail once, and the
-  failure names the report the script prints. A worker shutdown retries the pass,
-  and a release waits while the child is open. The child id is fixed and may be reused, so a
+  same script. A missing checkout root, a script that cannot start, a non-zero exit
+  (which names the report the script prints) and a 2 h local subprocess timeout (which
+  kills the script's process group before failing, strictly below the 2 h 5 m activity
+  timeout) each fail once without retrying. A worker shutdown or heartbeat loss retries
+  the pass, and a release waits while the child is open. The child id is fixed and may be reused, so a
   publication that finishes while one is open signals it to run another pass, and a
   publication that finishes after it closed starts it again. The activity finds the script
   through the worker's

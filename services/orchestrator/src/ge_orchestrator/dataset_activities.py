@@ -110,6 +110,7 @@ from ge_core.taxonomy_report import TaskTaxonomyResult
 
 from .dataset_predecessor import PredecessorCheckingPublisher
 from .dataset_workflow import (
+    CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT,
     CatalogSyncResult,
     ClassificationResult,
     CurationResult,
@@ -1403,18 +1404,31 @@ class DatasetActivities:
                 non_retryable=True,
             ) from exc
         try:
-            err = await process.communicate()
+            async with asyncio.timeout(
+                CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT.total_seconds()
+            ):
+                _, stderr = await process.communicate()
+        except TimeoutError as exc:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            await process.wait()
+            raise ApplicationError(
+                f"cli run follow-up for {run_id} timed out after "
+                f"{CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT}",
+                non_retryable=True,
+            ) from exc
         except BaseException:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
             await process.wait()
             raise
         if process.returncode:
-            report = err[1].decode(errors="replace").strip().splitlines()[-1:]
+            report = stderr.decode(errors="replace").strip().splitlines()[-1:]
             where = report[0] if report else "no report path printed"
             raise ApplicationError(
                 f"cli run follow-up for {run_id} exited {process.returncode}; "
-                f"report: {where}"
+                f"report: {where}",
+                non_retryable=True,
             )
 
     @activity.defn(name="dataset_cleanup")

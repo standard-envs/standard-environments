@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 from datetime import timedelta
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -29,9 +29,15 @@ from ge_api.services.dataset_pipelines import (
 )
 from ge_api.services.harbor_dataset_import import ImportDiagnostic, ImportReport
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
+from ge_api.settings import ApiSettings
 from ge_core.config import TemporalSettings
 from ge_core.dataset_pipeline import DatasetPipelineDefinition
-from ge_orchestrator.dataset_activities import _pinned_definition, _publication_failure
+from ge_orchestrator import dataset_workflow
+from ge_orchestrator.dataset_activities import (
+    DatasetActivities,
+    _pinned_definition,
+    _publication_failure,
+)
 from ge_orchestrator.dataset_workflow import (
     PULSED_ACTIVITIES,
     ClassificationResult,
@@ -939,40 +945,48 @@ async def test_a_worker_shutdown_retries_the_stage_and_never_cancels_the_run() -
     assert not shutdown.non_retryable
 
 
-class _OneFailureFollowup:
-    """Fail the first follow-up pass with the error the test asks for."""
-
-    def __init__(self, error: Exception) -> None:
-        """Remember the error and that no pass has run."""
-        self.error = error
-        self.attempts: list[int] = []
+async def test_an_import_failure_runs_once_and_a_shutdown_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real nonzero exit fails once; WorkerShutdown retries; activity beats local."""
+    calls = tmp_path / "calls"
+    ok_calls = tmp_path / "ok_calls"
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text(
+        f"#!/bin/sh\necho 1 >> {calls}\n"
+        f'if [ "$(wc -l < {calls})" -eq 1 ]; then\n'
+        "  echo /reports/run.json >&2\n"
+        "  exit 1\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    real_activities = DatasetActivities(ApiSettings())
+    attempts: list[int] = []
 
     @activity.defn(name="dataset_cli_run_followup")
-    async def cli_run_followup(self, run_id: str) -> None:
-        """Raise once, then let the pass finish."""
-        self.attempts.append(activity.info().attempt)
-        if len(self.attempts) == 1:
-            raise self.error
+    async def followup(run_id: str) -> None:
+        """Run real cli_run_followup; inject one WorkerShutdown on run-2."""
+        if run_id == "run-2":
+            attempts.append(activity.info().attempt)
+            if len(attempts) == 1:
+                raise ApplicationError("worker shutdown", type="WorkerShutdown")
+        await real_activities.cli_run_followup(run_id)
 
-
-async def test_an_import_failure_runs_once_and_a_shutdown_retries() -> None:
-    """An ApplicationError ends the pass; a WorkerShutdown failure runs it again."""
-    temporal_bin = shutil.which("temporal")
-    if temporal_bin is None:
-        pytest.skip("the temporal CLI (mise.toml) is not installed")
-    refused = _OneFailureFollowup(ApplicationError("import failed", non_retryable=True))
-    interrupted = _OneFailureFollowup(
-        ApplicationError("worker shutdown", type="WorkerShutdown")
-    )
-    async with await WorkflowEnvironment.start_local(
-        dev_server_existing_path=temporal_bin, ui=False
-    ) as env:
+    async with (
+        asyncio.timeout(10),
+        await WorkflowEnvironment.start_time_skipping() as env,
+    ):
         queue = f"followup-retry-{uuid4()}"
         async with Worker(
             env.client,
             task_queue=queue,
             workflows=[DatasetCliRunFollowupWorkflow],
-            activities=[refused.cli_run_followup],
+            activities=[followup],
             workflow_runner=UnsandboxedWorkflowRunner(),
         ):
             with pytest.raises(WorkflowFailureError):
@@ -982,21 +996,26 @@ async def test_an_import_failure_runs_once_and_a_shutdown_retries() -> None:
                     id=f"followup-refused-{uuid4()}",
                     task_queue=queue,
                 )
-        async with Worker(
-            env.client,
-            task_queue=queue,
-            workflows=[DatasetCliRunFollowupWorkflow],
-            activities=[interrupted.cli_run_followup],
-            workflow_runner=UnsandboxedWorkflowRunner(),
-        ):
-            await env.client.execute_workflow(
+            script.write_text(f"#!/bin/sh\necho ok >> {ok_calls}\nexit 0\n")
+            handle = await env.client.start_workflow(
                 DatasetCliRunFollowupWorkflow.run,
                 "run-2",
                 id=f"followup-retried-{uuid4()}",
                 task_queue=queue,
             )
-    assert refused.attempts == [1]
-    assert interrupted.attempts == [1, 2]
+            await handle.result()
+            history = await handle.fetch_history()
+
+    assert calls.read_text().splitlines() == ["1"]
+    assert attempts == [1, 2]
+    assert ok_calls.read_text().splitlines() == ["ok"]
+    scheduled = _activity_events(history, EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED)[
+        0
+    ].activity_task_scheduled_event_attributes
+    assert (
+        scheduled.start_to_close_timeout.ToTimedelta()
+        > dataset_workflow.CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT
+    )
 
 
 async def test_a_history_recorded_before_the_heartbeat_timeout_replays() -> None:

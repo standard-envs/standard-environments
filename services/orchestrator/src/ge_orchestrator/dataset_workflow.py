@@ -37,6 +37,12 @@ PULSED_ACTIVITIES = frozenset(
     }
 )
 _FINALIZER_TIMEOUT = timedelta(seconds=30)
+# Matches ge-cli-run-followup.service TimeoutStartSec=2h; the activity timeout
+# sits 5 m above so local killpg finishes before Temporal can schedule a retry.
+CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT = timedelta(hours=2)
+_CLI_RUN_FOLLOWUP_ACTIVITY_TIMEOUT = CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT + timedelta(
+    minutes=5
+)
 _RETRY_POLICY = RetryPolicy(
     initial_interval=timedelta(seconds=2),
     backoff_coefficient=2.0,
@@ -319,14 +325,13 @@ class DatasetCliRunFollowupWorkflow:
                 await workflow.execute_activity(
                     "dataset_cli_run_followup",
                     run_id,
-                    start_to_close_timeout=timedelta(hours=2),
-                    heartbeat_timeout=timedelta(minutes=10),
-                    # An import failure is an ApplicationError and stops. A
-                    # worker shutdown is Temporal's own type and retries.
+                    start_to_close_timeout=_CLI_RUN_FOLLOWUP_ACTIVITY_TIMEOUT,
+                    heartbeat_timeout=_HEARTBEAT_TIMEOUT,
+                    # Permanent script failures raise non_retryable ApplicationError
+                    # and stop; worker shutdown and heartbeat loss stay retryable.
                     retry_policy=RetryPolicy(
                         initial_interval=timedelta(seconds=5),
                         maximum_interval=timedelta(minutes=5),
-                        non_retryable_error_types=["ApplicationError"],
                     ),
                     result_type=type(None),
                 )
@@ -466,6 +471,7 @@ class DatasetPublishWorkflow:
 
 
 __all__ = [
+    "CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT",
     "CatalogSyncResult",
     "CatalogSyncWorkflow",
     "McpCatalogSyncWorkflow",

@@ -3515,8 +3515,49 @@ async def test_followup_activity_runs_the_script_and_reports_its_exit(
     await environment.run(activities.cli_run_followup, "run-1")
     monkeypatch.setenv("FOLLOWUP_EXIT", "1")
     script.write_text("#!/bin/sh\necho /reports/run.json >&2\nexit 1\n")
-    with pytest.raises(ApplicationError, match="report: /reports/run.json"):
+    with pytest.raises(ApplicationError, match="report: /reports/run.json") as raised:
         await environment.run(activities.cli_run_followup, "run-1")
+    assert raised.value.non_retryable
+
+
+async def test_a_missing_followup_checkout_root_fails_without_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing checkout root is a non-retryable failure."""
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: None
+    )
+    with pytest.raises(ApplicationError, match="checkout root not found") as raised:
+        await ActivityEnvironment().run(
+            DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
+        )
+    assert raised.value.non_retryable
+
+
+async def test_a_timed_out_followup_kills_the_script_group_without_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exceeding the local deadline kills the script group without retrying."""
+    child = tmp_path / "child"
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {child}\nwait\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT",
+        timedelta(seconds=0.2),
+    )
+    with pytest.raises(ApplicationError, match="timed out") as raised:
+        await ActivityEnvironment().run(
+            DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
+        )
+    assert raised.value.non_retryable
+    pid = int(child.read_text().strip())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
 
 
 async def test_a_missing_followup_script_fails_without_retry(
