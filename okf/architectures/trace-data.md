@@ -952,10 +952,11 @@ workflowId, lane)` `ScopeCoordinator` (`WeakMap`) and cross-client `SCOPE_LIFECY
 (holding non-secret per-queue `chains`, `pendingAgentBatches`, `interrupted`, and active `views`)
 serialize agent and field saves across remounts and `ViewerQueryClient` replacements, skip
 dependent agent writes on parent refusal (limiting `failedBatchFields` to active agent batches),
-suppress automatic cross-CLI repair after `cli`/`model` refusal or account-interrupted partial
-agent writes until a later owner agent save succeeds, cancel pre-commit GETs on late commits,
-prevent cross-account writes or fetches, clear abandoned legacy agent dirty markers on unmount
-without disturbing other drafts or timers, and prune idle state. Selects and legacy agent
+suppress automatic cross-CLI repair after a `cli`/`model` refusal until a subsequent `cli`/`model`
+save succeeds (effort alone does not clear it) and on account-interrupted partial agent writes
+until a successful active owner agent batch clears the interruption, cancel pre-commit GETs on
+late commits, prevent cross-account writes or fetches, clear abandoned legacy agent dirty markers
+on unmount without disturbing other drafts or timers, and prune idle state. Selects and legacy
 controls clear local draft on settlement for retry; typed inputs keep refused text with 600 ms
 debounce and same-viewer unmount flush. The card re-reads on `refinement:<id>` and, for the
 owner, `refinement_models:<user>`.
