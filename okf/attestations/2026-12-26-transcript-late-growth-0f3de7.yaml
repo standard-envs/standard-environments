@@ -1,0 +1,14 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T00:57:43.426558Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against web/src/data/hooks.ts (useKeptStream, rowMayBeStreamed, overStoredRow, the read state), modules/transcript-viewer/module.tsx (the follow effect) and components/job-logs.tsx; searched web/src for useWorkspace and JobLogs callers. The rest of the note was not re-read."
+  details: "Turns and following says the transcript follows in the commit; new bullet on the transcript when the run ends; the Logs tab sentence says the text stays while the ended run's log is read."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/transcript-late-growth"
+  at: "2026-12-26T00:57:50.169260Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against preparedEnabled in web/src/data/hooks.ts. The rest of the note was not re-read."
+  details: "A page that followed a run makes no prepared read while the stream's steps stand in for the stored ones."

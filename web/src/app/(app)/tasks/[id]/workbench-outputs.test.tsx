@@ -32,6 +32,8 @@ import { IdentityProvider } from "@/lib/identity";
 import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 
 import { Workbench } from "./workbench";
+// The lazy viewer is loaded with the file, so a cold first load is not timed against a find.
+import "@/modules/transcript-viewer/module";
 
 // The header's Harbor checks reads its own card; this file's fetch stubs answer outputs only.
 vi.mock("@/components/harbor-checks", () => ({ HarborChecks: () => null }));
@@ -606,6 +608,34 @@ it("workbench hides Outputs and grading retry until a retained trial exists, the
 
   expect(await screen.findByRole("tab", { name: "Outputs" })).toBeInTheDocument();
   expect(sawLiveRefRequest).toBe(false);
+});
+
+it("workbench keeps a run's streamed steps when it moves to the stored trial before the stream ends", async () => {
+  const ref = `${JOB_ID}:apex-trial`;
+  const sent = "a step only the stream has sent";
+  const { client, fetchJob } = await renderActiveWorkbench({
+    job: { status: "running", trialIds: [], liveTrialIds: [ref] },
+    streamImpl: /** Send one step, then stay open. */ async (reference, onEvent) => {
+      await onEvent({ type: "state", data: { stream_ref: reference, trial_name: "apex-trial", agent_name: "codex",
+        model_name: null, state: "running", last_step_id: 0 } });
+      await onEvent({ type: "step", id: 1, data: { step_id: 1, source: "agent", message: sent } });
+      return new Promise(() => undefined);
+    },
+    fetchImpl: /** Serve the stored trial's row, which names its run, and its archive. */ async (input) =>
+      Response.json(String(input).endsWith("/artifacts")
+        ? [archiveRow(DEFAULT_ARCHIVE_MEMBERS)]
+        : { ...TRIAL_DETAIL, job_id: JOB_ID, trial_name: "apex-trial" }),
+  });
+  expect(await screen.findByText(sent)).toBeInTheDocument();
+
+  fetchJob.mockResolvedValue({ ...JOB, status: "succeeded", trialIds: [TRIAL_ID], liveTrialIds: [] });
+  await act(async () => {
+    await client.refetchQueries({ queryKey: queryKeys.job(JOB_ID, "dev-contributor") });
+  });
+
+  // The stored trial's page is up, and its transcript row holds no steps.
+  expect(await screen.findByRole("tab", { name: "Outputs" })).toBeInTheDocument();
+  expect(screen.getByText(sent)).toBeInTheDocument();
 });
 
 it("workbench's grading retry chip follows the replacement job's changes until it lands, without a reload (round 2 finding 2)", async () => {

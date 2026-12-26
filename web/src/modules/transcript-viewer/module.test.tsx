@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useLayoutEffect, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -1327,11 +1328,17 @@ describe("a team run", () => {
   });
 });
 
+/** Calls *seen* in the commit, after the children's layout effects and before any plain effect. */
+function Commit({ seen, children }: { seen: () => void; children: ReactNode }) {
+  useLayoutEffect(/** Look at what the commit left. */ () => { seen(); });
+  return children;
+}
+
 describe("a reader at the newest step", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   /** A transcript 1000 px tall in its own 400 px panel, with each scroll made as a browser would. */
-  function openInPanel(status: Transcript["status"]) {
+  function openInPanel(status: Transcript["status"], committed?: (panel: HTMLElement) => void) {
     const size = { scrollHeight: 1000, clientHeight: 400 };
     const panel = document.createElement("div");
     panel.style.overflowY = "auto";
@@ -1341,14 +1348,16 @@ describe("a reader at the newest step", () => {
     }
     /** The viewer showing *count* tool steps, in state *now*. */
     const view = (count: number, now: Transcript["status"]) => (
-      <TranscriptViewer
-        instanceId="tv"
-        config={config()}
-        data={{ transcript: transcriptWith(Array.from({ length: count }, (_, i) =>
-          step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" })), { status: now }) }}
-        actions={{}}
-        capabilities={CAPS}
-      />
+      <Commit seen={() => committed?.(panel)}>
+        <TranscriptViewer
+          instanceId="tv"
+          config={config()}
+          data={{ transcript: transcriptWith(Array.from({ length: count }, (_, i) =>
+            step({ id: `c${i}`, kind: "tool", name: "run", detail: `cmd ${i}`, input: "x", result: "y" })), { status: now }) }}
+          actions={{}}
+          capabilities={CAPS}
+        />
+      </Commit>
     );
     const { rerender } = render(view(1, status), { container: panel });
     /** The view is at *top* and the page reads that scroll. */
@@ -1384,6 +1393,36 @@ describe("a reader at the newest step", () => {
     size.clientHeight = 360;
     resized(panel);
     expect(panel.scrollTop).toBe(0);
+  });
+
+  it("is put on the end in the same commit that ends the run, though no step was added", () => {
+    let atCommit = -1;
+    const { size, scrolled, steps } = openInPanel("running", (panel) => { atCommit = panel.scrollTop; });
+    scrolled(600);
+    // The run-end header and a loading line change the height; the browser reports its own scroll after the commit.
+    size.scrollHeight = 1046;
+    steps(1, "complete");
+    expect(atCommit).toBe(1046);
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
+  });
+
+  it("follows the steps that land after the run has ended", () => {
+    const { panel, size, scrolled, steps } = openInPanel("running");
+    scrolled(600);
+    steps(1, "complete");
+    size.scrollHeight = 1200;
+    steps(3, "complete");
+    expect(panel.scrollTop).toBe(1200);
+  });
+
+  it("is left alone when the run ends and they had scrolled up", () => {
+    const { panel, size, scrolled, steps } = openInPanel("running");
+    scrolled(600);
+    scrolled(100);
+    size.scrollHeight = 1046;
+    steps(1, "complete");
+    expect(panel.scrollTop).toBe(100);
+    expect(screen.queryByText(/new step/)).not.toBeInTheDocument();
   });
 
   it("is still followed when steps land before the scroll of the last write is read", () => {

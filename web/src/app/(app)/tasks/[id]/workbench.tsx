@@ -187,8 +187,9 @@ export function Workbench({
     () => ({
       lane: run.job?.environment ?? null,
       terminalError: run.job?.lastError ?? null,
+      jobId: run.job?.id,
     }),
-    [run.job?.environment, run.job?.lastError],
+    [run.job?.environment, run.job?.lastError, run.job?.id],
   );
   const { resources, actions, isLoading, error, transcriptRead, recordedTrial } = useWorkspace(
     taskId,
