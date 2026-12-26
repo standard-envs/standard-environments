@@ -2019,9 +2019,9 @@ class _BuildServer:
         ):
             raw = request.content.decode("utf-8") if request.content else "{}"
             body = json.loads(raw)
-            if not isinstance(body, dict) or set(body) - {"revision_id"}:
+            if not isinstance(body, dict) or set(body) - {"revision_id", "pull"}:
                 return httpx.Response(
-                    422, json={"detail": "expected optional revision_id"}
+                    422, json={"detail": "expected optional revision_id and pull"}
                 )
             self.image_calls.append(body)
             if self.image_start_raise is not None:
@@ -2153,6 +2153,24 @@ def test_build_uploads_starts_image_streams_logs_and_succeeds(
     ]
     assert "step 1" in res.output and "step 2" in res.output
     assert server.image_id in res.output
+
+
+def test_build_pull_flag_sends_pull_true(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`se sandbox build --pull` asks the server to build again on pull."""
+    folder = tmp_path / "app"
+    _write_setup_folder(folder)
+    server = _BuildServer()
+    server.stream_steps = [
+        httpx.Response(
+            200, content=_sse_body(("ready", [f"sandboxes:{server.user_id}"]))
+        )
+    ]
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", "--pull", str(folder)])
+    assert res.exit_code == 0, res.output
+    assert server.image_calls == [{"revision_id": server.revision_id, "pull": True}]
 
 
 def test_build_failed_image_and_json_output(
@@ -2479,6 +2497,7 @@ def test_build_reports_running_billed_build_on_ambiguous_start_or_wait_refusal(
     assert len(server.image_calls) == 1
     assert "billed for builder time" in res.stderr
     assert "run the same command again to follow it" in res.stderr
+    assert "if it has already finished" not in res.stderr
 
     # 2. Dropped connection during POST /images reports the same refusal.
     server = _BuildServer()
@@ -2489,6 +2508,7 @@ def test_build_reports_running_billed_build_on_ambiguous_start_or_wait_refusal(
     assert "connection dropped" in res.stderr
     assert "billed for builder time" in res.stderr
     assert "run the same command again to follow it" in res.stderr
+    assert "if it has already finished" not in res.stderr
 
     # 3. 200 missing 'id' (InvalidResponse) reports the same refusal.
     server = _BuildServer()
@@ -2505,6 +2525,7 @@ def test_build_reports_running_billed_build_on_ambiguous_start_or_wait_refusal(
     assert res.exit_code == 2
     assert "billed for builder time" in res.stderr
     assert "run the same command again to follow it" in res.stderr
+    assert "if it has already finished" not in res.stderr
 
     # 4. 402 on POST /images keeps exit 3 without billing/running sentence.
     server = _BuildServer()
@@ -2531,6 +2552,49 @@ def test_build_reports_running_billed_build_on_ambiguous_start_or_wait_refusal(
     assert "keeps running" in res.stderr
     assert "billed for builder time" in res.stderr
     assert "no such setup" in res.stderr
+
+
+def test_build_pull_ambiguous_start_warns_finished_build_rebuilds(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With --pull, ambiguous start warns that re-running after finish bills again."""
+    folder = tmp_path / "app"
+    _write_setup_folder(folder)
+    expected = (
+        "the build may be running on the server and is billed for builder time, "
+        "run the same command again to follow it; "
+        "if it has already finished, that starts and bills another build"
+    )
+
+    server = _BuildServer()
+    server.image_start_error = (503, "gateway timeout")
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", "--pull", str(folder)])
+    assert res.exit_code == 2
+    assert server.image_calls == [{"revision_id": server.revision_id, "pull": True}]
+    assert expected in res.stderr
+
+    server = _BuildServer()
+    server.image_start_raise = httpx.RemoteProtocolError("connection dropped")
+    _mock_http(monkeypatch, server)
+    res = CliRunner().invoke(app, ["sandbox", "build", "--pull", str(folder)])
+    assert res.exit_code == 2
+    assert server.image_calls == [{"revision_id": server.revision_id, "pull": True}]
+    assert expected in res.stderr
+
+    server = _BuildServer()
+    orig = server.__call__
+
+    def bad_start_json(request: httpx.Request) -> httpx.Response:
+        """Return 200 without an image id to trigger InvalidResponse."""
+        if request.url.path.endswith("/images") and request.method == "POST":
+            return httpx.Response(200, json={})
+        return orig(request)
+
+    _mock_http(monkeypatch, bad_start_json)
+    res = CliRunner().invoke(app, ["sandbox", "build", "--pull", str(folder)])
+    assert res.exit_code == 2
+    assert expected in res.stderr
 
 
 SANDBOX = "55555555-5555-4555-8555-555555555555"
@@ -2668,6 +2732,19 @@ def _fake_ssh(monkeypatch: pytest.MonkeyPatch, code: int = 0) -> list[str]:
 
     monkeypatch.setattr(_sandbox_ssh, "run", _run)
     return opened
+
+
+def test_create_and_run_from_folder_never_send_pull(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`create` and `run` keep today's body with no `pull` field."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "create", str(folder)])
+    assert res.exit_code == 0, res.output
+    res = CliRunner().invoke(app, ["sandbox", "run", str(folder)])
+    assert res.exit_code == 0, res.output
+    assert server.image_calls == [{"revision_id": server.revision_id}] * 2
 
 
 def test_create_builds_launches_once_and_prints_ssh(

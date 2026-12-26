@@ -1,0 +1,7 @@
+- note: "okf/architectures/repo-sources.md"
+  by: "agent7/sb-pull-cli"
+  at: "2026-12-26T02:01:33.146984Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/repo-sources.md lines 163-210 against cli/src/ge_cli/_sandbox.py (lines 186-349, 504-575, 626-659, 718-777) and cli/tests/test_sandbox.py (lines 2315-2440); the rest of the note was not read."
+  details: "Added se sandbox build --pull (sends pull: true; create and run never send pull) and documented ambiguous build-start behavior: none of build/create/run looks up the build; all exit 2 with the rerun message, and --pull adds that if it has already finished, re-running starts and bills another build."
