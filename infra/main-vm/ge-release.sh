@@ -20,7 +20,7 @@ readonly APPLIED="${ROOT}/release.applied"
 # The last healthy apply's generation beside the release.conf and compose.yaml it ran with;
 # startup.sh removes it, so a boot applies the release again.
 readonly HEALTHY="${ROOT}/release.healthy"
-# The latest report, kept until Pub/Sub takes it; each pass sends it first and runs again while it is kept.
+# Each pass sends the queued reports first and runs again while any remain.
 readonly OWED="${ROOT}/release.owed"
 # set-release.sh takes this before it stops the agent, and each pass holds it, so a stop waits for an apply.
 readonly LOCK="${GE_RELEASE_LOCK:-/run/ge-release.lock}"
@@ -441,8 +441,7 @@ locked_pass() {
   exec 9>&-
 }
 
-# The start pass applies a write newer than the last healthy apply; after it, each write wakes one pass,
-# and a pass that did not finish runs again after the retry wait.
+# Read at startup and after each batch of notifications. Retry an unfinished pass after the retry wait.
 main() {
   generation="$(resumed_generation)"
   locked_pass

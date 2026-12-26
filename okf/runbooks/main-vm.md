@@ -187,8 +187,8 @@ If the Docker key check fails after a rotation, run `curl -fsSL https://download
 Terraform delivers the three files as instance metadata. A change to any of them reaches the
 VM only after a Terraform apply, and then at the next boot or through the VM step that kind of
 change needs ("After a merge that changes the VM's config" under step 3). Releases never go through metadata: the deployer can
-write the release bucket, read the VM's metadata and receive its release reports, nothing
-else, so it cannot change `startup-script`. The VM's own account only reads the bucket.
+write the release bucket, read the VM's metadata and receive its release reports. Its VM
+role cannot change `startup-script`. The VM's own account only reads the bucket.
 
 The control-plane digest can repeat across releases when Build reuses unchanged image
 content. `ge-release.sh` still attempts the explicit `api` and `web` swaps on each
@@ -848,9 +848,9 @@ at 15 s intervals. If a pass holds the lock until the deadline, flock exits 75.
 The script warns, writes anyway and skips the restart. Other stop errors also
 warn and allow the write, but the script still tries to restart the agent.
 
-Each storage request has a 30 s deadline. After the write, even if it fails,
-the script restarts the agent under the same lock unless the stop timed out
-waiting for that lock. The exit trap retries a failed restart once. The start
+Each storage request has a 30 s deadline. After a successful write the script tries
+to restart the agent unless the stop timed out on the lock. If the write or restart
+fails with a restart pending, the exit trap tries the restart once. The start
 pass reads `release.json` even if a container sharing the VM account took the
 bucket notification. Each lock wait and the report wait has its own deadline,
 so a run can take several times the configured timeout.

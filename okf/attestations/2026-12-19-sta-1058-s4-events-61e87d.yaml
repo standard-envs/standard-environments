@@ -306,3 +306,38 @@
   status: pass
   method: "Checked decision 1 against serve.py 29-39 and 67-70, installed uvicorn/server.py 96-109, 140-147, 189-196 and 222-225, test_serve.py 157-190 and ge-release.sh 167-171 and 247-261. No GC benchmarks or production measurements repeated."
   details: "For a supplied socket the API logs the running line after uvicorn starts listening and before collect and freeze. The swap also checks the listener."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T01:29:19.688536Z"
+  kind: reread
+  status: pass
+  method: "Read live-events 1802-1817 and ADR-0011 decision 7 release flow against release_events.tf 32-45 and 74-98, ge-release.sh 105-119, 210-226, 248-261 and 425-460, ge-zero-release.sh 65-80, 365-398 and 838-850 and release_report_wait.py 35-49 and 86-90. Other sections outside this check."
+  details: "A batch wakes one pass. Start and log waits share the Zero readiness budget. Each keepalive read gets five seconds."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T01:29:19.688536Z"
+  kind: reread
+  status: pass
+  method: "Read live-events 1802-1817 and ADR-0011 decision 7 release flow against release_events.tf 32-45 and 74-98, ge-release.sh 105-119, 210-226, 248-261 and 425-460, ge-zero-release.sh 65-80, 365-398 and 838-850 and release_report_wait.py 35-49 and 86-90. Other sections outside this check."
+  details: "A batch wakes one pass. Start and log waits share the Zero readiness budget. Each keepalive read gets five seconds."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T01:29:23.197224Z"
+  kind: reread
+  status: pass
+  method: "Checked the release rights passage in gcp-control-plane and main-vm 189-191 and 838-863 against deployer.tf 11-17, 62-75 and 86-92, release_events.tf 32-35 and 93-98, main_vm.tf 279-283 and set-release.sh 32-36, 52-61, 77, 84-89 and 100-115. Other sections outside this check."
+  details: "The VM role reads metadata. Deploy has separate report access. A pending restart gets one try on exit."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T01:29:23.197224Z"
+  kind: reread
+  status: pass
+  method: "Checked the release rights passage in gcp-control-plane and main-vm 189-191 and 838-863 against deployer.tf 11-17, 62-75 and 86-92, release_events.tf 32-35 and 93-98, main_vm.tf 279-283 and set-release.sh 32-36, 52-61, 77, 84-89 and 100-115. Other sections outside this check."
+  details: "The VM role reads metadata. Deploy has separate report access. A pending restart gets one try on exit."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T01:29:25.713849Z"
+  kind: reread
+  status: pass
+  method: "Checked the standby pull and readiness clauses of the schema release paragraph against ge-zero-release.sh 15-19, 365-398, 443-451, 587-598 and 613-622. Other sections outside this check."
+  details: "A failed pull can use a local image. The start and log waits share a budget."

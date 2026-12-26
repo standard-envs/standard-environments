@@ -142,7 +142,7 @@ resource "google_compute_instance" "zero" {
       enable-guest-attributes = "TRUE"
       ge-zero-image           = var.zero_image
       ge-startup-hash         = sha256(jsonencode(local.zero_boot_metadata[each.key]))
-      # Read on every pass, not at boot: the agent's wake and its report, and set-zero-release.sh's wait.
+      # The agent looks these up when waiting or publishing. set-zero-release.sh reads the report subscription in Deploy.
       ge-release-changes      = try(google_pubsub_subscription.release_changes["zero"].id, "")
       ge-release-reports      = try(google_pubsub_subscription.release_reports["zero"].id, "")
       ge-release-report-topic = try(google_pubsub_topic.release_reports["zero"].id, "")
