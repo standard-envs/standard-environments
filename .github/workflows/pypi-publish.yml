@@ -3,46 +3,83 @@ name: Publish CLI distributions
 on:
   push:
     tags: ["cli-v*"]
+    branches: [main]
+    # GitHub never applies these to a tag push.
+    paths: ["cli/pyproject.toml", "packages/ge-cli-core/pyproject.toml"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# Tags and merges share a queue, so each release sees what the one before it published.
 concurrency:
-  group: pypi-publish-${{ github.event_name }}-${{ github.ref }}
+  group: pypi-publish-${{ github.event_name }}
+  queue: max
   cancel-in-progress: false
 
 # Review (PR 3885): Code rule 12 requires a dated incident for a custom job timeout.
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.release.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Review (PR 3885): test_published_metadata.py holds the exact core pin.
-      # The runbook directs operators to tag a merged commit. Code rule 14
-      # reserves separate pin and ancestry checks for the principal.
-      - name: Check the tag against both package versions
-        if: github.event_name == 'push'
-        run: |
-          python3 - <<'PY'
-          import os
-          import tomllib
-          from pathlib import Path
-
-          tag = os.environ["GITHUB_REF_NAME"]
-          for path in (Path("packages/ge-cli-core/pyproject.toml"), Path("cli/pyproject.toml")):
-              with path.open("rb") as manifest:
-                  version = tomllib.load(manifest)["project"]["version"]
-              if tag != f"cli-v{version}":
-                  raise SystemExit(f"{path} declares {version}; expected tag cli-v{version}, got {tag}")
-          PY
       - uses: astral-sh/setup-uv@e58605a9b6da7c637471fab8847a5e5a6b8df081 # v5
         with:
           version: "0.13.5"
           # Trusted Publishing builds use a fresh uv cache on each runner.
           enable-cache: false
+      # Review (PR 3885): test_published_metadata.py holds the exact core pin.
+      # The runbook directs operators to tag a merged commit. Code rule 14
+      # reserves separate pin and ancestry checks for the principal.
+      - name: Decide whether this push publishes
+        id: release
+        if: github.event_name == 'push'
+        env:
+          INDEX: https://pypi.org
+        run: |
+          uv sync --frozen --package standardenvs-core --no-dev --no-install-workspace
+          uv run --no-sync python - <<'PY'
+          import json
+          import os
+          import subprocess
+          import tomllib
+          from pathlib import Path
+          from urllib.request import urlopen
+
+          from packaging.version import Version
+
+          ref = os.environ["GITHUB_REF_NAME"]
+          on_tag = os.environ["GITHUB_REF_TYPE"] == "tag"
+          manifests = {
+              "standardenvs-core": Path("packages/ge-cli-core/pyproject.toml"),
+              "standardenvs": Path("cli/pyproject.toml"),
+          }
+          declared = set()
+          reasons = []
+          for name, path in manifests.items():
+              version = tomllib.loads(path.read_text())["project"]["version"]
+              if on_tag and ref != f"cli-v{version}":
+                  raise SystemExit(f"{path} declares {version}; expected tag cli-v{version}, got {ref}")
+              declared.add(version)
+              # No answer, or one with no versions, raises: it never means "not published".
+              with urlopen(f"{os.environ['INDEX']}/pypi/{name}/json") as answer:
+                  newest = max(map(Version, json.load(answer)["releases"]))
+              print(f"{name} is {version} here; the newest on PyPI is {newest}")
+              if Version(version) <= newest:
+                  reasons.append(f"{name} {version} is not newer than PyPI's {newest}")
+              tag = f"refs/tags/cli-v{version}"
+              if not on_tag and subprocess.check_output(["git", "ls-remote", "origin", tag]):
+                  reasons.append(f"{tag} exists, and its own run publishes it")
+          if len(declared) > 1:
+              reasons.append("the two packages declare different versions")
+          print("Publishing nothing: " + "; ".join(reasons) if reasons else "Publishing")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"publish={'false' if reasons else 'true'}\n")
+          PY
       - name: Build both distributions
         run: |
           build_constraints=images/batch-runner/build-backends/hatchling.txt
@@ -57,7 +94,8 @@ jobs:
 
   publish-testpypi-core:
     needs: build
-    if: github.event_name == 'push'
+    # The other publish jobs need this one, so they are skipped with it.
+    if: github.event_name == 'push' && needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment: testpypi
     env:
@@ -87,7 +125,7 @@ jobs:
 
   publish-pypi-core:
     needs: publish-testpypi
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: pypi
     env:
@@ -105,7 +143,7 @@ jobs:
 
   publish-pypi:
     needs: publish-pypi-core
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cli-v')
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: pypi-cli
     env:

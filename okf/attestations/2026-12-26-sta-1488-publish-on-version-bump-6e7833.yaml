@@ -1,0 +1,14 @@
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "claude/sta-1488-publish-on-version-bump"
+  at: "2026-12-26T02:11:27.203265Z"
+  kind: reread
+  status: pass
+  method: "Read in full after the edit. Checked the trigger, publish rules, failure cases, queue and manual-run sentences against .github/workflows/pypi-publish.yml as edited, and the tag rulesets and the four environments with gh api on 2026-12-26. The environments allow only cli-v* tags on that date: the note states the main branch rule this PR needs before it merges. PyPI's publisher settings, a hosted run and an upload were not exercised."
+  details: "A version bump merged to main is now the release, so the live check runs on the PR branch's wheels; the tag stays the way to publish by hand."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1488-publish-on-version-bump"
+  at: "2026-12-26T02:11:38.076783Z"
+  kind: reread
+  status: pass
+  method: "Read in full. Checked the Trusted Publishing and version-bump bullets and the release setup paragraph against .github/workflows/pypi-publish.yml as edited, and the tag rulesets with gh api on 2026-12-26. The import-boundary, package-slice and step-projector sections were read but not checked against code. No hosted run was exercised."
+  details: "Added the STA-1488 decision: main publishes a version newer than PyPI's, with the two designs left out."
