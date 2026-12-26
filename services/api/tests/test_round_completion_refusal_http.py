@@ -1,5 +1,7 @@
 """Completion preview refusal HTTP contracts."""
 
+import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -10,7 +12,12 @@ import pytest
 from fastapi import FastAPI, HTTPException
 
 from ge_api.deps import get_api_config, get_current_user, get_services, get_session
-from ge_api.routers import custom_benchmarks, datasets, leaderboard_model_groups
+from ge_api.routers import (
+    custom_benchmarks,
+    datasets,
+    leaderboard_model_groups,
+    round_completion_http,
+)
 from ge_api.schemas import (
     DatasetLeaderboardProgressConfigurationRead,
     DatasetLeaderboardProgressJudgeConfigurationRead,
@@ -65,7 +72,11 @@ def _app() -> FastAPI:
     return app
 
 
-def _refuse(monkeypatch: pytest.MonkeyPatch, target: str, error: Exception) -> None:
+def _refuse(
+    monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    error: Exception | Callable[..., Awaitable[None]],
+) -> None:
     """Raise from the first read inside the selected route's planning function."""
     monkeypatch.setattr(datasets, "publication_exists", AsyncMock(return_value=True))
     module, name = {
@@ -270,3 +281,77 @@ async def test_opt_in_keeps_successful_plan_shape(
         {"task_id": str(UUID(int=2)), "trial_id": str(UUID(int=3))}
     ]
     assert "kind" not in opted.json()
+
+
+async def _ping_hides_its_cancel(*_: object, **__: object) -> None:
+    """Wait until cancelled, then fail to roll back, as SQLAlchemy's ping does when the
+    driver cannot send its cancel."""
+    try:
+        await asyncio.Event().wait()
+    finally:
+        raise ConnectionError("lost 10.0.0.1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("path", "params", "target"), ROUTES)
+async def test_a_deadline_hidden_by_a_failed_rollback_answers_503(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    path: str,
+    params: dict[str, str],
+    target: str,
+) -> None:
+    """The reader is told to retry, and the log names the hidden error's type alone."""
+    monkeypatch.setattr(round_completion_http, "ROUND_COMPLETION_DEADLINE_SECONDS", 0)
+    _refuse(monkeypatch, target, _ping_hides_its_cancel)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_app()), base_url="http://test"
+    ) as client:
+        response = await client.get(path, params=params)
+    assert response.status_code == 503
+    assert response.json() == {"detail": "round completion query exceeded its deadline"}
+    assert response.headers["Retry-After"] == "1"
+    (warning,) = [r for r in caplog.records if r.name == round_completion_http.__name__]
+    assert "type=ConnectionError" in warning.getMessage()
+    assert "10.0.0.1" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_an_error_before_the_deadline_stays_an_error() -> None:
+    """A connection that breaks with time left is a fault, not a slow query."""
+
+    async def read() -> None:
+        """Lose the connection at once."""
+        raise ConnectionError("lost")
+
+    with pytest.raises(ConnectionError):
+        await round_completion_http.round_read(read)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deadline", [30.0, 0], ids=["time left", "deadline fired"])
+async def test_a_cancel_from_outside_stays_a_cancel(
+    monkeypatch: pytest.MonkeyPatch, deadline: float
+) -> None:
+    """A read its caller gave up on is never answered as a slow query."""
+    monkeypatch.setattr(
+        round_completion_http, "ROUND_COMPLETION_DEADLINE_SECONDS", deadline
+    )
+    waiting = asyncio.Event()
+
+    async def read() -> None:
+        """Wait, and go on waiting in the clean-up once the deadline fires."""
+        try:
+            if deadline:
+                waiting.set()
+            await asyncio.Event().wait()
+        finally:
+            if not deadline:
+                waiting.set()
+                await asyncio.Event().wait()
+
+    asked = asyncio.create_task(round_completion_http.round_read(read))
+    await asyncio.wait_for(waiting.wait(), 1)
+    asked.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asked
