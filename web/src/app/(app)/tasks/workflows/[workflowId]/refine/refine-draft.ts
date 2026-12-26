@@ -19,13 +19,19 @@ function slot(userId: string, workflowId: string): string {
   return `ge.refinement-form.v1:${userId}:${workflowId}`;
 }
 
-/** Keep *draft* in the tab; with storage off the form holds it only while it is open. */
-export function keepDraft(userId: string, workflowId: string, draft: RefinementDraft): RefinementDraft {
+/** Save *draft* in the tab, returning false when session storage refuses the write. */
+export function storeDraft(userId: string, workflowId: string, draft: RefinementDraft): boolean {
   try {
     window.sessionStorage.setItem(slot(userId, workflowId), JSON.stringify(draft));
+    return true;
   } catch {
-    return draft;
+    return false;
   }
+}
+
+/** Keep *draft* in the tab; with storage off the form holds it only while it is open. */
+export function keepDraft(userId: string, workflowId: string, draft: RefinementDraft): RefinementDraft {
+  storeDraft(userId, workflowId, draft);
   return draft;
 }
 

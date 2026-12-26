@@ -1063,6 +1063,70 @@ def test_tasks_guide_describes_workflow_owner_actions_and_share_api():
         assert words in api, words
 
 
+def test_tasks_guide_explains_custom_refinement_conflict_recovery():
+    """The Tasks guide matches visible Start again labels without internal codes."""
+    form = (
+        WEB
+        / "app"
+        / "(app)"
+        / "tasks"
+        / "workflows"
+        / "[workflowId]"
+        / "refine"
+        / "refine-form.tsx"
+    ).read_text()
+    rows = (
+        WEB
+        / "app"
+        / "(app)"
+        / "tasks"
+        / "workflows"
+        / "[workflowId]"
+        / "custom-refinements.tsx"
+    ).read_text()
+    start_p = _inline(_block("tasks", "tasks-agent-traces-custom-start-p")["content"])
+    row_p = _inline(_block("tasks", "tasks-agent-traces-custom-row-p")["content"])
+    for label, source in (
+        ("Start again", form),
+        ("Start again", rows),
+        ("row.tryAgain?.label", rows),
+        ("None linked", form),
+        ("Could not save the new draft in this tab.", rows),
+    ):
+        assert label in source, label
+    for words in (
+        "After a conflict, press Start to retry the same request.",
+        "To use the lane's current link, choose Start again.",
+        "sends nothing",
+        "keeps your run and text in a new draft",
+        "clears the error",
+        "Press Start to send it.",
+        "A lost reply, timeout or server error alone does not offer Start again.",
+    ):
+        assert words in start_p, words
+    for words in (
+        "After Plan failed, or when Try again is refused because of a conflict, "
+        "Start again opens the form filled from the row as a new draft.",
+        "sends nothing",
+        "asks first",
+        "leaves the saved row unchanged",
+        "Press Start in the form to send it.",
+        "Could not save the new draft in this tab.",
+        "Press Try again to retry the saved row's same request.",
+        "A lost reply, timeout or server error alone does not offer Start again.",
+    ):
+        assert words in row_p, words
+    for wrong in (
+        "keeps retrying",
+        "starts a new one",
+        "409",
+        "UUID",
+        "DatasetRequestError",
+    ):
+        assert wrong not in start_p, wrong
+        assert wrong not in row_p, wrong
+
+
 def test_plugins_guide_names_the_open_code_review_traces_artifact():
     """Its name, days and name words match the workflow and keep_traces.py."""
     import yaml

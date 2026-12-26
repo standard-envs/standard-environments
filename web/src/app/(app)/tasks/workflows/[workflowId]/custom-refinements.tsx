@@ -9,13 +9,14 @@ import { MachineCost } from "@/components/machine-cost";
 import { Chip } from "@/components/ui/chip";
 import { counted, Failure, useSwitchedOn } from "@/components/workflow-refinement";
 import { reasonText, RoundChip } from "@/components/workflow-round";
+import { DatasetRequestError } from "@/data/dataset-client";
 import { type CustomRefinement, fetchCustomRefinements, refinementKeys, startCustomRefinement } from "@/data/refinement-client";
 import { repositoryForLane, type TraceFolderDetail } from "@/data/traces-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatRelative } from "@/lib/utils";
 
 import { workflowRefineHref, workflowRoundHref } from "../workflow-addresses";
-import { keepDraft, restoreDraft, untouched } from "./refine/refine-draft";
+import { restoreDraft, storeDraft, untouched } from "./refine/refine-draft";
 import { pressFailure } from "./workflow-run-actions";
 
 interface Place {
@@ -105,6 +106,7 @@ function Status({ row }: { row: CustomRefinement }) {
 const TYPED = [["wrong", "What went wrong"], ["goal", "Goal"], ["notes", "Notes"]] as const;
 
 const REPLACE = "Start again replaces what you typed in the form. Continue?";
+const COPY_FAILED = "Could not save the new draft in this tab.";
 
 /** One refinement: how it stands, what was asked, and what can be done with it. */
 function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
@@ -113,15 +115,21 @@ function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
   starts: boolean;
 }) {
   const router = useRouter();
+  const [copyFailed, setCopyFailed] = useState(false);
   const number = row.pullRequest?.split("/").at(-1);
   const linked = Boolean(repositoryForLane(refinement, row.lane));
   /** Open the form filled from this row: a new refinement, under an id of its own. */
-  function again() {
+  function again(onReset?: () => void) {
     const run = { lane: row.lane, folder: row.run, name: row.runName };
     const kept = restoreDraft(userId, workflowId);
     // Review note: a picked run is replaced without asking, as this button picks this row's run.
     if (TYPED.some(([field]) => kept[field] && kept[field] !== row[field]) && !window.confirm(REPLACE)) return;
-    keepDraft(userId, workflowId, { ...untouched(), run, wrong: row.wrong, goal: row.goal, notes: row.notes });
+    if (!storeDraft(userId, workflowId, { ...untouched(), run, wrong: row.wrong, goal: row.goal, notes: row.notes })) {
+      setCopyFailed(true);
+      return;
+    }
+    setCopyFailed(false);
+    onReset?.();
     router.push(workflowRefineHref(workflowId));
   }
   return (
@@ -152,7 +160,7 @@ function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
           </Link>
         ) : null}
         {starts && row.roundStatus === "plan_failed" ? (
-          <button type="button" className="button-secondary" onClick={again}>
+          <button type="button" className="button-secondary" onClick={/** Copy the failed row into a fresh draft. */ () => again()}>
             Start again
           </button>
         ) : null}
@@ -162,24 +170,43 @@ function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
           </a>
         ) : null}
       </div>
-      {starts && row.tryAgain ? <TryAgain row={row} workflowId={workflowId} userId={userId} /> : null}
+      {starts && row.tryAgain ? <TryAgain row={row} workflowId={workflowId} userId={userId} onStartAgain={again} /> : null}
+      {copyFailed ? <p role="alert" className="text-[11.5px] text-err">{COPY_FAILED}</p> : null}
     </li>
   );
 }
 
 /** Ask again for a refinement that has not started, under its own id so it starts once. */
-function TryAgain({ row, workflowId, userId }: { row: CustomRefinement; workflowId: string; userId: string }) {
+function TryAgain({ row, workflowId, userId, onStartAgain }: {
+  row: CustomRefinement;
+  workflowId: string;
+  userId: string;
+  onStartAgain: (onReset: () => void) => void;
+}) {
   const client = useQueryClient();
   const press = useMutation({
     mutationFn: /** Send the row's own request again. */ () => startCustomRefinement(workflowId, row),
     onSettled: /** Read the list again, whatever came of it. */ () => client.invalidateQueries({ queryKey: refinementKeys.custom(userId, workflowId) }),
   });
+  const conflict = press.isError && press.error instanceof DatasetRequestError && press.error.status === 409;
+  const showStartAgain = conflict && row.roundStatus !== "plan_failed";
   return (
     <div className="space-y-1">
       <MachineCost what="Starting a refinement" />
-      <button type="button" className="button-secondary" disabled={press.isPending || !row.tryAgain?.enabled} onClick={/** Press it. */ () => press.mutate()}>
-        {press.isPending ? "Sending…" : row.tryAgain?.label}
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="button-secondary" disabled={press.isPending || !row.tryAgain?.enabled} onClick={/** Press it. */ () => press.mutate()}>
+          {press.isPending ? "Sending…" : row.tryAgain?.label}
+        </button>
+        {showStartAgain ? (
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={/** Start a fresh draft from this row and clear the conflict error. */ () => onStartAgain(() => press.reset())}
+          >
+            Start again
+          </button>
+        ) : null}
+      </div>
       {press.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(press.error, "run")}</p> : null}
     </div>
   );

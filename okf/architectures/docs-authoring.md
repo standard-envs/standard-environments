@@ -250,6 +250,10 @@ Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403) says w
 a refinement from a run, what to fill in and what keeps Start off, what starting one is charged
 to, that it stops at its plan, what a row shows and offers, and who can read the typed text.
 STA-1637 describes the form's selected lane repository and the warning when that lane has no link.
+STA-1690 adds conflict recovery with `Start again` on the form and saved row, keeping
+normal retries on the original request, warning before replacing different form text,
+handling failed tab storage writes in place, and leaving HTTP status and UUID details
+out of the user guide.
 STA-1442 adds what the map of a map-only eval shows.
 Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
 to its own folders and that admins and devs can read only their own folders.

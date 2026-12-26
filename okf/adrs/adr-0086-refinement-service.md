@@ -59,6 +59,11 @@ nothing else; no record or table holds the answer.
 Since STA-1403 a person also starts a refinement from one run, at
 `/tasks/workflows/<id>/refine`, and the workflow's page lists those: the app sends the run's
 id and times and the linked repository's id and folder from its own rows.
+For STA-1690, when `Start` or a saved row's `Try again` receives HTTP 409, the
+browser offers `Start again` to mint a fresh draft ID explicitly without sending a
+request, changing the old row or parsing error text. This separates starting a fresh
+request from continuing an unanswered reservation, which the service keeps governing
+through `plan_at_work` (a 200 result with saved waiting state, distinct from HTTP 409).
 STA-1399 adds the form that starts an eval from
 a round: its read and its start name that round's workflow, for the workflow's owner alone.
 STA-1442 adds the owner's read of the map an eval made of its workflow, which the page of a
