@@ -176,7 +176,7 @@ describe("workflow run client", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(endWorkflowRun(WORKFLOW_ID, "control/plane team", "nightly")).resolves.toEqual({
+    await expect(endWorkflowRun(WORKFLOW_ID, "control plane%20team", "nightly")).resolves.toEqual({
       run_id: RUN_ID,
       ended_at: "2026-12-22T01:00:00Z",
     });
@@ -188,12 +188,19 @@ describe("workflow run client", () => {
     expect(JSON.parse(String(init?.body))).toEqual({
       type: "workflow.run.ended",
       version: 1,
-      lane: "control/plane team",
+      lane: "control plane%20team",
       run: "nightly",
     });
 
     fetchMock.mockResolvedValueOnce(
-      Response.json({ run_id: RUN_ID, ended_at: "2026-12-22T01:00:00Z", event_id: null }, { status: 200 }),
+      Response.json(
+        {
+          run_id: RUN_ID,
+          ended_at: "2026-12-22T01:00:00Z",
+          event_id: "77777777-7777-4777-8777-777777777777",
+        },
+        { status: 200 },
+      ),
     );
     await expect(endWorkflowRun(WORKFLOW_ID, "default", "nightly")).resolves.toEqual({
       run_id: RUN_ID,

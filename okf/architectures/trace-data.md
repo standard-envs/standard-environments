@@ -838,7 +838,7 @@ disabled refinement controls when it is not. Each lane links to level 3,
 `GET /workflows/{id}/runs?lane=` a page at a time via `useRunPages` (re-read on
 `trace_folder:<id>` and, when `owned`, `gateway_calls:<user_id>`, matching
 [the runs list](#live-updates) with no `trace_run` subscription) and shows both running (`EndRun` for the
-owner, unchanged payload) and ended runs; when `folder.refinement` is set it joins each run
+owner, sending v1 `workflow.run.ended`) and ended runs; when `folder.refinement` is set it joins each run
 to `GET /refinement/workflows/{id}` by lane and run folder, keeps the unsent notice and run
 actions on ended runs only, and follows the owner/Plugins rules (STA-1440, ADR-0092). After a
 press the page reads the workflow again, shows a 409 or 422 sentence with a capital, says for
@@ -1876,7 +1876,8 @@ button. The confirmation says it closes the run here and does not stop the agent
 session still sends are saved, ending it can start refinement if the lane is on, and the run
 stays ended. `add_batch` clears `ended_at` only when a batch carries `reopen: true`, so a
 session that keeps sending without `reopen: true` leaves the run ended. Ending a run that
-already ended returns the first time, so it shows no error.
+already ended returns the first end time with no error, and records the run's one run-ended
+event if none was written yet (for example after a plain end or closing session).
 
 **Where a run starts and stops.** With `SE_WORKFLOW_RUN` set, `se workflow done` ends that
 run in the lane `SE_WORKFLOW_LANE` names, or in `default` when `SE_WORKFLOW_LANE` is unset, so

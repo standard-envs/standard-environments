@@ -10,8 +10,8 @@
   at: "2026-12-26T08:14:35.045398Z"
   kind: reread
   status: pass
-  method: "Read trace-data.md lines 1565-1635 and 1835-1863 against endWorkflowRun, EndRun, workflows.py:333-404, trace_ingest.py:395-518, workflow_events.py:17,203-208, and docs_seed tasks.json/workflow-setup.json. The rest of trace-data.md was not re-read."
-  details: "Updated How and End run sections for the v1 event body, confirmation text, signed-in no-call-row behavior, and off-lane no-start note."
+  method: "Read trace-data.md lines 800-845, 1565-1635, and 1835-1865 against endWorkflowRun, EndRun, workflows.py:333-404, trace_ingest.py:395-518, workflow_events.py:17,203-208, and docs_seed tasks.json/workflow-setup.json. The rest of trace-data.md was not re-read."
+  details: "Updated navigation summary line 820, How, and End run sections for the v1 event body, confirmation text, signed-in no-call-row behavior, already-ended event recording, and off-lane no-start note."
 - note: "okf/architectures/docs-authoring.md"
   by: "agent5/sta-1616-end-run-event"
   at: "2026-12-26T08:14:38.871404Z"
