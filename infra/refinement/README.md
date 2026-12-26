@@ -26,8 +26,8 @@ What ends a login, a session and its locks, and what doesn't, is in one table in
 documents.
 
 A hijacked job can still read and change all of its owner's ordinary rows, in all of that owner's workflows, as
-long as it can sign in or has a session; only the service-only `owner_setting_evidence` table below is excluded
-from `<owner>_rows`. Postgres shares its advisory locks across the database, so it
+long as it can sign in or has a session. Only the `<owner>.owner_setting_evidence` table below is excluded from
+`<owner>_rows`. Postgres shares its advisory locks across the database, so it
 can also hold up another person's work by taking a lock under their name. Nothing limits what one job's
 login uses of the server, which the app's own database shares: its connections, its table of locks and
 its disk. On a scratch server with 400 connections one login filled the table of locks in half a second.
@@ -131,36 +131,41 @@ doesn't keep others out: `pg_stats` shows them a granted table's values, and a s
 object answers to its number. Only everyone's right to use a function or type may stay.
 Postgres gives it to each new one, and asks for the schema's right first.
 
-### Service-only `owner_setting_evidence`
+### `owner_setting_evidence` exception
 
-A standalone ordinary table `<owner>.owner_setting_evidence` is the one exception to `<owner>_rows`
-access: `relnamespace = to_regnamespace(<owner>)`, `relkind = 'r'`, `NOT relispartition`, and no row
-in `pg_inherits` as child (`inhrelid`) or parent (`inhparent`).
+The one exception to `<owner>_rows` access is a standalone ordinary table
+`<owner>.owner_setting_evidence` that matches `relnamespace = to_regnamespace(<owner>)`,
+`relkind = 'r'`, `NOT relispartition`, and no `pg_inherits` row as child (`inhrelid`) or parent
+(`inhparent`). `check_roles.sql` omits `<owner>_rows` from expected grants only for that table. All
+other ordinary tables, partitioned tables, views, materialized views, and foreign tables
+(`relkind IN ('r', 'p', 'v', 'm', 'f')`) still expect the five `<owner>_rows` privileges, including
+any child partition, any inherited parent or child table, and any relation with another name or in
+another schema.
 
-- **Current scripts:** `check_roles.sql` omits `<owner>_rows` from expected grants only for that
-  exact table and leaves all actual ownership, table ACL, single-column ACL, `pg_shdepend`, schema,
-  and default-ACL checks unchanged. Any other name, schema, object type, partition, or inherited
-  parent/child still expects the five `<owner>_rows` privileges. Any table or column grant on
-  `<owner>.owner_setting_evidence` to `<owner>_rows`, `PUBLIC`, or any non-owner role stops the
-  script. When `t2s_shared.make_owner` creates `<owner>_rows`, it grants on every pre-existing
-  relation (`relkind IN ('r', 'p', 'v', 'm', 'f')`) except that standalone table and keeps
-  `ALTER DEFAULT PRIVILEGES` for future tables; if both roles already exist, `make_owner` returns
-  unchanged. These scripts create no table and pass both before `<owner>.owner_setting_evidence`
-  exists and after it exists owned by `<owner>` with zero non-owner and `PUBLIC` grants.
-- **Later hosted writer (separate private work):** Because `ALTER DEFAULT PRIVILEGES` grants
-  `<owner>_rows` at table creation, the writer must execute `CREATE TABLE` and
-  `REVOKE ALL ON TABLE <owner>.owner_setting_evidence FROM <owner>_rows, PUBLIC` as `<owner>` in one
-  transaction. In each owner save transaction, record only direct saves and clears after checking
-  that `<owner>.owner_setting_evidence` matches the standalone catalog predicate above with zero
-  non-owner and `PUBLIC` grants; if absent or misgranted, keep ordinary saves working and record no
-  trusted evidence. Delete matching rows on workflow or lane removal (`t2s_shared.drop_owner`
-  already drops all objects owned by `<owner>` on account removal).
-- **Sources and version order:** Operators apply `infra/refinement/grant_refinement.sql` to
-  `refinement` by hand as `ge-dev-migrator`; the private release pipeline reads both SQL files at its
-  pinned app commit only for its scratch table-update check. Apply the updated script and advance the
-  private pin before releasing a private version that creates `owner_setting_evidence`. Authorize
-  nothing from `owner_setting_evidence` until every serving and rollback revision records saves and
-  clears, and infer no authority from earlier rows.
+`check_roles.sql` keeps all actual ownership, table ACL, single-column ACL, `pg_shdepend`, schema,
+and default-ACL checks unchanged. Any table or column grant on `<owner>.owner_setting_evidence` to
+`<owner>_rows`, `PUBLIC`, or any non-owner role stops the script. When `t2s_shared.make_owner`
+creates `<owner>_rows`, it grants on every pre-existing `r`, `p`, `v`, `m`, and `f` relation in
+`<owner>` except that standalone table and keeps `ALTER DEFAULT PRIVILEGES` for future tables. When
+both `<owner>` and `<owner>_rows` already exist, `make_owner` returns without changing grants. These
+scripts create no table and pass both before `<owner>.owner_setting_evidence` exists and after it
+exists owned by `<owner>` with zero non-owner and `PUBLIC` grants.
+
+Because `ALTER DEFAULT PRIVILEGES` grants `<owner>_rows` at table creation, the later hosted writer
+in the private repository must run `CREATE TABLE` and
+`REVOKE ALL ON TABLE <owner>.owner_setting_evidence FROM <owner>_rows, PUBLIC` as `<owner>` in one
+transaction. In each owner save transaction, it must record only direct saves and clears after
+verifying that `<owner>.owner_setting_evidence` matches the standalone catalog predicate above with
+zero non-owner and `PUBLIC` grants. If the table is absent or misgranted, ordinary saves must keep
+working and record no trusted evidence. Workflow and lane removals must delete matching rows, while
+account removal (`t2s_shared.drop_owner`) already drops all objects owned by `<owner>`.
+
+Operators apply `infra/refinement/grant_refinement.sql` to `refinement` by hand as `ge-dev-migrator`
+for real database grants. Separately, the private release pipeline checks out `grant_refinement.sql`
+and `check_roles.sql` at its pinned app commit only for its CI scratch table-update check. Apply the
+updated script to `refinement` and advance the private pin before releasing a private version that
+creates `owner_setting_evidence`. Authorize nothing from `owner_setting_evidence` until every
+serving and rollback revision records saves and clears, and infer no authority from earlier rows.
 
 If the first run names something that nobody here made, in `public` or anywhere else, Cloud SQL may
 have put it there. Don't remove it. Find out what it is and who may use it; if it is harmless, add its
