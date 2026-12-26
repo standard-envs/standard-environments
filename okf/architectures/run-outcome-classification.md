@@ -2867,7 +2867,7 @@ or its fork original's) names the dimensions. A score equal to the row's sentine
 (`trial_policy.agent_worked`, the test a no-answer uses) it is a scored 0, unsolved; with no
 output the run is ungraded, as a no-answer with no output is. Both graders write it for the
 agent's failure: sldbench when no `law.py` was submitted, SCALER's `grade.py` for a wrong or
-missing answer. The score worker's start-up pass (`project_queued`) first runs
+missing answer. The score worker's start-up pass (`project_queued`), once its repairs ran, runs
 `score_projection.queue_stale_sentinels`, which queues each family whose counted, worked
 sentinel trial is still stored ungraded; only the release with this rule runs it, so the older
 release never drains those rows between Migrate and Deploy, and a projected family no longer

@@ -51,7 +51,7 @@ async def test_store_gap_only_writes_unstored_owner_or_creator(
     session = MagicMock()
     owners = AsyncMock(return_value={owner} if stored else set())
     creators = AsyncMock(return_value={owner} if stored else set())
-    write = AsyncMock()
+    write = AsyncMock(return_value=True)
     sync = AsyncMock()
     monkeypatch.setattr(subject, "stored_owners", owners)
     monkeypatch.setattr(subject, "stored_creators", creators)
@@ -75,6 +75,9 @@ async def test_store_gap_only_writes_unstored_owner_or_creator(
             write.assert_not_awaited()
         else:
             write.assert_awaited_once_with(session, owner, None)
+            # An owner whose read found no attempt is not stored by it.
+            write.return_value = False
+            assert await subject._store_gap(session, owner) is False
 
 
 NO_CREATOR = ("dataset", UUID("00000000-0000-0000-0000-000000000001"), "")

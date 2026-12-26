@@ -4,25 +4,44 @@ totals are stored: the start pass, a creator's first save, the dataset rebuild."
 import logging
 import re
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
+from selected_reads_support import passes
 from sqlalchemy.dialects import postgresql
 
-from ge_api.db.tables import LeaderboardTaskTotals
+from ge_api.db.tables import (
+    CustomBenchmark,
+    JobSubmission,
+    RunGroup,
+    Trial,
+    TrialOutcome,
+)
 from ge_api.services import (
     analyze_rebuild,
     analyze_stats,
     dataset_groups,
+    leaderboard_groups,
     leaderboard_model_groups,
     leaderboard_model_refresh,
     leaderboard_totals,
     live_changes,
     pass_timing,
 )
+from ge_api.services.benchmark_access import shared_group
+from ge_api.services.dataset_leaderboard import (
+    _scoped_stored_trials,
+    community_scope,
+    unbuilt_boards_showing,
+)
+from ge_api.services.leaderboard_groups import private_group_scope
+from ge_api.services.task_access import public_benchmark
+from ge_api.services.visibility import public_task_trial_clause
 from ge_core.ports.identity import Principal, Role
 
 #: A benchmark owner as the drain names it, and as its totals rows key it.
@@ -86,12 +105,13 @@ def _sessions(owners: set, stored: set, fail: tuple | None = None):
         return set(wanted) & stored
 
     async def store(session, owner, family):
-        """Record a whole-owner store, or fail for *fail*."""
+        """Record a whole-owner store that finds attempts, or fail for *fail*."""
         assert family is None
         if owner == fail:
             raise RuntimeError("boom")
         log["stored"].append(owner)
         stored.add(owner)
+        return True
 
     async def lock(session, owner_ids):
         """Record the lock."""
@@ -111,13 +131,7 @@ async def test_the_start_pass_stores_each_unstored_owner_whole(monkeypatch, capl
     monkeypatch.setattr(
         leaderboard_totals,
         "BOARD_OWNERS",
-        [
-            SimpleNamespace(
-                kind="benchmark",
-                tables=[LeaderboardTaskTotals],
-                owner_column="owner_id",
-            )
-        ],
+        [_kind("benchmark", {})],
     )
     monkeypatch.setattr(leaderboard_totals, "stored_owners", stored_owners)
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
@@ -144,13 +158,7 @@ async def test_the_start_pass_skips_an_owner_a_drain_stored_first(monkeypatch):
     monkeypatch.setattr(
         leaderboard_totals,
         "BOARD_OWNERS",
-        [
-            SimpleNamespace(
-                kind="benchmark",
-                tables=[LeaderboardTaskTotals],
-                owner_column="owner_id",
-            )
-        ],
+        [_kind("benchmark", {})],
     )
     monkeypatch.setattr(leaderboard_totals, "stored_owners", listed)
     monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
@@ -158,6 +166,250 @@ async def test_the_start_pass_skips_an_owner_a_drain_stored_first(monkeypatch):
 
     assert await leaderboard_totals.backfill_task_totals(sessions) == 0
     assert log == {"locked": [owner], "stored": []}
+
+
+def _kind(kind: str, asked: dict) -> SimpleNamespace:
+    """One kind of board owner whose boards and attempts are tables named for it; its
+    attempts check records the owners it was asked about in *asked*."""
+    boards, attempts = (
+        sa.table(f"{kind}_{name}", sa.column("owner_id"))
+        for name in ("boards", "attempts")
+    )
+
+    def attempted(ids) -> sa.Select[Any]:
+        """The kind's owners with an attempt."""
+        asked[kind] = set(ids)
+        return sa.select(attempts.c.owner_id)
+
+    return SimpleNamespace(
+        kind=kind, tables=[boards.c], owner_column="owner_id", attempted=attempted
+    )
+
+
+async def test_the_start_pass_leaves_an_owner_with_nothing_to_store(
+    monkeypatch, caplog
+):
+    """Only an owner with an attempt, or with rows of an older version, is locked and
+    stored; one with neither is left, so a second start in a row stores nothing."""
+    graded, older, empty, bare = (uuid4() for _ in range(4))
+    held = {
+        "benchmark_boards": [bare],
+        "benchmark_attempts": [],
+        "dataset_boards": [graded, older, empty],
+        "dataset_attempts": [graded],
+        "leaderboard_task_totals": [older],
+    }
+    asked: dict[str, set] = {}
+    stored: set[tuple] = set()
+    locked: list = []
+    older_rows: list[str] = []
+
+    async def scalars(statement):
+        """The owners in each table *statement* reads."""
+        arms = getattr(statement, "selects", [statement])
+        names = [arm.get_final_froms()[0].name for arm in arms]
+        older_rows.extend(
+            _sql(arm)
+            for arm, name in zip(arms, names, strict=True)
+            if name == "leaderboard_task_totals"
+        )
+        return [owner_id for name in names for owner_id in held[name]]
+
+    @asynccontextmanager
+    async def begin():
+        """No transaction."""
+        yield
+
+    @asynccontextmanager
+    async def sessions():
+        """One stub session."""
+        yield SimpleNamespace(scalars=scalars, begin=begin)
+
+    async def store(session, owner, families):
+        """Replace the owner's older rows with its attempts, if it has any."""
+        held["leaderboard_task_totals"] = []
+        if owner[1] in held["dataset_attempts"]:
+            stored.add(owner)
+        return owner in stored
+
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "BOARD_OWNERS",
+        [_kind("benchmark", asked), _kind("dataset", asked)],
+    )
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "with_creators",
+        AsyncMock(side_effect=lambda session, held: sorted((*o, "") for o in held)),
+    )
+    monkeypatch.setattr(
+        leaderboard_totals, "stored_creators", AsyncMock(return_value=set())
+    )
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "stored_owners",
+        AsyncMock(side_effect=lambda session, wanted: set(wanted) & stored),
+    )
+    monkeypatch.setattr(leaderboard_totals, "store_owner_totals", store)
+    monkeypatch.setattr(
+        leaderboard_totals,
+        "lock_owners",
+        AsyncMock(side_effect=lambda session, ids: locked.extend(ids)),
+    )
+
+    with caplog.at_level(logging.INFO, logger=leaderboard_totals.logger.name):
+        assert await leaderboard_totals.backfill_task_totals(sessions) == 1
+        assert sorted(locked) == sorted([graded, older])
+        assert asked == {"benchmark": {bare}, "dataset": {graded, older, empty}}
+        # A creator's rows are their own: they say nothing of the dataset's own scope.
+        for sql in older_rows:
+            assert "leaderboard_task_totals.creator = ''" in sql
+        assert len(older_rows) == 2
+        locked.clear()
+        assert await leaderboard_totals.backfill_task_totals(sessions) == 0
+        assert locked == []
+        # Its first attempt makes it an owner to store at the next start.
+        held["dataset_attempts"].append(empty)
+        assert await leaderboard_totals.backfill_task_totals(sessions) == 1
+        assert locked == [empty]
+    counts = [re.search(r"owners=\d+ stored=\d+", line) for line in caplog.messages]
+    assert [found[0] for found in counts if found] == [
+        "owners=2 stored=1",
+        "owners=0 stored=0",
+        "owners=1 stored=1",
+    ]
+
+
+def _line(statement: Any) -> str:
+    """*statement*'s SQL on one line, its run group and unnamed task aliases alike."""
+    sql = re.sub(r"\s+", " ", _sql(statement)).replace("scored_group", "run_groups")
+    return re.sub(r"\btasks_\d+", "tasks_n", sql)
+
+
+def _alone(table: Any, clause: Any) -> str:
+    """*clause* as a statement reading *table* states it."""
+    one = sa.select(sa.literal(1)).select_from(table)
+    return _line(one.where(clause)).split(" WHERE ", 1)[1]
+
+
+#: What every read of an owner's attempts keeps.
+KEPT = [
+    "trial_outcomes.eligible",
+    "job_submissions.kind = 'harbor_run'",
+    "job_submissions.purged_at IS NULL",
+]
+
+
+def _asks_only(sql: str, conditions: list[str]) -> None:
+    """Check that *sql*'s own WHERE, outside any bracket, is *conditions* joined by AND,
+    in any order."""
+    where = next(
+        sql[mark.end() :]
+        for mark in re.finditer(" WHERE ", sql)
+        if sql.count("(", 0, mark.start()) == sql.count(")", 0, mark.start())
+    )
+    for condition in conditions:
+        assert condition in where, condition
+        where = where.replace(condition, "", 1)
+    assert where.split() == ["AND"] * (len(conditions) - 1)
+
+
+@pytest.mark.parametrize(
+    "visibility,closed,submitter,owner_only,shared,expected",
+    [
+        ("private", None, "other", True, False, False),
+        ("private", None, "owner", True, False, True),
+        ("private", None, "other", False, False, True),
+        ("public", None, "owner", True, False, False),
+        ("public", None, "other", False, False, False),
+        ("public", None, "other", False, True, True),
+        ("public", "archived_at", "other", True, False, False),
+        ("public", "deletion_started_at", "owner", True, False, True),
+    ],
+)
+def test_backfill_respects_owner_only_groups(
+    monkeypatch, visibility, closed, submitter, owner_only, shared, expected
+):
+    """A hidden owner-only run cannot keep an empty benchmark in the start pass."""
+    benchmark = CustomBenchmark(
+        benchmark_id=uuid4(), owner_id="owner", visibility=visibility
+    )
+    if visibility == "public":
+        benchmark.published_at = datetime(2026, 12, 23, tzinfo=UTC)
+    if closed:
+        setattr(benchmark, closed, datetime(2026, 12, 24, tzinfo=UTC))
+    group = RunGroup(
+        custom_benchmark_id=benchmark.benchmark_id,
+        submitted_by=submitter,
+        owner_only=owner_only,
+    )
+    # The evaluator cannot run the sharing subqueries. The full SQL is checked below.
+    monkeypatch.setattr(
+        leaderboard_groups, "shared_group", Mock(return_value=sa.literal(shared))
+    )
+    statement = leaderboard_groups.attempted_benchmarks([benchmark.benchmark_id])
+    job = JobSubmission(job_id=uuid4(), kind="harbor_run")
+    attempt = TrialOutcome(
+        job_id=job.job_id, root_agent_job_id=job.job_id, eligible=True
+    )
+    assert passes((benchmark, group, job, attempt), statement) is expected
+
+
+def test_an_attempt_the_backfill_looks_for_is_one_the_full_read_counts():
+    """Each kind's check asks only what the owner's full read asks as well, so it never
+    leaves an owner that read would store; a published benchmark's runs are shared."""
+    owner_id = uuid4()
+    attempted = {board.kind: board.attempted for board in analyze_stats.BOARD_OWNERS}
+    principal = Principal(user_id="u1", email="u1@x.test", role=Role.CONTRIBUTOR)
+    scopes = {
+        "dataset": community_scope(owner_id),
+        "benchmark": private_group_scope(owner_id, "u1", principal),
+    }
+    assert attempted.keys() == scopes.keys()
+    public = _alone(Trial, public_task_trial_clause())
+    shared = _alone(RunGroup, shared_group(None, RunGroup))
+    live = _alone(CustomBenchmark, public_benchmark())
+    allowed = (
+        "(run_groups.owner_only IS false OR "
+        "run_groups.submitted_by = custom_benchmarks.owner_id)"
+    )
+    asked = {
+        "dataset": [
+            f"({public})",
+            *KEPT,
+            f"canonical_dataset_tasks.dataset_id = ANY (ARRAY['{owner_id}'])",
+        ],
+        "benchmark": [f"(NOT ({live}) AND {allowed} OR {shared})", *KEPT],
+    }
+    counted = {"dataset": [*KEPT, public], "benchmark": [*KEPT, live, shared]}
+    for kind, scope in scopes.items():
+        check = _line(attempted[kind]([owner_id]))
+        _asks_only(check, asked[kind])
+        full = _line(_scoped_stored_trials(scope, Trial.trial_id))
+        for condition in counted[kind]:
+            assert condition in full, condition
+    # A run's attempt is found by the job its lineage began in, as a retry or a regrade
+    # keeps it, and is purged with the job that made it.
+    for join in (
+        "trial_outcomes.root_agent_job_id = group_job_membership.job_id",
+        "job_submissions.job_id = trial_outcomes.job_id",
+    ):
+        assert f" ON {join} " in check, join
+
+
+def test_a_page_not_built_is_woken_for_the_attempts_it_counts():
+    """A contributor's or configuration's change finds the datasets with no built rounds
+    by the same attempts as the backfill's check, and by nothing else."""
+    conditions = [
+        f"({_alone(Trial, public_task_trial_clause())})",
+        *KEPT,
+        "(trial_outcomes.contributor_user_id = ANY (ARRAY['u1'])"
+        " OR trials.evaluation_config_digest = ANY (ARRAY['c1']))",
+        "NOT (EXISTS (SELECT * FROM stored_dataset_rounds"
+        " WHERE stored_dataset_rounds.dataset_id = canonical_dataset_tasks.dataset_id"
+        " AND stored_dataset_rounds.stored_at IS NOT NULL))",
+    ]
+    _asks_only(_line(unbuilt_boards_showing(["u1"], ["c1"])), conditions)
 
 
 def _sql(statement) -> str:
@@ -246,10 +498,12 @@ def _private_store(fail: tuple | None = None) -> tuple:
         yield SimpleNamespace(begin=begin, execute=execute)
 
     async def store(session, owner, families):
-        """Record a store of *families* (None for whole), or fail for *fail*."""
+        """Record a store of *families* (None for whole) that finds attempts, or fail
+        for *fail*."""
         if owner == fail:
             raise RuntimeError("boom")
         log["stored"].append((owner, families))
+        return True
 
     async def lock(session, owner_ids):
         """Record the lock."""
@@ -337,11 +591,7 @@ async def test_the_start_pass_stores_creators_unstored_private_families(monkeypa
     monkeypatch.setattr(
         leaderboard_totals,
         "BOARD_OWNERS",
-        [
-            SimpleNamespace(
-                kind="dataset", tables=[LeaderboardTaskTotals], owner_column="owner_id"
-            )
-        ],
+        [_kind("dataset", {})],
     )
     monkeypatch.setattr(
         leaderboard_totals,

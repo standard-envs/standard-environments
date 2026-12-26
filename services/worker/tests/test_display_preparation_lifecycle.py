@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from pydantic import SecretStr
 
+from ge_api.services.score_projection import PROJECT_QUEUED
 from ge_api.settings import ApiSettings
 from ge_core.config import GcpBatchSettings, TemporalSettings
 from ge_worker import main
@@ -646,6 +647,32 @@ async def test_each_job_worker_re_keys_recent_trials_once_as_it_starts(
         if not running.done():
             running.cancel()
         await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_a_failed_start_pass_is_logged_as_the_whole_pass(lifecycle, caplog):
+    """The score worker's start pass has two halves that log their own failures, so its
+    line at shutdown names the pass, not the queue half, which may have gone through."""
+    lifecycle.settings.serves = ["scores"]
+    ran = asyncio.Event()
+
+    def fail(*_args: object) -> None:
+        """Fail the pass, after noting that it ran."""
+        ran.set()
+        raise RuntimeError("database gone")
+
+    lifecycle.project_queued.side_effect = fail
+    caplog.set_level(logging.WARNING, logger="ge_worker")
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(ran.wait(), 2)
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    assert "score worker start pass failed type=RuntimeError" in caplog.text
+    assert PROJECT_QUEUED not in caplog.text
 
 
 async def test_a_failed_rekey_is_retried_after_backoff_until_it_moves(

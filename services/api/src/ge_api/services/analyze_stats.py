@@ -141,6 +141,7 @@ from ge_api.services.custom_benchmark_run_scores import (
 from ge_api.services.dataset_groups import readable_group, score_saved_group
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
+    attempted_datasets,
     community_scope,
     creator_scope,
     eligible_round_trials,
@@ -156,6 +157,7 @@ from ge_api.services.leaderboard_evidence_parts import (
 )
 from ge_api.services.leaderboard_groups import (
     OUTSIDE,
+    attempted_benchmarks,
     benchmark_member_families,
     group_rows,
     merged_field_label,
@@ -4134,6 +4136,8 @@ class BoardOwner:
     owner_column: str
     #: The owner's column on `LeaderboardGroup`, which a saved group's watch reads.
     saved_column: str
+    #: Those of these owners with an attempt their totals would hold, in one read.
+    attempted: Callable[[Sequence[UUID]], sa.Select[tuple[UUID]]]
 
 
 async def _benchmark_boards(
@@ -4388,6 +4392,7 @@ BOARD_OWNERS = (
         (AnalyzeGroupStats, AnalyzeJudgeStats, AnalyzeModelStats),
         "benchmark_id",
         "custom_benchmark_id",
+        attempted_benchmarks,
     ),
     BoardOwner(
         "dataset",
@@ -4402,6 +4407,7 @@ BOARD_OWNERS = (
         ),
         "dataset_id",
         "dataset_id",
+        attempted_datasets,
     ),
 )
 

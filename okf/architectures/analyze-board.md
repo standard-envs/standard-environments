@@ -157,8 +157,8 @@ whose saved tasks are unavailable, keeps no row. The score worker's start runs
 (`computed_at` null, as the migration leaves every setup) and with no row; a setup whose
 build stored nothing is left for a change to mark. No read marks such a setup since
 2026-11-16, so a backfill that fails tries again on a failure-only doubling wait
-(`retry_beside`) until it commits. A start-up step before it that fails (`project_queued`) arms
-the same retry of the whole start-up projection, so the backfill still runs.
+(`retry_beside`) until it commits. A repair before it that fails (`project_queued`) arms
+the same retry of the pass's repairs, so the backfill still runs.
 
 A REST read serves the stored page when the reader may read everything it covers
 (`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
@@ -375,7 +375,7 @@ the commit (see "Marks and the rebuild"). The writers:
   family does when every row the commit queued is `drain_only` (STA-316's access triggers,
   below); until
   2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
-  start-up pass, which marks every dataset with tasks once for the round registry after its families)
+  start-up pass, which marks every dataset with tasks once for the round registry before its families)
   project queued families and mark the same way. Both first drop, in one
   pass over the whole queue, the rows of every family with only family-wide rows and no
   trial, Harbor job or stored trial or job outcome.
@@ -1008,7 +1008,7 @@ one more entry in that tuple. All three run through one marking helper (`_mark_p
 reads every stored page: Standard boards (`analyze_group_stats`) and each model setup's stored
 row (every `SETUP_KINDS` table), whose setup it also dirties for its owner's rebuild. The first
 two checks inspect inline evidence; newly split pages were built after those rules and carry
-their samples in parts instead. Before the pages, `project_queued` also runs
+their samples in parts instead. After the pages, `project_queued` also runs
 `score_projection.queue_unstarted_receipts`, queueing once each
 family whose stored usage still lists a receipt from an execution that never started its agent.
 Since 2026-10-28 the row also stores what Zero and the REST reader need without a computation:
@@ -1359,9 +1359,11 @@ benchmark's owner lock and removes them again: a drain that held that lock acros
 committed rows the delete could not see, and a drain after it finds no run groups to read.
 Zero does not publish the table.
 
-Each process's start pass (`score_projection._project_queued`, after its other backfills)
-runs `leaderboard_totals.backfill_task_totals`: every owner holding a row in any of its kind's
-board tables that is unstored (`stored_owners`) is stored whole, and each creator on those
+Each process's start pass (`score_projection._repair_stored`, after its other backfills
+and before the queue) runs
+`leaderboard_totals.backfill_task_totals`: of the owners holding a row in any of its kind's
+board tables, each unstored one (`stored_owners`) that has an attempt to store, or rows of an
+older version to replace, is stored whole, and each creator on those
 datasets missing from `stored_creators` has their creator rows replaced from their private
 families and recorded in `leaderboard_totals_creators` (`_store_gap` ->
 `_sync_unstored_creators`, even when the creator holds no private family), skipping already-synced
@@ -1371,11 +1373,28 @@ owner is done in its own commit under the owner lock the drain takes
 leaves the rest for the next start. Every published dataset has a rounds header row by then
 (`backfill_dataset_headers` runs first). A benchmark with no board row yet is skipped, and is
 stored whole once a drain's `mark_family_boards` returns it (a setup or a `/rounds` change).
+One read per kind finds the owners with an attempt (`_storable`, `BoardOwner.attempted`; since
+2026-12-24). An owner without one keeps no totals row, so before that each start picked it
+again, read it whole and stored nothing (a start that day picked 399 owners in 49 s). Its
+first qualifying attempt lets the next start pick it unless a drain has stored it.
+`attempted` requires an eligible outcome from an unpurged Harbor run. For a dataset,
+the trial must pass `public_task_trial_clause` and match a member through `_member_trials`.
+For a benchmark, the outcome's root agent job must belong to one of its run groups.
+If the benchmark is public, unarchived and not being deleted, the group must pass
+`shared_group(None)`, which excludes owner-only groups, groups with draft revisions
+and groups containing an unapproved generated task. Otherwise, an owner-only group
+qualifies only if the benchmark owner submitted it. The full read leaves out more,
+for example a regrade whose
+first run is outside the owner, and on a benchmark a regrade that crosses a private version, a
+run its owner may not read, a task or version that is not one of the run's slots, and every run
+once the owner's account is gone. An owner with only such attempts is still picked at each
+start and stores nothing.
 A failure is logged per owner and the pass goes on; it logs
-`leaderboard totals backfill owners= stored= ms=`, then raises the first failure, so
-`project_queued` arms its one retry, which stores only the owners still unstored. The
+`leaderboard totals backfill owners= stored= ms=`, the owners and creators it picked and how
+many of them it stored, then raises the first failure, so
+`project_queued` arms one retry of its repairs, which stores only the owners still unstored. The
 migration to these columns empties the table, which nothing read, so the first start pass
-after it refills every owner. STA-254's migration (`20261202_leaderboard_totals_sparse_creators`)
+after it refills every owner with an attempt. STA-254's migration (`20261202_leaderboard_totals_sparse_creators`)
 deletes every creator row, so the next start pass stores only their private families. Its
 downgrade deletes them again, since the older start pass takes any creator with rows as
 stored and stores only rowless ones whole. STA-326's migration

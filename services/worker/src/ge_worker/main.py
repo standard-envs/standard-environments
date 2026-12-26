@@ -739,7 +739,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
     from ge_api.services.relay_lapses import relay_lapses
     from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.run_list_rows import run_list_rows
-    from ge_api.services.score_projection import project_queued
+    from ge_api.services.score_projection import START_PASS, project_queued
     from ge_api.services.se_key_access import run_gateway_sync
     from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
     from ge_api.services.trial_records import refresh_stale_records
@@ -1152,7 +1152,7 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
                         task.cancel()
                 await listener.close()
                 for label, pass_task in (
-                    ("score projection of queued changes", score_leftovers),
+                    (START_PASS, score_leftovers),
                     *((label, task) for task, label in passes.items()),
                     ("provider events", provider_events),
                     ("plugin triggers", plugin_triggers),
@@ -1213,7 +1213,7 @@ async def serve_scores(
     factory: WorkerFactory | None = None,
 ) -> None:
     """Serve the score queue alone until stopped, after one pass over what is queued."""
-    from ge_api.services.score_projection import project_queued
+    from ge_api.services.score_projection import START_PASS, project_queued
 
     sessionmaker = get_sessionmaker(database_settings(settings, get_api_settings()))
     stop = asyncio.Event()
@@ -1258,8 +1258,7 @@ async def serve_scores(
                 finished = await asyncio.gather(leftovers, return_exceptions=True)
                 if isinstance(finished[0], Exception):
                     logger.warning(
-                        "score projection of queued changes failed type=%s",
-                        type(finished[0]).__name__,
+                        "%s failed type=%s", START_PASS, type(finished[0]).__name__
                     )
     finally:
         set_rebuild_starter(None)

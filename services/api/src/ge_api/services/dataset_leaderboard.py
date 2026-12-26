@@ -296,13 +296,38 @@ def community_scope(dataset_id: UUID) -> RoundScope:
     )
 
 
+def _datasets_counting(*only: sa.ColumnElement[bool]) -> sa.Select[tuple[UUID]]:
+    """The dataset of each eligible trial its live leaderboard counts, a returned fork's
+    and an older version's too, of the trials and datasets *only* keeps."""
+    ran = run_family("ran_task")
+    pinned = sa.orm.aliased(Task, name="pinned_task")
+    trials = (
+        sa.select(CanonicalDatasetTask.dataset_id)
+        .select_from(TrialOutcome)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+    )
+    return _member_trials(trials, ran, pinned).where(
+        TrialOutcome.eligible,
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        JobSubmission.purged_at.is_(None),
+        public_task_trial_clause(),
+        *only,
+    )
+
+
+def attempted_datasets(dataset_ids: Collection[UUID]) -> sa.Select[tuple[UUID]]:
+    """Those of *dataset_ids* whose community pool holds an attempt, in one read."""
+    return _datasets_counting(
+        CanonicalDatasetTask.dataset_id == sa.any_(uuid_array(dataset_ids))
+    ).distinct()
+
+
 def unbuilt_boards_showing(
     users: Collection[str], configs: Collection[str]
 ) -> sa.Select[tuple[UUID]]:
     """Datasets with no built rounds header whose live leaderboard counts a trial of one
     of these contributors or configurations; no stored row can name them."""
-    ran = run_family("ran_task")
-    pinned = sa.orm.aliased(Task, name="pinned_task")
     named: list[sa.ColumnElement[bool]] = []
     if users:
         # Review finding (unindexed contributor read in a profile write) shown invalid:
@@ -316,20 +341,7 @@ def unbuilt_boards_showing(
         StoredDatasetRounds.dataset_id == CanonicalDatasetTask.dataset_id,
         StoredDatasetRounds.stored_at.is_not(None),
     )
-    trials = (
-        sa.select(CanonicalDatasetTask.dataset_id)
-        .select_from(TrialOutcome)
-        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
-        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-    )
-    return _member_trials(trials, ran, pinned).where(
-        sa.or_(*named),
-        TrialOutcome.eligible,
-        JobSubmission.kind == HARBOR_RUN_KIND,
-        JobSubmission.purged_at.is_(None),
-        public_task_trial_clause(),
-        ~built,
-    )
+    return _datasets_counting(sa.or_(*named), ~built)
 
 
 def creator_scope(dataset_id: UUID, creator_id: str) -> RoundScope:

@@ -1,0 +1,98 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:44:39.862925Z"
+  kind: reread
+  status: pass
+  method: "Read the five passages that name the start pass (setups backfill, round registry marks, page checks, board sections, totals backfill) against _repair_stored, _project_queued, _mark_pages, backfill_board_sections and backfill_task_totals. The rest of the note was not re-read."
+  details: "The repairs run before the queue is projected, and a failed repair retries the repairs, not the whole pass."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:44:43.018371Z"
+  kind: reread
+  status: pass
+  method: "Read the sentinel paragraph against _project_queued and queue_stale_sentinels. The rest of the note was not re-read."
+  details: "queue_stale_sentinels is still the first queue step, now after the repairs."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:44:45.967831Z"
+  kind: reread
+  status: pass
+  method: "Read the startup timing paragraph (STA-462) against project_queued, startup_pass and run_startup_reconcile_pass. The rest of the note was not re-read."
+  details: "The step lines are the same; the repairs' lines now come before the queue steps'."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:49:14.082300Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md and zero-display-sync.md changed. Searched for project_queued, start-up pass, start pass, startup pass, _project_families, backfill_ and score worker: two lines matched and were read. Line 148's startup pass is the control worker's campaign and comparison recovery, not the score worker's start pass; line 234 only has the words 'The start passes it'. The rest of the note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:49:17.238776Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because zero-display-sync.md changed. Searched for project_queued, start-up pass, start pass, startup pass, _project_families, backfill_ and score worker: 0 lines matched. The note was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T18:57:28.234434Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass passage (from 'Every queue row' to 'takes them one family per commit') against project_queued, _repair_stored, _project_queued and retry_beside. The minute and the hours are from the live step lines of 2026-12-24 (repairs 53 s, _project_families 7,310 s). The rest of the note was not re-read."
+  details: "The start pass repairs stored boards, counts and totals first and projects the queue second; each half logs its failure and retries alone."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T20:57:57.997560Z"
+  kind: reread
+  status: pass
+  method: "Read the totals backfill passage (from 'Each process's start pass' to STA-326's triggers) after its last edit against backfill_task_totals, _storable, _store_gap, store_owner_totals, attempted_datasets, attempted_benchmarks and the full read's scopes (community_scope, _group_round_scope, _scoped_stored_trials, owner_scope). The rest of the note was not re-read."
+  details: "The backfill picks an unstored owner only when it has an attempt or older rows; the log counts picked and stored owners apart."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T20:58:00.955524Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass passage (from 'Every queue row' to 'takes them one family per commit') after its last edit against _repair_stored and backfill_task_totals. The 53 s and 49 s are one start's live step lines of 2026-12-24. The rest of the note was not re-read."
+  details: "The totals backfill leaves out an owner with no attempt to store."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T20:58:03.744493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard_groups.py gained attempted_benchmarks. Searched for backfill_task_totals, backfill_reader_totals, start pass, start-up pass, startup pass, BOARD_OWNERS, BoardOwner, store_owner_totals, _store_gap, stored_owners, unbuilt_boards_showing, private_group_scope and attempted_: 0 lines matched. The note was not re-read."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T20:58:03.744493Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard_groups.py gained attempted_benchmarks. Searched for backfill_task_totals, backfill_reader_totals, start pass, start-up pass, startup pass, BOARD_OWNERS, BoardOwner, store_owner_totals, _store_gap, stored_owners, unbuilt_boards_showing, private_group_scope and attempted_: 0 lines matched. The note was not re-read."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T20:58:06.307535Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard_groups.py gained attempted_benchmarks. Searched for backfill_task_totals, backfill_reader_totals, start pass, start-up pass, startup pass, BOARD_OWNERS, BoardOwner, store_owner_totals, _store_gap, stored_owners, unbuilt_boards_showing, private_group_scope and attempted_: 9 lines matched. The passages around them in decisions 1, 7, 8 and 9 were read, and of the two in the later sections only the matching line: backfill_reader_totals still runs after backfill_task_totals and is unchanged. The rest of the note was not re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T20:58:08.933579Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard_groups.py gained attempted_benchmarks and unbuilt_boards_showing now shares its select with attempted_datasets. Searched for backfill_task_totals, backfill_reader_totals, start pass, start-up pass, startup pass, BOARD_OWNERS, BoardOwner, store_owner_totals, _store_gap, stored_owners, unbuilt_boards_showing, private_group_scope and attempted_: 7 lines matched. The paragraph on unbuilt_boards_showing and the one on the start pass's retry were read: the statement asks the same conditions as before. Of the other matches only the matching line was read, the rest of the note not at all."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T20:58:13.262613Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because leaderboard_groups.py gained attempted_benchmarks. Searched for backfill_task_totals, backfill_reader_totals, start pass, start-up pass, startup pass, BOARD_OWNERS, BoardOwner, store_owner_totals, _store_gap, stored_owners, unbuilt_boards_showing, private_group_scope and attempted_: 5 lines matched; the passages on private_group_scope and on a live published benchmark's shared scope were read, and private_group_scope is unchanged. The rest of the note was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/start-pass-ends"
+  at: "2026-12-24T21:10:15.360232Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass passage (from 'Every queue row' to 'release that changes Zero') again after its last edit against project_queued, START_PASS and the worker's two shutdown lines in ge_worker/main.py. The rest of the note was not re-read."
+  details: "The worker's line at shutdown names the whole start pass, not the queue half."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/start-pass-ends"
+  at: "2026-12-26T02:10:20.261443Z"
+  kind: reread
+  status: pass
+  method: "Read the totals backfill paragraph against _storable, attempted_datasets, attempted_benchmarks, group_job_membership, shared_group and run_group_evidence_for. The rest of the note was not rechecked."
+  details: "The benchmark selector now excludes other submitters\u2019 owner-only groups outside live publication. Live public benchmarks still require shared groups."

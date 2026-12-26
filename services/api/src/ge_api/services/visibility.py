@@ -104,7 +104,14 @@ def run_group_evidence_allowed(
     principal: QueryViewer, group: Any = RunGroup
 ) -> sa.ColumnElement[bool]:
     """Owner-only group metadata is visible only to its submitting principal."""
-    return sa.or_(group.owner_only.is_(False), group.submitted_by == principal.user_id)
+    return run_group_evidence_for(principal.user_id, group)
+
+
+def run_group_evidence_for(
+    user_id: str | sa.SQLColumnExpression[str], group: Any = RunGroup
+) -> sa.ColumnElement[bool]:
+    """Apply group privacy to a viewer ID or the owner column of a joined benchmark."""
+    return sa.or_(group.owner_only.is_(False), group.submitted_by == user_id)
 
 
 def trial_evidence_allowed(

@@ -85,7 +85,7 @@ from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.leaderboard_sources import fetch_rows
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import canonical_run_group_digest
-from ge_api.services.run_visibility import pinned_version_of
+from ge_api.services.run_visibility import HARBOR_RUN_KIND, pinned_version_of
 from ge_api.services.score_state import scores_state
 from ge_api.services.task_access import (
     QueryViewer,
@@ -97,6 +97,7 @@ from ge_api.services.task_access import visible_to as task_visible_to
 from ge_api.services.visibility import (
     public_task_trial_clause,
     run_group_evidence_allowed,
+    run_group_evidence_for,
     trial_evidence_allowed,
     visible_to,
 )
@@ -128,6 +129,40 @@ def saved_groups(stored: list[dict[str, Any]]) -> list[LeaderboardComparisonGrou
                 group_id=LEGACY_GROUP_ID, name="Group 1", legacy=True
             )
         ]
+    )
+
+
+def attempted_benchmarks(benchmark_ids: Sequence[UUID]) -> sa.Select[tuple[UUID]]:
+    """Benchmark IDs with a candidate attempt in a shared group when live public,
+    otherwise in a group open to the owner under the owner-only rule."""
+    launched = group_job_membership(
+        group_ids=sa.select(RunGroup.group_id).where(
+            RunGroup.custom_benchmark_id == sa.any_(uuid_array(benchmark_ids))
+        )
+    )
+    return (
+        sa.select(CustomBenchmark.benchmark_id)
+        .select_from(launched)
+        .join(RunGroup, RunGroup.group_id == launched.c.group_id)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == RunGroup.custom_benchmark_id,
+        )
+        .join(TrialOutcome, TrialOutcome.root_agent_job_id == launched.c.job_id)
+        .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
+        .where(
+            TrialOutcome.eligible,
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.purged_at.is_(None),
+            sa.or_(
+                sa.and_(
+                    ~public_benchmark(),
+                    run_group_evidence_for(CustomBenchmark.owner_id),
+                ),
+                shared_group(None, RunGroup),
+            ),
+        )
+        .distinct()
     )
 
 
