@@ -415,6 +415,75 @@ async def test_drain_batches_multi_family_and_falls_back_on_batch_error(
 
 
 @pytest.mark.asyncio
+async def test_mark_and_dequeue_batch_scopes_run_finished_to_closed_owners(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In a mixed multi-family batch, `run_finished=True` applies only to owners of
+    families whose run closed, never to unrelated marked owners."""
+    closed_owner = ("benchmark", uuid4())
+    other_owner = ("benchmark", uuid4())
+    run_id = uuid4()
+    job_a, job_b = uuid4(), uuid4()
+    plan_closed = score_projection._Plan(
+        rows=[SimpleNamespace(queue_id=1, drain_only=False, queued_at=None)],
+        jobs={job_a},
+        holds=True,
+        closed={run_id},
+        marks={("o", "closed")},
+    )
+    plan_other = score_projection._Plan(
+        rows=[SimpleNamespace(queue_id=2, drain_only=False, queued_at=None)],
+        jobs={job_b},
+        holds=True,
+        marks_family=True,
+        marks={("o", "other")},
+    )
+    asks: list[tuple[set[object], bool]] = []
+
+    def _capture_rebuilds(
+        _s, owners, *, run_finished=False, cause=None, causes=None
+    ) -> None:
+        """Record each `request_rebuilds` owner set and its `run_finished` flag."""
+        asks.append((set(owners), bool(run_finished)))
+
+    async def _fake_marks(_s, families, **_kw):
+        """Return distinct owners for the closed and unrelated families."""
+        fset = set(families)
+        if ("o", "closed") in fset:
+            return {closed_owner: {("o", "closed")}}
+        return {other_owner: {("o", "other")}}
+
+    monkeypatch.setattr(
+        publication_ranking, "refresh_publication_run_counts", AsyncMock()
+    )
+    monkeypatch.setattr(
+        canonical_task_counts, "refresh_canonical_task_counts", AsyncMock()
+    )
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", _fake_marks)
+    monkeypatch.setattr(leaderboard_totals, "store_task_totals", AsyncMock())
+    monkeypatch.setattr(analyze_rebuild, "request_rebuilds", _capture_rebuilds)
+    monkeypatch.setattr(score_projection, "_dequeue", AsyncMock())
+
+    tally = score_projection._Tally(
+        board=score_projection.DrainBoardTiming(lambda: 0.0),
+        line=score_projection._DrainLine(lambda: 0.0),
+    )
+    await score_projection._mark_and_dequeue_batch(
+        _fake_session(),
+        [
+            (("o", "closed"), plan_closed, None),
+            (("o", "other"), plan_other, None),
+        ],
+        tally,
+    )
+
+    finished_seen = {o for owners, fin in asks if fin for o in owners}
+    non_finished_seen = {o for owners, fin in asks if not fin for o in owners}
+    assert finished_seen == {closed_owner}
+    assert non_finished_seen == {other_owner}
+
+
+@pytest.mark.asyncio
 async def test_remove_benchmark_share_reuses_resolved_families(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

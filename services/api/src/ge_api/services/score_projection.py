@@ -1645,9 +1645,9 @@ async def _mark_and_dequeue_batch(
 
     totals_held: dict[tuple[str, UUID], set[tuple[str, str]]] = {}
     scored_families: set[tuple[str, str]] = set()
-    all_owners: list[tuple[str, UUID]] = []
+    finished_owners: list[tuple[str, UUID]] = []
+    other_owners: list[tuple[str, UUID]] = []
     all_causes: dict[tuple[str, UUID], set[str]] = {}
-    any_closed = False
     # Coalesce plain family-wide marks (no ended run) into one read.
     plain_family: list[tuple[tuple[str, str], _Plan]] = []
     for (org, name), plan, projected in batch:
@@ -1660,7 +1660,6 @@ async def _mark_and_dequeue_batch(
             and (plan.holds or plan.closed)
         ):
             plain_family.append(((org, name), plan))
-            any_closed |= bool(plan.closed)
             continue
         settled = None
         if (
@@ -1686,7 +1685,6 @@ async def _mark_and_dequeue_batch(
             )
             note_held_scores(session, held)
         elif plan.holds or plan.closed:
-            any_closed |= bool(plan.closed)
             if plan.marks_family:
                 changed_owners = await mark_family_boards(session, {(org, name)})
                 ended_owners = await mark_family_boards(
@@ -1710,7 +1708,10 @@ async def _mark_and_dequeue_batch(
                     all_causes.setdefault(owner, set()).add(
                         "run_completion" if plan.closed else "score_data"
                     )
-        all_owners.extend(owners)
+        if plan.closed:
+            finished_owners.extend(owners)
+        else:
+            other_owners.extend(owners)
         for owner in [*held, *owners]:
             totals_held.setdefault(owner, set()).add((org, name))
 
@@ -1718,8 +1719,8 @@ async def _mark_and_dequeue_batch(
         plain_set = {family for family, _ in plain_family}
         removal_set = {family for family, plan in plain_family if plan.removes}
         score_set = plain_set - removal_set
+        closed_set = {family for family, plan in plain_family if plan.closed}
         plain_owners = await mark_family_boards(session, plain_set)
-        all_owners.extend(plain_owners)
         owner_items = (
             plain_owners.items()
             if isinstance(plain_owners, dict)
@@ -1729,6 +1730,10 @@ async def _mark_and_dequeue_batch(
             matched = set(owner_fams) & plain_set
             effective = matched or plain_set
             totals_held.setdefault(owner, set()).update(effective)
+            if effective & closed_set:
+                finished_owners.append(owner)
+            else:
+                other_owners.append(owner)
             if effective & removal_set:
                 all_causes.setdefault(owner, set()).add("removal")
             if effective & score_set:
@@ -1736,7 +1741,22 @@ async def _mark_and_dequeue_batch(
 
     with _lap(tally.laps, "totals"):
         await store_task_totals(session, totals_held, scored_families)
-    request_rebuilds(session, all_owners, run_finished=any_closed, causes=all_causes)
+    if finished_owners:
+        request_rebuilds(
+            session,
+            finished_owners,
+            run_finished=True,
+            causes={o: all_causes[o] for o in finished_owners if o in all_causes},
+        )
+    if other_owners:
+        request_rebuilds(
+            session,
+            other_owners,
+            run_finished=False,
+            causes={o: all_causes[o] for o in other_owners if o in all_causes},
+        )
+    if not finished_owners and not other_owners:
+        request_rebuilds(session, [], run_finished=False, causes=all_causes)
     ids = [row.queue_id for _, plan, _ in batch for row in plan.rows]
     await _dequeue(session, ids)
 
