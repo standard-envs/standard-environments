@@ -459,13 +459,16 @@ def test_a_copy_is_missing_only_when_its_latest_row_says_so(tmp_path):
         {"source": "/app/lost", "destination": "b", "status": "failed"},
         {"source": "/app/half", "destination": "c", "status": "failed"},
         {"source": "/app/half", "destination": "d", "status": "ok"},
+        {"source": "/app/main", "destination": "e", "status": "ok"},
+        # Harbor keeps the first artifact at a destination and skips the next.
+        {"source": "/app/world", "destination": "e", "status": "skipped"},
     ]
     (tmp_path / "artifacts" / "manifest.json").write_text(json.dumps(rows))
 
     read = read_start_report(tmp_path, tmp_path)
 
     assert read is not None
-    assert read["missing_files"] == ["/app/lost", "/app/half"]
+    assert read["missing_files"] == ["/app/lost", "/app/half", "/app/world"]
 
 
 def test_a_report_file_of_the_wrong_shapes_is_read_without_raising(tmp_path):

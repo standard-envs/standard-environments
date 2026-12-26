@@ -3324,8 +3324,9 @@ Ingest (`services/api/src/ge_api/services/results.py`) reads the files from the 
 Batch from both the agent's and the grader's, and keeps the result as `harbor_payload["_ge_start"]`,
 masked by the run's credential scrubber. A NUL, an unpaired surrogate or a NaN in it is replaced, so
 Postgres never refuses the trial's row (`trial_records.storable`). It adds each artifact whose latest
-manifest row for that service, source and destination says `absent` or `failed`, except the row every
-manifest has for Harbor's own `/logs/artifacts` when it is `absent`.
+manifest row for that service, source and destination says `absent`, `failed` or `skipped`, except the
+row every manifest has for Harbor's own `/logs/artifacts` when it is `absent`. Harbor skips an artifact
+whose place in the trial folder another one already took, or that its folder's `exclude` left out.
 A part or row that is not an object, or that holds anything deeper than a list of plain values, as an
 uploaded run's file can, is skipped.
 

@@ -171,7 +171,8 @@ def _missing_files(trial_dir: TaskPath) -> list[str]:
         missing.extend(
             str(row.get("source"))
             for row in latest.values()
-            if row.get("status") in ("absent", "failed") and not _never_made(row)
+            if row.get("status") in ("absent", "failed", "skipped")
+            and not _never_made(row)
         )
     return list(dict.fromkeys(missing))
 
