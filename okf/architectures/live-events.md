@@ -1762,7 +1762,7 @@ authorization and durable evidence rules.
 - The release healer service runs `scripts/release_healer.py` either explicitly or from
   one coalesced `20m5s` one-shot `ge-release-healer-deadline.timer` armed by
   `.github/workflows/release-healer.yml` (`infra/beast/arm-release-healer.sh`) on `CI`
-  push `success` (actor `130847618`) or non-`success`/non-`skipped` `Build images`
+  push `success` (actor `130847618`) or non-`success`/non-`skipped` `Build images` from this repository
   completion (actor `130847618` or `vars.RELEASE_TRIGGER_ACTOR_ID` when set) on `main`.
   It has no recurring timer; a Build run that stays open with no `completed` event still
   needs an explicit start once GitHub closes it. The healer repairs eligible CI, Build

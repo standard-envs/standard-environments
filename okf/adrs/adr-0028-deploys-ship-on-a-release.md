@@ -128,7 +128,7 @@ failed that way while older commits sat built and unshipped.
 7. **Beast's release healer runs on a one-shot deadline from workflow events.**
    `.github/workflows/release-healer.yml` runs on `main` when `CI` finishes on a `push`
    with `success` for actor `130847618`, or when `Build images` finishes with a
-   conclusion other than `success` or `skipped` for actor `130847618` or
+   conclusion other than `success` or `skipped` from this repository for actor `130847618` or
    `vars.RELEASE_TRIGGER_ACTOR_ID` (when set). It runs `infra/beast/arm-release-healer.sh`
    on `beast` to replace any armed `ge-release-healer-deadline.timer` with a single
    `20m5s` one-shot `systemd-run --user --collect` timer that starts
