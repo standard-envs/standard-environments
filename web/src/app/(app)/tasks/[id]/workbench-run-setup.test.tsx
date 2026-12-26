@@ -90,7 +90,7 @@ describe("workbench run actions", () => {
   });
 
   /** Open the page of a version that comes with a start.sh, *tags* saying whether it holds a team. */
-  function openPackage(tags: readonly string[], agent = openRouterAgent("aider", "vendor/model")) {
+  function openPackage(tags: readonly string[], agent = openRouterAgent("aider", "vendor/model"), more: Partial<Task> = {}) {
     installFakeEventSource();
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const task: Task = {
@@ -99,7 +99,7 @@ describe("workbench run actions", () => {
       instruction: "Complete the task.", domain: "finance", state: "draft",
       harborVersion: "1.4", contributorId: "dev-contributor",
       updatedAt: "2026-09-02T12:00:00Z", apps: [], gate: [], gatePassed: false,
-      authorRunStatus: "not_applicable", provenance: "contributed",
+      authorRunStatus: "not_applicable", provenance: "contributed", ...more,
     };
     vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
       task, criteria: { aggregation: "weighted_mean", criteria: [] },
@@ -141,6 +141,12 @@ describe("workbench run actions", () => {
     // A refused start says why and keeps what was filled in.
     expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();
     expect(screen.getByLabelText("JUDGE value")).toHaveValue("claude-code");
+  });
+
+  it("asks for the judge as an ordinary run does when the task's own file lets the site grade", async () => {
+    openPackage([], undefined, { verifierModes: { task: "separate", steps: [] } });
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
+    expect(screen.getByRole("combobox", { name: "judge" })).toHaveDisplayValue("none — judge-graded runs finish unscored");
   });
 
   it("starts a team package's start.sh with the login picked for one agent in the team panel", async () => {

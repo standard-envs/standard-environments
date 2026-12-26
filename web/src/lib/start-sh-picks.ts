@@ -1,4 +1,4 @@
-import type { AgentCatalogModel, AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
+import type { AgentCatalogModel, AgentRosterEntry, Credential, RunTargetSelection, VerifierModes } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
 import type { StartEnvOptions } from "@/data/start-env-client";
 import type { Choices, Seat, SeatPick } from "@/data/team-plans-client";
@@ -133,12 +133,20 @@ function graderCanCall(source: JudgeSourceCatalog): boolean {
   return source.credentialRequired && !source.judgeRoutePrefix?.includes("/");
 }
 
-/** The judge picker of a start.sh run: the judges its grader can call, the logins its network reaches, none picked by itself. */
-export function startShJudge<Judge extends JudgePick>(judge: Judge, offer?: StartEnvOptions): Judge {
-  if (!offer) return judge;
-  const judgeSources = judge.judgeSources.filter(graderCanCall);
-  const judgeChoices = judge.judgeChoices.filter(({ id }) => offer.judge_logins.some((login) => login.credential_id === id));
+/** Whether a task's own file lets our grader grade what its start.sh leaves; the launch asks the same. */
+export function siteCanGrade(modes?: VerifierModes | null): boolean {
+  return modes?.task === "separate" && !modes.steps.length;
+}
+
+/** The judge picker of a start.sh run. Where the site grades it is the ordinary one, less the judges that take no login.
+ *  Else it holds the judges its grader can call and the logins its network reaches, none picked by itself. */
+export function startShJudge<Judge extends JudgePick>(judge: Judge, startSh?: { offer: StartEnvOptions; siteGrades: boolean }): Judge {
+  if (!startSh) return judge;
+  const { offer, siteGrades } = startSh;
+  const judgeSources = judge.judgeSources.filter(siteGrades ? (source) => source.credentialRequired : graderCanCall);
   const judgeBackend = judgeSources.some(({ id }) => id === judge.judgeBackend) ? judge.judgeBackend : "";
+  if (siteGrades) return { ...judge, judgeSources, judgeBackend };
+  const judgeChoices = judge.judgeChoices.filter(({ id }) => offer.judge_logins.some((login) => login.credential_id === id));
   return {
     ...judge, judgeSources, judgeChoices, judgeBackend,
     judgeCredentialId: judgeBackend && judgeChoices.some(({ id }) => id === judge.judgeCredentialId) ? judge.judgeCredentialId : "",
