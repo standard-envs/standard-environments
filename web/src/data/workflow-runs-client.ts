@@ -77,6 +77,17 @@ export const workflowRunListSchema = z.object({
   runs: z.array(workflowRunSchema),
 });
 
+/** Response body of `GET /workflows/{workflow_id}/lanes`, by each newest run's activity. */
+export const workflowLaneListSchema = z.object({
+  lanes: z.array(
+    z.object({
+      name: z.string().min(1),
+      runs: z.number().int().positive(),
+      newest: workflowRunSchema,
+    }),
+  ),
+});
+
 /** Response body of `POST /workflows/{workflow_id}/end`. */
 export const workflowEndSchema = z.object({
   run_id: z.string().min(1),
@@ -88,6 +99,7 @@ export type WorkflowRunGatewayCost = z.infer<typeof runGatewayCostSchema>;
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 export type WorkflowSession = z.infer<typeof workflowSessionSchema>;
 export type WorkflowRunDetail = z.infer<typeof workflowRunDetailSchema>;
+export type WorkflowLane = z.infer<typeof workflowLaneListSchema>["lanes"][number];
 
 /** One SSE event emitted by `GET /workflows/{workflow_id}/sessions/{session_id}/stream`. */
 export type WorkflowSessionStreamEvent =
@@ -104,6 +116,8 @@ export const workflowKeys = {
     ["workflow-run", userId, workflowId, runId] as const,
   runs: (userId: string, workflowId: string) =>
     ["workflow-runs", userId, workflowId] as const,
+  lanes: (userId: string, workflowId: string) =>
+    ["workflow-lanes", userId, workflowId] as const,
 };
 
 /** Transport, HTTP, or framing error raised while reading a workflow session stream. */
@@ -209,6 +223,22 @@ export async function fetchWorkflowRuns(
     throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
   }
   return workflowRunListSchema.parse(payload).runs;
+}
+
+/** Every lane of a workflow that has a run, with its count of runs and its newest run. */
+export async function fetchWorkflowLanes(
+  workflowId: string,
+  signal?: AbortSignal,
+): Promise<WorkflowLane[]> {
+  const response = await fetch(
+    `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/lanes`,
+    { method: "GET", signal },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
+  return workflowLaneListSchema.parse(payload).lanes;
 }
 
 /** End a run by its lane and name. Ending one that already ended returns its first time. */

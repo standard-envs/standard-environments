@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import Counter
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,8 @@ import httpx
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import operators
 
 from ge_api import deps
 from ge_api.db.tables import TraceRun, TraceSession
@@ -220,6 +223,31 @@ class _FakeWorkflowDb:
                     )
                 )
             return SimpleNamespace(all=lambda: rows)
+        if (
+            "DISTINCT ON (trace_runs.lane)" in sql
+            and "count(*) OVER (PARTITION BY trace_runs.lane)" in sql
+        ):
+            matching_runs = [
+                r
+                for r in self.runs.values()
+                if r.workflow_id == params["workflow_id_1"]
+            ]
+            # DISTINCT ON keeps each lane's first row in the statement's ORDER BY.
+            # Review, shown invalid: "an ascending ORDER BY would pass". These rows
+            # are sorted by the statement's clauses, so the newest-run asserts fail.
+            for clause in reversed(statement._order_by_clauses):
+                column = getattr(clause, "element", clause)
+                matching_runs.sort(
+                    key=lambda run: getattr(run, column.key),
+                    reverse=getattr(clause, "modifier", None) is operators.desc_op,
+                )
+            first: dict[str, TraceRun] = {}
+            for candidate in matching_runs:
+                first.setdefault(candidate.lane, candidate)
+            counts = Counter(candidate.lane for candidate in matching_runs)
+            return SimpleNamespace(
+                all=lambda: [(run, counts[lane]) for lane, run in first.items()]
+            )
         if "FROM trace_sessions JOIN trace_runs" in sql:
             wf_id = params.get("workflow_id_1")
             sess_id = params.get("session_id_1")
@@ -1707,3 +1735,111 @@ async def test_stream_closes_on_disconnect_while_quiet(
 
     disconnected[0] = True
     assert await _drain_closed(it) == []
+
+
+async def test_lanes_count_every_run_and_keep_a_lane_past_the_50th(
+    tmp_path: Path,
+) -> None:
+    """A lane whose only run is older than 50 newer ones is listed, and none is cut."""
+    db = _FakeWorkflowDb()
+    for number in range(1, 61):
+        run = _make_run(
+            UUID(int=800 + number),
+            lane="busy",
+            name=f"busy-{number}",
+            started_at=T0 + timedelta(minutes=number),
+        )
+        db.runs[run.run_id] = run
+    quiet = _make_run(UUID(int=900), lane="quiet", started_at=T0)
+    db.runs[quiet.run_id] = quiet
+    app = _build_app(db, _SpyStore(tmp_path))
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as client:
+        page = (await client.get(f"/workflows/{WORKFLOW}/runs")).json()["runs"]
+        assert "quiet" not in {run["lane"] for run in page}
+        found = await client.get(f"/workflows/{WORKFLOW}/lanes")
+    assert found.status_code == 200
+    assert [
+        (lane["name"], lane["runs"], lane["newest"]["run_id"])
+        for lane in found.json()["lanes"]
+    ] == [("busy", 60, str(UUID(int=860))), ("quiet", 1, str(quiet.run_id))]
+
+
+async def test_lanes_are_read_by_the_runs_lists_rule(tmp_path: Path) -> None:
+    """The owner and a sharee get each run as GET /runs gives it; others get 404."""
+    db = _gateway_db()
+    db.runs[UUID(int=702)].lane = "second"
+    path = f"/workflows/{WORKFLOW}"
+    for principal in (OWNER, SHAREE):
+        app = _build_app(db, _SpyStore(tmp_path), principal=principal)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://api"
+        ) as client:
+            runs = (await client.get(f"{path}/runs")).json()["runs"]
+            lanes = (await client.get(f"{path}/lanes")).json()["lanes"]
+        listed = {run["lane"]: run for run in runs}
+        assert {lane["name"]: lane["newest"] for lane in lanes} == listed
+        assert all(("gateway_cost" in run) is (principal is OWNER) for run in runs)
+    admin = Principal(user_id=SHAREE.user_id, role=Role.ADMIN)
+    for principal, workflow in (
+        (STRANGER, WORKFLOW),
+        (admin, WORKFLOW),
+        (OWNER, OTHER_WORKFLOW),
+    ):
+        app = _build_app(db, _SpyStore(tmp_path), principal=principal)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://api"
+        ) as client:
+            refused = await client.get(f"/workflows/{workflow}/lanes")
+        assert refused.status_code == 404
+        assert refused.json() == {"detail": "Workflow not found"}
+
+
+async def test_lanes_are_ordered_by_their_newest_runs_last_activity() -> None:
+    """A batch or an end counts, ties go by name, and the newest run is by its start."""
+    db = _FakeWorkflowDb()
+
+    def add(
+        number: int,
+        lane: str,
+        started: int,
+        *,
+        last_event_at: int | None = None,
+        ended_at: int | None = None,
+    ) -> None:
+        """Keep one run whose times are minutes after T0."""
+        run = _make_run(
+            UUID(int=number),
+            lane=lane,
+            name=f"run-{number}",
+            started_at=T0 + timedelta(minutes=started),
+            last_event_at=T0 + timedelta(minutes=last_event_at)
+            if last_event_at is not None
+            else None,
+            ended_at=T0 + timedelta(minutes=ended_at) if ended_at is not None else None,
+        )
+        db.runs[run.run_id] = run
+
+    # Still going, started first; its batch is after each other lane's newest run.
+    add(1, "running", 0, last_event_at=50)
+    # Ended late, but not the newest start in its lane, so that end does not count.
+    add(2, "tie-b", 1, ended_at=90)
+    # Two runs started together: the lower id is the newest, as in the runs list.
+    add(6, "tie-b", 2, ended_at=30)
+    add(3, "tie-b", 2, ended_at=30)
+    # Started before the other tied lane's newest run, so only the two ends tie them.
+    add(4, "tie-a", 1, ended_at=30)
+    # A batch that arrived after the end counts too.
+    add(5, "late", 4, ended_at=5, last_event_at=40)
+    session = cast(AsyncSession, db)
+    lanes = await trace_reads.list_workflow_lanes(session, OWNER, WORKFLOW)
+    assert [(lane.name, lane.runs, lane.newest.name) for lane in lanes] == [
+        ("running", 1, "run-1"),
+        ("late", 1, "run-5"),
+        ("tie-a", 1, "run-4"),
+        ("tie-b", 3, "run-3"),
+    ]
+    assert lanes[0].newest.ended_at is None
+    db.runs.clear()
+    assert await trace_reads.list_workflow_lanes(session, OWNER, WORKFLOW) == []

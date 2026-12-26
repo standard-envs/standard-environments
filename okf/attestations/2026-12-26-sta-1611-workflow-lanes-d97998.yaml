@@ -1,0 +1,18 @@
+- note: "okf/adrs/adr-0101-workflow-lane-reads.md"
+  by: "codex/sta-1611-workflow-lanes"
+  at: "2026-12-26T04:54:10.947412Z"
+  kind: reread
+  status: pass
+  method: "Read the new ADR in full against the STA-1610 and STA-1611 snapshots, the runs and lanes handlers and shared projection, the trace run notice senders and the browser hook. Checked the PostgreSQL fixture for the first-page comparison and grouped results."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1611-workflow-lanes"
+  at: "2026-12-26T04:54:12.839053Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Live workflow runs paragraphs against the workflow routes, opens_workflow, readable_trace_folders, list_workflow_lanes, _run_reads, trace_ingest notice senders, workflow lane hook and the gateway call trigger. Other trace-data sections were outside this reread."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1611-workflow-lanes"
+  at: "2026-12-26T04:54:14.879270Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-1611 inventory entry and classification rule against the lanes router, web fetch and generated inventory row. Other inventory entries were outside this reread."

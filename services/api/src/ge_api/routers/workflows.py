@@ -62,6 +62,7 @@ from ge_api.services.trace_ingest import (
     SessionBatch,
 )
 from ge_api.services.trace_reads import (
+    WorkflowLanesRead,
     WorkflowRunDetailRead,
     WorkflowRunsRead,
     WorkflowSessionRead,
@@ -484,6 +485,23 @@ async def list_workflow_runs(
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     return WorkflowRunsRead(runs=runs)
+
+
+@router.get(
+    "/{workflow_id}/lanes",
+    response_model=WorkflowLanesRead,
+    responses={404: {"description": "Workflow not found"}},
+    summary="List a workflow's lanes, each with its run count and newest run",
+)
+async def list_workflow_lanes(
+    workflow_id: UUID, principal: CurrentUser, session: DbSession
+) -> WorkflowLanesRead:
+    """Every lane with a run, with the runs list's access rule and 404."""
+    try:
+        lanes = await trace_reads.list_workflow_lanes(session, principal, workflow_id)
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    return WorkflowLanesRead(lanes=lanes)
 
 
 @router.get(
