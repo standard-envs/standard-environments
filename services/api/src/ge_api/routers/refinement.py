@@ -100,6 +100,18 @@ async def _one_workflow(
 OneWorkflow = Annotated[OwnedWorkflows, Depends(_one_workflow)]
 
 
+async def _read_workflow_batches(
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+    path: Literal["/v1/workflows", "/v1/refinements"],
+) -> list[dict[str, Any]]:
+    """Return one document per signed batch, or fail the entire read."""
+    found = for_claims(await readable_workflow_owners(session, principal))
+    await session.commit()
+    return await refinement.read_each(principal.user_id, found, path)
+
+
 @router.get(
     "/workflows",
     response_model=list[dict[str, Any]],
@@ -110,9 +122,21 @@ async def list_refinement(
 ) -> list[dict[str, Any]]:
     """The service's documents, one for each owner and each 200 of their workflows. One
     that fails fails them all: a missing one would show its workflows as not refined."""
-    found = for_claims(await readable_workflow_owners(session, principal))
-    await session.commit()
-    return await refinement.read_each(principal.user_id, found, "/v1/workflows")
+    return await _read_workflow_batches(principal, session, refinement, "/v1/workflows")
+
+
+@router.get(
+    "/refinements",
+    response_model=list[dict[str, Any]],
+    summary="Refinement cards across workflows the caller can read",
+)
+async def list_refinement_cards(
+    principal: CurrentUser, session: DbSession, refinement: Refinement
+) -> list[dict[str, Any]]:
+    """Read the hosted refinement cards and their records for each signed batch."""
+    return await _read_workflow_batches(
+        principal, session, refinement, "/v1/refinements"
+    )
 
 
 @router.get(

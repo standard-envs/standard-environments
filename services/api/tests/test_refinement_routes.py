@@ -39,8 +39,12 @@ SERVICE_URL = "https://refinement.example.com"
 AUDIENCE = "https://audience.example.com"
 GOOGLES_TOKEN = "token-from-google"
 UNAVAILABLE = "Refinement is unavailable. Try again later."
-ROUTES = {
+LIST_ROUTES = {
     "/refinement/workflows": "/v1/workflows",
+    "/refinement/refinements": "/v1/refinements",
+}
+ROUTES = {
+    **LIST_ROUTES,
     f"/refinement/workflows/{WORKFLOW}": f"/v1/workflows/{WORKFLOW}",
     f"/refinement/workflows/{WORKFLOW}/settings": f"/v1/workflows/{WORKFLOW}/settings",
     f"/refinement/workflows/{WORKFLOW}/rounds/shop-web-1": "/v1/rounds/shop-web-1",
@@ -174,6 +178,7 @@ async def test_a_call_names_the_viewer_and_the_real_owner(
 ) -> None:
     """Break: the viewer taken for the owner, or someone it is shared with acting."""
     answer = await world.get(viewer, path)
+    assert answer.status_code == 200
     (call,) = world.calls
     claim = _claim(call)
     assert (call.method, str(call.url)) == ("GET", SERVICE_URL + asked)
@@ -184,11 +189,7 @@ async def test_a_call_names_the_viewer_and_the_real_owner(
         [str(WORKFLOW)],
     )
     document = {"format": 1, "ids": [str(WORKFLOW)]}
-    listed = path == "/refinement/workflows"
-    assert (answer.status_code, answer.json()) == (
-        200,
-        [document] if listed else document,
-    )
+    assert answer.json() == ([document] if path in LIST_ROUTES else document)
 
 
 @pytest.mark.parametrize("path", ROUTES, ids=ROUTES.values())
@@ -302,15 +303,25 @@ async def test_a_lane_the_service_would_refuse_is_never_asked_for(
     assert (answer.status_code, world.calls) == (422, [])
 
 
+@pytest.mark.parametrize("path", LIST_ROUTES, ids=LIST_ROUTES.values())
 async def test_a_person_with_no_workflow_gets_an_empty_list_without_a_call(
-    world: World,
+    world: World, path: str
 ) -> None:
     """Break: a call with a claim that names nothing."""
-    answer = await world.get(STRANGER, "/refinement/workflows")
+    answer = await world.get(STRANGER, path)
     assert (answer.status_code, answer.json(), world.calls) == (200, [], [])
 
 
-async def test_a_list_asks_once_for_each_owner_and_each_200(world: World) -> None:
+@pytest.mark.parametrize(
+    ("path", "owned_count", "batches"),
+    [
+        ("/refinement/workflows", 450, {200: 2, 50: 1}),
+        ("/refinement/refinements", 201, {200: 1, 1: 1}),
+    ],
+)
+async def test_a_list_asks_once_for_each_owner_and_each_200(
+    world: World, path: str, owned_count: int, batches: dict[int, int]
+) -> None:
     """Break: cutting at 200 before grouping, which puts two owners in one claim, not
     cutting, which the service's web server refuses, or giving the documents in the
     order they came back."""
@@ -322,20 +333,23 @@ async def test_a_list_asks_once_for_each_owner_and_each_200(world: World) -> Non
         return _records(request)
 
     world.answer = first_is_slowest
-    own = [UUID(int=1000 + n) for n in range(450)]
+    own = [UUID(int=1000 + n) for n in range(owned_count)]
     shared = [UUID(int=2000 + n) for n in range(2)]
     world.store.rows = [
-        *(_workflow(one, OWNER.user_id) for one in own[:300]),
+        *(_workflow(one, OWNER.user_id) for one in own[:199]),
         *(_workflow(one, ADMIN.user_id) for one in shared),
-        *(_workflow(one, OWNER.user_id) for one in own[300:]),
+        *(_workflow(one, OWNER.user_id) for one in own[199:]),
         *(TraceFolderShare(folder_id=one, user_id=OWNER.user_id) for one in shared),
+        _workflow(UUID(int=3000), ADMIN.user_id),
     ]
-    answer = await world.get(OWNER, "/refinement/workflows")
+    answer = await world.get(OWNER, path)
+    assert answer.status_code == 200
+    assert all(call.url.path == LIST_ROUTES[path] for call in world.calls)
     claims = [_claim(call) for call in world.calls]
     asked = Counter((c["owner"], c["may_act"], len(c["workflows"])) for c in claims)
-    assert asked == {("owner", True, 200): 2, ("owner", True, 50): 1} | {
-        ("admin", False, 2): 1
-    }
+    assert asked == {
+        ("owner", True, size): count for size, count in batches.items()
+    } | {("admin", False, 2): 1}
     named = {c["owner"]: set[str]() for c in claims}
     for claim in claims:
         named[claim["owner"]] |= set(claim["workflows"])
@@ -345,8 +359,9 @@ async def test_a_list_asks_once_for_each_owner_and_each_200(world: World) -> Non
     ]
 
 
+@pytest.mark.parametrize("path", LIST_ROUTES, ids=LIST_ROUTES.values())
 async def test_one_owner_without_an_answer_makes_the_whole_list_unavailable(
-    world: World, caplog: pytest.LogCaptureFixture
+    world: World, caplog: pytest.LogCaptureFixture, path: str
 ) -> None:
     """Break: the owners who answered shown alone, so the others' workflows look as if
     refinement were off."""
@@ -360,7 +375,8 @@ async def test_one_owner_without_an_answer_makes_the_whole_list_unavailable(
         return httpx.Response(500) if failed else _records(request)
 
     world.answer = only_the_owners
-    answer = await world.get(OWNER, "/refinement/workflows")
+    answer = await world.get(OWNER, path)
+    assert [_claim(call)["owner"] for call in world.calls] == ["owner", "admin"]
     assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
     assert "owner=admin: status 500" in caplog.text
 

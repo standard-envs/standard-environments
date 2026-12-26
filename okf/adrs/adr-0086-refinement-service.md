@@ -14,6 +14,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1356"
   - "https://linear.app/standard-environments/issue/STA-1241"
   - "https://linear.app/standard-environments/issue/STA-1631"
+  - "https://linear.app/standard-environments/issue/STA-1641"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -64,6 +65,11 @@ keeps of it.
 [STA-1631](https://linear.app/standard-environments/issue/STA-1631) adds model-list
 writes to the signed workflow owner path. The refinement service stores one list per
 owner and supplies its validation and settings records (decisions 1–3).
+
+[STA-1641](https://linear.app/standard-environments/issue/STA-1641) adds the read of
+the hosted Refinements list. The app forwards one document per signed batch of readable
+workflows. The service scopes records to the claimed workflows and supplies the card
+groups, draft visibility and actions (decisions 2–3).
 
 ## Context
 

@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1641-list"
+  at: "2026-12-26T10:40:22.177477Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-1641 status paragraph against refinement.py lines 103\u2013139, refinement_claim.py lines 43\u201352 and 71\u201387, and the hosted claim route, card projection and action filtering used by the local signed fixture. Other ADR passages were not re-read for this stamp."
+  details: "Recorded the signed hosted Refinements read path under decisions 2\u20133."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1641-list"
+  at: "2026-12-26T10:40:23.785376Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-1641 paragraph against refinement.py lines 77\u201385 and 103\u2013139, traces.py lines 54\u201368 and 122\u2013132, deps.py lines 426\u2013429, refinement_service.py lines 75\u201395 and 162\u2013167, and the hosted app and card reader used by the local signed fixture. Other paragraphs were not re-read for this stamp."
+  details: "Documented list scope, batch forwarding, shared records and response statuses."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1641-list"
+  at: "2026-12-26T10:40:25.554969Z"
+  kind: reread
+  status: pass
+  method: "Read the new Refinements section description against tasks.json blocks tasks-refinements and tasks-refinements-api. Other guide records were not re-read for this stamp."
+  details: "Indexed the Evaluations guide section for the Refinements API."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1641-list"
+  at: "2026-12-26T10:40:27.681769Z"
+  kind: reread
+  status: pass
+  method: "Read the STA-1641 paragraph against the GET operation in services/api/openapi.json and its api-read row with an empty files array in web/rest-inventory.json. Other operation descriptions were not re-read for this stamp."
+  details: "Recorded the new read-only operation in the inventory."
