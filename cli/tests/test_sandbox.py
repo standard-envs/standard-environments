@@ -3228,7 +3228,7 @@ def test_detach_of_a_teammates_unsettled_start_prints_it(
     res = CliRunner().invoke(app, ["sandbox", "run", "-d", "my-team"])
     assert res.exit_code == 0, res.output
     assert "is starting" in res.stderr
-    assert "delete" not in res.stderr
+    assert "sandbox rm" not in res.stderr and "sandbox stop" not in res.stderr
 
 
 def test_attach_of_two_live_sandboxes_with_one_name_refuses(
@@ -3455,7 +3455,7 @@ def test_detach_json_of_a_failed_row_that_was_resuming_prints_the_row(
 def test_attach_of_a_teammates_resuming_start_names_the_start_and_ls(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A teammate's started row says the start was sent and names ls and rm."""
+    """A teammate's started row says the start was sent and names ls and stop."""
     _folder, server = _launch_setup(tmp_path, monkeypatch)
     kept = datetime.now(UTC).isoformat()
     server.rows = [server.row("stopped", user_id="alice", ready_at=kept)]
@@ -3468,7 +3468,8 @@ def test_attach_of_a_teammates_resuming_start_names_the_start_and_ls(
     assert res.exit_code == 2, res.output
     assert "start of my-team was sent" in res.stderr
     assert "se sandbox ls" in res.stderr
-    assert f"se sandbox rm {SANDBOX}" in res.stderr
+    assert f"se sandbox stop {SANDBOX}" in res.stderr
+    assert "sandbox rm" not in res.stderr
     assert opened == []
 
 
@@ -3489,14 +3490,15 @@ def test_ctrl_c_after_start_names_the_sandbox_and_emits_the_row(
     res = CliRunner().invoke(app, ["sandbox", "run", "-d", "--json", "my-team"])
     assert res.exit_code == 130, res.output
     assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
-    assert "delete" in res.stderr and f"se sandbox rm {SANDBOX}" in res.stderr
+    assert "stop" in res.stderr and f"se sandbox stop {SANDBOX}" in res.stderr
+    assert "sandbox rm" not in res.stderr
     assert opened == []
 
 
 def test_attach_of_an_already_resuming_sandbox_does_not_advise_delete(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A pre-existing resuming row gets its own refusal, with no delete hint."""
+    """A pre-existing resuming row gets its own refusal, with no stop or rm hint."""
     _folder, server = _launch_setup(tmp_path, monkeypatch)
     kept = datetime.now(UTC).isoformat()
     server.rows = [server.row("resuming", ready_at=kept)]
@@ -3507,7 +3509,7 @@ def test_attach_of_an_already_resuming_sandbox_does_not_advise_delete(
     res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
     assert res.exit_code == 2, res.output
     assert "not enabled" in res.stderr
-    assert "delete" not in res.stderr
+    assert "sandbox rm" not in res.stderr and "sandbox stop" not in res.stderr
     assert opened == []
 
 
@@ -3526,6 +3528,51 @@ def test_a_lost_start_answer_says_it_may_have_started(
     assert res.exit_code == 2, res.output
     assert "may have been sent" in res.stderr
     assert "se sandbox ls" in res.stderr
+    assert opened == []
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["sandbox", "run", "my-team"],
+        ["sandbox", "run", "-d", "my-team"],
+        ["sandbox", "attach", "my-team"],
+    ],
+)
+def test_existing_sandbox_advice_names_stop_never_rm(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+) -> None:
+    """Existing-sandbox run/run -d/attach never advise rm; they name stop."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [server.row("stopped")]
+    server.reads = [server.row("stopped")]
+    server.start = httpx.Response(202, json=server.row("running", ready_at=None))
+    server.stream_steps = [httpx.Response(200, content=_sse_body(("ready", [])))]
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, argv)
+    assert res.exit_code == 2, res.output
+    assert "sandbox rm" not in res.output
+    assert f"se sandbox stop {SANDBOX}" in res.stderr
+    assert opened == []
+
+
+def test_detach_of_existing_running_error_advises_stop(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An existing sandbox running with an error says stop, never rm."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    server.rows = [server.row("stopped")]
+    server.reads = [server.row("stopped")]
+    broken = server.row("running", error="The start command failed.")
+    server.start = httpx.Response(202, json=broken)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "my-team"])
+    assert res.exit_code == 1, res.output
+    assert f"`se sandbox stop {SANDBOX}`" in res.stderr
+    assert "sandbox rm" not in res.stderr
     assert opened == []
 
 

@@ -199,9 +199,9 @@ ends stopped or failed prints why and opens no shell; for `--detach`, a failed
 start prints the row under `--json` and exits 1. A lost, unreadable or 5xx start
 answer says the start may have been sent and names `ls`. A non-detached start of
 a sandbox that is not the caller's says the start was sent and names `ls` and
-its `rm` command. Ctrl-C during the start
+its `stop` command. Ctrl-C during the start
 or follow says what may be running, prints the row under `--json`, and exits 130;
-once the start is answered it names the `rm` command.
+once the start is answered it names the `stop` command.
 
 Set `name` and `size`. The disk default and minimum are 50 GB for `micro`,
 `small` and `medium`, or 100 GB for `large` and `xl`. The default Dockerfile

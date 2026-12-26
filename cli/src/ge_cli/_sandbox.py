@@ -468,7 +468,7 @@ def _emit_row(row: dict[str, Any]) -> None:
     typer.echo(json.dumps({**row, **extra}, indent=2))
 
 
-def _report_start(row: dict[str, Any], *, as_json: bool) -> int:
+def _report_start(row: dict[str, Any], *, as_json: bool, existing: bool = False) -> int:
     """Print how the start ended and return the exit code."""
     name, state = _cell(row["name"]), row["state"]
     sandbox_id = _cell(row["sandbox_id"])
@@ -477,9 +477,10 @@ def _report_start(row: dict[str, Any], *, as_json: bool) -> int:
         typer.echo("Starting ... ready", err=as_json)
     elif state == "running":
         _print_error(_cell(row["error"]))
+        verb, tool = ("Stop", "stop") if existing else ("Delete", "rm")
         typer.echo(
-            f"{name} still runs and costs money. Delete it with "
-            f"`{COMMAND} sandbox rm {sandbox_id}`.",
+            f"{name} still runs and costs money. {verb} it with "
+            f"`{COMMAND} sandbox {tool} {sandbox_id}`.",
             err=True,
         )
         code = 1
@@ -1312,10 +1313,10 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
                         f"{exc}; the start may have been sent, check "
                         f"`{COMMAND} sandbox ls`"
                     ) from exc
-                remove = f"`{COMMAND} sandbox rm {_cell(sandbox_id)}`"
+                stop_cmd = f"`{COMMAND} sandbox stop {_cell(sandbox_id)}`"
                 note = (
-                    f"{_cell(row['name'])} may be running and costs money; delete "
-                    f"it with {remove}."
+                    f"{_cell(row['name'])} may be running and costs money; stop "
+                    f"it with {stop_cmd}."
                 )
             if mine and (
                 row["state"] == "resuming"
@@ -1328,10 +1329,10 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
                         raise
                     if as_json:
                         _emit_row(row)
-                    remove = f"`{COMMAND} sandbox rm {_cell(sandbox_id)}`"
+                    stop_cmd = f"`{COMMAND} sandbox stop {_cell(sandbox_id)}`"
                     raise _push.PushRefused(
-                        f"{exc}; {_cell(row['name'])} may still be running, delete "
-                        f"it with {remove}"
+                        f"{exc}; {_cell(row['name'])} may still be running, stop "
+                        f"it with {stop_cmd}"
                     ) from exc
     except KeyboardInterrupt:
         typer.echo(note, err=True)
@@ -1340,7 +1341,7 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
         raise typer.Exit(130) from None
     if row["state"] == "running" and _settled(row):
         if detach:
-            return _report_start(row, as_json=as_json)
+            return _report_start(row, as_json=as_json, existing=True)
         if row.get("error"):
             _print_error(_cell(row["error"]))
         typer.echo(f"Opening {_cell(row['name'])}.", err=True)
@@ -1362,13 +1363,13 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
             "resuming",
         )
     ):
-        remove = f"`{COMMAND} sandbox rm {_cell(sandbox_id)}`"
+        stop_cmd = f"`{COMMAND} sandbox stop {_cell(sandbox_id)}`"
         raise _push.PushRefused(
             f"The start of {_cell(row['name'])} was sent; {_why_not(row)}. Check "
-            f"`{COMMAND} sandbox ls` or delete it with {remove}."
+            f"`{COMMAND} sandbox ls` or stop it with {stop_cmd}."
         )
     if detach and to_start and row["state"] in ("stopped", "failed", "ended", "saving"):
-        return _report_start(row, as_json=as_json)
+        return _report_start(row, as_json=as_json, existing=True)
     raise _push.PushRefused(_why_not(row))
 
 
