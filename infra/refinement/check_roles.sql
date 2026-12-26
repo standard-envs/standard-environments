@@ -182,7 +182,8 @@ BEGIN
       '%3$s_rows has a right on %1$s %2$s']) f
      WHERE jobs AND class = 'pg_class'::regclass AND sub = 0 AND relkind IN ('r', 'p', 'v', 'm', 'f')
        AND NOT (c.relnamespace = to_regnamespace(person) AND c.relname = 'owner_setting_evidence'
-                AND c.relkind = 'r' AND NOT c.relispartition)
+                AND c.relkind = 'r' AND NOT c.relispartition
+                AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits WHERE inhrelid = c.oid OR inhparent = c.oid))
     -- A closed login may do nothing: format() writes a NULL as an empty text.
     UNION ALL SELECT format('role %s may: %s', name, CASE WHEN person IS NOT NULL THEN 'log in' END) FROM job
     UNION ALL SELECT format(f, name) FROM job, unnest(ARRAY[

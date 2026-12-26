@@ -133,48 +133,34 @@ Postgres gives it to each new one, and asks for the schema's right first.
 
 ### Service-only `owner_setting_evidence`
 
-Current script behavior:
+A standalone ordinary table `<owner>.owner_setting_evidence` is the one exception to `<owner>_rows`
+access: `relnamespace = to_regnamespace(<owner>)`, `relkind = 'r'`, `NOT relispartition`, and no row
+in `pg_inherits` as child (`inhrelid`) or parent (`inhparent`).
 
-- `check_roles.sql` omits `<owner>_rows` from expected grants only when `owner_setting_evidence` is a
-  standalone ordinary table (`relkind = 'r'` and `NOT relispartition`) in `<owner>`'s schema. Any
-  other name, any other schema, and any view, materialized view, partitioned table, child partition,
-  or foreign table named `owner_setting_evidence` still require the five `<owner>_rows` privileges.
-- `check_roles.sql` keeps all actual ownership, table-level ACL, single-column ACL, `pg_shdepend`,
-  schema, and default-ACL reporting unchanged. Any table or column grant on `<owner>.owner_setting_evidence`
-  to `<owner>_rows`, `PUBLIC`, or any other non-owner role stops the script.
-- When `t2s_shared.make_owner` creates `<owner>_rows` (for a new owner or a pre-jobs upgrade), it
-  grants `<owner>_rows` on each pre-existing relation (`relkind IN ('r', 'p', 'v', 'm', 'f')`) except
-  a standalone ordinary table `<owner>.owner_setting_evidence`. When both `<owner>` and `<owner>_rows`
-  already exist, `make_owner` returns without changing grants. `ALTER DEFAULT PRIVILEGES` still grants
-  `<owner>_rows` on all future tables created in `<owner>`.
-- These scripts create no table and pass both before `<owner>.owner_setting_evidence` exists and after
-  it exists when owned by `<owner>` with zero non-owner and `PUBLIC` grants.
-
-Requirements for the later hosted writer (separate private work):
-
-- Because `ALTER DEFAULT PRIVILEGES` grants `<owner>_rows` on new tables at creation time, the writer
-  must run `CREATE TABLE` and `REVOKE ALL ON TABLE <owner>.owner_setting_evidence FROM <owner>_rows, PUBLIC`
-  as `<owner>` in the same PostgreSQL transaction.
-- Inside the owner's save transaction (running as `<owner>` with the ordinary settings write), record
-  only direct owner saves and clears after checking that `<owner>.owner_setting_evidence` exists as a
-  standalone ordinary table with zero non-owner and `PUBLIC` grants. If it is absent or misgranted,
-  keep ordinary settings saves working and record no trusted evidence.
-- Delete matching rows in hosted workflow/lane removals. Account removal (`t2s_shared.drop_owner`)
-  already drops all objects owned by `<owner>`.
-
-Sources, version order, and unverified scope:
-
-- `infra/refinement/grant_refinement.sql` and `infra/refinement/check_roles.sql` live in this
-  repository. Operators apply `grant_refinement.sql` to `refinement` by hand as `ge-dev-migrator`;
-  the private release pipeline checks out both SQL files at its pinned app commit for its scratch
-  table-update check, not for production grants.
-- Apply the updated `grant_refinement.sql` to `refinement` and advance the private pin before
-  releasing a private version that creates `owner_setting_evidence`. Do not authorize access from
-  `owner_setting_evidence` until every serving and rollback revision records saves and clears, and
-  infer no authority from rows written before that point.
-- Verified only on disposable local PostgreSQL 18 with synthetic roles. Not applied to Cloud SQL
-  `ge-dev-pg`, no live roles or production tables were read or modified, and the app commit used for
-  any prior manual production `grant_refinement.sql` run is not recorded in this repository.
+- **Current scripts:** `check_roles.sql` omits `<owner>_rows` from expected grants only for that
+  exact table and leaves all actual ownership, table ACL, single-column ACL, `pg_shdepend`, schema,
+  and default-ACL checks unchanged. Any other name, schema, object type, partition, or inherited
+  parent/child still expects the five `<owner>_rows` privileges. Any table or column grant on
+  `<owner>.owner_setting_evidence` to `<owner>_rows`, `PUBLIC`, or any non-owner role stops the
+  script. When `t2s_shared.make_owner` creates `<owner>_rows`, it grants on every pre-existing
+  relation (`relkind IN ('r', 'p', 'v', 'm', 'f')`) except that standalone table and keeps
+  `ALTER DEFAULT PRIVILEGES` for future tables; if both roles already exist, `make_owner` returns
+  unchanged. These scripts create no table and pass both before `<owner>.owner_setting_evidence`
+  exists and after it exists owned by `<owner>` with zero non-owner and `PUBLIC` grants.
+- **Later hosted writer (separate private work):** Because `ALTER DEFAULT PRIVILEGES` grants
+  `<owner>_rows` at table creation, the writer must execute `CREATE TABLE` and
+  `REVOKE ALL ON TABLE <owner>.owner_setting_evidence FROM <owner>_rows, PUBLIC` as `<owner>` in one
+  transaction. In each owner save transaction, record only direct saves and clears after checking
+  that `<owner>.owner_setting_evidence` matches the standalone catalog predicate above with zero
+  non-owner and `PUBLIC` grants; if absent or misgranted, keep ordinary saves working and record no
+  trusted evidence. Delete matching rows on workflow or lane removal (`t2s_shared.drop_owner`
+  already drops all objects owned by `<owner>` on account removal).
+- **Sources and version order:** Operators apply `infra/refinement/grant_refinement.sql` to
+  `refinement` by hand as `ge-dev-migrator`; the private release pipeline reads both SQL files at its
+  pinned app commit only for its scratch table-update check. Apply the updated script and advance the
+  private pin before releasing a private version that creates `owner_setting_evidence`. Authorize
+  nothing from `owner_setting_evidence` until every serving and rollback revision records saves and
+  clears, and infer no authority from earlier rows.
 
 If the first run names something that nobody here made, in `public` or anywhere else, Cloud SQL may
 have put it there. Don't remove it. Find out what it is and who may use it; if it is harmless, add its
