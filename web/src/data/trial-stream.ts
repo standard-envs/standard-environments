@@ -870,6 +870,8 @@ export async function fetchTrialOutputDownload(
   if (!response.ok) {
     throw new Error(`Output download failed with HTTP ${response.status}`);
   }
+  // Review (2026-12-26), shown invalid: the body is held whole so that a download that
+  // breaks off saves no file. Chromium saved 1.2 GB this way that day.
   return {
     filename: traceDownloadName(trialId, member),
     blob: await response.blob(),
@@ -885,7 +887,7 @@ export interface TrialFile {
   readonly modifiedAt: string | null;
   /** Text the content route will serve; anything else is download-only. */
   readonly previewable: boolean;
-  /** False for a binary too large for the server to scrub; it is never served raw. */
+  /** False for a file the server lists and does not serve. */
   readonly downloadable: boolean;
 }
 

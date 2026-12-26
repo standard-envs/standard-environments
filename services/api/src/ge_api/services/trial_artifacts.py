@@ -1327,6 +1327,9 @@ def _archive_pass(
 def _member_bytes(opened: _Opened, wanted: str) -> Generator[bytes, None, None]:
     """*wanted*'s bytes, its sniffed head first, then the rest of the archive: one the
     listing would refuse raises, which breaks the download off."""
+    # Review (2026-12-26), shown invalid: the checks are not run before the first byte.
+    # That reads the archive twice, and a chunked body cut short is an error to curl,
+    # httpx and the page (ADR-0102).
     with opened.reader() as source:
         with tarfile.open(fileobj=source, mode="r|*") as archive:
             for member in _archive_files(archive):
@@ -1527,6 +1530,9 @@ def _masked_output(
 ) -> Generator[bytes, None, None]:
     """An output's bytes masked in windows: text with markers, any other file at its
     own length. Bytes that are not UTF-8 leave as they are."""
+    # Review (2026-12-26), shown invalid: a file whose first 8 KiB are text stays text
+    # when binary data follows. A streamed file has no later window to judge by, every
+    # run file is classed so, and the trial guide states the test.
     if not text:
         yield from scrubbed_binary_chunks(chunks, scrubber=scrubber)
         return
@@ -3178,6 +3184,9 @@ def _packed_file(
 ) -> tuple[tarfile.TarInfo, Generator[bytes]] | None:
     """*entry* as a tar member, sized now and read as it is packed; None for a file
     that is not packed. Text takes a pass to size, as a mask changes its length."""
+    # Review (2026-12-26), shown invalid: a large binary costs no more memory than one
+    # under the old 32 MiB limit. With no newline to cut at, a 96 MiB file masked in
+    # windows added 39 MB, and 32 MiB masked whole added 65 MB (measured that day).
     read = _run_file_read(entry)
     if read is None:
         return None

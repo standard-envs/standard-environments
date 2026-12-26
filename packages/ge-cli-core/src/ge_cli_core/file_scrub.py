@@ -244,7 +244,9 @@ def scrubbed_binary_chunks(
 ) -> Iterator[bytes]:
     """A binary file masked in the windows text is, each mask as long as what it covers,
     so no byte of the file moves."""
-    # `scrub` registers no secret, as an empty `Scrubber` does not.
+    # `scrub` registers no secret, as an empty `Scrubber` does not. Review (2026-12-26),
+    # shown invalid: every caller passes `scrub` or a `Scrubber`, and any other callable
+    # must fail here, because shapes alone would drop the secrets it masks.
     masks = Scrubber() if scrubber is scrub else cast(Scrubber, scrubber)
     text = (chunk.decode("latin-1") for chunk in chunks)
     for masked in scrubbed_text_chunks(text, scrubber=masks.same_length()):

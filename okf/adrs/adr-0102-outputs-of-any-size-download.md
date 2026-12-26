@@ -45,4 +45,6 @@ because it masks the file whole.
 
 Opening a trial with an archive over 256 MiB now reads that archive, up to 1 GiB unpacked, to
 list its files. A download can fail after it started: the page shows `failed` and saves no file.
+For that, the browser holds a download whole before it saves it, so its memory still bounds one:
+Chromium saved 1.2 GB on 2026-12-26, and nothing larger was tried.
 A small binary's mask, which was a marker, is now `*` too.
