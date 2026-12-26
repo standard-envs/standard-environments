@@ -50,7 +50,7 @@ const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard"
 beforeEach(() => {
   installFakeEventSource();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
-  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([]);
+  vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue([]);
   vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([]);
 });
 afterEach(() => {
@@ -61,24 +61,32 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("hides 'No uploads yet' when the workflow has a live run and no uploaded groups", async () => {
+it("links every workflow name to level 2 and summarizes its lanes and running count", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
-  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([{
-    run_id: "r-live", workflow_id: FOLDER.folder_id, lane: "mac", folder: "2026-12-22-000000-r-live",
-    name: "live-run", source_url: null, started_at: "2026-12-22T00:00:00Z",
-    last_event_at: "2026-12-22T00:02:00Z", ended_at: null, session_count: 1, step_count: 1, total_tokens: null,
-    estimated_cost_usd: null,
+  vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue([{
+    name: "mac",
+    runs: 2,
+    newest: {
+      run_id: "r-live", workflow_id: FOLDER.folder_id, lane: "mac", folder: "2026-12-22-000000-r-live",
+      name: "live-run", source_url: null, started_at: "2026-12-22T00:00:00Z",
+      last_event_at: "2026-12-22T00:02:00Z", ended_at: null, session_count: 1, step_count: 1, total_tokens: null,
+      estimated_cost_usd: null,
+    },
   }]);
 
   renderSection();
 
   const folder = await screen.findByRole("listitem", { name: "Refactors" });
-  expect(await within(folder).findByRole("link", { name: "live-run" })).toBeInTheDocument();
-  expect(within(folder).queryByText("No uploads yet.")).not.toBeInTheDocument();
+  expect(within(folder).getByRole("link", { name: "Refactors" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${FOLDER.folder_id}`,
+  );
+  expect(await within(folder).findByText("1 lane · 2 runs · 1 running")).toBeInTheDocument();
+  expect(within(folder).queryByText("No runs yet.")).not.toBeInTheDocument();
 });
 
-it("lists each folder's groups with a colored status, the failure reason and a button to the group", async () => {
+it("summarizes uploaded groups on level 1 when a workflow has no live runs", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([
     group("uploaded"), group("converting"), group("ready", { lane_count: 1 }), group("failed", { failure: "no lead lane in the upload" }),
@@ -87,16 +95,7 @@ it("lists each folder's groups with a colored status, the failure reason and a b
   renderSection();
 
   const folder = await screen.findByRole("listitem", { name: "Refactors" });
-  const tones = { uploaded: "text-muted", converting: "text-accent", ready: "text-ok", failed: "text-err" } as const;
-  for (const [status, tone] of Object.entries(tones)) {
-    const row = await within(folder).findByRole("listitem", { name: `${status} session` });
-    expect(within(row).getByText(status)).toHaveClass(tone);
-    expect(within(row).getByRole("link", { name: `Open ${status} session` })).toHaveAttribute("href", `/tasks/traces/g-${status}`);
-  }
-  const ready = within(folder).getByRole("listitem", { name: "ready session" });
-  expect(within(ready).getByText(/^1 lane ·/)).toBeInTheDocument();
-  const failed = within(folder).getByRole("listitem", { name: "failed session" });
-  expect(within(failed).getByText("no lead lane in the upload")).toHaveClass("text-err");
+  expect(await within(folder).findByText("4 uploaded groups")).toBeInTheDocument();
 });
 
 it.each(["contributor", "lab", "admin", "dev"] as const)("opens uploads for %s without asking a plugin for access", async (role) => {
@@ -170,13 +169,13 @@ it("drops a folder row whose detail answers 404, as it does once the folder is d
 
   renderSection();
 
-  expect(await screen.findByRole("listitem", { name: "ready session" })).toBeInTheDocument();
+  expect(await screen.findByText("1 uploaded group")).toBeInTheDocument();
   await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
   expect(screen.queryByRole("listitem", { name: "Gone" })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("drops a shared folder and the groups it showed when a later re-read answers 404, as after an unshare", async () => {
+it("drops a shared folder and its summary when a later re-read answers 404, as after an unshare", async () => {
   const shared = { ...FOLDER, owner_id: "u0000000-0000-4000-8000-0000000000aa", name: "Shared with me" };
   let revoked = false;
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([shared]);
@@ -186,7 +185,7 @@ it("drops a shared folder and the groups it showed when a later re-read answers 
   });
 
   renderSection();
-  expect(await screen.findByRole("listitem", { name: "session" })).toBeInTheDocument();
+  expect(await screen.findByText("1 uploaded group")).toBeInTheDocument();
   await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${shared.folder_id}`));
   await act(async () => {
     FakeSource.instances.at(-1)!.emit("ready");
@@ -196,18 +195,17 @@ it("drops a shared folder and the groups it showed when a later re-read answers 
   act(() => FakeSource.instances.at(-1)!.changed([`trace_folder:${shared.folder_id}`]));
 
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "Shared with me" })).toBeNull());
-  expect(screen.queryByRole("listitem", { name: "session" })).toBeNull();
+  expect(screen.queryByText("1 uploaded group")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("re-reads a folder when its trace_folder subject changes, so a status moves without a reload", async () => {
+it("re-reads a folder when its trace_folder subject changes, so its summary updates without a reload", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
-  let stored: TraceGroup["status"] = "converting";
-  const read = vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async () => detail([group(stored, { group_id: "g-1", label: "session" })]));
+  let groups = [group("converting", { group_id: "g-1", label: "session" })];
+  const read = vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async () => detail(groups));
 
   renderSection();
-  const row = await screen.findByRole("listitem", { name: "session" });
-  expect(within(row).getByText("converting")).toBeInTheDocument();
+  expect(await screen.findByText("1 uploaded group")).toBeInTheDocument();
   await waitFor(() => expect(streamSubjects()).toEqual(expect.arrayContaining([`trace_folders:${USER}`, `trace_folder:${FOLDER.folder_id}`])));
   await act(async () => {
     FakeSource.instances.at(-1)!.emit("ready");
@@ -215,10 +213,10 @@ it("re-reads a folder when its trace_folder subject changes, so a status moves w
   });
   const before = read.mock.calls.length;
 
-  stored = "ready";
+  groups = [...groups, group("ready", { group_id: "g-2", label: "second" })];
   act(() => FakeSource.instances.at(-1)!.changed([`trace_folder:${FOLDER.folder_id}`]));
 
-  await waitFor(() => expect(within(screen.getByRole("listitem", { name: "session" })).getByText("ready")).toBeInTheDocument());
+  expect(await screen.findByText("2 uploaded groups")).toBeInTheDocument();
   expect(read.mock.calls.length).toBe(before + 1);
 });
 
@@ -234,7 +232,7 @@ it("says so when the caller has no trace folders", async () => {
 it.each([
   ["the folder list", `trace_folders:${USER}`, "Could not load your workflows."],
   ["a folder's detail", `trace_folder:${FOLDER.folder_id}`, "Could not load this workflow."],
-])("keeps the groups it showed when a re-read of %s fails, with the alert and Retry", async (_read, subject, message) => {
+])("keeps the summary it showed when a re-read of %s fails, with the alert and Retry", async (_read, subject, message) => {
   let down = false;
   vi.spyOn(tracesApi, "fetchTraceFolders").mockImplementation(async () => {
     if (down && subject.startsWith("trace_folders:")) throw new DatasetRequestError("upstream down", 503);
@@ -246,7 +244,7 @@ it.each([
   });
 
   renderSection();
-  expect(await screen.findByRole("listitem", { name: "session" })).toBeInTheDocument();
+  expect(await screen.findByText("1 uploaded group")).toBeInTheDocument();
   await waitFor(() => expect(streamSubjects()).toContain(subject));
   await act(async () => {
     FakeSource.instances.at(-1)!.emit("ready");
@@ -258,7 +256,7 @@ it.each([
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent(message);
   expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
-  expect(screen.getByRole("listitem", { name: "session" })).toBeInTheDocument();
+  expect(screen.getByText("1 uploaded group")).toBeInTheDocument();
 });
 
 it("shows the upload drop zone with button-styled pickers and the privacy notice when open", async () => {
@@ -372,13 +370,16 @@ it("uploads a dropped folder recursively via webkitGetAsEntry and updates status
       { path: "export/sess-1/subagents/lane-1.jsonl", file: lane },
     ],
   })));
-  expect(await within(screen.getByRole("listitem", { name: "Refactors" })).findByText("uploaded")).toBeInTheDocument();
+  expect(await within(screen.getByRole("listitem", { name: "Refactors" })).findByText("1 uploaded group")).toBeInTheDocument();
 
   const readsBeforeEvent = readFolder.mock.calls.length;
-  groups = [group("ready", { group_id: "g-drop", label: "sess-1", lane_count: 2 })];
+  groups = [
+    group("ready", { group_id: "g-drop", label: "sess-1", lane_count: 2 }),
+    group("uploaded", { group_id: "g-drop-2", label: "sess-2", lane_count: 1 }),
+  ];
   act(() => FakeSource.instances.at(-1)!.changed([`trace_folder:${FOLDER.folder_id}`]));
 
-  await waitFor(() => expect(within(screen.getByRole("listitem", { name: "sess-1" })).getByText("ready")).toBeInTheDocument());
+  expect(await within(screen.getByRole("listitem", { name: "Refactors" })).findByText("2 uploaded groups")).toBeInTheDocument();
   expect(readFolder.mock.calls.length).toBe(readsBeforeEvent + 1);
 });
 
@@ -1093,20 +1094,27 @@ it("keeps the typed name and its error when creating the workflow fails, and fre
 });
 
 
-it("offers rename, share, download and delete actions to the workflow owner", async () => {
+it("offers rename, share, download and delete actions to the workflow owner, plus Event log when refinement is on", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
-  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...detail([]), refinement: { repository: null } });
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json([{ format: 1, workflows: [], lanes: [] }])));
 
   renderSection();
 
   const row = await screen.findByRole("listitem", { name: "Refactors" });
+  await waitFor(() => expect(tracesApi.fetchTraceFolder).toHaveBeenCalled());
   fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
   expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
     "Rename…",
     "Share…",
     "Download",
+    "Event log",
     "Delete…",
   ]);
+  expect(screen.getByRole("menuitem", { name: "Event log" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${FOLDER.folder_id}?view=log`,
+  );
 });
 
 it("saves a workflow's zip from its row only once all of it came", async () => {
@@ -1394,7 +1402,7 @@ it("hides an owned workflow's body, stops its reads and removes its row at once 
 
   renderSection();
 
-  expect(await screen.findByRole("listitem", { name: "ready session" })).toBeInTheDocument();
+  expect(await screen.findByText("1 uploaded group")).toBeInTheDocument();
   await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${FOLDER.folder_id}`));
   await act(async () => {
     FakeSource.instances.at(-1)!.emit("ready");
@@ -1416,7 +1424,7 @@ it("hides an owned workflow's body, stops its reads and removes its row at once 
 
   expect(remove).toHaveBeenCalledWith(FOLDER.folder_id);
   expect(await within(row).findByRole("status")).toHaveTextContent("Deleting…");
-  expect(screen.queryByRole("listitem", { name: "ready session" })).toBeNull();
+  expect(within(row).queryByText("1 uploaded group")).toBeNull();
   expect(within(row).queryByRole("button", { name: "Setup" })).toBeNull();
   await waitFor(() => expect(streamSubjects()).not.toContain(`trace_folder:${FOLDER.folder_id}`));
   const detailReads = readDetail.mock.calls.length;
@@ -1463,14 +1471,14 @@ it("restores the row and shows the server refusal when delete fails", async () =
 
   renderSection();
 
-  expect(await screen.findByRole("listitem", { name: "ready session" })).toBeInTheDocument();
+  expect(await screen.findByText("1 uploaded group")).toBeInTheDocument();
   const row = await screen.findByRole("listitem", { name: "Refactors" });
   fireEvent.click(within(row).getByRole("button", { name: "Actions for Refactors" }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
   fireEvent.click(within(row).getByRole("button", { name: "Delete" }));
 
   expect(await within(row).findByRole("alert")).toHaveTextContent("Trace not found");
-  expect(within(row).getByRole("listitem", { name: "ready session" })).toBeInTheDocument();
+  expect(within(row).getByText("1 uploaded group")).toBeInTheDocument();
   expect(screen.getByRole("listitem", { name: "Refactors" })).toBeInTheDocument();
 });
 

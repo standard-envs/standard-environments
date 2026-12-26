@@ -148,6 +148,10 @@ it("renders running state, source_url link, structured steps, and updates URL", 
     "href",
     "/tasks?section=workflows",
   );
+  expect(screen.getByRole("link", { name: "server-b" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WORKFLOW_ID}/lanes/server-b`,
+  );
   expect(screen.getByRole("link", { name: "Source" })).toHaveAttribute(
     "href",
     "https://example.com/runs/nightly",

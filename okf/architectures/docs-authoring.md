@@ -265,18 +265,21 @@ fails, and shows a `curl` request that creates a workflow with an SE key (2026-1
 Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
-Its first paragraph also covers the owner's Actions menu (STA-1244): the rename form, the
-Share dialog, what a person it is shared with can read and which emails are refused, and the
+Its first paragraph also covers the owner's Actions menu (STA-1244, STA-1612): the rename form, the
+Share dialog, Event log (when refinement is on), what a person it is shared with can read and which emails are refused, and the
 delete confirmation with what stays afterwards. Since STA-1417 it also says what Download
-saves, what is left out and what a download that breaks off shows.
+saves, what is left out and what a download that breaks off shows. Since STA-1612 it explains that
+each workflow's name always opens Level 2 (`/tasks/workflows/<workflowId>`), Level 1 shows a compact
+lane/run summary, and uploaded trace groups appear at the foot of Level 2.
 Its Linked repository subsection (`tasks-agent-traces-repository`, STA-1419) says the link
 shows only where the refinement service is turned on and that only the workflow's owner
 changes it. It covers picking a folder or the whole repository, a file list GitHub cuts
 short, what removes the link, the reasons shown when folders cannot be listed, and the
 `PUT` and `DELETE` requests. `test_docs_seed_content.py` holds its labels and messages to
 the page's and the API's code.
-Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
-`/tasks/workflows/<workflowId>/runs/<runId>`, header details including the run's
+Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214, STA-1612) covers opening
+`/tasks/workflows/<workflowId>/runs/<runId>` from a lane's run list, the header breadcrumb trail
+(`Workflows › <workflow> › <lane>`), header details including the run's
 estimated cost (left out when a step's model has no price, STA-1308), load/error states and
 the empty-sessions line (STA-1181-2, 2026-12-25: "No sessions yet." while the run is going,
 "No sessions." once it has ended), selecting a session or subagent with `?session=` links,
@@ -285,11 +288,12 @@ prompts behind `+ context`, and stream reconnection from the last received step.
 paragraphs (`tasks-agent-traces-run-ended-p` and `tasks-agent-traces-run-ended-answers-p`,
 STA-1364) and a request between them (`tasks-agent-traces-run-ended-example`, STA-1372) say
 when and how a workflow sends its run-ended event, and what each answer means.
-Its subsection "A workflow's page" (`tasks-agent-traces-workflow-page`, STA-1395) shows only
-where the refinement service is turned on. It covers opening the page from a workflow's name, the
-finished runs by lane, each lane's heading with the list's controls and its Hide the lanes that are
-off, each status a run reads, its round's steps and grade counts, and what the page says when it
-holds nothing or the service does not answer. Its actions paragraph
+Its subsection "A workflow's page" (`tasks-agent-traces-workflow-page`, STA-1395, STA-1612) opens
+at `/tasks/workflows/<workflowId>` whether refinement is on or off. It covers lanes ordered newest
+activity first (including open runs with a `running` chip), clicking a lane to open its dated runs
+at `/tasks/workflows/<workflowId>/lanes/<lane>`, off-state counts and disabled controls when
+refinement is off, refinement controls and `Hide the lanes that are off` when on, uploaded trace
+groups at the foot, and each run's status, round steps, and grade counts. Its actions paragraph
 (`tasks-agent-traces-workflow-page-actions-p`, STA-1440) covers the owner's buttons on a
 finished run and on a failed or unstarted build, what a pressed run reads until its round shows
 or while a new sign-in's models are being read, what the page says when a press gets no answer,
@@ -319,14 +323,15 @@ a removed, expired or unusable one stops, and what a public CLI proxy sends to t
 machine and a private one does not. Since STA-1431
 it also covers the database of a workflow or a lane: saving, changing and removing it, what
 others see, a login that can only read it, and both ways to reach the server.
-Its subsection "A workflow's event log" (`tasks-agent-traces-event-log`, STA-1421) shows only
-where the refinement service is turned on. It covers the Runs and Event log views, which calls
+Its subsection "A workflow's event log" (`tasks-agent-traces-event-log`, STA-1421, STA-1612) shows only
+where the refinement service is turned on. It covers reaching Event log from the owner's Actions menu
+or the sharee's link on Level 2, which calls
 write an event and which do not, each line a row can show, the search by run, outcome and days,
 and that the log updates without timers.
 Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
-`tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, each run's
-estimated cost (left out when a step's model has no price, STA-1308), Show more
-paging, live updates without timers, the owner-only End run confirmation (closing the run
+`tasks-agent-traces-run-bounds-p`, STA-1143, STA-1612) cover the four-level Workflows hierarchy,
+the lane runs page with timestamps, `running` chips, trace file counts, Show more paging,
+start/end-only live updates on Levels 1–3, the owner-only End run confirmation (closing the run
 here without stopping the agent; later steps are saved and the run stays ended), the
 ATIF and `run.json` save in the workflow's private folder when a run with recorded steps ends
 (STA-1144), and the

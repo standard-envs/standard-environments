@@ -276,16 +276,18 @@ export function WorkflowSharing({
   );
 }
 
-/** Owner actions and inline panels for one workflow row: rename, share, download and delete. */
+/** Owner actions and inline panels for one workflow row: rename, share, download, event log and delete. */
 export function WorkflowManage({
   folder,
   userId,
   deletion,
+  eventLogHref,
   onRenamed,
 }: {
   readonly folder: TraceFolder;
   readonly userId: string;
   readonly deletion: WorkflowDeletion;
+  readonly eventLogHref?: string;
   readonly onRenamed?: (workflow: TraceFolder) => void;
 }) {
   const [renaming, setRenaming] = useState(false);
@@ -314,6 +316,7 @@ export function WorkflowManage({
               },
             },
             { label: "Download", disabled: download.running, onSelect: () => void download.start() },
+            ...(eventLogHref ? [{ label: "Event log", href: eventLogHref }] : []),
             { label: "Delete…", tone: "danger", onSelect: deletion.ask },
           ]}
         />

@@ -37,6 +37,16 @@ describe("workflow run client", () => {
     expect(runs[0]?.estimated_cost_usd).toBeNull();
   });
 
+  it("passes lane and before query parameters when listing runs for one lane", async () => {
+    const fetchMock = vi.fn(async () => Response.json({ runs: [] }, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchWorkflowRuns(WORKFLOW_ID, "r-prev", undefined, "control-plane");
+    expect(fetchMock).toHaveBeenCalledWith(
+      apiUrl(`/workflows/${WORKFLOW_ID}/runs?before=r-prev&lane=control-plane`),
+      { method: "GET", signal: undefined },
+    );
+  });
+
   it("parses optional gateway_cost and helper marker on runs and sessions", async () => {
     const run = makeRun({
       gateway_cost: {

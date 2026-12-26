@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 
@@ -9,7 +10,8 @@ import { cn } from "@/lib/utils";
 /** One action in a row's menu; a new action is a new item, never a new button. */
 export type RowMenuItem = {
   readonly label: string;
-  readonly onSelect: () => void;
+  readonly onSelect?: () => void;
+  readonly href?: string;
   readonly tone?: "danger";
   readonly disabled?: boolean;
 };
@@ -41,7 +43,7 @@ export function RowMenu({
   /** The menu's enabled items, in order, for keyboard focus. */
   const enabledItems = () =>
     Array.from(
-      menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [],
+      menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])') ?? [],
     );
 
   /** Measures where the menu goes: under the button's right edge, or above it when the
@@ -128,7 +130,7 @@ export function RowMenu({
     if (!open || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
     event.preventDefault();
     const list = enabledItems();
-    const at = list.indexOf(document.activeElement as HTMLButtonElement);
+    const at = list.indexOf(document.activeElement as HTMLElement);
     const step = event.key === "ArrowDown" ? 1 : -1;
     list[(at + step + list.length) % list.length]?.focus();
   }
@@ -168,28 +170,45 @@ export function RowMenu({
           style={{ top: place.top, right: place.right }}
           className="fixed z-50 flex min-w-44 flex-col border border-border bg-panel py-1 shadow-xl"
         >
-          {items.map((item) => (
-            <button
-              key={item.label}
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              disabled={item.disabled}
-              className={cn(
-                "px-3 py-1.5 text-left text-xs hover:bg-elev focus:bg-elev focus:outline-none disabled:opacity-40",
-                item.tone === "danger" ? "text-err" : "text-text",
-              )}
-              onClick={() => {
-                // Focus goes back to the button before the item unmounts, so a dialog the
-                // action opens records the button as the opener to return focus to.
-                trigger.current?.focus();
-                setOpen(false);
-                item.onSelect();
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
+          {items.map((item) => {
+            const itemClass = cn(
+              "px-3 py-1.5 text-left text-xs hover:bg-elev focus:bg-elev focus:outline-none disabled:opacity-40",
+              item.tone === "danger" ? "text-err" : "text-text",
+            );
+            if (item.href && !item.disabled) {
+              return (
+                <Link
+                  key={item.label}
+                  href={item.href}
+                  role="menuitem"
+                  tabIndex={-1}
+                  className={itemClass}
+                  onClick={() => setOpen(false)}
+                >
+                  {item.label}
+                </Link>
+              );
+            }
+            return (
+              <button
+                key={item.label}
+                type="button"
+                role="menuitem"
+                tabIndex={-1}
+                disabled={item.disabled}
+                className={itemClass}
+                onClick={() => {
+                  // Focus goes back to the button before the item unmounts, so a dialog the
+                  // action opens records the button as the opener to return focus to.
+                  trigger.current?.focus();
+                  setOpen(false);
+                  item.onSelect?.();
+                }}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </span>,
         document.body,
       ) : null}

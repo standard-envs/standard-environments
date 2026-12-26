@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1612-workflows-four-levels"
+  at: "2026-12-26T01:00:50.954083Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1135-1215 and 1770-1860 after edits against agent-traces.tsx, workflow-manage.tsx, workflow-lane-row.tsx, workflow-off-state.tsx, workflow-crumbs.tsx, workflow-runs.tsx, workflow-page.tsx, workflow-page-run.tsx, lanes/[lane]/lane-page.tsx and runs/[runId]/workflow-run.tsx; other sections were not re-read."
+  details: "Document four-level Workflows navigation, off-state fallback module, Event log placement, uploaded groups on level 2, and start/end-only live updates on levels 1-3."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1612-workflows-four-levels"
+  at: "2026-12-26T01:00:55.166876Z"
+  kind: reread
+  status: pass
+  method: "Read lines 240-345 after edits against services/api/src/ge_api/docs_seed/tasks.json lines 48-128 (read in full across two slices after edits); other sections were not re-read."
+  details: "Update guide summaries for four-level Workflows hierarchy, Event log links, and Level 4 breadcrumbs."

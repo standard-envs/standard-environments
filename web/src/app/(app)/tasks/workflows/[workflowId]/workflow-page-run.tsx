@@ -1,10 +1,12 @@
 import Link from "next/link";
 
 import { Chip } from "@/components/ui/chip";
+import { formatDayTime } from "@/components/workflow-crumbs";
 import { LANE_CHIPS } from "@/components/workflow-lane-controls";
+import { OffRunControls } from "@/components/workflow-off-state";
 import { counted } from "@/components/workflow-refinement";
 import { reasonText, RoundChip, WorkflowRound } from "@/components/workflow-round";
-import { runFigures } from "@/components/workflow-runs";
+import { EndRun } from "@/components/workflow-runs";
 import type { RefinementOutcomes, RefinementRound, RefinementRun, WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import { formatRelative } from "@/lib/utils";
@@ -23,41 +25,62 @@ const GRADES = [
   ["wrong", "call struck", "calls struck", "Calls struck"],
 ] as const;
 
-/** One finished run: its figures, what the service holds of it once *records* are read, and its owner's buttons. */
-export function WorkflowPageRun({ run, records, owned, userId, linked }: {
+/** One run row on level 3: time, status, link to level 4, trace files, End run, and service or off-state controls. */
+export function WorkflowPageRun({ run, records, owned, userId, linked, serviceOff = false }: {
   run: WorkflowRun;
   records: WorkflowRecords | null;
   owned: boolean;
   userId: string;
   /** Whether the workflow has a linked repository. */
   linked: boolean;
+  /** True when the workflow has no refinement service configured. */
+  serviceOff?: boolean;
 }) {
   const record = records?.runs?.find((each) => each.lane === run.lane && each.folder === run.folder);
   const lane = records?.lanes.find((each) => each.name === run.lane);
   // A workflow the service holds nothing of says so once, above; its runs then say nothing.
-  const unsent = !record && records !== null && (records.workflow !== null || records.lanes.length > 0);
+  const unsent =
+    run.ended_at !== null &&
+    !record &&
+    records !== null &&
+    (records.workflow !== null || records.lanes.length > 0);
   const rounds = (records?.rounds ?? []).filter((round) => record?.rounds.includes(round.id));
   const newest = rounds.find((round) => round.id === record?.round);
   const earlier = rounds
     .filter((round) => round !== newest)
     .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  // One stored TraceSession (lead or helper) is streamed as one ATIF trace file (STA-1612 ruling 2).
+  const traceFiles = record && record.traceFiles > 0 ? record.traceFiles : run.session_count;
   /** The owner's button on one round, where the round's record offers it. */
   const retry = (round: RefinementRound) =>
     owned ? <RetryBuild userId={userId} workflowId={run.workflow_id} round={round} /> : null;
   return (
-    <li aria-label={run.name} className="space-y-1 py-2.5">
+    <li aria-label={run.name} className="space-y-1.5 py-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Link className="min-w-0 break-words text-[12.5px] font-medium" href={workflowRunHref(run.workflow_id, run.run_id)}>
-          {run.name}
-        </Link>
+        <span className="font-mono text-[11.5px] font-medium text-text">
+          {formatDayTime(run.ended_at ?? run.started_at)}
+        </span>
+        {run.ended_at === null ? <Chip tone="accent">running</Chip> : null}
         {record ? <RunStatus record={record} round={newest} laneOff={lane?.on === false} /> : null}
         {record && lane?.nextRun === run.folder ? <Chip>Next to refine</Chip> : null}
+        <span className="ml-auto flex flex-wrap items-center gap-2">
+          {owned && run.ended_at === null ? (
+            <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} />
+          ) : null}
+          {serviceOff ? <OffRunControls owned={owned} /> : null}
+        </span>
       </div>
-      <p className="font-mono text-[10.5px] text-faint">
-        {run.ended_at ? `ended ${formatRelative(run.ended_at)} · ` : ""}
-        {runFigures(run)}
-        {record && record.traceFiles > 0 ? ` · ${counted(record.traceFiles, "trace file")}` : ""}
-      </p>
+      <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+        <Link
+          className="min-w-0 break-words font-medium text-accent hover:underline"
+          href={workflowRunHref(run.workflow_id, run.run_id)}
+        >
+          {run.name}
+        </Link>
+        <span className="font-mono text-[10.5px] text-faint">
+          · {counted(traceFiles, "trace file")}
+        </span>
+      </div>
       {unsent ? <p className="text-[11px] text-muted">Trace to Skill has no report from the workflow that this run ended.</p> : null}
       {record?.waiting ? <p className="text-[11px] text-muted">{reasonText(record.waiting, linked)}</p> : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
@@ -77,7 +100,9 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
         </details>
       ) : null}
       {/* Without records the page can't say what a press would do, so it offers none. */}
-      {owned && records ? <RunActions userId={userId} run={run} record={record} /> : null}
+      {owned && records && run.ended_at !== null ? (
+        <RunActions userId={userId} run={run} record={record} />
+      ) : null}
     </li>
   );
 }

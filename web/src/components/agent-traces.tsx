@@ -2,9 +2,9 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { workflowHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
+import { workflowHref, workflowLogHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { useApiKeys, useCreateApiKey } from "@/data/api-keys-hooks";
@@ -34,9 +34,10 @@ import {
   WorkflowSetupPanel,
   type ShownWorkflowKey,
 } from "./workflow-keys";
+import { useWorkflowLanes } from "./use-workflow-lanes";
+import { offWorkflowSummary } from "./workflow-off-state";
 import { RefinementNotice, useWorkflowRefinement, WorkflowRefinementLine } from "./workflow-refinement";
 import { WorkflowRepository } from "./workflow-repository";
-import { WorkflowRuns } from "./workflow-runs";
 
 /** One tone per group status, the tones a run's stage uses: waiting grey, working blue, done green, failed red. */
 const STATUS_TONE: Readonly<Record<TraceStatus, ChipProps["tone"]>> = {
@@ -239,8 +240,44 @@ export function AgentTraces() {
   );
 }
 
-/** One workflow and its groups, re-read when its own `trace_folder` subject changes.
- * *setup* is the panel its Setup button opens, null on a workflow shared with the caller. */
+/** Compact level 1 lane/run summary for one workflow, mounted only while the row is not deleting. */
+function WorkflowSummary({
+  workflowId,
+  userId,
+  groupCount,
+}: {
+  workflowId: string;
+  userId: string;
+  groupCount: number;
+}) {
+  const lanes = useWorkflowLanes(workflowId, userId);
+  if (lanes.isError && !lanes.data) {
+    return (
+      <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+        Could not load this workflow&apos;s lanes.
+        <button type="button" className="button-secondary" onClick={() => void lanes.refetch()}>
+          Retry
+        </button>
+      </p>
+    );
+  }
+  if (!lanes.data) return <p className="font-mono text-[11px] text-faint">Loading lanes…</p>;
+  return (
+    <div className="space-y-1">
+      <p className="font-mono text-[11px] text-faint">{offWorkflowSummary(lanes.data, groupCount)}</p>
+      {lanes.isError ? (
+        <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+          Could not refresh this workflow&apos;s lanes.
+          <button type="button" className="button-secondary" onClick={() => void lanes.refetch()}>
+            Retry
+          </button>
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** One workflow row on level 1: links to level 2, keeps Setup and owner menu, and summarizes its lanes. */
 function TraceFolderRow({
   folder,
   userId,
@@ -258,8 +295,6 @@ function TraceFolderRow({
     onWorkflowDeleting?.(folder.folder_id),
   );
   const [setupOpen, setSetupOpen] = useState(false);
-  const [runsShown, setRunsShown] = useState(false);
-  const reportRuns = useCallback((count: number) => setRunsShown(count > 0), []);
   const key = traceKeys.folder(userId, folder.folder_id);
   // Review note: one read per folder, kept without a measured cost (CLAUDE.md Code 12, Evidence 4):
   // a folder's notice re-reads only that folder, and no incident has shown a caller with many folders.
@@ -276,13 +311,9 @@ function TraceFolderRow({
     <li aria-label={folder.name} className="px-4 py-3">
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         <h3 className="mr-auto text-[13px] font-medium">
-          {detail.data?.refinement ? (
-            <Link className="text-accent hover:underline" href={workflowHref(folder.folder_id)}>
-              {folder.name}
-            </Link>
-          ) : (
-            folder.name
-          )}
+          <Link className="text-accent hover:underline" href={workflowHref(folder.folder_id)}>
+            {folder.name}
+          </Link>
         </h3>
         {setup && !deletion.deleting ? (
           <Button
@@ -298,6 +329,7 @@ function TraceFolderRow({
           folder={folder}
           userId={userId}
           deletion={deletion}
+          eventLogHref={detail.data?.refinement ? workflowLogHref(folder.folder_id) : undefined}
           onRenamed={onWorkflowRenamed}
         />
       </div>
@@ -321,23 +353,12 @@ function TraceFolderRow({
               owned={folder.owner_id === userId}
             />
           ) : null}
-          {detail.data?.groups.length === 0 && !runsShown ? (
-            <p className="font-mono text-[11px] text-faint">No uploads yet.</p>
-          ) : null}
-          {detail.data ? (
-            <WorkflowRuns
+          {detail.data && !refinement ? (
+            <WorkflowSummary
               workflowId={folder.folder_id}
               userId={userId}
-              owned={folder.owner_id === userId}
-              onRuns={reportRuns}
-              refinement={refinement}
-              linked={Boolean(detail.data.refinement?.repository)}
+              groupCount={detail.data.groups.length}
             />
-          ) : null}
-          {detail.data?.groups.length ? (
-            <ul className="space-y-1.5">
-              {detail.data.groups.map((group) => <TraceGroupRow key={group.group_id} group={group} />)}
-            </ul>
           ) : null}
         </>
       )}
@@ -346,7 +367,7 @@ function TraceFolderRow({
 }
 
 /** A group's label, source, lane count, upload time and status, with a button to its lanes. */
-function TraceGroupRow({ group }: { group: TraceGroup }) {
+export function TraceGroupRow({ group }: { group: TraceGroup }) {
   return (
     <li aria-label={group.label} className="flex flex-wrap items-center gap-2">
       <span className="text-[12.5px] font-medium">{group.label}</span>

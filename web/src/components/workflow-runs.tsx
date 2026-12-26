@@ -23,21 +23,27 @@ import type { WorkflowRefinement } from "./workflow-refinement";
 /** How many runs one page asks for, matching the route's own default. */
 const PAGE_LIMIT = 50;
 
-/** A workflow's runs a page at a time, re-read when a run starts or ends. The list and the workflow's page share it. */
-export function useRunPages(workflowId: string, userId: string, owned: boolean) {
-  const key = workflowKeys.runs(userId, workflowId);
+/** A workflow's runs a page at a time, re-read when a run starts or ends.
+ * Passing *lane* filters one lane for level 3 and omits `gateway_calls` (STA-1610). */
+export function useRunPages(workflowId: string, userId: string, owned: boolean, lane?: string) {
+  const key = workflowKeys.runs(userId, workflowId, lane);
   const list = useInfiniteQuery({
     queryKey: key,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => ({
-      runs: await fetchWorkflowRuns(workflowId, pageParam, signal),
+      runs: await (lane === undefined
+        ? fetchWorkflowRuns(workflowId, pageParam, signal)
+        : fetchWorkflowRuns(workflowId, pageParam, signal, lane)),
       readAt: Date.now(),
     }),
     getNextPageParam: (page) =>
       page.runs.length === PAGE_LIMIT ? page.runs[page.runs.length - 1]?.run_id : undefined,
   });
   useLiveSubjects(
-    [liveSubject.traceFolder(workflowId), owned ? liveSubject.gatewayCalls(userId) : null],
+    [
+      liveSubject.traceFolder(workflowId),
+      lane === undefined && owned ? liveSubject.gatewayCalls(userId) : null,
+    ],
     key,
   );
   return list;

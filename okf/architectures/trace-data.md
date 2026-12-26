@@ -1175,7 +1175,12 @@ outside every panel, so closing a panel or losing a row to a 404 does not remove
 it; **I have copied it** does, and so does a reload or leaving the Workflows
 section. The latest attempt's error shows in its own workflow's panel and clears
 when an attempt starts. Owned rows carry an Actions menu
-(`web/src/components/workflow-manage.tsx`) with Rename…, Share…, Download and Delete….
+(`web/src/components/workflow-manage.tsx`) with Rename…, Share…, Download, Event log (when
+refinement is on) and Delete…. Every workflow name links to its Level 2 lanes page
+(`/tasks/workflows/<workflowId>`), whether the refinement service is on or off; Level 1 shows a
+compact summary of its lanes and runs (from `useWorkflowLanes`, or `WorkflowRefinementLine` when
+refinement is on) instead of inline runs and uploaded trace groups. Uploaded trace groups render at
+the foot of Level 2.
 Rename… opens an inline Workflow name form, updates the cached row and re-reads the
 folder, since the workflow's own page takes its name from that read. Share… opens the
 Share workflow dialog, which says what the person will be able to read, reads
@@ -1783,21 +1788,36 @@ stored batch, with `trace_session:<id>` beside it for a batch or an end. `trace_
 for a stream inside the server and is not a browser subject. When a run starts, ends or
 reopens it also calls `notify_trace_folder`, so a runs list need not re-read on every batch.
 
-**The runs list (STA-1143).** Each workflow's row on Evaluations › Workflows lists its runs,
-grouped by lane and newest start first inside a lane, from `GET /workflows/{id}/runs`. A run
-shows its name, running or ended, its session count, its tokens, its cost and
-the date and clock time of its last event while open (relative once ended), and
-links to `/tasks/workflows/<workflow_id>/runs/<run_id>`. The list is one `useInfiniteQuery`
-under `workflowKeys.runs`, subscribed to `trace_folder:<workflow_id>` and, when `owned`, to
-`gateway_calls:<user_id>` (including after runs end); Show more asks for
-the next page with `before` set to the last run of the previous full page, and a
-`trace_folder` or `gateway_calls` notice re-reads every page shown. Each row has its own `useQuery` under root key
-`workflow-run-row` (outside `workflowKeys.runs`), seeded from the list row with
-`initialDataUpdatedAt` and `staleTime: Infinity`, and displays whichever of the list row or
-single-run read has the later `dataUpdatedAt`. While the displayed run has `ended_at === null`,
-the row subscribes to `trace_run:<run_id>` and re-reads only that run with `fetchWorkflowRun`;
-once it ends, the row keeps its place and drops that subscription, and a `trace_folder` notice
-that reopens it restores the subscription. Nothing refetches on a timer.
+**Four-level Workflows navigation (STA-1612).** Workflows are laid out in four levels:
+1. Level 1 (`/tasks?section=workflows`, `web/src/components/agent-traces.tsx`): workflow list with
+   compact lane/run summaries via `useWorkflowLanes` (listening only to `trace_folder:<workflow_id>`),
+   Create workflow, Setup, `⋯` Actions menu (including `Event log` when refinement is on), and upload
+   drop zone.
+2. Level 2 (`/tasks/workflows/<workflow_id>`, `web/src/app/(app)/tasks/workflows/[workflowId]/workflow-page.tsx`):
+   opens even when `folder.refinement` is `null` (`WorkflowFolder` `requireRefinement={false}` for `!log`;
+   `?view=log` and refinement-only subroutes keep `requireRefinement={true}`). Lists lanes newest activity
+   first via `useWorkflowLanes` and `WorkflowLaneRow` (`web/src/components/workflow-lane-row.tsx`),
+   showing `running` chips for open runs, existing service records/controls via `LaneHeading` when
+   refinement is on, or off-state counts and disabled controls from `web/src/components/workflow-off-state.tsx`
+   when off. Sharees keep an `Event log` link on Level 2 when refinement is on; uploaded trace groups
+   render at the foot of Level 2.
+3. Level 3 (`/tasks/workflows/<workflow_id>/lanes/<lane>`,
+   `web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx`):
+   opens with `requireRefinement={false}` and pages runs for one lane via `useRunPages(workflowId, userId, owned, lane)`
+   (`GET /workflows/{id}/runs?lane=...`). Subscribes only to `trace_folder:<workflow_id>` (no per-row
+   `trace_run:<run_id>` and no `gateway_calls:<user_id>`). Each `WorkflowPageRun` shows `formatDayTime(ended_at ?? started_at)`,
+   `running` chip and owner `End run` when open, run link to Level 4, trace file count (`record.traceFiles || run.session_count`),
+   service records when on, or disabled off-state controls from `workflow-off-state.tsx` when off.
+4. Level 4 (`/tasks/workflows/<workflow_id>/runs/<run_id>`,
+   `web/src/app/(app)/tasks/workflows/[workflowId]/runs/[runId]/workflow-run.tsx`):
+   loads sessions and streams traces only when opened; for non-collected runs its header renders
+   `WorkflowCrumbs` (`Workflows › <workflow> › <lane> ›`) above the run heading.
+
+**The runs list (`WorkflowRuns`, STA-1143).** `WorkflowRuns` (`web/src/components/workflow-runs.tsx`,
+still used by the admins' `RefinementSessions` list) groups runs by lane from `GET /workflows/{id}/runs`
+with `useInfiniteQuery` under `workflowKeys.runs`, subscribed to `trace_folder:<workflow_id>` and,
+when `owned`, to `gateway_calls:<user_id>`; each row has its own `workflow-run-row` query subscribed to
+`trace_run:<run_id>` while `ended_at === null`. Nothing refetches on a timer.
 
 **The run page header (STA-1308, STA-1147).** `/tasks/workflows/<workflow_id>/runs/<run_id>`
 shows the run's cost after its tokens, and the same rule holds on the runs list and session pane.
