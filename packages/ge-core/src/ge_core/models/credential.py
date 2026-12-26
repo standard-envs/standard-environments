@@ -187,6 +187,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.META: "Meta",
     CredentialProvider.SELF_HOSTED: "Self-hosted server",
     CredentialProvider.HUGGINGFACE: "Hugging Face",
+    CredentialProvider.LINEAR: "Linear",
 }
 
 
@@ -370,6 +371,14 @@ def _compute_kinds(provider: CredentialProvider) -> frozenset[CredentialKind]:
     return compute_credential_kinds(provider)
 
 
+def _service_kinds(provider: CredentialProvider) -> frozenset[CredentialKind]:
+    """The kinds *provider* accepts as a service credential, empty otherwise;
+    the service table imports this module, so it is read at call time."""
+    from ge_core.models.service_providers import service_credential_kinds
+
+    return service_credential_kinds(provider)
+
+
 def _task_secret_kinds(provider: CredentialProvider) -> frozenset[CredentialKind]:
     """The kinds *provider* accepts as a task secret; the task-secret table imports
     this module, so it is read at call time."""
@@ -385,6 +394,12 @@ ADMIN_KEY_REASON = "an admin key reads billing and cannot call a model"
 _COMPUTE_REASON = (
     "a compute credential starts a run's machines and is never given to an "
     "agent or judge"
+)
+
+#: Why `env_for` refuses every service credential, whatever its kind.
+_SERVICE_REASON = (
+    "a service credential authenticates an external service and is never given "
+    "to an agent or judge"
 )
 
 
@@ -454,9 +469,12 @@ class CredentialNotMaterialisable(Exception):
         #: fact about the provider and no amount of research changes it, so
         #: storing one only defers an inevitable failure to launch time.
         compute_kinds = _compute_kinds(provider)
-        # A compute provider's kinds are its registry row's: any other kind has no path.
-        self.measured_absent = (provider.value, kind.value) in self._REASONS or (
-            bool(compute_kinds) and kind not in compute_kinds
+        service_kinds = _service_kinds(provider)
+        # Non-model provider kinds come from their registry row; others have no path.
+        self.measured_absent = (
+            (provider.value, kind.value) in self._REASONS
+            or (bool(compute_kinds) and kind not in compute_kinds)
+            or (bool(service_kinds) and kind not in service_kinds)
         )
         reason = self._REASONS.get(
             (provider.value, kind.value),
@@ -464,6 +482,8 @@ class CredentialNotMaterialisable(Exception):
             if kind is CredentialKind.ADMIN_KEY
             else _COMPUTE_REASON
             if compute_kinds
+            else _SERVICE_REASON
+            if service_kinds
             else "its subscription terms are unresearched (SPEC 5.3c), so a run "
             "under it would be a guess about someone else's licence",
         )
@@ -509,6 +529,7 @@ def usable_kinds_for(provider: CredentialProvider) -> frozenset[CredentialKind]:
     """
     usable: set[CredentialKind] = {
         *_compute_kinds(provider),
+        *_service_kinds(provider),
         *_task_secret_kinds(provider),
     }
     from ge_cli_core.models.model_providers import PROXY_PROVIDERS
@@ -983,6 +1004,10 @@ def env_for(
 
         case (candidate, _) if _compute_kinds(candidate):
             # A compute credential starts machines; no agent or judge ever reads it.
+            raise CredentialNotMaterialisable(provider, kind)
+
+        case (candidate, _) if _service_kinds(candidate):
+            # A service credential authenticates an external service, not an agent.
             raise CredentialNotMaterialisable(provider, kind)
 
         case _:

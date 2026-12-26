@@ -36,6 +36,9 @@ class CredentialProvider(StrEnum):
     #: A compute credential (`COMPUTE_PROVIDERS`): it starts a run's machines on
     #: the user's own account and `env_for` never hands it to an agent or judge.
     HUGGINGFACE = "huggingface"
+    #: A service credential (`SERVICE_PROVIDERS`): it authenticates an external
+    #: service and `env_for` never hands it to an agent, judge or job env.
+    LINEAR = "linear"
 
 
 class CredentialKind(StrEnum):

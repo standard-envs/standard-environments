@@ -2310,3 +2310,159 @@ describe("refresh models and catalog", () => {
     expect(screen.queryByRole("button", { name: /^Refresh models/ })).toBeNull();
   });
 });
+
+describe("service credentials (Linear)", () => {
+  const LINEAR_OPTION: CredentialOption = {
+    provider: "linear",
+    label: "Linear",
+    kinds: ["api_key"],
+    delivery: "service",
+    taskSecretEnv: [],
+  };
+  const HF_OPTION: CredentialOption = {
+    provider: "huggingface",
+    label: "Hugging Face",
+    kinds: ["api_key"],
+    delivery: "compute",
+    taskSecretEnv: ["HF_TOKEN"],
+  };
+
+  it("shows service help text, clears the secret on submit, and redacts any echoed error", async () => {
+    const user = userEvent.setup();
+    const secret = "synthetic-linear-secret-0123456789";
+    const add = vi.fn(async () => {
+      throw new Error(`refused ${secret}`);
+    });
+    renderVault([], { showTierNotice: true }, { "credentials.add": add }, [LINEAR_OPTION]);
+
+    expect(
+      screen.getByText(/service credential authenticates an external service/i),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /\+ Add credential/ }));
+    expect(
+      screen.getByText(/external service integrations\. It never runs models/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/injected into runs/i)).toBeNull();
+
+    expect(screen.getByText("Linear personal API key")).toBeInTheDocument();
+    const secretInput = screen.getByRole("textbox", { name: "credential secret" });
+    await user.type(secretInput, secret);
+    await user.click(screen.getByRole("button", { name: "Store credential" }));
+
+    expect(add).toHaveBeenCalledWith({
+      provider: "linear",
+      kind: "api_key",
+      secret,
+    });
+    expect((secretInput as HTMLTextAreaElement).value).toBe("");
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent("refused [redacted]");
+    expect(alert.textContent).not.toContain(secret);
+  });
+
+  it("hides Make default on Linear rows even when option metadata is stale or missing, while keeping Hugging Face Make default", () => {
+    const linearRow = credential({
+      id: "lin-1",
+      provider: "linear",
+      kind: "api_key",
+      label: "linear_key",
+      health: "unknown",
+      usable: true,
+      isDefault: false,
+    });
+    const hfRow = credential({
+      id: "hf-1",
+      provider: "huggingface",
+      kind: "api_key",
+      label: "hf_key",
+      health: "unknown",
+      usable: true,
+      isDefault: false,
+    });
+
+    // Empty options simulates missing/stale deployment option metadata.
+    const { rerender } = renderVault(
+      [linearRow, hfRow],
+      { showTierNotice: true, allowEdit: true, allowRevoke: true },
+      {},
+      [],
+    );
+    expect(
+      screen.getByText(/service credential authenticates an external service/i),
+    ).toBeInTheDocument();
+    const defaultButtons = screen.getAllByRole("button", { name: "Make default" });
+    expect(defaultButtons).toHaveLength(1);
+    expect(defaultButtons[0].closest(".border-b")).toHaveTextContent("hf_key");
+
+    // With full options including Linear and HF, Make default remains hidden only on Linear.
+    rerender(
+      <VaultHarness
+        credentials={[linearRow, hfRow]}
+        credentialOptions={[LINEAR_OPTION, HF_OPTION]}
+        usage={[]}
+        vaultConfig={config({ showTierNotice: true, allowEdit: true, allowRevoke: true })}
+        capabilities={CAPS}
+        actions={{
+          "credentials.add": vi.fn(async () => {}),
+          "credentials.revoke": vi.fn(async () => {}),
+          "credentials.setDefault": vi.fn(async () => {}),
+          "credentials.update": vi.fn(async () => {}),
+          "credentials.tailnets": vi.fn(async () => []),
+          "credentials.checkUsage": vi.fn(async () => []),
+          "credentials.refreshModels": vi.fn(async () => []),
+          "credentials.refreshCatalog": vi.fn(async () => []),
+          "ui.openGuide": vi.fn(),
+        }}
+      />,
+    );
+    const updatedButtons = screen.getAllByRole("button", { name: "Make default" });
+    expect(updatedButtons).toHaveLength(1);
+    expect(updatedButtons[0].closest(".border-b")).toHaveTextContent("hf_key");
+  });
+
+  it("keeps Make default hidden and service help copy intact even when cached Linear options carry a stale model delivery", async () => {
+    const user = userEvent.setup();
+    const staleLinearOption: CredentialOption = {
+      provider: "linear",
+      label: "Linear",
+      kinds: ["api_key"],
+      delivery: "native",
+      taskSecretEnv: [],
+    };
+    const linearRow = credential({
+      id: "lin-stale",
+      provider: "linear",
+      kind: "api_key",
+      label: "linear_key",
+      health: "unknown",
+      usable: true,
+      isDefault: false,
+    });
+    const hfRow = credential({
+      id: "hf-stale",
+      provider: "huggingface",
+      kind: "api_key",
+      label: "hf_key",
+      health: "unknown",
+      usable: true,
+      isDefault: false,
+    });
+    renderVault(
+      [linearRow, hfRow],
+      { showTierNotice: true, allowAdd: true, allowEdit: true, allowRevoke: true },
+      {},
+      [staleLinearOption, HF_OPTION],
+    );
+
+    const defaultButtons = screen.getAllByRole("button", { name: "Make default" });
+    expect(defaultButtons).toHaveLength(1);
+    expect(defaultButtons[0].closest(".border-b")).toHaveTextContent("hf_key");
+
+    await user.click(screen.getByRole("button", { name: /\+ Add credential/ }));
+    expect(
+      screen.getByText(/external service integrations\. It never runs models/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/injected into runs/i)).toBeNull();
+  });
+});
