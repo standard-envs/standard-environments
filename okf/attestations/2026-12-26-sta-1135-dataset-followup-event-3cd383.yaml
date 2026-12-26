@@ -2,13 +2,27 @@
   by: "grok/sta-1135-dataset-followup-event"
   at: "2026-12-26T00:47:22.155390Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read live-events.md lines 1728-1760 and adr-0028 point 7 after the edit. The follow-up child starts only after dataset_cleanup on the success path (dataset_workflow.py), and a start failure is caught there. Part B of STA-1135 still owns the healer."
-  details: "A completed publication starts DatasetCliRunFollowupWorkflow; the healer stays explicit."
+  details: "A completed publication starts DatasetCliRunFollowupWorkflow; the healer stays explicit.\nRetraction: The 00:47 record claimed a re-read that had not happened yet."
 - note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
   by: "grok/sta-1135-dataset-followup-event"
   at: "2026-12-26T00:47:22.155390Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read live-events.md lines 1728-1760 and adr-0028 point 7 after the edit. The follow-up child starts only after dataset_cleanup on the success path (dataset_workflow.py), and a start failure is caught there. Part B of STA-1135 still owns the healer."
-  details: "A completed publication starts DatasetCliRunFollowupWorkflow; the healer stays explicit."
+  details: "A completed publication starts DatasetCliRunFollowupWorkflow; the healer stays explicit.\nRetraction: The 00:47 record claimed a re-read that had not happened yet."
+- note: "okf/architectures/live-events.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T00:56:54.240949Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md lines 1728-1734 and adr-0028 lines 126-130 after the last edit. live-events says a publication that reaches cleanup starts DatasetCliRunFollowupWorkflow detached and a failed start or run leaves the publication succeeded. adr-0028 point 7 says the healer stays an explicit start and Part B tracks its replacement."
+  details: "Retraction of the 00:47 record, which claimed a re-read before one happened."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "grok/sta-1135-dataset-followup-event"
+  at: "2026-12-26T00:56:54.240949Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md lines 1728-1734 and adr-0028 lines 126-130 after the last edit. live-events says a publication that reaches cleanup starts DatasetCliRunFollowupWorkflow detached and a failed start or run leaves the publication succeeded. adr-0028 point 7 says the healer stays an explicit start and Part B tracks its replacement."
+  details: "Retraction of the 00:47 record, which claimed a re-read before one happened."

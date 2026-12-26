@@ -1390,14 +1390,20 @@ class DatasetActivities:
         script = root / "scripts" / "cli-run-followup.sh"
         process = await asyncio.create_subprocess_exec(
             str(script),
-            stdout=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
-        out, err = await process.communicate()
+        try:
+            err = await process.communicate()
+        except BaseException:
+            process.kill()
+            await process.wait()
+            raise
         if process.returncode:
+            tail = err[1].decode(errors="replace").strip().splitlines()[-5:]
+            detail = " | ".join(tail)
             raise ApplicationError(
-                f"cli run follow-up for {run_id} exited {process.returncode}: "
-                f"{err.decode(errors='replace') or out.decode(errors='replace')}"
+                f"cli run follow-up for {run_id} exited {process.returncode}: {detail}"
             )
 
     @activity.defn(name="dataset_cleanup")

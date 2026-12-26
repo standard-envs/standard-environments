@@ -137,14 +137,16 @@ async def _start_cli_run_followup(request: DatasetWorkflowInput) -> None:
         await workflow.start_child_workflow(
             "DatasetCliRunFollowupWorkflow",
             request.run_id,
-            id=f"dataset-cli-run-followup-{request.run_id}",
+            id="dataset-cli-run-followup",
             task_queue=workflow.info().task_queue,
             parent_close_policy=ParentClosePolicy.ABANDON,
             id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
         )
-    except Exception:
+    except WorkflowAlreadyStartedError:
+        return
+    except Exception as exc:
         workflow.logger.warning(
-            "cli run follow-up did not start for %s", request.run_id
+            "cli run follow-up did not start for %s: %s", request.run_id, exc
         )
 
 
@@ -283,6 +285,7 @@ class DatasetCliRunFollowupWorkflow:
             retry_policy=RetryPolicy(
                 initial_interval=timedelta(seconds=30),
                 maximum_interval=timedelta(minutes=10),
+                maximum_attempts=3,
             ),
             result_type=type(None),
         )

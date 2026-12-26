@@ -1079,9 +1079,7 @@ async def test_a_completed_publication_starts_the_followup_detached() -> None:
             followups = _child_starts(
                 await handle.fetch_history(), "DatasetCliRunFollowupWorkflow"
             )
-            child = env.client.get_workflow_handle(
-                f"dataset-cli-run-followup-{request.run_id}"
-            )
+            child = env.client.get_workflow_handle("dataset-cli-run-followup")
             child_result = await child.result()
     assert len(followups) == 1
     assert followups[0].parent_close_policy == workflow.ParentClosePolicy.ABANDON
@@ -1094,8 +1092,11 @@ async def test_a_failed_publication_starts_no_followup() -> None:
     """A curation failure ends the run before any follow-up child starts."""
 
     class PartialActivities(SuccessfulActivities):
+        """A publication whose curation reports one failure."""
+
         @activity.defn(name="dataset_curate")
         async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
+            """Record the stage and return a curation with one failure."""
             self.calls.append("curate")
             return CurationResult("sha256:" + "a" * 64, 4, 1)
 
