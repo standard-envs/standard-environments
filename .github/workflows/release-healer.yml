@@ -20,12 +20,12 @@ jobs:
     # Owner push CI success catches dropped Build/landing events; failed/cancelled/timed-out
     # Build images runs (owner or release-trigger App) arm a repair deadline.
     if: >-
-      github.ref == 'refs/heads/main'
-      && ((github.event.workflow_run.path == '.github/workflows/ci.yml'
+      ((github.event.workflow_run.path == '.github/workflows/ci.yml'
       && github.event.workflow_run.event == 'push'
       && github.event.workflow_run.conclusion == 'success'
       && github.actor_id == '130847618')
       || (github.event.workflow_run.path == '.github/workflows/build-images.yml'
+      && github.event.workflow_run.head_repository.full_name == github.repository
       && github.event.workflow_run.conclusion != 'success'
       && github.event.workflow_run.conclusion != 'skipped'
       && (github.actor_id == '130847618'

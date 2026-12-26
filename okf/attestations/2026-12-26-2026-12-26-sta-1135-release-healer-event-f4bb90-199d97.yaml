@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1135-release-healer-event"
+  at: "2026-12-26T02:04:05.118436Z"
+  kind: reread
+  status: pass
+  method: "Read the Release healer workflow row and deadline paragraphs against release-healer.yml, arm-release-healer.sh and release_healer.py decision logic; the rest of the runbook was not reread."
+  details: "Added the workflow and arm script as sources and documented the repository guard and transient service stop."

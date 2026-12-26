@@ -25,9 +25,14 @@ fi
 service_load="$("${systemctl_bin}" --user show -p LoadState --value "${timer_unit}.service")"
 if [[ "${service_load}" != "not-found" ]]; then
   service_active="$("${systemctl_bin}" --user show -p ActiveState --value "${timer_unit}.service")"
-  if [[ "${service_active}" == "failed" ]]; then
-    "${systemctl_bin}" --user reset-failed "${timer_unit}.service"
-  fi
+  case "${service_active}" in
+    active | activating | reloading)
+      "${systemctl_bin}" --user stop "${timer_unit}.service"
+      ;;
+    failed)
+      "${systemctl_bin}" --user reset-failed "${timer_unit}.service"
+      ;;
+  esac
 fi
 
 # Clears STALL (20m) in scripts/release_healer.py by 5 s; --collect removes the unit after firing.

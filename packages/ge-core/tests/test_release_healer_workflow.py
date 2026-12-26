@@ -23,13 +23,6 @@ SYSTEMCTL_STUB = """#!/usr/bin/env bash
 set -euo pipefail
 printf 'systemctl %s\\n' "$*" >>"$TEST_LOG"
 case "$*" in
-  "--user is-active --quiet "*)
-    [[ "$4" == "ge-release-healer-deadline.timer" ]] || exit 1
-    case "${TEST_TIMER_ACTIVE:-inactive}" in
-      active|reloading) exit 0 ;;
-      *) exit 3 ;;
-    esac
-    ;;
   "--user show -p "*)
     prop="$4"
     unit="$5"
@@ -57,7 +50,8 @@ case "$*" in
       exit 0
     fi
     ;;
-  "--user stop ge-release-healer-deadline.timer")
+  "--user stop ge-release-healer-deadline.timer" | \
+  "--user stop ge-release-healer-deadline.service")
     if [[ -n "${TEST_STOP_FAIL:-}" ]]; then
       echo "stop failed" >&2
       exit 1
@@ -126,16 +120,12 @@ def test_workflow_triggers_on_ci_and_build_images_completion_on_main() -> None:
     job = workflow["jobs"]["arm"]
 
     assert set(triggers) == {"workflow_run"}
-    assert triggers["workflow_run"] == {
-        "workflows": ["CI", "Build images"],
-        "types": ["completed"],
-        "branches": ["main"],
-    }
+    assert set(triggers["workflow_run"]["workflows"]) == {"CI", "Build images"}
+    assert triggers["workflow_run"]["types"] == ["completed"]
+    assert triggers["workflow_run"]["branches"] == ["main"]
     assert workflow["permissions"] == {"contents": "read"}
-    assert workflow["concurrency"] == {
-        "group": "release-healer-arm",
-        "cancel-in-progress": False,
-    }
+    assert workflow["concurrency"]["group"] == "release-healer-arm"
+    assert workflow["concurrency"]["cancel-in-progress"] is False
     assert job["runs-on"] == ["self-hosted", "beast"]
     assert "environment" not in job
     checkout = job["steps"][0]
@@ -239,7 +229,7 @@ def test_workflow_triggers_on_ci_and_build_images_completion_on_main() -> None:
             },
             False,
         ),
-        # Non-owner and non-main runs are skipped.
+        # Non-owner runs are skipped.
         (
             {
                 "github.ref": "refs/heads/main",
@@ -250,16 +240,6 @@ def test_workflow_triggers_on_ci_and_build_images_completion_on_main() -> None:
             },
             False,
         ),
-        (
-            {
-                "github.ref": "refs/heads/other",
-                "github.actor_id": OWNER,
-                "github.event.workflow_run.path": BUILD_PATH,
-                "github.event.workflow_run.conclusion": "failure",
-                "vars.RELEASE_TRIGGER_ACTOR_ID": "",
-            },
-            False,
-        ),
     ],
 )
 def test_workflow_if_admits_expected_events(
@@ -267,7 +247,46 @@ def test_workflow_if_admits_expected_events(
 ) -> None:
     """The job condition matches CI push successes and non-success Build runs."""
     condition = _workflow(WORKFLOW)["jobs"]["arm"]["if"]
+    context = {
+        "github.repository": "standard-envs/standard-environments",
+        "github.event.workflow_run.head_repository.full_name": (
+            "standard-envs/standard-environments"
+        ),
+        **context,
+    }
     assert _admits(condition, context) is admitted
+
+
+def test_workflow_rejects_failed_build_from_another_repository() -> None:
+    """A fork's failed build cannot arm the release healer."""
+    condition = _workflow(WORKFLOW)["jobs"]["arm"]["if"]
+    context = {
+        "github.ref": "refs/heads/main",
+        "github.repository": "standard-envs/standard-environments",
+        "github.event.workflow_run.head_repository.full_name": (
+            "fork/standard-environments"
+        ),
+        "github.event.workflow_run.path": BUILD_PATH,
+        "github.event.workflow_run.conclusion": "failure",
+        "github.actor_id": OWNER,
+        "vars.RELEASE_TRIGGER_ACTOR_ID": "",
+    }
+    assert not _admits(condition, context)
+
+
+@pytest.mark.parametrize("state", ["active", "activating", "reloading"])
+def test_arm_script_stops_running_transient_service_before_arming(
+    arm_box, state
+) -> None:
+    """An active transient service is stopped before a new deadline is armed."""
+    _, log, run = arm_box
+    result = run(TEST_SERVICE_LOAD="loaded", TEST_SERVICE_ACTIVE=state)
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text().splitlines()
+    stop = f"systemctl --user stop {TIMER_SERVICE}"
+    assert stop in calls
+    arm = next(i for i, call in enumerate(calls) if call.startswith("systemd-run "))
+    assert calls.index(stop) < arm
 
 
 def test_arm_script_schedules_one_shot_deadline_fresh(arm_box) -> None:
@@ -327,10 +346,9 @@ def test_arm_script_resets_failed_transient_units_before_arming(arm_box) -> None
     assert f"systemctl --user stop {TIMER_UNIT}" not in calls
     assert f"systemctl --user reset-failed {TIMER_UNIT}" in calls
     assert f"systemctl --user reset-failed {TIMER_SERVICE}" in calls
-    assert calls.index(f"systemctl --user reset-failed {TIMER_UNIT}") < len(calls) - 1
-    assert (
-        calls.index(f"systemctl --user reset-failed {TIMER_SERVICE}") < len(calls) - 1
-    )
+    arm = next(i for i, call in enumerate(calls) if call.startswith("systemd-run "))
+    assert calls.index(f"systemctl --user reset-failed {TIMER_UNIT}") < arm
+    assert calls.index(f"systemctl --user reset-failed {TIMER_SERVICE}") < arm
 
 
 @pytest.mark.parametrize(
@@ -351,6 +369,11 @@ def test_arm_script_resets_failed_transient_units_before_arming(arm_box) -> None
             "TEST_SERVICE_LOAD": "loaded",
             "TEST_SERVICE_ACTIVE": "failed",
             "TEST_RESET_FAIL": TIMER_SERVICE,
+        },
+        {
+            "TEST_SERVICE_LOAD": "loaded",
+            "TEST_SERVICE_ACTIVE": "active",
+            "TEST_STOP_FAIL": "1",
         },
     ],
 )
