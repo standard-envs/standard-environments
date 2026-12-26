@@ -51,10 +51,13 @@ The preparation helper takes the verified archive and the caller's private direc
 It resolves the selection in one copy in archive layout. The caller supplies admitted
 values and registry descriptors for the selected harness. The writer checks the
 types of selected values and applies them at the resolved locations. The authored
-command and omitted fields keep their values. Selected false and zero keep their
-types. Each declared mirror gets the same bytes as its source and keeps its own
-mode. JSON rewrites preserve existing number spellings. TOML edits preserve unrelated
-text. A launcher with a generated mirror can stage it from the updated source.
+command and omitted fields keep their values. An admitted null for `reasoning`
+removes that key wherever it is present, including a JSON key with a null value.
+An absent key stays absent. Other selected fields require values of their declared
+types. Selected false and zero keep their types. Each declared mirror gets the same
+bytes as its source and keeps its own mode. JSON rewrites preserve existing number
+spellings. TOML edits preserve unrelated text. A launcher with a generated mirror
+can stage it from the updated source.
 
 The helper places the completed copy at `private/content` for restoration. An empty
 selection leaves the copied files untouched. Registration, preview and launch

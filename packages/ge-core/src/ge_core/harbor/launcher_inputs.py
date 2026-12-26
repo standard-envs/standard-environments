@@ -176,9 +176,10 @@ class MemberPick:
 
 @dataclass(frozen=True, slots=True)
 class MemberValues:
-    """One named member's admitted values and its selected registry harness."""
+    """One named member's admitted values and its selected registry harness.
+    A None value clears reasoning."""
 
-    values: Mapping[str, Scalar]
+    values: Mapping[str, Scalar | None]
     harness: str | None = None
 
 
@@ -413,7 +414,7 @@ def _render_json(value: object) -> str:
 
 
 def _updated_input(
-    root: Path, relative: str, changes: list[tuple[ResolvedField, Scalar]]
+    root: Path, relative: str, changes: list[tuple[ResolvedField, Scalar | None]]
 ) -> bytes:
     """Render selected fields at their resolved locations in one source."""
     raw = _read(root, relative)
@@ -433,7 +434,10 @@ def _updated_input(
         row: Any = document
         for key in field.location[:-1]:
             row = row[key]
-        row[field.field] = value
+        if value is None:
+            del row[field.field]
+        else:
+            row[field.field] = value
     text = _render_json(document) + "\n" if is_json else tomlkit.dumps(document)
     return text.encode("utf-8")
 
@@ -481,15 +485,19 @@ def prepare_launcher_inputs(
                 raise LauncherInputError(f"member {name!r}: cannot select command")
             kinds = _field_types(name, pick, registry)
             for option, value in members[name].values.items():
+                if option == "reasoning" and value is None:
+                    continue
                 if type(value) is not kinds[option]:
                     raise LauncherInputError(
                         f"member {name!r}: invalid selected field {option!r}"
                     )
-        changes: dict[str, list[tuple[ResolvedField, Scalar]]] = defaultdict(list)
+        changes: dict[str, list[tuple[ResolvedField, Scalar | None]]] = defaultdict(
+            list
+        )
         for field in resolved:
             value = members[field.member].values[field.field]
             if (
-                not field.present
+                field.present != (value is not None)
                 or type(value) is not type(field.value)
                 or value != field.value
             ):

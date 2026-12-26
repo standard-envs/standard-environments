@@ -145,8 +145,15 @@ def _snapshot(root: Path) -> dict[str, tuple[bytes, int]]:
 
 
 def test_prepares_one_named_row_and_its_mirror_before_restore(tmp_path: Path) -> None:
-    """A same-model peer and the separate judge keep their authored values."""
-    bundle = _archive(tmp_path / "bundle", **{_SOURCE: _NATIVE, _MIRROR: _NATIVE})
+    """A model pick keeps omitted effort and the other named rows."""
+    ordinary_bytes = _ORDINARY.replace(
+        b"command =", b'reasoning = "high"\ncommand =', 1
+    )
+    native_bytes = _NATIVE.replace(b'"slot-a",', b'"slot-a", "reasoning": "high",')
+    bundle = _archive(
+        tmp_path / "bundle",
+        **{"task.toml": ordinary_bytes, _SOURCE: native_bytes, _MIRROR: native_bytes},
+    )
     (bundle / _SOURCE).chmod(0o440)
     (bundle / _MIRROR).chmod(0o600)
     before = _snapshot(bundle)
@@ -165,7 +172,7 @@ def test_prepares_one_named_row_and_its_mirror_before_restore(tmp_path: Path) ->
 
     native = package / "task" / _SOURCE
     mirror = package / "settings/crew.json"
-    expected = json.loads(_NATIVE)
+    expected = json.loads(native_bytes)
     expected["workers"][1]["model"] = "openai/picked"
     assert json.loads(native.read_bytes()) == expected
     assert mirror.read_bytes() == native.read_bytes()
@@ -176,7 +183,7 @@ def test_prepares_one_named_row_and_its_mirror_before_restore(tmp_path: Path) ->
         "openai/shared",
         "openai/shared",
     ]
-    assert ordinary.read_bytes() == _ORDINARY.replace(
+    assert ordinary.read_bytes() == ordinary_bytes.replace(
         b'"openai/shared" # same model', b'"openai/picked" # same model', 1
     )
     assert {
@@ -187,6 +194,58 @@ def test_prepares_one_named_row_and_its_mirror_before_restore(tmp_path: Path) ->
     }
     assert stat.S_IMODE(mirror.stat().st_mode) == 0o600
     assert (package / "start.sh").read_bytes() == b"#!/bin/sh\nexit 23\n"
+    assert _snapshot(bundle) == before
+
+
+@pytest.mark.parametrize(
+    "authored_effort",
+    [b'"reasoning": "high", ', b'"reasoning": null, ', b""],
+    ids=["concrete", "present-null", "absent"],
+)
+def test_clears_selected_reasoning_in_restored_rosters(
+    tmp_path: Path, authored_effort: bytes
+) -> None:
+    """A clear removes a present key and keeps an absent key untouched."""
+    ordinary_bytes = _ORDINARY.replace(
+        b"command =", b'reasoning = "high"\ncommand =', 1
+    )
+    native_without_effort = _NATIVE.replace(
+        b'"slot-a",', b'"slot-a", "command": "codex --model {model}",'
+    ).replace(b'"slot-b",', b'"slot-b", "reasoning": "low",')
+    native_bytes = native_without_effort.replace(
+        b'"slot-a", ', b'"slot-a", ' + authored_effort, 1
+    )
+    bundle = _archive(
+        tmp_path / "bundle",
+        **{"task.toml": ordinary_bytes, _SOURCE: native_bytes, _MIRROR: native_bytes},
+    )
+    (bundle / _SOURCE).chmod(0o440)
+    (bundle / _MIRROR).chmod(0o600)
+    before = _snapshot(bundle)
+    private = tmp_path / "private"
+    private.mkdir()
+
+    content = launcher_inputs.prepare_launcher_inputs(
+        bundle,
+        private,
+        _declaration(_json_input(mirrors=(_MIRROR,))),
+        task_id=_TASK,
+        archive_digest=_ARCHIVE,
+        members={"blue": launcher_inputs.MemberValues({"reasoning": None})},
+    )
+    package = restore_package(content)
+
+    ordinary = package / "task/task.toml"
+    native = package / "task" / _SOURCE
+    mirror = package / "settings/crew.json"
+    assert ordinary.read_bytes() == _ORDINARY
+    assert json.loads(native.read_bytes()) == json.loads(native_without_effort)
+    if not authored_effort:
+        assert native.read_bytes() == native_bytes
+    assert mirror.read_bytes() == native.read_bytes()
+    assert stat.S_IMODE(ordinary.stat().st_mode) == 0o640
+    assert stat.S_IMODE(native.stat().st_mode) == 0o440
+    assert stat.S_IMODE(mirror.stat().st_mode) == 0o600
     assert _snapshot(bundle) == before
 
 
@@ -255,11 +314,13 @@ def test_prepares_toml_map_in_a_launcher_override(tmp_path: Path) -> None:
 
 [crew."worker.blue"]
 model = 'openai/shared'
+reasoning = "high"
 num_retries = 2 # Keep the operator's explanation.
 disable_tool_calls = true
 
 [crew."worker.green"]
 model = 'openai/shared'
+reasoning = "low"
 num_retries = 2
 """
     bundle = _archive(tmp_path / "bundle", **{source: raw, mirror: raw})
@@ -276,7 +337,11 @@ num_retries = 2
                         "members": {
                             "blue": {
                                 "name": "worker.blue",
-                                "fields": ["num_retries", "disable_tool_calls"],
+                                "fields": [
+                                    "reasoning",
+                                    "num_retries",
+                                    "disable_tool_calls",
+                                ],
                             },
                         },
                     },
@@ -292,15 +357,18 @@ num_retries = 2
         archive_digest=_ARCHIVE,
         members={
             "blue": launcher_inputs.MemberValues(
-                {"num_retries": 0, "disable_tool_calls": False}, harness="openhands"
+                {"reasoning": None, "num_retries": 0, "disable_tool_calls": False},
+                harness="openhands",
             ),
         },
         registry_options=_REGISTRY,
     )
     package = restore_package(content)
     updated = (package / "task/profiles/crew.toml").read_bytes()
-    expected = raw.replace(b"num_retries = 2", b"num_retries = 0", 1).replace(
-        b"disable_tool_calls = true", b"disable_tool_calls = false", 1
+    expected = (
+        raw.replace(b'reasoning = "high"\n', b"", 1)
+        .replace(b"num_retries = 2", b"num_retries = 0", 1)
+        .replace(b"disable_tool_calls = true", b"disable_tool_calls = false", 1)
     )
     assert updated == expected == (package / "settings/crew.toml").read_bytes()
     rows = tomllib.loads(updated.decode())["crew"]
@@ -352,11 +420,21 @@ def test_refuses_entire_selection_before_changing_files(
             "openhands",
             "invalid selected field 'disable_tool_calls'",
         ),
+        ("model", None, "openhands", "invalid selected field 'model'"),
+        ("cli", None, "openhands", "invalid selected field 'cli'"),
+        ("num_retries", None, "openhands", "invalid selected field 'num_retries'"),
     ],
-    ids=["selected-harness", "bool-as-int", "int-as-bool"],
+    ids=[
+        "selected-harness",
+        "bool-as-int",
+        "int-as-bool",
+        "null-model",
+        "null-cli",
+        "null-option",
+    ],
 )
 def test_refuses_values_that_do_not_match_the_selected_harness(
-    tmp_path: Path, field: str, value: bool | int, harness: str, message: str
+    tmp_path: Path, field: str, value: bool | int | None, harness: str, message: str
 ) -> None:
     """Validation uses the chosen registry harness and distinguishes zero and false."""
     native = _NATIVE.replace(
@@ -437,7 +515,10 @@ def test_no_choice_keeps_the_copy_without_opening_rosters(
     assert _snapshot(content) == _snapshot(bundle)
 
 
-def test_command_cannot_be_selected_as_a_harness_option(tmp_path: Path) -> None:
+@pytest.mark.parametrize("value", ["changed", None], ids=["replace", "clear"])
+def test_command_cannot_be_selected_as_a_harness_option(
+    tmp_path: Path, value: str | None
+) -> None:
     """The writer leaves authored commands to the package even if declared."""
     bundle = _archive(tmp_path / "bundle")
     private = tmp_path / "private"
@@ -470,7 +551,7 @@ def test_command_cannot_be_selected_as_a_harness_option(tmp_path: Path) -> None:
             task_id=_TASK,
             archive_digest=_ARCHIVE,
             members={
-                "blue": launcher_inputs.MemberValues({"command": "changed"}, "codex"),
+                "blue": launcher_inputs.MemberValues({"command": value}, "codex"),
             },
             registry_options={"codex": (LaunchOption("command", "str"),)},
         )
