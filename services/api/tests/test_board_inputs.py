@@ -212,6 +212,112 @@ def test_a_named_cause_decides_whose_failure_it_was_after_output(
     assert class_of_failure("failed", None, printed, 900) == "agent"
 
 
+@pytest.mark.parametrize(
+    ("harness", "command", "return_code", "stdout", "stderr", "tokens", "code"),
+    [
+        (
+            "codex",
+            "codex exec --json",
+            1,
+            '{"type":"thread.started","thread_id":"t1"}\n'
+            '{"type":"turn.failed","error":{"message":"stream disconnected before '
+            "completion: Transport error: network error: "
+            'error decoding response body"}}\n',
+            "",
+            2454,
+            "provider_unavailable",
+        ),
+        (
+            "agy",
+            "agy --prompt hi",
+            3,
+            "",
+            'AGY_ERROR: {"short_error":"agent executor error: generating and '
+            "executing: "
+            r"stream reading error: read tcp 192.0.2.1:12345-\u003e192.0.2.2:443: "
+            'read: connection reset by peer","status":"UNKNOWN","error_code":2,'
+            '"code_kind":"grpc","retryable":true,"error_id":"err-1"}\n',
+            265962,
+            "provider_unavailable",
+        ),
+        (
+            "claude",
+            "claude --verbose --output-format=stream-json --print",
+            1,
+            '{"type":"result","subtype":"success","is_error":true,'
+            '"result":"You\'ve hit your weekly limit · resets Dec 2, 12am (UTC)"}\n',
+            "",
+            653888,
+            "agent_environment_error",
+        ),
+        (
+            "claude",
+            "claude --verbose --output-format=stream-json --print",
+            1,
+            '{"type":"result","subtype":"success","is_error":true,'
+            '"result":"You\'ve hit your 5-hour limit · resets 12:50am (UTC)"}\n',
+            "",
+            13956,
+            "agent_environment_error",
+        ),
+    ],
+    ids=["codex-cut", "agy-cut", "claude-weekly", "claude-5h"],
+)
+def test_pinned_stream_cuts_and_claude_limits_class_as_system_on_analyze(
+    tmp_path: Any,
+    harness: str,
+    command: str,
+    return_code: int,
+    stdout: str,
+    stderr: str,
+    tokens: int,
+    code: str,
+) -> None:
+    """Installed Harbor classifications for Codex/Antigravity cuts and Claude limits
+    classify as Analyze `system` failures even after nonzero output tokens."""
+    from harbor.agents.installed.antigravity_cli import AntigravityCli
+    from harbor.agents.installed.claude_code import ClaudeCode
+    from harbor.agents.installed.codex import Codex
+
+    from ge_core.harbor.attempt_outcome import classify_agent_record
+
+    agents = {
+        "codex": Codex(logs_dir=tmp_path, model_name="openai/gpt-6-astra"),
+        "agy": AntigravityCli(
+            logs_dir=tmp_path, model_name="antigravity/gemini-4-argon"
+        ),
+        "claude": ClaudeCode(
+            logs_dir=tmp_path, model_name="anthropic/claude-fable-5-2"
+        ),
+    }
+    error = agents[harness]._classify_exec_error(
+        command, SimpleNamespace(return_code=return_code, stdout=stdout, stderr=stderr)
+    )
+    failure = classify_agent_record(
+        {
+            "exception_info": {
+                "exception_type": type(error).__name__,
+                "exception_message": str(error),
+            }
+        }
+    )
+    assert failure is not None and failure.code == code
+    payload = _payload("agent", failure.code, message=failure.message)
+    assert class_of_failure("failed", failure.code, payload, tokens) == "system"
+    assert agent_failure_value("failed", "system") is None
+
+
+def test_a_scored_gemini_refusal_has_no_failure_class_and_zero_agent_failure() -> None:
+    """A scored zero refusal has no failure class and 0.0 agent failure value."""
+    payload = {
+        "agent_execution": STARTED,
+        "exception_info": {"exception_type": "AgentSafetyRefusalError"},
+        "verifier_result": {"rewards": {"reward": 0}},
+    }
+    assert class_of_failure("scored", None, payload, 0) is None
+    assert agent_failure_value("scored", None) == 0.0
+
+
 def test_a_grading_failure_is_still_the_users_to_pay():
     """The statistics rule moves no charge: the payer rule reads the same reasons."""
     for code in ("verifier_not_scored", "task_image_build_failed"):
