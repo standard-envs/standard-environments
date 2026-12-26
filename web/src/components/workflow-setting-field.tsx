@@ -50,8 +50,8 @@ export interface SettingSaver {
     readonly hasPendingParent: boolean;
     readonly suppressedRepair: boolean;
   };
-  /** Record a field as having local unsaved edits (or clear it when settled). */
-  readonly markDirty: (field: string, dirty: boolean) => void;
+  /** Record a field as having local unsaved edits (or clear it when settled or discarded). */
+  readonly markDirty: (field: string, dirty: boolean, owner?: object) => void;
 }
 
 /** Local optimistic selections for the split agent selects while writes are in flight. */
@@ -132,6 +132,14 @@ export function SettingRow({ setting, inherited, place, saver }: {
 }) {
   const { workflowName, lane, owned } = place;
   const [draft, setDraft] = useState<string | AgentDraft | null>(null);
+  const draftOwnerRef = useRef<object>({});
+  const agentDirtyRef = useRef(false);
+  useEffect(() => () => {
+    if (agentDirtyRef.current) {
+      agentDirtyRef.current = false;
+      saver.markDirty(setting.name, false, draftOwnerRef.current);
+    }
+  }, [saver, setting.name]);
   const own = setting.inheritedFrom === (lane ? "lane" : "workflow");
   const controlled = owned && ["agent", "choice", "number", ...TYPED].includes(setting.type);
   const text = own ? setting.text : (inherited?.text ?? setting.text);
@@ -147,11 +155,13 @@ export function SettingRow({ setting, inherited, place, saver }: {
           draft={draft as AgentDraft | null}
           onDraft={(next) => {
             setDraft(next);
-            saver.markDirty(setting.name, next !== null);
+            agentDirtyRef.current = next !== null;
+            saver.markDirty(setting.name, next !== null, draftOwnerRef.current);
           }}
           onPick={(pick) => {
             setDraft(pick);
-            saver.markDirty(setting.name, false);
+            agentDirtyRef.current = false;
+            saver.markDirty(setting.name, false, draftOwnerRef.current);
             // Review (PR 4845, keep refused pick): typed boxes keep refused text, but selects and AgentSettingField
             // (workflow-agent-field.tsx) revert to server state on refusal so the owner can re-select the refused
             // option to retry while the bottom alert reports the error.
@@ -164,7 +174,8 @@ export function SettingRow({ setting, inherited, place, saver }: {
             className="button-secondary"
             onClick={() => {
               setDraft(null);
-              saver.markDirty(setting.name, false);
+              agentDirtyRef.current = false;
+              saver.markDirty(setting.name, false, draftOwnerRef.current);
               saver.save(setting.name, "", 0);
             }}
           >

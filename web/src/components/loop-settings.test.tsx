@@ -522,7 +522,7 @@ it("does not fall back to the workflow's repository on an unlinked lane or let a
       laneOverrides: { target: { value: "acme/toolkit", set: true, inherited_from: "workflow" } },
     }),
   );
-  const { container } = renderCard(
+  renderCard(
     {
       refinement: {
         repository: { source_id: "src-1", full_name: "acme/toolkit", folder: "skills", linked_at: "2026-12-25T10:00:00Z" },
@@ -537,18 +537,19 @@ it("does not fall back to the workflow's repository on an unlinked lane or let a
   expect(within(target).queryByText("Workflow's")).toBeNull();
   expect(within(target).queryByRole("button", { name: /Link|Change|Unlink/ })).toBeNull();
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
-  expect(container.querySelector("details")).toHaveAttribute("open");
+  expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
 });
 
-it("keeps an open workflow card open when a repository is linked mid-edit", async () => {
+it("keeps the expanded workflow card and header summary updated when a repository is linked mid-edit", async () => {
   stubService(serviceDoc());
   const { Wrapper } = liveWrapper();
-  const { container, rerender } = render(
+  const { rerender } = render(
     <LoopSettingsCard folder={folder({ refinement: { repository: null } })} userId={USER} />,
     { wrapper: Wrapper },
   );
   await screen.findByRole("combobox", { name: "Stop at" });
-  expect(container.querySelector("details")).toHaveAttribute("open");
+  expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
+  expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
 
   rerender(
     <LoopSettingsCard
@@ -560,7 +561,8 @@ it("keeps an open workflow card open when a repository is linked mid-edit", asyn
       userId={USER}
     />,
   );
-  expect(container.querySelector("details")).toHaveAttribute("open");
+  expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
+  expect(screen.getByText(/Target acme\/toolkit \/ skills/)).toBeInTheDocument();
 });
 
 it("flushes a pending debounced edit when unmounting within 600 ms", async () => {
@@ -655,11 +657,11 @@ it("ignores stale historical service target records when no app repository is li
   expect(within(wfTarget).getByText("None linked.")).toBeInTheDocument();
   expect(within(wfTarget).queryByText(/stale\/wf-local-repo/)).toBeNull();
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
-  expect(wfView.container.querySelector("details")).toHaveAttribute("open");
+  expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
   expect(screen.getByText(/except Target/)).toBeInTheDocument();
   wfView.unmount();
 
-  const laneView = renderCard(
+  renderCard(
     {
       refinement: {
         repository: { source_id: "src-1", full_name: "acme/toolkit", folder: "skills", linked_at: "2026-12-25T10:00:00Z" },
@@ -673,7 +675,7 @@ it("ignores stale historical service target records when no app repository is li
   expect(within(laneTarget).queryByText(/stale\/lane-local-repo/)).toBeNull();
   expect(within(laneTarget).queryByText(/acme\/toolkit/)).toBeNull();
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
-  expect(laneView.container.querySelector("details")).toHaveAttribute("open");
+  expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
   expect(screen.getByText(/except Target/)).toBeInTheDocument();
 });
 
@@ -962,7 +964,7 @@ it("isolates shared save queues across viewers, workflows, lanes, and field grou
     { wrapper: Wrapper },
   );
 
-  const cards = await screen.findAllByRole("group", { name: /^Loop settings for / });
+  const cards = await screen.findAllByRole("region", { name: /^Loop settings for / });
   const [cardA, cardB, cardWf2, cardViewer2] = cards;
   for (const card of cards) await within(card).findByRole("combobox", { name: "Agent CLI" });
 
@@ -2094,9 +2096,8 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
     </IdentityProvider>
   );
 
-  // Case 1: Linked workflow (collapsed by default) -> owner opens, starts CLI save, switches A -> B -> CLI commits -> returns to A.
+  // Case 1: Linked workflow -> owner starts CLI save, switches A -> B -> CLI commits -> returns to A.
   const view = render(tree(ownerId));
-  fireEvent.click(view.container.querySelector("summary")!);
   await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
   await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]));
 
@@ -2110,7 +2111,7 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
   expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]);
   expect(screen.queryByRole("alert")).toBeNull();
 
-  // Owner returns to linked workflow -> alert is visible immediately (card opens AND stays visible even if collapsed).
+  // Owner returns to linked workflow -> expanded section and interruption alert are visible immediately.
   view.rerender(tree(ownerId));
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
   expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("claude-opus-5-5");
@@ -2118,10 +2119,6 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
   expect(screen.getByRole("alert")).toHaveTextContent(
     "Not saved: Account changed during a save; review the current settings and choose again.",
   );
-  // Collapsing details still keeps the interruption alert visible outside details.
-  fireEvent.click(view.container.querySelector("summary")!);
-  expect(screen.getByRole("alert")).toBeVisible();
-  fireEvent.click(view.container.querySelector("summary")!);
 
   await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
@@ -2133,7 +2130,6 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
   serverModel = "claude-opus-5-5";
   saves.length = 0;
   const view2 = render(tree(ownerId));
-  fireEvent.click(view2.container.querySelector("summary")!);
   await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
   await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_LINKED}/cli`, body: { value: "codex" } }]));
 
@@ -2141,7 +2137,6 @@ it("keeps linked-workflow interruption alert visible on return and prevents auto
   await screen.findByText("Loop settings");
   serverCli = "codex";
   view2.rerender(tree(ownerId));
-  fireEvent.click(view2.container.querySelector("summary")!);
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Agent CLI" })).toHaveValue("codex"));
   await act(async () => {
     await Promise.resolve();
@@ -2274,46 +2269,31 @@ it("pre-fills owner workflow defaults for number and Brief while keeping inherit
   expect(laneCompact).toHaveAttribute("placeholder", "Same as Rex lanes: 80");
 });
 
-it("keeps same-owner save refusals visible when details is closed during a debounced or in-flight edit and supports explicit retry", async () => {
+it("keeps same-owner debounced Compact at and in-flight CLI refusals visible in the expanded section and supports explicit retry", async () => {
   const user = userEvent.setup();
-  const OWNER_CLOSED = "user-disclosure-owner";
+  const OWNER_EXPANDED = "user-expanded-owner";
 
-  // Case 1: Same owner types an invalid debounced Compact at edit, then closes <details> before debounce fires.
+  // Case 1: Same owner types an invalid debounced Compact at edit -> refusal stays visible with rejected draft preserved -> explicit retry clears it.
   const made1 = stubService(serviceDoc());
   made1.refusals["compact_at"] = { status: 422, detail: "Compact at is a percent of the context window, 1 to 100." };
-  const view1 = renderCard({ owner_id: OWNER_CLOSED }, undefined, OWNER_CLOSED);
+  const view1 = renderCard({ owner_id: OWNER_EXPANDED }, undefined, OWNER_EXPANDED);
   const compact = await screen.findByRole("textbox", { name: "Compact at" });
-  const details1 = view1.container.querySelector("details")!;
-  expect(details1).toHaveAttribute("open");
+  expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
 
   vi.useFakeTimers();
   fireEvent.change(compact, { target: { value: "999" } });
-  fireEvent.click(view1.container.querySelector("summary")!);
-  expect(details1).not.toHaveAttribute("open");
   await act(async () => {
     await vi.advanceTimersByTimeAsync(700);
   });
   vi.useRealTimers();
 
-  // Refusal alert must be visible even while <details> stays closed, with no duplicate alert nodes.
   await waitFor(() =>
     expect(screen.getByRole("alert")).toHaveTextContent(
       "Not saved: Compact at is a percent of the context window, 1 to 100.",
     ),
   );
   expect(screen.getByRole("alert")).toBeVisible();
-  expect(details1).not.toHaveAttribute("open");
-
-  // Reopen <details>: rejected draft is preserved, closing again keeps refusal visible, and explicit retry clears it.
-  fireEvent.click(view1.container.querySelector("summary")!);
-  expect(details1).toHaveAttribute("open");
-  expect(screen.getByRole("alert")).toBeVisible();
   expect(screen.getByRole("textbox", { name: "Compact at" })).toHaveValue("999");
-  fireEvent.click(view1.container.querySelector("summary")!);
-  expect(details1).not.toHaveAttribute("open");
-  expect(screen.getByRole("alert")).toBeVisible();
-  fireEvent.click(view1.container.querySelector("summary")!);
-  expect(details1).toHaveAttribute("open");
 
   delete made1.refusals["compact_at"];
   vi.useFakeTimers();
@@ -2331,7 +2311,7 @@ it("keeps same-owner save refusals visible when details is closed during a debou
   ]);
   view1.unmount();
 
-  // Case 2: Same owner triggers an in-flight CLI save, closes <details> before response, gets 422 refusal, then retries.
+  // Case 2: Same owner triggers an in-flight CLI save -> 422 refusal stays visible -> explicit retry recovers.
   let releaseCli!: () => void;
   let refuseFirstCli = true;
   const made2 = stubService(serviceDoc());
@@ -2347,32 +2327,23 @@ it("keeps same-owner save refusals visible when details is closed during a debou
           releaseCli = resolve;
         });
         refuseFirstCli = false;
-        return new Response(JSON.stringify({ detail: "CLI change refused while closed." }), { status: 422 });
+        return new Response(JSON.stringify({ detail: "CLI change refused." }), { status: 422 });
       }
       return baseFetch(input, init);
     }),
   );
 
-  const view2 = renderCard({ owner_id: OWNER_CLOSED }, undefined, OWNER_CLOSED);
+  renderCard({ owner_id: OWNER_EXPANDED }, undefined, OWNER_EXPANDED);
   const cliSelect = await screen.findByRole("combobox", { name: "Agent CLI" });
-  const details2 = view2.container.querySelector("details")!;
   await user.selectOptions(cliSelect, "codex");
   await waitFor(() => expect(made2.saves).toEqual([{ path: `${SAVE}/cli`, body: { value: "codex" } }]));
 
-  fireEvent.click(view2.container.querySelector("summary")!);
-  expect(details2).not.toHaveAttribute("open");
-
   act(() => releaseCli());
   await waitFor(() =>
-    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: CLI change refused while closed."),
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: CLI change refused."),
   );
   expect(screen.getByRole("alert")).toBeVisible();
-  expect(details2).not.toHaveAttribute("open");
 
-  // Reopen, explicitly retry CLI -> codex, and confirm clean recovery.
-  fireEvent.click(view2.container.querySelector("summary")!);
-  expect(details2).toHaveAttribute("open");
-  expect(screen.getByRole("alert")).toBeVisible();
   await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "codex");
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
   expect(screen.queryByRole("alert")).toBeNull();
@@ -2382,4 +2353,160 @@ it("keeps same-owner save refusals visible when details is closed during a debou
     { path: `${SAVE}/model`, body: { value: "gpt-6.2-sol" } },
     { path: `${SAVE}/effort`, body: { value: "" } },
   ]);
+});
+
+it("keeps load failure and Retry visible and operable for a workflow with a linked repository", async () => {
+  const user = userEvent.setup();
+  const linkedRepo = { source_id: "src-linked", full_name: "acme/toolkit", folder: "pkg", linked_at: "2026-12-25T10:00:00Z" };
+  const made = stubService(serviceDoc());
+  made.down = true;
+  renderCard({ owner_id: "user-linked-503", refinement: { repository: linkedRepo } }, undefined, "user-linked-503");
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Refinement is unavailable. Try again later.");
+  expect(alert).toBeVisible();
+  const retry = screen.getByRole("button", { name: "Retry" });
+  expect(retry).toBeVisible();
+
+  made.down = false;
+  await user.click(retry);
+  expect(await screen.findByRole("combobox", { name: "Agent CLI" })).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("serializes same-owner saves across ViewerQueryClient A->B->A replacement without cross-account writes", async () => {
+  const user = userEvent.setup();
+  const WF_CHAIN = "f0000000-0000-4000-8000-000000000097";
+  const SAVE_CHAIN = `/refinement/workflows/${WF_CHAIN}/settings`;
+  const ownerId = { userId: "user-chain-owner", displayName: "Owner", role: "contributor" as const, canReview: false };
+  const otherId = { userId: "user-chain-other", displayName: "Other", role: "contributor" as const, canReview: false };
+
+  let activeAccount = ownerId.userId;
+  let releaseFirst!: () => void;
+  let firstHeld = true;
+  let serverStopAt = "plan";
+  const saves: { account: string; path: string; body: { value: string } }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ account: activeAccount, path, body });
+        if (path === `${SAVE_CHAIN}/stop_at` && firstHeld) {
+          firstHeld = false;
+          await new Promise<void>((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+        serverStopAt = body.value;
+        return new Response(JSON.stringify(serviceDoc({ wfOverrides: { stop_at: { workflow: WF_CHAIN, value: serverStopAt, set: true, inherited_from: "workflow" } } })));
+      }
+      return new Response(JSON.stringify(serviceDoc({ wfOverrides: { stop_at: { workflow: WF_CHAIN, value: serverStopAt, set: true, inherited_from: "workflow" } } })));
+    }),
+  );
+
+  const tree = (identity: typeof ownerId) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_CHAIN, owner_id: identity.userId })} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree(ownerId));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Stop at" }), "pr");
+  await waitFor(() => expect(saves).toEqual([{ account: ownerId.userId, path: `${SAVE_CHAIN}/stop_at`, body: { value: "pr" } }]));
+
+  // Switch A -> B -> A under ViewerQueryClient while first POST is still in flight; B makes zero writes.
+  activeAccount = otherId.userId;
+  view.rerender(tree(otherId));
+  await screen.findByRole("combobox", { name: "Stop at" });
+  expect(saves).toHaveLength(1);
+
+  activeAccount = ownerId.userId;
+  view.rerender(tree(ownerId));
+  const returnedStopAt = await screen.findByRole("combobox", { name: "Stop at" });
+
+  // Returning owner picks a newer choice before the retired client's POST settles; it must wait in chain.
+  await user.selectOptions(returnedStopAt, "plan");
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(saves).toEqual([{ account: ownerId.userId, path: `${SAVE_CHAIN}/stop_at`, body: { value: "pr" } }]);
+
+  // Once the older POST settles, the newer choice dispatches strictly after it and wins on the server.
+  act(() => releaseFirst());
+  await waitFor(() =>
+    expect(saves).toEqual([
+      { account: ownerId.userId, path: `${SAVE_CHAIN}/stop_at`, body: { value: "pr" } },
+      { account: ownerId.userId, path: `${SAVE_CHAIN}/stop_at`, body: { value: "plan" } },
+    ]),
+  );
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(serverStopAt).toBe("plan");
+});
+
+it("clears legacy agent dirty marker on card unmount and field unmount alone without disturbing other mounted drafts or timers", async () => {
+  const user = userEvent.setup();
+  const LEGACY_USER = "user-legacy-dirty";
+  const legacyDoc = () =>
+    serviceDoc({
+      extraWorkflow: [
+        rec("legacy_agent", "agent", {
+          label: "Legacy agent",
+          choices: CLI_CHOICES,
+          value: { cli: "claude", model: "claude-opus-5-5", effort: "" },
+          set: true,
+          inherited_from: "workflow",
+        }),
+      ],
+    });
+
+  // Case A: Abandon legacy Harness draft (no model picked) -> unmount card -> remount on same QueryClient -> later save shows Saved.
+  stubService(legacyDoc());
+  const { Wrapper, client } = liveWrapper();
+  const view1 = render(<LoopSettingsCard folder={folder({ owner_id: LEGACY_USER })} userId={LEGACY_USER} />, { wrapper: Wrapper });
+  const harness1 = await screen.findByLabelText("Harness");
+  await user.selectOptions(harness1, "codex");
+  view1.unmount();
+
+  render(<LoopSettingsCard folder={folder({ owner_id: LEGACY_USER })} userId={LEGACY_USER} />, { wrapper: Wrapper });
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Stop at" }), "pr");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  cleanup();
+
+  // Case B: Field unmount alone (legacy row removed on live refetch while card stays mounted + another field has active debounce timer).
+  const docB = legacyDoc();
+  const madeB = stubService(docB);
+  const { Wrapper: WrapperB } = liveWrapper(client);
+  render(<LoopSettingsCard folder={folder({ owner_id: LEGACY_USER })} userId={LEGACY_USER} />, { wrapper: WrapperB });
+  const harnessB = await screen.findByLabelText("Harness");
+  const linearB = screen.getByRole("textbox", { name: "Linear" });
+
+  vi.useFakeTimers();
+  fireEvent.change(harnessB, { target: { value: "codex" } });
+  fireEvent.change(linearB, { target: { value: "STA-keep-timer" } });
+
+  // Remove ONLY legacy_agent from the server doc and trigger a live refresh so only that SettingRow unmounts.
+  madeB.doc = serviceDoc();
+  act(() => {
+    emitChange([`refinement:${WF}`]);
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(700);
+  });
+  vi.useRealTimers();
+  await waitFor(() => expect(screen.queryByLabelText("Harness")).toBeNull());
+
+  // Linear's pending debounced save must still fire and finish with Saved. (legacy_agent dirty marker cleared without touching Linear).
+  await waitFor(() =>
+    expect(madeB.saves).toContainEqual({ path: `${SAVE}/linear`, body: { value: "STA-keep-timer" } }),
+  );
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
 });

@@ -332,7 +332,7 @@ Separate, the card's lists of the gathering group, the owner's two buttons and t
 list, what each charges for, what a failed master says, and how a master's plan page and a
 grouped lane's link to each other.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396, updated in
-STA-1647) covers opening a workflow's or a lane's collapsible Loop settings card on the
+STA-1647) covers opening a workflow's or a lane's expanded Loop settings card on the
 standalone settings route, who sees controls, scope-only app-linked Target with no workflow
 fallback on a lane, `Skills and plugins to bundle` (`extras` repository-root-relative folders,
 independent of Target's link scope), how setting lists, repository/legacy pickers and typed boxes

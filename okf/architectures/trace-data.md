@@ -932,23 +932,27 @@ trace ingest rule above. The app sends the models in an agent's choices (and the
 `agentSettingOf` adapts either separate `cli`/`model`/`effort` records (preferring
 `model.instead` when present) or legacy combined `type: "agent"` records for the eval form's
 builder default (`eval-form.tsx`).
-The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusable collapsible
-`LoopSettingsCard` (`web/src/components/loop-settings.tsx`, STA-1647, keyed by `userId`,
-`workflowId`, and `lane` so switching viewer resets local drafts, errors, pending timers and
-unsent in-flight batch continuations without replaying the previous viewer's edits, also
-detecting `ViewerQueryClient` scope retirement via `isViewerClientRetired`, dev identity switches
-and `ge-account-changed` notices; a minimal non-secret `SCOPE_LIFECYCLES` record per
-`(userId, workflowId, lane)` tracks `pendingAgentBatches` synchronously before dispatch so a
-remounted owner cannot auto-repair after a server commit but before the prior response arrives,
-and if an in-flight multi-field agent write already committed an earlier step before the account
-changed, it skips remaining dependent writes, sets the scope's `interrupted` flag with
-auto-repair suppressed, notifies any remounted active owner view to open, cancel any in-flight
-settings GET (`cancelQueries(..., { silent: true })`) and invalidate so a pre-commit GET cannot
-overwrite the commit, or marks a non-retired client stale with `refetchType: "none"` without
-fetching under another account, rendering the interruption alert outside the collapsible details and surfacing any active save
-refusal outside a closed details disclosure so errors stay visible even for collapsed workflows
-until resolved; initialized open when that scope has no app-linked repository or an active
-interrupted save), drawing each setting from its record's type, label, help, placeholder
+The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusable expanded
+`LoopSettingsCard` section (`web/src/components/loop-settings.tsx`, STA-1647, showing a header
+summary of Target, Stop at and workflow New lanes, keeping load `<Failure>` with `Retry`, save
+refusals and interruption alerts always visible; keyed by `userId`, `workflowId`, and `lane` so
+switching viewer resets local drafts, errors, pending timers and unsent in-flight batch
+continuations without replaying the previous viewer's edits, also detecting `ViewerQueryClient`
+scope retirement via `isViewerClientRetired`, dev identity switches and `ge-account-changed`
+notices; a minimal non-secret `SCOPE_LIFECYCLES` record per `(userId, workflowId, lane)` holds
+per-queue `chains` across `QueryClient` replacements so a retired client's in-flight write cannot
+commit after a returning owner's newer save and tracks `pendingAgentBatches` synchronously before
+dispatch so a remounted owner cannot auto-repair after a server commit before the prior response
+arrives, pruning once `chains`, `pendingAgentBatches`, `interrupted` and `views` clear; if an
+in-flight multi-field agent write already committed an earlier step before the account changed, it
+skips remaining dependent writes, sets the scope's `interrupted` flag with auto-repair suppressed,
+notifies any remounted active owner view to cancel any in-flight settings GET
+(`cancelQueries(..., { silent: true })`) and invalidate so a pre-commit GET cannot overwrite the
+commit, or marks a non-retired client stale with `refetchType: "none"` without fetching under
+another account, until a later owner agent save succeeds; `pruneCoordinator` stays guarded by
+`inflight === 0` and per-draft dirty ownership clears abandoned legacy agent drafts on `SettingRow`
+unmount without disturbing other mounted drafts or timers), drawing each setting from its record's
+type, label, help, placeholder
 and choices, so a new setting of a known type needs no change here; someone who may only read
 gets no control and makes zero writes. Target uses app-owned repository links strictly at the
 requested scope (workflow shows `WorkflowRepository` embedded; a lane shows unlinked state with
