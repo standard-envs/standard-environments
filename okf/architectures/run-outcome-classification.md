@@ -1816,6 +1816,8 @@ request, serially across tables sharing the query cache. Queued reads batch only
 within one viewer; cancelling one caller leaves other subscribers active.
 Within each table, best-trial IDs precede expansion-only IDs.
 The endpoint applies job visibility and authoritative-trial visibility on every lane.
+It omits trials of purged jobs for every caller, including admins and operators
+(`Role.ADMIN` and `Role.DEV`).
 For signed-in non-admin callers (`read_trial_summaries` in `services/api/src/ge_api/services/runs.py`),
 Stage 1 checks `Trial.trial_id = ANY(trial_ids)`, `JobSubmission.kind = 'harbor_run'`,
 `JobSubmission.purged_at IS NULL`, `authoritative_trial(Trial)`, and `trial_evidence_allowed(principal)`,
