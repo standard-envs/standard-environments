@@ -155,6 +155,7 @@ it("reads an ended run's log from its stored file, from the first line, and open
   expect(filters()).toEqual(["All*", "planner", "builder"]);
   expect(screen.getByRole("region", { name: "Combined log" })).toBeInTheDocument();
   expect(screen.queryByRole("status")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show the whole log" })).toBeNull();
   expect(list).toHaveBeenCalledWith(TRIAL, { outputs: false });
   expect(read).toHaveBeenCalledWith(TRIAL, "live/combined.log", expect.anything(), { taskLog: true });
   expect(stream).not.toHaveBeenCalled();
@@ -164,6 +165,35 @@ it("reads an ended run's log from its stored file, from the first line, and open
   await user.click(screen.getByRole("button", { name: "download" }));
   expect(download).toHaveBeenCalledWith(TRIAL, "live/combined.log", undefined, { taskLog: true });
   expect(await screen.findByRole("button", { name: "download failed" })).toBeInTheDocument();
+});
+
+it("opens a log past one read with its last part, and shows all of it only when the reader asks", async () => {
+  const user = userEvent.setup();
+  const { read } = stored([ROW]);
+  read.mockResolvedValue({ ...ROW, truncated: true, text: "arser.\n10:00:02  builder  runs  make test\n" });
+  const whole = vi.spyOn(trialStream, "fetchTrialTraceDownload").mockRejectedValueOnce(new Error("HTTP 503"))
+    .mockResolvedValue({ filename: "x", blob: { text: async () => LOG } as Blob });
+  render(<LiveLog {...props} trialId={TRIAL} running={false} />);
+
+  expect(await screen.findByText("Showing the last 4 MB. Download for the complete file.")).toBeInTheDocument();
+  expect(shown()).toBe("arser.10:00:02  builder  runs  make test");
+  expect(whole).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "builder" }));
+  await user.click(screen.getByRole("button", { name: "Show the whole log" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the log: HTTP 503");
+  expect(shown()).toBe("10:00:02  builder  runs  make test");
+
+  const box = screen.getByTestId("live-log-text");
+  box.scrollTop = 500;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(filters()).toEqual(["All", "planner", "builder*"]));
+  expect(box.scrollTop).toBe(0);
+  expect(whole).toHaveBeenLastCalledWith(TRIAL, "live/combined.log", expect.anything(), { taskLog: true });
+  await user.click(screen.getByRole("button", { name: "All" }));
+  expect(shown()).toContain("Start with the parser.");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText(/Showing the last/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show the whole log" })).toBeNull();
 });
 
 it("masks a stored log as it masks a live one", async () => {

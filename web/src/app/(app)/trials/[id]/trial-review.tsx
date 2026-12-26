@@ -406,7 +406,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
                     row.kind !== "task-log" && !seatOfTrace(row.name),
                 )}
                 shownAbove={hasSeats || log !== undefined}
-                missingSeats={traces.isSuccess
+                missingSeats={traces.data
                   ? Object.keys(detail.data?.imported?.seats ?? {}).filter(
                       (seat) => !traces.data.some((row) => seatOfTrace(row.name)?.seat === seat),
                     )
@@ -595,7 +595,8 @@ export function Traces({
   const [open, setOpen] = useState<string | null>(null);
   const none = (!rows || rows.length === 0) && missingSeats.length === 0;
   // Review finding (this hides a failed read), shown invalid: `error` is set only with nothing
-  // read, when no log or transcript is known, so `shownAbove` is false.
+  // read, when no log or transcript is known, so `shownAbove` is false. A failed re-read keeps
+  // everything the page had read, here as in every section.
   if (shownAbove && none) return null;
 
   return (

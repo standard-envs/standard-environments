@@ -856,7 +856,7 @@ describe("trial traces", () => {
     await expect(fetchTrialTrace(TRIAL, "verifier/output.txt")).resolves.toMatchObject({ text: "head", truncated: true });
   });
 
-  it("asks for the task's log by its flag, and reads one past one JSON read whole", async () => {
+  it("asks for the task's log by its flag, and leaves the rest of a cut one to the download", async () => {
     const whole = `10:00:01  planner  says  Start.\n${"y".repeat(10)}`;
     const path = `/trials/${TRIAL}/artifacts/live/combined.log`;
     const calls: string[] = [];
@@ -870,8 +870,10 @@ describe("trial traces", () => {
       return new Response("{}", { status: 404 });
     }));
 
-    await expect(fetchTrialTrace(TRIAL, "live/combined.log", undefined, { taskLog: true })).resolves.toMatchObject({ text: whole, truncated: false });
-    expect(calls).toEqual([`${path}?empty_if_unavailable=true&task_log=true`, `${path}/download?task_log=true`]);
+    await expect(fetchTrialTrace(TRIAL, "live/combined.log", undefined, { taskLog: true })).resolves.toMatchObject({ text: "y".repeat(10), truncated: true });
+    expect(calls).toEqual([`${path}?empty_if_unavailable=true&task_log=true`]);
+    const { blob } = await fetchTrialTraceDownload(TRIAL, "live/combined.log", undefined, { taskLog: true });
+    await expect(blob.text()).resolves.toBe(whole);
   });
 
   it("offers a stored log only when it has text", () => {

@@ -531,6 +531,20 @@ it("names no missing trace when the traces read fails", async () => {
   expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
 });
 
+it("keeps the missing trace and the transcripts it had shown when the traces are read again and fail", async () => {
+  const { lead } = imported().seats;
+  const page = renderPage(
+    TRIAL, undefined, { imported: imported({ seats: { lead, reviewer: { ...lead, role: "reviewer" } } }) }, null, ["agent/lead/trajectory.json"],
+  );
+  expect(await screen.findByText("trace missing")).toBeInTheDocument();
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("{}", { status: 500 })));
+  const key = trialStream.tracesQueryKey(TRIAL, "dev-contributor", false);
+  await act(() => page.queries.invalidateQueries({ queryKey: key }));
+  await waitFor(() => expect(page.queries.getQueryState(key)?.status).toBe("error"));
+  expect(screen.getByText("trace missing")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "lead" })).toBeInTheDocument();
+});
+
 const NO_FILES = "This run left no readable files, or they have been cleaned up.";
 
 /** A list read that fails is a failed read, not a run that left no files. */

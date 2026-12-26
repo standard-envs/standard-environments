@@ -788,11 +788,11 @@ async function fetchTracePreview(trialId: string, name: string, signal?: AbortSi
   return payload === null ? null : artifactContentSchema.parse(payload);
 }
 
-/** Agent messages and the task's log, which are always shown whole; other kinds keep the server's preview. */
-export const AGENT_MESSAGE_KINDS: ReadonlySet<TrialTrace["kind"]> = new Set(["agent-transcript", "agent-trajectory", "task-log"]);
+/** Agent messages, which are always shown whole; other kinds keep the server's preview. */
+export const AGENT_MESSAGE_KINDS: ReadonlySet<TrialTrace["kind"]> = new Set(["agent-transcript", "agent-trajectory"]);
 
-/** One trace, scrubbed by the server; an agent trace or a task's log past one JSON read
- *  is read whole through the streaming download. `null` when it is gone. */
+/** One trace, scrubbed by the server; an agent trace past one JSON read is read
+ *  whole through the streaming download. `null` when it is gone. */
 export async function fetchTrialTrace(
   trialId: string,
   name: string,
@@ -802,7 +802,7 @@ export async function fetchTrialTrace(
   const wire = await fetchTracePreview(trialId, name, signal, read);
   if (wire === null) return null;
   if (wire.truncated && AGENT_MESSAGE_KINDS.has(wire.kind)) {
-    const whole = await fetchTrialTraceDownload(trialId, name, signal, read);
+    const whole = await fetchTrialTraceDownload(trialId, name, signal);
     return { ...toTrace(wire), truncated: false, text: await whole.blob.text() };
   }
   return { ...toTrace(wire), text: wire.text };

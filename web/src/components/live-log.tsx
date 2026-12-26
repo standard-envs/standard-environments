@@ -7,7 +7,7 @@ import { DownloadTrace } from "@/components/download-trace";
 import { teamTracesQuery } from "@/components/team-transcripts";
 import { Button } from "@/components/ui/button";
 import { useLiveTranscript } from "@/data/hooks";
-import { fetchTrialTrace, isLiveTrialReference, taskLogOf } from "@/data/trial-stream";
+import { fetchTrialTrace, fetchTrialTraceDownload, isLiveTrialReference, taskLogOf } from "@/data/trial-stream";
 import { redactSecrets } from "@/lib/atif";
 import { followsAfterScroll, stayAtEnd, toEnd } from "@/lib/follow-end";
 import { cn } from "@/lib/utils";
@@ -119,7 +119,7 @@ function LogError({ error, onRetry }: { error: Error; onRetry: () => void }) {
   );
 }
 
-/** The log *name* a run stored, whole, from its first line. */
+/** The log *name* a run stored. One read brings it whole, or its last 4 MiB, and the rest when the reader asks. */
 export function StoredLog({ trialId, devUserId, name, onText }: {
   trialId: string;
   devUserId: string;
@@ -134,15 +134,39 @@ export function StoredLog({ trialId, devUserId, name, onText }: {
     // As any whole trace, it leaves memory once it is closed.
     gcTime: 0,
   });
+  const whole = useQuery({
+    queryKey: ["trial", trialId, "trace", name, devUserId, "whole"],
+    queryFn: async ({ signal }) => (await fetchTrialTraceDownload(trialId, name, signal, { taskLog: true })).blob.text(),
+    enabled: false,
+    gcTime: 0,
+  });
+  const cut = log.data?.truncated === true && whole.data === undefined;
+  const failed = [log, whole].find((read) => read.error && read.data === undefined);
   return (
     <LogText
-      text={log.data?.text ?? ""}
+      text={whole.data ?? log.data?.text ?? ""}
+      cut={cut}
       running={false}
       empty={log.isPending ? LOADING : log.error ? null : "This file is no longer on disk."}
-      actions={<DownloadTrace trialId={trialId} name={name} label="download" taskLog />}
+      actions={
+        <>
+          {cut ? (
+            <button
+              type="button"
+              disabled={whole.isFetching}
+              className="shrink-0 text-xs font-semibold text-accent"
+              onClick={() => void whole.refetch()}
+            >
+              {whole.isFetching ? "loading…" : "Show the whole log"}
+            </button>
+          ) : null}
+          <DownloadTrace trialId={trialId} name={name} label="download" taskLog />
+        </>
+      }
       onText={onText}
     >
-      {log.error && !log.data ? <LogError error={log.error} onRetry={() => void log.refetch()} /> : null}
+      {cut ? <p className="px-3 py-2 text-xs text-muted">Showing the last 4 MB. Download for the complete file.</p> : null}
+      {failed?.error ? <LogError error={failed.error} onRetry={() => void failed.refetch()} /> : null}
     </LogText>
   );
 }
@@ -177,8 +201,10 @@ function StreamedLog({ reference, devUserId, running, cancel, onText, onEmpty, o
 }
 
 /** A log's text in a scrolling box, with a button for each source it names. */
-function LogText({ text, running, empty, actions, onText, children }: {
+function LogText({ text, cut = false, running, empty, actions, onText, children }: {
   text: string;
+  /** The text is a log's last part; once all of it is here, the box opens at its first line. */
+  cut?: boolean;
   running: boolean;
   /** What stands in place of the lines while there are none. */
   empty: string | null;
@@ -213,6 +239,9 @@ function LogText({ text, running, empty, actions, onText, children }: {
   useLayoutEffect(() => {
     if (follow.current && box.current) toEnd(box.current, lastTop);
   }, [blocks]);
+  useLayoutEffect(() => {
+    if (!openedLive.current && box.current) box.current.scrollTop = 0;
+  }, [cut]);
   useEffect(/** Stay on the end when the box gets shorter, as when the row above it grows at run end. */ () => {
     return stayAtEnd(box.current, /** Whether the reader still follows. */ () => follow.current, lastTop);
   }, []);

@@ -321,14 +321,16 @@ says what is shown of a team run, when, and from which file of the trial's folde
 | The agents' messages to each other | In the log, when the task writes them there | In the log likewise; `Team` counts each seat's as Messages received | `agent/hub/messages.json`, in the run folder; no view lists its messages |
 | A failed seat's other files | Not shown | Trial page, under an `errored` seat in `Team` | `agent/<seat>/` |
 
-After the end both pages read the log through `StoredLog` (`web/src/components/live-log.tsx`): the whole file from
-its first line, with the same source buttons as the live view, and a download. The file is the `task-log` row of
+After the end both pages read the log through `StoredLog` (`web/src/components/live-log.tsx`), with the same source
+buttons as the live view, and a download. A log that one JSON read returns whole shows from its first line. A larger
+one opens with the last 4 MiB that the read returns (`truncated`), says so, and `Show the whole log` reads all of it
+through the download route, only on that click, and opens at its first line (2026-12-26). The file is the `task-log` row of
 `GET /trials/{id}/artifacts?outputs=false&task_log=true`. `trial_task_log`
 (`services/api/src/ge_api/services/trial_artifacts.py`) takes its name from the `task.toml` of the version the trial
 ran, never a fixed name. It takes the place of an `agent-transcript` row of the same name; a file already listed
 as another kind keeps that kind and is not shown as the log. A version that names no log, a file that was not
 stored, one with no text and one over `MAX_SOURCE_BYTES` (512 MiB, for every trace) show no log, and no empty box
-on the trial page. A log past one JSON read is read whole through the download route. A regrade shows the log of the
+on the trial page. A regrade shows the log of the
 run it graded when the reader may read that run (`_log_trial`), since a grader's run stores none. A run graded on a
 machine of its own ships two trees, and its log is read from the agent phase's (`resolve_trial_artifacts`). Whoever may read
 the trial may read its log, masked by the run's credentials as every trace is; the rest of the run folder keeps its own

@@ -1199,6 +1199,8 @@ def _catalog(
     if resolved.task_log is None:
         return entries
     # A log that is the raw agent output takes its row; any other trace keeps its own.
+    # Review finding (a trajectory named as the log is not shown as one), shown invalid: that
+    # file is the agent's transcript, which the pages already show, and its JSON is no log.
     kept = [
         entry
         for entry in entries
