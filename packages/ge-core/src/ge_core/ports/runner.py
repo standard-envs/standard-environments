@@ -611,6 +611,8 @@ class PhaseEnding(BaseModel):
     # Review note (PR 1374): a plain mapping keeps the port free of one lane's model;
     # its one consumer, the worker's record_close, validates it as PhaseUsage.
     usage: dict[str, Any] | None = None
+    #: Prior Spot slices ended by exit 50001 (`running_at`, `ended_at` ISO strings).
+    preempted_slices: list[dict[str, Any]] = Field(default_factory=list)
 
 
 @runtime_checkable

@@ -256,6 +256,63 @@ _TASK_MACHINE = re.compile(r"\bzones/([a-z0-9-]+)/instances/(\d+)")
 SPOT_PREEMPTION_RETRIES = 2
 
 
+@dataclass(frozen=True, slots=True)
+class PreemptedSlice:
+    """One Spot task execution ended by preemption (exit 50001)."""
+
+    running_at: datetime | None
+    ended_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class TaskPreemptions:
+    """Preempted slices and final execution state from a Spot task's events."""
+
+    preempted_slices: tuple[PreemptedSlice, ...] = ()
+    final_preempted: bool = False
+    final_running_at: datetime | None = None
+
+
+def parse_task_preemptions(events: Sequence[Any]) -> TaskPreemptions:
+    """Split a Batch task's status events into exit-50001 slices and its final run."""
+    slices: list[PreemptedSlice] = []
+    cur_running_at: datetime | None = None
+    last_was_preemption = False
+    states = batch_v1.TaskStatus.State
+    for event in events:
+        when = getattr(event, "event_time", None)
+        stamp = (
+            when.replace(tzinfo=UTC)
+            if isinstance(when, datetime) and when.tzinfo is None
+            else when
+            if isinstance(when, datetime)
+            else None
+        )
+        desc = getattr(event, "description", "") or ""
+        state = getattr(event, "task_state", None)
+        execution = getattr(event, "task_execution", None)
+        exit_code = getattr(execution, "exit_code", 0) or 0
+        if "to ASSIGNED" in desc or state == states.ASSIGNED:
+            last_was_preemption = False
+        elif "to RUNNING" in desc or state == states.RUNNING:
+            if cur_running_at is None:
+                cur_running_at = stamp
+            last_was_preemption = False
+        elif exit_code == PREEMPTION_EXIT_CODE:
+            if not last_was_preemption:
+                slices.append(PreemptedSlice(cur_running_at, stamp))
+                cur_running_at = None
+                last_was_preemption = True
+        elif "to SUCCEEDED" in desc or state == states.SUCCEEDED or exit_code:
+            last_was_preemption = False
+    if last_was_preemption:
+        final = slices.pop()
+        return TaskPreemptions(tuple(slices), True, final.running_at)
+    if slices:
+        return TaskPreemptions(tuple(slices), False, cur_running_at)
+    return TaskPreemptions()
+
+
 class BatchJobExists(Exception):
     def __init__(self, name: str) -> None:
         super().__init__(name)
@@ -274,6 +331,10 @@ class BatchClient(Protocol):
 
     async def spot_preempted(self, name: str) -> bool:
         """Read the one failed Spot task for its structured exit code."""
+        ...
+
+    async def task_preemptions(self, name: str) -> TaskPreemptions | None:
+        """Read task 0 of *name* for exit-50001 slices; None if task is gone."""
         ...
 
     async def machine_started(self, name: str) -> datetime | None:
@@ -637,6 +698,16 @@ class GoogleBatchClient:
             event.task_execution.exit_code == PREEMPTION_EXIT_CODE
             for event in task.status.status_events
         )
+
+    async def task_preemptions(self, name: str) -> TaskPreemptions | None:
+        """Parse exit-50001 slices from task 0 of *name*; None when missing."""
+        try:
+            task = await asyncio.to_thread(
+                self._client.get_task, name=f"{name}/tasks/0"
+            )
+        except NotFound:
+            return None
+        return parse_task_preemptions(task.status.status_events)
 
     async def machine_started(self, name: str) -> datetime | None:
         """The end of the machine's create, about a minute before the job is RUNNING.

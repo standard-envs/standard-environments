@@ -54,6 +54,8 @@ logger = logging.getLogger(__name__)
 
 #: Why the runner re-created a phase's Batch job: its placement loop moved on.
 REPLACED_REASON = SystemErrorKind.CAPACITY_UNAVAILABLE.value
+#: Failure reason stored on Spot executions ended by Batch exit code 50001.
+PREEMPTED_REASON = "spot_preempted"
 
 
 async def load_closed_months(
@@ -167,6 +169,75 @@ async def record_close(
     if usage:
         await _record_measurement(session, attempt, PhaseUsage.model_validate(usage))
     return True
+
+
+async def _record_preempted_slices(
+    session: AsyncSession,
+    attempt: ComputeUsageAttempt,
+    slices: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+    *,
+    fallback_ended_at: datetime,
+    machine_type: str | None = None,
+    closed_months: Container[str] | None = None,
+) -> None:
+    """Insert and close `-p1`, `-p2`, ... for *attempt*'s exit-50001 slices."""
+    for index, raw in enumerate(slices, start=1):
+        slice_key = f"{attempt.attempt_key}-p{index}"
+        slice_running = _when(raw.get("running_at"))
+        slice_ended = _when(raw.get("ended_at")) or fallback_ended_at
+        await session.execute(
+            pg_insert(ComputeUsageAttempt)
+            .values(
+                attempt_key=slice_key,
+                source=attempt.source,
+                user_id=attempt.user_id,
+                organization_id=attempt.organization_id,
+                feature=attempt.feature,
+                lane=attempt.lane,
+                subject_kind=attempt.subject_kind,
+                subject_id=attempt.subject_id,
+                phase=attempt.phase,
+                attempt_number=attempt.attempt_number,
+                machine_type=attempt.machine_type,
+                vcpus=attempt.vcpus,
+                memory_mib=attempt.memory_mib,
+                gpu_type=attempt.gpu_type,
+                gpu_count=attempt.gpu_count,
+                boot_disk_gib=attempt.boot_disk_gib,
+                region=attempt.region,
+                provisioning_model=attempt.provisioning_model,
+                cost_micros_per_second=attempt.cost_micros_per_second,
+                charge_micros_per_second=attempt.charge_micros_per_second,
+                started_at=attempt.started_at,
+                approximations=list(attempt.approximations),
+            )
+            .on_conflict_do_nothing(index_elements=["attempt_key"])
+        )
+        await record_close(
+            session,
+            slice_key,
+            running_at=slice_running,
+            ended_at=slice_ended,
+            outcome=AttemptOutcome.PREEMPTED,
+            failure_reason=PREEMPTED_REASON,
+            machine_type=machine_type or attempt.machine_type,
+            closed_months=closed_months,
+        )
+
+
+def _upgraded_slices(
+    slices: list[dict[str, Any]] | tuple[dict[str, Any], ...],
+    machine_started_at: datetime | None,
+) -> list[dict[str, Any]]:
+    """Use *machine_started_at* for slice 0 only when it actually reached RUNNING."""
+    upgraded = [dict(item) for item in slices]
+    if (
+        upgraded
+        and machine_started_at is not None
+        and _when(upgraded[0].get("running_at")) is not None
+    ):
+        upgraded[0]["running_at"] = machine_started_at.isoformat()
+    return upgraded
 
 
 async def _record_measurement(
@@ -398,7 +469,7 @@ class JobUsageMeter:
                 await session.commit()
 
     async def _ended(self, ending: PhaseEnding) -> None:
-        """Close *ending*'s attempt."""
+        """Close *ending*'s attempt and any prior exit-50001 Spot slices."""
         async with self._sessionmaker() as session:
             await record_close(
                 session,
@@ -412,6 +483,20 @@ class JobUsageMeter:
                 machine_type=ending.machine_type,
                 usage=ending.usage,
             )
+            if ending.preempted_slices:
+                attempt = await session.scalar(
+                    sa.select(ComputeUsageAttempt).where(
+                        ComputeUsageAttempt.attempt_key == ending.attempt_key
+                    )
+                )
+                if attempt is not None:
+                    await _record_preempted_slices(
+                        session,
+                        attempt,
+                        ending.preempted_slices,
+                        fallback_ended_at=ending.ended_at,
+                        machine_type=ending.machine_type,
+                    )
             await session.commit()
 
 
@@ -504,10 +589,14 @@ async def _close_job_attempts(
     for attempt in open_attempts:
         record = phases.get(attempt.attempt_key)
         approximations: tuple[str, ...] = ()
+        preempted_slices = (record.get("preempted_slices") or ()) if record else ()
         if record is not None:
-            running_at = _when(record.get("machine_started_at")) or _when(
-                record.get("running_at")
-            )
+            if preempted_slices:
+                running_at = _when(record.get("final_running_at"))
+            else:
+                running_at = _when(record.get("machine_started_at")) or _when(
+                    record.get("running_at")
+                )
             ended_at = _when(record.get("ended_at")) or now
         elif report is None:
             running_at, ended_at = attempt.started_at, now
@@ -519,8 +608,23 @@ async def _close_job_attempts(
             if record and record.get("state") == PHASE_SUCCEEDED
             else None
         )
-        ending = (
-            AttemptOutcome.NEVER_STARTED if running_at is None else reported or outcome
+        preempted = bool(record and record.get("preempted")) or (
+            reported is None
+            and status is RunStatus.FAILED
+            and job.failure_reason == PREEMPTED_REASON
+        )
+        if preempted:
+            ending = AttemptOutcome.PREEMPTED
+        elif running_at is None:
+            ending = AttemptOutcome.NEVER_STARTED
+        else:
+            ending = reported or outcome
+        failure_reason = (
+            PREEMPTED_REASON
+            if ending is AttemptOutcome.PREEMPTED
+            else job.failure_reason
+            if ending is AttemptOutcome.FAILED
+            else None
         )
         await record_close(
             session,
@@ -528,15 +632,24 @@ async def _close_job_attempts(
             running_at=running_at,
             ended_at=ended_at,
             outcome=ending,
-            failure_reason=job.failure_reason
-            if ending is AttemptOutcome.FAILED
-            else None,
+            failure_reason=failure_reason,
             machine_type=record.get("machine_type") if record else None,
             approximations=approximations,
             usage=record.get("usage") if record else None,
             closed_months=closed_months,
             inserted=inserted,
         )
+        if preempted_slices and record is not None:
+            await _record_preempted_slices(
+                session,
+                attempt,
+                _upgraded_slices(
+                    preempted_slices, _when(record.get("machine_started_at"))
+                ),
+                fallback_ended_at=ended_at,
+                machine_type=record.get("machine_type"),
+                closed_months=closed_months,
+            )
     return len(inserted)
 
 

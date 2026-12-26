@@ -310,3 +310,114 @@ async def test_a_phase_that_never_ran_asks_for_no_machine(tmp_path: Path) -> Non
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SCHEDULED, at=h.now)
     await h.runner.status(handle)
     assert h.batch.machine_reads == []
+
+
+async def test_preempted_spot_slices_split_from_the_counting_run(
+    tmp_path: Path,
+) -> None:
+    """A Spot phase preempted once then succeeding puts slice 1 on `preempted_slices`
+    with its boot time and starts the counting attempt at slice 2's RUNNING time."""
+    from ge_core.gcp_batch.client import PreemptedSlice, TaskPreemptions
+
+    h, meter = _metered(tmp_path)
+    h.settings = h.settings.model_copy(update={"provisioning_model": "SPOT"})
+    h.runner._settings = h.settings
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    ran1 = h.now
+    boot1 = h.batch.machine_starts[agent] = ran1 - timedelta(seconds=55)
+    preempt1 = ran1 + timedelta(minutes=6)
+    ran2 = ran1 + timedelta(minutes=8)
+    end2 = ran1 + timedelta(minutes=15)
+    h.batch.preemptions[agent] = TaskPreemptions(
+        preempted_slices=(PreemptedSlice(ran1, preempt1),),
+        final_preempted=False,
+        final_running_at=ran2,
+    )
+    h.batch.set_state(agent, RUNNING, at=ran1)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(agent, SUCCEEDED, at=end2)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    await h.runner.status(handle)
+
+    (ending,) = meter.endings
+    assert ending.completed is True
+    assert ending.running_at == ran2
+    assert ending.ended_at == end2
+    assert [
+        (datetime.fromisoformat(s["running_at"]), datetime.fromisoformat(s["ended_at"]))
+        for s in ending.preempted_slices
+    ] == [(boot1, preempt1)]
+
+
+async def test_exhausted_spot_retries_mark_handle_preempted_and_keep_failure_reason(
+    tmp_path: Path,
+) -> None:
+    """Non-operator Spot retries exhausted record `preempted=True` and slices while
+    leaving retryable `failure_reason` untouched (ruling B1)."""
+    from ge_core.gcp_batch.client import FAILED, PreemptedSlice, TaskPreemptions
+
+    h, _ = _metered(tmp_path)
+    h.settings = h.settings.model_copy(update={"provisioning_model": "SPOT"})
+    h.runner._settings = h.settings
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    ran1 = h.now
+    preempt1 = ran1 + timedelta(minutes=4)
+    ran2 = ran1 + timedelta(minutes=6)
+    end2 = ran1 + timedelta(minutes=9)
+    h.batch.preemptions[agent] = TaskPreemptions(
+        preempted_slices=(PreemptedSlice(ran1, preempt1),),
+        final_preempted=True,
+        final_running_at=ran2,
+    )
+    h.batch.set_state(agent, RUNNING, at=ran1)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(agent, FAILED, at=end2)
+    done = await h.runner.status(handle)
+
+    assert done.failure_reason == "batch_job_failed"
+    assert done.failure_retryable is False
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None and typed.agent is not None
+    assert typed.agent.preempted is True
+    assert typed.agent.final_running_at == ran2
+    assert [(s.running_at, s.ended_at) for s in typed.agent.preempted_slices] == [
+        (ran1, preempt1)
+    ]
+    assert h.batch.preemption_reads == [f"{agent}/taskGroups/group0"]
+
+
+async def test_standard_phase_skips_preemption_reads_and_spot_fails_open(
+    tmp_path: Path,
+) -> None:
+    """STANDARD jobs skip `task_preemptions`; Spot read errors fail open (ruling A1)."""
+    h, meter = _metered(tmp_path / "std")
+    spec = h.spec()
+    handle = await h.launch(spec)
+    agent = h.job_name(spec.job_id, BatchPhase.AGENT)
+    h.batch.set_state(agent, RUNNING, at=h.now)
+    handle = await h.runner.status(handle)
+    h.batch.set_state(agent, SUCCEEDED, at=h.now + timedelta(minutes=2))
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    await h.runner.status(handle)
+    assert h.batch.preemption_reads == []
+
+    h2, meter2 = _metered(tmp_path / "spot")
+    h2.settings = h2.settings.model_copy(update={"provisioning_model": "SPOT"})
+    h2.runner._settings = h2.settings
+    h2.batch.preemption_read_error = RuntimeError("get_task 503")
+    spec2 = h2.spec()
+    handle2 = await h2.launch(spec2)
+    agent2 = h2.job_name(spec2.job_id, BatchPhase.AGENT)
+    h2.batch.set_state(agent2, RUNNING, at=h2.now)
+    handle2 = await h2.runner.status(handle2)
+    h2.batch.set_state(agent2, SUCCEEDED, at=h2.now + timedelta(minutes=2))
+    await h2.ship_done(spec2.job_id, BatchPhase.AGENT)
+    await h2.runner.status(handle2)
+    (ending,) = meter2.endings
+    assert ending.completed is True
+    assert ending.preempted_slices == []
+    assert ending.running_at == h2.now

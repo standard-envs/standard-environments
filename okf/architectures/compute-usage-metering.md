@@ -301,6 +301,27 @@ only the first of the rules that decide who caused a failed trial for the Analyz
 CSV export (`board_inputs.class_of_failure`, listed in [Analyze board](analyze-board.md)).
 `USER_PAID_REASONS` changes only the payer, so `artifact_collection_failed` stays `system`.
 
+For Spot Batch trial and grader phases (`provisioning_model == "SPOT"`), exit code `50001`
+(`PREEMPTION_EXIT_CODE`) is booked as `preempted` (`payer = platform`, `reason = "spot_preempted"`):
+
+- Non-operator Spot jobs read `task_preemptions` once when entering a terminal state
+  (`GcpBatchRunner._with_preemptions`, failing open with a warning on read errors; `STANDARD`
+  phases skip the call). Prior preempted slices are persisted on `PhaseRecord.preempted_slices`
+  and written at close as `<attempt_key>-p1`, `<attempt_key>-p2`, ... with the parent attempt's
+  fixed launch rates and no copied measurement (`_record_preempted_slices`), while the original
+  `attempt_key` keeps the final counting run starting at `final_running_at`. When the first
+  preempted slice reached `RUNNING`, its start upgrades to `machine_started_at`; a slice
+  preempted before `RUNNING` keeps `running_at = NULL`.
+- Exhausted non-operator Spot retries set `PhaseRecord.preempted = True` without changing the
+  non-retryable `batch_job_failed` runner failure; `team_operator` Spot jobs set
+  `PhaseRecord.preempted = True` when `spot_preempted` returns `True` (and `_close_job_attempts`
+  also treats a failed non-succeeded phase of a `spot_preempted` job as `preempted`).
+- Because Google labels each VM's bill lines with the job's `batch_job_id`, the external
+  billing build's exact `batch_job_id == attempt_key` match in `write_billed` assigns each
+  such line to the original `attempt_key` (not split across `-p1`/`-p2`). Ledger charges and
+  estimates still read each attempt's own `payer` and `[running_at, ended_at]` close window.
+- Non-Spot host-loss codes (`50002`, `50003`, `50006`) remain handled only by `RefinementEnds`.
+
 ## The bill
 
 The `ge-billing` Cloud Run job (`ge_worker.billing_job`, `billing_job.tf`) runs daily at

@@ -1,0 +1,84 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:25.857825Z"
+  kind: reread
+  status: pass
+  method: "Read in full on 953575d48 (lines 1-429), edited lines 304-323, and re-read edited lines 302-326 against client.py, handle.py, runner.py, gcp_batch_runner.py, and metering.py."
+  details: "Documented Spot Batch exit-50001 preemption splitting (-p1/-p2 under key order 2A), exhausted-retry and team_operator PREEMPTED closes, and write_billed exact batch_job_id caveat."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:29.217893Z"
+  kind: reread
+  status: pass
+  method: "Read in full (lines 1-73) against the diff; compute_usage_starts and compute_usage_active trigger behavior are unchanged."
+  details: "No ADR change needed; preempted slices insert and close immediately in the same transaction."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:32.351829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
+  details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:32.351829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
+  details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:32.351829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
+  details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:32.351829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
+  details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:32.351829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
+  details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:32.351829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
+  details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:32.351829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
+  details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
+- note: "okf/architectures/review-runners.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:32.351829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
+  details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:32.351829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
+  details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent7/bill-fix-preempt"
+  at: "2026-12-26T01:42:32.351829Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes for PREEMPT|preempt|50001|PhaseEnding|task_preemptions|spot_preempted|final_running_at (matched two-vm-gcp-batch.md:775,1222,1490, adr-0095:49, dataset-loading-pipeline.md:1207; also read two-vm-gcp-batch.md:1475-1510). Full note bodies were not re-read."
+  details: "Dependency-only impact from shared gcp_batch/client.py, handle.py, ports/runner.py, and gcp_batch_runner.py edits."
