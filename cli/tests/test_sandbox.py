@@ -3433,6 +3433,45 @@ def test_detach_json_of_a_failed_resuming_start_prints_the_row(
     assert opened == []
 
 
+def test_detach_json_of_a_failed_row_that_was_resuming_prints_the_row(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pre-existing resuming row that fails under --detach prints the row."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    kept = datetime.now(UTC).isoformat()
+    failed = server.row("failed", ready_at=kept, error="The machine never came up.")
+    server.rows = [server.row("resuming", ready_at=kept)]
+    server.reads = [server.row("resuming", ready_at=kept), failed]
+    server.start = httpx.Response(202, json=server.row("resuming", ready_at=kept))
+    _wakes(server, 1)
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "run", "-d", "--json", "my-team"])
+    assert res.exit_code == 1, res.output
+    assert json.loads(res.stdout)["sandbox_id"] == SANDBOX
+    assert "did not start" in res.stderr
+    assert opened == []
+
+
+def test_attach_of_a_teammates_resuming_start_names_the_start_and_ls(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A teammate's started row says the start was sent and names ls and rm."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    kept = datetime.now(UTC).isoformat()
+    server.rows = [server.row("stopped", user_id="alice", ready_at=kept)]
+    server.reads = [server.row("stopped", user_id="alice", ready_at=kept)]
+    server.start = httpx.Response(
+        202, json=server.row("resuming", user_id="alice", ready_at=kept)
+    )
+    opened = _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(app, ["sandbox", "attach", "my-team"])
+    assert res.exit_code == 2, res.output
+    assert "start of my-team was sent" in res.stderr
+    assert "se sandbox ls" in res.stderr
+    assert f"se sandbox rm {SANDBOX}" in res.stderr
+    assert opened == []
+
+
 def test_ctrl_c_after_start_names_the_sandbox_and_emits_the_row(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

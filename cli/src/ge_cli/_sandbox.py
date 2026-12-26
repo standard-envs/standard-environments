@@ -1345,13 +1345,29 @@ def _open_existing(row: dict[str, Any], *, detach: bool, as_json: bool = False) 
             _print_error(_cell(row["error"]))
         typer.echo(f"Opening {_cell(row['name'])}.", err=True)
         return _sandbox_ssh.run(sandbox_id, [])
-    if detach and started and not mine and row["state"] in ("running", "resuming"):
+    if detach and not mine and to_start and row["state"] in ("running", "resuming"):
         if as_json:
             _emit_row(row)
         else:
             typer.echo(f"{_cell(row['name'])} is starting.", err=True)
         return 0
-    if detach and started and row["state"] in ("stopped", "failed", "ended", "saving"):
+    if (
+        not detach
+        and started
+        and not mine
+        and row["state"]
+        in (
+            "starting",
+            "running",
+            "resuming",
+        )
+    ):
+        remove = f"`{COMMAND} sandbox rm {_cell(sandbox_id)}`"
+        raise _push.PushRefused(
+            f"The start of {_cell(row['name'])} was sent; {_why_not(row)}. Check "
+            f"`{COMMAND} sandbox ls` or delete it with {remove}."
+        )
+    if detach and to_start and row["state"] in ("stopped", "failed", "ended", "saving"):
         return _report_start(row, as_json=as_json)
     raise _push.PushRefused(_why_not(row))
 

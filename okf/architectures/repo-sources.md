@@ -197,7 +197,9 @@ that name, which `./NAME` starts from. A running sandbox with a start error is t
 exception: `run NAME` prints the error and opens the shell. A followed start that
 ends stopped or failed prints why and opens no shell; for `--detach`, a failed
 start prints the row under `--json` and exits 1. A lost, unreadable or 5xx start
-answer says the start may have been sent and names `ls`. Ctrl-C during the start
+answer says the start may have been sent and names `ls`. A non-detached start of
+a sandbox that is not the caller's says the start was sent and names `ls` and
+its `rm` command. Ctrl-C during the start
 or follow says what may be running, prints the row under `--json`, and exits 130;
 once the start is answered it names the `rm` command.
 
