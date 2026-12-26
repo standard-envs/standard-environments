@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1617-lane-overrides"
+  at: "2026-12-26T10:51:08.371107Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow refinement reader passage (okf/architectures/trace-data.md lines 1330-1360) against web/src/data/refinement-client.ts (lines 45-75, 500-530, 620-635, 785-815, 1020-1055) and web/src/data/refinement-client.test.ts. The rest of trace-data.md was not re-read."
+  details: "Documented optional lanes[].overrides parsing (string, non-negative integer, or null), omitted-to-null vs empty-array preservation in recordsOf without remapping, and preservation through withoutStarts, switchLane, and post-save workflow re-reads (STA-1617)."

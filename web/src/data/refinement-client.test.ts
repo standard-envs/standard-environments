@@ -6,6 +6,8 @@ import {
   fetchWorkflowRefinement,
   recordsOf,
   resolvedTrackerOf,
+  saveRefinementSetting,
+  switchLane,
   withoutStarts,
   type WorkflowRecords,
 } from "./refinement-client";
@@ -118,6 +120,11 @@ function trackerRow(roundId: string, over: Record<string, unknown> = {}) {
     pr_url: null,
     ...over,
   };
+}
+
+/** A lane override entry matching the service format. */
+function laneOverride(name: string, label: string, value: unknown, over: Record<string, unknown> = {}) {
+  return { name, label, value, ...over };
 }
 
 /** Stub global fetch to answer with JSON and record every requested URL. */
@@ -460,4 +467,179 @@ it("surfaces service unavailability and rejects malformed tracker rows", async (
     tracker: [{ role: "newest", phase: "plan", at: null, queued_at: null, pr_url: null }],
   });
   await expect(fetchWorkflowRefinement(WF)).rejects.toThrow();
+});
+
+it("preserves ordered lane overrides with typed null and zero distinct from omitted and empty", async () => {
+  const ordered = [
+    laneOverride("linear", "Linear", null),
+    laneOverride("group", "Grouping", "off"),
+    laneOverride("model", "Model", "other"),
+    laneOverride("builders", "Helper builders", 0),
+    laneOverride("brief", "Brief", null),
+  ];
+  const calls = mockFetch(200, {
+    format: 1,
+    workflows: [workflow()],
+    lanes: [lane("web", { overrides: ordered }), lane("api", { overrides: [] })],
+    runs: [run("monday")],
+    rounds: [round("r1")],
+    tracker: [trackerRow("r1")],
+  });
+  const detail = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+
+  expect(calls).toHaveLength(1);
+  expect(detail.lanes.find((l) => l.name === "web")?.overrides).toEqual(ordered);
+  const builders = detail.lanes.find((l) => l.name === "web")?.overrides?.find((entry) => entry.name === "builders");
+  const linear = detail.lanes.find((l) => l.name === "web")?.overrides?.find((entry) => entry.name === "linear");
+  expect(builders?.value).toBe(0);
+  expect(linear?.value).toBeNull();
+  expect(detail.lanes.find((l) => l.name === "api")?.overrides).toEqual([]);
+  expect(detail.tracker).toEqual([{ round: "r1", role: "newest", phase: "plan", at: at(5), queuedAt: null, prUrl: null }]);
+
+  // Index and legacy detail omit overrides and map to null, distinct from [].
+  mockFetch(200, [{ format: 1, workflows: [workflow()], lanes: [lane("web")] }]);
+  const fromIndex = recordsOf(await fetchRefinementList(), WF);
+  expect(fromIndex.lanes[0]?.overrides).toBeNull();
+
+  mockFetch(200, { format: 1, workflows: [workflow()], lanes: [lane("web")], runs: [], rounds: [] });
+  const fromLegacy = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+  expect(fromLegacy.lanes[0]?.overrides).toBeNull();
+});
+
+it("isolates lane overrides by workflow, keeps shared read-only overrides, and reflects cleared settings", async () => {
+  mockFetch(200, {
+    format: 1,
+    workflows: [workflow({ id: WF, own: false, actions: [] }), workflow({ id: OTHER, own: false, actions: [] })],
+    lanes: [
+      lane("web", {
+        workflow: WF,
+        actions: [],
+        overrides: [laneOverride("builders", "Helper builders", 0), laneOverride("linear", "Linear", null)],
+      }),
+      lane("web", {
+        workflow: OTHER,
+        actions: [],
+        overrides: [laneOverride("builders", "Helper builders", 8)],
+      }),
+    ],
+    runs: [],
+    rounds: [],
+  });
+  const doc = await fetchWorkflowRefinement(WF);
+  const forWf = recordsOf([doc], WF);
+  const forOther = recordsOf([doc], OTHER);
+
+  expect(forWf.lanes).toHaveLength(1);
+  expect(forWf.lanes[0]?.switchAction).toBeNull();
+  expect(forWf.lanes[0]?.groupAction).toBeNull();
+  expect(forWf.lanes[0]?.overrides).toEqual([
+    { name: "builders", label: "Helper builders", value: 0 },
+    { name: "linear", label: "Linear", value: null },
+  ]);
+  expect(forOther.lanes).toHaveLength(1);
+  expect(forOther.lanes[0]?.overrides).toEqual([{ name: "builders", label: "Helper builders", value: 8 }]);
+
+  // After clearing lane settings, detail returns [] (present empty), not null.
+  mockFetch(200, {
+    format: 1,
+    workflows: [workflow()],
+    lanes: [lane("web", { overrides: [] })],
+    runs: [],
+    rounds: [],
+  });
+  const cleared = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+  expect(cleared.lanes[0]?.overrides).toEqual([]);
+});
+
+it("preserves lane overrides across withoutStarts, switchLane, and group save re-read", async () => {
+  const webOverrides = [laneOverride("group", "Grouping", "review"), laneOverride("builders", "Helper builders", 0)];
+  mockFetch(200, {
+    format: 1,
+    workflows: [workflow()],
+    lanes: [
+      lane("web", { on: true, actions: [action("switch", "On"), action("group", "Grouping")], overrides: webOverrides }),
+      lane("off-empty", { on: false, actions: [action("switch", "On")], overrides: [] }),
+      lane("off-legacy", { on: false, actions: [action("switch", "On")] }),
+    ],
+    runs: [],
+    rounds: [],
+  });
+  const owner = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+  const stripped = withoutStarts(owner);
+
+  expect(stripped.lanes.find((l) => l.name === "web")?.overrides).toEqual(webOverrides);
+  expect(stripped.lanes.find((l) => l.name === "off-empty")?.switchAction).toBeNull();
+  expect(stripped.lanes.find((l) => l.name === "off-empty")?.overrides).toEqual([]);
+  expect(stripped.lanes.find((l) => l.name === "off-legacy")?.switchAction).toBeNull();
+  expect(stripped.lanes.find((l) => l.name === "off-legacy")?.overrides).toBeNull();
+
+  // switchLane returns a workflow detail document whose lanes[].overrides are kept verbatim.
+  const switchCalls = mockFetch(200, {
+    format: 1,
+    workflows: [workflow()],
+    lanes: [lane("web", { on: true, overrides: webOverrides })],
+    runs: [],
+    rounds: [],
+  });
+  const switched = recordsOf([await switchLane(WF, "web", true)], WF);
+  expect(switchCalls).toHaveLength(1);
+  expect(switchCalls[0]).toContain(`/refinement/workflows/${WF}/switch`);
+  expect(switched.lanes[0]?.overrides).toEqual(webOverrides);
+
+  // Saving group followed by workflow detail re-read preserves the updated overrides list.
+  const groupCalls = mockFetch(200, { format: 1, settings: [], setting_texts: [] });
+  await saveRefinementSetting(WF, "group", "off", "web");
+  expect(groupCalls).toHaveLength(1);
+  expect(groupCalls[0]).toContain(`/refinement/workflows/${WF}/settings/group`);
+
+  const updated = [laneOverride("group", "Grouping", "off"), laneOverride("builders", "Helper builders", 0)];
+  mockFetch(200, {
+    format: 1,
+    workflows: [workflow()],
+    lanes: [lane("web", { grouping: "off", overrides: updated })],
+    runs: [],
+    rounds: [],
+  });
+  const afterGroup = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+  expect(afterGroup.lanes[0]?.grouping).toBe("off");
+  expect(afterGroup.lanes[0]?.overrides).toEqual(updated);
+});
+
+it("ignores future fields on lane overrides and rejects malformed override payloads", async () => {
+  mockFetch(200, {
+    format: 1,
+    workflows: [workflow()],
+    lanes: [
+      lane("web", {
+        future_lane_key: "keep",
+        overrides: [laneOverride("builders", "Helper builders", 0, { future_override_key: "ignored" })],
+      }),
+    ],
+    runs: [],
+    rounds: [],
+  });
+  const parsed = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+  expect(parsed.lanes[0]?.overrides).toEqual([{ name: "builders", label: "Helper builders", value: 0 }]);
+
+  const malformed: unknown[] = [
+    null,
+    "not-a-list",
+    [{ label: "Helper builders", value: 0 }],
+    [{ name: "builders", value: 0 }],
+    [{ name: "builders", label: "Helper builders" }],
+    [{ name: "builders", label: "Helper builders", value: true }],
+    [{ name: "builders", label: "Helper builders", value: { nested: 1 } }],
+    [{ name: "builders", label: "Helper builders", value: -1 }],
+    [{ name: "builders", label: "Helper builders", value: 1.5 }],
+  ];
+  for (const overrides of malformed) {
+    mockFetch(200, {
+      format: 1,
+      workflows: [workflow()],
+      lanes: [lane("web", { overrides })],
+      runs: [],
+      rounds: [],
+    });
+    await expect(fetchWorkflowRefinement(WF)).rejects.toThrow();
+  }
 });
