@@ -1754,7 +1754,16 @@ authorization and durable evidence rules.
   (`identity_recovery`) and a consumer that deletes expired invitations
   (`invitation_expiries`).
   The CLI follow-up service runs `scripts/cli-run-followup.sh` when started explicitly
-  to find publication candidates and retained runs; it has no timer.
+  to find publication candidates and retained runs; it has no timer. A publication that
+  reaches cleanup starts `DatasetCliRunFollowupWorkflow` as a detached child
+  (`dataset_workflow.py`), and that child's `dataset_cli_run_followup` activity runs the
+  same script, one attempt for an import failure. A worker shutdown retries the pass,
+  and a release waits while the child is open. The child id is fixed and may be reused, so a
+  publication that finishes while one is open signals it to run another pass, and a
+  publication that finishes after it closed starts it again. The activity finds the script
+  through the worker's
+  checkout, so it runs only on the dataset host's checkout. A start or a run that fails
+  leaves the completed publication succeeded.
   On the dataset build host, before updating the checkout that held the old timer,
   retire its installed user unit and retain the one-shot service:
 

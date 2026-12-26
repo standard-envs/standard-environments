@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from images_stub import RecordingImagesWorkflow
+from images_stub import RecordingFollowupWorkflow, RecordingImagesWorkflow
 from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType, TimeoutType
 from temporalio.client import WorkflowFailureError, WorkflowHistory
@@ -37,6 +37,7 @@ from ge_orchestrator.dataset_workflow import (
     ClassificationResult,
     CurationResult,
     DatasetCancellationInput,
+    DatasetCliRunFollowupWorkflow,
     DatasetFailureInput,
     DatasetPublishWorkflow,
     DatasetWorkflowInput,
@@ -168,7 +169,11 @@ async def _run_workflow(
         async with Worker(
             env.client,
             task_queue=task_queue,
-            workflows=[DatasetPublishWorkflow, RecordingImagesWorkflow],
+            workflows=[
+                DatasetPublishWorkflow,
+                RecordingImagesWorkflow,
+                RecordingFollowupWorkflow,
+            ],
             activities=activities.all(),
         ):
             handle = await env.client.start_workflow(
@@ -185,9 +190,8 @@ async def _run_workflow(
                 )
                 assert await child.result() == _definition().catalog_dataset_id
             elif check_no_image_child:
-                assert not _activity_events(
-                    await handle.fetch_history(),
-                    EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED,
+                assert not _child_starts(
+                    await handle.fetch_history(), "DatasetImagesWorkflow"
                 )
             return result
 
@@ -722,6 +726,11 @@ async def test_each_publication_revision_can_start_its_image_publish(
         started.append(id)
 
     monkeypatch.setattr(workflow, "patched", lambda _patch_id: True)
+    monkeypatch.setattr(
+        workflow,
+        "get_external_workflow_handle",
+        lambda _workflow_id: SimpleNamespace(signal=AsyncMock()),
+    )
     monkeypatch.setattr(workflow, "info", lambda: SimpleNamespace(task_queue="dataset"))
     monkeypatch.setattr(workflow, "execute_activity", AsyncMock(side_effect=execute))
     monkeypatch.setattr(workflow, "start_child_workflow", AsyncMock(side_effect=start))
@@ -729,7 +738,9 @@ async def test_each_publication_revision_can_start_its_image_publish(
     for _ in range(3):
         await DatasetPublishWorkflow().run(_workflow_input(auto_publish_images=True))
 
-    assert started == [
+    assert [
+        child_id for child_id in started if child_id.startswith("dataset-images/")
+    ] == [
         f"dataset-images/auto/{first_id}",
         f"dataset-images/auto/{second_id}",
     ]
@@ -789,7 +800,7 @@ async def test_long_stages_carry_a_heartbeat_timeout_and_short_ones_do_not() -> 
         async with Worker(
             env.client,
             task_queue=queue,
-            workflows=[DatasetPublishWorkflow],
+            workflows=[DatasetPublishWorkflow, DatasetCliRunFollowupWorkflow],
             activities=activities.all(),
         ):
             handle = await env.client.start_workflow(
@@ -809,7 +820,8 @@ async def test_long_stages_carry_a_heartbeat_timeout_and_short_ones_do_not() -> 
             history, EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED
         )
     }
-    assert set(scheduled) >= PULSED_ACTIVITIES
+    # The follow-up runs in its own child, so the parent's history has the rest.
+    assert set(scheduled) >= PULSED_ACTIVITIES - {"dataset_cli_run_followup"}
     for name, attributes in scheduled.items():
         heartbeat = attributes.heartbeat_timeout.ToTimedelta()
         assert heartbeat == (
@@ -927,6 +939,66 @@ async def test_a_worker_shutdown_retries_the_stage_and_never_cancels_the_run() -
     assert not shutdown.non_retryable
 
 
+class _OneFailureFollowup:
+    """Fail the first follow-up pass with the error the test asks for."""
+
+    def __init__(self, error: Exception) -> None:
+        """Remember the error and that no pass has run."""
+        self.error = error
+        self.attempts: list[int] = []
+
+    @activity.defn(name="dataset_cli_run_followup")
+    async def cli_run_followup(self, run_id: str) -> None:
+        """Raise once, then let the pass finish."""
+        self.attempts.append(activity.info().attempt)
+        if len(self.attempts) == 1:
+            raise self.error
+
+
+async def test_an_import_failure_runs_once_and_a_shutdown_retries() -> None:
+    """An ApplicationError ends the pass; a WorkerShutdown failure runs it again."""
+    temporal_bin = shutil.which("temporal")
+    if temporal_bin is None:
+        pytest.skip("the temporal CLI (mise.toml) is not installed")
+    refused = _OneFailureFollowup(ApplicationError("import failed", non_retryable=True))
+    interrupted = _OneFailureFollowup(
+        ApplicationError("worker shutdown", type="WorkerShutdown")
+    )
+    async with await WorkflowEnvironment.start_local(
+        dev_server_existing_path=temporal_bin, ui=False
+    ) as env:
+        queue = f"followup-retry-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetCliRunFollowupWorkflow],
+            activities=[refused.cli_run_followup],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            with pytest.raises(WorkflowFailureError):
+                await env.client.execute_workflow(
+                    DatasetCliRunFollowupWorkflow.run,
+                    "run-1",
+                    id=f"followup-refused-{uuid4()}",
+                    task_queue=queue,
+                )
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetCliRunFollowupWorkflow],
+            activities=[interrupted.cli_run_followup],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            await env.client.execute_workflow(
+                DatasetCliRunFollowupWorkflow.run,
+                "run-2",
+                id=f"followup-retried-{uuid4()}",
+                task_queue=queue,
+            )
+    assert refused.attempts == [1]
+    assert interrupted.attempts == [1, 2]
+
+
 async def test_a_history_recorded_before_the_heartbeat_timeout_replays() -> None:
     """Run 711463c3's history, recorded mid-run without a heartbeat timeout, replays,
     so runs open at deploy time carry on."""
@@ -1037,3 +1109,167 @@ async def test_retained_upload_skips_finished_stages_and_calls_replay() -> None:
             )
     assert result.task_total == 4
     assert a.calls == ["publish", "verify", "replay", "cleanup"]
+
+
+def _child_starts(history: WorkflowHistory, workflow_type: str) -> list[Any]:
+    """Child starts of one workflow type the parent recorded."""
+    return [
+        event.start_child_workflow_execution_initiated_event_attributes
+        for event in _activity_events(
+            history, EventType.EVENT_TYPE_START_CHILD_WORKFLOW_EXECUTION_INITIATED
+        )
+        if (
+            event.start_child_workflow_execution_initiated_event_attributes.workflow_type.name
+            == workflow_type
+        )
+    ]
+
+
+async def test_a_completed_publication_starts_the_followup_detached() -> None:
+    """Cleanup starts the follow-up child, and the child outlives the parent."""
+    activities = SuccessfulActivities()
+    request = _workflow_input()
+    async with (
+        asyncio.timeout(30),
+        await WorkflowEnvironment.start_time_skipping() as env,
+    ):
+        queue = f"followup-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow, RecordingFollowupWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                request,
+                id=f"dataset-publish-{uuid4()}",
+                task_queue=queue,
+            )
+            result = await handle.result()
+            followups = _child_starts(
+                await handle.fetch_history(), "DatasetCliRunFollowupWorkflow"
+            )
+            child = env.client.get_workflow_handle("dataset-cli-run-followup")
+            child_result = await child.result()
+    assert len(followups) == 1
+    assert followups[0].parent_close_policy == workflow.ParentClosePolicy.ABANDON
+    assert result.status == "succeeded"
+    assert child_result == request.run_id
+    assert activities.calls[-1] == "cleanup"
+
+
+async def test_a_failed_publication_starts_no_followup() -> None:
+    """A curation failure ends the run before any follow-up child starts."""
+
+    class PartialActivities(SuccessfulActivities):
+        """A publication whose curation reports one failure."""
+
+        @activity.defn(name="dataset_curate")
+        async def curate(self, request: DatasetWorkflowInput) -> CurationResult:
+            """Record the stage and return a curation with one failure."""
+            self.calls.append("curate")
+            return CurationResult("sha256:" + "a" * 64, 4, 1)
+
+    activities = PartialActivities()
+    async with (
+        asyncio.timeout(30),
+        await WorkflowEnvironment.start_time_skipping() as env,
+    ):
+        queue = f"followup-fail-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow, RecordingFollowupWorkflow],
+            activities=activities.all(),
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                DatasetPublishWorkflow.run,
+                _workflow_input(),
+                id=str(uuid4()),
+                task_queue=queue,
+            )
+            with pytest.raises(WorkflowFailureError):
+                await handle.result()
+            followups = _child_starts(
+                await handle.fetch_history(), "DatasetCliRunFollowupWorkflow"
+            )
+    assert followups == []
+    assert activities.calls[-1].startswith("mark_failed:")
+
+
+class _FollowupPasses:
+    """Records each follow-up pass, and holds the first one when told to."""
+
+    def __init__(self, *, hold_first: bool = False) -> None:
+        self.calls: list[str] = []
+        self.hold_first = hold_first
+        self.release = asyncio.Event()
+
+    @activity.defn(name="dataset_cli_run_followup")
+    async def cli_run_followup(self, run_id: str) -> None:
+        """Record the pass, waiting out the first one until released."""
+        self.calls.append(run_id)
+        if self.hold_first and len(self.calls) == 1:
+            await self.release.wait()
+
+
+async def _publish(client: Any, queue: str, activities: SuccessfulActivities) -> str:
+    """Run one publication and return its id."""
+    request = _workflow_input()
+    await client.execute_workflow(
+        DatasetPublishWorkflow.run,
+        request,
+        id=f"dataset-publish-{uuid4()}",
+        task_queue=queue,
+    )
+    return request.run_id
+
+
+async def test_a_second_publication_starts_its_own_followup() -> None:
+    """A publication after the first follow-up closed starts the import again."""
+    activities = SuccessfulActivities()
+    passes = _FollowupPasses()
+    async with (
+        asyncio.timeout(30),
+        await WorkflowEnvironment.start_time_skipping() as env,
+    ):
+        queue = f"followup-again-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow, DatasetCliRunFollowupWorkflow],
+            activities=[*activities.all(), passes.cli_run_followup],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            first = await _publish(env.client, queue, activities)
+            await env.client.get_workflow_handle("dataset-cli-run-followup").result()
+            second = await _publish(env.client, queue, activities)
+            await env.client.get_workflow_handle("dataset-cli-run-followup").result()
+    assert passes.calls == [first, second]
+
+
+async def test_an_overlapping_publication_asks_for_another_pass() -> None:
+    """A publication while the follow-up is open runs the import a second time."""
+    activities = SuccessfulActivities()
+    passes = _FollowupPasses(hold_first=True)
+    async with (
+        asyncio.timeout(30),
+        await WorkflowEnvironment.start_time_skipping() as env,
+    ):
+        queue = f"followup-overlap-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow, DatasetCliRunFollowupWorkflow],
+            activities=[*activities.all(), passes.cli_run_followup],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            first = await _publish(env.client, queue, activities)
+            await _publish(env.client, queue, activities)
+            passes.release.set()
+            await env.client.get_workflow_handle("dataset-cli-run-followup").result()
+    # The ask signal carries no run id, so the second pass repeats the first's.
+    assert passes.calls == [first, first]

@@ -17,7 +17,7 @@ apply_unit=ge-release-apply
 awaited="${GE_RELEASE_AWAITED:-}"
 # Workflow types a restart must not interrupt. Every other type on the queue is short or
 # resumable (RunnerPublicationWorkflow stays open for days).
-protected='"DatasetPublishWorkflow","DatasetImagesWorkflow"'
+protected='"DatasetPublishWorkflow","DatasetImagesWorkflow","DatasetCliRunFollowupWorkflow"'
 
 # One GE_TEMPORAL__ value from the worker's systemd env file (read, never sourced as shell).
 env_value() {

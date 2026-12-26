@@ -2953,7 +2953,7 @@ async def test_each_long_stage_pulses_until_it_ends(
 
     monkeypatch.setattr(activities, "_context", held_step)
     request = _workflow_input(run_id="run-id", definition_id="definition-id")
-    for name in sorted(PULSED_ACTIVITIES):
+    for name in sorted(PULSED_ACTIVITIES - {"dataset_cli_run_followup"}):
         beats.clear()
         enough.clear()
         pulses.clear()
@@ -3497,3 +3497,49 @@ async def test_publish_acknowledgement_loss_uses_committed_run_without_cas(
     assert run_id in query.compile().params.values()
     assert context.run.manifest_digest in query.compile().params.values()
     storage.assert_not_called()
+
+
+async def test_followup_activity_runs_the_script_and_reports_its_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The activity runs the follow-up script and raises on a non-zero exit."""
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text('#!/bin/sh\nexit "${FOLLOWUP_EXIT:-0}"\n')
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    activities = DatasetActivities(ApiSettings())
+    environment = ActivityEnvironment()
+    await environment.run(activities.cli_run_followup, "run-1")
+    monkeypatch.setenv("FOLLOWUP_EXIT", "1")
+    with pytest.raises(ApplicationError, match="exited 1"):
+        await environment.run(activities.cli_run_followup, "run-1")
+
+
+async def test_a_cancelled_followup_kills_the_script_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling the activity kills the script and the child it spawned."""
+    child = tmp_path / "child"
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text(f"#!/bin/sh\n( sleep 30 & echo $! > {child} )\nsleep 30\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    environment = ActivityEnvironment()
+    task = asyncio.create_task(
+        environment.run(DatasetActivities(ApiSettings()).cli_run_followup, "run-1")
+    )
+    async with asyncio.timeout(5):
+        while not child.exists():
+            await asyncio.sleep(0.01)
+    environment.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    pid = int(child.read_text().strip())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
