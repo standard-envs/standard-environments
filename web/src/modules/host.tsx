@@ -20,7 +20,7 @@
  * empty state that someone "fixes" with an import.
  */
 
-import { Component, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Component, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -147,7 +147,7 @@ interface InstanceProps {
   actions: ActionEnvelope;
   capabilities: ModuleCapabilities;
   missingResourceFallback?: (missing: readonly ResourceKey[]) => ReactNode;
-  onModuleDrawn?: () => void;
+  onModuleDrawn?: (instanceId: string) => void;
 }
 
 export function ModuleInstance({
@@ -166,8 +166,12 @@ export function ModuleInstance({
     () => (manifest ? projectActions(manifest.writes, actions, capabilities) : {}),
     [manifest, actions, capabilities],
   );
+  const noteDrawn = useCallback(
+    () => onModuleDrawn?.(instance.instanceId),
+    [instance.instanceId, onModuleDrawn],
+  );
 
-  const drawn = <Drawn onDrawn={onModuleDrawn} />;
+  const drawn = <Drawn onDrawn={onModuleDrawn ? noteDrawn : undefined} />;
   if (!manifest) {
     return (
       <>
@@ -226,7 +230,7 @@ export function ModuleInstance({
   }
 
   return (
-    <ModuleBoundary moduleId={manifest.id} onModuleDrawn={onModuleDrawn}>
+    <ModuleBoundary moduleId={manifest.id} onModuleDrawn={noteDrawn}>
       <Suspense fallback={<ModuleSkeleton />}>
         <LazyModule
           instanceId={instance.instanceId}
@@ -235,7 +239,7 @@ export function ModuleInstance({
           actions={projectedActions}
           capabilities={capabilities}
         />
-        <Drawn onDrawn={onModuleDrawn} />
+        <Drawn onDrawn={noteDrawn} />
       </Suspense>
     </ModuleBoundary>
   );
@@ -282,6 +286,16 @@ export function ModuleHost({
   const slotConfig = layout.slots[slot];
   const [selectedTab, setSelectedTab] = useState(initialTabId);
   const [openedFor, setOpenedFor] = useState(reopenKey);
+  const totalInstances = slotConfig?.presentation === "stack" ? slotConfig.instances.length : 1;
+  const [drawnIds, setDrawnIds] = useState<ReadonlySet<string>>(() => new Set());
+  /** Count each drawn instance and notify once every module the shown slot renders has drawn. */
+  const noteModuleDrawn = useCallback((instanceId: string) => {
+    setDrawnIds((current) => (current.has(instanceId) ? current : new Set(current).add(instanceId)));
+  }, []);
+  const allDrawn = drawnIds.size >= totalInstances;
+  useEffect(() => {
+    if (allDrawn) onModuleDrawn?.();
+  }, [allDrawn, onModuleDrawn]);
   if (openedFor !== reopenKey) {
     setOpenedFor(reopenKey);
     if (!additionalTabs.some((tab) => tab.id === selectedTab && tab.staysOpen)) setSelectedTab(initialTabId);
@@ -350,8 +364,9 @@ export function ModuleHost({
             actions={actions}
             capabilities={capabilities}
             missingResourceFallback={missingResourceFallback}
-            onModuleDrawn={onModuleDrawn}
+            onModuleDrawn={noteModuleDrawn}
           /> : extra?.content}
+          {moduleInstance ? null : <Drawn onDrawn={() => noteModuleDrawn(active.id)} />}
           {below?.[active.id]}
         </div>
       </div>
@@ -376,7 +391,7 @@ export function ModuleHost({
             actions={actions}
             capabilities={capabilities}
             missingResourceFallback={missingResourceFallback}
-            onModuleDrawn={onModuleDrawn}
+            onModuleDrawn={noteModuleDrawn}
           />
         ))}
       </div>

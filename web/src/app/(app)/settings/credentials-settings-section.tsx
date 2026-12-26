@@ -16,17 +16,26 @@ import { sectionVisibleTo } from "./settings-sections";
 export function CredentialsSettingsSection() {
   const { identity, capabilities } = useIdentity();
   const docs = useDocs();
-  const extraPanels = useMemo(() => CREDENTIAL_PANELS.filter(
-    /** Keep only extension panels whose audience gate allows this viewer. */ (panel) =>
-      sectionVisibleTo(panel.audience, capabilities),
-  ), [capabilities]);
-  const extraPanelNodes = useMemo(() => extraPanels.map(
-    /** Render each visible extension panel below the core content. */ (panel) => (
-      <div key={panel.id} className="mt-4">
-        <panel.Body />
-      </div>
-    ),
-  ), [extraPanels]);
+  const extraPanels = useMemo(
+    () =>
+      CREDENTIAL_PANELS.filter(
+        /** Keep only extension panels whose audience gate allows this viewer. */ (panel) =>
+          sectionVisibleTo(panel.audience, capabilities),
+      ),
+    [capabilities],
+  );
+  /** Memoize panel nodes so the module-drawn state update does not re-render panel bodies. */
+  const extraPanelNodes = useMemo(
+    () =>
+      extraPanels.map(
+        /** Render each visible extension panel below the core content. */ (panel) => (
+          <div key={panel.id} className="mt-4">
+            <panel.Body />
+          </div>
+        ),
+      ),
+    [extraPanels],
+  );
   const {
     resources,
     actions,

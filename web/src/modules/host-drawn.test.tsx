@@ -7,6 +7,8 @@ import type { LayoutConfig, ModuleCapabilities } from "./types";
 
 const gates = vi.hoisted(() => ({
   ok: Promise.withResolvers<{ default: () => ReactNode }>(),
+  stackOne: Promise.withResolvers<{ default: () => ReactNode }>(),
+  stackTwo: Promise.withResolvers<{ default: () => ReactNode }>(),
   fail: Promise.withResolvers<{ default: () => ReactNode }>(),
 }));
 
@@ -29,11 +31,15 @@ vi.mock("./registry", async () => {
   return {
     MODULE_REGISTRY: {
       "pending-ok": manifest("pending-ok", () => gates.ok.promise),
+      "stack-one": manifest("stack-one", () => gates.stackOne.promise),
+      "stack-two": manifest("stack-two", () => gates.stackTwo.promise),
       "pending-fail": manifest("pending-fail", () => gates.fail.promise),
       "needs-transcript": manifest("needs-transcript", () => gates.ok.promise, ["transcript"]),
     },
     MODULE_COMPONENTS: {
       "pending-ok": lazy(() => gates.ok.promise),
+      "stack-one": lazy(() => gates.stackOne.promise),
+      "stack-two": lazy(() => gates.stackTwo.promise),
       "pending-fail": lazy(() => gates.fail.promise),
     },
   };
@@ -99,6 +105,57 @@ describe("ModuleHost module drawn signal", () => {
       />,
     );
     expect(await screen.findByText("missing resource fallback")).toBeInTheDocument();
+    expect(onDrawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onModuleDrawn only after every stacked module has drawn", async () => {
+    const onDrawn = vi.fn();
+    const stacked: LayoutConfig = {
+      id: "stack-two",
+      name: "Stack two",
+      slots: {
+        main: {
+          presentation: "stack",
+          instances: [
+            { instanceId: "one", moduleId: "stack-one", config: {} },
+            { instanceId: "two", moduleId: "stack-two", config: {} },
+          ],
+        },
+      },
+    };
+    render(<ModuleHost layout={stacked} slot="main" resources={{}} actions={{}} capabilities={CAPS} onModuleDrawn={onDrawn} />);
+    await act(async () => {
+      gates.stackOne.resolve({ default: () => createElement("p", null, "first drawn") });
+    });
+    expect(await screen.findByText("first drawn")).toBeInTheDocument();
+    expect(onDrawn).not.toHaveBeenCalled();
+    await act(async () => {
+      gates.stackTwo.resolve({ default: () => createElement("p", null, "second drawn") });
+    });
+    expect(await screen.findByText("second drawn")).toBeInTheDocument();
+    expect(onDrawn).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls onModuleDrawn when an additional tab is the initial tab", async () => {
+    const onDrawn = vi.fn();
+    const tabs: LayoutConfig = {
+      id: "tabs",
+      name: "Tabs",
+      slots: { main: { presentation: "tabs", instances: [{ instanceId: "one", moduleId: "pending-ok", config: {} }] } },
+    };
+    render(
+      <ModuleHost
+        layout={tabs}
+        slot="main"
+        initialTabId="extra"
+        additionalTabs={[{ id: "extra", title: "Extra", content: createElement("p", null, "extra tab content") }]}
+        resources={{}}
+        actions={{}}
+        capabilities={CAPS}
+        onModuleDrawn={onDrawn}
+      />,
+    );
+    expect(await screen.findByText("extra tab content")).toBeInTheDocument();
     expect(onDrawn).toHaveBeenCalledTimes(1);
   });
 });
