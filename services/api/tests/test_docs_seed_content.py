@@ -1621,6 +1621,17 @@ def test_setups_messages_start_after_a_lead_in_sentence():
     assert lead["type"] == "paragraph" and _inline(lead["content"]).endswith(":")
 
 
+def test_end_time_bullets_follow_the_when_lead_in():
+    """The `when` lead-in is followed directly by its signal, time and exit bullets."""
+    blocks = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")["blocks"]
+    index = next(i for i, b in enumerate(blocks) if b["id"] == "sandboxes-end-p")
+    assert [b["id"] for b in blocks[index + 1 : index + 4]] == [
+        "sandboxes-end-signal",
+        "sandboxes-end-time",
+        "sandboxes-end-exit",
+    ]
+
+
 def test_ssh_setup_says_plain_ssh_works_without_it():
     """The setup paragraph says `se sandbox ssh NAME` needs no setup (ADR-0090)."""
     text = _inline(_block("sandboxes", "sandboxes-ssh-setup-p")["content"])
