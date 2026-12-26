@@ -553,8 +553,15 @@ it.each([
   expect(screen.queryByLabelText("REWARDKIT_JUDGE value")).toBeNull();
   await userEvent.type(screen.getByLabelText("PROXY value"), "x");
   await pickJudge("openrouter");
-  expect(await run()).toEqual({
+  const sent = {
     selection: "team-harness", sandbox: "gcpbatch", startEnv: { PROXY: { value: "x" } },
     env: { REWARDKIT_JUDGE: "openrouter/m1" }, judgeCredentialId: ROUTER,
-  });
+  };
+  expect(await run()).toEqual(sent);
+
+  // The option off and on again loses the judge no more than the names.
+  await toggle();
+  expect(screen.queryByRole("heading", { name: "Grading" })).toBeNull();
+  await toggle();
+  expect(await run()).toEqual(sent);
 });

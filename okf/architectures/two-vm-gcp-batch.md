@@ -1567,9 +1567,15 @@ makes the agent phase run the task package's `start.sh` in place of Harbor.
 - **Grading.** Unless the job is `graded_in_place`, a grader phase follows as for any
   job, and `_grader_config` drops `start_sh` from its config. The agent phase's config
   has the verifier off, which a launcher never sees, so its default arguments end in
-  `--disable-verification`. Typed arguments are passed as they are. Both phases read one
-  secret, and `_build_spec` leaves the grader only the `task_secrets` that
-  `TASK_SECRET_ENV_NAMES` lists, not the launcher's logins.
+  `--disable-verification`. Typed arguments are passed as they are. When the picked judge has
+  a login (`judge_credential` or `judge_gateway_runtime`), `submit` stores the payload in
+  `ge-job-<uuid>-grader` with the worker as its only reader, and `ge-job-<uuid>` holds it
+  without that login. `_advance_to_grader`, which runs once the
+  agent phase's Batch job has succeeded, adds the runner account to the second one, and the
+  grader's VM reads that (`GcpBatchHandle.grader_secret_id`, STA-1597). Every terminal path and
+  the reconcile pass delete both. With no judge login both phases read one secret. Either way
+  `_build_spec` leaves the grader only the `task_secrets` that `TASK_SECRET_ENV_NAMES`
+  lists, not the launcher's logins.
 - **What is skipped.** The launcher's phase approves, pulls and tags no image for the task,
   and its `done.json` carries no `harbor_commit`.
 - **Refused.** `run_phase` raises `PhaseSetupError` for a grader phase, for more

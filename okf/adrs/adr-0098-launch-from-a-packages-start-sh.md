@@ -139,8 +139,14 @@ anyone else. A retry is open to the job's submitter alone, who is that person.
   give the launcher.
 - No image or Compose file refuses the launch, since the launcher builds and pulls its
   own. Submit asks what an ordinary launch would, and freezes the images for our grader.
-- Both phases read one secret, so the picked judge's login is on the agents' machine too,
-  outside `.env`, as in every two-phase run. The grader drops the launcher's logins.
+- When our grader grades, the picked judge's login is not on the launcher's machine, since
+  the script can read all that machine can. It waits in a second secret that only the worker
+  may read, and the worker opens it to the runner account once the agent phase's Batch job
+  has ended (STA-1597). Another run's launcher could still read it while the grader runs, as
+  could an access token that this one copied off its machine and that has not expired: every
+  running job on the shared account is open that way (TM-27). An ordinary run keeps one secret:
+  its agent has no such reach, and a task's Compose services may use the judge's login in
+  both phases. The grader drops the launcher's logins.
 - `task.toml` sizes the task's own containers and not what the launcher starts beside
   them. A launch that names no machine type gets 8 vCPUs and 16 GB
   (`e2-custom-8-16384`), and one that names no disk gets 100 GB. A task that declares

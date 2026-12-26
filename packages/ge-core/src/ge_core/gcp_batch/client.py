@@ -336,15 +336,15 @@ class SecretClient(Protocol):
         secret_id: str,
         payload: bytes,
         *,
-        accessor: str,
+        accessor: str | None,
         labels: dict[str, str],
         allow_version_add: bool = False,
     ) -> str:
-        """Ensure `secret_id` has this payload; return its version resource name.
-
-        An existing latest version is reused only after exact payload proof.
-        """
+        """Ensure *secret_id* has this payload and return its version, an old one only
+        if exactly equal. *accessor* may read it beside the worker, None nobody else."""
         ...
+
+    async def read_secret_version(self, name: str) -> bytes: ...
 
     async def delete_secret(self, secret_id: str) -> None: ...
 
@@ -767,7 +767,7 @@ class GoogleSecretClient:
         secret_id: str,
         payload: bytes,
         *,
-        accessor: str,
+        accessor: str | None,
         labels: dict[str, str],
         allow_version_add: bool = False,
     ) -> str:
@@ -789,8 +789,9 @@ class GoogleSecretClient:
                 )
             policy = self._client.get_iam_policy(request={"resource": name})
             members = {
-                f"serviceAccount:{accessor}",
-                f"serviceAccount:{self._worker_email}",
+                f"serviceAccount:{email}"
+                for email in (accessor, self._worker_email)
+                if email is not None
             }
             role = "roles/secretmanager.secretAccessor"
             binding = next((b for b in policy.bindings if b.role == role), None)
@@ -801,7 +802,7 @@ class GoogleSecretClient:
             elif missing := sorted(members - set(binding.members)):
                 binding.members.extend(missing)
                 changed = True
-            if allow_version_add:
+            if allow_version_add and accessor is not None:
                 role = "roles/secretmanager.secretVersionAdder"
                 member = f"serviceAccount:{accessor}"
                 binding = next((b for b in policy.bindings if b.role == role), None)
@@ -838,7 +839,7 @@ class GoogleSecretClient:
         return await asyncio.to_thread(_SECRET_RETRY(_run))
 
     async def read_secret_version(self, name: str) -> bytes:
-        """Read a conversion login version for trusted token reconciliation."""
+        """Read one version as the worker, which may read every secret it writes."""
         result = await asyncio.to_thread(
             self._client.access_secret_version, request={"name": name}
         )

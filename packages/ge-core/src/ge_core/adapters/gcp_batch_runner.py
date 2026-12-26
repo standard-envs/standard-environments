@@ -62,6 +62,7 @@ from ge_core.gcp_batch.handle import (
     PhaseRecord,
     TerminalFailure,
     batch_job_id,
+    grader_secret_id_for,
     secret_id_for,
     tree_location,
 )
@@ -145,7 +146,7 @@ from ge_core.gcp_batch.shape import (
 from ge_core.gcp_batch.shape import (
     boot_disk_gb as derive_boot_disk_gb,
 )
-from ge_core.gcp_batch.start_sh import START_SH_KEY
+from ge_core.gcp_batch.start_sh import START_SH_KEY, start_sh_args
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.attempt_outcome import ARTIFACT_COLLECTION_FAILED
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
@@ -1081,9 +1082,11 @@ class GcpBatchRunner:
         *,
         runner_service_account: str | None,
         labels: dict[str, str],
+        held: bool = False,
     ) -> str:
-        """Bind the job secret to the same identity that Batch launches."""
-        accessor = self._runner_account(runner_service_account)
+        """Bind the job secret to the same identity that Batch launches; *held* keeps
+        it to the worker until a later call without it."""
+        accessor = None if held else self._runner_account(runner_service_account)
         return await self._provider_action(
             "secrets.ensure",
             lambda clients: clients.secrets.ensure_secret(
@@ -2987,11 +2990,32 @@ class GcpBatchRunner:
             )
 
         secret_id = secret_id_for(spec.job_id)
+        labels = {MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)}
+        # A launcher holds its machine's Docker socket, so it can read what the runner
+        # account can. Any other agent phase keeps the judge for the task's Compose.
+        ungraded = payload.model_copy(
+            update={"judge_credential": None, "judge_gateway_runtime": None}
+        )
+        grader_secret_id = None
+        if (
+            start_sh_args(agent_config) is not None
+            and not graded_in_place
+            and payload != ungraded
+        ):
+            grader_secret_id = grader_secret_id_for(spec.job_id)
+            await self._ensure_secret(
+                grader_secret_id,
+                await asyncio.to_thread(payload.stored),
+                runner_service_account=runner_service_account,
+                labels=labels,
+                held=True,
+            )
+            payload = ungraded
         await self._ensure_secret(
             secret_id,
             await asyncio.to_thread(payload.stored),
             runner_service_account=runner_service_account,
-            labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
+            labels=labels,
         )
         # Deciding (KTD5): no Compute or Batch call yet; `status()` places it.
         typed = GcpBatchHandle(
@@ -3020,6 +3044,7 @@ class GcpBatchRunner:
             run_seconds=shape.run_seconds,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
+            grader_secret_id=grader_secret_id,
             runner_service_account=runner_service_account,
             agent=PhaseRecord(
                 machine_type=shape.gpu_shapes.get("agent", [shape.machine_type])[0],
@@ -3178,6 +3203,18 @@ class GcpBatchRunner:
             manifest.model_dump_json().encode(),
         )
         assert typed.secret_id is not None
+        if typed.grader_secret_id is not None:
+            # The agent phase's Batch job has ended, so its machine cannot read this.
+            name = self._latest_version(typed, typed.grader_secret_id)
+            await self._ensure_secret(
+                typed.grader_secret_id,
+                await self._provider_read(
+                    "secrets.read",
+                    lambda clients: clients.secrets.read_secret_version(name),
+                ),
+                runner_service_account=typed.runner_service_account,
+                labels={MANAGED_LABEL: "true", JOB_LABEL: str(typed.job_id)},
+            )
         grader = PhaseRecord(
             machine_type=self._machine_type_of(typed, BatchPhase.GRADER),
             region=typed.agent.region,
@@ -3198,7 +3235,13 @@ class GcpBatchRunner:
         """The trusted VM resolves `latest` to the version created at submit.
         The worker no longer holds the payload and cannot re-add it.
         """
-        return f"projects/{typed.project}/secrets/{typed.secret_id}/versions/latest"
+        own = typed.grader_secret_id if typed.phase is BatchPhase.GRADER else None
+        return self._latest_version(typed, own or typed.secret_id)
+
+    @staticmethod
+    def _latest_version(typed: GcpBatchHandle, secret_id: str | None) -> str:
+        """The resource name of a job secret's latest version."""
+        return f"projects/{typed.project}/secrets/{secret_id}/versions/latest"
 
     async def _launch_images(self, kwargs: Mapping[str, Any]) -> dict[str, str]:
         """The job's sandbox images over the platform's; a map that is not str -> str,
@@ -4089,6 +4132,8 @@ class GcpBatchRunner:
         if typed.secret_deleted or typed.secret_id is None:
             return typed
         await self._delete_secret_id(typed.secret_id)
+        if typed.grader_secret_id is not None:
+            await self._delete_secret_id(typed.grader_secret_id)
         return typed.model_copy(update={"secret_deleted": True})
 
     def _phases_payload(self, typed: GcpBatchHandle) -> dict[str, Any]:
@@ -4696,7 +4741,7 @@ class GcpBatchRunner:
         return json.loads(await asyncio.to_thread(result_path.read_text))
 
     async def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
-        """The only secret the lane holds is in Secret Manager; it is deleted
+        """The only secrets the lane holds are in Secret Manager; they are deleted
         on every terminal path, and here once more for the never-launched case."""
         typed = await self.read_typed_handle(job_id)
         if typed is None or typed.secret_deleted or typed.secret_id is None:
@@ -4847,9 +4892,9 @@ class GcpBatchRunner:
                 await self._release_reservation(name, zone=zone)
                 report.released_reservations.append(name)
         secret_ids = await self._list_secret_ids("ge-job-")
-        await resolve(secret_id.removeprefix("ge-job-") for secret_id in secret_ids)
+        await resolve(secret_id[7:43] for secret_id in secret_ids)
         for secret_id in secret_ids:
-            job_id = secret_id.removeprefix("ge-job-")
+            job_id = secret_id[7:43]  # ge-job-<uuid>, or ge-job-<uuid>-grader
             if job_id in active or job_id not in known:
                 continue
             await self._delete_secret_id(secret_id)

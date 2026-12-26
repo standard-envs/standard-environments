@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.gcp_batch.client import FAILED, RUNNING, SUCCEEDED
 from ge_core.gcp_batch.manifest import (
     GRADED_IN_PLACE,
     TASK_PATH_SCHEME,
@@ -31,7 +32,9 @@ from ge_core.gcp_batch.start_sh import (
 from ge_core.gcp_batch.testing import Harness
 from ge_core.live import vm
 from ge_core.live_relay import LiveRelayReader
-from ge_core.ports.runner import RunStatus
+from ge_core.models.credential import CredentialMaterial, CredentialSource
+from ge_core.ports.gateway_route import GatewayRuntime
+from ge_core.ports.runner import JobSpec, RunStatus
 
 CONTAINER = "a" * 64
 #: `create` keeps its argv; `start` does what a launcher does in the created folder.
@@ -482,9 +485,109 @@ async def test_a_launch_our_grader_can_grade_gets_a_grader_that_starts_no_launch
     assert [source["action"] for source in grader["source_jobs"]] == ["regrade"]
 
 
+def _judged(h: Harness, login: str, **kwargs: object) -> JobSpec:
+    """A `start.sh` job whose picked judge has a login of this kind."""
+    spec = h.spec(**kwargs)
+    spec.harbor_job_config["start_sh"] = {"args": []}
+    spec.task_secrets = {"TEAM_SEAT_A_KEY": "seat"}
+    if login == "gateway key":
+        spec.judge_gateway_runtime = GatewayRuntime(
+            key="made-up-judge", base_url="https://gw.test"
+        )
+        return spec
+    # A sign-in that is a file travels as one variable that holds its text.
+    name = "CODEX_AUTH_JSON" if login == "file sign-in" else "OPENAI_API_KEY"
+    spec.judge_credential = CredentialMaterial(
+        env={name: "made-up-judge"}, source=CredentialSource.BYO_API_KEY
+    )
+    return spec
+
+
+@pytest.mark.parametrize("login", ["key", "file sign-in", "gateway key"])
+async def test_the_judges_login_is_closed_to_the_launchers_machine_until_it_ended(
+    tmp_path: Path, login: str
+) -> None:
+    """The script controls its machine, which reads whatever the runner account may."""
+    h = Harness(tmp_path)
+    spec = _judged(h, login)
+    first, held = f"ge-job-{spec.job_id}", f"ge-job-{spec.job_id}-grader"
+    runner = h.settings.runner_service_account
+
+    handle = await h.launch(spec)
+    [agent] = h.batch.requests
+    assert agent.plain_env["GE_BATCH_SECRET_VERSION"].split("/")[3] == first
+    opened = {name for name, who in h.secrets.accessors.items() if who == runner}
+    assert opened == {first}
+    assert b"made-up-judge" not in h.secrets.payloads[first]
+    assert b"seat" in h.secrets.payloads[first]
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), RUNNING)
+    handle = await h.runner.status(handle)
+    assert h.secrets.accessors[held] is None
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    grader = h.batch.requests[1]
+    assert grader.plain_env["GE_BATCH_SECRET_VERSION"].split("/")[3] == held
+    assert h.secrets.accessors[held] == runner
+    assert b"made-up-judge" in h.secrets.payloads[held]
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.SUCCEEDED
+    assert h.secrets.payloads == {}
+
+
+async def test_a_run_that_stops_before_grading_leaves_no_judge_login(
+    tmp_path: Path,
+) -> None:
+    """A failed launcher ends the job, and the login nobody read goes with it."""
+    h = Harness(tmp_path)
+    spec = _judged(h, "key")
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), FAILED)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.FAILED
+    assert h.secrets.payloads == {}
+
+
+async def test_the_sweep_removes_a_lost_jobs_judge_login(tmp_path: Path) -> None:
+    """A job that ended here with its secrets left behind loses both of them."""
+    h = Harness(tmp_path)
+    ended, live = _judged(h, "key"), _judged(h, "key")
+    await h.launch(ended)
+    await h.launch(live)
+    report = await h.runner.reconcile(
+        active_job_ids=[live.job_id], known_job_ids=[live.job_id, ended.job_id]
+    )
+    names = {f"ge-job-{ended.job_id}", f"ge-job-{ended.job_id}-grader"}
+    assert set(report.deleted_secrets) == names
+    assert set(h.secrets.payloads) == {
+        f"ge-job-{live.job_id}",
+        f"ge-job-{live.job_id}-grader",
+    }
+
+
+@pytest.mark.parametrize("why", ["an ordinary run", "the script grades"])
+async def test_a_run_whose_agent_phase_needs_the_judge_keeps_one_secret(
+    tmp_path: Path, why: str
+) -> None:
+    """A task's Compose service may name the judge's login in either phase."""
+    h = Harness(tmp_path)
+    in_place = {GRADED_IN_PLACE: True} if why == "the script grades" else {}
+    spec = _judged(h, "key", **in_place)
+    if why == "an ordinary run":
+        del spec.harbor_job_config["start_sh"]
+    await h.launch(spec)
+    assert set(h.secrets.payloads) == {f"ge-job-{spec.job_id}"}
+    assert b"made-up-judge" in h.secrets.payloads[f"ge-job-{spec.job_id}"]
+
+
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
 def test_a_launchers_logins_never_reach_the_grader(phase: BatchPhase) -> None:
-    """Both phases read one secret; the grader keeps the task's own names alone."""
+    """The grader's secret holds them too; it keeps the task's own names alone."""
     saved = {"HF_TOKEN": "hf", "TEAM_SEAT_A_KEY": "k", "JUDGE_ENV_OPENAI_API_KEY": "j"}
     manifest = PhaseManifest(
         job_id=uuid4(),

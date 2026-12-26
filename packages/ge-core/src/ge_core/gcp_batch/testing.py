@@ -281,8 +281,8 @@ class FakeBatch:
 class FakeSecrets:
     def __init__(self) -> None:
         self.payloads: dict[str, bytes] = {}
-        self.accessors: dict[str, str] = {}
-        self.version_adders: dict[str, str] = {}
+        self.accessors: dict[str, str | None] = {}
+        self.version_adders: dict[str, str | None] = {}
         self.deleted: list[str] = []
         self.ensure_calls = 0
         self.version_adds = 0
@@ -293,7 +293,7 @@ class FakeSecrets:
         secret_id: str,
         payload: bytes,
         *,
-        accessor: str,
+        accessor: str | None,
         labels: dict[str, str],
         allow_version_add: bool = False,
     ) -> str:
@@ -304,6 +304,7 @@ class FakeSecrets:
         if secret_id in self.payloads:
             if self.payloads[secret_id] != payload:
                 raise ValueError("secret payload conflict")
+            self.accessors[secret_id] = accessor
             return f"projects/{PROJECT}/secrets/{secret_id}/versions/latest"
         self.payloads[secret_id] = payload
         self.accessors[secret_id] = accessor
@@ -312,6 +313,10 @@ class FakeSecrets:
             self.fail_after_version = False
             raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
         return f"projects/{PROJECT}/secrets/{secret_id}/versions/1"
+
+    async def read_secret_version(self, name: str) -> bytes:
+        """Return the payload a version's resource name points at."""
+        return self.payloads[name.split("/")[3]]
 
     async def delete_secret(self, secret_id: str) -> None:
         self.deleted.append(secret_id)
