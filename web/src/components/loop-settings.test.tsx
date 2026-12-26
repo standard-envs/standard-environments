@@ -104,7 +104,7 @@ const GROUPS = [
   { value: "off", label: "Separate" },
 ];
 
-/** Build a current records-v1 settings document matching trace-to-skill setting_records.py order. */
+/** Build a current records-v1 settings document in the refinement service's setting order. */
 function serviceDoc(opts: {
   lane?: string;
   owner?: boolean;

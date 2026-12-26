@@ -366,8 +366,8 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   };
 
   // Correct a model listed under another CLI in `choices` (owner only); never write solely because `instead` exists.
-  // Review (PR 4845, send lane repair to workflow): matches dev web/app.js:3277-3286,3397-3404 by
-  // saving in the active scope; repairing to workflow from a lane with its own CLI would corrupt the workflow.
+  // Review (PR 4845, send lane repair to workflow): saves in the active scope (lane or workflow);
+  // repairing to workflow from a lane with its own CLI would corrupt the workflow and sibling lanes.
   useEffect(() => {
     if (!owned || allDefault || !rawEffectiveModel) return;
     if (local.cli !== undefined || local.model !== undefined || local.effort !== undefined) return;
@@ -451,9 +451,8 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     const takes = effortsOf(cliRecord, effectiveCli, nextEffModel);
     const { hasPendingParent } = saver.agentState();
     const materialize = usingPluginsAgent && !hasPendingParent;
-    // Review (Codex Luna P2, clear inherited workflow effort on a lane): saving "" deletes the lane's
-    // effort key so it still inherits the workflow's (`loop_settings.py:258-276`), dev checks `effort.value`
-    // identically (`app.js:3302-3309`), and engine/hosted admission coerce incompatible inherited efforts to default.
+    // Review (clear inherited workflow effort on a lane): saving "" deletes the lane's own effort key
+    // so it inherits the workflow's, and the refinement service coerces incompatible inherited efforts to default.
     const currentEffort = materialize ? effectiveEffort : effortShown;
     const keepEffort = !currentEffort || takes.includes(currentEffort);
     const nextEffort = keepEffort ? currentEffort : "";
