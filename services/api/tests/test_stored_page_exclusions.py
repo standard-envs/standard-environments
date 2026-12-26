@@ -407,7 +407,7 @@ async def _full_build(monkeypatch, visible: list[UUID], count: int) -> tuple[Any
         admitted_runs=None,
         scores_updating=False,
         scores_stale=False,
-        model_dump_json=lambda: json.dumps(_page({RUN: count, EMPTY: 0})),
+        model_dump_json=lambda **_: json.dumps(_page({RUN: count, EMPTY: 0})),
     )
     kept, _ = _stored(AnalyzeGroupStats, "benchmark_id", {}, [RUN_A])
     stored: dict[str, Any] = {}
