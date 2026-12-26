@@ -982,7 +982,13 @@ and prune idle state. `AgentSettingsRows` gates the owner credentials query on t
 effective CLI (including a pending clear-to-workflow on a lane) while keeping all-default Plugins
 enabled and shared viewers disabled. Selects and legacy controls clear local draft on settlement
 for retry; typed inputs keep refused text with 600 ms debounce and same-viewer unmount flush. The card re-reads on `refinement:<id>` and, for the
-owner, `refinement_models:<user>`.
+owner, `refinement_models:<user>`. The owner gets a fresh settings read on scope mount
+(STA-1694). The first successful read is the scope's chance to correct a saved split
+model that the active CLI lacks and another CLI lists, subject to the existing pending,
+refused and all-default checks. A listed `instead` takes precedence over the active CLI's
+first model. The repair clears an explicit effort the replacement does not take. An
+agent save before the opening read finishes consumes the check. Later reads refresh the
+choices and preserve the saved model and effort.
 
 Standalone direct-link handling lives in `settings/page.tsx` (`resolveSettingsLane`) and level 3
 lane path handling in `lanes/[lane]/page.tsx` (`resolvePathLane`), sharing `trimLane` in

@@ -331,7 +331,7 @@ function effortsOf(cliRecord: RefinementSetting, cli: string, model: string): re
 }
 
 /** Three plain lists (`Agent CLI`, `Model`, `Effort`) and the owner's credentials row under them. */
-export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli, wfModel, wfEffort, place, saver }: {
+export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli, wfModel, wfEffort, place, saver, claimOpeningRepair }: {
   cliRecord: RefinementSetting;
   modelRecord: RefinementSetting;
   effortRecord: RefinementSetting;
@@ -340,6 +340,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   wfEffort?: RefinementSetting;
   place: SettingPlace;
   saver: SettingSaver;
+  claimOpeningRepair: () => boolean;
 }) {
   const { workflowId, userId, workflowName, lane, owned } = place;
   const serviceOn = place.serviceOn ?? true;
@@ -347,7 +348,6 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     cliRecord.inheritedFrom === "default" &&
     modelRecord.inheritedFrom === "default" &&
     effortRecord.inheritedFrom === "default";
-  const correctedRef = useRef<string | null>(null);
 
   const ownCli = cliRecord.inheritedFrom === "lane";
   const ownModel = modelRecord.inheritedFrom === "lane";
@@ -398,7 +398,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   // Review (PR 4845, send lane repair to workflow): saves in the active scope (lane or workflow);
   // repairing to workflow from a lane with its own CLI would corrupt the workflow and sibling lanes.
   useEffect(() => {
-    if (!serviceOn || !owned || allDefault || !rawEffectiveModel) return;
+    if (!serviceOn || !owned || !claimOpeningRepair() || allDefault || !rawEffectiveModel) return;
     if (pendingAgent.cli !== undefined || pendingAgent.model !== undefined || pendingAgent.effort !== undefined) return;
     const { hasPendingParent, suppressedRepair } = saver.agentState();
     if (hasPendingParent || suppressedRepair) return;
@@ -408,9 +408,6 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
       (choice) => choice.value !== effectiveCli && (choice.models ?? []).some((each) => each.value === rawEffectiveModel),
     );
     if (inCurrent || !inOther) return;
-    const key = `${workflowId}|${lane ?? ""}|${effectiveCli}|${rawEffectiveModel}`;
-    if (correctedRef.current === key) return;
-    correctedRef.current = key;
     const replacement =
       modelRecord.instead && listed.some((each) => each.value === modelRecord.instead)
         ? modelRecord.instead
@@ -434,8 +431,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     pendingAgent.effort,
     cliRecord,
     modelRecord.instead,
-    workflowId,
-    lane,
+    claimOpeningRepair,
     saver,
   ]);
 

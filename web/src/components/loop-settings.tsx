@@ -211,6 +211,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
     queryKey: settingsKey,
     queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane, signal),
     enabled: serviceOn,
+    refetchOnMount: owned ? "always" : undefined,
     // A successful read lifts a latched refusal even when it repeats cached data.
     notifyOnChangeProps: settingsRefused ? "all" : undefined,
   });
@@ -230,6 +231,14 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
     (serviceOn ? (accessErrorStatus(settings.error) ?? accessErrorStatus(settingsRefused)) : null) ?? activeWriteErr;
   const accessLost = settingsAccessErr !== null;
   const accessLostRef = useRef(accessLost);
+  const openingRepairHandled = useRef(false);
+  const openingReadSucceeded = settings.isSuccess && settings.isFetchedAfterMount;
+  /** Claim the scope's one automatic repair check after its opening settings read. */
+  const claimOpeningRepair = useCallback(() => {
+    if (!openingReadSucceeded || openingRepairHandled.current) return false;
+    openingRepairHandled.current = true;
+    return true;
+  }, [openingReadSucceeded]);
 
   const timersRef = useRef<Record<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>>({});
   const mountedRef = useRef(true);
@@ -528,6 +537,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
     },
     saveAgent: (entries, expected) => {
       if (entries.length === 0 || !viewerStillActive()) return;
+      openingRepairHandled.current = true;
       for (const [field] of entries) {
         if (timersRef.current[field]) {
           clearTimeout(timersRef.current[field].timer);
@@ -571,6 +581,10 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   const wfModel = lane ? workflowRows.find((each) => each.name === "model") : undefined;
   const wfEffort = lane ? workflowRows.find((each) => each.name === "effort") : undefined;
 
+  useLayoutEffect(() => {
+    if (openingReadSucceeded && !(cliRecord && modelRecord && effortRecord)) openingRepairHandled.current = true;
+  }, [openingReadSucceeded, cliRecord, modelRecord, effortRecord]);
+
   const heading = lane ? `Loop settings for ${lane}` : "Loop settings";
   const summaryParts = [
     serviceOn && !accessLost ? targetSummary(scopeRepository) : null,
@@ -609,7 +623,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
     }
     if (setting.name === "cli" && cliRecord && modelRecord && effortRecord) {
       flatRows.push(
-        <AgentSettingsRows key="agent-trio" cliRecord={cliRecord} modelRecord={modelRecord} effortRecord={effortRecord} wfCli={wfCli} wfModel={wfModel} wfEffort={wfEffort} place={place} saver={saver} />,
+        <AgentSettingsRows key="agent-trio" cliRecord={cliRecord} modelRecord={modelRecord} effortRecord={effortRecord} wfCli={wfCli} wfModel={wfModel} wfEffort={wfEffort} place={place} saver={saver} claimOpeningRepair={claimOpeningRepair} />,
       );
       continue;
     }
