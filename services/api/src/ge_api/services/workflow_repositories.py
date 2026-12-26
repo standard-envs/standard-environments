@@ -7,7 +7,7 @@ from typing import Annotated
 from uuid import UUID
 
 import sqlalchemy as sa
-from pydantic import AfterValidator, BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,13 +37,18 @@ def target_lane(value: str) -> str:
     return "" if value == "" else clean_lane(value)
 
 
+TargetLane = Annotated[str, AfterValidator(target_lane)]
+GithubRepositoryId = Annotated[int, Field(strict=True, gt=0)]
+RepositoryFolder = Annotated[str, AfterValidator(repository_folder)]
+
+
 class WorkflowRepositoryWrite(BaseModel):
     """The connected repository and folder to link."""
 
     model_config = ConfigDict(extra="forbid")
 
     source_id: UUID
-    folder: Annotated[str, AfterValidator(repository_folder)]
+    folder: RepositoryFolder
 
 
 class WorkflowRepositoryRead(BaseModel):
@@ -57,9 +62,10 @@ class WorkflowRepositoryRead(BaseModel):
 
 
 class WorkflowRefinementRead(BaseModel):
-    """What refinement knows of a workflow; `repository` is None until one is linked."""
+    """The explicit repository links for the workflow and its lanes."""
 
     repository: WorkflowRepositoryRead | None
+    lane_repositories: dict[str, WorkflowRepositoryRead]
 
 
 def _repository_read(
@@ -80,7 +86,7 @@ def _repository_read(
 async def read_workflow_refinement(
     session: AsyncSession, principal: Principal, workflow: TraceFolder
 ) -> WorkflowRefinementRead:
-    """The link of a *workflow* the caller was already allowed to read."""
+    """The explicit links of a workflow the caller was already allowed to read."""
     found = (
         await session.execute(
             sa.select(WorkflowRepository, RepoSource.full_name)
@@ -88,12 +94,17 @@ async def read_workflow_refinement(
             .where(WorkflowRepository.workflow_id == workflow.folder_id)
         )
     ).one_or_none()
-    if found is None:
-        return WorkflowRefinementRead(repository=None)
-    link, full_name = found
-    owned = workflow.owner_id == principal.user_id
+    repository = None
+    if found is not None:
+        link, full_name = found
+        repository = _repository_read(
+            link, full_name, owned=workflow.owner_id == principal.user_id
+        )
     return WorkflowRefinementRead(
-        repository=_repository_read(link, full_name, owned=owned)
+        repository=repository,
+        lane_repositories=await read_workflow_lane_repositories(
+            session, principal, workflow
+        ),
     )
 
 

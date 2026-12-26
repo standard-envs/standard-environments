@@ -49,8 +49,10 @@ from ge_api.services.refinement_jobs import (
     Changes,
     JobAdmission,
     RefinementJobMissing,
+    RepositoryExpectation,
     RepositoryToken,
     ServiceChanges,
+    WorkflowRepositoryToken,
     admit_job,
     finish_job,
     job_run,
@@ -64,6 +66,7 @@ from ge_api.services.refinement_roles import RefinementRefused, RoleName
 from ge_api.services.refinement_runs import JobRun
 from ge_api.services.trace_ingest import BatchReceipt, WorkflowGone, add_batch
 from ge_api.services.workflow_databases import JobDatabase, job_database
+from ge_api.services.workflow_repositories import TargetLane
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +154,15 @@ class TokenAsk(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     access: Literal["read", "write"]
+
+
+class WorkflowTokenAsk(BaseModel):
+    """The scope and optional target that the service expects to read."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lane: TargetLane = ""
+    expected_repository: RepositoryExpectation | None = None
 
 
 class SignInBack(BaseModel):
@@ -328,12 +340,20 @@ async def workflow_token(
     github: Github,
     caller_left: CallerLeft,
     response: Response,
-) -> RepositoryToken:
-    """A read token for a workflow's linked repository that also lists its pull
-    requests, with no job running."""
+    body: WorkflowTokenAsk | None = None,
+) -> WorkflowRepositoryToken:
+    """A read token for the exact workflow or lane repository, with pull access."""
     response.headers["Cache-Control"] = "no-store"
+    asked = body or WorkflowTokenAsk()
     try:
-        return await workflow_read_token(session, github, workflow_id, caller_left)
+        return await workflow_read_token(
+            session,
+            github,
+            workflow_id,
+            caller_left,
+            lane=asked.lane,
+            expected_repository=asked.expected_repository,
+        )
     except (RefinementRefused, httpx.HTTPError) as exc:
         raise _answer(exc) from exc
 

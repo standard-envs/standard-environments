@@ -128,12 +128,13 @@ function app({
   owner = USER,
   setUp = true,
   groups = [] as TraceGroup[],
+  refinement = { repository: null } as tracesApi.TraceFolderDetail["refinement"],
 } = {}) {
   const folder = { folder_id: WF, owner_id: owner, name: "Refactors", created_at: "2026-12-04T10:00:00Z" };
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([folder]);
   return {
     folder: vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
-      ...folder, groups, refinement: setUp ? { repository: null } : null,
+      ...folder, groups, refinement: setUp ? refinement : null,
     }),
     lanes: vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue(lanes),
     runs: vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([]),
@@ -425,6 +426,42 @@ it("turns a lane on and groups it from the workflow's own page", async () => {
     [`/refinement/workflows/${WF}/switch`, { lane: "mac", on: true }],
     [`/refinement/workflows/${WF}/settings/group`, { value: "review", lane: "mac" }],
   ]));
+});
+
+it.each([true, false])("keeps the workflow and lane repository reasons separate (workflow linked: %s)", async (workflowLinked) => {
+  const waiting = { code: "repository", summary: "The linked repository can't be reached." };
+  const missing = "No repository is linked.";
+  const repository = { full_name: "acme/skills", folder: "", linked_at: ago(60), source_id: null };
+  const actionToSwitch = action("switch", "On", { input: [{ name: "on", type: "boolean", choices: null, required: true }] });
+  const lane = laneRecord("mac", { next_run: "f-nightly", actions: [actionToSwitch] });
+  const masterGroup = {
+    number: 1, asked: false, picked: [], note: null, waits_for_button: true,
+    done: [], waiting: [], review: [], failed: [], missing: [], last: null,
+  };
+  const round = {
+    id: "master", kind: "master", workflow: WF, lane: null, run: null, status: "plan_failed",
+    created_at: ago(30), grouped: false, retry_of: null, group: 1, sources: [], stages: [],
+    agent: { cli: "claude", model: "fixture", effort: "high", own_login: false }, failure: waiting, actions: [],
+  };
+  const source = {
+    workflow: WF, lane: "mac", name: "f-nightly", started_at: ago(40), saved_at: ago(30), finished: true,
+    trace_files: 0, refined: false, refined_by: null, refined_at: null, importing_since: null, waiting,
+    outcomes: null, board: null, rounds: [], round: null, actions: [],
+  };
+  const held = { workflows: [workflowRecord({ group: masterGroup })], rounds: [round], runs: [source] };
+  app({ refinement: {
+    repository: workflowLinked ? repository : null,
+    lane_repositories: new Map(workflowLinked ? [] : [["mac", repository]]),
+  } });
+  const made = service(doc({ ...held, lanes: [{ ...lane, on: false, status: "off" }] }));
+  renderPage();
+
+  const master = within(await screen.findByRole("region", { name: "Master plan" }));
+  expect(master.getByText(workflowLinked ? waiting.summary : missing)).toBeVisible();
+  const mac = within(screen.getByRole("listitem", { name: "mac lane" }));
+  made.answer = doc({ ...held, lanes: [lane] });
+  await userEvent.click(mac.getByRole("checkbox", { name: "On" }));
+  expect(await mac.findByText(workflowLinked ? missing : waiting.summary)).toBeVisible();
 });
 
 it("hides off lanes with all runs ended, while keeping older-running and newest-running lanes visible", async () => {

@@ -7323,7 +7323,6 @@
             "type": "string"
           },
           "lane": {
-            "pattern": "^[^\\x00]+$",
             "title": "Lane",
             "type": "string"
           },
@@ -11531,7 +11530,7 @@
       },
       "EvalDecision": {
         "additionalProperties": false,
-        "description": "What the owner decides on a task. `repository` is the one the page showed,\nwhich a drop can leave out.",
+        "description": "The action and the repository the owner saw when confirming publication.",
         "properties": {
           "action": {
             "enum": [
@@ -11553,6 +11552,18 @@
               }
             ],
             "title": "Repository"
+          },
+          "repository_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository Id"
           }
         },
         "required": [
@@ -38929,8 +38940,15 @@
         "type": "object"
       },
       "WorkflowRefinementRead": {
-        "description": "What refinement knows of a workflow; `repository` is None until one is linked.",
+        "description": "The explicit repository links for the workflow and its lanes.",
         "properties": {
+          "lane_repositories": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/WorkflowRepositoryRead"
+            },
+            "title": "Lane Repositories",
+            "type": "object"
+          },
           "repository": {
             "anyOf": [
               {
@@ -38943,7 +38961,8 @@
           }
         },
         "required": [
-          "repository"
+          "repository",
+          "lane_repositories"
         ],
         "title": "WorkflowRefinementRead",
         "type": "object"
@@ -70356,7 +70375,7 @@
     },
     "/workflows/{workflow_id}/repository": {
       "delete": {
-        "description": "The repository stays connected; a workflow with no link answers the same.",
+        "description": "Clear one scope's link and leave its repository connected.",
         "operationId": "deleteWorkflowRepository",
         "parameters": [
           {
@@ -70366,6 +70385,16 @@
             "schema": {
               "format": "uuid",
               "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lane",
               "type": "string"
             }
           }
@@ -70388,7 +70417,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Unlink the caller's workflow from its repository",
+        "summary": "Unlink the caller's workflow or lane from its repository",
         "tags": [
           "workflows"
         ]
@@ -70404,6 +70433,16 @@
             "schema": {
               "format": "uuid",
               "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lane",
               "type": "string"
             }
           }
@@ -70443,7 +70482,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Link the caller's workflow to a repository they connected, and a folder",
+        "summary": "Link the caller's workflow or lane to a connected repository and folder",
         "tags": [
           "workflows"
         ]

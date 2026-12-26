@@ -10,7 +10,7 @@ import { Failure, refusalOf, SwitchedOn } from "@/components/workflow-refinement
 import { lanesOf, useRunPages } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { refinementKeys, startCustomRefinement } from "@/data/refinement-client";
-import type { TraceFolderDetail } from "@/data/traces-client";
+import { repositoryForLane, type TraceFolderDetail } from "@/data/traces-client";
 import { useLeaveGuard } from "@/lib/use-leave-guard";
 import { formatRelative } from "@/lib/utils";
 
@@ -22,8 +22,6 @@ const LEAVE = "What you typed stays in this tab until you close it. Leave the fo
 
 /** The typed fields, in the order the form shows them. */
 const FIELDS = [["wrong", "What went wrong"], ["goal", "Goal"], ["notes", "Notes"]] as const;
-
-type Repository = NonNullable<TraceFolderDetail["refinement"]>["repository"];
 
 /** The page that starts a custom refinement of one workflow, for its owner. */
 export function RefineFormView({ workflowId }: { workflowId: string }) {
@@ -41,7 +39,7 @@ export function RefineFormView({ workflowId }: { workflowId: string }) {
             {failed}
             {folder.owner_id === userId ? (
               <SwitchedOn plugin="workflow-refinement">
-                <Form key={`${userId} ${workflowId}`} userId={userId} workflowId={workflowId} repository={folder.refinement?.repository ?? null} />
+                <Form key={`${userId} ${workflowId}`} userId={userId} workflowId={workflowId} refinement={folder.refinement} />
               </SwitchedOn>
             ) : (
               <Failure text="Only the workflow's owner can start a refinement." />
@@ -66,7 +64,7 @@ function runValue(lane: string, folder: string): string {
 }
 
 /** The run, the typed words and Start. */
-function Form({ userId, workflowId, repository }: { userId: string; workflowId: string; repository: Repository }) {
+function Form({ userId, workflowId, refinement }: { userId: string; workflowId: string; refinement: TraceFolderDetail["refinement"] }) {
   const [draft, setDraft] = useState(/** What the tab kept. */ () => restoreDraft(userId, workflowId));
   /** Change what is kept. */
   const change = (patch: Partial<RefinementDraft>) => setDraft((was) => keepDraft(userId, workflowId, { ...was, ...patch }));
@@ -74,6 +72,7 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
   const router = useRouter();
   const client = useQueryClient();
   const picked = draft.run;
+  const repository = picked ? repositoryForLane(refinement, picked.lane) : null;
   const start = useMutation({
     mutationFn: /** Send what is typed, under this opening's id. */ () => {
       const { id, goal, wrong, notes } = draft;
@@ -151,12 +150,14 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
           Show more runs
         </button>
       ) : null}
-      <dl className="text-[12px]">
-        <dt className="text-muted">Repository</dt>
-        <dd className="break-words font-mono">
-          {repository ? `${repository.full_name} · ${repository.folder || "whole repository"}` : "None linked"}
-        </dd>
-      </dl>
+      {picked ? (
+        <dl className="text-[12px]">
+          <dt className="text-muted">Repository</dt>
+          <dd className="break-words font-mono">
+            {repository ? `${repository.full_name} · ${repository.folder || "whole repository"}` : "None linked"}
+          </dd>
+        </dl>
+      ) : null}
       {FIELDS.map(([field, label]) => (
         <label key={field} className="block space-y-1 text-[12px] text-muted">
           <span className="block">{label}</span>
@@ -169,12 +170,8 @@ function Form({ userId, workflowId, repository }: { userId: string; workflowId: 
         <button type="submit" className="button-primary" disabled={!ready || starting} aria-describedby="refine-cost">
           {starting ? "Starting…" : "Start"}
         </button>
-        {repository === null ? (
-          <p className="text-[11.5px] text-warn">
-            <Link className="underline" href={workflowHref(workflowId)}>
-              Link a repository to this workflow first.
-            </Link>
-          </p>
+        {picked && repository === null ? (
+          <p className="text-[11.5px] text-warn">Link a repository to this lane first.</p>
         ) : asked ? null : (
           <p className="text-[11.5px] text-warn">Say what went wrong, or give a goal.</p>
         )}

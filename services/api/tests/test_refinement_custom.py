@@ -20,7 +20,7 @@ from test_refinement_presses import (
 )
 from test_refinement_routes import NOW, OWNER, SERVICE_URL, SHAREE, WORKFLOW
 
-from ge_api.db.tables import WorkflowRepository
+from ge_api.db.tables import WorkflowLaneRepository, WorkflowRepository
 from ge_api.services import refinement_service
 
 __all__ = ["world"]
@@ -39,7 +39,7 @@ TYPED = {
 
 
 @pytest.fixture
-def linked(world: Presses) -> Presses:
+def workflow_linked(world: Presses) -> Presses:
     """The presses' app, its workflow linked to one folder of a repository."""
     world.store.rows = [
         *world.store.rows,
@@ -49,6 +49,21 @@ def linked(world: Presses) -> Presses:
         ),
     ]
     return world
+
+
+@pytest.fixture
+def linked(workflow_linked: Presses) -> Presses:
+    """The run's lane explicitly linked to the same repository and folder."""
+    workflow_linked.store.rows.append(
+        WorkflowLaneRepository(
+            workflow_id=WORKFLOW,
+            lane=TYPED["lane"],
+            source_id=SOURCE,
+            folder="checkout",
+            linked_at=NOW,
+        )
+    )
+    return workflow_linked
 
 
 async def test_a_press_sends_the_typed_words_with_the_apps_own_facts(
@@ -70,20 +85,57 @@ async def test_a_press_sends_the_typed_words_with_the_apps_own_facts(
     }
 
 
+async def test_a_custom_press_only_uses_its_runs_lane(workflow_linked: Presses) -> None:
+    """Ignore the workflow link when the named lane has a different repository."""
+    source = UUID(int=71)
+    workflow_linked.store.rows.extend(
+        [
+            connected_source(source, 78),
+            WorkflowLaneRepository(
+                workflow_id=WORKFLOW,
+                lane=TYPED["lane"],
+                source_id=source,
+                folder="skills",
+                linked_at=NOW,
+            ),
+        ]
+    )
+
+    answer = await workflow_linked.press(OWNER, CUSTOM, TYPED)
+
+    assert answer.status_code == 200
+    (call,) = workflow_linked.calls
+    body = json.loads(call.content)
+    assert (body["lane"], body["repository_id"], body["folder"]) == (
+        "mac",
+        78,
+        "skills",
+    )
+
+
 async def test_a_folder_named_by_the_browser_is_not_sent_on(linked: Presses) -> None:
     """Break: the browser choosing the repository or folder the machine works in."""
     answer = await linked.press(OWNER, CUSTOM, {**TYPED, "folder": "other"})
     assert (answer.status_code, linked.calls) == (422, [])
 
 
-async def test_a_workflow_with_no_repository_says_so(world: Presses) -> None:
-    """Break: a press sent with no repository, or a refusal the page cannot read."""
-    answer = await world.press(OWNER, CUSTOM, TYPED)
-    assert (answer.status_code, answer.json(), world.calls) == (
+async def test_a_lane_with_no_repository_says_so(workflow_linked: Presses) -> None:
+    """An unlinked lane cannot start even when its workflow has a link."""
+    answer = await workflow_linked.press(OWNER, CUSTOM, TYPED)
+    assert (answer.status_code, answer.json(), workflow_linked.calls) == (
         409,
-        {"detail": "Link a repository to this workflow first."},
+        {"detail": "Link a repository to this lane first."},
         [],
     )
+
+
+@pytest.mark.parametrize("lane", [None, "  ", "a/b"])
+async def test_a_custom_start_with_an_invalid_lane_never_reaches_the_service(
+    linked: Presses, lane: str | None
+) -> None:
+    """A custom start must name a valid run lane."""
+    answer = await linked.press(OWNER, CUSTOM, TYPED | {"lane": lane})
+    assert (answer.status_code, linked.calls) == (422, [])
 
 
 async def test_the_press_is_waited_for(

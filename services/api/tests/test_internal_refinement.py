@@ -45,6 +45,7 @@ from ge_api.db.tables import (
     RepoSource,
     TraceFolder,
     UserPluginPick,
+    WorkflowLaneRepository,
     WorkflowRepository,
 )
 from ge_api.routers import internal_refinement
@@ -253,9 +254,11 @@ async def test_an_ended_job_gets_no_token(store, github, call):
     assert github.asked == []
 
 
-async def test_a_job_nobody_finished_loses_its_access_after_a_while(store, call):
+async def test_a_job_nobody_finished_loses_its_access_after_a_while(
+    store, call, lane_link
+):
     """Its machine's key would otherwise open the repository for ever."""
-    await call("/jobs", _asked(lane="nightly"))
+    assert (await call("/jobs", _asked(lane=lane_link.lane))).status_code == 200
     assert store.of(RefinementRound)[0].lane == "nightly"
     (job,) = store.of(RefinementJob)
     for age, status in ((JOB_ACCESS - timedelta(minutes=1), 200), (JOB_ACCESS, 409)):
@@ -719,6 +722,156 @@ JOB_TOKEN, FLOW_TOKEN = (
     f"/workflows/{WORKFLOW}/github-token",
 )
 READ, WRITE = {"access": "read"}, {"access": "write"}
+EXPECTED_LINK = {"repository_id": OLLAMA, "folder": ""}
+
+
+@pytest.fixture
+def lane_link(store: Store) -> WorkflowLaneRepository:
+    """A lane linked to Ollama while the workflow links to repository 5."""
+    store.of(WorkflowRepository)[0].source_id = OTHER_SOURCE
+    link = WorkflowLaneRepository(
+        workflow_id=WORKFLOW, lane="nightly", source_id=SOURCE, folder="", linked_at=NOW
+    )
+    store.rows.append(link)
+    return link
+
+
+@pytest.mark.parametrize("lane", [None, " ", "a/b"])
+async def test_internal_repository_routes_reject_invalid_lane(call, github, lane):
+    """A malformed supplied scope cannot acquire the workflow's repository."""
+    for path, body in ((FLOW_TOKEN, {}), ("/jobs", _asked())):
+        assert (await call(path, body | {"lane": lane})).status_code == 422
+    assert github.asked == []
+
+
+@pytest.mark.parametrize(
+    "bad_target", [{"repository_id": OLLAMA}, {"repository_id": True, "folder": ""}]
+)
+async def test_internal_repository_routes_reject_incomplete_or_boolean_target(
+    call, github, bad_target
+):
+    """A caller's expectation must contain both an integer ID and a folder."""
+    for path, body in ((FLOW_TOKEN, {}), ("/jobs", _asked())):
+        answer = await call(path, body | {"expected_repository": bad_target})
+        assert answer.status_code == 422
+    assert github.asked == []
+
+
+async def test_new_rounds_and_read_tokens_do_not_fall_back_to_another_scope(
+    store, github, call, lane_link
+):
+    """An exact lane works, another lane with no link gets no access."""
+    for path, body in ((FLOW_TOKEN, {}), ("/jobs", _asked())):
+        refuse = await call(path, body | {"lane": "weekly"})
+        assert _code(refuse) == (409, "no_repository")
+    assert github.asked == []
+    assert store.of(RefinementRound) == []
+
+    read = await call(FLOW_TOKEN, {"lane": lane_link.lane})
+    admitted = await call("/jobs", _asked(lane=lane_link.lane))
+    for answer in (read, admitted):
+        assert (answer.status_code, answer.json()["repository_id"]) == (200, OLLAMA)
+    assert store.of(RefinementRound)[0].lane == lane_link.lane
+    assert "GET /repositories/5" not in github.asked
+
+
+@pytest.mark.parametrize("path", [FLOW_TOKEN, "/jobs"])
+@pytest.mark.parametrize("changed", [{"repository_id": 5}, {"folder": "new-folder"}])
+@pytest.mark.parametrize("when", ["before", "while-asking"])
+async def test_a_custom_target_mismatch_stops_the_read_or_admission(
+    store, github, call, lane_link, path, changed, when
+):
+    """Same-name replacement and folder-only relinking refuse the old expectation."""
+    store.of(RepoSource)[1].full_name = store.of(RepoSource)[0].full_name
+
+    def relink() -> None:
+        """Change the lane's folder or connected repository."""
+        if "folder" in changed:
+            lane_link.folder = changed["folder"]
+        else:
+            lane_link.source_id = OTHER_SOURCE
+
+    if when == "before":
+        relink()
+    else:
+        github.meanwhile = relink
+    body = {"lane": lane_link.lane, "expected_repository": EXPECTED_LINK}
+    asked = body if path == FLOW_TOKEN else _asked(**body)
+
+    answer = await call(path, asked)
+
+    assert _code(answer) == (409, "repository_changed")
+    assert (store.of(RefinementJob), store.of(RefinementRound), github.alive()) == (
+        [],
+        [],
+        [],
+    )
+    if when == "before":
+        assert github.asked == []
+    else:
+        assert "GET /repositories/5" not in github.asked
+        assert github.made
+
+
+async def test_a_valid_lane_link_cannot_restore_lost_github_access(
+    store, github, call, lane_link
+):
+    """Current owner permissions still govern tokens and new jobs."""
+    github.changed[PERMISSION] = (200, recorded("collaborator_permission_none"))
+    body = {"lane": lane_link.lane, "expected_repository": EXPECTED_LINK}
+
+    assert _code(await call(FLOW_TOKEN, body)) == (403, "no-access")
+    assert _code(await call("/jobs", _asked(**body))) == (403, "no-access")
+    assert (store.of(RefinementJob), store.of(RefinementRound), github.alive()) == (
+        [],
+        [],
+        [],
+    )
+    assert NEWEST not in github.asked
+
+
+async def test_custom_job_replay_stays_in_its_saved_lane_and_pin(
+    store, github, call, lane_link
+):
+    """A relink does not move a job, and the same pair does not join another lane."""
+    store.rows.append(
+        WorkflowLaneRepository(
+            workflow_id=WORKFLOW,
+            lane="weekly",
+            source_id=SOURCE,
+            folder="",
+            linked_at=NOW,
+        )
+    )
+    request = _asked(lane=lane_link.lane, expected_repository=EXPECTED_LINK)
+    admitted = await call("/jobs", request)
+    assert admitted.status_code == 200
+    github.asked.clear()
+
+    assert _code(await call("/jobs", request | {"lane": "weekly"})) == (
+        409,
+        "job_taken",
+    )
+    assert _code(
+        await call(
+            "/jobs",
+            SECOND_JOB | {"lane": "weekly", "expected_repository": EXPECTED_LINK},
+        )
+    ) == (409, "round_taken")
+    lane_link.source_id = OTHER_SOURCE
+    stale_retry = request | {
+        "expected_repository": EXPECTED_LINK | {"repository_id": 5}
+    }
+    assert _code(await call("/jobs", stale_retry)) == (409, "repository_changed")
+    assert (await call("/jobs", request)).json() == admitted.json()
+    assert github.asked == []
+
+    later = await call(
+        "/jobs",
+        SECOND_JOB | {"lane": lane_link.lane, "expected_repository": EXPECTED_LINK},
+    )
+    assert later.json() == admitted.json() | {"job_id": str(SECOND)}
+    assert "GET /repositories/5" not in github.asked
 
 
 @pytest.mark.parametrize(
@@ -987,6 +1140,22 @@ async def test_two_first_jobs_at_once_share_the_commit_that_was_stored(store, ca
     """The one that loses the race answers with the winner's commit, not its own."""
     store.rivals = [_stored_round(SOURCE, OLLAMA, "")]
     assert (await call("/jobs", _asked())).json()["commit"] == LATER
+
+
+async def test_concurrent_round_pin_with_a_different_folder_is_never_returned(
+    store, call, lane_link
+):
+    """Check the committed pin again if another request wins the insert race."""
+    winner = _stored_round(SOURCE, OLLAMA, "other")
+    winner.lane = lane_link.lane
+    store.rivals = [winner]
+
+    answer = await call(
+        "/jobs", _asked(lane=lane_link.lane, expected_repository=EXPECTED_LINK)
+    )
+
+    assert _code(answer) == (409, "repository_changed")
+    assert [row.folder for row in store.of(RefinementRound)] == ["other"]
 
 
 async def test_a_token_is_for_the_repository_the_job_was_admitted_for(

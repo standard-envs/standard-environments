@@ -79,6 +79,7 @@ from ge_api.services.workflow_archive import (
     read_uploads,
 )
 from ge_api.services.workflow_repositories import (
+    TargetLane,
     WorkflowRepositoryRead,
     WorkflowRepositoryWrite,
     link_workflow_repository,
@@ -410,18 +411,21 @@ async def _end(
     response_model=WorkflowRepositoryRead,
     dependencies=[Depends(require_refinement)],
     responses={404: {"description": "Not the caller's workflow or repository"}},
-    summary="Link the caller's workflow to a repository they connected, and a folder",
+    summary="Link the caller's workflow or lane to a connected repository and folder",
 )
 async def put_workflow_repository(
     workflow_id: UUID,
     body: WorkflowRepositoryWrite,
     principal: CurrentUser,
     session: DbSession,
+    lane: Annotated[TargetLane, Query()] = "",
 ) -> WorkflowRepositoryRead:
     """Replaces an earlier link. GitHub is not asked, so a folder that is not there is
     found when a refinement round starts."""
     try:
-        link = await link_workflow_repository(session, principal, workflow_id, body)
+        link = await link_workflow_repository(
+            session, principal, workflow_id, body, lane=lane
+        )
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     except RepoSourceNotFound as exc:
@@ -435,14 +439,17 @@ async def put_workflow_repository(
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_refinement)],
     responses={404: {"description": "Not the caller's workflow"}},
-    summary="Unlink the caller's workflow from its repository",
+    summary="Unlink the caller's workflow or lane from its repository",
 )
 async def delete_workflow_repository(
-    workflow_id: UUID, principal: CurrentUser, session: DbSession
+    workflow_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    lane: Annotated[TargetLane, Query()] = "",
 ) -> None:
-    """The repository stays connected; a workflow with no link answers the same."""
+    """Clear one scope's link and leave its repository connected."""
     try:
-        await unlink_workflow_repository(session, principal, workflow_id)
+        await unlink_workflow_repository(session, principal, workflow_id, lane=lane)
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     await session.commit()

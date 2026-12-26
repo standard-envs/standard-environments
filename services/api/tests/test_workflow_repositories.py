@@ -276,16 +276,21 @@ async def test_the_owner_sets_replaces_and_removes_the_link(store, call):
 
 
 @pytest.mark.parametrize("who", [SHAREE, ADMIN], ids=["sharee", "admin"])
-async def test_only_the_owner_changes_a_workflows_link(store, call, who):
-    """Reading a shared workflow, or being an admin, gives no say over its link."""
-    link = WorkflowRepository(
-        workflow_id=WORKFLOW, source_id=SOURCE, folder="evals", linked_at=NOW
-    )
-    store.rows += [link, _source(UUID(int=9), who, "theirs/repo")]
-    put = await call(who, "PUT", _path(), source_id=str(UUID(int=9)), folder="")
-    delete = await call(who, "DELETE", _path())
+@pytest.mark.parametrize("scope", ["", "?lane=nightly"], ids=["workflow", "lane"])
+async def test_only_the_owner_changes_a_repository_link(store, call, who, scope):
+    """Reading a shared workflow or being an admin gives no say over its links."""
+    path = _path() + scope
+    assert (
+        await call(OWNER, "PUT", path, source_id=str(SOURCE), folder="evals")
+    ).is_success
+    store.rows.append(_source(UUID(int=9), who, "theirs/repo"))
+    before = (store.links, store.lane_links, list(store.log))
+
+    put = await call(who, "PUT", path, source_id=str(UUID(int=9)), folder="")
+    delete = await call(who, "DELETE", path)
+
     assert (put.status_code, delete.status_code) == (404, 404)
-    assert (store.links, store.log) == ([(WORKFLOW, SOURCE, "evals")], [])
+    assert (store.links, store.lane_links, store.log) == before
 
 
 async def test_a_reader_sees_the_link_but_not_the_owners_connection(store, call):
@@ -293,7 +298,8 @@ async def test_a_reader_sees_the_link_but_not_the_owners_connection(store, call)
     names the owner's connection; a workflow with no link says so."""
     path = f"/trace-folders/{WORKFLOW}"
     assert (await call(SHAREE, "GET", path)).json()["refinement"] == {
-        "repository": None
+        "repository": None,
+        "lane_repositories": {},
     }
     await call(OWNER, "PUT", _path(), source_id=str(SOURCE), folder="evals")
     seen = {
@@ -309,6 +315,58 @@ async def test_a_reader_sees_the_link_but_not_the_owners_connection(store, call)
         "owner": shown | {"source_id": str(SOURCE)},
         "sharee": shown | {"source_id": None},
     }
+
+
+async def test_lane_links_have_separate_rows_and_follow_workflow_visibility(
+    store, call
+):
+    """Each lane has its own link and readers lose it when the workflow share ends."""
+    path = _path()
+    detail = f"/trace-folders/{WORKFLOW}"
+    for scope, source, folder in (
+        ("?lane=", SOURCE, ""),
+        ("?lane=nightly", NEW_SOURCE, "skills"),
+        ("?lane=weekly", SOURCE, "evals"),
+        ("?lane=nightly", NEW_SOURCE, "docs"),
+    ):
+        saved = await call(
+            OWNER, "PUT", path + scope, source_id=str(source), folder=folder
+        )
+        assert saved.status_code == 200
+
+    owner = (await call(OWNER, "GET", detail)).json()["refinement"]
+    viewer = (await call(SHAREE, "GET", detail)).json()["refinement"]
+    assert owner["repository"]["source_id"] == str(SOURCE)
+    assert {
+        lane: (row["source_id"], row["full_name"], row["folder"])
+        for lane, row in owner["lane_repositories"].items()
+    } == {
+        "nightly": (str(NEW_SOURCE), "acme/tools", "docs"),
+        "weekly": (str(SOURCE), "acme/evals", "evals"),
+    }
+    assert viewer["lane_repositories"] == {
+        lane: row | {"source_id": None}
+        for lane, row in owner["lane_repositories"].items()
+    }
+
+    assert (await call(OWNER, "DELETE", path + "?lane=nightly")).status_code == 204
+    assert store.links == [(WORKFLOW, SOURCE, "")]
+    assert store.lane_links == [(WORKFLOW, "weekly", SOURCE, "evals")]
+    viewer = (await call(SHAREE, "GET", detail)).json()["refinement"]
+    assert list(viewer["lane_repositories"]) == ["weekly"]
+    store.rows = [row for row in store.rows if not isinstance(row, TraceFolderShare)]
+    assert (await call(SHAREE, "GET", detail)).status_code == 404
+
+
+@pytest.mark.parametrize("lane", ["%20%20", "a%2Fb"])
+async def test_a_malformed_lane_does_not_write_the_workflow_link(store, call, lane):
+    """Invalid lane queries cannot fall through to a workflow write or clear."""
+    path = f"{_path()}?lane={lane}"
+    assert (
+        await call(OWNER, "PUT", path, source_id=str(SOURCE), folder="")
+    ).status_code == 422
+    assert (await call(OWNER, "DELETE", path)).status_code == 422
+    assert (store.links, store.lane_links, store.log) == ([], [], [])
 
 
 async def test_without_the_services_address_there_is_no_refinement(store, call):

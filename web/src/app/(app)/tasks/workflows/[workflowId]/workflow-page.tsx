@@ -16,7 +16,7 @@ import { Failure, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from
 import { DatasetRequestError } from "@/data/dataset-client";
 import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import type { WorkflowRecords } from "@/data/refinement-client";
-import { fetchTraceFolder, type TraceFolderDetail, type TraceGroup, traceKeys } from "@/data/traces-client";
+import { fetchTraceFolder, repositoryForLane, type TraceFolderDetail, type TraceGroup, traceKeys } from "@/data/traces-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
@@ -118,7 +118,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                   workflowId={workflowId}
                   userId={userId}
                   owned={owned}
-                  linked={Boolean(folder.refinement?.repository)}
+                  refinement={folder.refinement}
                   groups={folder.groups}
                 />
               ) : (
@@ -126,7 +126,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                   workflowId={workflowId}
                   userId={userId}
                   owned={owned}
-                  linked={false}
+                  refinement={null}
                   serviceOn={false}
                   records={null}
                   groups={folder.groups}
@@ -141,11 +141,11 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
 }
 
 /** The service's line about the workflow, then its lanes, each read on its own so one failing hides neither. */
-function RefinedLanes({ workflowId, userId, owned, linked, groups }: {
+function RefinedLanes({ workflowId, userId, owned, refinement, groups }: {
   workflowId: string;
   userId: string;
   owned: boolean;
-  linked: boolean;
+  refinement: TraceFolderDetail["refinement"];
   groups: readonly TraceGroup[];
 }) {
   const records = useWorkflowRecords(workflowId, userId);
@@ -158,13 +158,13 @@ function RefinedLanes({ workflowId, userId, owned, linked, groups }: {
       ) : records.isError ? (
         <Failure text={UNAVAILABLE} onRetry={retry} />
       ) : null}
-      <CustomRefinements workflowId={workflowId} userId={userId} owned={owned} linked={linked} />
+      <CustomRefinements workflowId={workflowId} userId={userId} owned={owned} refinement={refinement} />
       {/* Records the list card cached hold no runs or rounds, so no lane's full status is read from them. */}
       <LaneList
         workflowId={workflowId}
         userId={userId}
         owned={owned}
-        linked={linked}
+        refinement={refinement}
         serviceOn
         records={held?.runs && held.rounds ? held : null}
         groups={groups}
@@ -178,7 +178,7 @@ function LaneList({
   workflowId,
   userId,
   owned,
-  linked,
+  refinement,
   serviceOn,
   records,
   groups,
@@ -186,7 +186,7 @@ function LaneList({
   workflowId: string;
   userId: string;
   owned: boolean;
-  linked: boolean;
+  refinement: TraceFolderDetail["refinement"];
   serviceOn: boolean;
   records: WorkflowRecords | null;
   groups: readonly TraceGroup[];
@@ -244,7 +244,7 @@ function LaneList({
           lanes={records.lanes}
           rounds={records.rounds ?? []}
           runs={query.data.map((lane) => lane.newest)}
-          linked={linked}
+          linked={Boolean(refinement?.repository)}
         />
       ) : null}
       {hideOff || anyOff ? (
@@ -261,7 +261,7 @@ function LaneList({
               lane={lane}
               records={records}
               owned={owned}
-              linked={linked}
+              linked={Boolean(repositoryForLane(refinement, name))}
               serviceOn={serviceOn}
             />
           ))}

@@ -164,19 +164,25 @@ function setup({
   owner = USER,
   setUp = false,
   linked = false,
+  workflowLinked = false,
   runs = [makeLaneRun("r-1", "nightly")],
 }: {
   lane?: string;
   owner?: string;
   setUp?: boolean;
   linked?: boolean;
+  workflowLinked?: boolean;
   runs?: WorkflowRun[];
 } = {}) {
   const folder = { folder_id: WF, owner_id: owner, name: "Rex Agent Teams", created_at: "2026-12-04T10:00:00Z" };
+  const repository = { full_name: "acme/skills", folder: "", linked_at: folder.created_at, source_id: null };
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
     ...folder,
     groups: [],
-    refinement: setUp ? { repository: linked ? ({} as never) : null } : null,
+    refinement: setUp ? {
+      repository: workflowLinked ? repository : null,
+      lane_repositories: new Map(linked ? [[lane, repository]] : []),
+    } : null,
   });
   const fetchRuns = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs);
   const { Wrapper } = liveWrapper();
@@ -746,7 +752,7 @@ it.each([
     ],
     rounds: [round("r1", { status: "build_failed", failure: unreachable })],
   }));
-  setup({ setUp: true, linked, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "built")] });
+  setup({ setUp: true, linked, workflowLinked: !linked, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "built")] });
   expect(await within(await screen.findByRole("listitem", { name: "nightly" })).findByText(words)).toBeInTheDocument();
   expect(within(screen.getByRole("listitem", { name: "built" })).getByText(words)).toBeInTheDocument();
 });

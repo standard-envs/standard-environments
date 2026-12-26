@@ -10,6 +10,7 @@ import { Chip } from "@/components/ui/chip";
 import { counted, Failure, useSwitchedOn } from "@/components/workflow-refinement";
 import { reasonText, RoundChip } from "@/components/workflow-round";
 import { type CustomRefinement, fetchCustomRefinements, refinementKeys, startCustomRefinement } from "@/data/refinement-client";
+import { repositoryForLane, type TraceFolderDetail } from "@/data/traces-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatRelative } from "@/lib/utils";
 
@@ -21,8 +22,7 @@ interface Place {
   readonly workflowId: string;
   readonly userId: string;
   readonly owned: boolean;
-  /** Whether the workflow has a linked repository. */
-  readonly linked: boolean;
+  readonly refinement: TraceFolderDetail["refinement"];
 }
 
 /** The refinements a person asked for in one workflow, newest first. */
@@ -107,13 +107,14 @@ const TYPED = [["wrong", "What went wrong"], ["goal", "Goal"], ["notes", "Notes"
 const REPLACE = "Start again replaces what you typed in the form. Continue?";
 
 /** One refinement: how it stands, what was asked, and what can be done with it. */
-function Row({ row, starts, workflowId, userId, owned, linked }: Place & {
+function Row({ row, starts, workflowId, userId, owned, refinement }: Place & {
   row: CustomRefinement;
   /** Whether the reader may start another. */
   starts: boolean;
 }) {
   const router = useRouter();
   const number = row.pullRequest?.split("/").at(-1);
+  const linked = Boolean(repositoryForLane(refinement, row.lane));
   /** Open the form filled from this row: a new refinement, under an id of its own. */
   function again() {
     const run = { lane: row.lane, folder: row.run, name: row.runName };

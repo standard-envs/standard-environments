@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     TraceFolder,
     UserCredential,
     UserPluginPick,
+    WorkflowLaneRepository,
     WorkflowRepository,
 )
 from ge_api.routers import cli_proxy, internal_refinement
@@ -290,6 +291,16 @@ class App:
             connected_source(SOURCE, OLLAMA),
             WorkflowRepository(
                 workflow_id=WORKFLOW, source_id=SOURCE, folder="", linked_at=NOW
+            ),
+            *(
+                WorkflowLaneRepository(
+                    workflow_id=WORKFLOW,
+                    lane=lane,
+                    source_id=SOURCE,
+                    folder="",
+                    linked_at=NOW,
+                )
+                for lane in ("a", "b")
             ),
         )
 

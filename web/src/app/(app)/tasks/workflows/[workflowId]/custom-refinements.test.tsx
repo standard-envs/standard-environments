@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -15,6 +15,7 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
 const PATH = `/refinement/workflows/${WF}/refinements`;
+const REPOSITORY = { full_name: "acme/mac", folder: "", source_id: "s1", linked_at: "2026-12-23T10:00:00Z" };
 
 /** One refinement as the service records it. */
 function record(id: string, over: Record<string, unknown> = {}) {
@@ -45,7 +46,8 @@ function service(documents: Record<string, object>) {
 /** Mount the owner's card. */
 function renderCard() {
   const { Wrapper } = liveWrapper();
-  return render(<CustomRefinements workflowId={WF} userId={USER} owned linked />, { wrapper: Wrapper });
+  const refinement = { repository: REPOSITORY, lane_repositories: new Map([["mac", REPOSITORY]]) };
+  return render(<CustomRefinements workflowId={WF} userId={USER} owned refinement={refinement} />, { wrapper: Wrapper });
 }
 
 beforeEach(() => {
@@ -72,6 +74,17 @@ it("says why a request has no round, and Try again sends it under its own id", a
   expect(screen.getByText("Asked in a1")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(made.sent).toEqual([{ id: "a1", lane: "mac", run: "f-nightly", goal: "", wrong: "Asked in a1\nsecond line", notes: "" }]);
+});
+
+it("uses each custom request's lane for a repository reason", async () => {
+  const waiting = { code: "repository", summary: "The linked repository can't be reached." };
+  service({ [PATH]: listed([record("mac", { waiting }), record("linux", { lane: "linux", waiting })]) });
+  renderCard();
+
+  const mac = (await screen.findByText("Asked in mac")).closest("li")!;
+  const linux = (await screen.findByText("Asked in linux")).closest("li")!;
+  expect(within(mac).getByText(waiting.summary)).toBeVisible();
+  expect(within(linux).getByText("No repository is linked.")).toBeVisible();
 });
 
 it("reads the earlier ones only once opened, from before the newest", async () => {
