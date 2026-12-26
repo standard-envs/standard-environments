@@ -5,7 +5,7 @@ import { Fragment, useRef, useState, type FormEvent, type ReactNode } from "reac
 
 import { Button } from "@/components/ui/button";
 import { SettingFailure } from "@/components/loop-settings-alert";
-import type { SettingPlace } from "@/components/workflow-setting-field";
+import { accessErrorStatus, type SettingPlace } from "@/components/workflow-setting-field";
 import type { SavedTailnet } from "@/contracts";
 import { savedTailnets } from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -18,6 +18,7 @@ import {
   type SavedDatabase,
 } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 /** What a save is given to work on: all of a connection but its password. */
 type Sent = Omit<DatabaseWrite, "password">;
@@ -47,17 +48,21 @@ export function WorkflowDatabase({ place, embedded = false }: {
 }) {
   const { workflowId, userId, lane } = place;
   const serviceOn = place.serviceOn ?? true;
+  useObserveQueryRefusals();
+  const client = useQueryClient();
   const key = refinementKeys.database(userId, workflowId);
+  const refused = serviceOn ? keyRefusal(client, key) : undefined;
   const databases = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchWorkflowDatabases(workflowId, signal),
     enabled: serviceOn,
+    notifyOnChangeProps: refused ? "all" : undefined,
   });
   // A save and a removal are announced as a change of the workflow's folder.
   useLiveSubjects([serviceOn && liveSubject.traceFolder(workflowId)], key);
   const heading = lane ? `Database · ${lane}` : "Database";
-  const errStatus = databases.error instanceof DatasetRequestError ? databases.error.status : null;
-  const accessLost = serviceOn && databases.isError && (errStatus === 401 || errStatus === 403 || errStatus === 404);
+  const errStatus = serviceOn ? (accessErrorStatus(databases.error) ?? accessErrorStatus(refused)) : null;
+  const accessLost = errStatus !== null;
   const data = accessLost ? undefined : databases.data;
   const content = !serviceOn ? (
     <span className="font-mono text-[11px] text-faint">—</span>

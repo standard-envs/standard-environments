@@ -8,6 +8,7 @@ import {
   WorkflowCredentialField,
   WorkflowCredentialSummary,
 } from "@/components/workflow-credential-field";
+import { DatasetRequestError } from "@/data/dataset-client";
 import {
   appCli,
   picksFor,
@@ -15,6 +16,12 @@ import {
   type RefinementSetting,
   type SettingModel,
 } from "@/data/refinement-client";
+
+/** Return HTTP status when *error* is an explicit 401/403/404 access refusal, else null. */
+export function accessErrorStatus(error: unknown): 401 | 403 | 404 | null {
+  if (!(error instanceof DatasetRequestError)) return null;
+  return error.status === 401 || error.status === 403 || error.status === 404 ? error.status : null;
+}
 
 /** The types whose value is what a person typed. */
 const TYPED: ReadonlySet<string> = new Set(["long_text", "text", "folders"]);

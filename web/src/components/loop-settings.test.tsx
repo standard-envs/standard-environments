@@ -4122,3 +4122,99 @@ it.each([401, 403, 404] as const)("drops stale Plugins-derived agent selection a
   }
   legacyView.unmount();
 });
+
+it("keeps 403 access refusals latched across a later 503 refetch until a 200 read succeeds", async () => {
+  let settingsStatus = 200;
+  let credStatus = 200;
+  let dbStatus = 200;
+  let settings503 = 0;
+  let cred503 = 0;
+  let db503 = 0;
+  const made = stubService(
+    serviceDoc({
+      wfOverrides: { notes: { set: true, inherited_from: "workflow" } },
+      texts: [{ lane: null, field: "notes", value: "Latched private note" }],
+    }),
+  );
+  made.credentials = {
+    clis: [{ cli: "claude-code", credentials: [{ credential_id: "c1", label: "Work Claude", kind: "api_key" }], default_id: "c1", default_problem: null }],
+    choices: [{ lane: "", role: "planner", cli: "claude-code", credential: { credential_id: "c1", label: "Work Claude", kind: "api_key" }, problem: null }],
+    picks: [],
+  };
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes(SAVE) && (!init?.method || init.method === "GET") && settingsStatus !== 200) {
+        if (settingsStatus === 503) settings503 += 1;
+        return new Response(JSON.stringify({ detail: "Err" }), { status: settingsStatus });
+      }
+      if (url.includes("/credentials") && credStatus !== 200) {
+        if (credStatus === 503) cred503 += 1;
+        return new Response(JSON.stringify({ detail: "Err" }), { status: credStatus });
+      }
+      if (url.endsWith("/database") && dbStatus !== 200) {
+        if (dbStatus === 503) db503 += 1;
+        return new Response(JSON.stringify({ detail: "Err" }), { status: dbStatus });
+      }
+      if (url.endsWith("/database")) {
+        return new Response(
+          JSON.stringify({
+            is_set: true,
+            connections: [{ lane: "", host: "secret.db.internal", port: 5432, database: "board", login: "reader", tailnet_id: null, ca_certificate: null, saved_at: "2026-12-26T00:00:00Z" }],
+          }),
+          { status: 200 },
+        );
+      }
+      return baseFetch(input, init);
+    }),
+  );
+
+  const { Wrapper, client } = liveWrapper();
+  render(<LoopSettingsCard folder={folder()} userId={USER} credentialMode="summary" />, { wrapper: Wrapper });
+  expect(await screen.findByDisplayValue("Latched private note")).toBeInTheDocument();
+  expect(await screen.findByText(/Work Claude/)).toBeInTheDocument();
+  expect(await screen.findByText(/secret\.db\.internal/)).toBeInTheDocument();
+
+  // 1. Credentials & Database hit 403, then wait for later 503 refetches to settle before asserting rows stay masked.
+  credStatus = 403;
+  dbStatus = 403;
+  act(() => emitChange([`credentials:${USER}`, `trace_folder:${WF}`]));
+  await waitFor(() => expect(screen.queryByText(/Work Claude/)).toBeNull());
+  await waitFor(() => expect(screen.queryByText(/secret\.db\.internal/)).toBeNull());
+
+  credStatus = 503;
+  dbStatus = 503;
+  act(() => emitChange([`credentials:${USER}`, `trace_folder:${WF}`]));
+  await waitFor(() => expect(cred503).toBe(1));
+  await waitFor(() => expect(db503).toBe(1));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.getByText("You don't have access to sign-in or key overrides.")).toBeInTheDocument();
+  expect(screen.getByText("You don't have access to this database.")).toBeInTheDocument();
+  expect(screen.queryByText(/Work Claude/)).toBeNull();
+  expect(screen.queryByText(/secret\.db\.internal/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+  // 2. Settings hits 403, then wait for a later 503 refetch to settle before asserting cached note stays hidden.
+  settingsStatus = 403;
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(() => expect(screen.queryByDisplayValue("Latched private note")).toBeNull());
+
+  settingsStatus = 503;
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(() => expect(settings503).toBe(1));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  expect(screen.getByRole("alert")).toHaveTextContent("You don't have access to these settings.");
+  expect(screen.queryByDisplayValue("Latched private note")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+
+  // 3. A real 200 read lifts the latched refusals cleanly.
+  settingsStatus = 200;
+  credStatus = 200;
+  dbStatus = 200;
+  act(() => emitChange([`refinement:${WF}`, `credentials:${USER}`, `trace_folder:${WF}`]));
+  expect(await screen.findByDisplayValue("Latched private note")).toBeInTheDocument();
+  expect(await screen.findByText(/Work Claude/)).toBeInTheDocument();
+  expect(await screen.findByText(/secret\.db\.internal/)).toBeInTheDocument();
+});

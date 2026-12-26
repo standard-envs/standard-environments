@@ -9,6 +9,7 @@ import { WorkflowDatabase } from "@/components/workflow-database";
 import { Failure, refusalOf, UNAVAILABLE } from "@/components/workflow-refinement";
 import { WorkflowRepository } from "@/components/workflow-repository";
 import {
+  accessErrorStatus,
   AgentSettingsRows,
   choiceLabel,
   SettingRow,
@@ -27,7 +28,7 @@ import * as identityStore from "@/lib/identity-store";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { SITE_NAME } from "@/lib/site";
 import { isViewerClientRetired } from "@/lib/viewer-cache";
-import { keyRefusal } from "@/lib/zero-revocation-gate";
+import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 /** Per-scope save coordinator shared across remounts of the same viewer, workflow and lane. */
 interface ScopeCoordinator {
@@ -155,12 +156,6 @@ const NOOP_SAVER: SettingSaver = {
   markDirty: () => {},
 };
 
-/** Whether *error* indicates denied access (401/403) or missing resource (404). */
-function accessErrorStatus(error: unknown): 401 | 403 | 404 | null {
-  if (!(error instanceof DatasetRequestError)) return null;
-  return error.status === 401 || error.status === 403 || error.status === 404 ? error.status : null;
-}
-
 /** Reusable collapsible Loop settings card for a workflow or one of its lanes. */
 export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit" }: {
   folder: TraceFolderDetail;
@@ -206,13 +201,18 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
 }) {
   const workflowId = folder.folder_id;
   const owned = folder.owner_id === userId;
+  useObserveQueryRefusals();
   const client = useQueryClient();
   const scopeKey = `${userId}\n${workflowId}\n${lane ?? ""}`;
   const key = refinementKeys.settings(userId, workflowId);
+  const settingsKey = [...key, lane ?? ""];
+  const settingsRefused = serviceOn ? keyRefusal(client, settingsKey) : undefined;
   const settings = useQuery({
-    queryKey: [...key, lane ?? ""],
+    queryKey: settingsKey,
     queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane, signal),
     enabled: serviceOn,
+    // A successful read lifts a latched refusal even when it repeats cached data.
+    notifyOnChangeProps: settingsRefused ? "all" : undefined,
   });
   useLiveSubjects(
     [serviceOn && liveSubject.refinement(workflowId), serviceOn && owned && liveSubject.refinementModels(userId)],
@@ -227,7 +227,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   const activeWriteErr =
     writeAccessLost && settings.dataUpdatedAt <= writeAccessLost.at ? writeAccessLost.status : null;
   const settingsAccessErr =
-    (serviceOn && settings.isError ? accessErrorStatus(settings.error) : null) ?? activeWriteErr;
+    (serviceOn ? (accessErrorStatus(settings.error) ?? accessErrorStatus(settingsRefused)) : null) ?? activeWriteErr;
   const accessLost = settingsAccessErr !== null;
   const accessLostRef = useRef(accessLost);
 

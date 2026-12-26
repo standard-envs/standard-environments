@@ -8,9 +8,8 @@ import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { workflowSettingsHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { SettingFailure } from "@/components/loop-settings-alert";
 import { refusalOf } from "@/components/workflow-refinement";
-import { SettingRow, type SettingPlace, type SettingSaver } from "@/components/workflow-setting-field";
+import { accessErrorStatus, SettingRow, type SettingPlace, type SettingSaver } from "@/components/workflow-setting-field";
 import { FieldHelp } from "@/components/ui/field-help";
-import { DatasetRequestError } from "@/data/dataset-client";
 import {
   appCli,
   fetchRefinementCredentials,
@@ -26,6 +25,7 @@ import {
 import type { CredentialKind } from "@/contracts";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { keyRefusal, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 const LABEL = "Sign-in or key";
 const ROLES = [["planner", "Planner"], ["builder", "Builder"]] as const;
@@ -71,10 +71,16 @@ function pickedAgent(setting: RefinementSetting, read: RefinementCredentials | u
 
 /** What the owner's roles can sign in with and run on at one level, read again when any part of it changes. */
 export function useRefinementCredentials(userId: string, workflowId: string, lane: string | undefined, enabled: boolean) {
+  useObserveQueryRefusals();
+  const client = useQueryClient();
+  const queryKey = [...refinementKeys.credentials(userId, workflowId), lane ?? ""];
+  const refused = enabled ? keyRefusal(client, queryKey) : undefined;
   const read = useQuery({
-    queryKey: [...refinementKeys.credentials(userId, workflowId), lane ?? ""],
+    queryKey,
     queryFn: ({ signal }) => fetchRefinementCredentials(workflowId, lane, signal),
     enabled,
+    // A successful read lifts a latched refusal even when it repeats cached data.
+    notifyOnChangeProps: refused ? "all" : undefined,
   });
   // A choice saved in another tab is announced for the workflow, not as a credential. A pick is announced by
   // neither: the page follows it (`useFollowPlugins`).
@@ -82,9 +88,7 @@ export function useRefinementCredentials(userId: string, workflowId: string, lan
     [enabled && liveSubject.credentials(userId), enabled && liveSubject.refinement(workflowId)],
     refinementKeys.credentials(userId, workflowId),
   );
-  const errStatus = read.error instanceof DatasetRequestError ? read.error.status : null;
-  const hideData = read.isError && (errStatus === 401 || errStatus === 403 || errStatus === 404);
-  return hideData ? { ...read, data: undefined } : read;
+  return maskRefusedQueryResult(client, queryKey, read);
 }
 
 /** Legacy combined `type: "agent"` setting with its owner's planner and builder credentials under it. */
@@ -145,11 +149,13 @@ export function WorkflowCredentialSummary({ serviceCli, cliName, credentials, pl
   credentials: UseQueryResult<RefinementCredentials>;
   place: SettingPlace;
 }) {
-  const { workflowId, workflowName, lane } = place;
+  const { workflowId, userId, workflowName, lane } = place;
+  const client = useQueryClient();
   const cli = appCli(serviceCli);
-  const errStatus = credentials.error instanceof DatasetRequestError ? credentials.error.status : null;
-  const absent = credentials.isError && errStatus === 404;
-  const denied = credentials.isError && (errStatus === 401 || errStatus === 403);
+  const latched = keyRefusal(client, [...refinementKeys.credentials(userId, workflowId), lane ?? ""]);
+  const errStatus = accessErrorStatus(credentials.error) ?? accessErrorStatus(latched);
+  const absent = errStatus === 404;
+  const denied = errStatus === 401 || errStatus === 403;
   if (cli === undefined || absent) return null;
 
   const choices = denied ? [] : (credentials.data?.choices.filter((choice) => choice.cli === cli) ?? []);
@@ -227,11 +233,14 @@ export function WorkflowCredentialField({ serviceCli, cliName, credentials, plac
   /** Whether Settings, Plugins supplied the default agent for this level. */
   usingPluginsAgent?: boolean;
 }) {
+  const { workflowId, userId, lane } = place;
+  const client = useQueryClient();
   const cli = appCli(serviceCli);
   // Where refinement is not set up the route is not there, and there is nothing to say.
-  const errStatus = credentials.error instanceof DatasetRequestError ? credentials.error.status : null;
-  const absent = credentials.isError && errStatus === 404;
-  const denied = credentials.isError && (errStatus === 401 || errStatus === 403);
+  const latched = keyRefusal(client, [...refinementKeys.credentials(userId, workflowId), lane ?? ""]);
+  const errStatus = accessErrorStatus(credentials.error) ?? accessErrorStatus(latched);
+  const absent = errStatus === 404;
+  const denied = errStatus === 401 || errStatus === 403;
   if (cli === undefined || absent) return null;
   const offered = denied ? undefined : credentials.data?.clis.find((each) => each.cli === cli);
   if (!offered && !credentials.isError) return null;
