@@ -1149,6 +1149,35 @@ def test_guides_describe_muse_code_s_stored_model_list():
     assert "a file without one still saves but lists no models" in credentials
 
 
+def test_credentials_guide_describes_linear_service_credentials():
+    """The Credentials guide documents Linear's read-only check and non-model limits."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "settings-credentials")
+    assert "okf/adrs/adr-0102-service-credentials-in-vault.md" in guide["source_refs"]
+    table = _block(
+        "settings-credentials", "settings-credentials-add-a-credential-table"
+    )
+    assert "Linear API key" in json.dumps(table)
+    linear_note = _inline(
+        _block("settings-credentials", "settings-credentials-linear-key")["content"]
+    )
+    assert "Enter printable ASCII without spaces." in linear_note
+    assert "checks your Linear account without following redirects." in linear_note
+    assert "401 or 403 means Linear rejected the key." in linear_note
+    assert "GraphQL errors or outages, try again later." in linear_note
+    assert "Failed checks leave saved keys unchanged." in linear_note
+    assert (
+        "cannot run models, start machines, become defaults or enter jobs."
+        in linear_note
+    )
+    assert "Check usage is unavailable." in linear_note
+    pricing = _inline(
+        _block("settings-credentials", "settings-credentials-add-a-credential-p-2")[
+            "content"
+        ]
+    )
+    assert "Each eligible provider can have one default." in pricing
+
+
 def test_run_setup_explains_comparisons_without_live_releases():
     """Run setup explains comparing recorded releases with no live suggestions."""
     text = _inline(_block("run-setup", "run-setup-agent-harness-version")["content"])

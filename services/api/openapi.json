@@ -6401,7 +6401,8 @@
           "cursor",
           "meta",
           "self_hosted",
-          "huggingface"
+          "huggingface",
+          "linear"
         ],
         "title": "CredentialProvider",
         "type": "string"

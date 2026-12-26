@@ -30,6 +30,14 @@ def test_cheaperinference_option_tracks_the_deployment_setting() -> None:
     assert CredentialProvider.CHEAPERINFERENCE in enabled_providers
     assert CredentialProvider.CHEAPERINFERENCE not in disabled_providers
 
+    linear_option = next(
+        option for option in disabled if option.provider is CredentialProvider.LINEAR
+    )
+    assert linear_option.label == "Linear"
+    assert linear_option.kinds == [CredentialKind.API_KEY]
+    assert linear_option.delivery == "service"
+    assert linear_option.task_secret_env == []
+
 
 def test_display_facts_cover_all_pairs_and_contain_only_safe_format_facts() -> None:
     """Legacy pairs remain displayable without copying credential material."""

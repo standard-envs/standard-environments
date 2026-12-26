@@ -383,7 +383,7 @@ function Editor({ user, members, value, change, refusals, keys, logins }: {
   const active = members.find((member) => member.name === selected);
   const seats = value.seats ?? {};
   const credentialPrefix = useId();
-  const vault = useVault(user);
+  const vault = useVault(user, { credentialOptions: true });
   const credentials = vault.resources.credentials;
   const saved = new Map(credentials?.map((item) => [item.id, item]));
   const pickedHarness = active && Object.hasOwn(seats, active.name) && "harness" in seats[active.name];
@@ -444,6 +444,7 @@ function Editor({ user, members, value, change, refusals, keys, logins }: {
         </div>
         <div className="break-all font-mono text-xs text-muted">Task default · {description(active, undefined, pickedHarness ? undefined : keys?.[active.name])}</div>
         <TeamSeatPicker key={active.name} user={user} credentials={credentials}
+          credentialOptions={vault.resources.credentialOptions}
           endpoints={vault.resources.endpoints} vaultError={Boolean(vault.error)}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
           startSh={logins && { seat: active, logins }}

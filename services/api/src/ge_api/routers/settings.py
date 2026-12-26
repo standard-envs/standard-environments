@@ -204,6 +204,7 @@ from ge_core.models.credential import (
     CredentialShapeRejected,
     credential_source_for,
     provider_display_name,
+    reject_kind_without_a_path,
     subscription_max_concurrency_default,
 )
 from ge_core.models.saved_key_routes import saved_key_route
@@ -255,6 +256,7 @@ async def _validate_registration_material(
     """One validation per user at a time, four per process; no verdict is kept."""
     tenant_slot = _VALIDATION_TENANT_SLOTS.setdefault(user_id, asyncio.Semaphore(1))
     async with tenant_slot, _VALIDATION_PROCESS_SLOTS:
+        reject_kind_without_a_path(provider, kind)
         if kind is CredentialKind.API_PROXY:
             if not proxy_url:
                 raise CredentialShapeRejected("Missing API proxy URL")

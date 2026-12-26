@@ -33,6 +33,7 @@ supersedes: []
 covers:
   - "packages/ge-core/src/ge_core/models/credential.py"
   - "packages/ge-core/src/ge_core/models/compute_providers.py"
+  - "packages/ge-core/src/ge_core/models/service_providers.py"
   - "packages/ge-core/src/ge_core/credentials/**/*.py"
   - "packages/ge-cli-core/src/ge_cli_core/credential_channel.py"
   - "packages/ge-core/src/ge_core/adapters/local_secrets.py"
@@ -377,6 +378,48 @@ notice adds that a compute credential is billed by its own provider.
 
 No lane uses this credential yet, revoking it cancels no machines, and there is
 no on-demand re-check of a stored token.
+
+## Service credentials (STA-1644)
+
+A service credential authenticates an external service and never runs models,
+starts machines, acts as a default, or enters a job environment. It lives in
+`user_credentials` under a provider declared in `SERVICE_PROVIDERS`
+(`models/service_providers.py`), with `delivery: "service"` in
+`GET /settings/credential-options` (`build_credential_options`). The first row
+is `linear` (`CredentialProvider.LINEAR`, migration `e7c4b2a9d108`), accepting
+`api_key` only.
+
+`env_for` raises `CredentialNotMaterialisable` for every kind on a service
+provider, and `reject_kind_without_a_path` refuses kinds outside the row before
+registration and before `discover_proxy` in `_validate_registration_material`.
+Save and secret replacement reject secrets with non-ASCII, whitespace, or control
+characters before sending HTTP (`require_header_safe_secret`, HTTP 422), then
+probe `https://api.linear.app/graphql` with a read-only
+`query ViewerIdentity { viewer { id } }` POST, raw `Authorization` header, and
+`follow_redirects=False` (`_graphql_viewer_probe` in `live_probe.py`). Confirmed
+HTTP 401 or 403 returns `ProbeVerdict.REJECTED` (HTTP 422,
+`"Linear rejected this API key"`). Any other non-2xx status
+(including 3xx redirects and 429), invalid JSON, non-object JSON, non-empty
+GraphQL `errors` (including partial errors alongside `data`), missing or blank
+`data.viewer.id`, or network error returns `ProbeVerdict.UNAVAILABLE`
+(HTTP 503, `"Linear validation is temporarily unavailable"`) without echoing
+provider response bodies.
+
+Every model, default, plugin-pick, and job-environment path excludes service
+credentials: `assert_usable_for_run`, `select_credentials_for_job`,
+`candidate_credentials_for_agent`, and `rerun_credential` skip or refuse them;
+`set_default_credential` raises `CredentialUnusable` (HTTP 409); `login_parts`
+returns `()` and `resolve_start_env` refuses them with `TaskSecretMissing`;
+`plugin_runs._check_route` refuses them even when `agent is None` and
+`picks_through_gateway` returns `False` while preserving existing compute and
+model behavior for `agent is None`. `UNSUPPORTED_USAGE` marks `(linear, api_key)`
+unsupported with no HTTP call. On the web, `CredentialVault` hides
+`Make default` and shows service-specific help copy, and `TeamSeatPicker`
+excludes service, compute, task, and admin credentials, falling back to
+`PROVIDER_DESCRIPTORS` delivery metadata when deployment options are missing or
+stale. No guessed Linear token prefix regex is added to
+`sensitive-key-policy.json`; saved keys are scrubbed by exact value through
+`live_secrets` / `current_secrets`.
 
 ## Task secrets (2026-10-29)
 

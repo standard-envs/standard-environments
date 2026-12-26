@@ -10,6 +10,9 @@ import {
   PROVIDER_DESCRIPTORS,
   expiryNote,
   healthPresentation,
+  isModelSeatCredential,
+  isServiceProvider,
+  providerDelivery,
   providerGlyph,
   providerLabel,
   providerOptionsFromRoster,
@@ -154,6 +157,40 @@ describe("descriptors", () => {
       hint: expect.stringContaining("Meta"),
     });
     expect(Object.keys(PROVIDER_DESCRIPTORS.meta.secrets)).toEqual(["oauth_subscription", "api_key"]);
+  });
+
+  it("names Linear as a service API key without guessing a token prefix", () => {
+    expect(providerLabel("linear")).toBe("Linear");
+    expect(providerGlyph("linear")).toBe("LI");
+    expect(PROVIDER_DESCRIPTORS.linear.delivery).toBe("service");
+    expect(secretDescriptor("linear", "api_key")).toEqual({
+      entry: "paste",
+      hint: "Linear personal API key",
+    });
+    expect(Object.keys(PROVIDER_DESCRIPTORS.linear.secrets)).toEqual(["api_key"]);
+  });
+
+  it("prefers known non-model descriptor delivery over stale options while keeping model and server-only providers", () => {
+    const staleOptions = [
+      { provider: "linear", label: "Linear", kinds: ["api_key"] as const, delivery: "native" },
+      { provider: "huggingface", label: "Hugging Face", kinds: ["api_key"] as const, delivery: "multiple" },
+      { provider: "openai", label: "OpenAI", kinds: ["api_key"] as const, delivery: "native" },
+      { provider: "jira", label: "Jira", kinds: ["api_key"] as const, delivery: "service" },
+    ];
+    expect(providerDelivery("linear", staleOptions)).toBe("service");
+    expect(isServiceProvider("linear", staleOptions)).toBe(true);
+    expect(isModelSeatCredential({ provider: "linear", kind: "api_key" }, staleOptions)).toBe(false);
+
+    expect(providerDelivery("huggingface", staleOptions)).toBe("compute");
+    expect(isServiceProvider("huggingface", staleOptions)).toBe(false);
+    expect(isModelSeatCredential({ provider: "huggingface", kind: "api_key" }, staleOptions)).toBe(false);
+
+    expect(providerDelivery("openai", staleOptions)).toBe("native");
+    expect(isModelSeatCredential({ provider: "openai", kind: "api_key" }, staleOptions)).toBe(true);
+
+    expect(providerDelivery("jira", staleOptions)).toBe("service");
+    expect(isServiceProvider("jira", staleOptions)).toBe(true);
+    expect(isModelSeatCredential({ provider: "jira", kind: "api_key" }, staleOptions)).toBe(false);
   });
 
   it("names both kinds", () => {

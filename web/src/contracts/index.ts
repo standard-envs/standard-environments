@@ -70,6 +70,7 @@ export const KNOWN_CREDENTIAL_PROVIDERS = [
   "deepseek",
   "gradiated",
   "huggingface",
+  "linear",
   "cursor",
   "meta",
 ] as const;

@@ -472,6 +472,7 @@ def test_deepseek_total_balance_is_what_is_left() -> None:
         (CredentialProvider.OPENAI, CredentialKind.API_KEY, "admin key"),
         (CredentialProvider.XAI, CredentialKind.API_KEY, "management key"),
         (CredentialProvider.HUGGINGFACE, CredentialKind.API_KEY, "does not report"),
+        (CredentialProvider.LINEAR, CredentialKind.API_KEY, "does not report"),
     ],
 )
 async def test_a_pair_without_a_reader_is_named_and_not_called(provider, kind, phrase):

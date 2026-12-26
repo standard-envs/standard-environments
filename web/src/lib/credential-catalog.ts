@@ -22,6 +22,7 @@
 
 import type {
   AgentVerdict,
+  Credential,
   CredentialHealth,
   CredentialKind,
   CredentialProvider,
@@ -45,6 +46,8 @@ export interface ProviderDescriptor {
   /** Two letters, not an icon font: it has to survive a font that never
    *  loaded and a theme that inverted underneath it. */
   readonly glyph: string;
+  /** Known delivery class when server option metadata is absent or stale. */
+  readonly delivery?: "compute" | "service" | "task";
   readonly secrets: Partial<Record<CredentialKind, SecretDescriptor>>;
 }
 
@@ -143,8 +146,16 @@ export const PROVIDER_DESCRIPTORS: Record<
   huggingface: {
     label: "Hugging Face",
     glyph: "HF",
+    delivery: "compute",
     // A compute credential: it starts a run's machines on your own account.
     secrets: { api_key: { hint: "Access token (hf_…) that can start Jobs", entry: "paste" } },
+  },
+  linear: {
+    label: "Linear",
+    glyph: "LI",
+    delivery: "service",
+    // A service credential: authenticates Linear and never runs models or machines.
+    secrets: { api_key: { hint: "Linear personal API key", entry: "paste" } },
   },
   cursor: {
     label: "Cursor",
@@ -230,6 +241,40 @@ export interface ProviderOption {
   readonly delivery?: string;
   /** Host variables this token also fills when a task declares one. */
   readonly taskSecretEnv?: readonly string[];
+}
+
+const NON_MODEL_DELIVERIES = new Set(["compute", "service", "task"]);
+
+/** The provider's delivery: known non-model descriptors outrank stale model options. */
+export function providerDelivery(
+  provider: CredentialProvider,
+  options?: readonly ProviderOption[],
+): string | undefined {
+  const known = isKnown(provider) ? PROVIDER_DESCRIPTORS[provider].delivery : undefined;
+  const fromOptions = options?.find((option) => option.provider === provider)?.delivery;
+  if (known === "service") return "service";
+  if (known !== undefined && (fromOptions === undefined || !NON_MODEL_DELIVERIES.has(fromOptions))) {
+    return known;
+  }
+  return fromOptions;
+}
+
+/** Whether *provider* is an external service credential (never model or default). */
+export function isServiceProvider(
+  provider: CredentialProvider,
+  options?: readonly ProviderOption[],
+): boolean {
+  return providerDelivery(provider, options) === "service";
+}
+
+/** Whether a saved credential can be picked for a model seat in TeamSeatPicker. */
+export function isModelSeatCredential(
+  credential: Pick<Credential, "provider" | "kind">,
+  options?: readonly ProviderOption[],
+): boolean {
+  if (credential.kind === "admin_key") return false;
+  const delivery = providerDelivery(credential.provider, options);
+  return delivery === undefined || !NON_MODEL_DELIVERIES.has(delivery);
 }
 
 /** Apply deployment narrowing to the server-authored credential options. */
