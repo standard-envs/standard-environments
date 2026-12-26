@@ -204,9 +204,11 @@ class TrialArtifactRead(BaseModel):
     #: say "tail of" rather than presenting a cut file as the whole thing.
     truncated: bool
     members: tuple[TrialArtifactMemberRead, ...] = ()
-    #: False for an output these routes do not serve: a file over its cap (a large text
-    #: one may still be in the run folder), or a refused archive, with no member listed.
+    #: False for an output these routes do not serve: a binary or compressed file over
+    #: the cap, a file past its read bound, or a refused archive, with no member listed.
     downloadable: bool = True
+    #: False for a loose output over the cap, or a file past its read bound: no preview.
+    previewable: bool = True
 
 
 class TrialArtifactContent(TrialArtifactRead):
@@ -1147,10 +1149,13 @@ def _output_declaration(record: object) -> tuple[str, str] | None:
 
 
 def _output_catalog(
-    resolved: ResolvedTrialArtifacts, refused: list[tuple[_Entry, int]] | None = None
+    resolved: ResolvedTrialArtifacts,
+    refused: list[tuple[_Entry, int]] | None = None,
+    *,
+    wanted: str | None = None,
 ) -> list[_Entry]:
-    """The manifest's output files and archives that can be opened; *refused*
-    collects the ones too large to open, each with its size."""
+    """The manifest's openable output files and archives; *refused* collects those too
+    large to serve, with sizes. A lookup of *wanted* sniffs no other large file."""
     opened = _open_entry(_manifest_entry(resolved))
     if opened is None:
         return []
@@ -1221,11 +1226,14 @@ def _output_catalog(
             )
             found = _stat_entry(entry)
             if found is None or (
-                entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
+                entry.kind == "output-file"
+                and found[0] > MAX_OUTPUT_MEMBER_BYTES
+                # Past the cap only text is served, streamed as the run folder does.
+                and not (wanted in (None, name) and _run_serves(entry))
             ):
                 # Review finding shown invalid: no incident, so no cap (Code rule
                 # 12). Sparse local files use no disk: 12,000 such rows listed in
-                # under 2 s (2026-12-25).
+                # under 3 s (2026-12-25).
                 if refused is not None and (size := _recorded_size(entry)) is not None:
                     refused.append((entry, size))
                 continue
@@ -1245,6 +1253,15 @@ def _recorded_size(entry: _Entry) -> int | None:
         return opened[1].st_size
     stored = entry.tree.entries.get(entry.stored_path)
     return None if stored is None or stored.digest is None else stored.size or 0
+
+
+def _run_serves(entry: _Entry) -> bool:
+    """Whether the run folder's rule serves *entry*, sniffed from its head."""
+    read = _run_file_read(entry)
+    if read is None:
+        return False
+    read[0].close()
+    return read[1].downloadable
 
 
 def _is_tar_archive(name: str) -> bool:
@@ -1357,7 +1374,7 @@ def _output_archive(
     return next(
         (
             entry
-            for entry in _output_catalog(resolved)
+            for entry in _output_catalog(resolved, wanted=archive_name)
             if entry.name == archive_name
             and entry.kind == "output-archive"
             and _unmasked(resolved, archive_name)
@@ -1391,7 +1408,7 @@ def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | Non
     return next(
         (
             entry
-            for entry in _output_catalog(resolved)
+            for entry in _output_catalog(resolved, wanted=name)
             if entry.kind == "output-file" and entry.name == name
         ),
         None,
@@ -1624,9 +1641,7 @@ def list_artifacts(
     refused: list[tuple[_Entry, int]] = []
     for entry in _output_catalog(resolved, refused):
         found = _stat_entry(entry) if _unmasked(resolved, entry.name) else None
-        if found is None or (
-            entry.kind == "output-file" and found[0] > MAX_OUTPUT_MEMBER_BYTES
-        ):
+        if found is None:
             continue
         size, modified_at = found
         members: tuple[TrialArtifactMemberRead, ...] = ()
@@ -1651,6 +1666,9 @@ def list_artifacts(
                 # only `output-file` entries from this catalog, so a refused tar
                 # cannot leave through it.
                 downloadable=entry.kind != "output-archive" or discovered is not None,
+                previewable=not (
+                    entry.kind == "output-file" and size > MAX_OUTPUT_MEMBER_BYTES
+                ),
             )
         )
     rows.extend(
@@ -1661,6 +1679,7 @@ def list_artifacts(
             size_bytes=size,
             truncated=False,
             downloadable=False,
+            previewable=False,
         )
         for entry, size in refused
         if _unmasked(resolved, entry.name)
@@ -2458,9 +2477,10 @@ def open_artifact_download(
             ),
         )
     if entry.kind == "output-file":
+        if opened.size > MAX_OUTPUT_MEMBER_BYTES:
+            opened.close()
+            return _run_entry_download(resolved, entry)
         with opened:
-            if opened.size > MAX_OUTPUT_MEMBER_BYTES:
-                return None
             payload = opened.read_exact()
         if payload is None:
             return None
@@ -3120,12 +3140,11 @@ def _scrubbed_run_file(
     return iter((scrubber(payload.decode("latin-1")).encode("latin-1"),))
 
 
-def open_run_file_download(
-    resolved: ResolvedTrialArtifacts, path: str
+def _run_entry_download(
+    resolved: ResolvedTrialArtifacts, entry: _Entry
 ) -> ArtifactDownload | None:
-    """One run-folder file, scrubbed, as a download; None when not served."""
-    entry = _run_entry(resolved, path)
-    read = _run_file_read(entry) if entry is not None else None
+    """*entry* classified and scrubbed as a run file; None when it is not served."""
+    read = _run_file_read(entry)
     if read is None:
         return None
     opened, row = read
@@ -3134,11 +3153,19 @@ def open_run_file_download(
         return None
     return ArtifactDownload(
         name=row.path,
-        kind=_RUN_FILE,
+        kind=entry.kind,
         media_type=row.media_type,
         filename=download_filename(resolved.trial_id, row.path),
         chunks=chunks,
     )
+
+
+def open_run_file_download(
+    resolved: ResolvedTrialArtifacts, path: str
+) -> ArtifactDownload | None:
+    """One run-folder file, scrubbed, as a download; None when not served."""
+    entry = _run_entry(resolved, path)
+    return None if entry is None else _run_entry_download(resolved, entry)
 
 
 def _omission_note(omitted: list[str], truncated: bool) -> str:

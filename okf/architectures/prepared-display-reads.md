@@ -93,7 +93,9 @@ The artifact API pages local and stored catalogs by step or member. Each request
 checks visibility, selects at most 1,000 groups plus one lookahead by path digest
 and stats only the selected groups and first-page trial files. For the first page the
 API reads each output archive up to `MAX_OUTPUT_ARCHIVE_BYTES` from start to end, to name
-its members, and names a larger one without reading it. With
+its members, and names a larger one without reading it. It also reads the first 8 KiB of each
+loose output over `MAX_OUTPUT_MEMBER_BYTES` that is within its read bound, to tell whether it is
+text. With
 `outputs=false` (default true) it lists no output file and reads no output manifest or
 archive (2026-12-25, STA-1602). A step's files
 travel together. The cursor contains a digest so it does not echo masked paths.

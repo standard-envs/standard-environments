@@ -218,8 +218,8 @@ export function FilePreview({
   );
 }
 
-/** The mark in place of a download: never served, or with *here* only not from this list,
- *  as the run folder serves a large text file that Outputs does not. */
+/** The mark in place of a download: "not served", or with *here* the Outputs tab's
+ *  "no download here". */
 export function NotServed({ here = false }: { here?: boolean }) {
   return (
     <span

@@ -1,0 +1,89 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:28:55.709339Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for previewable, downloadable, TrialArtifact, no download, MAX_OUTPUT_MEMBER, 32 MiB, Outputs, the trial artifacts route and read-a-trial-table: none matched. The note was not otherwise re-read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:28:55.709339Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for previewable, downloadable, TrialArtifact, no download, MAX_OUTPUT_MEMBER, 32 MiB, Outputs, the trial artifacts route and read-a-trial-table: none matched. The note was not otherwise re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:28:55.709339Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for previewable, downloadable, TrialArtifact, no download, MAX_OUTPUT_MEMBER, 32 MiB, Outputs, the trial artifacts route and read-a-trial-table: none matched. The note was not otherwise re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:28:55.709339Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for previewable, downloadable, TrialArtifact, no download, MAX_OUTPUT_MEMBER, 32 MiB, Outputs, the trial artifacts route and read-a-trial-table: none matched. The note was not otherwise re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:28:55.709339Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for previewable, downloadable, TrialArtifact, no download, MAX_OUTPUT_MEMBER, 32 MiB, Outputs, the trial artifacts route and read-a-trial-table: none matched. The note was not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:29:01.566499Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for previewable, downloadable, TrialArtifact, no download, MAX_OUTPUT_MEMBER, 32 MiB, Outputs, the trial artifacts route and read-a-trial-table: only the workbench Outputs tab sentences (it lists, marks no download here and previews Markdown, all still so) and an unrelated 32 MiB grading-report budget. The note was not otherwise re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:29:05.363971Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for previewable, downloadable, TrialArtifact, no download, MAX_OUTPUT_MEMBER, 32 MiB, Outputs, the trial artifacts route and read-a-trial-table: only 32 MiB budgets of other features matched. The note was not otherwise re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:29:09.747458Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for previewable, downloadable, TrialArtifact, no download, MAX_OUTPUT_MEMBER, 32 MiB, Outputs, the trial artifacts route and read-a-trial-table: two sentences matched, on the Runs-list verifier log download and on the Runs guide sending readers to Outputs for retained files; neither describes the trial guide's Outputs row. The note was not otherwise re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:29:12.760455Z"
+  kind: reread
+  status: pass
+  method: "Read the run-file and Outputs serving paragraphs against classify in file_scrub.py; _output_catalog, _run_serves, _archive_pass, open_artifact_download, _run_entry_download, _manifest_row and _stored_entry in trial_artifacts.py; trial_slice in run_outputs.py; and trial_readable_to in visibility.py. The rest of the note was not re-read."
+  details: "Outputs downloads a text output over the member cap, without a preview."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:29:15.933774Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences on what a first page reads, as reworded, against list_artifacts, _output_catalog, _run_serves and _run_file_read. The rest of the note was not re-read."
+  details: "A first page also reads the head of each loose output over the member cap."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:41:15.416163Z"
+  kind: reread
+  status: pass
+  method: "Re-read at 75307102a after the by-name lookup change: the large-output paragraph against classify, _output_catalog, _run_serves, _run_file_read, open_artifact_download, _run_entry_download, _manifest_row and _stored_entry, trial_slice and trial_readable_to. The rest of the note was not re-read."
+  details: "Outputs downloads a text output over the member cap, without a preview."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:41:17.713369Z"
+  kind: reread
+  status: pass
+  method: "Re-read at 75307102a after the by-name lookup change: the sentences on what a first page reads against list_artifacts, _output_catalog, _run_serves and _run_file_read. The rest of the note was not re-read."
+  details: "A first page also reads the head of each loose output over the member cap."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:54:33.145623Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reworded sentence on how Outputs and the manifest listing decide, against classify (name and head), _run_file_read and _manifest_row. The rest of the note was not re-read for this stamp."
+  details: "Outputs decides from the name and the head, not from the head alone."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/outputs-large-text"
+  at: "2026-12-26T04:54:35.837017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the change to web/src/components/run-folder.tsx is the NotServed docstring. Searched the note for run-folder, run folder, NotServed, not served, no download, 32 MiB, large text, previewable and downloadable; read every line that matched (56, 159, 205, 207, 254, 380, 385, 387, 772, 816) with lines 203-208, 252-255, 378-388 and 815-817 around them: none depends on that docstring. The note was not otherwise re-read."

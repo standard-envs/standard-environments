@@ -648,6 +648,7 @@ const artifactSchema = z.object({
   truncated: z.boolean().default(false),
   members: z.array(artifactMemberSchema).optional(),
   downloadable: z.boolean().default(true),
+  previewable: z.boolean().default(true),
 });
 
 const artifactContentSchema = artifactSchema.extend({ text: z.string() });
@@ -662,6 +663,8 @@ export interface TrialTrace {
   readonly members?: readonly TrialOutputMember[];
   /** False for an output the server lists but does not serve from this list. */
   readonly downloadable?: boolean;
+  /** The server's `previewable`, kept only when false. */
+  readonly previewable?: boolean;
 }
 
 export interface TrialOutputMember {
@@ -670,6 +673,8 @@ export interface TrialOutputMember {
   readonly sizeBytes: number;
   /** False for a member the server lists but never serves. */
   readonly downloadable?: boolean;
+  /** A loose output row's `previewable`; an archive member has none. */
+  readonly previewable?: boolean;
 }
 
 export interface TrialOutputContent extends TrialOutputMember {
@@ -715,6 +720,7 @@ function toTrace(wire: z.infer<typeof artifactSchema>): TrialTrace {
     modifiedAt: wire.modified_at,
     truncated: wire.truncated,
     ...(wire.downloadable ? {} : { downloadable: false }),
+    ...(wire.previewable ? {} : { previewable: false }),
     ...(wire.members
       ? {
           members: wire.members.map((member) => ({

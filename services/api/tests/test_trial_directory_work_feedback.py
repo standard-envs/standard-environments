@@ -406,7 +406,8 @@ async def test_refused_collected_outputs_do_not_spend_member_quota(
     refused.mkdir(parents=True)
     for index in range(3):
         path = refused / f"{index}.txt"
-        path.write_text("x" * (4097 if refusal == "retained-view" else 5))
+        # `member-size` uses gzip bytes: past the cap text is served, not refused.
+        path.write_bytes(b"x" * 4097 if refusal == "retained-view" else b"\x1f\x8bxxx")
         if refusal == "retained-view" and not shipped:
             path.chmod(0o666)
     configs = (
