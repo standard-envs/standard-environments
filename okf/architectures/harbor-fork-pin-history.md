@@ -1202,3 +1202,24 @@ could fail a trial during collection.
   warning, other errors and invalid gzip trailers.
 - The squash merge has no `Patch`, `Why` or `Proof` trailers; its row in
   `scripts/harbor_patch_trailers.toml` records them for the pin tool.
+
+## 2026-12-25 pin move for Alpine records and sign-ins
+
+The pin moves from `224266b2` to `cc4caceca7dcbfc393be3259daa95d1e69bd2b26`
+(`patched/v0.28.0`, harbor-patches#150 to #152).
+
+- Container records work where `find` and `tar` are BusyBox's, as on Alpine; the old
+  pin lost the record of a trial on such an image, so a regrade had none to replay. The
+  path list is now taken after the changed files are packed.
+- antigravity-cli and grok-build keep their sign-in file in the container only while
+  `run()` runs (`BaseInstalledAgent._sign_in_file`). `configure()` places agy's MCP
+  relay when a URL MCP server needs one, so a launch that skips `install()` gets it too.
+- With web search denied, root writes agy's hooks file.
+- A Grok model entry that gets the resolved connection names the effort levels when an
+  effort is chosen and the task's config names none.
+- #151 and #152 change the fork's review tooling and no runtime file.
+- Git reads no `Patch`, `Why` or `Proof` trailer on 13 of the 22 commits: #151 has none,
+  and twelve commits of #150 put a blank line before `Co-Authored-By:`. Their rows in
+  `scripts/harbor_patch_trailers.toml` record them for the pin tool.
+- `uv.lock` changed only the `harbor` and `harbor-rewardkit` lines.
+- Not verified: a real agy or Grok sign-in, a Docker trial and a Batch trial.

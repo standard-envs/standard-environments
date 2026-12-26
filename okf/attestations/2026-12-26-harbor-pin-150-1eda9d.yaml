@@ -1,0 +1,64 @@
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/harbor-pin-150"
+  at: "2026-12-26T03:37:15.427183Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Harbor pin move 224266b2 to cc4cacec (HARBOR-PIN-150): searched each named note for sign-in file, antigravity, Grok Build, GROK_AUTH, AGY_AUTH, .gemini, .grok/, install() and the two changed guide sentences. No match is changed by the move: TM-05's Muse and Cursor removal sentence still holds, and worker-loop's install() skip sentence does not reach antigravity-cli or grok-build (supports_baked_cli_skip is False for both on both pins). Only the matched passages were looked at; no note was re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/harbor-pin-150"
+  at: "2026-12-26T03:37:15.427183Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Harbor pin move 224266b2 to cc4cacec (HARBOR-PIN-150): searched each named note for sign-in file, antigravity, Grok Build, GROK_AUTH, AGY_AUTH, .gemini, .grok/, install() and the two changed guide sentences. No match is changed by the move: TM-05's Muse and Cursor removal sentence still holds, and worker-loop's install() skip sentence does not reach antigravity-cli or grok-build (supports_baked_cli_skip is False for both on both pins). Only the matched passages were looked at; no note was re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/harbor-pin-150"
+  at: "2026-12-26T03:37:15.427183Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Harbor pin move 224266b2 to cc4cacec (HARBOR-PIN-150): searched each named note for sign-in file, antigravity, Grok Build, GROK_AUTH, AGY_AUTH, .gemini, .grok/, install() and the two changed guide sentences. No match is changed by the move: TM-05's Muse and Cursor removal sentence still holds, and worker-loop's install() skip sentence does not reach antigravity-cli or grok-build (supports_baked_cli_skip is False for both on both pins). Only the matched passages were looked at; no note was re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/harbor-pin-150"
+  at: "2026-12-26T03:37:15.427183Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Harbor pin move 224266b2 to cc4cacec (HARBOR-PIN-150): searched each named note for sign-in file, antigravity, Grok Build, GROK_AUTH, AGY_AUTH, .gemini, .grok/, install() and the two changed guide sentences. No match is changed by the move: TM-05's Muse and Cursor removal sentence still holds, and worker-loop's install() skip sentence does not reach antigravity-cli or grok-build (supports_baked_cli_skip is False for both on both pins). Only the matched passages were looked at; no note was re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/harbor-pin-150"
+  at: "2026-12-26T03:37:15.427183Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Harbor pin move 224266b2 to cc4cacec (HARBOR-PIN-150): searched each named note for sign-in file, antigravity, Grok Build, GROK_AUTH, AGY_AUTH, .gemini, .grok/, install() and the two changed guide sentences. No match is changed by the move: TM-05's Muse and Cursor removal sentence still holds, and worker-loop's install() skip sentence does not reach antigravity-cli or grok-build (supports_baked_cli_skip is False for both on both pins). Only the matched passages were looked at; no note was re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/harbor-pin-150"
+  at: "2026-12-26T03:37:15.427183Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Harbor pin move 224266b2 to cc4cacec (HARBOR-PIN-150): searched each named note for sign-in file, antigravity, Grok Build, GROK_AUTH, AGY_AUTH, .gemini, .grok/, install() and the two changed guide sentences. No match is changed by the move: TM-05's Muse and Cursor removal sentence still holds, and worker-loop's install() skip sentence does not reach antigravity-cli or grok-build (supports_baked_cli_skip is False for both on both pins). Only the matched passages were looked at; no note was re-read."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/harbor-pin-150"
+  at: "2026-12-26T03:37:20.627833Z"
+  kind: reread
+  status: pass
+  method: "Read the passages this PR changed (the lines around the blank-line rule and the registry's PR list) against scripts/harbor_update.py read_stack and the registry's pr values. The rest of the runbook was not re-read after the edit."
+  details: "Says a blank line before a later trailer needs a registry row, and names #149, #151 and the twelve #150 commits."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-150"
+  at: "2026-12-26T03:37:28.621674Z"
+  kind: reread
+  status: pass
+  method: "Read the passages this PR changed against cc4cacec: antigravity_cli.py install, configure and run, grok_build.py run and model entry, base.py _sign_in_file, container_state.py _snapshot, the fork diff's file list and commit trailers, the launch snapshot diff and the uv.lock diff. The rest of each note was not re-read."
+  details: "Records the pin move to cc4cacec: Alpine container records, sign-in files only during run(), Grok effort levels."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/harbor-pin-150"
+  at: "2026-12-26T03:37:28.621674Z"
+  kind: reread
+  status: pass
+  method: "Read the passages this PR changed against cc4cacec: antigravity_cli.py install, configure and run, grok_build.py run and model entry, base.py _sign_in_file, container_state.py _snapshot, the fork diff's file list and commit trailers, the launch snapshot diff and the uv.lock diff. The rest of each note was not re-read."
+  details: "Records the pin move to cc4cacec: Alpine container records, sign-in files only during run(), Grok effort levels."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/harbor-pin-150"
+  at: "2026-12-26T03:37:28.621674Z"
+  kind: reread
+  status: pass
+  method: "Read the passages this PR changed against cc4cacec: antigravity_cli.py install, configure and run, grok_build.py run and model entry, base.py _sign_in_file, container_state.py _snapshot, the fork diff's file list and commit trailers, the launch snapshot diff and the uv.lock diff. The rest of each note was not re-read."
+  details: "Records the pin move to cc4cacec: Alpine container records, sign-in files only during run(), Grok effort levels."

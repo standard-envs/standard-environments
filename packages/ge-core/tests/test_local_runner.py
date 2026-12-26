@@ -11,8 +11,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import importlib
 import json
 import os
+import re
 import shutil
 import signal
 import stat
@@ -25,7 +27,7 @@ import traceback
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import ModuleType, SimpleNamespace
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -603,12 +605,14 @@ def _stub_harbor_model_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
     import harbor.agents.base as agent_base
     import harbor.agents.factory as agent_factory
     import harbor.agents.installed.codex as codex_module
+    import harbor.agents.installed.grok_build as grok_build_module
     import harbor.agents.installed.muse_code as muse_code_module
 
     parsed_models: dict[str, tuple[str, str]] = {
         "gpt-5.2": ("openai", "gpt-5.2"),
         "google/gemini-3-pro": ("gemini", "gemini-3-pro"),
         "meta/muse-3": ("meta", "muse-3"),
+        "xai/grok-4.7": ("xai", "grok-4.7"),
         "cursor/grok-4.7-high-fast": ("cursor", "grok-4.7-high-fast"),
     }
 
@@ -626,13 +630,14 @@ def _stub_harbor_model_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def fake_is_litellm_provider(provider: str | None) -> bool:
         """Report known test providers without loading LiteLLM's provider list."""
-        return provider in {"openai", "gemini", "meta", "cursor"}
+        return provider in {"openai", "gemini", "meta", "cursor", "xai"}
 
     for module in (
         auth_resolution,
         agent_base,
         agent_factory,
         codex_module,
+        grok_build_module,
         muse_code_module,
     ):
         monkeypatch.setattr(module, "parse_model_name", fake_parse_model_name)
@@ -3060,72 +3065,125 @@ def test_an_agy_token_lands_as_an_owner_only_file(tmp_path: Path) -> None:
     assert "AGY_AUTH_JSON_PATH" not in child_env
 
 
-async def test_pinned_harbor_antigravity_uploads_the_host_token_into_the_container(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The pinned fork's own adapter is what proves the path is the right one.
+#: A `grok login` session with the fields GE requires (fake token).
+_GROK_SIGN_IN = (
+    '{"https://auth.x.ai::test":{"key":"fake-sign-in-token",'
+    '"oidc_client_id":"fake-client","oidc_issuer":"https://auth.x.ai"}}'
+)
 
-    Asserting our variable names against a docstring would prove only that we
-    read the docstring. This drives `AntigravityCli.install()` with the env our
-    channel produces and watches which file it uploads where -- so a fork bump
-    that renames the variable or moves the container path fails here.
-    """
-    from harbor.agents.installed.antigravity_cli import AntigravityCli
+
+@pytest.mark.parametrize(
+    ("module", "name", "provider", "model", "secret", "path_env", "ambient", "placed"),
+    [
+        pytest.param(
+            "antigravity_cli",
+            "AntigravityCli",
+            CredentialProvider.ANTIGRAVITY,
+            "google/gemini-3-pro",
+            "ya29.not-a-real-antigravity-oauth-token",
+            "AGY_AUTH_JSON_PATH",
+            "AGY_FORCE_AUTH_JSON",
+            "$HOME/.gemini/antigravity-cli/antigravity-oauth-token",
+            id="antigravity-cli",
+        ),
+        pytest.param(
+            "grok_build",
+            "GrokBuild",
+            CredentialProvider.XAI,
+            "xai/grok-4.7",
+            _GROK_SIGN_IN,
+            "GROK_AUTH_JSON_PATH",
+            "XAI_API_KEY",
+            "$HOME/.grok/auth.json",
+            id="grok-build",
+        ),
+    ],
+)
+async def test_pinned_harbor_holds_the_host_sign_in_only_while_a_prompt_runs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    module: str,
+    name: str,
+    provider: CredentialProvider,
+    model: str,
+    secret: str,
+    path_env: str,
+    ambient: str,
+    placed: str,
+) -> None:
+    """The pinned fork's own adapters prove the path is the right one: setup uploads
+    no sign-in, and `run()` places our file for the prompt and removes it after."""
+    from harbor.models.agent.context import AgentContext
 
     from ge_cli_core.harbor.supervisor import _inject_channels
 
+    agent_class = getattr(
+        importlib.import_module(f"harbor.agents.installed.{module}"), name
+    )
     _stub_harbor_model_parsing(monkeypatch)
 
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
-    token = "ya29.not-a-real-antigravity-oauth-token"
     spec = _spec(
-        credential=env_for(
-            CredentialProvider.ANTIGRAVITY,
-            CredentialKind.OAUTH_SUBSCRIPTION,
-            token,
-        )
+        credential=env_for(provider, CredentialKind.OAUTH_SUBSCRIPTION, secret)
     )
     agent_channel, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
     config: dict[str, Any] = {
         "agents": [
             {
                 "env": {
-                    # What a hostile contributor would try: point the run at a
-                    # token they control, or force the operator's own.
-                    "AGY_AUTH_JSON_PATH": "/contributor/wrong-token",
-                    "AGY_FORCE_AUTH_JSON": "1",
+                    # What a hostile contributor would try: point the run at a file
+                    # they control, or bring a second sign-in of their own.
+                    path_env: "/contributor/wrong-file",
+                    ambient: "1",
                 }
             }
         ]
     }
     _inject_channels(config, agent_channel, RoleCredentialChannel())
     resolved_agent_env = config["agents"][0]["env"]
-    selected_path = Path(resolved_agent_env["AGY_AUTH_JSON_PATH"])
+    selected_path = Path(resolved_agent_env[path_env])
 
-    assert selected_path.read_text() == token
-    assert selected_path != Path("/contributor/wrong-token")
-    assert "AGY_FORCE_AUTH_JSON" not in resolved_agent_env
+    assert selected_path != Path("/contributor/wrong-file")
+    assert stat.S_IMODE(os.stat(selected_path).st_mode) == 0o600
+    assert ambient not in resolved_agent_env
 
     uploads: list[tuple[Path, str]] = []
+    commands: list[str] = []
 
     class RecordingEnvironment:
         default_user = "agent"
 
         async def upload_file(self, source: Path, target: str) -> None:
+            """Record what would have been copied into the container."""
             uploads.append((Path(source), target))
 
-        async def exec(self, **_kwargs: object) -> SimpleNamespace:
+        async def exec(self, command: str, **_kwargs: object) -> SimpleNamespace:
+            """Record the command and report success."""
+            commands.append(command)
             return SimpleNamespace(return_code=0, stdout="", stderr="")
 
-    agent = AntigravityCli(
-        logs_dir=tmp_path / "logs",
-        model_name="google/gemini-3-pro",
-        extra_env=resolved_agent_env,
+    agent = agent_class(
+        logs_dir=tmp_path / "logs", model_name=model, extra_env=resolved_agent_env
     )
+    environment = RecordingEnvironment()
 
-    await agent.install(RecordingEnvironment())
+    await agent.install(environment)
+    await agent.configure(environment)
+    assert not uploads
 
-    assert uploads == [(selected_path, "/tmp/.agy-auth.json")]
+    commands.clear()
+    await agent.run("PROBE-INSTRUCTION", environment, AgentContext())
+
+    [(source, staged)] = uploads
+    assert source == selected_path
+    target = PurePosixPath(placed)
+    assert re.fullmatch(rf"/tmp/harbor-sign-in-[0-9a-f]{{32}}/{target.name}", staged)
+    moved = next(
+        i for i, c in enumerate(commands) if f'mv {staged} "{target.parent}/"' in c
+    )
+    prompted = next(i for i, c in enumerate(commands) if "PROBE-INSTRUCTION" in c)
+    removed = next(i for i, c in enumerate(commands) if f'rm -f "{placed}"' in c)
+    assert moved < prompted < removed
 
 
 #: The fields Muse's launcher reads from a `muse login` file (fake token, 2100 expiry).
