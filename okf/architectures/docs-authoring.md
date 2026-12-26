@@ -686,7 +686,8 @@ who grades the run and when the script does (`start_sh_grading`, STA-1597), what
 and what a regrade does. "Pick its agents and judge" follows: what the team panel's
 picks change in the run's `task.toml`, the `cli` name a script finds there, when an agent needs an effort and Run start.sh
 waits for it, the names a picked login and judge are written
-under, which this guide alone lists, what the trial page shows of the judge and what Retry
+under, which this guide alone lists, when the judge picker is an ordinary run's (`siteCanGrade`),
+what the trial page shows of the judge and what Retry
 grading takes from it, and what is not offered. "What a team's script reads and
 leaves" (STA-1590) lists the files the page reads of such a run, which are those of any team run, and
 what it shows without the optional ones. A change to what `parse_team_evidence` reads updates it, and

@@ -105,7 +105,8 @@ change.
 directly. Show details remains optional. Benchmarks submit one run group per task. The standalone workbench
 submits one lineup through `POST /jobs`. The lane must advertise team support and be ready or able to
 prepare its runner image. A contributor can still choose the package's own `start.sh`.
-The planner's picks then go to that script and it asks for no preview, so a seat
+The planner's seats then go to that script, its judge to our grader when the site
+grades the run, and it asks for no preview, so a seat
 with no credential picked shows Task default ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)).
 On a lane whose registry row takes a provisioning model, GCP Batch today, the planner and
 `se task team-run --provisioning-model` may name STANDARD or SPOT VMs. A launch that names
