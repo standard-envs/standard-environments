@@ -1612,19 +1612,19 @@ to a covered reader (STA-880, below). The Standard read path is unchanged.
   `BenchmarkRevisionNotFound`), the row keeps its stamp with no page, empty coverage and both score
   flags false: readers are then scored live, never shown an empty board.
 - **Served (STA-880, Model).** `_stored_model_page` (`leaderboard_model_groups.py:622-639`) asks
-  `reader_stored_page` (`ordinary_reader.py:136`) first, for a signed-in reader who is not the
+  `reader_stored_page` (`ordinary_reader.py:141`) first, for a signed-in reader who is not the
   benchmark's owner. It serves the page cut by the read's sort, offset and limit, with the
   read's own score flags, only while all hold, each miss logging
   `leaderboard_reader_miss reason=<reason>` through `info_line` (production's root is WARNING),
   with no account or benchmark id, and leaving the owner store, live read or Building as before:
-  `operator`, the reader is not an admin (`:149`); `no_grant`, the benchmark is published and
-  live or shared with the reader (`:66-68`); `organization`, the reader is not in the
-  benchmark's organization, whatever its state (`:69-71`); `extra`, on a benchmark that is not
+  `operator`, the reader is not an admin (`:154`); `no_grant`, the benchmark is published and
+  live or shared with the reader (`:71-73`); `organization`, the reader is not in the
+  benchmark's organization, whatever its state (`:74-76`); `extra`, on a benchmark that is not
   published and live, the reader holds no private or unapproved run group, owner-only trial,
   private-configuration job or task version of a page family the audience cannot see, each an
-  `EXISTS` from their own rows (`:79-126`); `stored`, the row has a page built on the current
-  stamp, `reader_page_stamp` returning no row unless `reader_fresh` (`:43-60`), and its evidence
-  parts restore and its page validates (`:178-195`). A page that is absent or no longer fresh
+  `EXISTS` from their own rows (`:84-131`); `stored`, the row has a page built on the current
+  stamp, `reader_page_stamp` returning no row unless `reader_fresh` (`:43-65`), and its evidence
+  parts restore and its page validates (`:183-200`). A page that is absent or no longer fresh
   returns none and the read goes on as before, so this branch never answers Building or an empty
   board itself (the table wakes no reader). A definition save makes `reader_fresh` false in its
   own commit, so the old page is not served between the save and its rebuild; until the owner's
@@ -1633,7 +1633,7 @@ to a covered reader (STA-880, below). The Standard read path is unchanged.
   account (`leaderboard_groups.py:143-144`, `:233-245`, `:322-331`, `:367-381` for lineage,
   `:471-475`), the same rows the readers' answer reads there, so no reader's own rows reach the
   page and `extra` is not run. The admission read selects `public_benchmark()` as `live`
-  (`:72-76`), and the check runs only when it is false (`:160-173`). A covered read pays
+  (`:77-81`), and the check runs only when it is false (`:165-178`). A covered read pays
   `reader_fresh` once, in the page read.
 - **Failure and recovery.** A failure logs `reader model page failed benchmark=<id>
   setup=<id> type=<exception> error=<message>` and fails the pass. `ask_owed_rebuilds` also starts
@@ -2326,21 +2326,56 @@ the report assessed, a dataset board counting another owner's run by task includ
 and the mark appearing or clearing (not its time), also makes the page read the status again (a refresh can rewrite only the task list),
 because only the status carries the calculation time, the flags, the regrades and the
 judge pairing's id, and Export keys its trial read by that time; a dataset board has no
-score source version to prompt it. A board that starts over (below) compares its first parts with the last
-ones the page showed at the same address, so a build stored while its new status was being read asks for
-that status once more (2026-12-24, STA-1034). `BenchmarkAnalyze` keeps only their digest (`seenBuild`).
+score source version to prompt it.
 
-A board the replica does not deliver has no parts to watch, so it is asked for again when its own
-rows show a new build (2026-12-23, STA-1034; until then a model setup's or dataset group's board
-left open kept its old charts). The page reads the rows again on each `leaderboard:` event, which names the
-benchmark or dataset and not the board. `AnalyzeBoard` gets their calculation time and
-`scores_updating` (`rowsBuild`), and reads the status once when the time changes, or when the rows
-stop updating while the status still says scores are updating or a run is in progress (a rebuild
-that changed no figure keeps its time). So one rebuild costs each open page one status read, and
-another board's rebuild none. A published benchmark's shared answer that is still being prepared is
-not asked for again at that event, since it is stored after it. Rows scored live for the reader carry no time, so every re-read of
-them asks once. A Standard custom board does not use this: its rows' read time is part of its
-status key (`revision`), so it asks once per event.
+The rows also tell of a build. Every rows answer the page compares names the stored board it stands
+beside (`board_computed_at`), and the status names the board it describes (`computed_at`). When the
+rows' board is newer, the page reads the status once for that board (2026-12-24, STA-1544). Older
+rows ask nothing. The comparison holds with the live copy on or off. So a build is also read when it
+lands as the live copy stops or starts, before the first rows of an opening page, while a board that
+starts over (below) reads its status, or behind an answer the query cache still holds. Until then the
+page compared rows and parts only with the ones before them, and such a build stayed unseen until
+the next one.
+
+- **Who names it.** A stored page names its own time, in the REST answer (`answer_from_store`) and
+  in the live copy (`pageForRead`). The readers' Model groups page is stored after the owner's
+  board, so it names `owner_computed_at` (`reader_stored_page`). Rows scored live name the stored
+  board's row: a model setup's from a read they make anyway (`model_group_page`), a dataset
+  group's from one read by primary key (`dataset_group_page`). A stored page's JSON does not hold
+  the field (`_keep_page`). A reader who may read the rows but is refused the board also gets that
+  time, and no figure.
+- **One read per build.** The page keeps the build it last asked for and the status key it asked
+  under. While a status read runs it waits, and compares again when the read ends. Parts and rows
+  tell of the same build, so whichever comes first asks and the other does not.
+- **No new time over old figures.** Stored parts carry their digests, and the page keeps the ones it has
+  when the live copy's server stops. The status names the canonical digest of the board's delivered parts
+  (`parts_digest` from `view_parts_digest`: `v1:` over `["board"]`, `["tasks"]` and judge `["board"]` for
+  first-view boards, where `["board"]` already hashes `first_view.later` covering `task_values`, `task_field`
+  and `tool_names`; `w1:` SHA-256 over all document parts for legacy boards without `first_view`). While
+  delivered parts do not match `parts_digest` and are not already ahead of an earlier matched status (`outrun`),
+  the page draws none of them and shows neither notice from their mark. It reads that build's figures over REST,
+  once per build, and reports the fallback reason `mismatch` (`useReportFallback`). The board already drawn
+  stays, under its own time, until those figures arrive.
+- **Back to the live copy.** The page draws from the parts again as soon as their digest (`viewPartsDigest`
+  or `wholePartsDigest`) matches `parts_digest`, with no extra status read. A rebuild that moved the time
+  and no part keeps the same `parts_digest`, so the page stays on the live copy with no REST figures read.
+  Parts of a build older than the one the status names carry another digest, so a live copy that catches up
+  one build at a time is not drawn until the last one.
+- **Rows that name no board** (none is stored, or the API is older than the field), and rows whose
+  board's status is refused, follow the earlier rule (2026-12-23, STA-1034), over REST only: the page
+  reads the status once when the rows' time changes. Rows with no time count the time they were read.
+- **A rebuild that changed no figure** keeps its time. Over REST the page then reads the status
+  once when the rows stop updating while the status still says scores are updating or a run is in
+  progress.
+
+The page reads the rows again on each `leaderboard:` event, which names the benchmark or dataset
+and not the board. So one rebuild costs each open page one status read, and another board's
+rebuild none. A published benchmark's shared answer is not asked for at that event, whether drawn or
+still being prepared: its status moves in the same row as its parts, so the rule about old parts does
+not apply to it either. A Standard custom board does not use the rows' name: its rows' read time is part
+of its status key (`revision`), so it asks once per event, and its parts ask nothing more once the
+status has named their build. Beside old parts its figures key leaves `revision` out, so a build is one
+figures read there too.
 
 An ask from the parts or from the rows waits for a status read of that board already running, which
 may answer with the old build, and then reads once, however many asks waited (`refetch` in
@@ -2407,7 +2442,7 @@ attempts, the reader may have lost them, so `AnalyzeBoard` starts over (its `key
 "Loading stored statistics…" until the new status answers. A withdrawn, removed or excluded attempt
 does the same, and so does Zero withdrawing the page. This covers custom benchmark and dataset groups, and
 since STA-1034 (2026-12-23) a model setup's board, whose saved groups are compared through its REST rows. The replica's page that stands
-in for the first of those rows is compared with them too, for a loss and for another build. No answer read before a loss is drawn after it, though the query cache
+in for the first of those rows is compared with them too, for a loss. No answer read before a loss is drawn after it, though the query cache
 still holds it: the count of losses is part of the board's read keys (`revision`), and each loss removes the
 benchmark's board reads that nothing shows, so leaving Analyze and opening it again asks anew. A list that
 only shrank while Analyze was closed is compared at its next REST read if the query cache still holds the earlier

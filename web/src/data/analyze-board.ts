@@ -187,6 +187,8 @@ const statusSchema = z.object({
   replicated: z.boolean(),
   // A group saved or published whose first board is not built yet: only its mark is stored.
   building: z.boolean().default(false),
+  // Digest of the stored parts Zero delivers (`v1:` first-view, `w1:` whole); absent while building or on older APIs.
+  parts_digest: z.string().nullable().optional(),
 });
 /** A shared selection's answer still owed: the API checked no status and read no board. */
 const pendingSchema = z.strictObject({ kind: z.literal("pending") });

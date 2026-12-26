@@ -520,6 +520,7 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
             "scores_updating": updating or bool(marks),
             "scores_stale": stale,
             "computed_at": current[1],
+            "board_computed_at": current[1],
         }
     )
 

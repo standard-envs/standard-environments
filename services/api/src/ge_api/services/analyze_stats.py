@@ -113,6 +113,7 @@ from ge_api.services.analyze_parts import (
     read_texts,
     scored_changes,
     store_parts,
+    view_parts_digest,
 )
 from ge_api.services.analyze_rebuild import RebuildPass, request_rebuilds
 from ge_api.services.analyze_relaunches import (
@@ -1490,7 +1491,8 @@ async def _keep_page(
         row.named_run_group_ids = list(named)
         row.task_ids = tasks
         row.page_id = page_id_for(*key, covered, runs, named, tasks, audience)
-        row.page = json.loads(page.model_dump_json())
+        # Each read names its board's build; stored, that key would change every page.
+        row.page = json.loads(page.model_dump_json(exclude={"board_computed_at"}))
         row.page["evidence_board_id"] = str(row.board_id)
         row.page[SAVED_ORDER] = True
         # `task_keys` is never dumped (no response carries it); the row keeps it here.
@@ -5530,7 +5532,17 @@ async def _replication(
         AnalyzeBoardKey.board_id == sa.any_(uuid_array(list(ids))),
         AnalyzeBoardKey.key == sa.any_(text_array(held)),
     )
-    return {**status, "replicated": ids <= set(await session.scalars(served))}
+    replicated = ids <= set(await session.scalars(served))
+    parts_digest = (
+        await view_parts_digest(
+            session,
+            UUID(status["board_id"]),
+            UUID(status["judge_board_id"]) if status["judge_board_id"] else None,
+        )
+        if replicated and not status.get("building")
+        else None
+    )
+    return {**status, "replicated": replicated, "parts_digest": parts_digest}
 
 
 async def _checked_dataset(

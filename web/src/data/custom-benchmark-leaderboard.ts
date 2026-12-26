@@ -44,6 +44,8 @@ export const pageSchema = z.object({
   incomplete: z.array(rowSchema), unresolved_group_ids: z.array(z.string().uuid()),
   scores_updating: z.boolean().optional(), scores_stale: z.boolean().optional(),
   computed_at: z.string().nullable().optional(),
+  // When the stored Analyze board beside these rows was calculated, rows scored live included; an older API names none.
+  board_computed_at: z.string().nullable().optional(),
   // No stored page yet and its build is asked for; the page arrives over Zero or the `leaderboard:` subject.
   building: z.boolean().default(false),
 });

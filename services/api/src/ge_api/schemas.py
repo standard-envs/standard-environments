@@ -5082,6 +5082,9 @@ class AnalyzeBoardStatus(BaseModel):
     replicated: bool
     #: A group saved or published whose first board is not built yet.
     building: bool = False
+    #: Digest of the stored parts Zero delivers (`v1:` first-view, `w1:` whole);
+    #: absent while building.
+    parts_digest: str | None = None
 
 
 class AnalyzeSetupRefusalRead(BaseModel):
@@ -5366,6 +5369,13 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
     computed_at: datetime | None = Field(
         default=None,
         description="When the stored page was calculated; absent for a live read.",
+    )
+    board_computed_at: datetime | None = Field(
+        default=None,
+        description=(
+            "When the stored Analyze board beside these rows was calculated, a live "
+            "read's included; absent when none is stored or the read does not say."
+        ),
     )
     building: bool = Field(
         default=False,

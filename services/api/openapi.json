@@ -1906,6 +1906,17 @@
             ],
             "title": "Judging"
           },
+          "parts_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts Digest"
+          },
           "regrades": {
             "additionalProperties": {
               "type": "integer"
@@ -3350,6 +3361,19 @@
             "format": "uuid",
             "title": "Benchmark Id",
             "type": "string"
+          },
+          "board_computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the stored Analyze board beside these rows was calculated, a live read's included; absent when none is stored or the read does not say.",
+            "title": "Board Computed At"
           },
           "building": {
             "default": false,
@@ -17033,6 +17057,19 @@
             "format": "uuid",
             "title": "Benchmark Id",
             "type": "string"
+          },
+          "board_computed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the stored Analyze board beside these rows was calculated, a live read's included; absent when none is stored or the read does not say.",
+            "title": "Board Computed At"
           },
           "building": {
             "default": false,

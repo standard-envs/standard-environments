@@ -6,6 +6,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
+import { wholePartsDigest } from "@/data/board-parts";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, launchAnalysis } from "@/data/analyses-client";
 import { fetchRunGroup } from "@/data/run-groups-client";
 import { buildExport } from "@/data/analysis-export";
@@ -1653,9 +1654,12 @@ const BUILT = "2026-12-23T19:53:18+00:00", REBUILT = "2026-12-23T19:56:24+00:00"
 const calculated = (at: string) => `Calculated ${new Date(at).toLocaleString()}`;
 const boards = [["custom", "models"], ["dataset", "models"], ["dataset", "standard"]] as const;
 
+/** The times stored rows carry when they and their board were stored together at *at*. */
+const storedAt = (at: string) => ({ computed_at: at, board_computed_at: at });
+
 /** Leave *kind*'s board open on REST with live notices; `server` steers what the next rows, status and board reads answer. */
 async function leaveOpen(kind: "custom" | "dataset", grouping: "models" | "standard", status: Record<string, unknown> = {}, rows: Record<string, unknown> = {}, shared = false) {
-  const server = { rows: { computed_at: BUILT, scores_updating: false, ...rows } as Record<string, unknown>, status: { computed_at: BUILT, ...status } as Record<string, unknown>, rowReads: 0 };
+  const server = { rows: { ...storedAt(BUILT), scores_updating: false, ...rows } as Record<string, unknown>, status: { computed_at: BUILT, ...status } as Record<string, unknown>, rowReads: 0 };
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Serve one setup or group whose rows carry the server's build. */ async (path) => {
     if (path.endsWith("/model-groups/default")) return grouping === "models" ? { audience: "custom", settings_ids: { custom: SETUP } } : groupsResponse(path);
     if (path.includes("/model-groups/summary")) return settings();
@@ -1691,7 +1695,7 @@ it.each(boards)("draws a %s %s board's new build on a page left open, and asks i
   const asked = statusSources().length;
   await rebuildNotice(server);
   expect(statusSources(), "ANOTHER_BOARDS_REBUILD").toHaveLength(asked);
-  server.rows = { ...server.rows, computed_at: REBUILT };
+  server.rows = { ...server.rows, ...storedAt(REBUILT) };
   server.status = { computed_at: REBUILT };
   await rebuildNotice(server);
   expect(await screen.findByText(calculated(REBUILT))).toBeInTheDocument();
@@ -1715,13 +1719,14 @@ const DELIVERED = [{ part: '["board"]', digest: "g1", content: BOARD_READ.board 
 it.each([
   ["the shared answer", /** Serve the published answer's own row and parts. */ () => { synced.shared = { status: { ...BOARD_STATUS, computed_at: BUILT, run_in_progress: false, building: false, judging: null, invented_claims: null }, parts: DELIVERED, judgeParts: [] }; }, true],
   ["the live copy", /** Serve the board's parts, its rows still over REST. */ () => { synced.zero = pageReplica(() => undefined); synced.boards.set(BOARD_STATUS.board_id, DELIVERED); }, false],
-] as const)("asks no status for a setup board %s draws when its rows show a new build", async (_, deliver, shared) => {
+] as const)("asks the status of a setup board %s draws at most once when its rows show a new build", async (drawnBy, deliver, shared) => {
   deliver();
   const server = await leaveOpen("custom", "models", { replicated: true }, {}, shared);
   const asked = statusSources().length;
-  server.rows = { ...server.rows, computed_at: REBUILT };
+  server.rows = { ...server.rows, ...storedAt(REBUILT) };
   await rebuildNotice(server);
-  expect(statusSources()).toHaveLength(asked);
+  // The shared answer carries its status beside its parts; the live copy's parts do not say which build they are from.
+  expect(statusSources()).toHaveLength(asked + (drawnBy === "the live copy" ? 1 : 0));
 });
 
 it.each(["custom", "dataset"] as const)("never draws the old figures again for a %s reader who lost the setup when its rebuild lands", async (kind) => {
@@ -1731,8 +1736,8 @@ it.each(["custom", "dataset"] as const)("never draws the old figures again for a
   const held = () => vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(() => new Promise((_, reject) => { refuse = () => reject(new CustomBenchmarkRequestError("Trials unavailable", 404)); }));
   held();
   const [first, ...others] = modelPage().items;
-  // A reader who lost a trial is scored live, so the rows carry no build time.
-  server.rows = { computed_at: null, items: [{ ...first, evidence: first.evidence.slice(1) }, ...others] };
+  // A reader who lost a trial is scored live, so the rows carry no time of their own.
+  server.rows = { computed_at: null, board_computed_at: BUILT, items: [{ ...first, evidence: first.evidence.slice(1) }, ...others] };
   const asked = statusSources().length;
   await rebuildNotice(server);
   expect(screen.queryByText(calculated(BUILT)), "OLD_ANSWER_KEPT_WHILE_ASKING").toBeNull();
@@ -1760,7 +1765,7 @@ async function loseSetup(kind: "custom" | "dataset") {
   vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async (source) => ("settingsId" in source ? setup.answer() : { ...BOARD_STATUS, computed_at: STANDARD_BUILT }) as never);
   vi.mocked(fetchAnalyzeBoard).mockImplementation(async (source) => ({ ...BOARD_READ, computed_at: "settingsId" in source ? server.status.computed_at : STANDARD_BUILT }) as never);
   const [first, ...others] = modelPage().items;
-  server.rows = { computed_at: null, items: [{ ...first, evidence: first.evidence.slice(1) }, ...others] };
+  server.rows = { computed_at: null, board_computed_at: BUILT, items: [{ ...first, evidence: first.evidence.slice(1) }, ...others] };
   await rowsNotice();
   expect(await screen.findByText(REFUSED_NOTE)).toBeInTheDocument();
   expect(screen.queryByText(calculated(BUILT)), "OLD_FIGURES_AFTER_REFUSAL").toBeNull();
@@ -1822,7 +1827,7 @@ it.each((["custom", "dataset"] as const).flatMap((kind) => [[kind, "nothing", 0]
   const [first, ...others] = page.items;
   const items = change === "a lost attempt" ? [{ ...first, evidence: first.evidence.slice(1) }, ...others] : page.items;
   // The stand-in's row was stored at 1000 ms, which REST writes to the microsecond.
-  await act(async () => reads[0]!.resolve({ ...page, items, computed_at: change === "a rebuild" ? REBUILT : "1970-01-01T00:00:01.000400+00:00" }));
+  await act(async () => reads[0]!.resolve({ ...page, items, ...storedAt(change === "a rebuild" ? REBUILT : "1970-01-01T00:00:01.000400+00:00") }));
   await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
   expect(statusSources(), "STATUS_AFTER_FIRST_ROWS").toHaveLength(asked + asks);
   expect(!!screen.queryByText(/^Calculated /), "OLD_BOARD_DRAWN").toBe(change !== "a lost attempt");
@@ -1831,10 +1836,10 @@ it.each((["custom", "dataset"] as const).flatMap((kind) => [[kind, "nothing", 0]
 /** The parts of the build stored after `DELIVERED`. */
 const NEXT_BUILD = [{ ...DELIVERED[0], digest: "g2" }];
 /** Leave *kind*'s board open on the live copy's parts. */
-async function leaveOpenLive(kind: "custom" | "dataset", grouping: "models" | "standard") {
+async function leaveOpenLive(kind: "custom" | "dataset", grouping: "models" | "standard", status: Record<string, unknown> = {}) {
   synced.zero = pageReplica(/** Hold no stored rows page. */ () => undefined);
   synced.boards.set(BOARD_STATUS.board_id, DELIVERED);
-  return leaveOpen(kind, grouping, { replicated: true });
+  return leaveOpen(kind, grouping, { replicated: true, ...status });
 }
 
 it.each(boards)("draws a live %s %s board's build stored while the status asked after a lost attempt is still read", async (kind, grouping) => {
@@ -1843,11 +1848,13 @@ it.each(boards)("draws a live %s %s board's build stored while the status asked 
   const answers: ((status: object) => void)[] = [];
   vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(/** Hold each status read. */ () => new Promise((resolve) => { answers.push(resolve as never); }));
   const [first, ...others] = (grouping === "models" ? modelPage() : groupPage).items as { evidence: unknown[] }[];
-  server.rows = { computed_at: null, items: [{ ...first, evidence: first.evidence.slice(1) }, ...others] };
+  server.rows = { computed_at: null, board_computed_at: BUILT, items: [{ ...first, evidence: first.evidence.slice(1) }, ...others] };
   await rebuildNotice(server);
   expect(screen.queryByText(calculated(BUILT)), "OLD_FIGURES_AFTER_LOSS").toBeNull();
   expect(statusSources(), "ONE_STATUS_PER_LOSS").toHaveLength(asked + 1);
   synced.boards.set(BOARD_STATUS.board_id, NEXT_BUILD);
+  server.rows = { ...server.rows, board_computed_at: REBUILT };
+  await rebuildNotice(server);
   await act(async () => answers[0]!({ ...BOARD_STATUS, replicated: true, computed_at: BUILT, scores_updating: true }));
   await waitFor(() => expect(answers, "BUILD_NOT_NOTICED").toHaveLength(2));
   await act(async () => answers[1]!({ ...BOARD_STATUS, replicated: true, computed_at: REBUILT }));
@@ -1855,6 +1862,68 @@ it.each(boards)("draws a live %s %s board's build stored while the status asked 
   expect(screen.queryByText(/Scores are being recalculated/)).toBeNull();
   await rebuildNotice(server);
   expect(statusSources(), "ONE_MORE_STATUS_PER_START_OVER").toHaveLength(asked + 2);
+});
+
+/** Deliver *kind*'s board parts, or take the live copy away with `undefined`, and let the page settle. */
+const publish = (parts: unknown) => drawn(async () => synced.publishBoard(BOARD_STATUS.board_id, parts));
+/** Where one rebuild falls among what the page hears: its rows' event, its board's parts and the live copy's own state. A custom
+ *  Standard board's status key moves with each read of its rows, so it asks `custom` times. `figures` counts the reads of the figures. */
+const ORDERS: Record<string, { live: boolean; custom: number; figures?: number; deliver: (rows: () => Promise<unknown>) => Promise<void> }> = {
+  "with the live copy off": { live: false, custom: 1, deliver: async (rows) => { await rows(); } },
+  "in its parts, then its rows": { live: true, custom: 2, figures: 0, deliver: async (rows) => { await publish(NEXT_BUILD); await rows(); } },
+  "in its rows, then its parts": { live: true, custom: 1, figures: 1, deliver: async (rows) => { await rows(); await screen.findByText(calculated(REBUILT)); await publish(NEXT_BUILD); } },
+  "in its rows alone, the live copy having stopped with its old parts": { live: true, custom: 1, figures: 1, deliver: async (rows) => { await rows(); } },
+  "in its rows, then the live copy stops": { live: true, custom: 1, deliver: async (rows) => { await rows(); await publish(undefined); } },
+  "as the live copy stops, then in its rows": { live: true, custom: 1, deliver: async (rows) => { await publish(undefined); await rows(); } },
+  "in the first parts of a live copy that starts, then its rows": { live: false, custom: 2, deliver: async (rows) => { synced.zero = pageReplica(() => undefined); await publish(NEXT_BUILD); await rows(); } },
+  "in its rows, then the first parts of a live copy that starts": { live: false, custom: 1, deliver: async (rows) => { await rows(); synced.zero = pageReplica(() => undefined); await publish(NEXT_BUILD); } },
+};
+it.each([...boards, ["custom", "standard"] as const].flatMap(([kind, grouping]) => Object.keys(ORDERS).map((order) => [kind, grouping, order] as const)))(
+  "draws a %s %s board's build that shows %s, asking its status as often as it must", async (kind, grouping, order) => {
+  const { live, custom, figures, deliver } = ORDERS[order];
+  const [dBuilt, dRebuilt] = [wholePartsDigest(DELIVERED, null), wholePartsDigest(NEXT_BUILD, null)];
+  const server = live ? await leaveOpenLive(kind, grouping, { parts_digest: dBuilt }) : await leaveOpen(kind, grouping, { replicated: true, parts_digest: dBuilt });
+  const asked = statusSources().length;
+  vi.mocked(fetchAnalyzeBoard).mockClear();
+  server.rows = { ...server.rows, ...storedAt(REBUILT) };
+  server.status = { ...server.status, computed_at: REBUILT, parts_digest: dRebuilt };
+  await deliver(() => drawn(rowsNotice));
+  expect(await screen.findByText(calculated(REBUILT))).toBeInTheDocument();
+  const byRevision = kind === "custom" && grouping === "standard";
+  expect(statusSources(), "STATUS_READS").toHaveLength(asked + (byRevision ? custom : 1));
+  if (!byRevision || figures !== undefined) await rebuildNotice(server);
+  if (!byRevision) expect(statusSources(), "ONE_STATUS_PER_REBUILD").toHaveLength(asked + 1);
+  if (figures !== undefined) expect(fetchAnalyzeBoard, "FIGURES_READS").toHaveBeenCalledTimes(figures);
+});
+
+const LATER = "2026-12-23T19:58:00+00:00";
+it.each(boards.flatMap(([kind, grouping]) => ([["stored with its board", BUILT, REBUILT], ["stored for this reader after it", LATER, LATER], ["scored live", null, null]] as const)
+  .map(([rows, before, after]) => [kind, grouping, rows, before, after] as const)))(
+  "asks a %s %s board that opens on rows %s for its status again only when they name a newer build", async (kind, grouping, _, before, after) => {
+  const same = await leaveOpen(kind, grouping, {}, { computed_at: before, board_computed_at: BUILT });
+  await drawn(async () => undefined);
+  const once = statusSources().length;
+  for (let read = 0; read < 3; read += 1) await rebuildNotice(same);
+  expect(statusSources(), "NO_ASK_WITHOUT_A_REBUILD").toHaveLength(once);
+  same.view.unmount();
+  vi.mocked(fetchAnalyzeBoardStatus).mockClear();
+  // The rebuild lands after the first status answer and before the first rows.
+  await leaveOpen(kind, grouping, {}, { computed_at: after, board_computed_at: REBUILT });
+  await drawn(async () => undefined);
+  expect(statusSources(), "THE_FIRST_ROWS_NAME_A_NEWER_BUILD").toHaveLength(once + 1);
+});
+
+it.each(boards)("asks a %s %s board's status as before for rows that do not name its build", async (kind, grouping) => {
+  const server = await leaveOpen(kind, grouping, {}, { computed_at: REBUILT, board_computed_at: undefined });
+  await drawn(async () => undefined);
+  const asked = statusSources().length;
+  await rebuildNotice(server);
+  expect(statusSources(), "THE_SAME_ROWS").toHaveLength(asked);
+  server.rows = { ...server.rows, computed_at: LATER };
+  await rebuildNotice(server);
+  expect(statusSources(), "ANOTHER_BUILDS_ROWS").toHaveLength(asked + 1);
+  // A setup's status is read by the page and by its board, and this client keeps no answer fresh between the two.
+  expect(asked, "NO_ASK_AT_OPENING").toBe(grouping === "models" ? 2 : 1);
 });
 
 it("compares a dataset's Standard board with none of the parts its model setup's board showed", async () => {

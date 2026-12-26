@@ -63,6 +63,13 @@ class Result:
         rows = self._rows or ()
         return rows[0] if rows else None
 
+    def one_or_none(self) -> object | None:
+        """The single row, or none when the statement selected nothing."""
+        rows = self._rows or ()
+        if len(rows) > 1:
+            raise AssertionError(f"expected at most one row, got {len(rows)}")
+        return rows[0] if rows else None
+
     def __iter__(self):
         """Iterate the selected rows, as `execute`'s result does."""
         return iter(self._rows or ())
@@ -138,6 +145,19 @@ class Session:
             return Result(self.tasks)
         if "tasks" in tables:
             return Result(self.versions)
+        if (
+            tables & {"analyze_dataset_model_stats", "analyze_model_stats"}
+            and not self.stored
+            and sql is not None
+        ):
+            value = _bound(self.built, sql)
+            if value is not None:
+                row = (
+                    value
+                    if isinstance(value, tuple)
+                    else (value, STAMP if value else None)
+                )
+                return Result([row])
         return Result(self.stored)
 
     async def scalars(self, statement: object) -> Result:

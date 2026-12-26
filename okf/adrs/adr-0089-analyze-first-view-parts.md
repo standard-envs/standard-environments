@@ -93,6 +93,12 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    next build's at once, and keeps the old board on screen until they match. Later parts that
    are missing or do not match for 3 seconds send the page to the REST board, reported as a
    fallback with the reason `mismatch` when the digest was the cause.
+   The first view stays on the page when the live copy stops. Status names the canonical digest
+   of the board's delivered parts (`parts_digest`: `v1:` over `["board"]`, `["tasks"]` and judge
+   `["board"]` for first-view boards, `w1:` SHA-256 over all document parts for legacy whole
+   boards); when delivered parts do not match `parts_digest` and are not ahead of an earlier
+   matched status, the page reads that build from REST with reason `mismatch` until they match
+   (STA-1544, 2026-12-26).
 9. **The page works out a sector's figure the build does not store (STA-1506).** Time and speed
    and Behaviour rank run groups on 21 measures with no stored sector cells. Each term's
    `task_keys` are in the first view and each task's mean is in the values parts, so

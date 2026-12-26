@@ -93,8 +93,10 @@ export function pageForRead<P extends { items: unknown[] }>(row: { page: P; page
   const order = sort.length ? row.pageOrders[sort[0]] : undefined;
   if (sort.length && !order) return undefined;
   const items = order ? order.map((index) => row.page.items[index]) : row.page.items;
+  // The replica publishes only the board's own row, so its page and its board share one time.
+  const computed_at = new Date(row.computedAt).toISOString();
   return { ...row.page, items: items.slice(offset, offset + limit), limit, offset,
-    scores_updating: row.scoresUpdating, scores_stale: row.scoresStale, computed_at: new Date(row.computedAt).toISOString() };
+    scores_updating: row.scoresUpdating, scores_stale: row.scoresStale, computed_at, board_computed_at: computed_at };
 }
 
 /** Share an existing read only with descendants using the same viewer, replica and stored page. */
