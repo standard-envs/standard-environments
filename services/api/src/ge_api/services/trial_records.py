@@ -46,6 +46,8 @@ from ge_api.services.trial_artifacts import (
     open_run_file_download,
     run_file_pages,
     trajectory_parts,
+    trial_has_team_members_sql,
+    trial_is_team,
 )
 from ge_cli_core import file_scrub
 from ge_cli_core.native_projection_registry import agent_log_name
@@ -59,7 +61,8 @@ logger = logging.getLogger(__name__)
 #: 3: an agent folder with no ATIF a copy can read also records its CLI's other logs.
 RECORD_VERSION = 3
 #: Only team records need a fresh copy for member trajectories and hub logs.
-RECORD_VERSIONS = {TEAM_HARNESS: 4}
+TEAM_RECORD_VERSION = 4
+RECORD_VERSIONS = {TEAM_HARNESS: TEAM_RECORD_VERSION}
 #: An agent folder's ATIF; a folder without one holds a run that failed.
 ATIF = "agent/trajectory.json"
 #: What a run file holds, by where it sits past its trial and step folders. The next
@@ -106,6 +109,39 @@ SEARCH_LEAD_CHARS = 1_000
 _Row = tuple[type, dict[str, Any]]
 
 
+def _team_record_sql(
+    trial_id: sa.SQLColumnExpression[UUID] | UUID,
+    agent_name: sa.SQLColumnExpression[str] | str | None,
+) -> sa.ColumnElement[bool]:
+    """Single source of truth for team records: `team-harness` or persisted members."""
+    has_members = trial_has_team_members_sql(trial_id)
+    if isinstance(agent_name, str) or agent_name is None:
+        return sa.true() if agent_name == TEAM_HARNESS else has_members
+    return sa.or_(agent_name == TEAM_HARNESS, has_members)
+
+
+def _extractor_version_sql(
+    trial_id: sa.SQLColumnExpression[UUID] | UUID,
+    agent_name: sa.SQLColumnExpression[str] | str | None,
+) -> sa.ColumnElement[int]:
+    """Current `TrialRecord.extractor_version` for *trial_id*/*agent_name* in SQL."""
+    if isinstance(agent_name, str) and agent_name == TEAM_HARNESS:
+        return sa.literal(TEAM_RECORD_VERSION)
+    return sa.case(
+        (_team_record_sql(trial_id, agent_name), TEAM_RECORD_VERSION),
+        else_=RECORD_VERSION,
+    )
+
+
+def _extractor_version(agent_name: str | None, *, has_team_members: bool) -> int:
+    """Pure Python mirror of `_extractor_version_sql` on the same two inputs."""
+    return (
+        TEAM_RECORD_VERSION
+        if agent_name == TEAM_HARNESS or has_team_members
+        else RECORD_VERSION
+    )
+
+
 def locate(path: str, trial_name: str) -> tuple[str | None, str]:
     """A run path's step, if any, and where it sits inside that step or the trial."""
     inner = "" if path == trial_name else path.removeprefix(f"{trial_name}/")
@@ -113,10 +149,12 @@ def locate(path: str, trial_name: str) -> tuple[str | None, str]:
     return (step[1], step[2] or "") if step else (None, inner)
 
 
-def record_kind(path: str, trial_name: str, agent_name: str = "") -> str | None:
+def record_kind(
+    path: str, trial_name: str, agent_name: str = "", *, team: bool = False
+) -> str | None:
     """What a run file records as, or None for a file that stays in storage alone."""
     inner = locate(path, trial_name)[1]
-    paths = TEAM_PATHS if agent_name == TEAM_HARNESS else RECORDED_PATHS
+    paths = TEAM_PATHS if (team or agent_name == TEAM_HARNESS) else RECORDED_PATHS
     return next((kind for kind, shape in paths if shape.fullmatch(inner)), None)
 
 
@@ -126,6 +164,8 @@ def recorded(
     agent_name: str,
     unreadable: Collection[str] = (),
     unsure: Collection[str] = (),
+    *,
+    team: bool = False,
 ) -> dict[str, str]:
     """The kind each of *paths* records as: `RECORDED_PATHS`, the CLI's logs in an agent
     folder whose ATIF is absent or *unreadable*, and its log beside an *unsure* ATIF."""
@@ -134,16 +174,13 @@ def recorded(
     listed = set(paths)
     present = listed.difference(unreadable)
     log = f"agent/{agent_log_name(agent_name)}"
+    is_team = team or agent_name == TEAM_HARNESS
     kinds: dict[str, str] = {}
     for path in listed:
-        kind = record_kind(path, trial_name, agent_name)
+        kind = record_kind(path, trial_name, agent_name, team=is_team)
         inner = locate(path, trial_name)[1]
         atif = path.removesuffix(inner) + ATIF
-        if (
-            agent_name == TEAM_HARNESS
-            and inner.startswith("agent/")
-            and inner.count("/") >= 2
-        ):
+        if is_team and inner.startswith("agent/") and inner.count("/") >= 2:
             atif = (
                 path.removesuffix(inner)
                 + "/".join(inner.split("/")[:2])
@@ -190,6 +227,7 @@ def recorded_paths(
     failed: list[str] = []
     listing_of = run_file_pages(resolved)
     pending = [""]
+    is_team = resolved.team_members_enabled or resolved.agent_name == TEAM_HARNESS
     while pending:
         directory = pending.pop()
         listing = listing_of(directory)
@@ -200,7 +238,7 @@ def recorded_paths(
         # failed walk (268 directories) took 0.31 s. A dev host's local tree caps each
         # directory's files, visits and depth in `_run_directory`.
         if locate(directory, name)[1] == "agent" and (
-            resolved.agent_name == TEAM_HARNESS
+            is_team
             or atif
             not in {row.path for row in listing.files if row.path not in unreadable}
         ):
@@ -210,7 +248,9 @@ def recorded_paths(
             for path in listing.directories
             if walks(path, name) or path.startswith(tuple(failed))
         ]
-    kinds = recorded((row.path for row in found), name, resolved.agent_name, unreadable)
+    kinds = recorded(
+        (row.path for row in found), name, resolved.agent_name, unreadable, team=is_team
+    )
     return [
         (row, kinds[row.path]) for row in found if row.previewable and row.path in kinds
     ]
@@ -425,6 +465,7 @@ async def save_trial_records(
     revision = source_revision(*loaded)
     if await _record_at(session, loaded[0], revision) is not None:
         return {"state": "current"}
+    is_team = await trial_is_team(session, loaded[0])
     await session.execute(
         sa.delete(TrialRecord).where(
             TrialRecord.trial_id == trial_id, TrialRecord.complete.is_(False)
@@ -436,7 +477,9 @@ async def save_trial_records(
             record_id=record_id,
             trial_id=trial_id,
             source_revision=revision,
-            extractor_version=RECORD_VERSIONS.get(loaded[0].agent_name, RECORD_VERSION),
+            extractor_version=_extractor_version(
+                loaded[0].agent_name, has_team_members=is_team
+            ),
             scrub_version=file_scrub.SCRUB_VERSION,
         )
     )
@@ -461,7 +504,7 @@ async def save_trial_records(
     # Review (2026-11-15), shown invalid: copies made before exact masking do not stay
     # current. This change raised `SCRUB_VERSION` from 1 to 2, and `_record_at` matches
     # on it, so an older complete copy is rebuilt.
-    resolved = replace(resolved, scrubber=scrubber)
+    resolved = replace(resolved, scrubber=scrubber, team_members_enabled=is_team)
     files = 0
     unreadable: set[str] = set()
 
@@ -503,7 +546,7 @@ async def _record_at(session: AsyncSession, trial: Trial, revision: str) -> UUID
             TrialRecord.complete,
             TrialRecord.source_revision == revision,
             TrialRecord.extractor_version
-            == RECORD_VERSIONS.get(trial.agent_name, RECORD_VERSION),
+            == _extractor_version_sql(trial.trial_id, trial.agent_name),
             TrialRecord.scrub_version == file_scrub.SCRUB_VERSION,
         )
     )
@@ -675,7 +718,7 @@ async def trials_missing_records(
         current=sa.and_(
             TrialRecord.complete,
             TrialRecord.extractor_version
-            == sa.case(RECORD_VERSIONS, value=Trial.agent_name, else_=RECORD_VERSION),
+            == _extractor_version_sql(Trial.trial_id, Trial.agent_name),
         ),
         task_ids=task_ids,
         limit=limit,

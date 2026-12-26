@@ -1159,7 +1159,9 @@ async def test_a_replay_leaves_every_other_stored_summary_alone(
     first = await _ingest_row(candidate)
     stored = first["harbor_payload"]
     if not team:
-        cast(dict[str, Any], candidate.result)["agent_info"]["name"] = "codex"
+        result = cast(dict[str, Any], candidate.result)
+        result["agent_info"]["name"] = "codex"
+        result["agent_result"].pop("metadata", None)
         stored = {
             RETAINED_METRICS_KEY: {**MISSING_INVENTORY, "known_cost_usd": _CLAUDE}
         }

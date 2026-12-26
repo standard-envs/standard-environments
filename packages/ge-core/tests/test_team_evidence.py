@@ -1382,3 +1382,74 @@ def test_a_failed_start_reads_assigned_when_the_run_shows_it_had_work(
         assigned,
         count,
     )
+
+
+def test_is_team_trial_payload_explicit_seats_and_invalid_metadata() -> None:
+    """Explicit root/step team seats or `team-harness` match; bad metadata does not."""
+    from ge_core.harbor.team_evidence import (
+        has_explicit_team_metadata,
+        is_team_trial_payload,
+    )
+
+    root_team = {
+        "agent_info": {"name": "custom-swarm", "version": "1.0.0"},
+        "agent_result": {
+            "metadata": {"team": {"seats": {"navigator": {"cli": "codex"}}}}
+        },
+    }
+    step_team = {
+        "agent_info": {"name": "custom-swarm"},
+        "agent_result": None,
+        "step_results": [
+            {"step_name": "plan", "agent_result": None},
+            {
+                "step_name": "build",
+                "agent_result": {
+                    "metadata": {"team": {"seats": {"alpha": {"cli": "claude"}}}}
+                },
+            },
+        ],
+    }
+    assert has_explicit_team_metadata(root_team) is True
+    assert is_team_trial_payload(root_team) is True
+    assert has_explicit_team_metadata(step_team) is True
+    assert is_team_trial_payload(step_team) is True
+    assert is_team_trial_payload({"agent_info": {"name": "team-harness"}}) is True
+    assert is_team_trial_payload(None, agent_name="team-harness") is True
+    for non_team in (
+        None,
+        {},
+        {"agent_info": {"name": "codex"}},
+        {"agent_info": {"name": "custom-swarm"}, "agent_result": {}},
+        {
+            "agent_info": {"name": "custom-swarm"},
+            "agent_result": {"metadata": {"team": {"seats": {}}}},
+        },
+        {
+            "agent_info": {"name": "custom-swarm"},
+            "agent_result": {"metadata": {"team": {"seats": ["navigator"]}}},
+        },
+        {
+            "agent_info": {"name": "custom-swarm"},
+            "agent_result": {
+                "metadata": {"team": {"seats": {"   ": {"cli": "codex"}}}}
+            },
+        },
+        {
+            "agent_info": {"name": "custom-swarm"},
+            "agent_result": {"metadata": {"team": {"seats": {"navigator": "bad"}}}},
+        },
+        {
+            "agent_info": {"name": "custom-swarm"},
+            "step_results": [
+                {
+                    "step_name": "../escape",
+                    "agent_result": {
+                        "metadata": {"team": {"seats": {"alpha": {"cli": "codex"}}}}
+                    },
+                }
+            ],
+        },
+    ):
+        assert has_explicit_team_metadata(non_team) is False, non_team
+        assert is_team_trial_payload(non_team) is False, non_team

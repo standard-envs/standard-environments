@@ -20,6 +20,7 @@ from ge_api.services.results import (
     collect_atif_final_metrics,
 )
 from ge_api.services.retained_job_metrics import settled_cost
+from ge_api.services.trial_artifacts import trials_with_team_members
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.team_evidence import parse_team_evidence
 from ge_core.harbor.trajectory_metrics import (
@@ -181,18 +182,21 @@ async def backfill_cost_metrics(
         statement = statement.limit(limit)
     trials = list(await session.scalars(statement))
     report = CostMetricsBackfillReport(scanned=len(trials))
+    non_harness = [t.trial_id for t in trials if t.agent_name != TEAM_HARNESS]
+    with_members = await trials_with_team_members(session, non_harness)
 
     for trial in trials:
         trial_dir = _local_trial_dir(trial.trial_uri)
         if trial_dir is None:
             report.skipped_unreadable += 1
             continue
-        metrics = collect_atif_final_metrics(trial_dir)
+        is_team = trial.agent_name == TEAM_HARNESS or trial.trial_id in with_members
+        metrics = collect_atif_final_metrics(trial_dir, team=is_team)
         if metrics is None:
             report.skipped_unreadable += 1
             continue
         cost = atif_number(metrics, "total_cost_usd")
-        if trial.agent_name == TEAM_HARNESS:
+        if is_team:
             # A seat that worked and left no trace is missing from the traces' sum.
             usage = parse_team_evidence(trial_dir, trial.harbor_payload).usage
             retained = trial.harbor_payload.get(RETAINED_METRICS_KEY) or {}

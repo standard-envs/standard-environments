@@ -42,6 +42,7 @@ from ge_api.services.trial_artifacts import (
     read_sealed_trajectory,
     read_single_step_transcript_source,
     read_trajectory_metrics_source,
+    trial_is_team,
     with_agent_tree,
 )
 from ge_cli_core.job_history import (
@@ -79,11 +80,14 @@ def trial_is_finished(trial: Trial, job: JobSubmission) -> bool:
     return trial.finished_at is not None or job.status in TERMINAL_RUN_STATUSES
 
 
-def source_revision(trial: Trial, job: JobSubmission) -> str:
+def source_revision(
+    trial: Trial, job: JobSubmission, *, is_team: bool | None = None
+) -> str:
     """Revisit only team roots prepared before member discovery, which found the
     members of a trial with steps from v2 on."""
     source = trace_source_revision(trial, job)
-    if trial.agent_name == TEAM_HARNESS:
+    team = trial.agent_name == TEAM_HARNESS if is_team is None else is_team
+    if team:
         version = 2 if step_records(trial.harbor_payload) else 1
         return hashlib.sha256(f"team-members-v{version}:{source}".encode()).hexdigest()
     return source
@@ -250,11 +254,13 @@ def current_display(
     row: TrialDisplayProjection | None,
     trial: Trial,
     job: JobSubmission,
+    *,
+    is_team: bool | None = None,
 ) -> bool:
     """Reject old source identities and old projection or scrubbing rule versions."""
     return bool(
         row
-        and row.source_revision == source_revision(trial, job)
+        and row.source_revision == source_revision(trial, job, is_team=is_team)
         and row.projector_version == PROJECTOR_VERSION
         and row.scrub_version == SCRUB_VERSION
     )
@@ -280,6 +286,7 @@ async def read_display(
     loaded = await authorized_trial(session, principal, trial_id)
     if loaded is None:
         return None
+    is_team = await trial_is_team(session, loaded[0])
     row = await session.scalar(
         sa.select(TrialDisplayProjection)
         .where(
@@ -288,13 +295,13 @@ async def read_display(
         )
         .with_for_update(read=True)
     )
-    if not current_display(row, *loaded):
+    if not current_display(row, *loaded, is_team=is_team):
         if preserved_ready_display(row):
             return projection_response(row)
         root = await session.get(TrialDisplayProjection, (trial_id, DEFAULT_ARTIFACT))
-        member = loaded[0].agent_name == TEAM_HARNESS and is_seat_trace(path)
+        member = is_team and is_seat_trace(path)
         if row is None and (
-            current_display(root, *loaded)
+            current_display(root, *loaded, is_team=is_team)
             or (not member and preserved_ready_display(root))
         ):
             preparing = await session.scalar(
@@ -406,7 +413,8 @@ async def save_trial_display(
     if loaded is None or not trial_is_finished(*loaded):
         return
     trial, job = loaded
-    source = source_revision(trial, job)
+    is_team = await trial_is_team(session, trial)
+    source = source_revision(trial, job, is_team=is_team)
     scrub_owner = job.submitted_by
     generation = await session.scalar(
         sa.select(DisplayProjectionJob.generation).where(
@@ -485,7 +493,7 @@ async def save_trial_display(
                 cached
                 and cached.revision == revision
                 and cached.state == "ready"
-                and current_display(cached, trial, job)
+                and current_display(cached, trial, job, is_team=is_team)
             ):
                 continue
             await session.close()
@@ -498,7 +506,13 @@ async def save_trial_display(
                 content = None
                 reason = "display_limit"
             current = await finished_trial(session, trial_id, lock=True)
-            if current is None or source_revision(*current) != source:
+            if (
+                current is None
+                or source_revision(
+                    *current, is_team=await trial_is_team(session, current[0])
+                )
+                != source
+            ):
                 # Non-purge source updates bump generation; purges drop the request.
                 return
             current_generation = await session.scalar(
@@ -602,8 +616,9 @@ async def retry_display(
     loaded = await authorized_trial(session, principal, trial_id, lock=True)
     if loaded is None:
         return None
+    is_team = await trial_is_team(session, loaded[0])
     row = await session.get(TrialDisplayProjection, (trial_id, path))
-    current = current_display(row, *loaded)
+    current = current_display(row, *loaded, is_team=is_team)
     if current and row and row.state == "ready":
         return projection_response(row)
     queued = await enqueue_display(session, trial_id=trial_id, retry_failed=True)

@@ -590,9 +590,8 @@ def _detail_session(
         list(rewards),
         [trial.trial_id] if counted else [],
         list(criteria),
+        list(team_members),
     ]
-    if trial.agent_name == "team-harness":
-        scalars_seq.append(list(team_members))
     return _session(
         scalar=(trial, solved),
         scalars=tuple(scalars_seq),
@@ -1279,3 +1278,71 @@ async def test_the_history_read_admits_a_harbor_run_owned_or_shared() -> None:
     )
     statement, values = session.execute.await_args.args
     assert _inlined(statement.params(values).whereclause) == _inlined(admitted)
+
+
+async def test_custom_launcher_detail_uses_persisted_members_and_redacts() -> None:
+    """Detail shows persisted seats without explicit payload and redacts strangers."""
+    # 1. Regrade without explicit team payload, with persisted TrialTeamMember row.
+    regrade_trial = _trial(
+        agent_name="custom-swarm",
+        agent_version="2.0.0",
+        model_name="gpt-6.3-astra",
+        harbor_payload={"config": {"source_trial": {"path": "jobs/src/t0"}}},
+    )
+    member = TrialTeamMember(
+        trial_id=regrade_trial.trial_id,
+        seat_name="alpha",
+        observed_cli="codex",
+        observed_model="gpt-6.3-astra",
+        observed_reasoning="high",
+        lifecycle_status="startup_failed",
+        startup_error="secret /srv/key failed",
+    )
+    reward = scored_reward(regrade_trial.trial_id, dimension="reward", value=0.0)
+    owner_session = _detail_session(
+        regrade_trial,
+        job=JobSubmission(job_id=regrade_trial.job_id),
+        rewards=(reward,),
+        team_members=(member,),
+        solved=False,
+    )
+    owner_detail = await _detail(owner_session, regrade_trial, OWNER)
+    assert owner_detail.agent_name == "custom-swarm"
+    assert owner_detail.agent_version == "2.0.0"
+    assert owner_detail.model_name == "gpt-6.3-astra"
+    assert owner_detail.reward == 0.0
+    assert owner_detail.solved is False
+    assert len(owner_detail.team_members) == 1
+    assert owner_detail.team_members[0].seat_name == "alpha"
+    assert owner_detail.team_members[0].startup_error == "secret /srv/key failed"
+
+    stranger_session = _detail_session(
+        regrade_trial,
+        job=JobSubmission(job_id=regrade_trial.job_id),
+        rewards=(reward,),
+        team_members=(member,),
+        solved=False,
+    )
+    stranger_detail = await _detail(stranger_session, regrade_trial, STRANGER)
+    assert stranger_detail.redacted is True
+    assert stranger_detail.harbor_payload == {}
+    assert stranger_detail.trial_uri is None
+    assert stranger_detail.submitted_by is None
+    assert stranger_detail.team_members[0].startup_error is None
+
+    # 2. Sidecar distrust: raw payload has seats, 0 persisted TrialTeamMember rows.
+    distrusted_trial = _trial(
+        agent_name="codex",
+        harbor_payload=_effort_payload(
+            {"reasoning_effort": "medium"},
+            agent_result={"metadata": {"team": {"seats": {"alpha": {"cli": "codex"}}}}},
+        ),
+    )
+    distrusted_session = _detail_session(
+        distrusted_trial,
+        job=JobSubmission(job_id=distrusted_trial.job_id),
+        team_members=(),
+    )
+    distrusted_detail = await _detail(distrusted_session, distrusted_trial, OWNER)
+    assert distrusted_detail.team_members == []
+    assert distrusted_detail.reasoning_effort == "medium"

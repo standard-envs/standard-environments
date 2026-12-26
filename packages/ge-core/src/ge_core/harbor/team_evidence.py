@@ -16,7 +16,7 @@ from ge_cli_core.harbor.safe_read import (
     open_confined_bytes,
 )
 from ge_cli_core.task_layout import STEPS_DIR, is_step_name
-from ge_cli_core.team import SEAT_PATH, used_reasoning, workflow
+from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS, used_reasoning, workflow
 from ge_core.harbor.harness_releases import bare_version
 from ge_core.harbor.trajectory_metrics import metric_number, trajectory_metrics
 from ge_core.task_tree import ManifestPath, TaskPath
@@ -430,6 +430,23 @@ def step_records(payload: object) -> dict[str, Mapping[str, Any]]:
         and isinstance(name := step.get("step_name"), str)
         and is_step_name(name)
     }
+
+
+def has_explicit_team_metadata(payload: object) -> bool:
+    """Whether *payload* or any valid step declares explicit `team.seats` records."""
+    return bool(result_team_seats(payload)) or any(
+        result_team_seats(step) for step in step_records(payload).values()
+    )
+
+
+def is_team_trial_payload(payload: object, *, agent_name: str | None = None) -> bool:
+    """True when *payload* or *agent_name* is `team-harness` or declares seats."""
+    if agent_name == TEAM_HARNESS:
+        return True
+    info = payload.get("agent_info") if isinstance(payload, Mapping) else None
+    if isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS:
+        return True
+    return has_explicit_team_metadata(payload)
 
 
 def _first_launch(step: TaskPath, root: TaskPath) -> str:

@@ -47,7 +47,15 @@ import tarfile
 import threading
 from bisect import insort
 from collections import deque
-from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -62,7 +70,8 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
 
-from ge_api.db.tables import JobProviderPhase, JobSubmission, Trial
+from ge_api.db.base import uuid_array
+from ge_api.db.tables import JobProviderPhase, JobSubmission, Trial, TrialTeamMember
 from ge_api.services.display_limits import bounded_json_size
 from ge_api.services.job_logs import (
     SCRUBBER_JOB_OPTIONS,
@@ -300,6 +309,8 @@ class ResolvedTrialArtifacts:
     scrubber: Callable[[str], str] = scrub
     #: The owning job's purge fact when it was loaded; a purged tree still resolves.
     purged: bool = False
+    #: Whether per-seat team traces (`agent/<seat>/trajectory.json` and steps) resolve.
+    team_members_enabled: bool = False
 
     async def aclose(self) -> None:
         """Release the bucket client once every read of this trial is done."""
@@ -786,6 +797,43 @@ async def locate_trial_artifacts(
     return None if located is None else replace(located, purged=purged)
 
 
+def trial_has_team_members_sql(
+    trial_id: sa.SQLColumnExpression[UUID] | UUID,
+) -> sa.ColumnElement[bool]:
+    """Whether *trial_id* has `TrialTeamMember` rows, correlated to `Trial`."""
+    stmt = sa.exists().where(TrialTeamMember.trial_id == trial_id)
+    return stmt.correlate(Trial) if not isinstance(trial_id, UUID) else stmt
+
+
+async def trial_is_team(session: AsyncSession, trial: Trial) -> bool:
+    """True for `team-harness` or any persisted `TrialTeamMember` row."""
+    if trial.agent_name == TEAM_HARNESS:
+        return True
+    return bool(
+        await session.scalar(sa.select(trial_has_team_members_sql(trial.trial_id)))
+    )
+
+
+async def trials_with_team_members(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> set[UUID]:
+    """Subset of *trial_ids* with persisted `TrialTeamMember` rows, in one bind."""
+    if not trial_ids:
+        return set()
+    return set(
+        await session.scalars(
+            sa.select(TrialTeamMember.trial_id)
+            .where(TrialTeamMember.trial_id == sa.any_(uuid_array(trial_ids)))
+            .distinct()
+        )
+    )
+
+
+def _team_members_enabled(resolved: ResolvedTrialArtifacts) -> bool:
+    """Whether *resolved* serves per-seat team traces."""
+    return resolved.team_members_enabled or resolved.agent_name == TEAM_HARNESS
+
+
 async def _locate_job_trial(
     session: AsyncSession,
     trial: Trial,
@@ -799,23 +847,35 @@ async def _locate_job_trial(
     """Open *trial*'s tree in its loaded *job*: the agent phase, a retained CLI
     original, or the job's own output."""
     trial_id = trial.trial_id
+    team_enabled = await trial_is_team(session, trial)
+
+    def _with_team(
+        resolved: ResolvedTrialArtifacts | None,
+    ) -> ResolvedTrialArtifacts | None:
+        """Set `team_members_enabled` on *resolved* when this trial has team traces."""
+        if resolved is None or not team_enabled or resolved.team_members_enabled:
+            return resolved
+        return replace(resolved, team_members_enabled=True)
+
     if phase is not None:
         source, phase_rows = await _agent_phase_rows(session, trial, job)
         if phase != AGENT_PHASE or source is None:
             return None
-        return await resolve_job_trial(
-            session,
-            job,
-            trial_id=trial_id,
-            trial_name=source,
-            agent_name=trial.agent_name,
-            storage=storage,
-            lane_output_storage=lane_output_storage,
-            phases=(AGENT_PHASE,),
-            phase_rows=phase_rows,
-            before_io=session.close,
-            # A split job's `output_dir` is the grader tree, never this agent tree.
-            output_dir_copy=False,
+        return _with_team(
+            await resolve_job_trial(
+                session,
+                job,
+                trial_id=trial_id,
+                trial_name=source,
+                agent_name=trial.agent_name,
+                storage=storage,
+                lane_output_storage=lane_output_storage,
+                phases=(AGENT_PHASE,),
+                phase_rows=phase_rows,
+                before_io=session.close,
+                # A split job's `output_dir` is the grader tree, never this agent tree.
+                output_dir_copy=False,
+            )
         )
     trial_name = trial.trial_name
     agent_name = trial.agent_name
@@ -863,17 +923,19 @@ async def _locate_job_trial(
                         )
                         break
                     if opened is not None:
-                        return opened
+                        return _with_team(opened)
                     break
-    return await resolve_job_trial(
-        session,
-        job,
-        trial_id=trial_id,
-        trial_name=trial_name,
-        agent_name=agent_name,
-        storage=storage,
-        lane_output_storage=lane_output_storage,
-        before_io=session.close,
+    return _with_team(
+        await resolve_job_trial(
+            session,
+            job,
+            trial_id=trial_id,
+            trial_name=trial_name,
+            agent_name=agent_name,
+            storage=storage,
+            lane_output_storage=lane_output_storage,
+            before_io=session.close,
+        )
     )
 
 
@@ -997,7 +1059,7 @@ def _read_whole(entry: _Entry, max_bytes: int) -> bytes:
 
 def _team_entry(resolved: ResolvedTrialArtifacts, path: str) -> _Entry | None:
     """Look up one visible member without enumerating the trial tree."""
-    if resolved.agent_name != TEAM_HARNESS or not _unmasked(resolved, path):
+    if not _team_members_enabled(resolved) or not _unmasked(resolved, path):
         return None
     entry = _member_candidate(resolved, path)
     if (
@@ -1027,7 +1089,7 @@ def _team_entries(
     resolved: ResolvedTrialArtifacts, record_step: Callable[[str], None] | None = None
 ) -> Iterator[_Entry]:
     """Stream member candidates alongside step discovery for a stored tree."""
-    members_enabled = resolved.agent_name == TEAM_HARNESS
+    members_enabled = _team_members_enabled(resolved)
     if resolved.tree is not None:
         prefix = f"{resolved.trial_dir.as_posix()}/"
         agents = prefix + "agent/"
@@ -1069,7 +1131,7 @@ def _local_steps(trial_dir: Path) -> Iterator[str]:
 
 def _listed_entries(resolved: ResolvedTrialArtifacts) -> Iterator[_Entry]:
     """Discover members only for listings and display preparation."""
-    if resolved.tree is not None and resolved.agent_name == TEAM_HARNESS:
+    if resolved.tree is not None and _team_members_enabled(resolved):
         steps: set[str] = set()
         yield from _team_entries(resolved, steps.add)
         trajectories = _step_entries(resolved, steps)
