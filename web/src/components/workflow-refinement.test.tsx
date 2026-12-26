@@ -702,6 +702,32 @@ it("keeps stored app lane and run counts visible on level 1 when the refinement 
   expect(await within(row).findByText("Stored: 1 lane · 2 runs")).toBeInTheDocument();
 });
 
+it("says once that refinement is unavailable on level 1, keeps stored counts, and makes no per-folder request", async () => {
+  folders([FIRST, SECOND], { runs: [run("mac", "nightly")] });
+  const made = service({ list: { status: 503, body: { detail: "Refinement is unavailable. Try again later." } } });
+
+  renderSection();
+
+  await waitFor(() => expect(screen.getAllByText("Refinement is unavailable. Try again later.")).toHaveLength(1));
+  expect(await within(screen.getByRole("listitem", { name: "Refactors" })).findByText("1 lane · 1 run")).toBeInTheDocument();
+  expect(made.calls.filter((call) => call.path !== "/refinement/workflows")).toEqual([]);
+});
+
+it("re-reads only the workflow a notice names across two workflows on level 1", async () => {
+  folders([FIRST, SECOND], { runs: [run("mac", "nightly")] });
+  const made = answering({ lanes: [lane("mac", { on: true, status: "working" })] });
+
+  renderSection();
+  await within(await screen.findByRole("listitem", { name: "Refactors" })).findByText("Stored: 1 lane · 1 run");
+  await within(await screen.findByRole("listitem", { name: "Tests" })).findByText("No refinement records yet.");
+  await waitFor(() => expect(streamSubjects()).toEqual(expect.arrayContaining([`refinement:${FIRST}`, `refinement:${SECOND}`])));
+  made.calls.length = 0;
+
+  act(() => emitChange([`refinement:${FIRST}`]));
+
+  await waitFor(() => expect(made.calls.map((call) => call.path)).toEqual([`/refinement/workflows/${FIRST}`]));
+});
+
 it("leaves an owner whom Settings, Plugins leaves out only the way to turn a lane off", async () => {
   vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "", version: "", targets: [], refusal: "admins_only" });
   folders([FIRST], { runs: [run("mac", "nightly"), run("cloud", "weekly"), run("new", "daily")] });

@@ -502,3 +502,39 @@ it("keeps uploaded trace groups visible on level 2 when loading lanes fails", as
     "/tasks/traces/g-ready",
   );
 });
+
+it("updates an uploaded group's status on level 2 when its trace_folder subject changes", async () => {
+  const { folder } = app({ setUp: false, lanes: [laneRow("mac", 1)], groups: [group("converting", { group_id: "g-1", label: "session" })] });
+  const baseFolder = { folder_id: WF, owner_id: USER, name: "Refactors", created_at: "2026-12-04T10:00:00Z", refinement: null };
+  let current: TraceGroup["status"] = "converting";
+  folder.mockImplementation(async () => ({ ...baseFolder, groups: [group(current, { group_id: "g-1", label: "session" })] }));
+  service();
+  renderPage();
+
+  const row = await screen.findByRole("listitem", { name: "session" });
+  expect(within(row).getByText("converting")).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
+  current = "ready";
+  act(() => emitChange([`trace_folder:${WF}`]));
+
+  await waitFor(() => expect(within(screen.getByRole("listitem", { name: "session" })).getByText("ready")).toBeInTheDocument());
+});
+
+it("keeps the Master plan card visible with no start buttons when Settings Plugins blocks launching", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+    plugin: "", version: "", targets: [], refusal: "admins_only",
+  });
+  const masterGroup = {
+    number: 1, asked: false, picked: [], note: null, waits_for_button: true,
+    done: [], waiting: [], review: [], failed: [], missing: [], last: null,
+  };
+  app({ lanes: [laneRow("mac", 1)] });
+  service(doc({
+    workflows: [workflowRecord({ group: masterGroup, actions: [action("master_now", "Plan the master now"), action("replan", "Plan")] })],
+  }));
+  renderPage();
+
+  expect(await screen.findByRole("region", { name: "Master plan" })).toBeVisible();
+  expect(screen.queryAllByRole("button", { name: /Plan the master|Plan/ })).toEqual([]);
+  expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
+});
