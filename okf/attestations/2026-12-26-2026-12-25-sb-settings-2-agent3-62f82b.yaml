@@ -12,3 +12,15 @@
   status: pass
   method: "Re-read 1907-1917 at this tree after the last edit; 1911-1916 read back after the step 2 edit, 1907 and 1909 after their earlier edits. Predicates: compose.yaml:56-69 (13 keys) and :78, :111; startup.sh:262-280 (the only writer of the sandbox keys into release.conf, non-empty only); ge-release.sh:20 (reads release.conf), :127-202 (sandbox keys written to deploy.env), :209 (compose up -d); infra/sandboxes/main.tf:6 (api_member from var.api_service_account); accounts.tf:14-17 (token creator for api_member) and :21 (launcher_member); events.tf:59 and build_events.tf:47 (subscriber on the launcher member); variables.tf:147-151 (default false); terraform-roots.toml:5 and :13 (control-plane/dev applies before sandboxes, so the step 2 metadata appears on the next run); main_vm.tf:5-6 (ge-dev-main; zone is region then -b). Uncut git grep: outside infra/ and okf/ the subscription keys and outputs appear only in two ge-core tests. Not run: the commands in steps 1 to 4 and the Google quota link. Not read: the worker source (not in this tree), so whether Docker Compose recreates api and worker in step 4 is not observed here."
   details: "Intro and step 2 now say the switch is already true in dev.auto.tfvars and that the next Deploy after sandboxes applies carries the metadata; step 3 keeps the manual startup rerun; step 4 ends at the no-reader sentence; the token-creator sentence names the API service account; the a51fc2 attestation is removed from this branch."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-26T04:00:06.072980Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because gcp-control-plane.md, which this note lists as a dependency, changed. Not re-read in full. Searched for sandbox, subscription, GE_SANDBOX, pubsub, ge-sandbox, metadata, main VM, main_vm and serial: the only hit is line 218 (GE_GCPBATCH__PROVISIONING_MODEL in the main VM environment), which this change does not touch. Not read: the capacity figures and limits against the code."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sb-settings-2"
+  at: "2026-12-26T04:00:08.340544Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because gcp-control-plane.md, which this note lists as a dependency, changed. Not re-read in full. Searched for the same terms: line 68 lists main_vm.tftest.hcl as a source, this change adds sandbox test cases to that file, and the billing text does not name them; line 257 (GE_WORKER_USAGE_CLOSE_ENABLED on the main VM) and lines 429-431 (billing export READER grant in main_vm.tf) do not name any sandbox setting. Not read: the metering rules against the code."
