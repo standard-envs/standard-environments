@@ -53,7 +53,10 @@ from ge_api.services.run_outputs import (
     local_run_folder,
 )
 from ge_api.services.task_qa_commands import command_listener_available, command_wakes
-from ge_api.services.transcript_projection import projected_transcript
+from ge_api.services.transcript_projection import (
+    projected_transcript,
+    run_in_projection_slot,
+)
 from ge_api.services.trial_artifacts import (
     MAX_OUTPUT_ARCHIVE_BYTES,
     MAX_SOURCE_BYTES,
@@ -636,7 +639,7 @@ async def relay_final_trajectory(
 
     agent_name = resolved.meta.agent_name
     try:
-        availability, scrubbed = await asyncio.to_thread(read)
+        availability, scrubbed = await run_in_projection_slot(read)
         if scrubbed is None:
             return availability, None, None
         # 181: the stored row once the trial has one; projected and kept otherwise.

@@ -121,7 +121,7 @@ from ge_core.harbor.reward_details import (
 )
 from ge_core.harbor.trajectory_metrics import combine_trajectories
 from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES, VERIFIER_DETAIL_FORMATS
-from ge_core.layer_manifest import LayerEntry
+from ge_core.layer_manifest import LayerEntry, LayerManifestError
 from ge_core.live.publisher import MAX_AUTHORITATIVE_BYTES, read_trajectory_source
 from ge_core.live_trajectory import (
     LIVE_CONTROL_CAPS,
@@ -166,7 +166,6 @@ MAX_OUTPUT_ARCHIVE_HEADER_BYTES = 16 * 1024 * 1024
 
 MAX_TRAJECTORY_STRUCTURE = 100_000
 _MAX_TRAJECTORY_DEPTH = 64
-_TRAJECTORY_READ_SLOTS = threading.BoundedSemaphore(2)
 _TRAJECTORY_DOWNLOAD_SLOTS = threading.BoundedSemaphore(2)
 _JSON_STRUCTURE = re.compile(rb'"(?:[^"\\]++|\\.)*+(?:"|$)|[{}\[\],:]|[^"{}\[\],:]++')
 
@@ -531,14 +530,19 @@ async def open_job_trial(
             trial_name=trial_name,
             agent_name=agent_name,
         )
-    except Exception as exc:  # noqa: BLE001 -- a lane bucket is the only copy
+    except (CorruptObject, LayerManifestError) as exc:
         await located.close()
         if located.owned:
             raise LaneOutputUnavailable(
                 f"the job's bucket could not be read: {type(exc).__name__}"
             ) from exc
-        logger.warning("stored trial tree could not be read", exc_info=True)
+        logger.warning("stored trial tree manifest is corrupt", exc_info=True)
         return None
+    except Exception as exc:  # noqa: BLE001 -- a store read fault is an outage
+        await located.close()
+        raise LaneOutputUnavailable(
+            f"the job's bucket could not be read: {type(exc).__name__}"
+        ) from exc
     if tree is None:
         return None  # a stored tree with no store configured to read it from
     output_path = PurePosixPath(located.subpath or ".")
@@ -803,12 +807,18 @@ async def _locate_job_trial(
                 if original_exists:
                     # A retained CLI original is a whole snapshot, never a slice;
                     # one that cannot be read falls back to the projection.
-                    opened = await open_job_trial(
-                        JobOutputReference(None, candidate, original),
-                        trial_id=trial_id,
-                        trial_name=trial_name,
-                        agent_name=agent_name,
-                    )
+                    try:
+                        opened = await open_job_trial(
+                            JobOutputReference(None, candidate, original),
+                            trial_id=trial_id,
+                            trial_name=trial_name,
+                            agent_name=agent_name,
+                        )
+                    except LaneOutputUnavailable:
+                        logger.warning(
+                            "retained original could not be read", exc_info=True
+                        )
+                        break
                     if opened is not None:
                         return opened
                     break
@@ -2044,14 +2054,9 @@ def read_root_trajectory_source(
     if resolved.tree is None and max_bytes is None:
         document = read_trajectory_source(Path(resolved.trial_dir))
         return _trajectory_metrics_source(document, [("root", document)])
-    if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
-        return None
-    try:
-        return _read_bounded_trajectories(
-            [_trajectory_entry(resolved.trial_dir, resolved.tree)], max_bytes=max_bytes
-        )
-    finally:
-        _TRAJECTORY_READ_SLOTS.release()
+    return _read_bounded_trajectories(
+        [_trajectory_entry(resolved.trial_dir, resolved.tree)], max_bytes=max_bytes
+    )
 
 
 def read_trajectory_metrics_source(
@@ -2095,12 +2100,7 @@ def read_trajectory_metrics_source(
         authoritative = parse_authoritative(raw, stream_ref=stream_ref)
         if authoritative is not None:
             return _trajectory_metrics_source(authoritative, [("root", authoritative)])
-    if not _TRAJECTORY_READ_SLOTS.acquire(blocking=False):
-        return None
-    try:
-        return _read_bounded_trajectories(entries, max_bytes=max_bytes)
-    finally:
-        _TRAJECTORY_READ_SLOTS.release()
+    return _read_bounded_trajectories(entries, max_bytes=max_bytes)
 
 
 def _read_bounded_trajectories(

@@ -284,3 +284,153 @@ async def test_artifact_pages_reauthorize_and_list_local_groups(monkeypatch, tmp
     assert len(first.json()) == len(second.json()) == 1
     assert {row["name"] for row in first.json() + second.json()} == paths
     assert resolver.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_trajectory_preview_and_download_queue_on_projection_slots(
+    monkeypatch,
+) -> None:
+    """STA-1583: trajectory preview/download wait on PROJECTION_SLOTS; others do not."""
+    import asyncio
+
+    from ge_api.services import transcript_projection, transfer_metering
+    from ge_api.services.trial_artifacts import ArtifactDownload
+
+    slots = asyncio.Semaphore(0)
+    monkeypatch.setattr(transcript_projection, "PROJECTION_SLOTS", slots)
+    monkeypatch.setattr(transfer_metering, "_record_best_effort", AsyncMock())
+    meta = transfer_metering.TransferMeta(
+        user_id="owner",
+        organization_id="f834127f-bfff-4def-a8ca-6da66931c3b9",
+        feature="artifact_download",
+        subject_kind="trial",
+        subject_id="f6160d41-ea41-43b5-bc3b-76075c83057b",
+    )
+    preview_called = False
+    download_called = False
+    other_called = False
+    preview_resolved_evt = asyncio.Event()
+    download_resolved_evt = asyncio.Event()
+
+    def read_art(_resolved, name: str) -> TrialArtifactContent:
+        """Record which artifact name ran and return scrubbed content."""
+        nonlocal preview_called, other_called
+        if name == COMBINED:
+            preview_called = True
+        else:
+            other_called = True
+        return _content(name=name)
+
+    def open_dl(_resolved, name: str) -> ArtifactDownload:
+        """Record download open and return a one-chunk stream."""
+        nonlocal download_called
+        download_called = True
+        return ArtifactDownload(
+            name=name,
+            kind="agent-trajectory",
+            media_type="application/json",
+            filename="trace.json",
+            chunks=iter(("{ }",)),
+        )
+
+    preview_resolved, preview_close = _resolved()
+    download_resolved, download_close = _resolved()
+    other_resolved, other_close = _resolved()
+    resolved_queue = [
+        (preview_resolved, preview_resolved_evt),
+        (other_resolved, None),
+        (download_resolved, download_resolved_evt),
+    ]
+
+    async def resolve_next(*_a, **_kw):
+        """Return the next stub tree and signal that resolution completed."""
+        tree, evt = resolved_queue.pop(0)
+        if evt is not None:
+            evt.set()
+        return tree
+
+    monkeypatch.setattr(trials, "_resolve_trial_artifacts", resolve_next)
+    monkeypatch.setattr(trials, "read_artifact", read_art)
+    monkeypatch.setattr(trials, "open_artifact_download", open_dl)
+    monkeypatch.setattr(
+        trials, "_trial_download_transfer", AsyncMock(return_value=meta)
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=_make_app()), base_url="http://test"
+    ) as client:
+        preview_task = asyncio.create_task(
+            client.get(
+                f"/trials/{uuid4()}/artifacts/{COMBINED}?empty_if_unavailable=true"
+            )
+        )
+        await asyncio.wait_for(preview_resolved_evt.wait(), timeout=2)
+        await asyncio.sleep(0.05)
+        assert not preview_task.done()
+        assert not preview_called
+
+        # Non-trajectory artifact must not wait on PROJECTION_SLOTS.
+        other_resp = await client.get(
+            f"/trials/{uuid4()}/artifacts/verifier/reward-details.json"
+        )
+        assert other_resp.status_code == 200
+        assert other_called
+
+        download_task = asyncio.create_task(
+            client.get(f"/trials/{uuid4()}/artifacts/{COMBINED}/download")
+        )
+        await asyncio.wait_for(download_resolved_evt.wait(), timeout=2)
+        await asyncio.sleep(0.05)
+        assert not download_task.done()
+        assert not download_called
+
+        slots.release()
+        preview_resp, download_resp = await asyncio.gather(preview_task, download_task)
+    assert preview_resp.status_code == 200
+    assert download_resp.status_code == 200
+    assert preview_called and download_called
+    preview_close.assert_awaited_once()
+    other_close.assert_awaited_once()
+    download_close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_queued_trajectory_preview_closes_tree(monkeypatch) -> None:
+    """Cancelling a queued trajectory preview still closes its resolved tree."""
+    import asyncio
+
+    from ge_api.services import transcript_projection
+
+    monkeypatch.setattr(transcript_projection, "PROJECTION_SLOTS", asyncio.Semaphore(0))
+    resolved, close = _resolved()
+    resolved_evt = asyncio.Event()
+    reader = MagicMock(return_value=_content())
+
+    async def resolve_once(*_a, **_kw):
+        """Return *resolved* and signal that the route reached the read step."""
+        resolved_evt.set()
+        return resolved
+
+    monkeypatch.setattr(trials, "_resolve_trial_artifacts", resolve_once)
+    monkeypatch.setattr(trials, "read_artifact", reader)
+    task = asyncio.create_task(
+        trials.get_trial_artifact(
+            principal=USER,
+            session=SimpleNamespace(),  # type: ignore[arg-type]
+            services=SimpleNamespace(secrets=None),  # type: ignore[arg-type]
+            artifact_storage=None,  # type: ignore[arg-type]
+            original_artifact_storage=None,  # type: ignore[arg-type]
+            lane_outputs=None,  # type: ignore[arg-type]
+            trial_id=uuid4(),
+            name=COMBINED,
+            empty_if_unavailable=True,
+        )
+    )
+    await asyncio.wait_for(resolved_evt.wait(), timeout=2)
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    reader.assert_not_called()
+    close.assert_awaited_once()

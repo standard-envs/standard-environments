@@ -746,3 +746,41 @@ async def test_a_folder_that_goes_mid_stream_closes_with_the_jobs_own_end(
     event, data = closing.strip().split("\n")
     assert event == f"event: {state.value}"
     assert json.loads(data.removeprefix("data: "))["state"] == state.value
+
+
+async def test_final_trajectory_read_queues_on_projection_slots(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """STA-1583: `relay_final_trajectory` waits on PROJECTION_SLOTS before reading."""
+    import asyncio
+
+    from ge_api.services import transcript_projection
+
+    slots = asyncio.Semaphore(0)
+    monkeypatch.setattr(transcript_projection, "PROJECTION_SLOTS", slots)
+    job = _job()
+    artifacts = _sealed_tree(monkeypatch, opens_for=_never_ingested(job))
+    read_called = False
+    real_sealed = trial_stream.read_sealed_trajectory
+
+    def tracking_sealed(*args: Any, **kwargs: Any) -> Any:
+        """Record when the trajectory read actually begins."""
+        nonlocal read_called
+        read_called = True
+        return real_sealed(*args, **kwargs)
+
+    monkeypatch.setattr(trial_stream, "read_sealed_trajectory", tracking_sealed)
+    session = _db(get={JobSubmission: job})
+    resolved = _resolved(job.job_id, meta=_meta(job.job_id), trial_name=TRIAL)
+
+    task = asyncio.create_task(_final(session, resolved))
+    await asyncio.sleep(0.02)
+    assert not task.done()
+    assert not read_called
+
+    slots.release()
+    availability, document, _ = await task
+    assert read_called
+    assert availability is TrajectoryAvailability.PRESENT
+    assert document == {"steps": [{"step_id": 1, "message": "[redacted]"}]}
+    artifacts.aclose.assert_awaited_once()

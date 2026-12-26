@@ -485,24 +485,40 @@ def test_trajectory_structure_ignores_escaped_string_punctuation():
     assert trial_artifacts.trajectory_structure_budget(nested, 1000) == -1
 
 
-def test_combined_read_admission_is_nonblocking_and_reusable(tmp_path, monkeypatch):
-    """Busy readers refuse another allocation and recover after a slot is released."""
+def test_concurrent_trajectory_reads_never_return_none(tmp_path, monkeypatch):
+    """STA-1583: concurrent trajectory reads never drop to None from a busy slot."""
     import threading
+    from concurrent.futures import ThreadPoolExecutor
 
     from ge_api.services import trial_artifacts
 
     _trial(tmp_path)
-    slots = threading.BoundedSemaphore(1)
-    monkeypatch.setattr(trial_artifacts, "_TRAJECTORY_READ_SLOTS", slots, raising=False)
     resolved = ResolvedTrialArtifacts(uuid4(), tmp_path / "trial", tmp_path, "codex")
-    slots.acquire()
-    try:
-        assert read_sealed_trajectory(resolved) is None
-    finally:
-        slots.release()
-    assert read_sealed_trajectory(resolved) is not None
-    assert slots.acquire(blocking=False)
-    slots.release()
+    root_only = ResolvedTrialArtifacts(
+        uuid4(), tmp_path / "trial/steps/first", tmp_path, "codex"
+    )
+    barrier = threading.Barrier(4, timeout=5)
+    real_read = trial_artifacts._read_bounded_trajectories
+
+    def synced_read(entries, *, max_bytes=None):
+        """Hold all four readers inside the read path simultaneously."""
+        barrier.wait()
+        return real_read(entries, max_bytes=max_bytes)
+
+    monkeypatch.setattr(trial_artifacts, "_read_bounded_trajectories", synced_read)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = [
+            pool.submit(read_sealed_trajectory, resolved),
+            pool.submit(trial_artifacts.read_trajectory_metrics_source, resolved),
+            pool.submit(
+                trial_artifacts.read_root_trajectory_source,
+                root_only,
+                max_bytes=1024 * 1024,
+            ),
+            pool.submit(read_sealed_trajectory, resolved),
+        ]
+        results = [future.result(timeout=5) for future in futures]
+    assert all(result is not None for result in results)
 
 
 @pytest.mark.parametrize("encoded", [json.dumps([{}] * 200), "[" * 65 + "0" + "]" * 65])

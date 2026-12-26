@@ -1227,3 +1227,91 @@ async def test_the_list_asked_without_outputs_never_opens_an_archive(
         everything = await listed(outputs=True)
         assert [row.name for row in everything] == [trace, "artifacts/out.tar.gz"]
         assert [member.name for member in everything[1].members] == ["notes.txt"]
+
+
+async def test_open_job_trial_raises_outage_on_shared_cas_and_keeps_corrupt_none(
+    monkeypatch,
+) -> None:
+    """STA-1583: shared-CAS outages raise LaneOutputUnavailable; corrupt stays None."""
+    from ge_api.services.run_outputs import JobOutputReference, LaneOutputUnavailable
+    from ge_core.layer_manifest import LayerManifestError
+
+    ref = JobOutputReference(None, cast(ObjectStorage, object()), "sha256:" + "a" * 64)
+    assert ref.owned is False
+
+    async def fail_outage(_ref):
+        """Simulate a shared-bucket network or 503 failure."""
+        raise RuntimeError("gcs 503")
+
+    monkeypatch.setattr(ta, "load_stored_tree", fail_outage)
+    with pytest.raises(LaneOutputUnavailable):
+        await ta.open_job_trial(
+            ref, trial_id=uuid4(), trial_name="trial-1", agent_name="codex"
+        )
+
+    owned_ref = JobOutputReference(
+        None, cast(ObjectStorage, object()), "sha256:" + "a" * 64, owned=True
+    )
+    for corrupt in (CorruptObject("bad sha"), LayerManifestError("bad manifest")):
+
+        async def fail_corrupt(_ref, exc=corrupt):
+            """Simulate a corrupt manifest object."""
+            raise exc
+
+        monkeypatch.setattr(ta, "load_stored_tree", fail_corrupt)
+        assert (
+            await ta.open_job_trial(
+                ref, trial_id=uuid4(), trial_name="trial-1", agent_name="codex"
+            )
+            is None
+        )
+        with pytest.raises(LaneOutputUnavailable):
+            await ta.open_job_trial(
+                owned_ref, trial_id=uuid4(), trial_name="trial-1", agent_name="codex"
+            )
+
+
+async def test_locate_job_trial_falls_back_when_retained_original_raises_outage(
+    monkeypatch,
+) -> None:
+    """A shared-CAS outage on a retained CLI original still falls back to projection."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services.run_outputs import LaneOutputUnavailable
+
+    digest = "sha256:" + "b" * 64
+    storage = SimpleNamespace(exists=AsyncMock(return_value=True))
+    fallback = ta.ResolvedTrialArtifacts(
+        uuid4(), PurePosixPath("t"), PurePosixPath("."), "codex"
+    )
+    session = SimpleNamespace(close=AsyncMock())
+    trial = SimpleNamespace(
+        trial_id=fallback.trial_id, trial_name="t", agent_name="codex"
+    )
+    job = SimpleNamespace(
+        job_id=uuid4(),
+        purged_at=None,
+        output_dir=f"cas:{digest}",
+        harbor_job_config={
+            "_cli_evidence_projection": {
+                "policy": "numeric-grading-v1",
+                "private_snapshot_digest": digest,
+            }
+        },
+    )
+    monkeypatch.setattr(
+        ta, "open_job_trial", AsyncMock(side_effect=LaneOutputUnavailable("cas down"))
+    )
+    monkeypatch.setattr(ta, "resolve_job_trial", AsyncMock(return_value=fallback))
+
+    result = await ta._locate_job_trial(
+        session,  # type: ignore[arg-type]
+        trial,  # type: ignore[arg-type]
+        job,  # type: ignore[arg-type]
+        storage=cast(ObjectStorage, storage),
+        original_storage=cast(ObjectStorage, storage),
+        lane_output_storage=None,
+        phase=None,
+    )
+    assert result is fallback

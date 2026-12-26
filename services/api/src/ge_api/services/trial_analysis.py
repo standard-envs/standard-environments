@@ -41,6 +41,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.launch_admission import admit_launch
 from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
     TrialArtifactContent,
     read_artifact,
@@ -782,7 +783,7 @@ async def prepare_trial_analysis(
         return {name: read_artifact(resolved, name) for name in names}
 
     try:
-        sources = await asyncio.to_thread(read_sources)
+        sources = await run_in_projection_slot(read_sources)
     finally:
         await resolved.aclose()
     if sources is None:
