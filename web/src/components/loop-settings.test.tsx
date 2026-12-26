@@ -462,6 +462,8 @@ it("enforces owner vs shared-reader boundaries and keeps Target + Retry usable w
   expect(screen.getByText("Claude Code")).not.toBeVisible();
   toggle();
   expect(screen.getByText("Claude Code")).toBeVisible();
+  expect(screen.getByText("Lanes inherit these settings except Target.")).toBeVisible();
+  expect(screen.queryByText(/You can override them/)).toBeNull();
   expect(screen.queryAllByRole("combobox")).toEqual([]);
   expect(shared.credReads).toBe(0);
   expect(shared.saves).toEqual([]);
@@ -552,7 +554,7 @@ it("does not fall back to the workflow's repository on an unlinked lane or let a
   expect(within(target).queryByText(/acme\/toolkit/)).toBeNull();
   expect(within(target).queryByText("Workflow's")).toBeNull();
   expect(within(target).queryByRole("button", { name: /Link|Change|Unlink/ })).toBeNull();
-  expect(screen.getByText("Empty fields use Rex lanes's settings, except Target.")).toBeVisible();
+  expect(screen.getByText("Empty fields use settings from Rex lanes, except Target.")).toBeVisible();
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" }).querySelector("details")).toHaveAttribute("open");
@@ -679,7 +681,7 @@ it("ignores stale historical service target records when no app repository is li
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
-  expect(screen.getByText("Every lane uses these unless it sets its own on its page, except Target.")).toBeVisible();
+  expect(screen.getByText("Lanes inherit these settings except Target. You can override them on each lane's page.")).toBeVisible();
   wfView.unmount();
 
   renderCard(

@@ -543,8 +543,8 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
           <div className="px-4 py-3">
             <p className="mb-1 text-[11.5px] text-muted">
               {lane
-                ? `Empty fields use ${folder.name}'s settings, except Target.`
-                : "Every lane uses these unless it sets its own on its page, except Target."}
+                ? `Empty fields use settings from ${folder.name}, except Target.`
+                : `Lanes inherit these settings except Target.${owned ? " You can override them on each lane's page." : ""}`}
             </p>
             {!settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
             <LoopSettingsAlerts.Provider value={open ? null : outlet}>
