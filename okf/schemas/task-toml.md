@@ -135,9 +135,14 @@ agent's own output. `agent/` is what the container writes in `/logs/agent`; anot
 `live/combined.log`, is for a program that starts the containers and writes beside it
 ([ADR-0097](../adrs/adr-0097-a-task-names-its-live-log.md)). `task_live_log`
 (`packages/ge-core/src/ge_core/live/task_log.py`) reads it, for the live publisher and for the
-workspace read alike. The value is one folder and one file. Each name is letters, digits, `-` and
+workspace read alike. When a Harbor trial config omits `agent.name` or sets it to `null` and names a
+structurally valid `module:Class` `agent.import_path`, `TrialWatcher` also checks
+`read_task_live_log` on the absolute `task.path` and publishes the declared log with
+`agent_name="unknown"`, requiring no extra author step and never importing or broadcasting
+`import_path`. The value is one folder and one file. Each name is letters, digits, `-` and
 `_`, with single dots inside it, and starts with a letter or digit (`LOG_FILE_NAME`); `verifier/` is
-left out. Any other value names nothing: the run shows its agent's output, and neither
+left out. Any other value names nothing: a named agent's run shows its own output, while an
+import-path-only run reports the live trial configuration as unavailable, and neither
 `se task validate` nor a launch refuses the task. A task with `[[steps]]` can carry the key, but its
 runs show no live log.
 

@@ -35,6 +35,6 @@ def read_task_live_log(task_dir: Path | None) -> str | None:
         return None
     try:
         raw = tomllib.loads((task_dir / "task.toml").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return task_live_log(raw)
