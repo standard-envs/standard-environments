@@ -12,3 +12,17 @@
   status: pass
   method: "Read the Loop settings subsection summary in okf/architectures/docs-authoring.md against services/api/src/ge_api/docs_seed/tasks.json lines 123-136. The rest of the note was not re-read."
   details: "Updated Loop settings guide summary for STA-1647 standalone card, ScopeCoordinator, extras repository-root folders, and embedded Database."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1647-loop-settings-editor"
+  at: "2026-12-26T10:47:56.411466Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Loop settings and Sign-in or key paragraphs of okf/architectures/trace-data.md against loop-settings.tsx and workflow-setting-field.tsx after Stop 2 revision on 6c6cc7d52. The rest of the note was not re-read."
+  details: "Documented stable Target/Database flat-list keys across pending/503 loads and userId-keyed LoopSettingsScope preventing cross-viewer replay."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1647-loop-settings-editor"
+  at: "2026-12-26T10:47:58.052344Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Loop settings subsection summary in okf/architectures/docs-authoring.md against services/api/src/ge_api/docs_seed/tasks.json lines 123-136 after Stop 2 revision. The rest of the note was not re-read."
+  details: "Aligned Loop settings guide summary with rewritten user-facing save/refusal prose."

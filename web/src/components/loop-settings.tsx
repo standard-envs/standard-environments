@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { WorkflowAgentRows } from "@/components/workflow-credential-field";
 import { WorkflowDatabase } from "@/components/workflow-database";
@@ -122,15 +122,32 @@ export function LoopSettingsCard({ folder, userId, lane }: {
   userId: string;
   lane?: string;
 }) {
-  // Scoping by key resets open/closed state and unsent drafts only when moving to another workflow or lane.
-  return <LoopSettingsScope key={`${folder.folder_id}\n${lane ?? ""}`} folder={folder} userId={userId} lane={lane} />;
+  // Updated in layout effect (before child passive unmount cleanup) so a viewer switch never flushes
+  // the previous viewer's debounced edits under the next viewer's session.
+  const activeViewerRef = useRef(userId);
+  useLayoutEffect(() => {
+    activeViewerRef.current = userId;
+  }, [userId]);
+  /** Return the viewer currently mounted in this card so unmount cleanup detects viewer switches. */
+  const currentViewer = useCallback(() => activeViewerRef.current, []);
+  // Scoping by viewer, workflow and lane resets open/closed state, drafts and errors on any scope or viewer change.
+  return (
+    <LoopSettingsScope
+      key={`${userId}\n${folder.folder_id}\n${lane ?? ""}`}
+      folder={folder}
+      userId={userId}
+      lane={lane}
+      currentViewer={currentViewer}
+    />
+  );
 }
 
 /** One workflow-or-lane scope of the Loop settings card, holding its own debounced save queue. */
-function LoopSettingsScope({ folder, userId, lane }: {
+function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
   folder: TraceFolderDetail;
   userId: string;
   lane?: string;
+  currentViewer: () => string;
 }) {
   const workflowId = folder.folder_id;
   const owned = folder.owner_id === userId;
@@ -163,15 +180,17 @@ function LoopSettingsScope({ folder, userId, lane }: {
     return () => {
       mountedRef.current = false;
       scope.listeners.delete(refreshStatus);
-      const pending = Object.values(timersRef.current);
+      const viewerChanged = currentViewer() !== userId;
+      const pending = Object.entries(timersRef.current);
       timersRef.current = {};
-      for (const entry of pending) {
+      for (const [field, entry] of pending) {
         clearTimeout(entry.timer);
-        entry.flush();
+        if (viewerChanged) scope.dirty.delete(field);
+        else entry.flush();
       }
       pruneCoordinator(client, scopeKey, scope);
     };
-  }, [client, refreshStatus, scopeKey]);
+  }, [client, currentViewer, refreshStatus, scopeKey, userId]);
 
   /** Post one field value and update refusal/dirty state; caller handles queue serialization and reread. */
   const postField = useCallback(async (
@@ -360,8 +379,7 @@ function LoopSettingsScope({ folder, userId, lane }: {
   const [open, setOpen] = useState(() => !scopeRepository);
 
   const visibleRows = rows.filter((setting) => !drawnElsewhere(setting.name, lane));
-  const hasTargetRow = visibleRows.some((setting) => setting.name === "target");
-  const hasLinear = visibleRows.some((setting) => setting.name === "linear");
+  const targetSetting = visibleRows.find((setting) => setting.name === "target");
 
   /** Target control for this scope: workflow repository picker at workflow scope, unlinked state on a lane. */
   const renderTargetControl = () => {
@@ -378,6 +396,79 @@ function LoopSettingsScope({ folder, userId, lane }: {
     }
     return <span className="font-mono text-[11px] text-faint">None linked for this lane.</span>;
   };
+
+  // Keep Target and Database as direct keyed siblings in one flat list so pending/503 -> loaded
+  // transitions never remount an open repository picker or half-typed database form.
+  const targetRow = (
+    <div
+      key="target"
+      role="group"
+      aria-label={targetSetting?.label ?? "Target"}
+      className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3"
+    >
+      <span className="self-start text-[12px] text-muted">{targetSetting?.label ?? "Target"}</span>
+      <div className="min-w-0 space-y-1">
+        {renderTargetControl()}
+        {targetSetting?.help ? <p className="text-[11px] text-muted">{targetSetting.help}</p> : null}
+      </div>
+    </div>
+  );
+  const databaseRow = <WorkflowDatabase key="database" place={place} embedded />;
+  const flatRows: ReactNode[] = [];
+  let databasePlaced = false;
+  if (!targetSetting) flatRows.push(targetRow);
+  for (const setting of visibleRows) {
+    if (setting.name === "target") {
+      flatRows.push(targetRow);
+      continue;
+    }
+    if (setting.name === "cli" && cliRecord && modelRecord && effortRecord) {
+      flatRows.push(
+        <AgentSettingsRows
+          key="agent-trio"
+          cliRecord={cliRecord}
+          modelRecord={modelRecord}
+          effortRecord={effortRecord}
+          wfCli={wfCli}
+          wfModel={wfModel}
+          wfEffort={wfEffort}
+          place={place}
+          saver={saver}
+        />,
+      );
+      continue;
+    }
+    if ((setting.name === "model" || setting.name === "effort") && cliRecord && modelRecord && effortRecord) {
+      continue;
+    }
+    const inherited = lane ? workflowRows.find((each) => each.name === setting.name) : undefined;
+    if (setting.type === "agent") {
+      flatRows.push(
+        <WorkflowAgentRows
+          key={setting.name}
+          setting={setting}
+          inherited={inherited}
+          place={place}
+          saver={saver}
+        />,
+      );
+      continue;
+    }
+    flatRows.push(
+      <SettingRow
+        key={setting.name}
+        setting={setting}
+        inherited={inherited}
+        place={place}
+        saver={saver}
+      />,
+    );
+    if (setting.name === "linear") {
+      flatRows.push(databaseRow);
+      databasePlaced = true;
+    }
+  }
+  if (!databasePlaced) flatRows.push(databaseRow);
 
   return (
     <div className="space-y-2">
@@ -402,81 +493,7 @@ function LoopSettingsScope({ folder, userId, lane }: {
           {!settings.data && !settings.isError ? (
             <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p>
           ) : null}
-          <div className="divide-y divide-border-soft">
-            {!hasTargetRow ? (
-              <div role="group" aria-label="Target" className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
-                <span className="self-start text-[12px] text-muted">Target</span>
-                <div className="min-w-0 space-y-1">{renderTargetControl()}</div>
-              </div>
-            ) : null}
-            {visibleRows.map((setting) => {
-              if (setting.name === "target") {
-                return (
-                  <div
-                    key="target"
-                    role="group"
-                    aria-label={setting.label}
-                    className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3"
-                  >
-                    <span className="self-start text-[12px] text-muted">{setting.label}</span>
-                    <div className="min-w-0 space-y-1">
-                      {renderTargetControl()}
-                      {setting.help ? <p className="text-[11px] text-muted">{setting.help}</p> : null}
-                    </div>
-                  </div>
-                );
-              }
-              if (setting.name === "cli" && cliRecord && modelRecord && effortRecord) {
-                return (
-                  <AgentSettingsRows
-                    key="agent-trio"
-                    cliRecord={cliRecord}
-                    modelRecord={modelRecord}
-                    effortRecord={effortRecord}
-                    wfCli={wfCli}
-                    wfModel={wfModel}
-                    wfEffort={wfEffort}
-                    place={place}
-                    saver={saver}
-                  />
-                );
-              }
-              if ((setting.name === "model" || setting.name === "effort") && cliRecord && modelRecord && effortRecord) {
-                return null;
-              }
-              const inherited = lane ? workflowRows.find((each) => each.name === setting.name) : undefined;
-              if (setting.type === "agent") {
-                return (
-                  <WorkflowAgentRows
-                    key={setting.name}
-                    setting={setting}
-                    inherited={inherited}
-                    place={place}
-                    saver={saver}
-                  />
-                );
-              }
-              const row = (
-                <SettingRow
-                  key={setting.name}
-                  setting={setting}
-                  inherited={inherited}
-                  place={place}
-                  saver={saver}
-                />
-              );
-              if (setting.name === "linear") {
-                return (
-                  <Fragment key="linear-and-db">
-                    {row}
-                    <WorkflowDatabase key={`db-${lane ?? ""}`} place={place} embedded />
-                  </Fragment>
-                );
-              }
-              return row;
-            })}
-            {!hasLinear ? <WorkflowDatabase key={`db-tail-${lane ?? ""}`} place={place} embedded /> : null}
-          </div>
+          <div className="divide-y divide-border-soft">{flatRows}</div>
           {status ? (
             <p
               role={status.startsWith("Not saved:") ? "alert" : "status"}

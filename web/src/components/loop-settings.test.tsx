@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { agentSettingOf, parseRefinementSettings } from "@/data/refinement-client";
+import * as repoSourcesApi from "@/data/repo-sources-client";
 import type { TraceFolderDetail } from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
@@ -1536,4 +1537,135 @@ it("lets an owner re-select and retry a refused legacy combined type=agent pick"
     { path: `${SAVE}/agent`, body: { value: { cli: "claude", model: "claude-sonnet-5-5", effort: "high" } } },
     { path: `${SAVE}/agent`, body: { value: { cli: "claude", model: "claude-sonnet-5-5", effort: "high" } } },
   ]);
+});
+
+it("keeps open Target picker and typed Database form intact across 503 retry and delayed GET without duplicate reads", async () => {
+  const user = userEvent.setup();
+  const repoSource = {
+    source_id: "src-1",
+    installation_id: 1,
+    github_repo_id: 101,
+    full_name: "acme/toolkit",
+    default_branch: "main",
+    manifest_path: "se.toml",
+    created_at: "2026-12-25T10:00:00Z",
+    snapshot: null,
+    snapshot_stale_at: null,
+    benchmarks: [],
+  };
+  const fetchSourcesSpy = vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([repoSource]);
+  const fetchTreeSpy = vi.spyOn(repoSourcesApi, "fetchRepoTree").mockResolvedValue({
+    commit: "abc123",
+    truncated: false,
+    paths: ["skills/a.md"],
+    sizes: { "skills/a.md": 12 },
+  });
+
+  // Case A: 503 -> Retry -> loaded with target and linear.
+  let dbReads = 0;
+  const made = stubService(serviceDoc());
+  made.down = true;
+  const baseFetch = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/settings/tailnets")) return new Response(JSON.stringify([]));
+      if (url.includes("/database") && (!init?.method || init.method === "GET")) dbReads += 1;
+      return baseFetch(input, init);
+    }),
+  );
+
+  const viewA = renderCard();
+  expect(await screen.findByText(/Refinement is unavailable/)).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Link a repository" }));
+  const repoSelect = await screen.findByLabelText("Connected repository");
+  await user.selectOptions(repoSelect, "src-1");
+  expect(repoSelect).toHaveValue("src-1");
+
+  await user.click(await screen.findByRole("button", { name: "Connect a database" }));
+  fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "db.example.com" } });
+  fireEvent.change(screen.getByLabelText("Database name"), { target: { value: "boards" } });
+  fireEvent.change(screen.getByLabelText("Login"), { target: { value: "board_reader" } });
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "synthetic-pass" } });
+
+  made.down = false;
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+
+  expect(screen.getByLabelText("Connected repository")).toHaveValue("src-1");
+  expect(screen.getByLabelText("Server name")).toHaveValue("db.example.com");
+  expect(screen.getByLabelText("Database name")).toHaveValue("boards");
+  expect(screen.getByLabelText("Login")).toHaveValue("board_reader");
+  expect(screen.getByLabelText("Password")).toHaveValue("synthetic-pass");
+  expect(dbReads).toBe(1);
+  expect(fetchSourcesSpy).toHaveBeenCalledTimes(1);
+  expect(fetchTreeSpy).toHaveBeenCalledTimes(1);
+  viewA.unmount();
+
+  // Case B: Delayed initial settings GET resolves after opening picker and typing into Database form.
+  let releaseGet!: () => void;
+  const delayedDoc = serviceDoc();
+  const delayedMade = stubService(delayedDoc);
+  const delayedBaseFetch = globalThis.fetch;
+  let firstGetHeld = true;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/settings/tailnets")) return new Response(JSON.stringify([]));
+      if (url.includes(SAVE) && (!init?.method || init.method === "GET") && firstGetHeld) {
+        firstGetHeld = false;
+        await new Promise<void>((resolve) => {
+          releaseGet = resolve;
+        });
+      }
+      return delayedBaseFetch(input, init);
+    }),
+  );
+
+  renderCard();
+  expect(await screen.findByText("Loading settings…")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Link a repository" }));
+  await screen.findByLabelText("Connected repository");
+  await user.click(await screen.findByRole("button", { name: "Connect a database" }));
+  fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "delayed.example.com" } });
+
+  act(() => releaseGet());
+  await screen.findByRole("combobox", { name: "Agent CLI" });
+  expect(screen.getByLabelText("Connected repository")).toBeInTheDocument();
+  expect(screen.getByLabelText("Server name")).toHaveValue("delayed.example.com");
+  expect(delayedMade.saves).toEqual([]);
+});
+
+it("resets local drafts, status and pending timers on viewer switch without replaying edits as the next viewer", async () => {
+  const user = userEvent.setup();
+  const OTHER_USER = "user-next-viewer";
+  const made = stubService(serviceDoc());
+  made.refusals.stop_at = { status: 422, detail: "Stop refused." };
+
+  const { Wrapper } = liveWrapper();
+  const view = render(<LoopSettingsCard folder={folder()} userId={USER} />, { wrapper: Wrapper });
+  const stopAt = await screen.findByRole("combobox", { name: "Stop at" });
+  const linear = screen.getByRole("textbox", { name: "Linear" });
+
+  await user.selectOptions(stopAt, "pr");
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Stop refused."));
+
+  vi.useFakeTimers();
+  fireEvent.change(linear, { target: { value: "owner-secret-draft" } });
+  expect(linear).toHaveValue("owner-secret-draft");
+
+  // Switch viewer inside the same wrapper before the 600 ms debounce fires.
+  view.rerender(<LoopSettingsCard folder={folder({ owner_id: OTHER_USER })} userId={OTHER_USER} />);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  vi.useRealTimers();
+
+  const nextLinear = await screen.findByRole("textbox", { name: "Linear" });
+  expect(nextLinear).toHaveValue("");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(made.saves.filter((s) => s.path === `${SAVE}/linear`)).toEqual([]);
 });

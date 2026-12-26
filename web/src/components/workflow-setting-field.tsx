@@ -153,7 +153,7 @@ export function SettingRow({ setting, inherited, place, saver }: {
             setDraft(pick);
             saver.markDirty(setting.name, false);
             // Review (PR 4845, keep refused pick): typed boxes keep refused text, but selects and AgentSettingField
-            // (workflow-agent-field.tsx:96) revert to server state on refusal so the owner can re-select the refused
+            // (workflow-agent-field.tsx) revert to server state on refusal so the owner can re-select the refused
             // option to retry while the bottom alert reports the error.
             saver.save(setting.name, pick, 0, () => setDraft((now) => (now === pick ? null : now)));
           }}

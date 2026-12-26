@@ -933,16 +933,20 @@ trace ingest rule above. The app sends the models in an agent's choices (and the
 `model.instead` when present) or legacy combined `type: "agent"` records for the eval form's
 builder default (`eval-form.tsx`).
 The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusable collapsible
-`LoopSettingsCard` (`web/src/components/loop-settings.tsx`, STA-1647, initialized open when that
-scope has no app-linked repository and kept under user control), drawing each setting from its
-record's type, label, help, placeholder and choices, so a new setting of a known type needs no
-change here; someone who may only read gets no control and makes zero writes. Target uses
-app-owned repository links strictly at the requested scope (workflow shows `WorkflowRepository`
-embedded; a lane shows unlinked state with no workflow repository fallback). `extras` (`folders`,
-"Skills and plugins to bundle") takes multiline repository-root-relative folders independently of
-Target's link scope, keeps withheld/Replace handling, preserves refused drafts and clears to
-reset. `WorkflowDatabase` renders embedded right after `linear` (or at the foot when `linear` is
-absent), and a lane's `group` and workflow `hide_off` stay on the workflows list. Split
+`LoopSettingsCard` (`web/src/components/loop-settings.tsx`, STA-1647, keyed by `userId`,
+`workflowId`, and `lane` so switching viewer resets local drafts, errors and pending timers
+without replaying the previous viewer's edits, and initialized open when that scope has no
+app-linked repository), drawing each setting from its record's type, label, help, placeholder
+and choices, so a new setting of a known type needs no change here; someone who may only read
+gets no control and makes zero writes. Target uses app-owned repository links strictly at the
+requested scope (workflow shows `WorkflowRepository` embedded; a lane shows unlinked state with
+no workflow repository fallback). `extras` (`folders`, "Skills and plugins to bundle") takes
+multiline repository-root-relative folders independently of Target's link scope, keeps
+withheld/Replace handling, preserves refused drafts and clears to reset. `WorkflowRepository`
+(`key="target"`) and `WorkflowDatabase` (`key="database"`, placed right after `linear` or at the
+foot when `linear` is absent) render as direct keyed siblings in one flat list so pending or 503
+reads transitioning to loaded settings never remount an open repository picker or typed database
+form. A lane's `group` and workflow `hide_off` stay on the workflows list. Split
 `cli`/`model`/`effort` records render as three linked selects (`AgentSettingsRows` in
 `workflow-setting-field.tsx`, preserving legacy combined `type: "agent"` controls with their reset
 button). All agent writes (CLI/model/effort edits, first edits materializing the `Settings,
@@ -956,8 +960,8 @@ saved `model.value` and prefers `model.instead` when presenting the effective mo
 efforts, or choosing a listed cross-CLI replacement, never writing solely because `instead` is
 present. Selects and legacy agent controls clear local draft on settlement so the owner can
 re-select a refused option to retry, while typed inputs preserve refused text with 600 ms
-debounce, unmount flush, and one bottom status line. The card re-reads on `refinement:<id>` and,
-for the owner, `refinement_models:<user>`.
+debounce, same-viewer unmount flush, and one bottom status line. The card re-reads on
+`refinement:<id>` and, for the owner, `refinement_models:<user>`.
 
 Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own
 record and not the service's (ADR-0092), together with a read-only link to `Settings, Plugins,
