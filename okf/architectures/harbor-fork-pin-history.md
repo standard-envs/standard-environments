@@ -1223,3 +1223,49 @@ The pin moves from `224266b2` to `cc4caceca7dcbfc393be3259daa95d1e69bd2b26`
   `scripts/harbor_patch_trailers.toml` record them for the pin tool.
 - `uv.lock` changed only the `harbor` and `harbor-rewardkit` lines.
 - Not verified: a real agy or Grok sign-in, a Docker trial and a Batch trial.
+
+## 2026-12-26 pin move for stream cuts, Claude usage limits, Gemini filter blocks and cancelled-run cleanup deadlines
+
+The pin moves from `cc4cacec` to `c3ed93c3f929eea97e677164ef53fa744bcdcb7b`
+(`patched/v0.28.0`, `harbor-patches#155` and `#153`, `STA-1519`). Upstream's base
+(`5e117052dfa4`) and `packages/rewardkit` are unchanged.
+
+- **#155 (`04f7529a`, `cancelled-exec-deadline`):** a command with no `timeout_sec` run while
+  its task is being cancelled now gets a 60 s deadline (`within_cancel_deadline` in
+  `harbor/utils/cancel_deadline.py`, called by `BaseInstalledAgent._exec`, `Junie` and
+  `TmuxSession`), logging a warning and returning exit 124 in `_exec`, returning early in
+  `Junie`, or logging a warning in `TmuxSession`'s `finally` block instead of hanging cleanup.
+- **#153 (`a4ff3983`, `provider-stream-cuts`):** `Codex.ERROR_PATTERNS` classifies a line-start
+  JSON `turn.failed` event whose `error.message` begins with `stream disconnected before
+  completion: Transport error: network error:` as `ApiConnectionClosedError`.
+  `AntigravityCli.ERROR_PATTERNS` (before its retryable catch-all) classifies a line-start
+  `AGY_ERROR: ` record with the TCP `connection reset by peer` `short_error`,
+  `status: "UNKNOWN"`, `error_code: 2`, `code_kind: "grpc"` and `retryable: true` as
+  `ApiConnectionClosedError`; `DEADLINE_EXCEEDED` idle timeouts stay `ApiResponseStalledError`.
+  In GE, `TRANSIENT_AGENT_EXCEPTIONS` maps `ApiConnectionClosedError` to `provider_unavailable`,
+  making matching new runs eligible for bounded, user-paid automatic retry
+  (`RETRY_POLICY_REGISTRY["provider_unavailable"].after_trial` is true) and Analyze `system`
+  classification (`board_inputs.class_of_failure`).
+- **#153 (`29e73309`, `claude-usage-limits`):** `ClaudeCode.ERROR_PATTERNS` classifies a
+  line-start JSON `result` line whose `result` starts with `You've hit your (?:weekly|5-hour)
+  limit\b` as `ApiUsageLimitError`, taking furthest-end precedence over earlier `rate_limit`
+  events while preserving safety-stop precedence (`safety_stop_event`). In GE,
+  `ApiUsageLimitError` stays manual-only `agent_environment_error` (`retries_automatically` is
+  false) and classifies as Analyze `system` (`error_policy.platform_ended`).
+- **#153 (`c3ed93c3`, `refusals-score-zero`):** `AntigravityCli._run_signed_in` passes the
+  successful exec stdout to `_gemini_filter_notice`, raising `AgentSafetyRefusalError` when the
+  final JSON line is `event == "result"`, `result.status == "SUCCESS"`, `num_turns == 1`, all
+  five integer usage counters (`input_tokens`, `output_tokens`, `thinking_tokens`,
+  `cache_read_tokens`, `total_tokens`) equal `0`, and `response.strip()` matches the exact
+  Gemini filter notice with either `aistudio.google.com` or `ai.google.dev/gemini-api` feedback
+  URL. Trajectory collection runs in `finally`, keeping the model-named ATIF step so GE's
+  `classify_agent_phase` accepts the zero-token refusal (`refusal_scored_zero` -> scored 0,
+  reason `refusal`, `retry_can_help` false) rather than `agent_no_model_calls`.
+- All four commits carry git-parsed `Patch`, `Why` and `Proof` trailers, so
+  `scripts/harbor_patch_trailers.toml` adds no row. `uv.lock` changed only the `harbor` and
+  `harbor-rewardkit` revisions.
+- Installed-pin and GE regression tests live in `packages/ge-core/tests/test_harbor_pin.py`,
+  `packages/ge-core/tests/test_harbor_pin_refusals.py`,
+  `packages/ge-core/tests/test_attempt_outcome.py` and `services/api/tests/test_board_inputs.py`.
+- Stored runs keep their recorded names; historical repair is separate (`STA-1521`).
+- Not verified: no live platform trial, Docker trial or Batch trial has run on `c3ed93c3`.

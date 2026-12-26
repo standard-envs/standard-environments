@@ -562,6 +562,47 @@ def test_an_unclassified_or_lasting_api_error_stays_an_environment_error(
     assert failure is not None and failure.code == AGENT_ENVIRONMENT_ERROR
 
 
+def test_stream_cuts_auto_retry_while_usage_limits_stay_manual() -> None:
+    """Stream cuts map to auto-retried `provider_unavailable` (including after output),
+    whereas Claude usage limits stay manual-only `agent_environment_error`."""
+    from ge_core.harbor.attempt_outcome import (
+        AGENT_ENVIRONMENT_ERROR,
+        PROVIDER_UNAVAILABLE,
+        classify_agent_record,
+    )
+    from ge_core.retry_policy import retries_automatically, retry_policy_row
+
+    cut = classify_agent_record(
+        {
+            "exception_info": {
+                "exception_type": "ApiConnectionClosedError",
+                "exception_message": "Command failed (exit 1): codex",
+            }
+        }
+    )
+    assert cut is not None
+    assert (cut.phase, cut.code, cut.retryable) == ("agent", PROVIDER_UNAVAILABLE, True)
+    assert retries_automatically(cut.code, cut.phase)
+    row = retry_policy_row(cut.code, cut.phase)
+    assert row is not None and row.after_trial
+
+    limit = classify_agent_record(
+        {
+            "exception_info": {
+                "exception_type": "ApiUsageLimitError",
+                "exception_message": "Command failed (exit 1): claude",
+            }
+        }
+    )
+    assert limit is not None
+    assert (limit.phase, limit.code, limit.retryable) == (
+        "agent",
+        AGENT_ENVIRONMENT_ERROR,
+        True,
+    )
+    assert not retries_automatically(limit.code, limit.phase)
+
+
 def test_a_verifier_that_never_judged_names_the_zero_as_no_answer() -> None:
     from ge_core.harbor.attempt_outcome import NO_ANSWER, classify_score_reason
 
@@ -1378,6 +1419,71 @@ def test_a_refusal_with_no_model_call_stays_failed():
     failure = classify_agent_phase(no_calls, graded_error=True)
     assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS
     assert classify_agent_phase(_REFUSED_AGENT, graded_error=True) is None
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["local", "split"])
+def test_a_zero_token_gemini_filter_refusal_scores_zero_only_with_call_evidence(
+    split: bool,
+) -> None:
+    """Zero-token `AgentSafetyRefusalError` scores 0 `refusal` with a model-named ATIF
+    step; without one or with zero gateway calls it fails `agent_no_model_calls`."""
+    from ge_core.harbor.attempt_outcome import (
+        graded_agent_error,
+        refusal_scored_zero,
+        trajectory_model_calls,
+    )
+    from ge_core.harbor.error_policy import retry_can_help
+
+    zero_refused_agent: dict[str, Any] = {
+        "agent_execution": {"finished_at": "2026-11-19T12:00:00Z"},
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "exception_info": {
+            "exception_type": "AgentSafetyRefusalError",
+            "exception_message": "This request was blocked by Gemini's filters.",
+        },
+    }
+    if split:
+        trial_result: dict[str, Any] = dict(_SPLIT_GRADE)
+        agent_record: dict[str, Any] | None = zero_refused_agent
+        phase_target: dict[str, Any] = zero_refused_agent
+    else:
+        trial_result = {**_SPLIT_GRADE, **zero_refused_agent}
+        agent_record = None
+        phase_target = trial_result
+
+    calls = trajectory_model_calls(
+        {
+            "steps": [
+                {
+                    "source": "agent",
+                    "model_name": "gemini/gemini-4-neon",
+                    "message": "This request was blocked by Gemini's filters.",
+                }
+            ]
+        }
+    )
+    assert calls == 1
+    assert (
+        classify_agent_phase(
+            phase_target, graded_error=True, trajectory_model_calls=calls
+        )
+        is None
+    )
+    assert graded_agent_error(trial_result, agent_record=agent_record)
+    assert refusal_scored_zero(trial_result, agent_record=agent_record)
+    assert not retry_can_help("AgentSafetyRefusalError")
+
+    for kwargs in (
+        {"trajectory_model_calls": None},
+        {"trajectory_model_calls": 0},
+        {"trajectory_model_calls": 1, "gateway_requests": 0},
+    ):
+        failure = classify_agent_phase(phase_target, graded_error=True, **kwargs)
+        assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS
 
 
 @pytest.mark.parametrize("gateway_requests", [0, None])

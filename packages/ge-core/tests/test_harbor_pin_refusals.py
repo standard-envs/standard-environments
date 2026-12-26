@@ -630,3 +630,161 @@ async def test_the_pinned_harbor_scores_a_codex_timeout_after_a_stop_0(
     assert trial.result.exception_info.exception_type == "AgentSafetyRefusalError"
     assert trial.result.verifier_result.rewards == {"reward": 0}
     assert trial._run_separate_verifier.await_count == 0
+
+
+_GEMINI_FILTER_NOTICE = (
+    "This request was blocked by Gemini's filters. They can occasionally trigger "
+    "by mistake on safe coding, security, or biology-related queries. Please try "
+    "rephrasing your prompt. You can [send feedback]"
+    "(https://aistudio.google.com/docs/troubleshooting#file-bug) or read more about "
+    "[our policies here](https://policies.google.com/terms/generative-ai/use-policy).\n"
+)
+_GEMINI_ZERO_USAGE = {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "cache_read_tokens": 0,
+    "total_tokens": 0,
+}
+
+
+def _agy_filter_stream(**changes: Any) -> str:
+    """One-turn zero-token Antigravity SUCCESS result carrying the Gemini notice."""
+    payload = {
+        "conversation_id": "c1",
+        "status": "SUCCESS",
+        "num_turns": 1,
+        "usage": _GEMINI_ZERO_USAGE,
+        "response": _GEMINI_FILTER_NOTICE,
+        **changes,
+    }
+    return (
+        '{"event":"init"}\n' + json.dumps({"event": "result", "result": payload}) + "\n"
+    )
+
+
+def _agy_environment(tmp_path: Path, stream: str, notice: str) -> AsyncMock:
+    """Mock sandbox that emits *stream* and writes the model's trajectory record."""
+    from harbor.environments.base import ExecResult
+
+    async def execute(command: str, **_: Any) -> ExecResult:
+        """Supply the stream at launch and a model-named transcript on collection."""
+        stdout = ""
+        if "--output-format stream-json" in command:
+            stdout = stream
+            (tmp_path / "antigravity-stream.jsonl").write_text(stream)
+        elif "transcript_full.jsonl" in command:
+            record = {
+                "type": "PLANNER_RESPONSE",
+                "source": "MODEL",
+                "step_index": 1,
+                "status": "DONE",
+                "content": notice,
+            }
+            (tmp_path / "antigravity-cli.trajectory.jsonl").write_text(
+                json.dumps(record)
+            )
+        return ExecResult(return_code=0, stdout=stdout, stderr="")
+
+    environment = AsyncMock()
+    environment.default_user = "agent"
+    environment.task_env_config.env = {}
+    environment.exec.side_effect = execute
+    return environment
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        _GEMINI_FILTER_NOTICE,
+        _GEMINI_FILTER_NOTICE.replace(
+            "aistudio.google.com", "ai.google.dev/gemini-api"
+        ),
+    ],
+    ids=["aistudio", "ai-dev"],
+)
+async def test_the_pinned_antigravity_raises_the_refusal_for_a_gemini_filter_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, notice: str
+) -> None:
+    """A one-turn zero-token Gemini filter SUCCESS raises `AgentSafetyRefusalError`
+    while keeping the model-named ATIF step for GE's call-evidence check (#153)."""
+    from harbor.agents.installed.antigravity_cli import AntigravityCli
+    from harbor.agents.installed.base import AgentSafetyRefusalError
+    from harbor.models.agent.context import AgentContext
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    for name in ("ANTIGRAVITY_AUTH_JSON_PATH", "GEMINI_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    agent = AntigravityCli(logs_dir=tmp_path, model_name="gemini/gemini-4-neon")
+    stream = _agy_filter_stream(response=notice)
+    environment = _agy_environment(tmp_path, stream, notice)
+    context = AgentContext()
+
+    with pytest.raises(AgentSafetyRefusalError, match="blocked by Gemini's filters"):
+        await agent.run("solve the task", environment, context)
+
+    agent.populate_context_post_run(context)
+    trajectory = json.loads((tmp_path / "trajectory.json").read_text())
+    assert len(trajectory["steps"]) == 1
+    assert trajectory["steps"][0]["source"] == "agent"
+    assert trajectory["steps"][0]["model_name"] == "gemini/gemini-4-neon"
+    assert context.n_input_tokens == context.n_output_tokens == 0
+
+
+@pytest.mark.parametrize(
+    "stream",
+    [
+        _agy_filter_stream(response="Done."),
+        _agy_filter_stream(usage={**_GEMINI_ZERO_USAGE, "output_tokens": 1}),
+        _agy_filter_stream(
+            usage={k: 0 for k in _GEMINI_ZERO_USAGE if k != "thinking_tokens"}
+        ),
+        _agy_filter_stream(num_turns=2),
+        _agy_filter_stream(status="ERROR"),
+    ],
+    ids=["ordinary", "nonzero-output", "missing-usage-key", "two-turns", "error"],
+)
+async def test_the_pinned_antigravity_leaves_non_filter_success_unraised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stream: str
+) -> None:
+    """Only an exact one-turn zero-token Gemini filter notice raises (#153)."""
+    from harbor.agents.installed.antigravity_cli import AntigravityCli
+    from harbor.models.agent.context import AgentContext
+
+    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+    for name in ("ANTIGRAVITY_AUTH_JSON_PATH", "GEMINI_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    agent = AntigravityCli(logs_dir=tmp_path, model_name="gemini/gemini-4-neon")
+    environment = _agy_environment(tmp_path, stream, "Done.")
+
+    await agent.run("solve the task", environment, AgentContext())
+
+
+async def test_the_pinned_harbor_scores_an_antigravity_gemini_filter_block_0(
+    tmp_path: Path,
+) -> None:
+    """A Gemini filter refusal scores 0 without calling the verifier and is not
+    retryable (#153)."""
+    from harbor.agents.installed.antigravity_cli import AntigravityCli
+    from harbor.agents.installed.base import AgentSafetyRefusalError
+    from harbor.models.task.verifier_mode import VerifierEnvironmentMode
+
+    from ge_core.harbor.error_policy import retry_can_help
+
+    trial = _single_step_trial(
+        tmp_path,
+        AgentSafetyRefusalError(_GEMINI_FILTER_NOTICE.strip()),
+        AntigravityCli(logs_dir=tmp_path, model_name="gemini/gemini-4-neon"),
+    )
+
+    with patch(
+        "harbor.trial.single_step.resolve_task_verifier_mode",
+        return_value=VerifierEnvironmentMode.SEPARATE,
+    ):
+        await trial._run_agent()
+        await trial._run_verifier()
+
+    assert trial.result.exception_info.exception_type == "AgentSafetyRefusalError"
+    assert trial.result.verifier_result.rewards == {"reward": 0}
+    assert trial._run_separate_verifier.await_count == 0
+    assert not retry_can_help("AgentSafetyRefusalError")

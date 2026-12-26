@@ -85,10 +85,10 @@ dependencies = [
     # (`safety_stop_event`, harbor-patches#100) into its own log only takes its own trial to 0, the
     # lowest grade. Harbor's verdict for a refusal is never above 0 (`ungraded_verdict`, #99), so
     # no stop event, the `informational` one included, can raise a score or reach another trial.
-    # Pinned at patched/v0.28.0 through harbor-patches#152: container records work on Alpine, and
-    # agy and Grok sign-in files are in the container only while a prompt runs (#150).
-    "harbor[dspy] @ git+https://github.com/standard-envs/harbor-patches@cc4caceca7dcbfc393be3259daa95d1e69bd2b26",
-    "harbor-rewardkit @ git+https://github.com/standard-envs/harbor-patches@cc4caceca7dcbfc393be3259daa95d1e69bd2b26#subdirectory=packages/rewardkit",
+    # Pinned at patched/v0.28.0 through harbor-patches#153 and #155: cancelled cleanup
+    # commands get a 60 s deadline (#155); Codex/agy cuts, Claude limits and Gemini blocks (#153).
+    "harbor[dspy] @ git+https://github.com/standard-envs/harbor-patches@c3ed93c3f929eea97e677164ef53fa744bcdcb7b",
+    "harbor-rewardkit @ git+https://github.com/standard-envs/harbor-patches@c3ed93c3f929eea97e677164ef53fa744bcdcb7b#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "pathspec==1.1.1",

@@ -1,0 +1,35 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "agent5/sta-1519-harbor-pin"
+  at: "2026-12-26T14:03:28.396978Z"
+  kind: reread
+  status: pass
+  method: "Read the added/edited passages against harbor-patches cc4cacec..c3ed93c3 (cancel_deadline.py:1-27, base.py:1176-1196, junie.py:650-661,820-831, tmux_session.py:705-712, codex.py:539-547, antigravity_cli.py:106-146,347-353,2159-2160, claude_code.py:295-302), packages/ge-core/src/ge_core/harbor/attempt_outcome.py, error_policy.py, retry_policy.py, services/api/src/ge_api/services/board_inputs.py, uv.lock diff (+5/-5), and the 4 test files. The rest of each note was not re-read."
+  details: "Records pin move cc4cacec to c3ed93c3 (harbor-patches#155 cancelled-exec-deadline and #153 stream cuts, Claude weekly/5-hour limits, and Antigravity Gemini filter refusals; STA-1519)."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "agent5/sta-1519-harbor-pin"
+  at: "2026-12-26T14:03:28.396978Z"
+  kind: reread
+  status: pass
+  method: "Read the added/edited passages against harbor-patches cc4cacec..c3ed93c3 (cancel_deadline.py:1-27, base.py:1176-1196, junie.py:650-661,820-831, tmux_session.py:705-712, codex.py:539-547, antigravity_cli.py:106-146,347-353,2159-2160, claude_code.py:295-302), packages/ge-core/src/ge_core/harbor/attempt_outcome.py, error_policy.py, retry_policy.py, services/api/src/ge_api/services/board_inputs.py, uv.lock diff (+5/-5), and the 4 test files. The rest of each note was not re-read."
+  details: "Records pin move cc4cacec to c3ed93c3 (harbor-patches#155 cancelled-exec-deadline and #153 stream cuts, Claude weekly/5-hour limits, and Antigravity Gemini filter refusals; STA-1519)."
+- note: "okf/runbooks/harbor-update.md"
+  by: "agent5/sta-1519-harbor-pin"
+  at: "2026-12-26T14:03:30.289825Z"
+  kind: reread
+  status: pass
+  method: "Read the edited test_harbor_pin_refusals.py table row against packages/ge-core/tests/test_harbor_pin_refusals.py (lines 635-790) and scripts/run_touched_tests.py (HARBOR_READERS). The rest of the runbook was not re-read after the edit."
+  details: "Adds Antigravity Gemini filter block refusal check (harbor-patches#153) to the test_harbor_pin_refusals.py HARBOR_READERS row."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent5/sta-1519-harbor-pin"
+  at: "2026-12-26T14:03:32.194964Z"
+  kind: reread
+  status: pass
+  method: "Read the edited rule 4 paragraph (lines 4056-4080) against board_inputs.class_of_failure (lines 91-125), error_policy.platform_ended (lines 72-83), and services/api/tests/test_board_inputs.py (lines 213-319). The rest of the note was not re-read."
+  details: "Notes that pin c3ed93c3 (STA-1519) records Codex/Antigravity stream disconnects as ApiConnectionClosedError and Claude weekly/5-hour limits as ApiUsageLimitError, classified as system under rule 4 for new runs while stored runs keep their recorded kind."
+- note: "okf/architectures/campaigns.md"
+  by: "agent5/sta-1519-harbor-pin"
+  at: "2026-12-26T14:03:34.117926Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ran uncut rg over okf/architectures/campaigns.md for ApiConnectionClosedError, ApiUsageLimitError, AgentSafetyRefusalError, ERROR_PATTERNS, failure_class, platform_ended, STA-1512, class_of_failure, and UNTOLD_CAUSE_TYPES (exit 1, zero matches). The rest of the note was not read."
+  details: "Dependency-only (STA-1519): analyze-board.md added one sentence on pin c3ed93c3 error kinds under rule 4; campaigns.md text was not changed."

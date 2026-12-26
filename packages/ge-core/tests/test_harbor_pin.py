@@ -1056,3 +1056,212 @@ async def test_pinned_harbor_muse_code_installs_without_the_model_host(
 
     assert artifact in commands[-1]
     assert not [command for command in commands if "meta.ai" in command]
+
+
+_CODEX_DISCONNECT = (
+    "stream disconnected before completion: Transport error: network error: "
+    "error decoding response body"
+)
+_AGY_TCP_RESET = (
+    'AGY_ERROR: {"short_error":"agent executor error: generating and executing: '
+    r"stream reading error: read tcp 192.0.2.1:54321-\u003e192.0.2.2:443: "
+    'read: connection reset by peer","status":"UNKNOWN","error_code":2,'
+    '"code_kind":"grpc","retryable":true,"error_id":"traj-1"}'
+)
+_AGY_IDLE_TIMEOUT = (
+    'AGY_ERROR: {"short_error":"agent executor error: generating and executing: '
+    'stream reading error: stream idle timeout (5m0s): context deadline exceeded",'
+    '"status":"DEADLINE_EXCEEDED","error_code":4,"code_kind":"grpc","retryable":true}'
+)
+
+
+@pytest.mark.parametrize(
+    ("harness", "stdout", "stderr", "expected_name"),
+    [
+        (
+            "codex",
+            json.dumps({"type": "thread.started", "thread_id": "t1"})
+            + "\n"
+            + json.dumps(
+                {"type": "turn.failed", "error": {"message": _CODEX_DISCONNECT}}
+            )
+            + "\n",
+            "",
+            "ApiConnectionClosedError",
+        ),
+        (
+            "codex",
+            json.dumps({"type": "thread.started", "thread_id": "t1"})
+            + "\n"
+            + json.dumps({"type": "error", "message": _CODEX_DISCONNECT})
+            + "\n",
+            "",
+            "NonZeroAgentExitCodeError",
+        ),
+        ("agy", "", "err\n" + _AGY_TCP_RESET + "\n", "ApiConnectionClosedError"),
+        (
+            "agy",
+            "err\n" + _AGY_TCP_RESET.replace(r"\u003e", ">") + "\n",
+            "",
+            "ApiConnectionClosedError",
+        ),
+        (
+            "agy",
+            "",
+            _AGY_TCP_RESET.replace("true", "false") + "\n",
+            "NonZeroAgentExitCodeError",
+        ),
+        ("agy", "", _AGY_IDLE_TIMEOUT + "\n", "ApiResponseStalledError"),
+    ],
+    ids=[
+        "codex-turn-failed-disconnect",
+        "codex-reconnect-only-control",
+        "agy-grpc-reset-escaped",
+        "agy-grpc-reset-unescaped",
+        "agy-nonretryable-reset-control",
+        "agy-idle-timeout-control",
+    ],
+)
+def test_the_pin_reads_codex_and_antigravity_stream_cuts_as_transient(
+    tmp_path: Path, harness: str, stdout: str, stderr: str, expected_name: str
+) -> None:
+    """Codex disconnects and retryable Antigravity TCP resets classify as transient
+    `ApiConnectionClosedError`; idle timeouts stay `ApiResponseStalledError` (#153)."""
+    from harbor.agents.installed.antigravity_cli import AntigravityCli
+    from harbor.agents.installed.codex import Codex
+
+    from ge_core.harbor.attempt_outcome import (
+        PROVIDER_UNAVAILABLE,
+        TRANSIENT_AGENT_EXCEPTIONS,
+    )
+
+    if harness == "codex":
+        agent: Any = Codex(logs_dir=tmp_path, model_name="openai/gpt-6-astra")
+        result = SimpleNamespace(return_code=1, stdout=stdout, stderr=stderr)
+        error = agent._classify_exec_error("codex exec --json", result)
+    else:
+        agent = AntigravityCli(
+            logs_dir=tmp_path, model_name="antigravity/gemini-4-argon"
+        )
+        result = SimpleNamespace(return_code=3, stdout=stdout, stderr=stderr)
+        error = agent._classify_exec_error("agy --prompt hi", result)
+
+    assert type(error).__name__ == expected_name
+    if expected_name in {"ApiConnectionClosedError", "ApiResponseStalledError"}:
+        assert TRANSIENT_AGENT_EXCEPTIONS[expected_name] == PROVIDER_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("events", "expected_name"),
+    [
+        (
+            [
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "is_error": True,
+                    "result": "You've hit your weekly limit · resets Dec 2, 12am (UTC)",
+                }
+            ],
+            "ApiUsageLimitError",
+        ),
+        (
+            [
+                {"type": "assistant", "error": "rate_limit", "message": {}},
+                {"type": "error", "error": "rate_limit"},
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "is_error": True,
+                    "result": "You've hit your weekly limit · resets Dec 2, 12am (UTC)",
+                },
+            ],
+            "ApiUsageLimitError",
+        ),
+        (
+            [
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "is_error": True,
+                    "result": "You've hit your 5-hour limit · resets 12:50am (UTC)",
+                }
+            ],
+            "ApiUsageLimitError",
+        ),
+        (
+            [
+                {"type": "assistant", "error": "rate_limit", "message": {}},
+                {"type": "error", "error": "rate_limit"},
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "is_error": True,
+                    "result": "You've hit your 5-hour limit · resets 12:50am (UTC)",
+                },
+            ],
+            "ApiUsageLimitError",
+        ),
+        (
+            [
+                {
+                    "type": "system",
+                    "subtype": "model_refusal_fallback",
+                    "trigger": "refusal",
+                    "direction": "retry",
+                    "api_refusal_category": "bio",
+                    "content": "Sonnet 5.5's safeguards flagged this message.",
+                },
+                {
+                    "type": "result",
+                    "subtype": "success",
+                    "is_error": True,
+                    "result": "You've hit your 5-hour limit · resets 12:50am (UTC)",
+                },
+            ],
+            "AgentSafetyRefusalError",
+        ),
+    ],
+    ids=[
+        "weekly-bare",
+        "weekly-after-rate-limit",
+        "five-hour-bare",
+        "five-hour-after-rate-limit",
+        "safety-refusal-precedence",
+    ],
+)
+def test_the_pin_reads_claude_usage_limits_as_manual_usage_limit(
+    tmp_path: Path, events: list[dict[str, Any]], expected_name: str
+) -> None:
+    """Claude weekly and 5-hour limits classify as `ApiUsageLimitError` (manual retry),
+    while an earlier safety stop still takes precedence (#153)."""
+    from harbor.agents.installed.claude_code import ClaudeCode
+
+    from ge_core.harbor.attempt_outcome import (
+        AGENT_ENVIRONMENT_ERROR,
+        TRANSIENT_AGENT_EXCEPTIONS,
+        classify_agent_record,
+    )
+    from ge_core.retry_policy import retries_automatically
+
+    stdout = "".join(json.dumps(event) + "\n" for event in events)
+    agent = ClaudeCode(logs_dir=tmp_path, model_name="anthropic/claude-fable-5-2")
+    result = SimpleNamespace(return_code=1, stdout=stdout, stderr="")
+    error = agent._classify_exec_error(
+        "claude --verbose --output-format=stream-json --print", result
+    )
+
+    assert type(error).__name__ == expected_name
+    if expected_name == "ApiUsageLimitError":
+        assert expected_name not in TRANSIENT_AGENT_EXCEPTIONS
+        failure = classify_agent_record(
+            {
+                "exception_info": {
+                    "exception_type": expected_name,
+                    "exception_message": str(error),
+                }
+            }
+        )
+        assert failure is not None
+        assert (failure.code, failure.retryable) == (AGENT_ENVIRONMENT_ERROR, True)
+        assert not retries_automatically(failure.code, failure.phase)
