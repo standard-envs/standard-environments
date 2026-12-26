@@ -647,7 +647,7 @@ export function Workbench({
           ) : !showRunSetup && activeTrial ? (
             <TranscriptReadContext.Provider value={transcriptRead}>
             <ModuleHost
-              key={`${drawKey}:${run.job?.id ?? ""}`}
+              key={run.job?.id}
               reopenKey={String(runHasError)}
               initialTabId={runHasError ? "wb-logs" : task.liveLog && !(sourceJobTerminal && retainedTrial) ? "wb-live-log" : undefined}
               layout={workbenchLayout}
