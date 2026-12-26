@@ -128,7 +128,20 @@ function show(shape: Shape = {}) {
   const folder = { folder_id: WF, owner_id: USER, name: "checkout-flow", created_at: "2026-12-04T10:00:00Z" };
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([folder]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...folder, groups: [], refinement: { repository: null } });
-  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(shape.runs ?? []);
+  const byLane = new Map<string, WorkflowRun[]>();
+  for (const run of shape.runs ?? []) {
+    const list = byLane.get(run.lane) ?? [];
+    list.push(run);
+    byLane.set(run.lane, list);
+  }
+  vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue(
+    [...byLane.entries()].map(([name, list]) => ({
+      name,
+      runs: list.length,
+      newest: list[0]!,
+      has_open_run: list.some((item) => item.ended_at === null),
+    })),
+  );
   const { Wrapper } = liveWrapper();
   render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
   return made;
@@ -316,7 +329,7 @@ it("shows someone who may not act the group and no button or box", async () => {
 
 it("draws no card for a workflow that never grouped a lane", async () => {
   show({ group: null, actions: [], lanes: [lane("billing", { grouping: "off" })] });
-  expect(await screen.findByRole("region", { name: "billing lane" })).toBeInTheDocument();
+  expect(await screen.findByRole("listitem", { name: "billing lane" })).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Master plan" })).toBeNull();
 });
 
@@ -373,6 +386,30 @@ it("says what each master drew from, and folds the earlier ones", async () => {
     `/tasks/workflows/${WF}/rounds/m1`,
   ]);
   expect(within(shown).getByText("1 earlier master")).toBeInTheDocument();
+});
+
+it("resolves master source labels and offered plan names from run_name without loaded runs", async () => {
+  const made = show({
+    lanes: [lane("billing"), lane("docs")],
+    rounds: [
+      round("b1", "billing", 90, { run_name: "older-billing-run" }),
+      round("d1", "docs", 80, { run_name: "older-docs-run" }),
+      master("m1", 2, [{ lane: "billing", run: "f-b1", run_name: "older-billing-run", round: "b1" }, { lane: null, run: null, round: "m0" }]),
+    ],
+    runs: [],
+  });
+  const shown = await card();
+  expect(shown).toHaveTextContent("Drawn from billing (older-billing-run) · An earlier master plan");
+  await userEvent.click(within(shown).getByRole("button", { name: "Plan the master again…" }));
+  const boxes = within(shown).getAllByRole("checkbox");
+  expect(boxes.map((box) => box.closest("label")?.textContent)).toEqual([
+    "billing older-billing-run · plan done 1h ago",
+    "docs older-docs-run · plan done 1h ago",
+    "Master of group 2 · plan done 15m ago",
+  ]);
+  await userEvent.click(boxes[0]);
+  await userEvent.click(within(shown).getByRole("button", { name: "Plan the master again from the ticked plans" }));
+  await waitFor(() => expect(made.presses).toEqual([{ to: "/replan", body: { n: 3, rounds: ["b1"] } }]));
 });
 
 it("says why the group before this one had no master", async () => {

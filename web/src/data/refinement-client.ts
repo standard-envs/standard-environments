@@ -96,16 +96,17 @@ const stageSchema = z.object({
 function stagesOf(stages: z.infer<typeof stageSchema>[]): RefinementStage[] {
   return stages.map((stage) => ({ label: stage.label, status: stage.status, startedAt: stage.started_at, endedAt: stage.ended_at }));
 }
+/** A round's run: its folder, which the service knows it by, and the app's own name where it has one. */
+const runFields = { lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional() };
 const roundSchema = z.object({
   id: z.string(),
   // "lane", "master" or "custom".
   kind: z.string(),
-  run: z.string().nullable(),
+  ...runFields,
   group: z.number().nullable(),
   /** The rounds a master planned from; an earlier master among them has no lane. */
-  sources: z.array(z.object({ lane: z.string().nullable(), run: z.string().nullable(), round: z.string() })),
+  sources: z.array(z.object({ ...runFields, round: z.string() })),
   workflow: z.string().nullable(),
-  lane: z.string().nullable(),
   status: z.string(),
   created_at: z.string().nullable(),
   retry_of: z.string().nullable(),
@@ -181,8 +182,6 @@ export interface EventSearch {
 }
 
 // One round with its plan, its comments and their words. A version or an answer the service keeps back says why.
-/** A round's run: its folder, which the service knows it by, and the app's own name where it has one. */
-const runFields = { lane: z.string().nullable(), run: z.string().nullable(), run_name: z.string().optional() };
 const roundDocumentSchema = z.object({
   rounds: z.array(z.object({
     ...runFields, kind: z.string(), group: z.number().nullable(), sources: z.array(z.object({ ...runFields, round: z.string() })),
@@ -503,9 +502,16 @@ export interface RefinementRound {
   readonly kind: string;
   /** The run's folder; null on a master. */
   readonly run: string | null;
+  /** The app's own name for *run*, when the workflow read found one. */
+  readonly runName?: string;
   /** The number of the group a master planned. */
   readonly group: number | null;
-  readonly sources: readonly { readonly lane: string | null; readonly run: string | null; readonly round: string }[];
+  readonly sources: readonly {
+    readonly lane: string | null;
+    readonly run: string | null;
+    readonly runName?: string;
+    readonly round: string;
+  }[];
   readonly lane: string | null;
   readonly status: string;
   readonly createdAt: string | null;
@@ -657,8 +663,14 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
           id: round.id,
           kind: round.kind,
           run: round.run,
+          runName: round.run_name,
           group: round.group,
-          sources: round.sources,
+          sources: round.sources.map((source) => ({
+            lane: source.lane,
+            run: source.run,
+            runName: source.run_name,
+            round: source.round,
+          })),
           lane: round.lane,
           status: round.status,
           createdAt: round.created_at,

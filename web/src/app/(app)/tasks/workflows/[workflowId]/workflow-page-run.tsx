@@ -4,10 +4,10 @@ import { Chip } from "@/components/ui/chip";
 import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
 import { reasonText, RoundChip, WorkflowRound } from "@/components/workflow-round";
-import { runFigures } from "@/components/workflow-runs";
+import { EndRun, runFigures } from "@/components/workflow-runs";
 import type { RefinementOutcomes, RefinementRound, RefinementRun, WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
-import { formatRelative } from "@/lib/utils";
+import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 
 import { workflowRoundHref, workflowRunHref } from "../workflow-addresses";
 import { RetryBuild, RunActions } from "./workflow-run-actions";
@@ -23,7 +23,7 @@ const GRADES = [
   ["wrong", "call struck", "calls struck", "Calls struck"],
 ] as const;
 
-/** One finished run: its figures, what the service holds of it once *records* are read, and its owner's buttons. */
+/** One run row on level 3: time, status, link to level 4, figures, End run, and service records when present. */
 export function WorkflowPageRun({ run, records, owned, userId, linked }: {
   run: WorkflowRun;
   records: WorkflowRecords | null;
@@ -35,7 +35,11 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
   const record = records?.runs?.find((each) => each.lane === run.lane && each.folder === run.folder);
   const lane = records?.lanes.find((each) => each.name === run.lane);
   // A workflow the service holds nothing of says so once, above; its runs then say nothing.
-  const unsent = !record && records !== null && (records.workflow !== null || records.lanes.length > 0);
+  const unsent =
+    run.ended_at !== null &&
+    !record &&
+    records !== null &&
+    (records.workflow !== null || records.lanes.length > 0);
   const rounds = (records?.rounds ?? []).filter((round) => record?.rounds.includes(round.id));
   const newest = rounds.find((round) => round.id === record?.round);
   const earlier = rounds
@@ -47,14 +51,25 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
   return (
     <li aria-label={run.name} className="space-y-1 py-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <Link className="min-w-0 break-words text-[12.5px] font-medium" href={workflowRunHref(run.workflow_id, run.run_id)}>
+        <span className="font-mono text-[11px] text-muted">
+          {formatViewerDate(run.ended_at ?? run.started_at)}
+        </span>
+        {run.ended_at === null ? <Chip tone="accent">running</Chip> : null}
+        <Link className="min-w-0 break-words text-[12.5px] font-medium text-accent hover:underline" href={workflowRunHref(run.workflow_id, run.run_id)}>
           {run.name}
         </Link>
         {record ? <RunStatus record={record} round={newest} laneOff={lane?.on === false} /> : null}
         {record && lane?.nextRun === run.folder ? <Chip>Next to refine</Chip> : null}
+        {owned && run.ended_at === null ? (
+          <span className="ml-auto">
+            <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} />
+          </span>
+        ) : null}
       </div>
       <p className="font-mono text-[10.5px] text-faint">
-        {run.ended_at ? `ended ${formatRelative(run.ended_at)} · ` : ""}
+        {run.ended_at
+          ? `ended ${formatRelative(run.ended_at)} · `
+          : `updated ${formatViewerTimestamp(run.last_event_at)} · `}
         {runFigures(run)}
         {record && record.traceFiles > 0 ? ` · ${counted(record.traceFiles, "trace file")}` : ""}
       </p>
@@ -77,7 +92,9 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
         </details>
       ) : null}
       {/* Without records the page can't say what a press would do, so it offers none. */}
-      {owned && records ? <RunActions userId={userId} run={run} record={record} /> : null}
+      {owned && records && run.ended_at !== null ? (
+        <RunActions userId={userId} run={run} record={record} />
+      ) : null}
     </li>
   );
 }

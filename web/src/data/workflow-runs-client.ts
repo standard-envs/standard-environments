@@ -84,6 +84,7 @@ export const workflowLaneListSchema = z.object({
       name: z.string().min(1),
       runs: z.number().int().positive(),
       newest: workflowRunSchema,
+      has_open_run: z.boolean(),
     }),
   ),
 });
@@ -114,8 +115,10 @@ type ParsedWorkflowEvent =
 export const workflowKeys = {
   run: (userId: string, workflowId: string, runId: string) =>
     ["workflow-run", userId, workflowId, runId] as const,
-  runs: (userId: string, workflowId: string) =>
-    ["workflow-runs", userId, workflowId] as const,
+  runs: (userId: string, workflowId: string, lane?: string) =>
+    lane === undefined
+      ? (["workflow-runs", userId, workflowId] as const)
+      : (["workflow-runs", userId, workflowId, lane] as const),
   lanes: (userId: string, workflowId: string) =>
     ["workflow-lanes", userId, workflowId] as const,
 };
@@ -205,14 +208,16 @@ function parseWorkflowFrame(
   }
 }
 
-/** One page of a workflow's runs, newest start first. `before` asks for the next page. */
+/** One page of a workflow's runs, newest start first. `before` pages and `lane` filters one lane. */
 export async function fetchWorkflowRuns(
   workflowId: string,
   before?: string,
   signal?: AbortSignal,
+  lane?: string,
 ): Promise<WorkflowRun[]> {
   const params = new URLSearchParams();
   if (before) params.set("before", before);
+  if (lane !== undefined) params.set("lane", lane);
   const query = params.toString() !== "" ? `?${params.toString()}` : "";
   const response = await fetch(
     `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/runs${query}`,

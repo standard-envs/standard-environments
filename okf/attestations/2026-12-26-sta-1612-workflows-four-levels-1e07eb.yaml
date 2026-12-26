@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1612-workflows-four-levels"
+  at: "2026-12-26T05:37:17.994072Z"
+  kind: reread
+  status: pass
+  method: "Read updated workflow navigation paragraph (lines 798-818) against web/src/components/agent-traces.tsx, workflow-lane-row.tsx, workflow-page.tsx, lanes/[lane]/lane-page.tsx, workflow-page-run.tsx, workflow-run.tsx, workflow-runs.tsx, and workflow-runs-client.ts; rest of trace-data.md was not re-read."
+  details: "Four-level Workflows navigation (levels 1-4), lazy live reads at level 4 only, encoded lane names, and preserved collected link"
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1612-workflows-four-levels"
+  at: "2026-12-26T07:20:27.614800Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md lines 280-315 against services/api/src/ge_api/docs_seed/tasks.json line 90; rest of docs-authoring.md was not re-read."
+  details: "Updated tasks-agent-traces-workflow-page subsection for four-level Workflows navigation, Stored: app counts, has_open_run hide-off rule, and uploads preserved while lanes load or fail."

@@ -1006,3 +1006,43 @@ async def test_a_masters_sources_are_named_by_one_read(world: Presses) -> None:
     drew = [each.get("run_name") for each in answer.json()["rounds"][0]["sources"]]
     assert drew == ["nightly", "live", None]
     assert reads[0] == reads[1]
+
+
+async def test_the_workflow_read_names_rounds_and_sources_in_one_read(
+    world: Presses,
+) -> None:
+    """Break: L2 drops older run names or queries once per round/source."""
+    rounds = [
+        {"lane": "mac", "run": "f-nightly"},
+        {"lane": "mac", "run": "f-nightly"},
+        {
+            "lane": None,
+            "run": None,
+            "sources": [
+                {"lane": "mac", "run": "f-nightly", "round": "r1"},
+                {"lane": "mac", "run": "f-live", "round": "r2"},
+                {"lane": "linux", "run": "f-nightly", "round": "r3"},
+                {"lane": None, "run": None, "round": "m1"},
+            ],
+        },
+    ]
+    world.answer = lambda _r: httpx.Response(200, json={"rounds": rounds})
+    world.store.log.clear()
+    answer = await world.get(OWNER, ONE)
+    answered = answer.json()["rounds"]
+    assert answer.status_code == 200
+    assert [each.get("run_name") for each in answered] == ["nightly", "nightly", None]
+    assert [each["run"] for each in answered] == ["f-nightly", "f-nightly", None]
+    assert [each.get("run_name") for each in answered[-1]["sources"]] == [
+        "nightly",
+        "live",
+        None,
+        None,
+    ]
+    assert [each["run"] for each in answered[-1]["sources"]] == [
+        "f-nightly",
+        "f-live",
+        "f-nightly",
+        None,
+    ]
+    assert world.store.log == ["read", "commit", "call", "read"]

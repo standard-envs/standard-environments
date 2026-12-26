@@ -124,12 +124,14 @@ async def get_refinement(
     workflow_id: UUID,
     workflow: OneWorkflow,
     principal: CurrentUser,
+    session: DbSession,
     refinement: Refinement,
 ) -> dict[str, Any]:
     """The service's document for one workflow, with empty lists when it has none."""
-    return await refinement.read(
+    document = await refinement.read(
         principal.user_id, workflow, f"/v1/workflows/{workflow_id}"
     )
+    return await _with_run_names(session, workflow_id, document)
 
 
 NO_SUCH_PLAN = "Plan not found"
@@ -150,7 +152,8 @@ async def _with_run_names(
         if at.get("lane") and at.get("run")
     ]
     if kept:
-        names = await run_names(session, workflow_id, [at["run"] for at in kept])
+        folders = list(dict.fromkeys(at["run"] for at in kept))
+        names = await run_names(session, workflow_id, folders)
         for at in kept:
             if name := names.get((at["lane"], at["run"])):
                 at["run_name"] = name

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 
 import type { Transcript } from "@/contracts";
 import { Chip } from "@/components/ui/chip";
+import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { useZipDownload } from "@/components/workflow-download";
 import { EndRun } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -31,6 +32,7 @@ import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
 import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { tasksSectionHref } from "../../../../tasks-sections";
+import { workflowHref, workflowLaneHref } from "../../../workflow-addresses";
 
 /** Props for the client workflow run view. */
 export interface WorkflowRunViewProps {
@@ -265,50 +267,63 @@ function WorkflowRunBody({
 
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
-      <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Link
-          className="button-secondary"
-          href={collected ? pluginSettingsHref("workflow-refinement") : tasksSectionHref("workflows")}
-        >
-          {collected ? "Workflow refinement" : "Workflows"}
-        </Link>
-        <h1 className="text-[15px] font-medium">{run.data.name}</h1>
-        <RunStatusChip ended={run.data.ended_at !== null} />
-        <span className="font-mono text-[10.5px] text-muted">{run.data.lane}</span>
-        <span className="font-mono text-[10.5px] text-faint">
-          {formatViewerDate(run.data.started_at)}
-          {" · "}
-          {run.data.session_count === 1 ? "1 session" : `${run.data.session_count} sessions`}
-          {" · "}
-          {run.data.step_count === 1 ? "1 step" : `${run.data.step_count} steps`}
-          {run.data.total_tokens !== null
-            ? ` · ${run.data.total_tokens.toLocaleString()} tokens`
-            : ""}
-          {formatWorkflowRunCostParts(run.data).map((part) => ` · ${part}`).join("")}
-          {" · "}
-          {run.data.ended_at
-            ? `ended ${formatRelative(run.data.ended_at)}`
-            : `updated ${formatViewerTimestamp(run.data.last_event_at)}`}
-        </span>
-        {owned && run.data.ended_at === null ? (
-          <EndRun
-            workflowId={workflowId}
-            lane={run.data.lane}
-            name={run.data.name}
-            onEnded={() => void run.refetch()}
+      <header className="space-y-1.5 border-b border-border px-4 py-3">
+        {collected ? null : (
+          <WorkflowCrumbs
+            items={[
+              { label: "Workflows", href: tasksSectionHref("workflows") },
+              { label: folder.data?.name ?? "Workflow", href: workflowHref(workflowId) },
+              { label: run.data.lane, href: workflowLaneHref(workflowId, run.data.lane) },
+            ]}
           />
-        ) : null}
-        {sourceUrl ? (
-          <a
-            className="button-secondary ml-auto"
-            href={sourceUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Source
-          </a>
-        ) : null}
-        {collected ? <CollectedRunDownload runId={runId} name={run.data.name} /> : null}
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          {collected ? (
+            <Link
+              className="button-secondary"
+              href={pluginSettingsHref("workflow-refinement")}
+            >
+              Workflow refinement
+            </Link>
+          ) : null}
+          <h1 className="text-[15px] font-medium">{run.data.name}</h1>
+          <RunStatusChip ended={run.data.ended_at !== null} />
+          {collected ? <span className="font-mono text-[10.5px] text-muted">{run.data.lane}</span> : null}
+          <span className="font-mono text-[10.5px] text-faint">
+            {formatViewerDate(run.data.started_at)}
+            {" · "}
+            {run.data.session_count === 1 ? "1 session" : `${run.data.session_count} sessions`}
+            {" · "}
+            {run.data.step_count === 1 ? "1 step" : `${run.data.step_count} steps`}
+            {run.data.total_tokens !== null
+              ? ` · ${run.data.total_tokens.toLocaleString()} tokens`
+              : ""}
+            {formatWorkflowRunCostParts(run.data).map((part) => ` · ${part}`).join("")}
+            {" · "}
+            {run.data.ended_at
+              ? `ended ${formatRelative(run.data.ended_at)}`
+              : `updated ${formatViewerTimestamp(run.data.last_event_at)}`}
+          </span>
+          {owned && run.data.ended_at === null ? (
+            <EndRun
+              workflowId={workflowId}
+              lane={run.data.lane}
+              name={run.data.name}
+              onEnded={() => void run.refetch()}
+            />
+          ) : null}
+          {sourceUrl ? (
+            <a
+              className="button-secondary ml-auto"
+              href={sourceUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Source
+            </a>
+          ) : null}
+          {collected ? <CollectedRunDownload runId={runId} name={run.data.name} /> : null}
+        </div>
       </header>
       {run.isError ? (
         <RunFailure

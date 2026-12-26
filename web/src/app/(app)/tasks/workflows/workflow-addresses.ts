@@ -8,6 +8,11 @@ export function workflowLogHref(workflowId: string): string {
   return `${workflowHref(workflowId)}?view=log`;
 }
 
+/** Where one lane's runs are, under its workflow's page. */
+export function workflowLaneHref(workflowId: string, lane: string): string {
+  return `${workflowHref(workflowId)}/lanes/${encodeURIComponent(lane)}`;
+}
+
 /** Where one run's page is, under its workflow's. */
 export function workflowRunHref(workflowId: string, runId: string): string {
   return `${workflowHref(workflowId)}/runs/${runId}`;

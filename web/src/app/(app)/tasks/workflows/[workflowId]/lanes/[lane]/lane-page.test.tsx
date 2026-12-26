@@ -1,0 +1,821 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as analysesApi from "@/data/analyses-client";
+import { DatasetRequestError } from "@/data/dataset-client";
+import * as tracesApi from "@/data/traces-client";
+import * as runsApi from "@/data/workflow-runs-client";
+import type { WorkflowRun } from "@/data/workflow-runs-client";
+import * as identityStore from "@/lib/identity-store";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
+
+import { WorkflowLaneView } from "./lane-page";
+
+const USER = identityStore.PRESETS.contributor.userId;
+const WF = "f0000000-0000-4000-8000-000000000001";
+
+/** The plugin cards the reader is shown as the app's live rows hold them. */
+const live = vi.hoisted(() => ({ cards: undefined as object[] | undefined }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroPluginCards: (enabled: boolean) => (enabled ? live.cards : undefined),
+}));
+
+/** A time *minutes* before now, as the records write one. */
+const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+
+/** Build a workflow record for level 3 tests. */
+function workflowRecord(over: Record<string, unknown> = {}) {
+  return {
+    id: WF, name: "Rex Agent Teams", status: "idle", own: true, problem: null, lanes: 1, lanes_on: 1, runs: 1, open: 1,
+    master_due: false, hide_off: false, group: null, actions: [], ...over,
+  };
+}
+
+/** Build a lane record for level 3 tests. */
+function laneRecord(name: string, over: Record<string, unknown> = {}) {
+  return {
+    workflow: WF, name, on: true, grouping: "off", status: "waiting", runs: 12, open: 3, next_run: null, latest: null,
+    actions: [], ...over,
+  };
+}
+
+/** Build a run record keyed by lane and folder for level 3 tests. */
+function record(name: string, over: Record<string, unknown> = {}) {
+  return {
+    workflow: WF, lane: "control-plane", name: `f-${name}`, started_at: ago(200), saved_at: ago(190), finished: true,
+    trace_files: 0, refined: false, refined_by: null, refined_at: null, importing_since: null, waiting: null,
+    outcomes: null, board: null, rounds: [], round: null, actions: [], ...over,
+  };
+}
+
+/** Build one stage entry for a refinement round. */
+function stage(label: string, position: number, status: string, started?: string, ended?: string) {
+  return { label, position, status, started_at: started ?? null, ended_at: ended ?? null };
+}
+
+/** Build a lane refinement round fixture. */
+function round(id: string, over: Record<string, unknown> = {}) {
+  return {
+    id, kind: "lane", workflow: WF, lane: "control-plane", run: "f-nightly", created_at: ago(40), status: "planning",
+    grouped: false, retry_of: null, group: null, sources: [],
+    agent: { cli: "claude", model: "made-up-model", effort: "high", own_login: false },
+    stages: [stage("plan", 1, "running", ago(40)), stage("build", 2, "waiting"), stage("pull_request", 3, "waiting")],
+    failure: null, actions: [], ...over,
+  };
+}
+
+/** Build grade counts with *over* and zeros elsewhere. */
+function tally(over: Record<string, number> = {}) {
+  return { outcome: 0, round: 0, finding: 0, reopen: 0, regression: 0, mistake: 0, wrong: 0, ...over };
+}
+
+/** Build a run paired with one round in *status*. */
+function refinedBy(status: string, over: Record<string, unknown> = {}) {
+  return {
+    runs: [record("nightly", { refined: true, refined_by: "loop", refined_at: ago(40), rounds: ["r1"], round: "r1" })],
+    rounds: [round("r1", { status, ...over })],
+  };
+}
+
+/** Build a button action record as returned by the refinement service. */
+function action(id: string, label: string, over: Record<string, unknown> = {}) {
+  return { id, label, enabled: true, why_not: null, input: [], ...over };
+}
+
+/** Build a finished run's refine and mark buttons. */
+function buttons(refine = "Refine this run") {
+  return [action("refine", refine), action("mark_refined", "Refined")];
+}
+
+/** Build one app workflow run row for level 3 tests. */
+function makeLaneRun(id: string, name: string, over: Partial<WorkflowRun> = {}): WorkflowRun {
+  return {
+    run_id: id,
+    workflow_id: WF,
+    lane: "control-plane",
+    folder: `f-${name}`,
+    name,
+    source_url: null,
+    started_at: ago(180),
+    last_event_at: ago(120),
+    ended_at: ago(120),
+    session_count: 2,
+    step_count: 4,
+    total_tokens: 1200,
+    estimated_cost_usd: null,
+    ...over,
+  };
+}
+
+type Answer = { status?: number; body: unknown };
+
+/** Build a full refinement workflow response envelope. */
+function doc(over: { workflows?: unknown[]; lanes?: unknown[]; runs?: unknown[]; rounds?: unknown[] } = {}): Answer {
+  return {
+    status: 200,
+    body: {
+      format: 1,
+      workflows: [workflowRecord()],
+      lanes: [laneRecord("control-plane")],
+      runs: [],
+      rounds: [],
+      ...over,
+    },
+  };
+}
+
+/** Stand in for the app's `/refinement/` routes and record reads and presses. */
+function service(answer: Answer = doc()) {
+  const made = {
+    answer,
+    calls: [] as string[],
+    sent: [] as [string, unknown][],
+    press: null as Answer | Promise<Answer> | null,
+  };
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+    if (!path.startsWith("/refinement/")) throw new Error(`unexpected fetch ${String(input)}`);
+    if ((init?.method ?? "GET") === "POST") {
+      made.sent.push([path, init?.body ? JSON.parse(String(init.body)) : undefined]);
+      const reply = made.press ? await made.press : made.answer;
+      if (reply.status === 0) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200 });
+    }
+    made.calls.push(path);
+    return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
+  }));
+  return made;
+}
+
+/** Render the words of each step of the row's newest round. */
+function steps(withinRow: HTMLElement) {
+  const [newest] = within(withinRow).getAllByRole("list", { name: "Steps" });
+  return within(newest).getAllByRole("listitem").map((item) => item.textContent);
+}
+
+/** Mock folder and run reads and mount level 3 inside the live stream provider. */
+function setup({
+  lane = "control-plane",
+  owner = USER,
+  setUp = false,
+  linked = false,
+  runs = [makeLaneRun("r-1", "nightly")],
+}: {
+  lane?: string;
+  owner?: string;
+  setUp?: boolean;
+  linked?: boolean;
+  runs?: WorkflowRun[];
+} = {}) {
+  const folder = { folder_id: WF, owner_id: owner, name: "Rex Agent Teams", created_at: "2026-12-04T10:00:00Z" };
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
+    ...folder,
+    groups: [],
+    refinement: setUp ? { repository: linked ? ({} as never) : null } : null,
+  });
+  const fetchRuns = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs);
+  const { Wrapper } = liveWrapper();
+  const rendered = render(<WorkflowLaneView workflowId={WF} lane={lane} />, { wrapper: Wrapper });
+  return { fetchRuns, rendered };
+}
+
+beforeEach(() => {
+  installFakeEventSource();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  live.cards = undefined;
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("renders crumbs, dated runs, End run for open owned runs, and no off-state controls when refinement is off", async () => {
+  const made = service();
+  const { fetchRuns } = setup({
+    lane: "control/plane team",
+    runs: [
+      makeLaneRun("r-open", "live-run", { lane: "control/plane team", ended_at: null }),
+      makeLaneRun("r-done", "finished-run", { lane: "control/plane team" }),
+    ],
+  });
+
+  expect(await screen.findByRole("heading", { name: "control/plane team" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
+  expect(screen.getByRole("link", { name: "Rex Agent Teams" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
+  expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+
+  const live = await screen.findByRole("listitem", { name: "live-run" });
+  expect(within(live).getByText("running")).toBeInTheDocument();
+  expect(within(live).getByRole("link", { name: "live-run" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WF}/runs/r-open`,
+  );
+  expect(within(live).getByRole("button", { name: "End run" })).toBeInTheDocument();
+  expect(within(live).queryByRole("button", { name: "Refine this run" })).toBeNull();
+  expect(within(live).queryByRole("checkbox", { name: "Refined" })).toBeNull();
+
+  const done = screen.getByRole("listitem", { name: "finished-run" });
+  expect(within(done).queryByText("running")).toBeNull();
+  expect(within(done).queryByRole("button", { name: "End run" })).toBeNull();
+
+  expect(fetchRuns).toHaveBeenCalledWith(WF, undefined, expect.any(AbortSignal), "control/plane team");
+  expect(made.calls).toEqual([]);
+
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
+  expect(streamSubjects()).toContain(`gateway_calls:${USER}`);
+  expect(streamSubjects()).not.toContain("trace_run:r-open");
+  expect(streamSubjects()).not.toContain("trace_run:r-done");
+});
+
+it("refreshes owned lane gateway cost on gateway_calls and omits it for shared readers", async () => {
+  service();
+  const initialCost = {
+    cost_usd: 0.42,
+    cost_usd_known: 1,
+    call_count: 1,
+    unmatched_session_count: 0,
+    unmatched_estimated_cost_usd: null,
+  };
+  const updatedCost = { ...initialCost, cost_usd: 1.25 };
+  const { fetchRuns } = setup({
+    runs: [makeLaneRun("r-done", "finished-run", { gateway_cost: initialCost })],
+  });
+  const row = await screen.findByRole("listitem", { name: "finished-run" });
+  expect(row).toHaveTextContent("$0.42");
+  await waitFor(() => expect(streamSubjects()).toContain(`gateway_calls:${USER}`));
+  expect(streamSubjects()).not.toContain("trace_run:r-done");
+
+  fetchRuns.mockResolvedValue([makeLaneRun("r-done", "finished-run", { gateway_cost: updatedCost })]);
+  act(() => emitChange([`gateway_calls:${USER}`]));
+  await waitFor(() => expect(row).toHaveTextContent("$1.25"));
+  expect(streamSubjects()).not.toContain("trace_run:r-done");
+
+  cleanup();
+  setup({
+    owner: "someone-else",
+    runs: [makeLaneRun("r-done", "finished-run")],
+  });
+  await screen.findByRole("listitem", { name: "finished-run" });
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
+  expect(streamSubjects()).not.toContain(`gateway_calls:${USER}`);
+  expect(streamSubjects()).not.toContain("trace_run:r-done");
+});
+
+it("hides End run and Settings from a shared reader even when refinement is on", async () => {
+  service(doc(refinedBy("pr_opened")));
+  setup({
+    owner: "someone-else",
+    setUp: true,
+    runs: [makeLaneRun("r-open", "live-run", { ended_at: null })],
+  });
+
+  const live = await screen.findByRole("listitem", { name: "live-run" });
+  expect(within(live).queryByRole("button", { name: "End run" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+});
+
+it("shows Settings for owner when refinement is on and encodes literal percent in lane link", async () => {
+  service();
+  setup({ lane: "a%20b", setUp: true });
+  expect(await screen.findByRole("link", { name: "Settings" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WF}/settings?lane=a%2520b`,
+  );
+});
+
+it("pages runs with the lane filter and cursor when Show more is clicked", async () => {
+  const firstPage = Array.from({ length: 50 }, (_, index) =>
+    makeLaneRun(`r-${index}`, `run-${index}`),
+  );
+  const { fetchRuns } = setup({ runs: firstPage });
+  expect(await screen.findByRole("listitem", { name: "run-0" })).toBeInTheDocument();
+
+  fetchRuns.mockResolvedValueOnce([makeLaneRun("r-50", "run-50")]);
+  await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+
+  expect(await screen.findByRole("listitem", { name: "run-50" })).toBeInTheDocument();
+  expect(fetchRuns).toHaveBeenLastCalledWith(WF, "r-49", expect.any(AbortSignal), "control-plane");
+});
+
+it("shows a building round's steps and updates after a live refinement notice", async () => {
+  const made = service(doc(refinedBy("building", {
+    stages: [
+      stage("plan", 1, "done", ago(60), ago(30)),
+      stage("build", 2, "running", ago(12)),
+      stage("pull_request", 3, "waiting"),
+    ],
+  })));
+  setup({ setUp: true });
+
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByText("Building")).toBeInTheDocument();
+  expect(within(nightly).getByText(/claude · made-up-model · high · 40m ago/)).toBeInTheDocument();
+  expect(steps(nightly)).toEqual(["Plan done 30m ago", "Build running, started 12m ago", "Pull request waiting"]);
+
+  made.answer = doc(refinedBy("pr_opened", {
+    stages: [
+      stage("plan", 1, "done", ago(60), ago(30)),
+      stage("build", 2, "done", ago(12), ago(2)),
+      stage("pull_request", 3, "done", undefined, ago(1)),
+    ],
+  }));
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => emitChange([`refinement:${WF}`]));
+  expect(await within(nightly).findByText("PR opened")).toBeInTheDocument();
+  expect(steps(nightly)).toEqual(["Plan done 30m ago", "Build done 2m ago", "Pull request done 1m ago"]);
+  expect(nightly).toBeInTheDocument();
+});
+
+it("refreshes on returning to the lane page with no notice", async () => {
+  const made = service(doc(refinedBy("building")));
+  const { rendered } = setup({ setUp: true });
+  expect(await screen.findByText("Building")).toBeInTheDocument();
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => markReady());
+
+  rendered.rerender(<></>);
+  await waitFor(() => expect(streamSubjects()).not.toContain(`refinement:${WF}`));
+  made.answer = doc(refinedBy("pr_opened"));
+  rendered.rerender(<WorkflowLaneView workflowId={WF} lane="control-plane" />);
+
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => markReady());
+  expect(await screen.findByText("PR opened")).toBeInTheDocument();
+});
+
+it("shows waiting reason, next-to-refine, unsent notice only on ended runs, and grade table", async () => {
+  service(doc({
+    lanes: [laneRecord("control-plane", { next_run: "f-nightly" })],
+    runs: [
+      record("nightly", {
+        trace_files: 192,
+        waiting: { code: "no_target", summary: "No target is set in Loop settings." },
+        outcomes: {
+          counts: tally({ outcome: 2, finding: 5 }),
+          seats: [{ seat: "builder", models: ["made-up-model"], pr_rounds: 1, ...tally({ outcome: 2, finding: 5 }) }],
+        },
+      }),
+    ],
+  }));
+  setup({
+    setUp: true,
+    runs: [
+      makeLaneRun("r-live", "live", { ended_at: null }),
+      makeLaneRun("r-1", "nightly"),
+      makeLaneRun("r-2", "unsent"),
+    ],
+  });
+
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByText("Next to refine")).toBeInTheDocument();
+  expect(within(nightly).getByText("No target is set in Loop settings.")).toBeInTheDocument();
+  expect(within(nightly).getByText("2 PRs merged · 5 findings")).toBeInTheDocument();
+  expect(within(nightly).getByText(/192 trace files/)).toBeInTheDocument();
+
+  const unsent = screen.getByRole("listitem", { name: "unsent" });
+  expect(within(unsent).getByText("Trace to Skill has no report from the workflow that this run ended.")).toBeInTheDocument();
+
+  const live = screen.getByRole("listitem", { name: "live" });
+  expect(within(live).queryByText(/no report from the workflow/)).not.toBeInTheDocument();
+});
+
+it("sends refine and mark actions and offers plan links and build retries on level 3", async () => {
+  const made = service(doc({
+    runs: [
+      record("nightly", { refined: true, refined_by: "loop", rounds: ["r1"], round: "r1", actions: buttons("Refine again") }),
+      record("failed", { rounds: ["r2"], round: "r2" }),
+    ],
+    rounds: [
+      round("r1", { status: "pr_opened", stages: [stage("plan", 1, "done"), stage("build", 2, "done"), stage("pull_request", 3, "done")] }),
+      round("r2", { status: "build_failed", actions: [action("retry_build", "Retry the build")] }),
+    ],
+  }));
+  setup({
+    setUp: true,
+    runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "failed")],
+  });
+
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByRole("link", { name: "Open the plan" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WF}/rounds/r1`,
+  );
+  await userEvent.click(within(nightly).getByRole("button", { name: "Refine again" }));
+  await userEvent.click(within(screen.getByRole("listitem", { name: "failed" })).getByRole("button", { name: "Retry the build" }));
+
+  expect(made.sent).toEqual([
+    [`/refinement/workflows/${WF}/refine`, { lane: "control-plane", run: "f-nightly", seen: "r1" }],
+    [`/refinement/workflows/${WF}/rounds/r2/build/retry`, undefined],
+  ]);
+});
+
+it("draws nothing that starts a job when Settings Plugins refuses workflow-refinement", async () => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+    plugin: "", version: "", targets: [], refusal: "admins_only",
+  });
+  service(doc({
+    runs: [record("nightly", { rounds: ["r1"], round: "r1", actions: buttons("Refine again") })],
+    rounds: [round("r1", { status: "build_failed", actions: [action("retry_build", "Retry the build")] })],
+  }));
+  setup({ setUp: true });
+
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  await within(nightly).findByText("Build failed");
+  expect(within(nightly).getByRole("button", { name: "Mark as refined" })).toBeEnabled();
+  expect(within(nightly).queryByRole("button", { name: /Refine|Retry/ })).toBeNull();
+});
+
+it("shows the empty state when a lane has no runs", async () => {
+  setup({ runs: [] });
+  expect(await screen.findByText("No runs in this lane yet.")).toBeInTheDocument();
+});
+
+it("shows not found when the workflow returns 404", async () => {
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockRejectedValue(new DatasetRequestError("missing", 404));
+  const { Wrapper } = liveWrapper();
+  render(<WorkflowLaneView workflowId={WF} lane="control-plane" />, { wrapper: Wrapper });
+  expect(await screen.findByText("This workflow was not found.")).toBeInTheDocument();
+});
+
+it("keeps runs with no status when the service does not answer, and reads again on Retry", async () => {
+  const made = service({ status: 503, body: { detail: "Refinement is unavailable. Try again later." } });
+  setup({ setUp: true });
+  expect(await screen.findByText("Refinement is unavailable. Try again later.")).toBeInTheDocument();
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(within(nightly).queryByText("Waiting")).not.toBeInTheDocument();
+  expect(within(nightly).queryByText(/no report from the workflow/)).not.toBeInTheDocument();
+  expect(within(nightly).queryByRole("button")).not.toBeInTheDocument();
+
+  made.answer = doc({ runs: [record("nightly")] });
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await within(nightly).findByText("Waiting")).toBeInTheDocument();
+});
+
+it("keeps what it showed when a later refinement re-read fails on level 3", async () => {
+  const made = service(doc({ runs: [record("nightly")] }));
+  setup({ setUp: true });
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByText("Waiting")).toBeInTheDocument();
+
+  made.answer = { status: 503, body: {} };
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => emitChange([`refinement:${WF}`]));
+  expect(await screen.findByText("Refinement is unavailable. Try again later.")).toBeInTheDocument();
+  expect(within(nightly).getByText("Waiting")).toBeInTheDocument();
+});
+
+it("says nothing about missing reports when the service holds no records for the workflow", async () => {
+  service(doc({ workflows: [], lanes: [] }));
+  setup({ setUp: true });
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  expect(within(nightly).queryByText(/no report from the workflow/)).not.toBeInTheDocument();
+  expect(within(nightly).queryByText("Waiting")).not.toBeInTheDocument();
+});
+
+it.each([
+  ["Lane off", { on: false }, {}],
+  ["Being saved", {}, { finished: false }],
+  ["Skipped: from before the lane was set up", {}, { refined: true, refined_by: "start" }],
+  ["Importing the run's traces", {}, { importing_since: ago(3), finished: true }],
+])("shows %s for a run without a round that says so", async (words, laneOver, runOver) => {
+  service(doc({ lanes: [laneRecord("control-plane", laneOver)], runs: [record("nightly", runOver)] }));
+  setup({ setUp: true });
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByText(words)).toBeInTheDocument();
+  expect(within(nightly).queryByText("Waiting")).not.toBeInTheDocument();
+});
+
+it("says since when a run has been importing, and when one was marked done", async () => {
+  service(doc({
+    runs: [
+      record("nightly", { importing_since: ago(3) }),
+      record("hand", { refined: true, refined_by: "user", refined_at: ago(300) }),
+    ],
+  }));
+  setup({ setUp: true, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "hand")] });
+  expect(await within(await screen.findByRole("listitem", { name: "nightly" })).findByText("since 3m ago")).toBeInTheDocument();
+  const hand = screen.getByRole("listitem", { name: "hand" });
+  expect(within(hand).getByText("Marked done")).toBeInTheDocument();
+  expect(within(hand).getByText("5h ago")).toBeInTheDocument();
+});
+
+it.each([
+  ["starting", "Round starting", "text-accent"],
+  ["plan_queued", "Plan queued", "text-accent"],
+  ["planning", "Planning", "text-accent"],
+  ["plan_ready", "Plan ready for review", "text-warn"],
+  ["plan_in_master", "Plan done · in the master plan", "text-ok"],
+  ["build_queued", "Build queued", "text-accent"],
+  ["building", "Building", "text-accent"],
+  ["pr_opening", "Opening the PR", "text-accent"],
+  ["pr_opened", "PR opened", "text-ok"],
+  ["built", "Built", "text-ok"],
+  ["plan_failed", "Plan failed", "text-err"],
+  ["build_failed", "Build failed", "text-err"],
+  ["pr_failed", "PR failed", "text-err"],
+  ["a_new_status", "a_new_status", "text-muted"],
+])("words a %s round as %s", async (status, words, tone) => {
+  service(doc(refinedBy(status, { stages: [] })));
+  setup({ setUp: true });
+  const chip = await within(await screen.findByRole("listitem", { name: "nightly" })).findByText(words);
+  expect(chip).toHaveClass(tone);
+});
+
+it("shows why a round failed, folds earlier rounds, renders board errors, and omits empty grade summaries", async () => {
+  service(doc({
+    runs: [
+      record("nightly", {
+        refined: true,
+        refined_by: "loop",
+        board: { code: "unread", summary: "Its board could not be read." },
+        outcomes: {
+          counts: tally({ outcome: 2, finding: 5 }),
+          seats: [{ seat: "builder", models: ["made-up-model"], pr_rounds: 1, ...tally({ outcome: 2, finding: 5 }) }],
+        },
+        rounds: ["r1", "r2"],
+        round: "r2",
+      }),
+      record("quiet", { outcomes: { counts: tally(), seats: [] } }),
+    ],
+    rounds: [
+      round("r1", { status: "plan_failed", created_at: ago(90), failure: { code: "plan_failed", summary: "Planning failed." } }),
+      round("r2", { status: "build_failed", retry_of: "r1", failure: { code: "build_failed", summary: "The build failed." } }),
+    ],
+  }));
+  setup({ setUp: true, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "quiet")] });
+
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByText("The build failed.")).toBeInTheDocument();
+  expect(within(nightly).getByText("tried again after a failed round")).toBeInTheDocument();
+  expect(within(nightly).getByText("Its board could not be read.")).toBeInTheDocument();
+  const seat = within(nightly).getByRole("row", { name: /builder/ });
+  expect(within(seat).getAllByRole("cell").map((cell) => cell.textContent)).toEqual(
+    ["builder", "made-up-model", "2", "1", "0", "5", "0", "0", "0", "0"],
+  );
+  const earlier = within(nightly).getByText("1 earlier round").closest("details") as HTMLElement;
+  expect(earlier).not.toHaveAttribute("open");
+  expect(within(earlier).getByText("Planning failed.")).toBeInTheDocument();
+  const quiet = screen.getByRole("listitem", { name: "quiet" });
+  expect(within(quiet).queryByRole("table")).not.toBeInTheDocument();
+  expect(within(quiet).queryByRole("group")).not.toBeInTheDocument();
+});
+
+it("gives a run its own lane's record when two lanes share its name", async () => {
+  service(doc({
+    lanes: [laneRecord("control-plane"), laneRecord("ios")],
+    runs: [
+      record("nightly", { finished: false }),
+      record("nightly", { lane: "ios", refined: true, refined_by: "start" }),
+    ],
+  }));
+  setup({ setUp: true, lane: "control-plane" });
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByText("Being saved")).toBeInTheDocument();
+  expect(within(nightly).queryByText("Skipped: from before the lane was set up")).not.toBeInTheDocument();
+});
+
+it("sends a true unsent run folder and seen round, guards double clicks, shows wait message and re-enables, and checks PR retry billing", async () => {
+  const made = service(doc({
+    runs: [
+      record("nightly", { refined: true, refined_by: "loop", rounds: ["r1"], round: "r1", actions: buttons("Refine again") }),
+    ],
+    rounds: [
+      round("r1", { status: "pr_failed", actions: [action("retry_pull_request", "Retry the pull request")] }),
+    ],
+  }));
+  setup({
+    setUp: true,
+    runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "unsent")],
+  });
+
+  const unsent = await screen.findByRole("listitem", { name: "unsent" });
+  expect(await within(unsent).findByText(/no report from the workflow/)).toBeInTheDocument();
+  expect(within(unsent).queryByRole("button", { name: /^Mark/ })).not.toBeInTheDocument();
+
+  let answer!: (held: Answer) => void;
+  made.press = new Promise<Answer>((done) => { answer = done; });
+  await userEvent.click(within(unsent).getByRole("button", { name: "Refine this run" }));
+  const sending = within(unsent).getByRole("button", { name: "Sending…" });
+  expect(sending).toBeDisabled();
+  await userEvent.click(sending);
+
+  const nightly = screen.getByRole("listitem", { name: "nightly" });
+  expect(within(nightly).getByText("Opening the pull request runs on a new machine. Its time is charged to your balance. No model runs.")).toBeInTheDocument();
+  await userEvent.click(within(nightly).getByRole("button", { name: "Refine again" }));
+  expect(made.sent).toEqual([
+    [`/refinement/workflows/${WF}/refine`, { lane: "control-plane", run: "f-unsent", seen: null }],
+    [`/refinement/workflows/${WF}/refine`, { lane: "control-plane", run: "f-nightly", seen: "r1" }],
+  ]);
+
+  made.answer = doc({
+    runs: [record("unsent", { waiting: { code: "not_started_yet", summary: "The round has not started yet." }, actions: buttons() })],
+  });
+  act(() => answer(made.answer));
+  expect(await within(unsent).findByText("The round has not started yet.")).toBeInTheDocument();
+  expect(within(unsent).getByRole("button", { name: "Refine this run" })).toBeEnabled();
+});
+
+it.each([
+  [false, "Mark as refined", true],
+  [true, "Mark as not refined", false],
+])("marks a run whose refined is %s with %s and sends refined=%s", async (refined, name, sent) => {
+  const made = service(doc({ runs: [record("nightly", { refined, actions: buttons() })] }));
+  setup({ setUp: true, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "unsent")] });
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(screen.getByRole("listitem", { name: "unsent" })).findByText(/no report from the workflow/)).toBeInTheDocument();
+  expect(within(screen.getByRole("listitem", { name: "unsent" })).queryByRole("button", { name: /^Mark/ })).not.toBeInTheDocument();
+  await userEvent.click(within(nightly).getByRole("button", { name }));
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/mark`, { lane: "control-plane", run: "f-nightly", refined: sent }]]);
+});
+
+it("deduplicates disabled reasons and distinguishes saving refine from enabled mark, plus PR retry", async () => {
+  const taken = "A round is already starting from this run";
+  const made = service(doc({
+    runs: [
+      record("nightly", {
+        actions: [
+          action("refine", "Refine again", { enabled: false, why_not: taken }),
+          action("mark_refined", "Refined", { enabled: false, why_not: taken }),
+        ],
+      }),
+      record("saving", {
+        finished: false,
+        actions: [
+          action("refine", "Refine this run", { enabled: false, why_not: "This run is still being saved" }),
+          action("mark_refined", "Refined"),
+        ],
+      }),
+      record("done", { refined: true, actions: buttons(), rounds: ["r1"], round: "r1" }),
+    ],
+    rounds: [
+      round("r1", { status: "pr_failed", actions: [action("retry_pull_request", "Retry the pull request")] }),
+    ],
+  }));
+  setup({
+    setUp: true,
+    runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "saving"), makeLaneRun("r-3", "done")],
+  });
+
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByRole("button", { name: "Refine again" })).toBeDisabled();
+  expect(within(nightly).getByRole("button", { name: "Mark as refined" })).toBeDisabled();
+  expect(within(nightly).getAllByText(taken)).toHaveLength(1);
+
+  const saving = screen.getByRole("listitem", { name: "saving" });
+  expect(within(saving).getByRole("button", { name: "Refine this run" })).toBeDisabled();
+  expect(within(saving).getByRole("button", { name: "Mark as refined" })).toBeEnabled();
+  expect(within(saving).getByText("This run is still being saved")).toBeInTheDocument();
+
+  const doneRow = screen.getByRole("listitem", { name: "done" });
+  await userEvent.click(within(doneRow).getByRole("button", { name: "Retry the pull request" }));
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/rounds/r1/pull-request/retry`, undefined]]);
+});
+
+it.each([
+  ["someone the workflow is shared with", "someone-else", buttons()],
+  ["an owner whose records offer none", USER, []],
+])("draws no button on a run for %s even if actions are supplied to a shared reader", async (_who, owner, actions) => {
+  service(doc({
+    runs: [record("nightly", { rounds: ["r1"], round: "r1", actions })],
+    rounds: [round("r1", { status: "build_failed", actions: owner === USER ? [] : [action("retry_build", "Retry the build")] })],
+  }));
+  setup({ owner, setUp: true });
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(nightly).findByText("Build failed")).toBeInTheDocument();
+  expect(within(nightly).queryByRole("button")).not.toBeInTheDocument();
+});
+
+const NO_ANSWER = "No answer came back, so this may already be under way.";
+
+it.each([
+  [409, "a round is starting from this run", "A round is starting from this run"],
+  [422, "the newer round is there", "The newer round is there"],
+  [503, "Refinement is unavailable. Try again later.", NO_ANSWER],
+  [503, "Refinement is unavailable, so nothing was sent. Try again later.", "Refinement is unavailable, so nothing was sent. Try again later."],
+  [502, "API is unavailable", NO_ANSWER],
+  [0, "", NO_ANSWER],
+  [404, "Run not found", "This run was not found."],
+])("handles a %s response to a run action on level 3 and re-reads once", async (status, detail, said) => {
+  const made = service(doc({ runs: [record("nightly", { actions: buttons() })] }));
+  made.press = { status, body: { detail } };
+  setup({ setUp: true });
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  const reads = made.calls.length;
+  await userEvent.click(await within(nightly).findByRole("button", { name: "Refine this run" }));
+  expect((await within(nightly).findByRole("alert")).textContent).toBe(said);
+  await waitFor(() => expect(made.calls).toHaveLength(reads + 1));
+  expect(made.sent).toHaveLength(1);
+});
+
+it.each([
+  [false, "No repository is linked."],
+  [true, "The linked repository can't be reached."],
+])("words an unusable repository on both waiting runs and failed rounds by whether one is linked (%s)", async (linked, words) => {
+  const unreachable = { code: "repository", summary: "The linked repository can't be reached." };
+  service(doc({
+    runs: [
+      record("nightly", { waiting: unreachable }),
+      record("built", { rounds: ["r1"], round: "r1" }),
+    ],
+    rounds: [round("r1", { status: "build_failed", failure: unreachable })],
+  }));
+  setup({ setUp: true, linked, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "built")] });
+  expect(await within(await screen.findByRole("listitem", { name: "nightly" })).findByText(words)).toBeInTheDocument();
+  expect(within(screen.getByRole("listitem", { name: "built" })).getByText(words)).toBeInTheDocument();
+});
+
+it("links only rounds whose planner has started to their plan", async () => {
+  const at = (plan: string) => [stage("plan", 1, plan), stage("build", 2, "waiting"), stage("pull_request", 3, "waiting")];
+  service(doc({
+    runs: [record("nightly", { refined: true, refined_by: "loop", rounds: ["r1", "r2", "r3"], round: "r3" })],
+    rounds: [
+      round("r1", { status: "plan_failed", stages: at("failed"), created_at: ago(90) }),
+      round("r2", { status: "plan_queued", stages: at("waiting"), created_at: ago(60) }),
+      round("r3", { status: "planning", stages: at("running"), created_at: ago(30) }),
+    ],
+  }));
+  setup({ setUp: true });
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  const links = await within(nightly).findAllByRole("link", { name: "Open the plan" });
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    `/tasks/workflows/${WF}/rounds/r3`,
+    `/tasks/workflows/${WF}/rounds/r1`,
+  ]);
+});
+
+it("gives a shared reader statuses and counts with no run buttons even if plugins allows launching", async () => {
+  const switched = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+    plugin: "", version: "", targets: [], refusal: null,
+  });
+  service(doc(refinedBy("pr_opened")));
+  setup({ owner: "someone-else", setUp: true });
+  expect(await within(await screen.findByRole("listitem", { name: "nightly" })).findByText("PR opened")).toBeInTheDocument();
+  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  await waitFor(() => expect(switched).toHaveResolved());
+});
+
+it.each([
+  ["Mark as refined", "This run was not found."],
+  ["Retry the build", "This round was not found."],
+])("after a 404 to %s on level 3 says what was not found", async (name, said) => {
+  const made = service(doc({
+    runs: [record("nightly", { rounds: ["r1"], round: "r1", actions: buttons() })],
+    rounds: [round("r1", { status: "build_failed", actions: [action("retry_build", "Retry the build")] })],
+  }));
+  made.press = { status: 404, body: { detail: "Workflow not found" } };
+  setup({ setUp: true });
+  const nightly = await screen.findByRole("listitem", { name: "nightly" });
+  await userEvent.click(await within(nightly).findByRole("button", { name }));
+  expect(await within(nightly).findByRole("alert")).toHaveTextContent(said);
+});
+
+it("offers a failed or unstarted build's button only when it can be pressed, with what it does", async () => {
+  const again = "The approved plan is built again from the start.";
+  const retry = action("retry_build", "Retry the build", { note: { code: "builds_again", summary: again } });
+  const made = service(doc({
+    runs: [
+      record("failed", { rounds: ["r1"], round: "r1" }),
+      record("running", { rounds: ["r2"], round: "r2" }),
+      record("unstarted", { rounds: ["r3"], round: "r3" }),
+    ],
+    rounds: [
+      round("r1", { status: "build_failed", actions: [retry] }),
+      round("r2", { status: "building", actions: [action("retry_build", "Retry the build", { enabled: false, why_not: "This plan is still being built" })] }),
+      round("r3", { status: "build_queued", actions: [action("retry_build", "Start the build")] }),
+    ],
+  }));
+  setup({
+    setUp: true,
+    runs: [makeLaneRun("r-1", "failed"), makeLaneRun("r-2", "running"), makeLaneRun("r-3", "unstarted")],
+  });
+  const failed = await screen.findByRole("listitem", { name: "failed" });
+  expect(await within(failed).findByText(again)).toBeInTheDocument();
+  expect(within(screen.getByRole("listitem", { name: "running" })).queryByRole("button")).not.toBeInTheDocument();
+  const unstarted = screen.getByRole("listitem", { name: "unstarted" });
+  expect(within(unstarted).getByRole("button", { name: "Start the build" })).toBeEnabled();
+  expect(within(unstarted).queryByText(again)).not.toBeInTheDocument();
+  await userEvent.click(within(failed).getByRole("button", { name: "Retry the build" }));
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/rounds/r1/build/retry`, undefined]]);
+});
+
+it("draws its owner's buttons once an admin lets them in from another tab", async () => {
+  const options = { plugin: "", version: "", targets: [] };
+  const asked = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ ...options, refusal: "off" });
+  service(doc({ runs: [record("nightly", { actions: buttons() })] }));
+  live.cards = [];
+  const { rendered } = setup({ setUp: true });
+  await screen.findByRole("listitem", { name: "nightly" });
+  await waitFor(() => expect(asked).toHaveResolved());
+  expect(screen.queryByRole("button", { name: "Refine this run" })).toBeNull();
+
+  asked.mockResolvedValue({ ...options, refusal: null });
+  live.cards = [{ plugin: "workflow-refinement", launch: "everyone" }];
+  rendered.rerender(<WorkflowLaneView workflowId={WF} lane="control-plane" />);
+
+  expect(await screen.findByRole("button", { name: "Refine this run" })).toBeEnabled();
+});

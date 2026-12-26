@@ -318,7 +318,7 @@ it("shows no row of an answer it can't read", async () => {
 it("is the workflow page's second view, and the runs view never reads it", async () => {
   const folder = { folder_id: WF, owner_id: "someone-else", name: "Refactors", created_at: "2026-12-04T10:00:00Z" };
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...folder, groups: [], refinement: { repository: null } });
-  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([]);
+  vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValue([]);
   const paths: string[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const { pathname } = new URL(String(input), "http://localhost");
@@ -328,7 +328,7 @@ it("is the workflow page's second view, and the runs view never reads it", async
   }));
   const { Wrapper } = liveWrapper();
   const view = render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
-  await screen.findByText("No finished runs yet.");
+  await screen.findByText("No runs yet.");
   const views = within(screen.getByRole("navigation", { name: "Workflow views" }));
   expect(views.getByRole("link", { name: "Runs" })).toHaveAttribute("aria-current", "page");
   expect(views.getByRole("link", { name: "Event log" })).toHaveAttribute("href", `/tasks/workflows/${WF}?view=log`);
@@ -339,5 +339,5 @@ it("is the workflow page's second view, and the runs view never reads it", async
   expect(await says("nightly")).toEqual(["A round started from this run."]);
   expect(views.getByRole("link", { name: "Event log" })).toHaveAttribute("aria-current", "page");
   expect(views.getByRole("link", { name: "Runs" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
-  expect(screen.queryByText("No finished runs yet.")).not.toBeInTheDocument();
+  expect(screen.queryByText("No runs yet.")).not.toBeInTheDocument();
 });

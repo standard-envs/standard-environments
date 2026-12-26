@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import {
@@ -39,13 +40,16 @@ export function isOn(records: WorkflowRecords, lane: string): boolean {
 }
 
 /** Whether "Hide the lanes that are off" leaves a lane out: it is off, and nothing of it runs or waits for its owner. */
-// Only the runs loaded so far are seen: a lane with an older one still going comes back once that page is loaded.
 export function hideable(
-  lane: { readonly name: string; readonly runs: readonly { readonly ended_at: string | null }[] },
+  lane: {
+    readonly name: string;
+    readonly runs: readonly { readonly ended_at: string | null }[];
+    readonly hasOpenRun?: boolean;
+  },
   records: WorkflowRecords,
 ): boolean {
   if (isOn(records, lane.name)) return false;
-  if (lane.runs.some((run) => run.ended_at === null)) return false;
+  if (lane.hasOpenRun || lane.runs.some((run) => run.ended_at === null)) return false;
   // An import runs before its round exists.
   if ((records.runs ?? []).some((run) => run.lane === lane.name && run.importingSince !== null)) return false;
   // A plan the group holds, or one a master still at work drew from, is reviewed on that master.
@@ -70,7 +74,7 @@ function doing(records: WorkflowRecords, lane: string, loaded: readonly Pick<Wor
 }
 
 /** A lane's heading: its name, status and counts, and for the owner its grouping and On switch. */
-export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked }: {
+export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra }: {
   workflowId: string;
   userId: string;
   name: string;
@@ -80,6 +84,12 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   owned: boolean;
   /** Whether the workflow has a linked repository. */
   linked: boolean;
+  /** Custom title element (for example, a link to level 3); defaults to a plain heading. */
+  title?: ReactNode;
+  /** Accurate state label for the newest run when open (never inferred across older runs). */
+  runningLabel?: string;
+  /** Extra right-side control placed before Grouping and On (for example, a Settings link). */
+  extra?: ReactNode;
 }) {
   const record: RefinementLane | undefined = records.lanes.find((each) => each.name === name);
   const client = useQueryClient();
@@ -106,7 +116,8 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   return (
     <div className="space-y-1">
       <div className="flex flex-wrap items-center gap-2">
-        <h4 className="font-mono text-[10.5px] text-muted">{name}</h4>
+        {title ?? <h4 className="font-mono text-[10.5px] text-muted">{name}</h4>}
+        {runningLabel ? <Chip tone="accent">{runningLabel}</Chip> : null}
         {label ? <Chip tone={tone}>{label}</Chip> : null}
         {record ? (
           <span className="font-mono text-[10.5px] text-faint">
@@ -114,6 +125,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
           </span>
         ) : null}
         <span className="ml-auto flex flex-wrap items-center gap-2 text-[12px]">
+          {extra}
           {owned && grouping ? (
             <select
               className="input text-[12px]"

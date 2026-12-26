@@ -25,8 +25,8 @@ import { pressFailure, RetryBuild, usePress } from "./workflow-run-actions";
 /** A group's lists of lanes, in the order and words the card says them. */
 const STATES = [["done", "Plan done"], ["waiting", "Planning"], ["review", "Waiting for you"], ["failed", "Failed twice"]] as const;
 
-/** The app's name for a lane's run folder; the folder itself while its run isn't among the pages loaded. */
-type Named = (lane: string, run: string) => string;
+/** The app's name for a lane's run folder, or the folder itself when none is known. */
+type Named = (lane: string, run: string, runName?: string) => string;
 
 /** What the card is drawn from: the group of one workflow with its lanes and rounds. */
 interface Card {
@@ -43,8 +43,9 @@ export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds,
   runs: readonly WorkflowRun[];
   linked: boolean;
 }) {
-  /** The name of a lane's run among those loaded, else its folder. */
-  const named: Named = (lane, folder) => runs.find((run) => run.lane === lane && run.folder === folder)?.name ?? folder;
+  /** The name of a lane's run from the workflow read or loaded runs, else its folder. */
+  const named: Named = (lane, folder, runName) =>
+    runName ?? runs.find((run) => run.lane === lane && run.folder === folder)?.name ?? folder;
   const masters = rounds
     .filter((round) => round.kind === "master")
     .sort((one, other) => (other.createdAt ?? "").localeCompare(one.createdAt ?? ""));
@@ -203,7 +204,10 @@ function Master({ workflowId, userId, round, named, linked }: Pick<Card, "workfl
       </p>
       <DrawnFrom
         workflowId={workflowId}
-        sources={round.sources.map((source) => ({ ...source, run: source.lane && source.run ? named(source.lane, source.run) : null }))}
+        sources={round.sources.map((source) => ({
+          ...source,
+          run: source.lane && source.run ? named(source.lane, source.run, source.runName) : null,
+        }))}
       />
       <WorkflowRound round={round} linked={linked}>
         {plan && plan.status !== "waiting" ? (
@@ -239,7 +243,7 @@ function offeredPlans(rounds: readonly RefinementRound[], named: Named): Offered
   return [...newest, ...finished.filter((each) => each.round.kind === "master")].map(({ round, plan }) => {
     const name = round.lane === null
       ? `Master of group ${round.group ?? "?"}`
-      : `${round.lane} ${named(round.lane, round.run ?? round.id)}`;
+      : `${round.lane} ${named(round.lane, round.run ?? round.id, round.runName)}`;
     const done = plan.endedAt ? `plan done ${formatRelative(plan.endedAt)}` : "plan done";
     const published = round.stages.some((stage) => stage.label === "pull_request" && stage.status === "done");
     const pull = published ? " · It already has a pull request" : "";

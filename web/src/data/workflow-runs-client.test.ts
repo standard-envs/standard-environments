@@ -51,6 +51,18 @@ describe("workflow run client", () => {
     }
   });
 
+  it("passes lane and before query parameters when listing runs for one lane", async () => {
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(
+      async () => Response.json({ runs: [] }, { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchWorkflowRuns(WORKFLOW_ID, "cursor-1", undefined, "control/plane team");
+    expect(fetchMock).toHaveBeenCalledWith(
+      apiUrl(`/workflows/${WORKFLOW_ID}/runs?before=cursor-1&lane=control%2Fplane+team`),
+      { method: "GET", signal: undefined },
+    );
+  });
+
   it("parses optional gateway_cost and helper marker on runs and sessions", async () => {
     const run = makeRun({
       gateway_cost: {
@@ -127,10 +139,10 @@ describe("workflow run client", () => {
     await expect(fetchWorkflowRun(WORKFLOW_ID, RUN_ID)).rejects.toThrow();
   });
 
-  it("reads each lane with its count and newest run", async () => {
+  it("reads each lane with its count, newest run, and open-run flag", async () => {
     const newest: Record<string, unknown> = { ...makeRun() };
     delete newest.sessions;
-    const lanes = [{ name: "default", runs: 3, newest }];
+    const lanes = [{ name: "default", runs: 3, newest, has_open_run: true }];
     const fetchMock = vi.fn(async () => Response.json({ lanes }, { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -139,6 +151,11 @@ describe("workflow run client", () => {
       method: "GET",
       signal: undefined,
     });
+
+    fetchMock.mockResolvedValue(
+      Response.json({ lanes: [{ name: "default", runs: 3, newest }] }, { status: 200 }),
+    );
+    await expect(fetchWorkflowLanes(WORKFLOW_ID)).rejects.toThrow();
 
     fetchMock.mockResolvedValue(Response.json({ detail: "Workflow not found" }, { status: 404 }));
     await expect(fetchWorkflowLanes(WORKFLOW_ID)).rejects.toMatchObject({

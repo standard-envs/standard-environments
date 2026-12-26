@@ -291,11 +291,14 @@ prompts behind `+ context`, and stream reconnection from the last received step.
 paragraphs (`tasks-agent-traces-run-ended-p` and `tasks-agent-traces-run-ended-answers-p`,
 STA-1364) and a request between them (`tasks-agent-traces-run-ended-example`, STA-1372) say
 when and how a workflow sends its run-ended event, and what each answer means.
-Its subsection "A workflow's page" (`tasks-agent-traces-workflow-page`, STA-1395) shows only
-where the refinement service is turned on. It covers opening the page from a workflow's name, the
-finished runs by lane, each lane's heading with the list's controls and its Hide the lanes that are
-off, each status a run reads, its round's steps and grade counts, and what the page says when it
-holds nothing or the service does not answer. Its actions paragraph
+Its subsection "A workflow's page" (`tasks-agent-traces-workflow-page`, STA-1395, STA-1612) covers
+opening `/tasks/workflows/<workflowId>` from any workflow's name (with `Stored:` lane, run and
+upload counts on `Agent traces` when refinement counts also appear), the workflow's lanes with
+stored counts and newest times alongside any refinement controls and `Hide the lanes that are off`
+(which still shows an off lane while `has_open_run` is true), uploaded trace groups kept visible
+while lanes load or fail, each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
+`Show more` and `End run` for open owned runs, each run's status, steps and grade counts, and
+breadcrumbs back from `/tasks/workflows/<workflowId>/runs/<runId>`. Its actions paragraph
 (`tasks-agent-traces-workflow-page-actions-p`, STA-1440) covers the owner's buttons on a
 finished run and on a failed or unstarted build, what a pressed run reads until its round shows
 or while a new sign-in's models are being read, what the page says when a press gets no answer,
