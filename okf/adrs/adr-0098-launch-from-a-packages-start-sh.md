@@ -55,10 +55,12 @@ exit code and shipping stay as they are. The package's `jobs` folder
 is the phase's job folder. Everything else in the package stays on the machine and
 is deleted when the launcher ends.
 
-Empty `args` become `--yes --job-name <job id>`. Given ones are passed word for
-word. A launcher that names its own job folder has that folder renamed to the job
-id after it ends, when it is the only one. Until then the live steps are read from
-it under its own name.
+Omitted or empty `args` with `literal_args` unset or `false` (including legacy
+saved empty `args: []` rows) become `--yes --job-name <job id>`. Nonempty `args`,
+or an empty list `[]` with `literal_args: true`, are passed word for word without
+adding Harbor flags. A launcher that names its own job folder has that folder
+renamed to the job id after it ends, when it is the only one. Until then the live
+steps are read from it under its own name.
 
 ### Who grades (2026-12-25, STA-1597)
 
@@ -74,7 +76,8 @@ grade without something the script was given:
 
 - the task has `[[steps]]` or a shared verifier, which Harbor cannot regrade;
 - an ordinary launch of the task would be refused, for its images or its Compose file;
-- the request has `args`, since those go to the script word for word;
+- the request sends nonempty `args`, or sets `literal_args: true` (including with
+  `args: []`), since those go to the script word for word;
 - `start_sh.env` holds a judge name, a `JUDGE_ENV_*` name or a name `[verifier.env]`
   reads. A name the request's own `env` and `judge_credential_id` give our grader does
   not count;

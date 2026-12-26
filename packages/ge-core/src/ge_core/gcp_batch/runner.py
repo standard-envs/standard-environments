@@ -98,6 +98,7 @@ from ge_core.gcp_batch.start_sh import (
     StartShLaunch,
     adopt_job_folder,
     launched_folder,
+    literal_start_sh_args,
     start_sh_args,
     start_sh_container,
 )
@@ -1565,18 +1566,19 @@ async def run_phase(
         launch: OperatorLaunch | StartShLaunch | None = None
         if start_args is not None:
             assert runner_image is not None
+            chosen = manifest.harbor_job_config[START_SH_KEY]
             launch = await resources.enter_async_context(
                 start_sh_container(
                     work,
                     job_id,
                     task_root,
                     runner_image,
-                    start_args,
+                    literal_start_sh_args(chosen),
                     start_env_text(
-                        manifest.harbor_job_config[START_SH_KEY].get("env"),
+                        chosen.get("env"),
                         secret.task_secrets if secret else {},
                     ),
-                    manifest.harbor_job_config[START_SH_KEY].get("members"),
+                    chosen.get("members"),
                     grades=not (spec.harbor_job_config.get("verifier") or {}).get(
                         "disable"
                     ),
