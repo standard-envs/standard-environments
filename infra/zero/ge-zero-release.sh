@@ -349,8 +349,10 @@ compose_with_images() {
 
 # A new fifo in its own temp folder; a follower streams into it, as macOS bash 3.2 sets no $! for <(...).
 new_fifo() {
-  local dir
-  dir="$(mktemp -d)" && mkfifo "$dir/stream" && echo "$dir/stream" || { [ -z "${dir:-}" ] || rm -rf "$dir"; return 1; }
+  local dir parent
+  parent="$(dirname "$lock_file")" || return 1
+  dir="$(mktemp -d "$parent/ge-zero-release.XXXXXX")" || return 1
+  mkfifo "$dir/stream" && echo "$dir/stream" || { rm -rf "$dir"; return 1; }
 }
 
 # Stop follower $1 and remove its fifo $2 with the fifo's folder.
