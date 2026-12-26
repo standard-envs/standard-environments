@@ -11,7 +11,6 @@ import {
   AgentSettingsRows,
   choiceLabel,
   SettingRow,
-  type SaveDependency,
   type SettingPlace,
   type SettingSaver,
 } from "@/components/workflow-setting-field";
@@ -26,22 +25,25 @@ import { isViewerClientRetired } from "@/lib/viewer-cache";
 
 /** Per-scope save coordinator shared across remounts of the same viewer, workflow and lane. */
 interface ScopeCoordinator {
-  nextBatchId: number;
-  pendingCliBatchId: number | null;
-  pendingModelBatchId: number | null;
-  readonly failedBatchFields: Map<number, Set<string>>;
   suppressedRepair: boolean;
   inflight: number;
-  agentInflight: number;
   readonly failed: Record<string, string>;
   readonly versions: Record<string, number>;
   readonly dirty: Set<string | object>;
   readonly listeners: Set<(savedNow: boolean) => void>;
 }
 
+/** Non-secret outcome handle for one in-flight agent batch, shared across QueryClient replacements. */
+interface PendingAgentBatch {
+  readonly uncompleted: Set<string>;
+  interrupted: boolean;
+}
+
 /** Minimal non-secret save lifecycle shared across QueryClient replacements for one viewer scope. */
 interface ScopeLifecycle {
   readonly chains: Map<string, Promise<void>>;
+  pendingCli: PendingAgentBatch | null;
+  pendingModel: PendingAgentBatch | null;
   pendingAgentBatches: number;
   interrupted: boolean;
   readonly views: Set<(interrupted: boolean) => void>;
@@ -52,6 +54,8 @@ const SCOPE_COORDINATORS = new WeakMap<QueryClient, Map<string, ScopeCoordinator
 /** Per-scope lifecycle surviving QueryClient replacement (viewer/workflow/lane key; no values or secrets). */
 const SCOPE_LIFECYCLES = new Map<string, ScopeLifecycle>();
 const INTERRUPTED_NOTICE = "Account changed during a save; review the current settings and choose again.";
+const DEPENDENCY_SKIPPED_NOTICE = "Earlier agent change did not save; choose again.";
+const DEPENDENCY_ERROR_KEY = "__agent_dependency__";
 
 /** Return the coordinator map for *client*, creating one on first use. */
 function scopesFor(client: QueryClient): Map<string, ScopeCoordinator> {
@@ -67,22 +71,16 @@ function scopesFor(client: QueryClient): Map<string, ScopeCoordinator> {
 function lifecycleFor(scopeKey: string): ScopeLifecycle {
   let life = SCOPE_LIFECYCLES.get(scopeKey);
   if (!life) {
-    life = { chains: new Map(), pendingAgentBatches: 0, interrupted: false, views: new Set() };
+    life = { chains: new Map(), pendingCli: null, pendingModel: null, pendingAgentBatches: 0, interrupted: false, views: new Set() };
     SCOPE_LIFECYCLES.set(scopeKey, life);
   }
   return life;
 }
 
-/** Drop an idle lifecycle once no active chains, agent batches, interruption flag or mounted views remain. */
+/** Drop an idle lifecycle once no active chains, pending parents, interruption flag or mounted views remain. */
 function pruneLifecycle(scopeKey: string): void {
   const life = SCOPE_LIFECYCLES.get(scopeKey);
-  if (
-    life &&
-    life.chains.size === 0 &&
-    life.pendingAgentBatches === 0 &&
-    !life.interrupted &&
-    life.views.size === 0
-  ) {
+  if (life && !life.chains.size && !life.pendingAgentBatches && !life.pendingCli && !life.pendingModel && !life.interrupted && !life.views.size) {
     SCOPE_LIFECYCLES.delete(scopeKey);
   }
 }
@@ -92,19 +90,7 @@ function coordinatorFor(client: QueryClient, scopeKey: string): ScopeCoordinator
   const map = scopesFor(client);
   let scope = map.get(scopeKey);
   if (!scope) {
-    scope = {
-      nextBatchId: 0,
-      pendingCliBatchId: null,
-      pendingModelBatchId: null,
-      failedBatchFields: new Map(),
-      suppressedRepair: false,
-      inflight: 0,
-      agentInflight: 0,
-      failed: {},
-      versions: {},
-      dirty: new Set(),
-      listeners: new Set(),
-    };
+    scope = { suppressedRepair: false, inflight: 0, failed: {}, versions: {}, dirty: new Set(), listeners: new Set() };
     map.set(scopeKey, scope);
   }
   return scope;
@@ -112,14 +98,7 @@ function coordinatorFor(client: QueryClient, scopeKey: string): ScopeCoordinator
 
 /** Drop an idle coordinator once no in-flight saves, listeners, refusals, dirty drafts or repair state remain. */
 function pruneCoordinator(client: QueryClient, scopeKey: string, scope: ScopeCoordinator): void {
-  if (
-    scope.inflight === 0 &&
-    scope.listeners.size === 0 &&
-    !scope.suppressedRepair &&
-    Object.keys(scope.failed).length === 0 &&
-    scope.dirty.size === 0 &&
-    scope.failedBatchFields.size === 0
-  ) {
+  if (!scope.inflight && !scope.listeners.size && !scope.suppressedRepair && !Object.keys(scope.failed).length && !scope.dirty.size) {
     scopesFor(client).delete(scopeKey);
   }
 }
@@ -212,7 +191,7 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
   const refreshStatus = useCallback((savedNow: boolean) => {
     if (!mountedRef.current) return;
     const next = statusOf(coordinatorFor(client, scopeKey), savedNow);
-    if (next !== null) setStatus(next);
+    setStatus((prev) => (next !== null ? next : prev === "Saving…" ? "" : prev));
     setInterrupted(Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted));
   }, [client, scopeKey]);
 
@@ -284,28 +263,27 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
     entries: readonly (readonly [string, string | AgentPick])[],
     onSettled?: (ok: boolean) => void,
     isAgent = false,
-  ): number => {
+  ): void => {
     const scope = coordinatorFor(client, scopeKey);
     const life = lifecycleFor(scopeKey);
-    const id = ++scope.nextBatchId;
     const writesCli = isAgent && entries.some(([field]) => field === "cli");
     const writesModel = isAgent && entries.some(([field]) => field === "model");
+    const batch: PendingAgentBatch | null = isAgent ? { uncompleted: new Set(), interrupted: false } : null;
 
-    let dependsOn: SaveDependency | undefined;
-    if (isAgent) {
+    let parent: { readonly batch: PendingAgentBatch; readonly field: string } | null = null;
+    if (batch) {
       // Record pending synchronously before dispatch so a fresh remount cannot auto-repair before response.
       life.pendingAgentBatches += 1;
-      scope.agentInflight += 1;
-      if (writesCli) dependsOn = undefined;
-      else if (writesModel && scope.pendingCliBatchId !== null) dependsOn = { batchId: scope.pendingCliBatchId, field: "cli" };
-      else if (!writesModel && scope.pendingModelBatchId !== null) dependsOn = { batchId: scope.pendingModelBatchId, field: "model" };
-      else if (!writesModel && scope.pendingCliBatchId !== null) dependsOn = { batchId: scope.pendingCliBatchId, field: "cli" };
+      if (writesCli) parent = null;
+      else if (writesModel && life.pendingCli) parent = { batch: life.pendingCli, field: "cli" };
+      else if (!writesModel && life.pendingModel) parent = { batch: life.pendingModel, field: "model" };
+      else if (!writesModel && life.pendingCli) parent = { batch: life.pendingCli, field: "cli" };
 
       if (writesCli) {
-        scope.pendingCliBatchId = id;
-        scope.pendingModelBatchId = writesModel ? id : null;
+        life.pendingCli = batch;
+        life.pendingModel = writesModel ? batch : null;
       } else if (writesModel) {
-        scope.pendingModelBatchId = id;
+        life.pendingModel = batch;
       }
     }
 
@@ -320,17 +298,25 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
         let anySucceeded = false;
         let viewerSwitched = false;
         let skippedBySwitch: string[] = [];
-        const failedFields = new Set<string>();
         try {
           if (!viewerStillActive()) {
             viewerSwitched = true;
             ok = false;
+            if (batch) {
+              batch.interrupted = true;
+              for (const [field] of entries) batch.uncompleted.add(field);
+            }
             return;
           }
-          if (dependsOn && scope.failedBatchFields.get(dependsOn.batchId)?.has(dependsOn.field)) {
+          if (parent && (parent.batch.interrupted || parent.batch.uncompleted.has(parent.field))) {
             ok = false;
-            for (const [field] of entries) failedFields.add(field);
-            scope.failedBatchFields.set(id, failedFields);
+            if (batch) {
+              batch.interrupted = parent.batch.interrupted;
+              for (const [field] of entries) batch.uncompleted.add(field);
+            }
+            if (!scope.failed.cli && !scope.failed.model && !scope.failed.effort && !life.interrupted) {
+              scope.failed[DEPENDENCY_ERROR_KEY] = DEPENDENCY_SKIPPED_NOTICE;
+            }
             return;
           }
           for (let i = 0; i < entries.length; i += 1) {
@@ -338,6 +324,10 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
               viewerSwitched = true;
               ok = false;
               skippedBySwitch = entries.slice(i).map(([name]) => name);
+              if (batch) {
+                batch.interrupted = true;
+                for (const [name] of entries.slice(i)) batch.uncompleted.add(name);
+              }
               break;
             }
             const [field, value] = entries[i];
@@ -345,20 +335,20 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
               anySucceeded = true;
             } else {
               ok = false;
-              if (isAgent) {
-                for (const [name] of entries.slice(i)) failedFields.add(name);
-                scope.failedBatchFields.set(id, failedFields);
-              }
+              if (batch) for (const [name] of entries.slice(i)) batch.uncompleted.add(name);
               break;
             }
           }
           if (anySucceeded) {
             const viewerInactive = viewerSwitched || !viewerStillActive();
+            const uncompleted = batch ? batch.uncompleted.size > 0 : false;
             const partialSwitch =
-              isAgent && viewerInactive && (skippedBySwitch.length > 0 || failedFields.size > 0);
-            if (isAgent && !viewerInactive && failedFields.size === 0) {
-              const life = SCOPE_LIFECYCLES.get(scopeKey);
-              if (life) life.interrupted = false;
+              isAgent && viewerInactive && (skippedBySwitch.length > 0 || uncompleted);
+            if (batch && partialSwitch) batch.interrupted = true;
+            if (isAgent && !viewerInactive && !uncompleted) {
+              delete scope.failed[DEPENDENCY_ERROR_KEY];
+              const currentLife = SCOPE_LIFECYCLES.get(scopeKey);
+              if (currentLife) currentLife.interrupted = false;
             }
             if (partialSwitch) {
               lifecycleFor(scopeKey).interrupted = true;
@@ -376,21 +366,19 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
           }
         } finally {
           const viewerInactive = viewerSwitched || !viewerStillActive();
-          if (isAgent) {
-            if (scope.pendingCliBatchId === id) scope.pendingCliBatchId = null;
-            if (scope.pendingModelBatchId === id) scope.pendingModelBatchId = null;
+          if (batch) {
+            if (life.pendingCli === batch) life.pendingCli = null;
+            if (life.pendingModel === batch) life.pendingModel = null;
             if (!viewerInactive) {
-              if (failedFields.has("cli") || failedFields.has("model")) scope.suppressedRepair = true;
+              if (batch.uncompleted.has("cli") || batch.uncompleted.has("model")) scope.suppressedRepair = true;
               else if (writesModel || (writesCli && !writesModel)) scope.suppressedRepair = false;
             }
-            scope.agentInflight = Math.max(0, scope.agentInflight - 1);
-            if (scope.agentInflight === 0) scope.failedBatchFields.clear();
-            const life = SCOPE_LIFECYCLES.get(scopeKey);
-            if (life) life.pendingAgentBatches = Math.max(0, life.pendingAgentBatches - 1);
+            const currentLife = SCOPE_LIFECYCLES.get(scopeKey);
+            if (currentLife) currentLife.pendingAgentBatches = Math.max(0, currentLife.pendingAgentBatches - 1);
             pruneLifecycle(scopeKey);
           }
           scope.inflight = Math.max(0, scope.inflight - 1);
-          notifyScope(scope, anySucceeded);
+          notifyScope(scope, anySucceeded && !viewerInactive);
           if (mountedRef.current) onSettled?.(ok);
         }
       });
@@ -401,7 +389,6 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
       pruneCoordinator(client, scopeKey, scope);
     });
     life.chains.set(queueKey, tracked);
-    return id;
   }, [client, postField, scopeKey, userId, viewerStillActive, workflowId]);
 
   const saver = useMemo<SettingSaver>(() => ({
@@ -410,31 +397,30 @@ function LoopSettingsScope({ folder, userId, lane, currentViewer }: {
         clearTimeout(timersRef.current[field].timer);
         delete timersRef.current[field];
       }
-      if (wait === 0) return enqueue(field, [[field, value]], onSettled, false);
+      if (wait === 0) {
+        enqueue(field, [[field, value]], onSettled, false);
+        return;
+      }
       /** Dispatch this debounced save on its queue and inform the field when settled. */
       const fire = () => { enqueue(field, [[field, value]], onSettled, false); };
       const timer = setTimeout(() => { delete timersRef.current[field]; fire(); }, wait);
       timersRef.current[field] = { timer, flush: fire };
-      return 0;
     },
     saveAgent: (entries, onSettled) => {
-      if (entries.length === 0) return 0;
+      if (entries.length === 0) return;
       for (const [field] of entries) {
         if (timersRef.current[field]) {
           clearTimeout(timersRef.current[field].timer);
           delete timersRef.current[field];
         }
       }
-      return enqueue("agent", entries, onSettled, true);
+      enqueue("agent", entries, onSettled, true);
     },
     agentState: () => {
       const scope = coordinatorFor(client, scopeKey);
       const life = SCOPE_LIFECYCLES.get(scopeKey);
       return {
-        hasPendingParent:
-          scope.pendingCliBatchId !== null ||
-          scope.pendingModelBatchId !== null ||
-          (life?.pendingAgentBatches ?? 0) > 0,
+        hasPendingParent: Boolean(life && (life.pendingCli || life.pendingModel || life.pendingAgentBatches > 0)),
         suppressedRepair: scope.suppressedRepair || Boolean(life?.interrupted),
       };
     },

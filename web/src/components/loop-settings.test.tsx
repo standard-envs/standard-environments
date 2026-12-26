@@ -2601,3 +2601,280 @@ it("surfaces interruption notice when an in-flight model POST fails after accoun
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("carries pending CLI refusal, retirement before first POST, partial retirement, chained model/effort and recovery across ViewerQueryClient replacements", async () => {
+  const user = userEvent.setup();
+  const WF_X = "f0000000-0000-4000-8000-000000000099";
+  const SAVE_X = `/refinement/workflows/${WF_X}/settings`;
+  const ownerBase = { userId: "user-xclient-dep", displayName: "Owner", role: "contributor" as const, canReview: false };
+  const ownerPromoted = { userId: "user-xclient-dep", displayName: "Owner", role: "admin" as const, canReview: true };
+  const ownerAgain = { userId: "user-xclient-dep", displayName: "Owner", role: "contributor" as const, canReview: false };
+
+  let serverCli = "claude";
+  let serverModel = "claude-opus-5-5";
+  let serverEffort = "";
+  let releaseCli!: () => void;
+  let cliMode: "refuse" | "succeed" = "refuse";
+  let holdCli = true;
+  let releaseModel!: () => void;
+  let holdModel = false;
+  const saves: { path: string; body: { value: string } }[] = [];
+
+  const currentDoc = () =>
+    serviceDoc({
+      wfOverrides: {
+        cli: { workflow: WF_X, value: serverCli, set: true, inherited_from: "workflow" },
+        model: { workflow: WF_X, value: serverModel, set: true, inherited_from: "workflow" },
+        effort: { workflow: WF_X, value: serverEffort, set: Boolean(serverEffort), inherited_from: serverEffort ? "workflow" : "default" },
+      },
+    });
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }));
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { value: string };
+        saves.push({ path, body });
+        if (path === `${SAVE_X}/cli`) {
+          if (holdCli) {
+            holdCli = false;
+            await new Promise<void>((resolve) => {
+              releaseCli = resolve;
+            });
+          }
+          if (cliMode === "refuse") {
+            return new Response(JSON.stringify({ detail: "CLI refused on old client." }), { status: 422 });
+          }
+          serverCli = body.value;
+          return new Response(JSON.stringify(currentDoc()));
+        }
+        if (path === `${SAVE_X}/model`) {
+          if (holdModel) {
+            holdModel = false;
+            await new Promise<void>((resolve) => {
+              releaseModel = resolve;
+            });
+          }
+          serverModel = body.value;
+          return new Response(JSON.stringify(currentDoc()));
+        }
+        if (path === `${SAVE_X}/effort`) {
+          serverEffort = body.value;
+          return new Response(JSON.stringify(currentDoc()));
+        }
+      }
+      return new Response(JSON.stringify(currentDoc()));
+    }),
+  );
+
+  const tree = (identity: typeof ownerBase | typeof ownerPromoted) => (
+    <IdentityProvider initialIdentity={identity}>
+      <ViewerQueryClient>
+        <LiveEventsProvider>
+          <LoopSettingsCard folder={folder({ folder_id: WF_X, owner_id: ownerBase.userId })} userId={identity.userId} />
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  // Case 1: Old client CLI batch refuses after ViewerQueryClient role/canReview replacement;
+  // chained model -> effort queued on the replacement client both skip with a non-sensitive notice (never Saving/Saved).
+  const view = render(tree(ownerBase));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_X}/cli`, body: { value: "codex" } }]));
+
+  view.rerender(tree(ownerPromoted));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Model" }), "claude-sonnet-5-5");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Effort" }), "high");
+
+  act(() => releaseCli());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Earlier agent change did not save; choose again."),
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(saves).toEqual([{ path: `${SAVE_X}/cli`, body: { value: "codex" } }]);
+
+  // Independent recovery on the replacement client succeeds and clears the dependency notice.
+  cliMode = "succeed";
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "codex");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(serverCli).toBe("codex");
+  expect(serverModel).toBe("gpt-6.2-sol");
+
+  // Case 2: Old client CLI batch retires before its first POST (queued behind a held model POST);
+  // a dependent effort queued on the next client skips with the notice rather than running against stale state.
+  saves.length = 0;
+  holdModel = true;
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "gpt-6.2-mini");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_X}/model`, body: { value: "gpt-6.2-mini" } }]));
+  // Queue a CLI batch behind the held model POST; it has not made its first POST when client retires.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "claude");
+
+  view.rerender(tree(ownerAgain));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Effort" }), "medium");
+
+  act(() => releaseModel());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Earlier agent change did not save; choose again."),
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  // Neither the retired CLI batch nor the dependent effort batch posted.
+  expect(saves).toEqual([{ path: `${SAVE_X}/model`, body: { value: "gpt-6.2-mini" } }]);
+
+  // Case 3: Partial CLI retirement (CLI POST succeeds before model/effort run); chained model -> effort on the
+  // replacement client both skip with interruption banner, zero stale POSTs/repair, and independent recovery works.
+  saves.length = 0;
+  holdCli = true;
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "claude");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_X}/cli`, body: { value: "claude" } }]));
+
+  view.rerender(tree(ownerPromoted));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Model" }), "gpt-6.2-sol");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Effort" }), "high");
+
+  act(() => releaseCli());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Not saved: Account changed during a save; review the current settings and choose again.",
+    ),
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(saves).toEqual([{ path: `${SAVE_X}/cli`, body: { value: "claude" } }]);
+
+  // Independent model recovery clears the interruption notice cleanly (and enables subsequent same-client edits).
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "claude-opus-5-5");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(serverCli).toBe("claude");
+  expect(serverModel).toBe("claude-opus-5-5");
+
+  // Case 4: Partial model+effort retirement (model POST succeeds on retiring client before incompatible-effort clear runs);
+  // dependent effort queued on the replacement client skips, interruption banner surfaces, and independent recovery succeeds.
+  saves.length = 0;
+  // First set an effort ("max") that claude-sonnet-5-5 does not support (only ["low", "high"]), so switching to
+  // claude-sonnet-5-5 queues a 2-step batch [["model", "claude-sonnet-5-5"], ["effort", ""]].
+  await user.selectOptions(screen.getByRole("combobox", { name: "Effort" }), "max");
+  await waitFor(() => expect(serverEffort).toBe("max"));
+  saves.length = 0;
+  holdModel = true;
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "claude-sonnet-5-5");
+  await waitFor(() => expect(saves).toEqual([{ path: `${SAVE_X}/model`, body: { value: "claude-sonnet-5-5" } }]));
+
+  view.rerender(tree(ownerAgain));
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Effort" }), "low");
+
+  act(() => releaseModel());
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Not saved: Account changed during a save; review the current settings and choose again.",
+    ),
+  );
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(saves).toEqual([{ path: `${SAVE_X}/model`, body: { value: "claude-sonnet-5-5" } }]);
+
+  // Independent effort recovery clears the interruption notice cleanly.
+  await user.selectOptions(screen.getByRole("combobox", { name: "Effort" }), "high");
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(serverEffort).toBe("high");
+});
+
+it("keeps Sign-in or key credentials enabled for resolved lane CLI during pending clear, all-default Plugins, and disables for shared readers and unknown lane CLIs", async () => {
+  const user = userEvent.setup();
+  let releaseCli!: () => void;
+  let holdCli = true;
+  const creds = {
+    clis: [
+      { cli: "codex", credentials: [{ credential_id: "c1", label: "Codex key", kind: "api_key" }], default_id: "c1", default_problem: null },
+      { cli: "antigravity-cli", credentials: [{ credential_id: "c2", label: "Agy login", kind: "sign_in" }], default_id: "c2", default_problem: null },
+    ],
+    choices: [],
+    picks: [],
+  };
+
+  // Case A: Owner on a lane overriding CLI clears back to workflow ("") -> local.cli === "" while POST is in flight;
+  // Sign-in or key stays visible and switches to the workflow's resolved CLI ("codex").
+  const laneDoc = serviceDoc({
+    lane: "mac",
+    wfOverrides: {
+      cli: { value: "codex", set: true, inherited_from: "workflow" },
+      model: { value: "gpt-6.2-sol", set: true, inherited_from: "workflow" },
+    },
+    laneOverrides: {
+      cli: { value: "agy", set: true, inherited_from: "lane" },
+      model: { value: "gemini-4-neon", set: true, inherited_from: "lane" },
+    },
+  });
+  let credReads = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+      if (path.endsWith("/database")) return new Response(JSON.stringify({ is_set: false, connections: [] }));
+      if (path.includes("/credentials")) {
+        credReads += 1;
+        return new Response(JSON.stringify(creds));
+      }
+      if (init?.method === "POST") {
+        if (path.endsWith("/settings/cli") && holdCli) {
+          holdCli = false;
+          await new Promise<void>((resolve) => {
+            releaseCli = resolve;
+          });
+        }
+        return new Response(JSON.stringify(laneDoc));
+      }
+      return new Response(JSON.stringify(laneDoc));
+    }),
+  );
+
+  const { Wrapper } = liveWrapper();
+  render(<LoopSettingsCard folder={folder()} userId={USER} lane="mac" />, { wrapper: Wrapper });
+  expect(await screen.findByRole("group", { name: "Sign-in or key" })).toBeVisible();
+  expect(credReads).toBeGreaterThan(0);
+
+  await user.selectOptions(screen.getByRole("combobox", { name: "Agent CLI" }), "");
+  const credGroup = screen.getByRole("group", { name: "Sign-in or key" });
+  expect(credGroup).toBeVisible();
+  expect(within(credGroup).getAllByRole("option", { name: /Codex key/ })).toHaveLength(4);
+  act(() => releaseCli());
+  await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Saved."));
+  cleanup();
+
+  // Case B: Shared viewer never queries credentials or renders Sign-in or key.
+  const sharedMade = stubService(laneDoc, { owner: false, credentials: creds });
+  renderCard({ owner_id: "someone-else" }, "mac", USER);
+  expect(await screen.findByText("Antigravity (agy)")).toBeVisible();
+  expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  expect(sharedMade.credReads).toBe(0);
+  cleanup();
+
+  // Case C: Lane overriding with an unsupported/unknown CLI disables credentials even when workflow CLI is supported.
+  const unknownLaneDoc = serviceDoc({
+    lane: "mac",
+    wfOverrides: { cli: { value: "codex", set: true, inherited_from: "workflow" } },
+    laneOverrides: { cli: { value: "custom-cli", set: true, inherited_from: "lane" } },
+  });
+  const unknownMade = stubService(unknownLaneDoc, { credentials: creds });
+  renderCard({}, "mac", USER);
+  expect(await screen.findByRole("combobox", { name: "Agent CLI" })).toHaveValue("custom-cli");
+  expect(screen.queryByRole("group", { name: "Sign-in or key" })).toBeNull();
+  expect(unknownMade.credReads).toBe(0);
+  cleanup();
+
+  // Case D: All-default lane keeps credentials enabled so the Plugins pick loads.
+  const defaultDoc = serviceDoc({ lane: "mac" });
+  const defaultMade = stubService(defaultDoc, {
+    credentials: {
+      ...creds,
+      picks: [{ plugin: "workflow-refinement", role: "builder", agent: { cli: "codex", model: "gpt-6.2-sol", effort: "high" }, credential: { credential_id: "c1", label: "Codex key", kind: "api_key" }, problem: null }],
+    },
+  });
+  renderCard({}, "mac", USER);
+  expect(await screen.findByRole("group", { name: "Sign-in or key" })).toBeVisible();
+  expect(defaultMade.credReads).toBeGreaterThan(0);
+});

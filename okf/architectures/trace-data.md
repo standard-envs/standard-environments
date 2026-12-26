@@ -948,17 +948,21 @@ lane's `group` and workflow `hide_off` stay on the workflows list. Split `cli`/`
 records render as three linked selects (`AgentSettingsRows` in `workflow-setting-field.tsx`,
 preserving legacy `type: "agent"` controls with reset and raw `model.value` vs. effective
 `model.instead`, never writing solely because `instead` exists). A per-`(QueryClient, userId,
-workflowId, lane)` `ScopeCoordinator` (`WeakMap`) and cross-client `SCOPE_LIFECYCLES` record
-(holding non-secret per-queue `chains`, `pendingAgentBatches`, `interrupted`, and active `views`)
-serialize agent and field saves across remounts and `ViewerQueryClient` replacements, skip
-dependent agent writes on parent refusal (limiting `failedBatchFields` to active agent batches),
-suppress automatic cross-CLI repair after a `cli`/`model` refusal until a subsequent `cli`/`model`
-save succeeds (effort alone does not clear it) and on account-interrupted partial agent writes
-until a successful active owner agent batch clears the interruption, cancel pre-commit GETs on
-late commits, prevent cross-account writes or fetches, clear abandoned legacy agent dirty markers
-on unmount without disturbing other drafts or timers, and prune idle state. Selects and legacy
-controls clear local draft on settlement for retry; typed inputs keep refused text with 600 ms
-debounce and same-viewer unmount flush. The card re-reads on `refinement:<id>` and, for the
+workflowId, lane)` `ScopeCoordinator` (`WeakMap`, client-local drafts, errors and status) and
+cross-client `SCOPE_LIFECYCLES` record (holding non-secret per-queue `chains`, direct
+`pendingCli`/`pendingModel` outcome handles, `pendingAgentBatches`, `interrupted`, and active
+`views`) serialize agent and field saves across remounts and `ViewerQueryClient` replacements,
+skip dependent agent writes on parent refusal or client retirement (surfacing a non-sensitive
+notice in the active scope when no local refusal or interruption banner is already shown, cleared
+by a later successful agent save), suppress automatic cross-CLI repair after a `cli`/`model`
+refusal until a subsequent `cli`/`model` save succeeds (effort alone does not clear it) and on
+account-interrupted partial agent writes until a successful active owner agent batch clears the
+interruption, cancel pre-commit GETs on late commits, prevent cross-account writes or fetches,
+clear abandoned legacy agent dirty markers on unmount without disturbing other drafts or timers,
+and prune idle state. `AgentSettingsRows` gates the owner credentials query on the resolved
+effective CLI (including a pending clear-to-workflow on a lane) while keeping all-default Plugins
+enabled and shared viewers disabled. Selects and legacy controls clear local draft on settlement
+for retry; typed inputs keep refused text with 600 ms debounce and same-viewer unmount flush. The card re-reads on `refinement:<id>` and, for the
 owner, `refinement_models:<user>`.
 
 Under an agent setting the owner also gets **Sign-in or key** (STA-1441), which is the app's own

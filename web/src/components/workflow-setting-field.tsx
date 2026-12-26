@@ -25,12 +25,6 @@ export interface SettingPlace {
   readonly owned: boolean;
 }
 
-/** Parent batch dependency for a queued child setting change. */
-export interface SaveDependency {
-  readonly batchId: number;
-  readonly field: string;
-}
-
 /** Shared card save engine: debounced per-field saves, unified agent coordinator and one bottom status line. */
 export interface SettingSaver {
   /** Queue one save of *field*; *wait* ms debounce (default 600; 0 for selects). */
@@ -39,12 +33,12 @@ export interface SettingSaver {
     value: string | AgentPick,
     wait?: number,
     onSettled?: (ok: boolean) => void,
-  ) => number;
+  ) => void;
   /** Dispatch one agent change on the shared scope coordinator, deriving parent dependencies from *entries*. */
   readonly saveAgent: (
     entries: readonly (readonly [string, string])[],
     onSettled?: (ok: boolean) => void,
-  ) => number;
+  ) => void;
   /** Current shared agent queue state for this scope across remounts. */
   readonly agentState: () => {
     readonly hasPendingParent: boolean;
@@ -319,8 +313,14 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   const seqRef = useRef(0);
   const correctedRef = useRef<string | null>(null);
 
-  const rawCli = local.cli ?? String(cliRecord.value ?? "");
-  const asked = owned && (allDefault || appCli(rawCli) !== undefined);
+  const ownCli = cliRecord.inheritedFrom === "lane";
+  const ownModel = modelRecord.inheritedFrom === "lane";
+  const ownEffort = effortRecord.inheritedFrom === "lane";
+
+  const baseWfCli = String((wfCli ?? cliRecord).value ?? "");
+  const laneCli = ownCli ? String(cliRecord.value ?? "") : "";
+  const queriedCli = (local.cli ?? (lane ? laneCli : baseWfCli)) || baseWfCli;
+  const asked = owned && (allDefault || appCli(queriedCli) !== undefined);
   const credentials = useRefinementCredentials(userId, workflowId, lane, asked);
 
   const [pluginPick] = allDefault && owned ? picksFor(credentials.data, "workflow-refinement", "builder") : [];
@@ -329,9 +329,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     : undefined;
   const usingPluginsAgent = Boolean(matchedPluginCli && pluginPick);
 
-  const wfCliVal = usingPluginsAgent
-    ? matchedPluginCli!.value
-    : String((wfCli ?? cliRecord).value ?? "");
+  const wfCliVal = usingPluginsAgent ? matchedPluginCli!.value : baseWfCli;
   const wfModelSource = wfModel ?? modelRecord;
   const rawWfModelVal = usingPluginsAgent
     ? (pluginPick!.agent.model || modelsOf(cliRecord, wfCliVal)[0]?.value || "")
@@ -343,11 +341,6 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     ? pluginPick!.agent.effort
     : String((wfEffort ?? effortRecord).value ?? "");
 
-  const ownCli = cliRecord.inheritedFrom === "lane";
-  const ownModel = modelRecord.inheritedFrom === "lane";
-  const ownEffort = effortRecord.inheritedFrom === "lane";
-
-  const laneCli = ownCli ? String(cliRecord.value ?? "") : "";
   const cliShown = local.cli ?? (lane ? laneCli : wfCliVal);
   const effectiveCli = cliShown || wfCliVal;
   const laneModel = ownModel ? String(modelRecord.value ?? "") : "";
