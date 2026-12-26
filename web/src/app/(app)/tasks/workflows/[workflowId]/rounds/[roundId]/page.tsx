@@ -1,7 +1,14 @@
+import { REFINEMENTS_PLAN_SOURCE } from "../../../workflow-addresses";
 import { PlanPageView } from "./plan-page";
 
 /** The page of one refinement round's plan. */
-export default async function PlanPage({ params }: { params: Promise<{ workflowId: string; roundId: string }> }) {
-  const { workflowId, roundId } = await params;
-  return <PlanPageView workflowId={workflowId} roundId={roundId} />;
+export default async function PlanPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ workflowId: string; roundId: string }>;
+  searchParams: Promise<{ from?: string | string[] }>;
+}) {
+  const [{ workflowId, roundId }, { from }] = await Promise.all([params, searchParams]);
+  return <PlanPageView workflowId={workflowId} roundId={roundId} fromRefinements={from === REFINEMENTS_PLAN_SOURCE} />;
 }

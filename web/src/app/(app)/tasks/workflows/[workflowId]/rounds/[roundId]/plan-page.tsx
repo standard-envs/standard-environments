@@ -13,6 +13,7 @@ import { useTypedComments } from "@/lib/plan-draft";
 import { formatRelative, formatViewerTimestamp } from "@/lib/utils";
 import { keyRefusal } from "@/lib/zero-revocation-gate";
 
+import { tasksSectionHref } from "../../../../tasks-sections";
 import { workflowHref } from "../../../workflow-addresses";
 import { WorkflowFolder } from "../../workflow-page";
 import { PlanActions, ReasonLine } from "./plan-actions";
@@ -31,7 +32,11 @@ function sourceWords(source: string, owned: boolean): string {
 const AT_PLANNING: ReadonlySet<string> = new Set(["starting", "plan_queued", "planning"]);
 
 /** The page of one round's plan: its text point by point, its versions, and the comments on it. */
-export function PlanPageView({ workflowId, roundId }: { workflowId: string; roundId: string }) {
+export function PlanPageView({ workflowId, roundId, fromRefinements = false }: {
+  workflowId: string;
+  roundId: string;
+  fromRefinements?: boolean;
+}) {
   return (
     <WorkflowFolder workflowId={workflowId}>
       {(folder, userId, failed) => (
@@ -43,6 +48,7 @@ export function PlanPageView({ workflowId, roundId }: { workflowId: string; roun
           workflowName={folder.name}
           owned={folder.owner_id === userId}
           failed={failed}
+          fromRefinements={fromRefinements}
         />
       )}
     </WorkflowFolder>
@@ -55,11 +61,13 @@ function RoundView({
   workflowName,
   owned,
   failed,
+  fromRefinements,
 }: {
   place: Omit<CommentPlace, "approved">;
   workflowName: string;
   owned: boolean;
   failed: React.ReactNode;
+  fromRefinements: boolean;
 }) {
   const { userId, workflowId, roundId } = place;
   const client = useQueryClient();
@@ -102,6 +110,11 @@ function RoundView({
         <Link className="button-secondary" href={workflowHref(workflowId)}>
           {workflowName}
         </Link>
+        {fromRefinements ? (
+          <Link className="button-secondary" href={tasksSectionHref("refinements")} prefetch={false}>
+            Back to the list
+          </Link>
+        ) : null}
         <h1 className="min-w-0 break-words text-[15px] font-medium">
           {planTitle(data)}
         </h1>

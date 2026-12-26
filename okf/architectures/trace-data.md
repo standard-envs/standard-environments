@@ -767,7 +767,9 @@ build order and selected round, interleaves cards by the service's descending
 timestamp strings, and preserves input order for ties. Cards with no work run are
 identified by workflow and session. The page shows only titles and goals the service
 supplies and shows supplied form times and agent sessions to workflow owners.
-Plan links use the card's workflow and the named round. Separate messages cover denied
+Plan links use the card's workflow and the named round, and pass `from=refinements`
+through `workflowRoundHref` (`REFINEMENTS_PLAN_SOURCE`) with `prefetch={false}` (STA-1672).
+Separate messages cover denied
 reads, an unconfigured service, and a successful empty list. Other failures replace
 the cards with a Retry button.
 The list follows one viewer-scoped refinement notice. Delivery uses the same listed-workflow
@@ -981,7 +983,11 @@ once it is opened again.
 
 A round's plan has its own page, `/tasks/workflows/{id}/rounds/{round}` (STA-1398), which
 the workflow's page links to from each round whose planner has started, and an event log
-line links to where its result names a round. The page reads `GET
+line links to where its result names a round. When `searchParams.from` equals
+`"refinements"` strictly (STA-1672), the authorized round header shows **Back to the list**
+linking to `tasksSectionHref("refinements")` with `prefetch={false}` beside the workflow
+link while loading, unavailable, absent or loaded. Missing, unknown or repeated `from`
+values leave only the workflow link, and workflow access checks run unchanged. The page reads `GET
 /refinement/workflows/{id}/rounds/{round}` under the read rules above and reads it again
 only on `refinement:<id>:<round>`. The service knows a run by its folder alone, so both
 plan routes add the run's own name to the round, and the page shows that name. The owner's
