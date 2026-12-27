@@ -138,7 +138,8 @@ file list asked without its outputs, so they do not wait for an output archive t
 steps of a multi-step run are: the agents work at the same time, and a joined transcript would load all of
 them for a reader who opens one. On one run of 11 agents the files were 3 KB to 602 KB each. The trial page
 shows the same buttons with a download under `transcripts` ([STA-1624](https://linear.app/standard-environments/issue/STA-1624)).
-No new API route was needed.
+No new API route was needed. [What a team run shows](../architectures/ui-lab-consoles.md#what-a-team-run-shows-and-the-file-each-view-reads)
+has every view of a team run and its file.
 
 ## What is stopped when a team ends
 

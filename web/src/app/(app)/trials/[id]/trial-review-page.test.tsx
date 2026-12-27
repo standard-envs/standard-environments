@@ -602,6 +602,8 @@ it("says a run left no readable files when the list read answers empty", async (
   expect(screen.queryByText(/^Failed to load traces/)).toBeNull();
 });
 
+const LOG_ROW = { name: "live/combined.log", kind: "task-log", media_type: "text/plain", size_bytes: 70 };
+const LOG_TEXT = "10:00:01  planner  says  Start.\n10:00:02  builder  runs  make test\n    2 passed\n";
 /** One agent's transcript row of a team run. */
 const seatRow = (seat: string) => ({ ...TRACE_ROW, name: `agent/${seat}/trajectory.json` });
 const SEAT_TRAJECTORY = JSON.stringify({
@@ -610,12 +612,13 @@ const SEAT_TRAJECTORY = JSON.stringify({
   steps: [{ step_id: 1, source: "agent", message: "Orchestrator reply." }],
 });
 
-/** Answer the traces list with *rows*, a tiny `display_limit` display read, and a raw seat body; *asked* keeps every address read. */
+/** Answer the traces list with *rows*, a tiny `display_limit` display read, a raw seat body, and the stub log; *asked* keeps every address read. */
 function teamReads(rows: readonly object[], asked: string[] = []) {
-  return /** Serve *input* from *rows* and tiny mocked seat responses. */ (input: RequestInfo | URL) => {
+  return /** Serve *input* from *rows* and tiny mocked seat and log responses. */ (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://test");
     asked.push(url.pathname.replace(/^.*\/trials\/[^/]+/, "") + url.search);
     if (url.pathname.endsWith("/artifacts")) return Promise.resolve(Response.json(url.searchParams.get("outputs") === "false" ? rows : []));
+    if (url.pathname.endsWith(`/${LOG_ROW.name}`)) return Promise.resolve(Response.json({ ...LOG_ROW, truncated: false, text: LOG_TEXT }));
     if (url.pathname.endsWith("/display")) {
       return Promise.resolve(Response.json({
         state: "unavailable", revision: "r1", metadata: null, chunk_count: 0, total_bytes: 0, reason: "display_limit",
@@ -630,9 +633,16 @@ function teamReads(rows: readonly object[], asked: string[] = []) {
   };
 }
 
-it("shows an ended team run a button for each agent with no auto fetch until clicked, then loads and downloads", async () => {
+it("shows an ended team run its scrolling log and a button for each agent with no auto fetch until clicked, then loads and downloads", async () => {
   const asked: string[] = [];
-  renderPage(TRIAL, undefined, { team_members: SEATS }, null, teamReads([seatRow("agent1"), seatRow("orchestrator")], asked));
+  renderPage(TRIAL, undefined, { team_members: SEATS }, null, teamReads([LOG_ROW, seatRow("agent1"), seatRow("orchestrator")], asked));
+
+  const log = await screen.findByRole("region", { name: "Combined log" });
+  await waitFor(() => expect(log).toHaveTextContent("planner says Start."));
+  await userEvent.click(within(log).getByRole("button", { name: "builder" }));
+  expect(within(log).getByTestId("live-log-text").textContent).toBe("10:00:02  builder  runs  make test\n    2 passed");
+  expect(asked).toContain("/artifacts?outputs=false&task_log=true");
+  expect(asked).toContain("/artifacts/live/combined.log?empty_if_unavailable=true&task_log=true");
 
   const transcripts = await screen.findByRole("region", { name: "Transcripts" });
   const seats = within(transcripts).getByRole("group", { name: "Show the transcript of" });
@@ -640,12 +650,11 @@ it("shows an ended team run a button for each agent with no auto fetch until cli
   expect(within(seats).getByRole("button", { name: "orchestrator" })).toHaveAttribute("aria-pressed", "false");
   expect(within(seats).getByRole("button", { name: "agent1" })).toHaveAttribute("aria-pressed", "false");
   expect(within(transcripts).queryByRole("button", { name: "download" })).toBeNull();
-  expect(asked).toContain("/artifacts?outputs=false");
   // No seat display, raw preview, or download read fires on page mount (even with display_limit).
   expect(asked.filter((path) => path.includes("/display") || path.includes("agent/orchestrator") || path.includes("agent/agent1") || path.includes("/download"))).toEqual([]);
-  // Team, then the transcripts; nothing is left for Traces to list.
-  const order = [screen.getByRole("region", { name: "Team" }), seats];
-  expect(order[0]!.compareDocumentPosition(order[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  // Team, then the log, then the transcripts; nothing is left for Traces to list.
+  const order = [screen.getByRole("region", { name: "Team" }), log, seats];
+  order.slice(1).forEach((node, index) => expect(order[index]!.compareDocumentPosition(node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING));
   expect(screen.queryByRole("heading", { name: "traces" })).toBeNull();
   expect(screen.queryByText(NO_FILES)).toBeNull();
 
@@ -661,7 +670,7 @@ it("shows an ended team run a button for each agent with no auto fetch until cli
     .mockResolvedValueOnce({ filename: "orchestrator-trajectory.json", blob: new Blob(["{}"]) });
   const saved = vi.spyOn(downloadLib, "saveBlob").mockImplementation(() => {});
   await userEvent.click(within(transcripts).getByRole("button", { name: "download" }));
-  expect(download).toHaveBeenCalledWith(TRIAL, "agent/orchestrator/trajectory.json");
+  expect(download).toHaveBeenCalledWith(TRIAL, "agent/orchestrator/trajectory.json", undefined, { taskLog: undefined });
   const retryBtn = await within(transcripts).findByRole("button", { name: "download failed" });
   await userEvent.click(retryBtn);
   await waitFor(() => expect(saved).toHaveBeenCalledWith("orchestrator-trajectory.json", expect.any(Blob)));
@@ -733,7 +742,18 @@ it("keeps an ordinary one-agent trial on its trace row with no team transcripts 
 
   expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Transcripts" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Combined log" })).toBeNull();
 });
+
+it.each([["the task names none", []], ["the file is empty", [{ ...LOG_ROW, size_bytes: 0 }]]])(
+  "shows no log, not an empty box, when %s", async (_why, extra) => {
+    renderPage(TRIAL, undefined, {}, null, teamReads([TRACE_ROW, ...extra]));
+
+    expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Combined log" })).toBeNull();
+    expect(screen.queryByText("live/combined.log")).toBeNull();
+  },
+);
 
 it("keeps the listed files when a later read of the list fails", async () => {
   const page = renderPage(TRIAL, undefined, {}, null, ["agent/trajectory.json"]);

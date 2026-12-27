@@ -68364,6 +68364,18 @@
               "title": "Outputs",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+            "in": "query",
+            "name": "task_log",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+              "title": "Task Log",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -68477,6 +68489,18 @@
               "title": "Empty If Unavailable",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+            "in": "query",
+            "name": "task_log",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+              "title": "Task Log",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -68532,6 +68556,18 @@
             "schema": {
               "title": "Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+            "in": "query",
+            "name": "task_log",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include the log the task names with `[metadata.ge] live_log`, as a `task-log` trace",
+              "title": "Task Log",
+              "type": "boolean"
             }
           }
         ],

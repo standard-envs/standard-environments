@@ -17,7 +17,7 @@ import type { ModuleCapabilities } from "@/modules/types";
 /** The task page's own transcript viewer, so an agent of a team reads as a run with one agent does. */
 const VIEWER = workbenchLayout.slots.run!.instances.find((instance) => instance.moduleId === "transcript-viewer")!;
 
-/** The list a team's agent buttons are drawn from. */
+/** The list a team's agent buttons are drawn from, which also names the task's log. */
 export function teamTracesQuery(trialId: string, devUserId: string) {
   return queryOptions({
     queryKey: tracesQueryKey(trialId, devUserId, false),

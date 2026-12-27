@@ -45,6 +45,7 @@ import re
 import stat
 import tarfile
 import threading
+import tomllib
 from bisect import insort
 from collections import deque
 from collections.abc import (
@@ -71,7 +72,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import JobProviderPhase, JobSubmission, Trial, TrialTeamMember
+from ge_api.db.tables import (
+    JobProviderPhase,
+    JobSubmission,
+    Task,
+    Trial,
+    TrialTeamMember,
+)
 from ge_api.services.display_limits import bounded_json_size
 from ge_api.services.job_logs import (
     SCRUBBER_JOB_OPTIONS,
@@ -87,6 +94,7 @@ from ge_api.services.run_outputs import (
     load_stored_tree,
     phase_output_digests,
 )
+from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_cli_core.codex_projection import Projection, TailLimitError
 from ge_cli_core.file_scrub import (
     FLUSH_CHARS as _FLUSH_CHARS,
@@ -135,6 +143,7 @@ from ge_core.harbor.trajectory_metrics import combine_trajectories
 from ge_core.harbor.verifier_details import MAX_DETAILS_BYTES, VERIFIER_DETAIL_FORMATS
 from ge_core.layer_manifest import LayerEntry, LayerManifestError
 from ge_core.live.publisher import MAX_AUTHORITATIVE_BYTES, read_trajectory_source
+from ge_core.live.task_log import task_live_log
 from ge_core.live_trajectory import (
     LIVE_CONTROL_CAPS,
     LIVE_DIR,
@@ -186,6 +195,7 @@ _ARTIFACT_KIND_MEDIA = {
     "agent-trajectory": "application/json",
     "harbor-log": "text/plain",
     "reward-details": "application/json",
+    "task-log": "text/plain",
 }
 
 
@@ -311,11 +321,16 @@ class ResolvedTrialArtifacts:
     purged: bool = False
     #: Whether per-seat team traces (`agent/<seat>/trajectory.json` and steps) resolve.
     team_members_enabled: bool = False
+    #: The log its task names (ADR-0097), for a request that asks for it, and the tree
+    #: that holds it: the agent phase's, or the run a regrade graded; None for this one.
+    task_log: str | None = None
+    log_run: ResolvedTrialArtifacts | None = None
 
     async def aclose(self) -> None:
-        """Release the bucket client once every read of this trial is done."""
-        if self.reference is not None:
-            await self.reference.close()
+        """Release the bucket clients once every read of this trial is done."""
+        for run in (self, self.log_run):
+            if run is not None and run.reference is not None:
+                await run.reference.close()
 
 
 #: Resolves one trial's artifacts for a backfill: an admin read with the stores wired.
@@ -636,9 +651,10 @@ async def resolve_trial_artifacts(
     lane_output_storage: LaneOutputStorage | None = None,
     secrets: SecretStore | None,
     phase: str | None = None,
+    task_storage: ObjectStorage | None = None,
 ) -> ResolvedTrialArtifacts | None:
-    """Authorize *trial_id* (or reuse *trial*), locate its tree, and mask it with
-    its run's credentials; returns None if absent or unreadable."""
+    """Authorize *trial_id* (or reuse *trial*), locate its tree, mask with its run's
+    credentials, and add its task's log given *task_storage*; None if absent."""
     if trial is None:
         trial = (
             await owned_run_folder_trial(session, principal, trial_id)
@@ -649,19 +665,37 @@ async def resolve_trial_artifacts(
                 )
             )
         )
-    if trial is None:
+    if trial is None or trial.job_id is None:
         return None
-    if trial.job_id is None:
-        return None
+    locate = partial(
+        locate_trial_artifacts,
+        session,
+        storage=storage,
+        original_storage=original_storage,
+        lane_output_storage=lane_output_storage,
+    )
     if secrets is None:
-        return await locate_trial_artifacts(
-            session,
-            trial,
-            storage=storage,
-            original_storage=original_storage,
-            lane_output_storage=lane_output_storage,
-            phase=phase,
-        )
+        log_trial: Trial | None = None
+        task_log: str | None = None
+        if task_storage is not None:
+            log_trial = await _log_trial(session, principal, trial)
+            if log_trial is not None:
+                task_log = await trial_task_log(session, log_trial, task_storage)
+        resolved = await locate(trial, phase=phase)
+        if resolved is None:
+            return None
+        try:
+            if task_log is not None and log_trial is not None:
+                # A remote grader copies no log; the agent phase tree holds it.
+                log_run = await locate(log_trial, phase=AGENT_PHASE)
+                if log_run is None and log_trial is not trial:
+                    log_run = await locate(log_trial)
+                if log_run is not None or log_trial is trial:
+                    resolved = replace(resolved, task_log=task_log, log_run=log_run)
+        except BaseException:
+            await resolved.aclose()
+            raise
+        return resolved
     # Load once with only the two relationships the scrubber walks.
     job = await session.get(
         JobSubmission,
@@ -672,6 +706,16 @@ async def resolve_trial_artifacts(
     if job is None or job.output_dir is None:
         return None
     purged = job.purged_at is not None
+    log_trial, task_log = None, None
+    if task_storage is not None:
+        log_trial = await _log_trial(session, principal, trial, job=job)
+        if log_trial is not None:
+            task_log = await trial_task_log(
+                session,
+                log_trial,
+                task_storage,
+                job=job if log_trial is trial else None,
+            )
     located = await _locate_job_trial(
         session,
         trial,
@@ -685,13 +729,37 @@ async def resolve_trial_artifacts(
         return None
     resolved = replace(located, purged=purged)
     try:
+        if task_log is not None and log_trial is not None:
+            # A grader on its own machine copies no log: the agent phase's tree has it.
+            log_run = (
+                await _locate_job_trial(
+                    session,
+                    trial,
+                    job,
+                    storage=storage,
+                    original_storage=original_storage,
+                    lane_output_storage=lane_output_storage,
+                    phase=AGENT_PHASE,
+                )
+                if log_trial is trial
+                else await locate(log_trial, phase=AGENT_PHASE)
+            )
+            if log_run is None and log_trial is not trial:
+                log_run = await locate(log_trial)
+            if log_run is not None or log_trial is trial:
+                resolved = replace(resolved, task_log=task_log, log_run=log_run)
+        # Review (STA-1624, a regrade's log misses its run's keys), shown invalid: this
+        # joins those of `source_agent_job_id`, which `retry_grading_job` always sets.
         scrubber = await build_run_scrubber_for_job(
             session, secrets, job, before_io=session.close
         )
         # Review (PR 1899), shown invalid: a local tree keeps the session, as on `main`,
         # where `open_job_trial` releases it only before object I/O. No production lane
         # keeps a trial on this host (`okf/architectures/lane-contract.md`).
-        if scrubber is not None and resolved.tree is not None:
+        if scrubber is not None and (
+            resolved.tree is not None
+            or (resolved.log_run is not None and resolved.log_run.tree is not None)
+        ):
             # Close again in case a rare SecretNotFound or legacy capture fallback
             # re-opened the session during masking.
             await session.close()
@@ -708,6 +776,112 @@ async def resolve_trial_artifacts(
             "files withheld: the run's credentials cannot be masked"
         )
     return replace(resolved, scrubber=scrubber)
+
+
+async def _readable_log_trial(
+    session: AsyncSession,
+    principal: Principal,
+    trial_id: UUID,
+    job_id: UUID | None,
+) -> Trial | None:
+    """Return *trial_id* only when *principal* passes trial privacy and the run-log
+    ACL (`job_logs_readable_to`), never campaign-board or public-task trace grants."""
+    from ge_api.services.visibility import job_logs_readable_to, trial_evidence_allowed
+
+    if job_id is None:
+        return None
+    asked = sa.select(sa.cast(sa.literal(job_id), sa.Uuid()).label("job_id"))
+    return await session.scalar(
+        sa.select(Trial)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(
+            Trial.trial_id == trial_id,
+            trial_evidence_allowed(principal),
+            job_logs_readable_to(principal, asked),
+        )
+    )
+
+
+async def _log_trial(
+    session: AsyncSession,
+    principal: Principal,
+    trial: Trial,
+    *,
+    job: JobSubmission | None = None,
+) -> Trial | None:
+    """The trial whose run wrote *trial*'s log: a regrade's graded root when *principal*
+    may read both runs, else *trial* when *principal* may read its run."""
+    from ge_api.services.regrade import resolve_regrade_roots
+
+    if (
+        await _readable_log_trial(session, principal, trial.trial_id, trial.job_id)
+        is None
+    ):
+        return None
+    graded = (
+        job.retry_of_trial_id
+        if job is not None
+        else await session.scalar(
+            sa.select(JobSubmission.retry_of_trial_id).where(
+                JobSubmission.job_id == trial.job_id
+            )
+        )
+    )
+    if graded is None:
+        return trial
+    roots = await resolve_regrade_roots(session, [trial], check_source=False)
+    root_trial = roots[trial.trial_id].trial
+    if root_trial.trial_id == trial.trial_id:
+        return trial
+    return await _readable_log_trial(
+        session, principal, root_trial.trial_id, root_trial.job_id
+    )
+
+
+async def trial_task_log(
+    session: AsyncSession,
+    trial: Trial,
+    storage: ObjectStorage,
+    *,
+    job: JobSubmission | None = None,
+) -> str | None:
+    """The log the version *trial* ran names, or None. An import whose version is
+    unknown, or a version that cannot be read, names none."""
+    from ge_api.services.imported_runs import run_version
+    from ge_api.services.regrade import RegradeEligibilityUnavailable, stored_task_toml
+    from ge_api.services.task_display import stored_task_display
+
+    if trial.task_id is None:
+        return None
+    if trial.job_id is not None and job is not None and job.job_id == trial.job_id:
+        imported = job.imported_history
+    elif trial.job_id is not None:
+        imported = await session.scalar(
+            sa.select(JobSubmission.imported_history).where(
+                JobSubmission.job_id == trial.job_id
+            )
+        )
+    else:
+        imported = None
+    if run_version(imported, 1) is None:
+        return None
+    task = await session.get(Task, trial.task_id, options=[raiseload("*")])
+    if task is None:
+        return None
+    display = await stored_task_display(session, task)
+    if display is not None:
+        text: str | None = display[1]
+    else:
+        await session.close()  # The bundle is object I/O.
+        try:
+            text = await stored_task_toml(task, storage=storage)
+        except (TaskStorageUnreachable, RegradeEligibilityUnavailable) as error:
+            logger.warning("live log name of trial %s: %s", trial.trial_id, error)
+            return None
+    try:
+        return task_live_log(tomllib.loads(text or ""))
+    except tomllib.TOMLDecodeError:
+        return None
 
 
 def regraded_source(trial: Trial) -> str | None:
@@ -1239,7 +1413,31 @@ def _catalog(
                     tree=resolved.tree,
                 ),
             )
-    return entries
+    if resolved.task_log is None:
+        return entries
+    # A log that is the raw agent output takes its row; any other trace keeps its own.
+    # Review finding (a trajectory named as the log is not shown as one), shown invalid:
+    # that file is the agent's transcript, which the pages show, and its JSON is no log.
+    kept = [
+        entry
+        for entry in entries
+        if entry.name != resolved.task_log or entry.kind != "agent-transcript"
+    ]
+    if any(entry.name == resolved.task_log for entry in kept):
+        return kept
+    holder = resolved.log_run or resolved
+    folder, _, filename = resolved.task_log.partition("/")
+    return [
+        *kept,
+        _Entry(
+            name=resolved.task_log,
+            kind="task-log",
+            root=holder.trial_dir,
+            segments=(folder,),
+            filename=filename,
+            tree=holder.tree,
+        ),
+    ]
 
 
 def _manifest_entry(resolved: ResolvedTrialArtifacts) -> _Entry:
