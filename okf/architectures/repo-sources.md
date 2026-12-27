@@ -183,7 +183,22 @@ the rest, and `--secret` or `--static-mcp` replaces the file's list. In a shared
 organization, the caller's own keys that the file names are confirmed once before
 anything is built; with no terminal the command exits 2 and prints every
 `--secret` to add. `--on-timeout stop|delete` on either is sent only when given,
-so the setup's own choice stands without it. `run NAME` of a running sandbox that
+so the setup's own choice stands without it. `--carry-in FILE` on either opens
+that file without following a symlink in any path component (descriptor walk
+with `O_NOFOLLOW` on POSIX; refused on Windows where `O_NOFOLLOW` or `dir_fd`
+is unavailable), refuses anything but a regular file, excludes that opened file
+(and any hardlink to it) from `local_files` by `(st_dev, st_ino)` before size
+accounting and packing so it never enters the setup archive, sends
+`wait_for_carry_in: true` and streams
+its bytes to `POST /sandboxes/{id}/carry-in` before the start is followed; a
+missing file, a path that is not a regular file, or an unreadable one exits 2
+before any call. A failed, interrupted or unreadable upload exits 2 (3 when the
+server answers 402) and says the file may not have arrived, so the sandbox waits
+up to an hour or until expiry and then fails with no charge, or it did arrive
+and the sandbox starts and costs money, and names `ls` and `rm`; under `--json`
+it prints the row first. `run NAME` of a sandbox already there sends nothing and
+says the file was not sent. Without the flag the launch body is unchanged and
+nothing is uploaded. `run NAME` of a running sandbox that
 is ready opens its shell and launches nothing, and says so when that leaves
 options or a folder of that name unused.
 `run --json` is refused without `--detach`. The `ssh` and `rm` commands they

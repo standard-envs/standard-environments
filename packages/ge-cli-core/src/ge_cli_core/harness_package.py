@@ -455,8 +455,8 @@ def _read_checked(
     return content
 
 
-def local_files(root: Path) -> SourceFiles:
-    """Collect regular source files, skipping links and ignored local files."""
+def local_files(root: Path, *, exclude: os.stat_result | None = None) -> SourceFiles:
+    """Collect regular source files, skipping links, ignored files, and *exclude*."""
     root = root.resolve()
     from ge_cli_core.secret_scan import secret_name
 
@@ -509,6 +509,8 @@ def local_files(root: Path) -> SourceFiles:
             entry = _entry(directory, name, directory_fd)
             metadata = os.lstat(entry, dir_fd=directory_fd)
             if stat.S_ISLNK(metadata.st_mode):
+                continue
+            if exclude is not None and os.path.samestat(metadata, exclude):
                 continue
             relative = safe_path(file.relative_to(root).as_posix())
             if git_ignored(root, file):

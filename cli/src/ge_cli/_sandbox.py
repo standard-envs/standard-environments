@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import getpass
 import json
+import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -13,7 +15,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Any, get_args
+from typing import IO, Annotated, Any, get_args
 from uuid import UUID
 
 import httpx
@@ -513,13 +515,124 @@ def _report_start(row: dict[str, Any], *, as_json: bool, existing: bool = False)
     return code
 
 
+def _carry_in_parts(path: Path) -> tuple[str, list[str]]:
+    """Split *path* into its anchor and non-empty segments, refusing dirs or empty."""
+    raw = os.fspath(path)
+    seps = (os.sep, os.altsep) if os.altsep else (os.sep,)
+    if not raw or raw.endswith(seps):
+        raise _push.PushRefused(f"{path} is not a regular file")
+    raw_parts = path.parts[1:] if path.is_absolute() else path.parts
+    rest = [part for part in raw_parts if part not in ("", ".")]
+    if not rest or rest[-1] in (".", ".."):
+        raise _push.PushRefused(f"{path} is not a regular file")
+    return (path.anchor if path.is_absolute() else "."), rest
+
+
+def _open_carry_in_posix(path: Path) -> int:
+    """Walk every path component with O_NOFOLLOW so no parent or leaf link resolves."""
+    anchor, rest = _carry_in_parts(path)
+    cloexec = getattr(os, "O_CLOEXEC", 0)
+    dir_only = getattr(os, "O_DIRECTORY", 0)
+    dir_flags = os.O_RDONLY | os.O_NOFOLLOW | dir_only | cloexec
+    leaf_flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | cloexec
+    parent_fd: int | None = None
+    try:
+        parent_fd = os.open(anchor, os.O_RDONLY | dir_only | cloexec)
+        for part in rest[:-1]:
+            next_fd = os.open(part, dir_flags, dir_fd=parent_fd)
+            os.close(parent_fd)
+            parent_fd = next_fd
+        fd = os.open(rest[-1], leaf_flags, dir_fd=parent_fd)
+    except OSError as exc:
+        raise _push.PushRefused(f"{path} is not a regular file") from exc
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
+    return fd
+
+
+@contextmanager
+def _open_carry_in(path: Path | None) -> Iterator[IO[bytes] | None]:
+    """Open *path* before launch and keep that descriptor until upload finishes."""
+    if path is None:
+        yield None
+        return
+    if not hasattr(os, "O_NOFOLLOW") or not os.supports_dir_fd:
+        raise _push.PushRefused("--carry-in is not supported on Windows yet")
+    fd = _open_carry_in_posix(path)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise _push.PushRefused(f"{path} is not a regular file")
+    if hasattr(os, "O_NONBLOCK") and hasattr(os, "set_blocking"):
+        os.set_blocking(fd, True)
+    with os.fdopen(fd, "rb") as handle:
+        yield handle
+
+
+def _carry_in_note(sandbox_id: str) -> str:
+    """Tell the person what a lost or failed carry-in upload may leave behind."""
+    return (
+        f"The file may not have arrived; if it did not, sandbox {sandbox_id} waits "
+        "up to an hour (or until expiry if sooner) and fails with no charge; "
+        f"if it did, it starts and costs money. Look with `{COMMAND} sandbox ls`, "
+        f"end it with `{COMMAND} sandbox rm {sandbox_id}`."
+    )
+
+
+#: How much of a carry-in file one read takes. httpx's own file reads are one
+#: line each (`IteratorByteStream` in `httpx/_content.py`), so a file with no
+#: newline would be one read of the whole file.
+_CARRY_IN_CHUNK = 65_536
+
+
+def _read_chunk(handle: IO[bytes], size: int = _CARRY_IN_CHUNK) -> bytes:
+    """One read of a carry-in file, *size* bytes at a time."""
+    return handle.read(size)
+
+
+def _upload_carry_in(
+    sandbox_id: str,
+    handle: IO[bytes],
+    *,
+    login: _push.Login,
+    client: httpx.Client,
+) -> None:
+    """Stream an open carry-in file to the server without reading or logging it."""
+
+    # `request()` parses every answer as JSON, and this route answers 204 with
+    # none, so the post goes out directly and shares only the status mapping.
+    def _chunks() -> Iterator[bytes]:
+        """Read the file in fixed pieces, so one long line is not one read."""
+        while piece := _read_chunk(handle):
+            yield piece
+
+    response = client.post(
+        f"{login.url}/sandboxes/{sandbox_id}/carry-in",
+        headers={**login.headers, "Content-Type": "application/octet-stream"},
+        content=_chunks(),
+    )
+    if response.is_success:
+        return
+    detail = _push._detail(response)
+    if response.status_code == 402:
+        raise CreditRefused(detail, 402)
+    if response.status_code >= 500:
+        raise ServerError(detail, response.status_code)
+    raise Refused(detail, response.status_code)
+
+
 def _create(
-    folder: Path, fields: dict[str, Any], *, as_json: bool
+    folder: Path,
+    fields: dict[str, Any],
+    *,
+    carry_in: IO[bytes] | None = None,
+    as_json: bool,
 ) -> tuple[dict[str, Any], int]:
     """Build the folder's image, launch it once and follow it to a start or an end."""
     section, manifest = _load(folder)
     _check_options(section, fields)
-    files = local_files(folder)
+    exclude = os.fstat(carry_in.fileno()) if carry_in is not None else None
+    files = local_files(folder, exclude=exclude)
     archive = pack(files)
     login = _push.load_login()
     row: dict[str, Any] = {}
@@ -557,6 +670,8 @@ def _create(
             look = f"check `{COMMAND} sandbox ls`"
             note = f"The sandbox may be running; {look}."
             body = {"setup_id": setup_id, "revision_id": revision_id, **fields}
+            if carry_in is not None:
+                body["wait_for_carry_in"] = True
             try:
                 # Sent once: every launch that lands is another paid sandbox.
                 row = request("POST", "/sandboxes", login=login, client=http, json=body)
@@ -569,8 +684,28 @@ def _create(
                     f"{exc}; the sandbox may be running, {look}"
                 ) from exc
             remove = f"`{COMMAND} sandbox rm {sandbox_id}`"
+            if carry_in is not None:
+                note = _carry_in_note(sandbox_id)
+                _print_summary(row, err=as_json)
+                try:
+                    try:
+                        _upload_carry_in(sandbox_id, carry_in, login=login, client=http)
+                    finally:
+                        # The wait that follows can run a long time, so the file
+                        # is let go the moment the upload returns.
+                        carry_in.close()
+                except CreditRefused as exc:
+                    if as_json:
+                        _emit_row(row)
+                    # Kept as CreditRefused so `_errors` exits 3, not 2.
+                    raise CreditRefused(f"{exc}; {note}", exc.status) from exc
+                except (Refused, httpx.HTTPError, OSError) as exc:
+                    if as_json:
+                        _emit_row(row)
+                    raise _push.PushRefused(f"{exc}; {note}") from exc
+            else:
+                _print_summary(row, err=as_json)
             note = f"{name} keeps running and costs money; delete it with {remove}."
-            _print_summary(row, err=as_json)
             try:
                 _follow_start(row, user_id=user_id, login=login, client=http)
             except _push.PushRefused as exc:
@@ -621,6 +756,14 @@ _PrivilegedOption = Annotated[
         help="Run the container privileged or not; the file decides without either.",
     ),
 ]
+_CarryInOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--carry-in",
+        readable=False,
+        help="File sent to the sandbox before its start command.",
+    ),
+]
 _OnTimeoutOption = Annotated[
     str | None,
     typer.Option(
@@ -648,6 +791,7 @@ def create(
     network: _NetworkOption = None,
     privileged: _PrivilegedOption = None,
     on_timeout: _OnTimeoutOption = None,
+    carry_in: _CarryInOption = None,
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit JSON instead of text.")
     ] = False,
@@ -667,7 +811,8 @@ def create(
             privileged=privileged,
             on_timeout=on_timeout,
         )
-        _, code = _create(path, fields, as_json=as_json)
+        with _open_carry_in(carry_in) as carry_handle:
+            _, code = _create(path, fields, carry_in=carry_handle, as_json=as_json)
     raise typer.Exit(code)
 
 
@@ -716,9 +861,13 @@ def _named_running(target: str) -> dict[str, Any] | None:
     return None
 
 
-def _note_running(target: str, row: dict[str, Any], fields: dict[str, Any]) -> None:
+def _note_running(
+    target: str, row: dict[str, Any], fields: dict[str, Any], *, carry_in: bool = False
+) -> None:
     """Say so when `run NAME` leaves options, or a folder of that name, unused."""
     unused = ["the options are not used"] if fields else []
+    if carry_in:
+        unused.append("the carry-in file was not sent")
     if Path(target).is_dir():
         unused.append(f"to start from the folder, write ./{_cell(target)}")
     if unused:
@@ -747,6 +896,7 @@ def run_sandbox(
     network: _NetworkOption = None,
     privileged: _PrivilegedOption = None,
     on_timeout: _OnTimeoutOption = None,
+    carry_in: _CarryInOption = None,
     as_json: Annotated[
         bool, typer.Option("--json", help="Emit JSON (with --detach).")
     ] = False,
@@ -770,22 +920,26 @@ def run_sandbox(
             raise _push.PushRefused(
                 "--json needs --detach (-d): without it `run` opens a shell"
             )
-        if not detach and (running := _named_running(target)):
-            if running["state"] in (*_STARTABLE, "stopping"):
-                _note_running(target, running, fields)
-                code = _open_existing(running, detach=False)
+        with _open_carry_in(carry_in) as carry_handle:
+            if not detach and (running := _named_running(target)):
+                sent = carry_in is not None
+                if running["state"] in (*_STARTABLE, "stopping"):
+                    _note_running(target, running, fields, carry_in=sent)
+                    code = _open_existing(running, detach=False)
+                else:
+                    _note_running(target, running, fields, carry_in=sent)
+                    if running.get("error"):
+                        _print_error(_cell(running["error"]))
+                    code = _sandbox_ssh.run(running["sandbox_id"], [])
+            elif detach and (existing := _named_existing(target)):
+                _note_running(target, existing, fields, carry_in=carry_in is not None)
+                code = _open_existing(existing, detach=True, as_json=as_json)
             else:
-                _note_running(target, running, fields)
-                if running.get("error"):
-                    _print_error(_cell(running["error"]))
-                code = _sandbox_ssh.run(running["sandbox_id"], [])
-        elif detach and (existing := _named_existing(target)):
-            _note_running(target, existing, fields)
-            code = _open_existing(existing, detach=True, as_json=as_json)
-        else:
-            row, code = _create(Path(target), fields, as_json=as_json)
-            if not detach and _connectable(row):
-                code = _sandbox_ssh.run(row["sandbox_id"], [])
+                row, code = _create(
+                    Path(target), fields, carry_in=carry_handle, as_json=as_json
+                )
+                if not detach and _connectable(row):
+                    code = _sandbox_ssh.run(row["sandbox_id"], [])
     raise typer.Exit(code)
 
 
