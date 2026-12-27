@@ -120,6 +120,10 @@ own copy of `task/task.toml` before `start.sh` starts. With no `members` it does
 that file, and the stored version never changes. An agent nobody changed keeps the
 package's CLI, model, effort and login.
 
+[ADR-0104](adr-0104-read-declared-launcher-inputs.md) defines how to read declared
+JSON or TOML roster files and prepare a private copy before package restoration.
+The launcher receives changes through the ordinary member path described above.
+
 When `GET /tasks/{id}/start-env` reports `site_grades: true` (from `resolve_sandbox` with
 `image_publisher=None` and `_verifier_rules` on `task.toml`, failing closed on transient
 errors), `task.toml` has a separate verifier and no `[[steps]]` (`siteCanGrade`), **Pass exact
@@ -142,10 +146,6 @@ direct API launch or an admission change between page load and submit still make
 grade, the API writes the picked login into `.env`. A sign-in that is a file does not fit
 there, nor does a Codex judge's API proxy, whose address needs `/v1` added. A judge only our
 gateway serves cannot be reached from there. None of these three judges can run then.
-
-[ADR-0104](adr-0104-read-declared-launcher-inputs.md) defines how to read declared
-JSON or TOML roster files and prepare a private copy before package restoration.
-The launcher receives changes through the ordinary member path described above.
 
 Such a job has no `job_team_seats` rows, since only the changed agents are in its config. When
 its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's
