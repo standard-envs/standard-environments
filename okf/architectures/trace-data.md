@@ -1072,6 +1072,11 @@ workflow or lane override exists for the active CLI (both split and legacy agent
 mixed lane-own and workflow-inherited scopes with direct `workflowSettingsHref` edit/clear links;
 `401`/`403`/outage errors route through `SettingFailure`).
 
+A 401, 403 or 404 on a settings save cancels the matching read and clears its cached
+data for that viewer and workflow or lane. This includes Grouping on each lane and
+Hide the lanes that are off on the workflow. The card, run picker and eval form hide
+those settings across remounts and manual cache updates until that REST read succeeds.
+
 On level 3 (`workflow-page-run.tsx`), an ended run (`run.ended_at !== null`) displays
 `formatViewerTimestamp(run.ended_at)` in a `<time dateTime={run.ended_at}>` element with no
 relative `ended ... ago` label; an open run keeps `formatViewerDate(run.started_at)`, the

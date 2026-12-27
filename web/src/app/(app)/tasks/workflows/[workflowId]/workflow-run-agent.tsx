@@ -23,48 +23,30 @@ export function useRunAgent(offered: boolean, disabled: boolean) {
   }
   if (!catalog || !choices) return { fields: null, agent: undefined };
 
+  const visible = { cli: cli?.value ?? "", model, effort };
+  /** Show the service's choices, allowing a blank CLI or effort. */
+  const select = (field: keyof AgentPick, options: readonly { value: string; label?: string }[]) => (
+    <label className="grid min-w-0 gap-1 text-[11px] text-muted">
+      {catalog[field]}
+      <select
+        className="input max-w-full text-xs"
+        value={visible[field]}
+        onChange={(event) => {
+          const next = { ...visible, [field]: event.target.value };
+          setPick(next.cli ? next : undefined);
+        }}
+      >
+        {field !== "model" ? <option value="" /> : null}
+        {options.map(({ value, label }) => <option key={value} value={value}>{label ?? value}</option>)}
+      </select>
+    </label>
+  );
   const fields = (
     <fieldset disabled={disabled} className="flex min-w-0 flex-wrap items-center gap-2">
-      <label className="grid min-w-0 gap-1 text-[11px] text-muted">
-        {catalog.cli}
-        <select
-          className="input max-w-full text-xs"
-          value={cli?.value ?? ""}
-          onChange={(event) => {
-            const value = event.target.value;
-            setPick(value ? { cli: value, model, effort } : undefined);
-          }}
-        >
-          <option value="" />
-          {choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
-        </select>
-      </label>
-      {cli ? (
-        <>
-          <label className="grid min-w-0 gap-1 text-[11px] text-muted">
-            {catalog.model}
-            <select
-              className="input max-w-full text-xs"
-              value={model}
-              onChange={(event) => setPick({ cli: cli.value, model: event.target.value, effort })}
-            >
-              {models.map(({ value }) => <option key={value} value={value}>{value}</option>)}
-            </select>
-          </label>
-          <label className="grid min-w-0 gap-1 text-[11px] text-muted">
-            {catalog.effort}
-            <select
-              className="input max-w-full text-xs"
-              value={effort}
-              onChange={(event) => setPick({ cli: cli.value, model, effort: event.target.value })}
-            >
-              <option value="" />
-              {efforts.map((value) => <option key={value} value={value}>{value}</option>)}
-            </select>
-          </label>
-        </>
-      ) : null}
+      {select("cli", choices)}
+      {cli ? select("model", models) : null}
+      {cli ? select("effort", efforts.map((value) => ({ value }))) : null}
     </fieldset>
   );
-  return { fields, agent: cli ? { cli: cli.value, model, effort } : undefined };
+  return { fields, agent: cli ? visible : undefined };
 }

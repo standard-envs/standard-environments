@@ -19,3 +19,15 @@
   status: pass
   method: "Read the changed run actions, Tasks guide and ADR status sections against workflow-page-run.tsx, workflow-run-actions.tsx, workflow-run-agent.tsx, loop-settings.tsx, refinement-client.ts and tasks.json. Other sections were not reread."
   details: "The owner can choose an agent for one Refine press from the lane settings catalog."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1693-one-run-agent"
+  at: "2026-12-27T03:24:06.532688Z"
+  kind: reread
+  status: pass
+  method: "Read the settings refusal and run picker sections against loop-settings.tsx, workflow-lane-controls.tsx, eval-form.tsx, workflow-run-agent.tsx and zero-revocation-gate.ts. Other sections were not reread."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1693-one-run-agent"
+  at: "2026-12-27T03:24:10.439173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for refusal and revocation handling and read the REST recovery passage. Checked the new write helper against the existing cache listener. Did not reread the other Zero readers."

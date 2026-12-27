@@ -28,6 +28,7 @@ export function WorkflowLaneView({
       {(folder, userId, failed) => {
         const owned = folder.owner_id === userId;
         const serviceOn = Boolean(folder.refinement);
+        const runProps = { workflowId, lane, userId, owned };
         return (
           <div className="mx-auto w-full max-w-4xl">
             <header className="space-y-1.5 border-b border-border px-4 py-3">
@@ -54,22 +55,9 @@ export function WorkflowLaneView({
               {failed}
               <LoopSettingsCard folder={folder} userId={userId} lane={lane} credentialMode="summary">
                 {serviceOn ? (
-                  <RefinedLaneRuns
-                    workflowId={workflowId}
-                    lane={lane}
-                    userId={userId}
-                    owned={owned}
-                    linked={Boolean(repositoryForLane(folder.refinement, lane))}
-                  />
+                  <RefinedLaneRuns {...runProps} linked={Boolean(repositoryForLane(folder.refinement, lane))} />
                 ) : (
-                  <LaneRunList
-                    workflowId={workflowId}
-                    lane={lane}
-                    userId={userId}
-                    owned={owned}
-                    linked={false}
-                    records={null}
-                  />
+                  <LaneRunList {...runProps} linked={false} records={null} />
                 )}
               </LoopSettingsCard>
             </div>

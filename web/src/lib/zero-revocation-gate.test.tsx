@@ -9,7 +9,7 @@ import { customBenchmarkKeys } from "@/data/custom-benchmark-keys";
 import { useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks";
 import * as customApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, observeQueryCacheRefusals } from "@/lib/zero-revocation-gate";
+import { isQueryAccessRefused, isQueryScopeAccessRefused, keyRefusal, observeQueryCacheRefusals, recordWriteRefusal } from "@/lib/zero-revocation-gate";
 
 const zeroMocks = vi.hoisted(/** Create hoisted Zero member mocks for revocation gate tests. */ () => ({
   canonicalPage: vi.fn(),
@@ -1079,6 +1079,33 @@ async function answered(client: QueryClient, queryKey: readonly unknown[], statu
     return { rows: [queryKey.at(-1)] };
   } }).catch(/** A refusal is the answer. */ () => undefined);
 }
+
+it("applies a settings write denial to a cold read without creating absent queries or treating outages as denials", async () => {
+  const client = new QueryClient();
+  const queryKey = ["refinement-settings", "alice", "workflow", "mac"];
+  const denied = new datasetApi.DatasetRequestError("Denied", 403);
+  recordWriteRefusal(client, queryKey, denied);
+  expect(client.getQueryState(queryKey)).toBeUndefined();
+
+  let finish!: () => void;
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  const read = client.fetchQuery({ queryKey, queryFn: async () => {
+    await held;
+    return { workflow: [], lane: [] };
+  } });
+  for (const status of [422, 503]) {
+    recordWriteRefusal(client, queryKey, new datasetApi.DatasetRequestError("Failed", status));
+    expect(client.getQueryState(queryKey)?.fetchStatus).toBe("fetching");
+    expect(keyRefusal(client, queryKey)).toBeUndefined();
+  }
+  recordWriteRefusal(client, queryKey, denied);
+  finish();
+  await expect(read).rejects.toThrow("CancelledError");
+  client.removeQueries({ queryKey });
+  expect(keyRefusal(client, queryKey)).toBe(denied);
+  await client.fetchQuery({ queryKey, queryFn: () => ({ workflow: [], lane: [] }) });
+  expect(keyRefusal(client, queryKey)).toBeUndefined();
+});
 
 it("keeps a refused read and its scope refused through a cache write, until a read is answered", async () => {
   const client = new QueryClient();

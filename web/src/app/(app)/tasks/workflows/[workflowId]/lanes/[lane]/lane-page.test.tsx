@@ -7,6 +7,7 @@ import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as plugins from "@/data/plugin-settings-client";
+import { refinementKeys } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
@@ -195,9 +196,9 @@ function setup({
     } : null,
   });
   const fetchRuns = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs);
-  const { Wrapper } = liveWrapper();
+  const { Wrapper, client } = liveWrapper();
   const rendered = render(<WorkflowLaneView workflowId={WF} lane={lane} />, { wrapper: Wrapper });
-  return { fetchRuns, rendered };
+  return { fetchRuns, rendered, client };
 }
 
 beforeEach(() => {
@@ -476,6 +477,9 @@ function catalog(state: "full" | "removed" | "missing" | "legacy" = "full"): Ans
     const value = { cli: "codex", model: "shared", effort: "low" };
     if (state === "legacy") return [{ ...base, name: "agent", type: "agent", label: "Agent", value, choices }];
     return [
+      { ...base, name: "stop_at", type: "choice", label: "Stop at", value: "plan", choices: [
+        { value: "plan", label: "The plan" }, { value: "pr", label: "A pull request" },
+      ] },
       { ...base, name: "cli", type: "choice", label: "Round CLI", value: value.cli, choices },
       { ...base, name: "model", type: "model", label: "Round model", value: value.model, choices: null },
       { ...base, name: "effort", type: "effort", label: "Round effort", value: value.effort, choices: null },
@@ -593,6 +597,76 @@ it("hides a refused lane catalog through a 503 and keeps the stored run usable",
   expect(made.sent).toEqual([[`/refinement/workflows/${WF}/refine`, { lane: "control-plane", run: "f-nightly", seen: null }]]);
   await refreshCatalog(made, catalog("legacy"));
   expect(await row.findByRole("combobox", { name: "Agent" })).toHaveValue("");
+});
+
+it("keeps a settings write refusal through two remounts, outages and manual cache updates", async () => {
+  const lane = "control-plane";
+  const key = [...refinementKeys.settings(USER, WF), lane];
+  const path = `/refinement/workflows/${WF}`;
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  const { rendered, client } = setup({ setUp: true, lane });
+  const row = () => within(screen.getByLabelText("nightly"));
+  const card = () => within(screen.getByLabelText("Loop settings for control-plane"));
+  await screen.findByLabelText("nightly");
+  fireEvent.change(await row().findByRole("combobox", { name: "Round CLI" }), { target: { value: "future" } });
+  const cached = client.getQueryData(key);
+  expect(cached).toBeDefined();
+  made.press = { status: 403, body: { detail: "Denied" } };
+  fireEvent.change(card().getByLabelText("Stop at", { selector: "select" }), { target: { value: "pr" } });
+  await card().findByText("You don't have access to these settings.");
+  expect(row().queryByRole("combobox")).toBeNull();
+  expect(made.sent).toEqual([[`${path}/settings/stop_at`, { value: "pr", lane }]]);
+
+  made.press = null;
+  made.settings = { status: 503, body: {} };
+  for (const attempt of [1, 2]) {
+    rendered.rerender(<div />);
+    expect(client.getQueryCache().find({ queryKey: key })?.getObserversCount()).toBe(0);
+    if (attempt === 2) {
+      client.removeQueries({ queryKey: key, exact: true });
+      expect(client.getQueryState(key)).toBeUndefined();
+      client.setQueryData(key, cached);
+    }
+    rendered.rerender(<WorkflowLaneView workflowId={WF} lane={lane} />);
+    await screen.findByText("Refine this run");
+    await waitFor(() => expect(client.getQueryState(key)?.error).toMatchObject({ status: 503 }));
+    expect(made.calls.filter((url) => url.includes("/settings"))).toHaveLength(attempt + 1);
+    expect(card().queryByLabelText("Stop at", { selector: "select" })).toBeNull();
+    expect(row().queryByRole("combobox")).toBeNull();
+    act(() => { client.setQueryData(key, cached); });
+    rendered.rerender(<WorkflowLaneView workflowId={WF} lane={lane} />);
+    expect(card().queryByLabelText("Stop at", { selector: "select" })).toBeNull();
+    expect(row().queryByRole("combobox")).toBeNull();
+  }
+  const run = { lane, run: "f-nightly" };
+  fireEvent.click(row().getByRole("button", { name: "Mark as refined" }));
+  fireEvent.click(await row().findByRole("button", { name: "Refine this run" }));
+  await waitFor(() => expect(made.sent).toHaveLength(3));
+  expect(made.sent.slice(1)).toEqual([[`${path}/mark`, { ...run, refined: true }], [`${path}/refine`, { ...run, seen: null }]]);
+  expect(row().queryByRole("combobox")).toBeNull();
+  await refreshCatalog(made, catalog());
+  const cli = await row().findByRole("combobox", { name: "Round CLI" });
+  expect(cli).toHaveValue("");
+  fireEvent.change(cli, { target: { value: "future" } });
+  fireEvent.click(row().getByRole("button", { name: "Refine this run" }));
+  await waitFor(() => expect(made.sent).toHaveLength(4));
+  expect(made.sent.at(-1)).toEqual([`${path}/refine`, { ...run, seen: null, agent: { cli: "future", model: "z-first", effort: "" } }]);
+});
+
+it.each([422, 503])("keeps the chosen agent after a settings write returns %i", async (status) => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  const cli = await row.findByRole("combobox", { name: "Round CLI" });
+  fireEvent.change(cli, { target: { value: "future" } });
+  made.press = { status, body: { detail: "Invalid choice" } };
+  fireEvent.change(screen.getByRole("combobox", { name: "Stop at" }), { target: { value: "pr" } });
+  await screen.findByText(/Not saved:/);
+  expect(cli).toHaveValue("future");
+  expect(row.getByRole("combobox", { name: "Round model" })).toHaveValue("z-first");
+  expect(screen.getByRole("combobox", { name: "Stop at" })).toBeEnabled();
 });
 
 it("keeps compatible picks through Mark, checks the newest history and clears back to the lane", async () => {

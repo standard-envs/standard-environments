@@ -30,6 +30,7 @@ import {
 } from "@/data/refinement-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useLeaveGuard } from "@/lib/use-leave-guard";
+import { isKeyAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { evalHref } from "../../../../../evals-list";
 import { workflowHref, workflowRoundHref } from "../../../../workflow-addresses";
@@ -133,8 +134,13 @@ function EvalLoad(place: Place) {
     staleTime: Infinity,
   });
   const lane = round.data?.lane ?? "";
+  useObserveQueryRefusals();
+  const client = useQueryClient();
+  const settingsKey = [...refinementKeys.settings(userId, workflowId), lane];
+  const refused = Boolean(round.data) && isKeyAccessRefused(client, settingsKey);
   const settings = useQuery({
-    queryKey: [...refinementKeys.settings(userId, workflowId), lane],
+    queryKey: settingsKey,
+    notifyOnChangeProps: refused ? "all" : undefined,
     queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane || undefined, signal),
     enabled: Boolean(round.data),
   });
@@ -145,8 +151,8 @@ function EvalLoad(place: Place) {
   const status = form.error instanceof DatasetRequestError ? form.error.status : undefined;
   if (status === 404) return <div className="p-4"><Failure text="This refinement was not found." /></div>;
   // Without any one of these the form would start from other defaults than the person's.
-  if (!form.data || !round.data || !settings.data || !credentials.data) {
-    const failed = [form, round, settings, credentials].find((read) => read.isError);
+  if (!form.data || !round.data || !settings.data || refused || !credentials.data) {
+    const failed = [form, round, settings, credentials].find((read) => read.isError) ?? (refused ? settings : undefined);
     const why = failed?.error instanceof DatasetRequestError ? failed.error.status : undefined;
     return (
       <div className="p-4">
