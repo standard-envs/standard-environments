@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import subprocess
+import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
@@ -856,7 +857,7 @@ def test_every_ssh_call_passes_deployer_account() -> None:
 def test_identity_probe_script_sends_explicit_user_agent(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Generated identity probe sends the explicit User-Agent header on POST."""
+    """Generated identity probe requests full ID token and sends User-Agent."""
     mod = _load()
     seen: list[tuple[urllib.request.Request, float | None]] = []
 
@@ -895,6 +896,17 @@ def test_identity_probe_script_sends_explicit_user_agent(
 
     assert len(seen) == 2
     meta_req, meta_timeout = seen[0]
+    parsed_meta = urllib.parse.urlsplit(meta_req.full_url)
+    assert parsed_meta.scheme == "http"
+    assert parsed_meta.netloc == "metadata.google.internal"
+    assert (
+        parsed_meta.path
+        == "/computeMetadata/v1/instance/service-accounts/default/identity"
+    )
+    assert urllib.parse.parse_qs(parsed_meta.query) == {
+        "audience": [AUDIENCE],
+        "format": ["full"],
+    }
     assert meta_req.get_header("Metadata-flavor") == "Google"
     assert meta_timeout == 15
     probe_req, probe_timeout = seen[1]
