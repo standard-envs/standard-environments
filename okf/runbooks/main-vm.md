@@ -14,6 +14,7 @@ verified:
   status: pass
 sources:
   - resource: ".github/workflows/build-images.yml"
+  - resource: ".github/workflows/release-healer.yml"
   - resource: ".github/workflows/release.yml"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: ".github/workflows/deploy.yml"
@@ -39,6 +40,7 @@ sources:
   - resource: "infra/beast/ge-dataset-orchestrator.service"
   - resource: "infra/beast/env.example"
   - resource: "infra/beast/ge-release-healer.service"
+  - resource: "infra/beast/arm-release-healer.sh"
   - resource: "scripts/release_healer.py"
   - resource: "infra/temporal/tls.sh"
   - resource: "infra/control-plane/dev/main_vm.tf"
@@ -909,6 +911,7 @@ tick that finds nothing new opens no Deployment.
 | Workflow | When | What it does |
 |---|---|---|
 | Build images | CI's successful `merged` marker for the current commit on `main`, or a no-input dispatch on `main` | admits the commit on a hosted runner, supersedes older waiting Build runs, then on `beast`, builds or reuses each image by its own inputs and labels the digest with `sha-<commit>` when the release has deployable changes. It also builds and pushes the immutable `harbor-egress-sidecar:sha-<commit>` from the pinned Harbor. Paired builds also attempt `sandbox-gateway` into its own `sandbox-gateway` registry and record optional `sandbox_gateway` in `hosted-image-build.json`; a failure only warns so the app's images proceed. A Zero build failure emits a warning |
+| Release healer | On `main`, a successful CI push by actor `130847618` or a Build images completion from this repository by that actor or the configured `vars.RELEASE_TRIGGER_ACTOR_ID`, excluding Build conclusions `success` and `skipped` | Replaces the pending deadline on beast with a one-shot start of `ge-release-healer.service` after `20m5s` (STA-1135) |
 | Release | a published GitHub release | names the tag's commit in its run title (`Release <tag> <sha>`) and nothing else |
 | Migrate database | every hour on a schedule (`23 * * * *` UTC), after Release succeeds, or `gh workflow run migrate-database.yml` | A release requires a commit on `main` with a successful build, or a skipped build when no new images are needed; a tick takes the newest commit since the last release that has one. A dispatch skips preflight. `DEPLOY_PAUSED` skips a tick or release while a dispatch runs through to the paused Deploy. The job runs when migrations are pending, no migration has succeeded, or the newest attempt did not succeed. It waits for no approval. |
 | Deploy | after Migrate database, or dispatched with `-f release=<run-id>-<attempt>` (legacy public releases take a full SHA) | on `beast`, installs the main VM's `ge-release` watcher from the applied metadata before releasing, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket (each set script uses IAP SSH as beast's login to stop the VM's agent before its write and restart it afterwards), points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment. Its separate `gateway` job, which does not run on a rollback, applies the LiteLLM gateway's and runtime facade's Cloud Run services, their mounted secret versions, and the direct database URL secret with its gateway access grant when `infra/litellm/` changed since the last successful `gateway-release` Deployment (2026-11-30; the facade since 2026-12-01), then turns red on what a fresh plan of that root still shows. Its `terraform` job, which also skips rollbacks and pauses with `DEPLOY_PAUSED`, applies every root `infra/terraform-roots.toml` gives it, `infra/control-plane/dev` and then `infra/gcpbatch`, after `terraform_roots.py check-plan` finds no secret version its saved plan loses, turns red on what a fresh plan still shows ("After a merge that changes the VM's config"), and then runs `scripts/sync_vm_startup.sh` to rerun `ge-dev-zero`'s startup script over IAP SSH whenever `ge-startup-hash` metadata differs from guest attribute `ge/startup-hash`, checking `ge/startup-hash` once afterwards (2026-12-02, STA-197; the main VM keeps its manual rerun step); the release job starts only after it ends, whatever its result, since the release reads main VM metadata such as `ge-zero-instance` that the apply writes. As the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, the release job runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A reused image carries each release's `sha-` tag. The cleanup also holds the current and previous successful release payloads' exact digests and their child manifests, and every `<registry>/<package>@sha256:` digest an eval bundle names, for any package. The step passes one `--keep-bundle` for each `packages/plugins/*/evals/generator/bundle.toml` it globs, so a new plugin's bundle needs no workflow edit (STA-327). On 2026-12-02 and 2026-12-03 the prune deleted the `plugin-run` build alert-triage's bundle pinned, which was older than the two newest builds, and no trial could pull its `FROM`. The hold lasts only while a bundle names the digest; alert-triage has had no bundle since its eval was deleted on 2026-12-06. Deploy records the release commit's `harbor-egress-sidecar` digest in `release.json`; `ge-release.sh` writes `GE_GCPBATCH__EGRESS_SIDECAR_IMAGE` into `deploy.env`, and the API/worker read that digest. Payloads without the key keep the configured `:main` tag. Each Deploy reads the bundles in the checkout its workflow starts from, so a re-pin lets the next prune delete the old digest. A bundle the prune cannot read, or one that names a registry reference without a full `sha256` digest, stops the pass before any registry call, as a bad payload does. If the previous successful payload is unreadable, the release skips cleanup. The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back. After the prune, Deploy resolves the Error Reporting group a merged fix names: it reads the pull request's `Error-Group:` marker, impersonates `alert-triage-resolver`, changes only `resolutionStatus`, and turns every failure into a warning. When the deployer cannot mint the resolver token, it marks the pending checkpoint retry and copies it to the fresh object too, so the next deploy retries those groups instead of resolving them unresolved |
@@ -1013,14 +1016,26 @@ To deploy `main` by hand, run
 starts the migrate job only when a migration is pending, and Deploy follows
 unless `DEPLOY_PAUSED` is `true`.
 
-When `main`'s tip has no successful Build images run once its chain stops, start
-`systemctl --user start ge-release-healer.service` on beast to attempt a repair.
-The service runs from `~/ge-release` and stops at 4 minutes. `infra/beast/release.sh`
-stops an active old timer even if its file is gone, disables an installed timer,
-removes its links before checkout, and links the
-one-shot service when present. No timer starts it. The healer dispatches CI, Build images
-or landing deploys, not Migrate; the hourly schedule, a release or a dispatch starts
-Migrate (ADR-0028). A Migrate run waiting for review is not repaired by the healer.
+`.github/workflows/release-healer.yml` serializes the events listed above in
+`release-healer-arm` and runs `infra/beast/arm-release-healer.sh` on beast.
+The script stops `ge-release-healer-deadline-*.timer` units. It accepts exit 5
+if a timer disappears during the stop. Other nonzero stop results fail the job
+before it arms a replacement. Each arm uses a fresh name so a previous transient
+service can remain loaded while systemd collects it.
+
+The script uses `systemd-run --user --collect --on-active=20m5s` to schedule
+`systemctl --user start --no-block ge-release-healer.service` once, five seconds
+beyond the healer's 20-minute stall threshold. It passes through `XDG_RUNTIME_DIR`
+or uses `/run/user/$(id -u)` when unset or empty.
+
+If Build is still open at the deadline, the healer can leave it alone.
+A later eligible failure arms another deadline. Success and skipped completions
+do not. If a repair is still needed after GitHub closes the run and no event
+arrives, run `systemctl --user start ge-release-healer.service` on beast.
+The service runs from `~/ge-release`. `infra/beast/release.sh` retires the old
+recurring `ge-release-healer.timer` and links the service when present.
+Failed push CI and Migrate runs stay outside the healer's scope (ADR-0028).
+
 The healer and release share `~/.local/state/ge/healer.lock`; the release waits up to
 four minutes before changing its worktree and holds the lock until the service is linked.
 Before checkout, the release stops a loaded service whose command lacks that lock, whether
@@ -1029,7 +1044,7 @@ including after a rollback to an unlocked unit. Stopping an old service can inte
 repair before its marker is written, so a later explicit run can repeat it. The service's
 four-minute start timeout includes its lock wait and repair; a timeout stops that invocation.
 
-The healer acts only when `main`'s tip has a green push CI by actor `130847618` and no
+For CI or Build repair, the healer acts only when `main`'s tip has a green push CI by actor `130847618` and no
 CI or Build run is still moving. A run counts as moving while a job is unfinished, it waits
 on approval, or its last job ended under 5 minutes ago: healthy runs closed within 8 seconds
 of their last job, but on 2026-10-19 a Build run read in progress for 22 minutes after its
@@ -1040,7 +1055,7 @@ through beast's `gh` login, chosen by where the chain stopped:
 | --- | --- |
 | No Build images run (a lost CI event) | Re-run the tip's CI run, whose completion starts Build |
 | Build images failed or was cancelled | Re-run that Build run |
-| Build still open after its jobs ended | Nothing; start the service again once GitHub closes it |
+| Build still open after its jobs ended | No rerun while open. Check for a new deadline if GitHub closes it with a failure |
 | Build images succeeded | Nothing; a release ships it |
 
 The healer repairs each workflow at most once per commit. It records each repair under the
@@ -1270,7 +1285,7 @@ a release of the replacement through Migrate and Deploy using its own titled SHA
 
 When a stage fails, read its failing step (`gh run view <id> --log-failed`) and check
 whether a newer release already superseded it, then act under the rules above. A failed
-Build is re-run (the explicitly started healer can do it for `main`'s tip), and the release then names a built
+Build is re-run (the healer can do it for `main`'s tip), and the release then names a built
 commit; a release of an unbuilt or off-main commit stops at Migrate's preflight, and a new release
 of a built commit replaces it. A failed migration
 follows [approved migrations](approved-database-migrations.md) (a rerun of its failed run
