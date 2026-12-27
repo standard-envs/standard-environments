@@ -828,3 +828,25 @@ def test_create_instance_raises_when_no_safe_delimiter_exists(
             IMAGE,
         )
     assert not called_create
+
+
+def test_every_ssh_call_passes_deployer_account() -> None:
+    """Every gcloud compute ssh call passes --account matching deployer_account."""
+    mod = _load()
+    existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
+    run, calls = _fake_runner(existing_instances=existing)
+
+    mod.deploy(**_deploy_kwargs(run))
+
+    ssh_calls = [args for args, _ in calls if args[:3] == ["gcloud", "compute", "ssh"]]
+    assert len(ssh_calls) == 5
+    commands = [
+        next(a.removeprefix("--command=") for a in args if a.startswith("--command="))
+        for args in ssh_calls
+    ]
+    assert any("/healthz" in cmd for cmd in commands)
+    assert "python3 -" in commands
+    assert any("/v1/boot" in cmd for cmd in commands)
+    assert any("/admin/wait-healthy" in cmd for cmd in commands)
+    assert "sudo -n docker kill --signal=USR1 sandbox-gateway" in commands
+    assert all(f"--account={DEPLOYER}" in args for args in ssh_calls)
