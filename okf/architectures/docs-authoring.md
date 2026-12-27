@@ -840,7 +840,9 @@ and build commands, carrying a file in (`--carry-in FILE`), the network and priv
 options, the `on_timeout` choice and
 expiry and save behavior, the site's launch form, browser terminal, triggers, Schedules
 tab and its CLI commands, Setups tab and builds, and lost-machine row, as the CLI, the
-sandbox routes and the pages do today. It says that the data a sandbox sends is charged
+sandbox routes and the pages do today. The local Linux Docker section covers GitHub
+access for one repository with `se github docker` and `se github pr create`.
+It says that the data a sandbox sends is charged
 and where the price of a GiB is shown. It names no price, machine type, region, private
 repository or ticket, and leaves out the MCP tab page, ports, and making or editing a
 setup on the site. Import adds it as a private draft (`import_guides` in

@@ -1137,7 +1137,9 @@ def test_plugins_guide_names_the_open_code_review_traces_artifact():
     steps = workflow["jobs"]["review"]["steps"]
     upload = next(s for s in steps if "upload-artifact" in s.get("uses", ""))["with"]
     script = (ROOT / "packages/plugins/open-code-review/keep_traces.py").read_text()
-    words = re.search(r're\.compile\(r"([A-Z|]+)"', script).group(1).split("|")
+    pattern = re.search(r're\.compile\(r"([A-Z|]+)"', script)
+    assert pattern is not None
+    words = pattern.group(1).split("|")
     text = _section("settings-plugins", "settings-plugins-external")
 
     assert upload["name"].split("${{")[0] + "<run id>-<attempt>" in text
@@ -1147,6 +1149,7 @@ def test_plugins_guide_names_the_open_code_review_traces_artifact():
         r"MIN_CREDENTIAL = (\d+)",
         (ROOT / "packages/plugins/code-review/src/review_core/ci/guard.py").read_text(),
     )
+    assert floor is not None
     assert f"{floor.group(1)} characters or more" in text
 
 
@@ -1328,7 +1331,9 @@ def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
     """The table skips `disable web search`, so the sentence above it says most pinned
     harnesses offer it and gives its values; a pin that changes either fails here."""
     text = _inline(_block("run-setup", "run-setup-harness-options-list-p")["content"])
-    stated = re.search(r"disable web search \(([^)]*)\)", text)[1]
+    match = re.search(r"disable web search \(([^)]*)\)", text)
+    assert match is not None
+    stated = match[1]
     offers = [
         option
         for harness in PINNED_HARNESS_PROVIDER_SUPPORT
@@ -1620,19 +1625,25 @@ def _sandboxes_guide_text() -> str:
 
 
 @cache
-def _se_sandbox_group() -> TyperGroup:
-    """The `se sandbox` command group, as the CLI builds it."""
+def _se_root() -> TyperGroup:
+    """The registered CLI used by the sandbox guide examples."""
     root = get_command(se_app)
     assert isinstance(root, TyperGroup)
-    sandbox = root.commands["sandbox"]
+    return root
+
+
+def _se_sandbox_group() -> TyperGroup:
+    """The default group for sandbox guide prose."""
+    sandbox = _se_root().commands["sandbox"]
     assert isinstance(sandbox, TyperGroup)
     return sandbox
 
 
-def _option_names(group: TyperGroup) -> set[str]:
-    """Every option name the group's commands register, nested groups included."""
+def _option_names(group: TyperGroup, commands: set[str] | None = None) -> set[str]:
+    """Options registered by the selected commands and their subcommands."""
     names: set[str] = set()
-    for command in group.commands.values():
+    for name in commands if commands is not None else group.commands:
+        command = group.commands[name]
         for param in command.params:
             names.update(param.opts, getattr(param, "secondary_opts", []))
         if isinstance(command, TyperGroup):
@@ -1659,9 +1670,9 @@ def test_every_se_sandbox_command_the_sandboxes_guide_shows_is_registered():
 
 
 def _unregistered_command_words(line: str) -> list[str]:
-    """Lowercase words in a `se sandbox` line's command position that the CLI lacks."""
-    node = _se_sandbox_group()
-    for word in line.removeprefix("$ ").split()[2:]:
+    """Lowercase words in a `se` line's command position that the CLI lacks."""
+    node = _se_root()
+    for word in line.removeprefix("$ ").split()[1:]:
         if word in node.commands:
             found = node.commands[word]
             if not isinstance(found, TyperGroup):
@@ -1687,7 +1698,7 @@ def _numbers_shown(blocks: list[dict]) -> list[int]:
 
 
 def test_every_se_sandbox_command_path_the_guide_shows_is_registered():
-    """Each command a `se sandbox` line shows, nested words too, is registered."""
+    """Each command a `se` line shows, nested words too, is registered."""
     lines = _sandboxes_command_lines()
     assert lines
     missing = {line: _unregistered_command_words(line) for line in lines}
@@ -1751,11 +1762,46 @@ def test_sandboxes_guide_says_failed_save_stops_and_keeps_the_sandbox():
     assert "machine's time limit ended it before it could be stopped" in lost
 
 
+def _unknown_guide_flags(line: str) -> set[str]:
+    """Check each prose segment against its own CLI group, defaulting to sandbox."""
+    unknown = set()
+    for segment in re.split(r"(?=\bse [a-z-]+\b)", line):
+        flags = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", segment))
+        if not flags:
+            continue
+        match = re.match(r"se ([a-z-]+)\b", segment)
+        group = match[1] if match else "sandbox"
+        unknown.update(flags - _option_names(_se_root(), {group}))
+    return unknown
+
+
+def test_mixed_guide_commands_do_not_share_flags():
+    """A later auth example cannot justify --url on GitHub Docker."""
+    assert _unknown_guide_flags("se github docker --url example and se auth") == {
+        "--url"
+    }
+    assert not _unknown_guide_flags("se auth --url example and se github docker --push")
+
+
+def test_github_guide_prose_checks_subcommands():
+    """Catch a misspelt GitHub command in the inline example."""
+    command = "se github pr create"
+    block = _block("sandboxes", "sandboxes-local-github-pr")
+    assert command in [i["text"] for i in block["content"] if i["styles"].get("code")]
+    assert command in _sandboxes_command_lines()
+    assert _unregistered_command_words(command.replace("create", "typo")) == ["typo"]
+
+
 def test_every_option_the_sandboxes_guide_shows_is_one_the_cli_registers():
-    """Each `--flag` the guide shows is an option of some `se sandbox` command.
-    Prose and code blocks both count, so a flag the CLI lacks fails the guide."""
-    shown = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", _sandboxes_guide_text()))
-    assert shown and shown <= _option_names(_se_sandbox_group())
+    """Check flags against the named CLI groups, defaulting to sandbox in prose."""
+    lines = [
+        line
+        for line in _sandboxes_guide_text().splitlines()
+        if re.search(r"(?<![\w-])--[a-z]", line)
+    ]
+    assert lines
+    for line in lines:
+        assert not _unknown_guide_flags(line), line
 
 
 def test_sandboxes_guide_sizes_are_the_reader_sizes_with_their_disks():
@@ -1774,7 +1820,7 @@ def test_sandboxes_guide_sizes_are_the_reader_sizes_with_their_disks():
 
 
 def _sandboxes_command_lines() -> list[str]:
-    """Guide lines that start a `se sandbox` command, in code or inline code."""
+    """Guide lines that start a `se` command, in code or inline code."""
     guide = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")
     lines: list[str] = []
     for block in walk_blocks(guide["blocks"]):
@@ -1786,13 +1832,13 @@ def _sandboxes_command_lines() -> list[str]:
                 for i in block["content"]
                 if i.get("styles", {}).get("code")
             ]
-    return [line for line in lines if line.removeprefix("$ ").startswith("se sandbox")]
+    return [line for line in lines if line.removeprefix("$ ").startswith("se ")]
 
 
 def _misplaced_flags(line: str) -> list[str]:
-    """Flags a `se sandbox` line gives to a command that does not register them."""
-    words = line.removeprefix("$ ").split()[2:]
-    node = _se_sandbox_group()
+    """Flags a `se` line gives to a command that does not register them."""
+    words = line.removeprefix("$ ").split()[1:]
+    node = _se_root()
     command = None
     flags: list[str] = []
     for word in words:
@@ -1815,7 +1861,7 @@ def _misplaced_flags(line: str) -> list[str]:
 
 
 def test_each_flag_on_a_se_sandbox_line_belongs_to_the_command_on_that_line():
-    """Each `--flag` on a `se sandbox` line is an option of that line's command."""
+    """Each `--flag` on a `se` line is an option of that line's command."""
     lines = _sandboxes_command_lines()
     assert lines
     assert {
@@ -1825,6 +1871,8 @@ def test_each_flag_on_a_se_sandbox_line_belongs_to_the_command_on_that_line():
 
 def test_misplaced_flag_check_catches_a_flag_under_a_command_that_lacks_it():
     """`--download` after `ls` is caught; `--discard` after `rm` passes."""
+    assert _misplaced_flags("se github pr create --push") == ["--push"]
+    assert _misplaced_flags("se github docker --push -- IMAGE cmd --other") == []
     assert _misplaced_flags("se sandbox ls --download") == ["--download"]
     assert _misplaced_flags("$ se sandbox rm NAME --discard") == []
 

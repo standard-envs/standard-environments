@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0107-local-docker-github.md"
+  by: "codex/sta-1187-l3-github-docker-cli"
+  at: "2026-12-27T21:24:00.966091Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0107 against cli/src/ge_cli/_github.py at 10ef0d41d, including grant scope, helper matching, Docker cleanup and both PR paths. Checked clone and push with local Git and simulated Docker and hosted API. Live integration unverified."
+  details: "Record the repository grant and its lifetime for a local Linux Docker command or pull request."

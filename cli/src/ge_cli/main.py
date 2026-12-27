@@ -21,6 +21,7 @@ import typer
 from ge_cli import (
     COMMAND,
     _gate,
+    _github,
     _harbor,
     _profile,
     _push,
@@ -80,6 +81,7 @@ task_app = typer.Typer(
     help="Create, validate, and inspect task bundles.", no_args_is_help=True
 )
 app.add_typer(task_app, name="task")
+app.add_typer(_github.app, name="github")
 app.add_typer(harness_app, name="harness")
 app.add_typer(mcp_app, name="mcp")
 app.add_typer(sandbox_app, name="sandbox")
