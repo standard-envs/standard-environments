@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import re
 import shutil
 import stat
 import tomllib
@@ -26,7 +28,7 @@ from pydantic import (
 
 from ge_cli_core.harbor.safe_read import read_confined_bytes
 from ge_cli_core.repo_manifest import relative_repo_path
-from ge_cli_core.team import workflow
+from ge_cli_core.team import command_inputs, workflow
 from ge_core.harbor.launch_options import LaunchOption, LaunchOptionKind, Scalar
 from ge_core.models.common import Digest
 from ge_core.task_tree import LazyFiles, ManifestPath, NotFetched
@@ -181,6 +183,7 @@ class MemberValues:
 
     values: Mapping[str, Scalar | None]
     harness: str | None = None
+    model_tiers: Mapping[str, str] = dataclasses.field(default_factory=dict)
 
 
 @with_config(ConfigDict(extra="forbid", strict=True))
@@ -196,6 +199,7 @@ class FrozenLauncherInputs(_DeclarationModel):
 
     declaration: LauncherInputDeclaration
     members: dict[_Name, _FrozenMemberValues]
+    model_tiers: dict[_Name, dict[_PathName, _Name]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def _native_sources(self) -> Self:
@@ -207,9 +211,40 @@ class FrozenLauncherInputs(_DeclarationModel):
     def member_values(self) -> dict[str, MemberValues]:
         """Give the shared renderer the admitted fields, including null reasoning."""
         return {
-            name: MemberValues(cast(Mapping[str, Scalar | None], values))
+            name: MemberValues(
+                cast(Mapping[str, Scalar | None], values),
+                model_tiers=self.model_tiers.get(name, {}),
+            )
             for name, values in self.members.items()
         }
+
+
+@dataclass(frozen=True, slots=True)
+class ModelTemplate:
+    """A declared model that consumes its own row's reasoning through the model slot."""
+
+    cli: str
+    reasoning: str
+
+
+def _model_template(row: dict[str, Any], member: InputMember) -> ModelTemplate | None:
+    """Recognize a single terminal tier with no separate command effort."""
+    cli, model = row.get("cli"), row.get("model")
+    effort, command = row.get("reasoning"), row.get("command")
+    if (
+        "reasoning" in member.fields
+        and isinstance(cli, str)
+        and isinstance(effort, str)
+        and effort
+        and isinstance(model, str)
+        and re.fullmatch(r"[^{}]+-\{reasoning\}", model)
+        and isinstance(command, str)
+        and command.count("{model}") == 1
+        and re.search(r"(?<!\{)\{model\}(?!\})", command)
+        and command_inputs(row) == (True, False)
+    ):
+        return ModelTemplate(cli, effort)
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +258,7 @@ class ResolvedField:
     mirrors: tuple[str, ...]
     present: bool
     value: Scalar | None
+    template: ModelTemplate | None = None
 
 
 def _read(root: Path | ManifestPath, relative: str) -> bytes:
@@ -357,6 +393,7 @@ def _resolve_input(
                     source.mirrors,
                     field in row,
                     cast(Scalar | None, value),
+                    _model_template(row, member) if field == "model" else None,
                 )
             )
     return resolved
@@ -513,7 +550,26 @@ def render_launcher_inputs(
                 )
     changes: dict[str, list[tuple[ResolvedField, Scalar | None]]] = defaultdict(list)
     for field in resolved:
-        value = members[field.member].values[field.field]
+        member = members[field.member]
+        value = member.values[field.field]
+        tier = member.model_tiers.get(field.path)
+        if (
+            field.template
+            and tier
+            and isinstance(value, str)
+            and value.endswith(f"-{tier}")
+            and member.values.get("reasoning", tier) == tier
+        ):
+            value = value.removesuffix(tier) + "{reasoning}"
+            if "reasoning" not in member.values and field.template.reasoning != tier:
+                sibling = dataclasses.replace(
+                    field,
+                    field="reasoning",
+                    location=(*field.location[:-1], "reasoning"),
+                    value=field.template.reasoning,
+                    template=None,
+                )
+                changes[field.path].append((sibling, tier))
         if (
             field.present != (value is not None)
             or type(value) is not type(field.value)

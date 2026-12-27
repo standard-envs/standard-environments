@@ -20,6 +20,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-1691"
   - "https://linear.app/standard-environments/issue/STA-1700"
+  - "https://linear.app/standard-environments/issue/STA-1683"
 ---
 
 # ADR-0104: Read declared launcher inputs by member name
@@ -53,13 +54,22 @@ The preparation helper renders one copy in archive layout in the caller's privat
 directory. The caller supplies admitted values and registry descriptors for the
 selected harness. The renderer checks the
 types of selected values and applies them at the resolved locations. The authored
-command and omitted fields keep their values. An admitted null for `reasoning`
+command stays intact. Omitted fields keep their values except for the fixed tier below. An admitted null for `reasoning`
 removes that key wherever it is present, including a JSON key with a null value.
 An absent key stays absent. Other selected fields require values of their declared
 types. Selected false and zero keep their types. Each declared mirror gets the same
 bytes as its source and keeps its own mode. JSON rewrites preserve existing number
 spellings. TOML edits preserve unrelated text. A launcher with a generated mirror
 can stage it from the updated source.
+
+A model can encode its fixed tier in the same row's declared, nonempty reasoning
+string. For a single terminal `-{reasoning}` slot after a literal base and a command
+with one `{model}` slot and no `{reasoning}`, use the tier frozen by
+[submission](../architectures/run-submission.md#a-launch-from-the-packages-own-startsh-2026-12-24)
+for that member and source. Replace the admitted ID's final tier with the slot
+and set the adjacent reasoning to the tier. An explicitly selected effort must agree.
+Direct rows keep the full model. A pair of selected fields alone also occurs in
+old jobs, so without this record the renderer continues to write the selected values.
 
 The helper places the completed copy at `private/content` for restoration. An empty
 selection leaves the copied files untouched. The Batch agent VM uses the helper before

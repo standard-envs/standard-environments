@@ -330,7 +330,7 @@ async def test_restored_package_digest_matches_disk_restore_and_harbor_packager(
     "suffix, ignored", [("json", False), ("toml", False), ("toml", True)]
 )
 async def test_regrade_replays_native_environment_mirrors(
-    tmp_path: Path, suffix: str, ignored: bool
+    tmp_path: Path, suffix: str, ignored: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Replay the frozen native values and the independent ordinary member edits."""
     if suffix == "json":
@@ -357,10 +357,10 @@ async def test_regrade_replays_native_environment_mirrors(
     bundle = tmp_path / "materialized"
     await storage.materialise_dir(archive_digest, bundle)
     read = AsyncMock(wraps=storage.get_prefix)
-    storage.get_prefix = read
+    monkeypatch.setattr(storage, "get_prefix", read)
     task_id = uuid4()
     ordinary = {"lead": {"reasoning": None}}
-    config = {
+    config: dict[str, Any] = {
         "tasks": [{"path": task_reference(archive_digest)}],
         START_SH_KEY: {"members": ordinary},
     }
@@ -1530,3 +1530,51 @@ async def test_ambiguous_failed_launcher_mutated_ordinary_and_outage_cases(
         storage,
         package_copy=None,
     ) == {"outcome": "succeeded", "trial_id": str(ord_trial)}
+
+
+async def test_regrade_keeps_legacy_and_fixed_model_bytes_distinct(
+    tmp_path: Path,
+) -> None:
+    """The same pair gives a different VM digest with frozen template proof."""
+    path = "environment/crew.json"
+    template, model = "gemini-3.8-flash-{reasoning}", "gemini-3.8-flash-low"
+    row = {
+        "cli": "agy",
+        "command": "agy -m {model}",
+        "model": template,
+        "reasoning": "high",
+    }
+    storage = LocalFileStorage(tmp_path / "cas")
+    prepared = await _store_package(
+        storage, tmp_path, extra_files={path: json.dumps({"a": row})}
+    )
+    archive, task = prepared.stored.digest, uuid4()
+    bundle = tmp_path / "materialized"
+    await storage.materialise_dir(archive, bundle)
+    config = _native_config(task, archive)
+    native = config[START_SH_KEY]["launcher_inputs"]
+    [source] = native["declaration"]["inputs"]
+    source["path"] = path
+    source["rosters"][0]["members"]["agent1"]["fields"].append("reasoning")
+    native["members"]["agent1"] = {"model": model, "reasoning": "low"}
+    digests = set()
+    for label in ("legacy", "fixed"):
+        if label == "fixed":
+            native["model_tiers"] = {"agent1": {path: "low"}}
+        package = _restore(
+            bundle,
+            tmp_path / label,
+            tmp_path / f"jobs-{label}",
+            archive_digest=archive,
+            launcher_inputs=FrozenLauncherInputs.model_validate(native),
+        )
+        expected = row | {
+            "model": template if label == "fixed" else model,
+            "reasoning": "low",
+        }
+        assert json.loads((package / "task" / path).read_bytes()) == {"a": expected}
+        spec = source_package_copy(prepared.digest, archive, config, task_id=task)
+        digest = await expected_source_task_digest(prepared.digest, spec, storage)
+        assert digest == "sha256:" + Packager.compute_content_hash(package / "task")[0]
+        digests.add(digest)
+    assert len(digests) == 2

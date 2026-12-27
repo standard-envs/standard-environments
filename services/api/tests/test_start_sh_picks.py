@@ -773,7 +773,11 @@ def package(
     monkeypatch.setattr(team_submission, "read_bundle_files", read_bundle_files)
 
     async def bind(
-        raw: bytes = _NATIVE, *, prefix: str = "", mismatch: bool = False
+        raw: bytes = _NATIVE,
+        *,
+        prefix: str = "",
+        mismatch: bool = False,
+        task: bytes = PI_PAIR,
     ) -> dict[str, Any]:
         """Exercise a JSON map or nested TOML list with a declared mirror."""
         member = {"name": "b", "fields": ["model", "reasoning"]}
@@ -783,9 +787,7 @@ def package(
             path, copy = "x/one.toml", "x/two.toml"
             roster.update(location=["project", "people"], name_key="id")
         files = {
-            "task.toml": PI_PAIR.replace(
-                b"-m {model}", f"-m {prefix}{{model}}".encode()
-            ),
+            "task.toml": task.replace(b"-m {model}", f"-m {prefix}{{model}}".encode()),
             "team/launcher/start.sh": b"# inert",
             ".env.example": (
                 b"TEAM_SEAT_BLUE_URL=\nTEAM_SEAT_BLUE_KEY=\nTEAM_SEAT_BLUE_AUTH=\n"
@@ -966,3 +968,72 @@ async def test_harness_change_does_not_clear_native_effort(
     kept = await started(request)
     assert kept["members"]["blue"]["reasoning"] is None
     assert kept.get("launcher_inputs", {}).get("members") == {"blue": {"model": "sol"}}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "fixed",
+        "both",
+        "no-login",
+        "several",
+        "swap",
+        "independent",
+        "undeclared",
+        "literal",
+        "duplicate",
+        "wrong-cli",
+        "repeated-slot",
+        "empty",
+    ],
+)
+async def test_only_a_proven_model_template_freezes_a_tier(
+    checked: Any,
+    package: Any,
+    launch: Launch,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    """An automatic effort belongs to the admitted model on this source alone."""
+    harness, model = "antigravity-cli", "gemini-3.8-flash-low"
+    key = SAVED[BOXES[harness][0]]
+    key.proxy_models = [model]
+    [item] = proxy_catalog(key).models
+    assert item.efforts == ("low",)
+    if case == "several":
+        key.proxy_capabilities = {
+            model: model_to_json(replace(item, efforts=("low", "high")))
+        }
+    command = {
+        "independent": "agy -m {model} -e {reasoning}",
+        "literal": "agy -m fixed",
+        "duplicate": "agy -m {model} -m {model}",
+    }.get(case, "agy -m {model}")
+    raw = _LIST + b'cli="agy"\nmodel="gemini-helium-{reasoning}"\nreasoning="high"\n'
+    if case == "wrong-cli":
+        raw = raw.replace(b"agy", b"codex")
+    if case == "repeated-slot":
+        raw = raw.replace(b"helium", b"{reasoning}")
+    if case == "empty":
+        raw = raw.replace(b"high", b"")
+    task = PI_PAIR if case == "swap" else LEVELS.replace(b"in-name", b"blue")
+    decl = await package(raw + f'command="{command}"\n'.encode(), task=task)
+    if case == "undeclared":
+        decl["inputs"][1]["rosters"][0]["members"]["blue"]["fields"] = ["model"]
+    fields = ["model", "reasoning"] if case == "both" else ["model"]
+    request = _marked(
+        fields,
+        harness=harness,
+        provider_model_id=model,
+        options={"reasoning_effort": "low"},
+        credential_id=None if case == "no-login" else str(key.credential_id),
+    )
+    kept = await _submitting(monkeypatch, launch)(request)
+    frozen = kept["launcher_inputs"]
+    assert frozen["members"] == {
+        "blue": {"model": model, **({"reasoning": "low"} if case == "both" else {})}
+    }
+    if case in ("fixed", "both"):
+        assert frozen.get("model_tiers") == {"blue": {"x/one.toml": "low"}}
+    else:
+        assert "model_tiers" not in frozen

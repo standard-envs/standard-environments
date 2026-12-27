@@ -142,6 +142,7 @@ freezes explicitly selected native model and reasoning inputs separately from
 `start_sh.members`. The ordinary writer retains `task.toml`. Its declared mirrors
 are outside this handoff. A native gateway model field must consume the full served
 identifier directly. The ordinary command's prefix applies to its own model alone.
+ADR-0104 also covers encoding a fixed model tier for a specific roster row.
 The Batch VM applies the frozen values to the declared native files before restoring its
 private copy. Each package's launcher determines how it uses those files.
 

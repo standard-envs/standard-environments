@@ -6282,6 +6282,16 @@ invalid or stale declaration, no matching fields or a failed row or mirror check
 that key absent. A transient store outage still returns 503. Without the marker, the
 declaration stays deferred and submission reads no extra files.
 
+For a marked model on a saved non-gateway login, the ordinary CLI, selected
+harness and declared template row's CLI must unambiguously name the admitted
+harness to preserve a model template. The supplied, admitted and selected IDs
+must match. The harness must accept the model family and recognize the suffix as
+a fixed tier. The supplied effort, admitted effort and exact catalog entry's sole
+effort must equal that tier. Admission reuses the seat's catalog read. It saves
+`launcher_inputs.model_tiers` by member and source for matching ADR-0104 rows
+only. Without proof the existing field writes still apply and may replace the
+template. Deploy readers that accept this optional key before enabling its writer.
+
 ## Multi-agent team submission (2026-12-08, STA-571)
 
 `POST /jobs` (`JobSubmitRequest`, `services/api/src/ge_api/schemas.py`, `services/api/src/ge_api/services/jobs.py`) admits `agents=["team-agent"]` on `gateway="litellm"` (`POST /run-groups` support for `team-agent` is deferred to the run-group/UI phase):

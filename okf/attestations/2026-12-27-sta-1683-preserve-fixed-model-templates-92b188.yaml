@@ -1,0 +1,30 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T10:00:18.033751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against 060e5729f and searched these notes for start.sh, start_sh, launcher inputs, team_lineup, model_tiers, launcher_inputs, selected_fields, start_sh_picks and native roster. No matches. Did not reread the full notes or check unrelated code."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T10:00:18.033751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against 060e5729f and searched these notes for start.sh, start_sh, launcher inputs, team_lineup, model_tiers, launcher_inputs, selected_fields, start_sh_picks and native roster. No matches. Did not reread the full notes or check unrelated code."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T10:00:18.033751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against 060e5729f and searched these notes for start.sh, start_sh, launcher inputs, team_lineup, model_tiers, launcher_inputs, selected_fields, start_sh_picks and native roster. No matches. Did not reread the full notes or check unrelated code."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T10:00:18.033751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against 060e5729f and searched these notes for start.sh, start_sh, launcher inputs, team_lineup, model_tiers, launcher_inputs, selected_fields, start_sh_picks and native roster. No matches. Did not reread the full notes or check unrelated code."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T10:00:18.033751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against 060e5729f and searched these notes for start.sh, start_sh, launcher inputs, team_lineup, model_tiers, launcher_inputs, selected_fields, start_sh_picks and native roster. No matches. Did not reread the full notes or check unrelated code."

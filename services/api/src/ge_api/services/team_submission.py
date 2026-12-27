@@ -44,6 +44,7 @@ from ge_api.services.credentials import (
     preferred_credential,
     reresolve_for_retry,
 )
+from ge_api.services.effective_effort import slug_tier
 from ge_api.services.endpoints import (
     OVER_COPIED_BUDGET_REFUSAL,
     owned_alias_facts,
@@ -507,7 +508,7 @@ class TeamLaunch:
     admission: ModelAdmission
     #: Each catalog seat's release: the launch's pick, else the newest one.
     versions: Mapping[str, str] = field(default_factory=dict)
-    #: One preview's read lists, so seats sharing one read it once; a launch has none.
+    #: Catalogs shared by a preview or retained for a single package seat's admission.
     lists: dict[tuple[Any, ...], ModelCatalog] | None = None
 
     @property
@@ -1550,8 +1551,42 @@ async def _login_binding(
     return admitted.seats[0].binding
 
 
+def _fixed_model_tier(
+    stored: Mapping[str, Any],
+    choice: SeatTarget,
+    binding: Mapping[str, Any],
+    lists: Mapping[tuple[Any, ...], ModelCatalog],
+    model: str,
+) -> str | None:
+    """Match the selected ID and effort to the sole tier of the exact admitted model."""
+    harness = binding["harness"]
+    tier = slug_tier(harness, model)
+    if (
+        not tier
+        or not model.endswith(f"-{tier}")
+        or not model.removesuffix(f"-{tier}")
+        or model != choice.provider_model_id
+        or model != binding["model"]
+        or tier != choice.options.get(EFFORT_OPTION)
+        or tier != binding["effort"]
+        or seat_harnesses(stored["cli"]) != (harness,)
+        or seat_harnesses(choice.harness) != (harness,)
+        or not harness_admits_model(harness, model)
+        or len(lists) != 1
+    ):
+        return None
+    [catalog] = lists.values()
+    for item in catalog.models:
+        if item.provider_model_id == model and item.efforts == (tier,):
+            return tier
+    return None
+
+
 async def _native_inputs(
-    storage: ObjectStorage, task: Task, selected: dict[str, dict[str, str]]
+    storage: ObjectStorage,
+    task: Task,
+    selected: dict[str, dict[str, str]],
+    fixed: dict[str, tuple[str, str]],
 ) -> dict[str, Any] | None:
     """Freeze the admitted fields bound to this archive's native roster files."""
     digest = task.archive_digest
@@ -1589,7 +1624,7 @@ async def _native_inputs(
             async with open_bundle(
                 storage, digest, ("task.toml",), expand=lambda _: paths
             ) as opened:
-                await asyncio.to_thread(
+                resolved = await asyncio.to_thread(
                     resolve_launcher_inputs,
                     opened.root,
                     declaration,
@@ -1599,7 +1634,19 @@ async def _native_inputs(
                 )
     except (ValueError, FileNotFoundError):
         return None
-    return {"declaration": declaration.model_dump(mode="json"), "members": members}
+    frozen: dict[str, Any] = {
+        "declaration": declaration.model_dump(mode="json"),
+        "members": members,
+    }
+    tiers: dict[str, dict[str, str]] = {}
+    for location in resolved or ():
+        if location.template and location.member in fixed:
+            harness, tier = fixed[location.member]
+            if seat_harnesses(location.template.cli) == (harness,):
+                tiers.setdefault(location.member, {})[location.path] = tier
+    if tiers:
+        frozen["model_tiers"] = tiers
+    return frozen
 
 
 async def start_sh_picks(
@@ -1614,15 +1661,22 @@ async def start_sh_picks(
     [target], [team] = await _read_lineups(*source, launch, context.versions)
     chosen, members, grants = launch.start_sh.model_dump(), {}, {}
     selected: dict[str, dict[str, str]] = {}
+    fixed: dict[str, tuple[str, str]] = {}
     choices = launch.team_lineup.seats if launch.team_lineup else {}
     gateway_seats: list[str] | None = None
     for seat, old, new in zip(
         target.seats, stored["members"], team["members"], strict=True
     ):
         label = f"seat {seat.seat_name!r}"
+        marked = launch.start_sh.selected_fields.get(seat.seat_name)
+        choice = choices.get(seat.seat_name)
+        lists: dict[tuple[Any, ...], ModelCatalog] = {}
+        admission = context
+        if seat.credential_id and marked and "model" in marked and not seat.gateway:
+            admission = replace(context, lists=lists)
         # An agent with no login picked runs on the launcher's own: none is chosen here.
         binding = (
-            await _login_binding(context, launch, target, seat, old, new)
+            await _login_binding(admission, launch, target, seat, old, new)
             if seat.credential_id
             else None
         )
@@ -1636,14 +1690,18 @@ async def start_sh_picks(
             )
         if seat.is_override:
             changed = _launcher_member(old, new, binding)
-            marked = launch.start_sh.selected_fields.get(seat.seat_name)
-            if marked and isinstance(choices.get(seat.seat_name), SeatTarget):
+            if marked and isinstance(choice, SeatTarget):
                 for key in marked:
                     value = changed.get(key)
                     if key == "model" and binding and binding["route"] == "byok":
                         value = binding["model"]
                     if new.get(key) and isinstance(value, str):
                         selected.setdefault(seat.seat_name, {})[key] = value
+                model = selected.get(seat.seat_name, {}).get("model")
+                if model and binding and lists:
+                    tier = _fixed_model_tier(old, choice, binding, lists, model)
+                    if tier:
+                        fixed[seat.seat_name] = binding["harness"], tier
             members[seat.seat_name] = {
                 name: changed.get(name)
                 for name in old.keys() | changed.keys()
@@ -1705,7 +1763,7 @@ async def start_sh_picks(
             if name not in gateway_names
         }
     if selected:
-        native = await _native_inputs(context.services.storage, task, selected)
+        native = await _native_inputs(context.services.storage, task, selected, fixed)
         if native:
             chosen["launcher_inputs"] = native
     return chosen | ({"members": members} if members else {})

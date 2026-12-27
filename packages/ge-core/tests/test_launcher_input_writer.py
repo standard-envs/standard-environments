@@ -631,3 +631,77 @@ def test_command_cannot_be_selected_as_a_harness_option(
         )
     assert list(private.iterdir()) == []
     assert (bundle / "task.toml").read_bytes() == _ORDINARY
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_model_tier_belongs_to_one_source_only(tmp_path: Path, both: bool) -> None:
+    """Replay old picks literally, even an explicit pair identical to a fixed model."""
+    direct, independent = "more.json", "effort.json"
+    template = "gemini-3.8-flash-{reasoning}"
+    model = "gemini-3.8-flash-low"
+    row = {
+        "cli": "agy",
+        "command": "agy -m {model}",
+        "model": template,
+        "reasoning": "high",
+    }
+    raw = json.dumps({"a": row, "review": row}).encode() + b"\n"
+    binding = {"name": "a", "fields": ["model", "reasoning"]}
+    source = {"path": _SOURCE, "rosters": [{"members": {"blue": binding}}]}
+    files = {
+        _SOURCE: raw,
+        _MIRROR: raw,
+        direct: raw.replace(template.encode(), b"other"),
+        independent: raw,
+    }
+    bundle = _archive(tmp_path, **files)
+    effort = {"members": {"blue": {"name": "a", "fields": ["reasoning"]}}}
+    inputs = [
+        source | {"mirrors": [_MIRROR]},
+        source | {"path": direct},
+        {"path": independent, "rosters": [effort]},
+    ]
+    selected = {"model": model}
+    if both:
+        selected["reasoning"] = "low"
+    for proven in (False, True):
+        frozen = launcher_inputs.FrozenLauncherInputs.model_validate(
+            {
+                "declaration": {
+                    "task_id": _TASK,
+                    "archive_digest": _ARCHIVE,
+                    "inputs": inputs,
+                },
+                "members": {"blue": selected},
+                **({"model_tiers": {"blue": {_SOURCE: "low"}}} if proven else {}),
+            }
+        )
+        output = launcher_inputs.render_launcher_inputs(
+            bundle,
+            frozen.declaration,
+            task_id=_TASK,
+            archive_digest=_ARCHIVE,
+            members=frozen.member_values(),
+        )
+        expected = raw.replace(b'"high"', b'"low"', 1) if proven or both else raw
+        if not proven:
+            expected = expected.replace(template.encode(), model.encode(), 1)
+        assert output[_SOURCE] == output[_MIRROR] == expected
+        assert json.loads(output[direct])["a"] == row | selected
+        if both:
+            assert output[independent] == raw.replace(b'"high"', b'"low"', 1)
+        else:
+            assert independent not in output
+        if proven:
+            for path, data in output.items():
+                (bundle / path).write_bytes(data)
+            assert (
+                launcher_inputs.render_launcher_inputs(
+                    bundle,
+                    frozen.declaration,
+                    task_id=_TASK,
+                    archive_digest=_ARCHIVE,
+                    members=frozen.member_values(),
+                )
+                == {}
+            )
