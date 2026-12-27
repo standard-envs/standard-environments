@@ -103,12 +103,12 @@ export function TeamLaunch({
       batch.current = Object.fromEntries(units.map((task) => {
         const seats = packages ? packageJob?.teamSeats : request.tasks[task.id]?.seats ?? {};
         const input: SubmitRunGroupInput = {
-          source, idempotencyKey: crypto.randomUUID(),
+          source, packages, idempotencyKey: crypto.randomUUID(),
           selection: packages ? taskSelection ?? { mode: "subset", taskIds: tasks.map(({ id }) => id) }
             : { mode: "subset", taskIds: [task.id] },
           run: {
             ...options, ...(seats && { teamLineup: wireLineup(seats) }),
-            ...(packages && { agents: ["team-harness"], packages }),
+            ...(packages && { agents: ["team-harness"] }),
             nAttempts: request.rounds, maxConcurrency: request.concurrency,
             automaticRetryMaxRetries: retry ? 1 : 0,
           },

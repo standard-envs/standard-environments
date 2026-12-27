@@ -747,8 +747,9 @@ export interface SubmitRunGroupInput {
     | { readonly mode: "all" }
     | { readonly mode: "subset"; readonly taskIds: readonly string[] };
   readonly idempotencyKey: string;
+  /** Only a single group takes package invocations. Comparisons and campaigns share the run fields below. */
+  readonly packages?: Readonly<Record<string, { startEnv?: StartEnv; startArgs?: readonly string[] }>>;
   readonly run: {
-    readonly packages?: Readonly<Record<string, { startEnv?: StartEnv; startArgs?: readonly string[] }>>;
     readonly agents?: readonly string[];
     /** Harness -> picked CLI release; a harness left out takes the newest. */
     readonly harnessVersions?: Readonly<Record<string, string>>;
@@ -1371,8 +1372,8 @@ export async function submitRunGroup(
     idempotency_key: input.idempotencyKey,
     run: {
       ...runBody(input.run),
-      ...(input.run.packages && { start_sh: Object.fromEntries(Object.entries(input.run.packages)
-        .map(([id, setup]) => [id, startShBody(setup.startEnv, setup.startArgs)])) }),
+      ...(input.packages && { start_sh: Object.fromEntries(Object.entries(input.packages)
+        .map(([id, setup]) => [id, startShBody(setup.startEnv, setup.startArgs) ?? {}])) }),
     },
   });
 }

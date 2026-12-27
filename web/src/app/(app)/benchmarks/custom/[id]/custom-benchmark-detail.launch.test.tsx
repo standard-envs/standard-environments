@@ -70,5 +70,5 @@ it("submits the full benchmark as one package group with every version pinned", 
   fireEvent.click(launch);
   expect(await screen.findByRole("link", { name: "one-group" })).toBeVisible();
   expect(submit.mock.calls.map(([input]) => input.selection)).toEqual([{ mode: "all" }]);
-  expect(Object.keys(submit.mock.calls[0][0].run.packages ?? {})).toEqual(rows.map((row) => row.task.id));
+  expect(Object.keys(submit.mock.calls[0][0].packages ?? {})).toEqual(rows.map((row) => row.task.id));
 });

@@ -834,6 +834,26 @@ it("sends each agent's compaction choice only when a card is switched on", async
   expect(bodies[1].run).not.toHaveProperty("compaction");
 });
 
+it("preserves a selected package with default flags and no bindings", async () => {
+  const post = vi.fn().mockResolvedValue(Response.json(groupWire(), { status: 202 }));
+  vi.stubGlobal("fetch", post);
+  await submitRunGroup({
+    source: datasetSource(DATASET_ID),
+    selection: { mode: "subset", taskIds: [TASK_ID] },
+    idempotencyKey: "package-default",
+    packages: { [TASK_ID]: {} },
+    run: { agents: ["team-harness"], nAttempts: 1, sandbox: "gcpbatch" },
+  });
+  const body = JSON.parse(post.mock.calls[0][1].body);
+  expect(body.run.start_sh).toEqual({ [TASK_ID]: {} });
+});
+
+it("keeps package invocations out of comparison and shared run inputs", () => {
+  type ComparisonRun = Parameters<typeof submitComparison>[0]["runs"][number];
+  expectTypeOf<ComparisonRun>().not.toHaveProperty("packages");
+  expectTypeOf<Parameters<typeof runBody>[0]>().not.toHaveProperty("packages");
+});
+
 it("sends harness version picks, and a comparison as one request (PR 499)", async () => {
   const response = groupWire();
   const comparisonId = "9f7c1e2a-0000-4000-8000-000000000001";
