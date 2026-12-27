@@ -1,0 +1,159 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0103-launcher-input-declaration.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0105-register-authored-launcher-inputs.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/adrs/adr-0106-default-task-names-on-upload.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:34:39.842476Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the source snapshot, digest helpers, launcher_inputs and start_sh.members. ADR-0105 describes registration. No changed replay claim found. Other sections were not reviewed."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:37:07.380144Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for source_package_copy, restored_package_digest, expected_source_task_digest, start_sh.members, PackageCopySpec and launcher_inputs. No matches. Remainder not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:37:07.380144Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for source_package_copy, restored_package_digest, expected_source_task_digest, start_sh.members, PackageCopySpec and launcher_inputs. No matches. Remainder not read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:37:07.380144Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for source_package_copy, restored_package_digest, expected_source_task_digest, start_sh.members, PackageCopySpec and launcher_inputs. No matches. Remainder not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:37:07.380144Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for source_package_copy, restored_package_digest, expected_source_task_digest, start_sh.members, PackageCopySpec and launcher_inputs. No matches. Remainder not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:37:07.380144Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for source_package_copy, restored_package_digest, expected_source_task_digest, start_sh.members, PackageCopySpec and launcher_inputs. No matches. Remainder not read."
+- note: "okf/adrs/adr-0104-read-declared-launcher-inputs.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:37:09.438028Z"
+  kind: reread
+  status: pass
+  method: "Read the package retry passages against source_package_copy, expected_source_task_digest, restored_package_digest, the three source job reads and render_launcher_inputs. Unrelated sections not checked."
+  details: "Rebuild the saved native edits before restoring package paths for an agent lock comparison."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:37:09.438028Z"
+  kind: reread
+  status: pass
+  method: "Read the package retry passages against source_package_copy, expected_source_task_digest, restored_package_digest, the three source job reads and render_launcher_inputs. Unrelated sections not checked."
+  details: "Rebuild the saved native edits before restoring package paths for an agent lock comparison."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T19:37:09.438028Z"
+  kind: reread
+  status: pass
+  method: "Read the package retry passages against source_package_copy, expected_source_task_digest, restored_package_digest, the three source job reads and render_launcher_inputs. Unrelated sections not checked."
+  details: "Rebuild the saved native edits before restoring package paths for an agent lock comparison."

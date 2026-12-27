@@ -201,6 +201,16 @@ class FrozenLauncherInputs(_DeclarationModel):
             raise ValueError("frozen launcher inputs require native roster sources")
         return self
 
+    def selected_paths(self) -> set[str]:
+        """Return the native files and mirrors the renderer will read."""
+        selected = _member_picks(self.members)
+        return {
+            path
+            for source in self.declaration.inputs
+            if _requested_fields(source, selected)
+            for path in (source.path, *source.mirrors)
+        }
+
     def registry_options(self) -> dict[str, tuple[LaunchOption, ...]]:
         """Rebuild the selected harness option types for the shared renderer."""
         return {
@@ -310,6 +320,28 @@ def _field_types(
     return kinds | _MEMBER_FIELDS
 
 
+def _member_picks(members: Mapping[str, MemberValues]) -> dict[str, MemberPick]:
+    """Select the fields with saved values, including explicit clears."""
+    return {
+        name: MemberPick(frozenset(member.values), member.harness)
+        for name, member in members.items()
+        if member.values
+    }
+
+
+def _requested_fields(
+    source: LauncherInput, selected: Mapping[str, MemberPick]
+) -> list[tuple[InputRoster, str, InputMember, frozenset[str]]]:
+    """Match the selected fields to their declared rows in one file."""
+    return [
+        (roster, name, member, fields)
+        for roster in source.rosters
+        for name, member in roster.members.items()
+        if name in selected
+        and (fields := selected[name].fields.intersection(member.fields))
+    ]
+
+
 def _resolve_input(
     root: Path | ManifestPath,
     source: LauncherInput,
@@ -318,13 +350,7 @@ def _resolve_input(
     ordinary: tuple[bytes, object],
 ) -> list[ResolvedField]:
     """Resolve fields for selected members and verify every declared mirror."""
-    requested = [
-        (roster, name, member, fields)
-        for roster in source.rosters
-        for name, member in roster.members.items()
-        if name in selected
-        and (fields := selected[name].fields.intersection(member.fields))
-    ]
+    requested = _requested_fields(source, selected)
     if not requested:
         return []
     if source.path == _TASK_FILE:
@@ -481,11 +507,7 @@ def render_launcher_inputs(
 ) -> dict[str, bytes]:
     """Render admitted values as changed archive-relative files and their mirrors.
     Read from a verified archive directory or prefetched manifest without writing."""
-    picks = {
-        name: MemberPick(frozenset(member.values), member.harness)
-        for name, member in members.items()
-        if member.values
-    }
+    picks = _member_picks(members)
     registry = registry_options or {}
     resolved = resolve_launcher_inputs(
         root,

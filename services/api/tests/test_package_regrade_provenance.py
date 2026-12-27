@@ -48,14 +48,15 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import task_reference
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, PhaseManifest
-from ge_core.gcp_batch.start_sh import START_SH_KEY, _write_members
+from ge_core.gcp_batch.start_sh import START_SH_KEY, _restore, _write_members
 from ge_core.harbor.batch_evidence import tree_digest
 from ge_core.harbor.evidence import LOCAL_EVIDENCE_SUBDIR, LOCAL_JOBS_SUBDIR
+from ge_core.harbor.launcher_inputs import FrozenLauncherInputs
 from ge_core.harbor.regrade_policy import (
     SOURCE_AGENT_OUTCOME_UNAVAILABLE,
     SOURCE_AGENT_OUTCOME_UNKNOWN,
 )
-from ge_core.layer_manifest import put_run_tree
+from ge_core.layer_manifest import digest_bytes, put_run_tree
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -326,6 +327,200 @@ async def test_restored_package_digest_matches_disk_restore_and_harbor_packager(
     rebuilt = await expected_source_task_digest(prepared.digest, spec, storage)
     assert rebuilt == vm_digest
     assert rebuilt != prepared.digest
+
+
+def _native_inputs(task_id: UUID, archive: str) -> dict[str, Any]:
+    """Freeze a named JSON roster edit with a typed, zero-valued option."""
+    return {
+        "task_id": str(task_id),
+        "declaration": {
+            "task_id": str(task_id),
+            "archive_digest": archive,
+            "inputs": [
+                {
+                    "path": "team/launcher/crew[1].json",
+                    "mirrors": ["team/launcher/task/environment/crew.json"],
+                    "rosters": [
+                        {
+                            "members": {
+                                "agent1": {
+                                    "name": "a",
+                                    "fields": ["model", "num_retries"],
+                                }
+                            },
+                        }
+                    ],
+                }
+            ],
+        },
+        "members": {
+            "agent1": {
+                "harness": "openhands",
+                "values": {"model": "picked", "num_retries": 0},
+            }
+        },
+        "option_kinds": {"openhands": {"num_retries": "int"}},
+    }
+
+
+async def _ingest_copy(
+    task_id: UUID, digest: str, archive: str, config: dict[str, Any]
+) -> regrade.PackageCopySpec:
+    """Read a source job through the ingest snapshot path."""
+    row = SimpleNamespace(
+        task_id=task_id, digest=digest, archive_digest=archive, harbor_job_config=config
+    )
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(one_or_none=lambda: row))
+    )
+    identity = await results._read_source_task_identity(
+        cast(AsyncSession, session), uuid4()
+    )
+    assert identity is not None and identity.package_copy is not None
+    return identity.package_copy
+
+
+@pytest.mark.parametrize("layout", ["source", "mirror", "ignored", "launcher"])
+async def test_native_copy_matches_disk_on_regrade(
+    tmp_path: Path, layout: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Compare the frozen source and its restored mirror to Harbor's on-disk hash."""
+    task_id = uuid4()
+    storage = LocalFileStorage(tmp_path / "cas")
+    source = (
+        "environment/crew[1].json"
+        if layout == "source"
+        else "team/launcher/crew[1].json"
+    )
+    directory = "tests" if layout == "ignored" else "environment"
+    mirror = f"team/launcher/task/{directory}/crew.json"
+    native = '{"a":{"model":"old","num_retries":3},"peer":{"model":"old"}}'
+    files = {source: native, "team/launcher/crew1.json": "decoy"}
+    files["team/launcher/unselected.json"] = '{"a":{"reasoning":"high"}}'
+    if layout in ("mirror", "ignored"):
+        files[mirror] = native
+    if layout == "ignored":
+        files["team/launcher/task/tests/.harborignore"] = "crew.json\n"
+    prepared = await _store_package(storage, tmp_path, extra_files=files)
+    archive = prepared.stored.digest
+    bundle = tmp_path / "stored"
+    await storage.materialise_dir(archive, bundle)
+    frozen = _native_inputs(task_id, archive)
+    mapping = frozen["declaration"]["inputs"][0]
+    mapping.update(path=source, mirrors=[mirror] if mirror in files else [])
+    frozen["declaration"]["inputs"].append(
+        {
+            "path": "team/launcher/unselected.json",
+            "rosters": [
+                {"members": {"agent1": {"name": "a", "fields": ["reasoning"]}}}
+            ],
+        }
+    )
+    read = AsyncMock(wraps=storage.get_prefix)
+    monkeypatch.setattr(storage, "get_prefix", read)
+    ordinary = {"lead": {"reasoning": None}}
+    launch: dict[str, Any] = {"args": [], "members": ordinary}
+    config = {"tasks": [{"path": task_reference(archive)}], START_SH_KEY: launch}
+    cache: regrade.PackageDigests = {}
+    digests = []
+    for label in ("original", "edited"):
+        if label == "edited":
+            launch["launcher_inputs"] = frozen
+        package = _restore(
+            bundle,
+            tmp_path / label,
+            tmp_path / f"jobs-{label}",
+            archive,
+            FrozenLauncherInputs.model_validate(frozen) if label == "edited" else None,
+        )
+        _write_members(package, ordinary)
+        expected = json.loads(native)
+        if label == "edited":
+            expected["a"].update(model="picked", num_retries=0)
+        actual = (
+            package
+            / ("task" if layout == "source" else ".")
+            / source.removeprefix("team/launcher/")
+        ).read_bytes()
+        assert json.loads(actual) == expected
+        if mirror in files:
+            assert (package / "task" / directory / "crew.json").read_bytes() == actual
+        digest = "sha256:" + Packager.compute_content_hash(package / "task")[0]
+        spec = await _ingest_copy(task_id, prepared.digest, archive, config)
+        assert (
+            await expected_source_task_digest(
+                prepared.digest, spec, storage, package_digests=cache
+            )
+            == digest
+        )
+        digests.append(digest)
+    assert (digests[0] == digests[1]) is (layout in ("ignored", "launcher"))
+    assert len(cache) == 2
+    assert (bundle / source).read_text() == native
+    reads = {call.args[0] for call in read.await_args_list}
+    assert digest_bytes(native.encode()) in reads
+    assert digest_bytes(files["team/launcher/unselected.json"].encode()) not in reads
+    assert digest_bytes(b"decoy") not in reads
+    if layout == "mirror":
+        job_id, trial_id = uuid4(), uuid4()
+        handle, ref, _ = await _stage_agent_phase(
+            storage, tmp_path, job_id, trial_id, digests[1]
+        )
+        job = JobSubmission(
+            job_id=job_id,
+            environment="gcpbatch",
+            task_id=task_id,
+            retained_output_ref=ref,
+            harbor_job_config=config,
+        )
+        session = SimpleNamespace(
+            scalars=AsyncMock(return_value=[]),
+            get=AsyncMock(
+                side_effect=[
+                    RunnerHandle(
+                        job_id=job_id,
+                        provider="gcpbatch",
+                        handle=handle.model_dump_json(),
+                    ),
+                    Task(
+                        task_id=task_id, digest=prepared.digest, archive_digest=archive
+                    ),
+                ]
+            ),
+        )
+        assert await source_agent_provenance(
+            cast(AsyncSession, session), job, storage
+        ) == {"outcome": "succeeded", "trial_id": str(trial_id)}
+
+
+@pytest.mark.parametrize("stale", ["version", "declaration", "archive", "null"])
+async def test_stale_native_identity_stays_unknown(
+    stale: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unbound native edits cannot identify the retained source."""
+    task_id = uuid4()
+    archive = "sha256:" + "a" * 64
+    digest = "sha256:" + "b" * 64
+    frozen = _native_inputs(task_id, archive)
+    if stale == "version":
+        frozen["task_id"] = str(uuid4())
+    elif stale == "declaration":
+        frozen["declaration"]["task_id"] = str(uuid4())
+    elif stale == "archive":
+        frozen["declaration"]["archive_digest"] = digest
+    config = {
+        "tasks": [{"path": task_reference(archive)}],
+        START_SH_KEY: {
+            "args": [],
+            "launcher_inputs": None if stale == "null" else frozen,
+        },
+    }
+    spec = await _ingest_copy(task_id, digest, archive, config)
+    storage = LocalFileStorage(tmp_path / "unused")
+    read = AsyncMock(wraps=storage.get_prefix)
+    monkeypatch.setattr(storage, "get_prefix", read)
+    assert await expected_source_task_digest(digest, spec, storage) is None
+    read.assert_not_awaited()
 
 
 async def test_newly_inserted_member_keys_preserve_order_through_phase_manifest(
@@ -1016,6 +1211,7 @@ async def test_ordinary_job_keeps_fresh_db_read_and_fails_closed_if_changed_to_p
 @pytest.mark.parametrize(
     "change_kind",
     [
+        "native-added",
         "archive-changed",
         "task-ref-changed",
         "member-value-changed",
@@ -1049,6 +1245,13 @@ async def test_retry_lock_snapshot_check_rejects_package_identity_changes(
         ordinary_config if change_kind == "ordinary-to-package" else base_config
     )
     after_config = {
+        "native-added": {
+            **base_config,
+            START_SH_KEY: {
+                **base_config[START_SH_KEY],
+                "launcher_inputs": _native_inputs(task_id, archive_a),
+            },
+        },
         "archive-changed": base_config,
         "task-ref-changed": {
             **base_config,
