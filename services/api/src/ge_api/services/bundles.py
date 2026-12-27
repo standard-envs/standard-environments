@@ -59,6 +59,7 @@ from uuid import UUID
 
 import pathspec
 import sqlalchemy as sa
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import instance_state, set_committed_value
 
@@ -106,6 +107,7 @@ from ge_core.gcp_batch.shape import (
     raw_host_kernel_min,
 )
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
+from ge_core.harbor.launcher_inputs import LauncherInputDeclaration
 from ge_core.harbor.source_approval import approved_team_images
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.layer_manifest import (
@@ -338,12 +340,7 @@ async def lock_task_identities(
 
 @dataclass(slots=True)
 class BundleMetadata:
-    """Everything promoted out of a bundle, and nothing else.
-
-    Deliberately not a mirror of `task.toml`. Each field here earns its place by
-    appearing in a WHERE or an ORDER BY somewhere; the rest of the file stays in
-    object storage and is read from there.
-    """
+    """The indexed fields and validity-gate inputs of a task bundle."""
 
     org: str
     name: str
@@ -380,6 +377,8 @@ class BundleMetadata:
     canary_present: bool = False
     schema_valid: bool = False
     schema_errors: list[str] = field(default_factory=list)
+    #: Unvalidated declaration from an archived team package.
+    launcher_inputs: object = field(default=None, repr=False)
 
     @property
     def qualified_name(self) -> str:
@@ -467,6 +466,13 @@ def parse_bundle(
     tags = _string_list(metadata.get("tags"), task_table.get("keywords"))
     if runtime.has_team:
         tags = [*tags, TEAM_HARNESS]
+    launcher_inputs = metadata.get("launcher_inputs")
+    if launcher_inputs is not None and not (
+        isinstance(root, ManifestPath)
+        and runtime.has_team
+        and (root / LAUNCHER / "start.sh").is_file()
+    ):
+        launcher_inputs = None
     return BundleMetadata(
         org=org,
         name=name,
@@ -497,6 +503,7 @@ def parse_bundle(
         canary_present=canary_present,
         schema_valid=not errors,
         schema_errors=errors,
+        launcher_inputs=launcher_inputs,
     )
 
 
@@ -1236,6 +1243,12 @@ async def index_prepared_bundles(
         else:
             task = created[item.digest]
             gate = _gate_row(session, task, item.metadata)
+            if (
+                item.metadata.launcher_inputs is not None
+                and provenance is None
+                and task.forked_from_digest is None
+            ):
+                _register_launcher_inputs(task, item.metadata.launcher_inputs)
         results.append(
             IngestResult(
                 task=task,
@@ -1254,6 +1267,21 @@ async def index_prepared_bundles(
 
         await refresh_canonical_member_readiness(session, refreshed_ids)
     return results
+
+
+def _register_launcher_inputs(task: Task, inputs: object) -> None:
+    """Bind valid launcher metadata to the new task row and its stored archive."""
+    try:
+        declaration = LauncherInputDeclaration.model_validate(
+            {
+                "task_id": task.task_id,
+                "archive_digest": task.archive_digest,
+                "inputs": inputs,
+            }
+        )
+    except ValidationError:
+        return
+    task.launcher_input_declaration = declaration.model_dump(mode="json")
 
 
 async def lock_and_tag_teams(

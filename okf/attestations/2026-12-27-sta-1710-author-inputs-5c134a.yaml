@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0103-launcher-input-declaration.md"
+  by: "codex/sta-1710"
+  at: "2026-12-27T01:53:31.233314Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ADR and repository import paragraphs against the manifest, roster and launcher checks in bundles.parse_bundle, the final digest in prepare_stored_bundle, the fresh and reused row handling in index_prepared_bundles, and _register_launcher_inputs. Checked name, path and identity rules in launcher_inputs.py and callers in repo_imports.py, upload_sessions.py and routers/bundles.py. Read the new import-from-github guide blocks for the guide note. The rest of the existing notes was not reverified."
+  details: "Document registration of authored launcher inputs on fresh team package versions."
+- note: "okf/adrs/adr-0105-register-authored-launcher-inputs.md"
+  by: "codex/sta-1710"
+  at: "2026-12-27T01:53:31.233314Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ADR and repository import paragraphs against the manifest, roster and launcher checks in bundles.parse_bundle, the final digest in prepare_stored_bundle, the fresh and reused row handling in index_prepared_bundles, and _register_launcher_inputs. Checked name, path and identity rules in launcher_inputs.py and callers in repo_imports.py, upload_sessions.py and routers/bundles.py. Read the new import-from-github guide blocks for the guide note. The rest of the existing notes was not reverified."
+  details: "Document registration of authored launcher inputs on fresh team package versions."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1710"
+  at: "2026-12-27T01:53:31.233314Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ADR and repository import paragraphs against the manifest, roster and launcher checks in bundles.parse_bundle, the final digest in prepare_stored_bundle, the fresh and reused row handling in index_prepared_bundles, and _register_launcher_inputs. Checked name, path and identity rules in launcher_inputs.py and callers in repo_imports.py, upload_sessions.py and routers/bundles.py. Read the new import-from-github guide blocks for the guide note. The rest of the existing notes was not reverified."
+  details: "Document registration of authored launcher inputs on fresh team package versions."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1710"
+  at: "2026-12-27T01:53:31.233314Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ADR and repository import paragraphs against the manifest, roster and launcher checks in bundles.parse_bundle, the final digest in prepare_stored_bundle, the fresh and reused row handling in index_prepared_bundles, and _register_launcher_inputs. Checked name, path and identity rules in launcher_inputs.py and callers in repo_imports.py, upload_sessions.py and routers/bundles.py. Read the new import-from-github guide blocks for the guide note. The rest of the existing notes was not reverified."
+  details: "Document registration of authored launcher inputs on fresh team package versions."

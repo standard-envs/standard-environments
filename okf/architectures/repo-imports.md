@@ -126,6 +126,11 @@ The CLI reads the manifest and the blobs from one revision. The importer keeps
 only the manifest and an empty tree in `repo_import_trees`. Reuse also requires the
 same manifest digest so changing the mapping takes effect.
 
+The shared CLI and GitHub indexer can register a team package's optional launcher input
+mapping on a new version. It uses the row's UUID and final archive address. An invalid
+mapping leaves the version unbound. A reused version keeps its existing registration.
+[ADR-0105](../adrs/adr-0105-register-authored-launcher-inputs.md) describes registration.
+
 The task page offers to run a stored package's own `start.sh` (STA-1585). It asks
 `GET /tasks/{task_id}/start-env`, only when the viewer added the version, and shows the
 option when that answers. `read_start_env` answers 404 for a version the viewer cannot
