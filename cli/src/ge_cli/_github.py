@@ -1,0 +1,216 @@
+"""Delegate Git access to one repository for a local Docker command or pull request."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import httpx
+import typer
+
+from ge_cli import _push
+from ge_cli._sandbox_ssh import _cleanup_on_signal
+
+app = typer.Typer(
+    help="Use a saved GitHub key for one repository.", no_args_is_help=True
+)
+pr = typer.Typer(help="Open a pull request.", no_args_is_help=True)
+app.add_typer(pr, name="pr")
+
+_MOUNT = "/run/se-github"
+_FILE = "SE_GITHUB_GRANT_FILE"
+_HELPER = """#!/bin/sh
+[ "$1" = get ] || exit 0
+while IFS='=' read -r key value && [ -n "$key" ]; do
+    case "$key" in
+        protocol) protocol=$value ;;
+        host) host=$value ;;
+        path) path=$value ;;
+    esac
+done
+[ "$protocol://$host/$path" = "$SE_GITHUB_REMOTE" ] || exit 0
+printf 'username=x-access-token\\npassword='
+cat "$SE_GITHUB_GRANT_FILE"
+"""
+
+
+@contextmanager
+def _errors() -> Iterator[None]:
+    """Keep response bodies, credentials and subprocess arguments out of diagnostics."""
+    try:
+        yield
+    except _push.PushRefused as exc:
+        typer.echo(f"error: {exc}", err=True)
+    except httpx.HTTPStatusError as exc:
+        typer.echo(
+            f"error: GitHub delegation failed (HTTP {exc.response.status_code}).",
+            err=True,
+        )
+    except httpx.HTTPError:
+        typer.echo("error: Cannot reach the GitHub delegation service.", err=True)
+    except OSError as exc:
+        typer.echo(
+            f"error: {exc.strerror or 'Cannot access Docker or the grant files.'}",
+            err=True,
+        )
+    except (ValueError, KeyError, TypeError):
+        typer.echo(
+            "error: Invalid GitHub delegation response or configuration.", err=True
+        )
+    else:
+        return
+    raise typer.Exit(1)
+
+
+def _check(repo: str, site: str) -> None:
+    """Require a repository name and a site safe for both Git and the PR route."""
+    if _push.github_repo(f"https://github.com/{repo}.git") != repo:
+        raise _push.PushRefused("Use OWNER/REPO.")
+    _push.check_url(site)
+    parsed = urlsplit(site)
+    if parsed.username is not None or parsed.query or parsed.fragment:
+        raise _push.PushRefused("Use the site's API bridge URL without credentials.")
+
+
+@contextmanager
+def _grant(repo: str, secret: str, write: bool) -> Iterator[tuple[str, str]]:
+    """Issue a single-repository grant and revoke it with the same host login."""
+    login = _push.load_login()
+    site = login.page_link("")
+    _check(repo, site)
+    endpoint = f"{login.url}/github-grants"
+    payload = {"repo": repo, "secret": secret, "scope": "write" if write else "read"}
+    with _cleanup_on_signal() as cleanup, _push.client() as client:
+        response = client.post(endpoint, headers=login.headers, json=payload)
+        data = response.raise_for_status().json()
+        grant_id = UUID(data["grant_id"])
+        try:
+            token = data["token"]
+            if not isinstance(token, str) or not token or not token.isprintable():
+                raise ValueError
+            yield site, token
+        finally:
+            cleanup()
+            try:
+                client.delete(
+                    f"{endpoint}/{grant_id}", headers=login.headers
+                ).raise_for_status()
+            except httpx.HTTPError:
+                typer.echo(
+                    "Revocation failed. Disable this key’s GitHub access in Settings.",
+                    err=True,
+                )
+                raise
+
+
+def _environment(site: str, repo: str) -> dict[str, str]:
+    """Configure repository access without a grant in the environment."""
+    remote = f"{site}/api/github-git/{repo.lower()}.git"
+    config = [
+        ("credential.helper", ""),
+        ("credential.useHttpPath", "true"),
+        (f"credential.{remote}.helper", f"{_MOUNT}/helper"),
+    ]
+    for name in dict.fromkeys((repo, repo.lower())):
+        for root in ("https://github.com/", "git@github.com:"):
+            for suffix in ("", ".git"):
+                config.append((f"url.{remote}.insteadOf", f"{root}{name}{suffix}"))
+    env = {
+        _FILE: f"{_MOUNT}/grant",
+        "SE_GITHUB_SITE": site,
+        "SE_GITHUB_REMOTE": remote,
+        "GIT_TERMINAL_PROMPT": "0",
+        "GIT_CONFIG_COUNT": str(len(config)),
+    }
+    for index, (key, value) in enumerate(config):
+        env[f"GIT_CONFIG_KEY_{index}"] = key
+        env[f"GIT_CONFIG_VALUE_{index}"] = value
+    return env
+
+
+@app.command()
+def docker(
+    command: Annotated[list[str], typer.Argument(metavar="IMAGE COMMAND...")],
+    repo: str = typer.Option(..., "--repo", metavar="OWNER/REPO"),
+    secret: str = typer.Option(..., "--secret"),
+    push: bool = typer.Option(False, "--push", help="Allow pushes and pull requests."),
+) -> None:
+    """Run a local Linux container with delegated Git access. Put -- before IMAGE."""
+    if len(command) < 2 or command[0].startswith("-"):
+        raise typer.BadParameter("Supply -- IMAGE COMMAND...")
+    with (
+        _errors(),
+        _grant(repo, secret, push) as (site, token),
+        tempfile.TemporaryDirectory(prefix="se-github-") as directory,
+    ):
+        folder = Path(directory)
+        folder.chmod(0o700)
+        grant = folder / "grant"
+        grant.touch(mode=0o600)
+        grant.write_text(token + "\n")
+        helper = folder / "helper"
+        helper.write_text(_HELPER)
+        helper.chmod(0o700)
+        args = [
+            "docker",
+            "run",
+            "--rm",
+            "--mount",
+            f"type=bind,src={directory},dst={_MOUNT},readonly",
+        ]
+        for key, value in _environment(site, repo).items():
+            args.extend(["--env", f"{key}={value}"])
+        child = subprocess.Popen([*args, "--", *command])
+        try:
+            code = child.wait()
+        except SystemExit as exc:
+            child.send_signal(int(str(exc.code)) - 128)
+            raise
+    raise typer.Exit(code if code >= 0 else 128 - code)
+
+
+@contextmanager
+def _pr_grant(repo: str, secret: str) -> Iterator[tuple[str, str]]:
+    """Prefer an existing mounted grant without reading the host login."""
+    if _FILE in os.environ:
+        site = os.environ["SE_GITHUB_SITE"]
+        _check(repo, site)
+        yield site, Path(os.environ[_FILE]).read_text().strip()
+    else:
+        with _grant(repo, secret, True) as grant:
+            yield grant
+
+
+@pr.command()
+def create(
+    repo: str = typer.Option(..., "--repo", metavar="OWNER/REPO"),
+    title: str = typer.Option(..., "--title"),
+    head: str = typer.Option(..., "--head"),
+    base: str = typer.Option(..., "--base"),
+    body: str = typer.Option("", "--body"),
+    draft: bool = typer.Option(False, "--draft"),
+    secret: str = typer.Option(
+        "GITHUB", "--secret", help="Saved key to use on the host."
+    ),
+) -> None:
+    """Open a pull request between two branches in the same repository."""
+    with _errors(), _pr_grant(repo, secret) as (site, token), _push.client() as client:
+        response = client.post(
+            f"{site}/api/github-git/{repo.lower()}/pulls",
+            headers={"Authorization": f"Bearer {token}"},
+            json={
+                "title": title,
+                "head": head,
+                "base": base,
+                "body": body,
+                "draft": draft,
+            },
+        )
+        typer.echo(response.raise_for_status().json()["url"])
