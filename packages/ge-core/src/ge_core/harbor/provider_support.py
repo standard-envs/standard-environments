@@ -538,9 +538,10 @@ def _team_catalog_model(
     harness: str | None = None,
     *,
     authored: bool = False,
+    allow_default_effort: bool = False,
 ) -> tuple[CatalogModel, str | None]:
     """Match the complete catalog ID, else a listed model with one of its tiers, which
-    must be named unless *harness* takes none here or the seat is *authored*."""
+    the seat must name when its harness can use them, unless it keeps its effort."""
     from ge_core.cli_listing import listing_provider_id, listing_row
     from ge_core.harbor.launch_options import (
         effort_option,
@@ -606,6 +607,8 @@ def _team_catalog_model(
     if tier is not None and effort is not None and tier != effort:
         raise ValueError("model suffix conflicts with the selected effort")
     effort = tier if tier is not None else effort
+    if allow_default_effort and effort is None:
+        return item, None
     if item.efforts and effort not in item.efforts:
         gateway = funding.route in ("proxy", "byok")
         option = harness and effort_option(
@@ -629,6 +632,7 @@ def _team_cli_choice(
     options: Mapping[str, Any] = MappingProxyType({}),
     *,
     authored: bool = False,
+    allow_default_effort: bool = False,
 ) -> TeamModelChoice:
     """Check a selected model, effort and options against this credential's own list. An
     *authored* seat's effort is never refused: one Harbor cannot pass is left out."""
@@ -660,7 +664,14 @@ def _team_cli_choice(
             raise ValueError("unsupported team model effort template")
         model = model.replace("{reasoning}", effort)
     item, effort = _team_catalog_model(
-        funding, provider, version, model, effort, route.harness, authored=authored
+        funding,
+        provider,
+        version,
+        model,
+        effort,
+        route.harness,
+        authored=authored,
+        allow_default_effort=allow_default_effort,
     )
     if not harness_admits_model(route.harness, item.provider_model_id):
         raise ValueError("model does not match the harness's native catalog")
@@ -708,9 +719,10 @@ def resolve_team_seat(
     *,
     version: str | None,
     credential: TeamCredential | None,
+    allow_default_effort: bool = False,
 ) -> TeamModelChoice | None:
     """Check explicit effort against the seat's route and list. Inherited effort
-    stays permissive and scripts get no grant."""
+    stays permissive. A launcher can keep default effort on an explicit pick."""
     if member.get("cli") == "script":
         if (
             selection is not None
@@ -744,6 +756,7 @@ def resolve_team_seat(
         funding,
         options,
         authored=authored,
+        allow_default_effort=allow_default_effort,
     )
 
 

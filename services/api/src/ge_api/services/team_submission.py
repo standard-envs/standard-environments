@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -414,6 +413,7 @@ async def _seat_binding(
     frozen: Mapping[str, str] | None = None,
     selection: SeatChoice | None = None,
     lists: dict[tuple[Any, ...], ModelCatalog] | None = None,
+    allow_default_effort: bool = False,
 ) -> dict[str, Any] | None:
     """What *seat* runs on *key*, or none for a script, with no credential material. Its
     release is the pick in *versions*, else *frozen*'s, else its model list's."""
@@ -436,7 +436,11 @@ async def _seat_binding(
             named = {"credential_id": key.credential_id}
             selection = (selection or SeatCredential(**named)).model_copy(update=named)
         choice = resolve_team_seat(
-            member, selection, version=version, credential=credential
+            member,
+            selection,
+            version=version,
+            credential=credential,
+            allow_default_effort=allow_default_effort,
         )
     except ValueError as exc:
         raise JobSubmissionRefused(str(exc)) from exc
@@ -1495,9 +1499,16 @@ async def _login_binding(
         # Review findings (a KeyError or a 500 below) shown invalid: only a lineup's own
         # entry raises `EffortUnnamed`, so the seat has one, and a key revoked since the
         # first read is a 409, as the router answers `CredentialUnusable`.
+        choice = (launch.team_lineup or LineupChoices()).seats[seat.seat_name]
+        assert isinstance(choice, SeatTarget)
         own = await context._own_key(seat, launch)
+        effort = used_reasoning(_launcher_member(stored, picked, None))
+        takes_one = not stored.get("command") or command_inputs(stored)[1]
+        allow_default_effort = effort is None and not (
+            takes_one or used_reasoning(stored)
+        )
         lists: dict[tuple[Any, ...], ModelCatalog] = {}
-        with suppress(JobSubmissionRefused):
+        try:
             binding = await _seat_binding(
                 context.session,
                 context.catalogs,
@@ -1505,29 +1516,27 @@ async def _login_binding(
                 own[CredentialRole.AGENT],
                 versions=launch.harness_versions,
                 frozen=context.versions,
-                selection=(launch.team_lineup or LineupChoices()).seats[seat.seat_name],
+                selection=choice,
                 lists=lists,
+                allow_default_effort=allow_default_effort,
             )
+        except JobSubmissionRefused as exc:
+            if allow_default_effort:
+                raise RunGroupRefused(f"seat {seat.seat_name!r}: {exc}") from exc
+        else:
             # Its CLI may have levels where the model lists none: none is asked of it.
-            if not any(
+            if allow_default_effort or not any(
                 model.efforts
                 for catalog in lists.values()
                 for model in catalog.models
                 if seat.model in (model.provider_model_id, model.harbor_model_name)
             ):
                 return binding
-        effort = used_reasoning(_launcher_member(stored, picked, None))
-        takes_one = not stored.get("command") or command_inputs(stored)[1]
-        if effort is None and (takes_one or used_reasoning(stored)):
+        if effort is None:
             raise
-        named: dict[str, Any] = {"credential_id": seat.credential_id}
-        choice: SeatCredential | SeatTarget = SeatCredential(**named)
-        if effort is not None:
-            seat = replace(seat, reasoning=effort, options={EFFORT_OPTION: effort})
-            named |= {"provider_model_id": seat.model, "options": seat.options}
-            choice = SeatTarget(
-                harness=seat.cli, gateway="litellm" if seat.gateway else None, **named
-            )
+        options = choice.options | {EFFORT_OPTION: effort}
+        choice = choice.model_copy(update={"options": options})
+        seat = replace(seat, reasoning=effort, options=options)
         lineup = LineupChoices(seats={seat.seat_name: choice})
         [admitted] = await context.admit(
             launch.model_copy(update={"team_lineup": lineup}),
