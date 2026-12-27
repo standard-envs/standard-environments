@@ -1,0 +1,56 @@
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1736-launch-resolution"
+  at: "2026-12-27T16:10:32.054506Z"
+  kind: reread
+  status: pass
+  method: "Read the discovery passages against the manifest loop in plan_tasks, PlannedTask, read_start_env, get_task_start_env and the contributor check in POST /jobs. Other parts of these notes were outside this check."
+  details: "Describe the stored launcher flag on each team plan."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1736-launch-resolution"
+  at: "2026-12-27T16:10:32.054506Z"
+  kind: reread
+  status: pass
+  method: "Read the discovery passages against the manifest loop in plan_tasks, PlannedTask, read_start_env, get_task_start_env and the contributor check in POST /jobs. Other parts of these notes were outside this check."
+  details: "Describe the stored launcher flag on each team plan."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1736-launch-resolution"
+  at: "2026-12-27T16:10:33.669021Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the team plan passages on pricing and seat logins and compared the new optional client field with PlannedTask. Did not verify the credentials or billing implementations."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/sta-1736-launch-resolution"
+  at: "2026-12-27T16:10:33.669021Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the team plan passages on pricing and seat logins and compared the new optional client field with PlannedTask. Did not verify the credentials or billing implementations."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1736-launch-resolution"
+  at: "2026-12-27T16:10:35.330241Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents for team-plans, Team preview and start.sh. No matching passages. Did not reread their other sections."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1736-launch-resolution"
+  at: "2026-12-27T16:10:35.330241Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents for team-plans, Team preview and start.sh. No matching passages. Did not reread their other sections."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1736-launch-resolution"
+  at: "2026-12-27T16:10:35.330241Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents for team-plans, Team preview and start.sh. No matching passages. Did not reread their other sections."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1736-launch-resolution"
+  at: "2026-12-27T16:10:35.330241Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents for team-plans, Team preview and start.sh. No matching passages. Did not reread their other sections."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1736-launch-resolution"
+  at: "2026-12-27T16:10:35.330241Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents for team-plans, Team preview and start.sh. No matching passages. Did not reread their other sections."
