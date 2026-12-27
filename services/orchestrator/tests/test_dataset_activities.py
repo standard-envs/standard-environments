@@ -7,7 +7,9 @@ import hashlib
 import json
 import logging
 import os
+import shlex
 import subprocess
+import tracemalloc
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -2953,7 +2955,7 @@ async def test_each_long_stage_pulses_until_it_ends(
 
     monkeypatch.setattr(activities, "_context", held_step)
     request = _workflow_input(run_id="run-id", definition_id="definition-id")
-    for name in sorted(PULSED_ACTIVITIES):
+    for name in sorted(PULSED_ACTIVITIES - {"dataset_cli_run_followup"}):
         beats.clear()
         enough.clear()
         pulses.clear()
@@ -3497,3 +3499,191 @@ async def test_publish_acknowledgement_loss_uses_committed_run_without_cas(
     assert run_id in query.compile().params.values()
     assert context.run.manifest_digest in query.compile().params.values()
     storage.assert_not_called()
+
+
+async def test_followup_activity_runs_the_script_and_reports_its_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The activity runs the follow-up script and raises on a non-zero exit."""
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text('#!/bin/sh\nexit "${FOLLOWUP_EXIT:-0}"\n')
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    activities = DatasetActivities(ApiSettings())
+    environment = ActivityEnvironment()
+    await environment.run(activities.cli_run_followup, "run-1")
+    monkeypatch.setenv("FOLLOWUP_EXIT", "1")
+    script.write_text("#!/bin/sh\necho /reports/run.json >&2\nexit 1\n")
+    with pytest.raises(ApplicationError, match="exited 1; see latest.json") as raised:
+        await environment.run(activities.cli_run_followup, "run-1")
+    assert raised.value.non_retryable
+
+
+async def test_a_missing_followup_checkout_root_fails_without_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A missing checkout root is a non-retryable failure."""
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: None
+    )
+    with pytest.raises(ApplicationError, match="checkout root not found") as raised:
+        await ActivityEnvironment().run(
+            DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
+        )
+    assert raised.value.non_retryable
+
+
+async def test_a_timed_out_followup_kills_the_script_group_without_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Exceeding the local deadline kills the script group without retrying."""
+    child = tmp_path / "child"
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {child}\nwait\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT",
+        timedelta(seconds=0.2),
+    )
+    with pytest.raises(ApplicationError, match="timed out") as raised:
+        await ActivityEnvironment().run(
+            DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
+        )
+    assert raised.value.non_retryable
+    pid = int(child.read_text().strip())
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+async def test_a_missing_followup_script_fails_without_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A script that cannot start is a non-retryable failure."""
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    with pytest.raises(ApplicationError, match="could not start") as raised:
+        await ActivityEnvironment().run(
+            DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
+        )
+    assert raised.value.non_retryable
+
+
+async def test_a_cancelled_followup_kills_the_script_group(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling the activity kills the script and the child it spawned."""
+    ready = tmp_path / "ready"
+    os.mkfifo(ready)
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text(
+        f"#!/bin/sh\nexec 3> {shlex.quote(str(ready))}\n"
+        "sleep 30 >&3 2>/dev/null &\nprintf 'ready\\n' >&3\nexec 3>&-\nwait\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    spawned = asyncio.Event()
+    real_create_subprocess_exec = asyncio.create_subprocess_exec
+
+    async def _track_subprocess(
+        *args: object, **kwargs: object
+    ) -> asyncio.subprocess.Process:
+        """Signal once create_subprocess_exec hands the process to the activity."""
+        process = await real_create_subprocess_exec(*args, **kwargs)  # type: ignore[arg-type]
+        spawned.set()
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _track_subprocess)
+    loop = asyncio.get_running_loop()
+    child_ready: asyncio.Future[None] = loop.create_future()
+    child_exited: asyncio.Future[None] = loop.create_future()
+    buf = bytearray()
+    read_fd = os.open(ready, os.O_RDONLY | os.O_NONBLOCK)
+    write_fd: int | None = os.open(ready, os.O_WRONLY | os.O_NONBLOCK)
+
+    def _on_readable() -> None:
+        """Track child readiness and process-group exit via FIFO EOF."""
+        try:
+            chunk = os.read(read_fd, 64)
+        except BlockingIOError:
+            return
+        if chunk:
+            buf.extend(chunk)
+            if b"\n" in buf and not child_ready.done():
+                child_ready.set_result(None)
+        elif not child_exited.done():
+            loop.remove_reader(read_fd)
+            child_exited.set_result(None)
+
+    loop.add_reader(read_fd, _on_readable)
+    environment = ActivityEnvironment()
+    task = asyncio.create_task(
+        environment.run(DatasetActivities(ApiSettings()).cli_run_followup, "run-1")
+    )
+    try:
+        async with asyncio.timeout(5):
+            await asyncio.gather(spawned.wait(), child_ready)
+        if write_fd is not None:
+            os.close(write_fd)
+            write_fd = None
+        assert not child_exited.done()
+        environment.cancel()
+        async with asyncio.timeout(5):
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await child_exited
+    except BaseException:
+        if not task.done():
+            environment.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        raise
+    finally:
+        loop.remove_reader(read_fd)
+        os.close(read_fd)
+        if write_fd is not None:
+            os.close(write_fd)
+
+
+async def test_followup_discards_large_unterminated_stderr_without_buffering(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Large unterminated stderr is discarded without buffering in worker memory."""
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text(
+        "#!/bin/sh\n"
+        'awk \'BEGIN { chunk = sprintf("%01000d", 0);'
+        ' for (i = 0; i < 4000; i++) printf "%s", chunk }\' >&2\n'
+        "exit 1\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    was_tracing = tracemalloc.is_tracing()
+    if not was_tracing:
+        tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before, _ = tracemalloc.get_traced_memory()
+        with pytest.raises(ApplicationError) as raised:
+            await ActivityEnvironment().run(
+                DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
+            )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if not was_tracing:
+            tracemalloc.stop()
+    assert peak - before < 1024 * 1024
+    assert raised.value.non_retryable
+    assert "latest.json" in str(raised.value)

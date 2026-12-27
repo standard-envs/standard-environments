@@ -25,6 +25,7 @@ from ge_core.process_logging import configure_process_logging
 from .dataset_activities import DatasetActivities
 from .dataset_workflow import (
     CatalogSyncWorkflow,
+    DatasetCliRunFollowupWorkflow,
     DatasetPublishWorkflow,
     DatasetRetryWorkflow,
     McpCatalogSyncWorkflow,
@@ -62,6 +63,7 @@ async def run() -> None:
         task_queue=settings.dataset_task_queue,
         workflows=[
             DatasetPublishWorkflow,
+            DatasetCliRunFollowupWorkflow,
             DatasetRetryWorkflow,
             DatasetImagesWorkflow,
             CatalogSyncWorkflow,

@@ -250,6 +250,16 @@ def test_open_publish_workflow_defers_before_checkout(release_box) -> None:
     assert "git <" not in log.read_text()
 
 
+def test_open_followup_workflow_defers_before_checkout(release_box) -> None:
+    """A follow-up import is protected from a dataset-worker restart."""
+    state, log, run = release_box
+    result = run("DatasetCliRunFollowupWorkflow")
+    assert result.returncode == 0, result.stderr
+    assert (state / "release-pending").read_text().strip() == COMMIT
+    assert '"DatasetCliRunFollowupWorkflow"' in log.read_text()
+    assert "git <" not in log.read_text()
+
+
 def test_unprotected_workflow_releases_immediately(release_box) -> None:
     """A resumable workflow cannot hold a release open."""
     state, log, run = release_box
