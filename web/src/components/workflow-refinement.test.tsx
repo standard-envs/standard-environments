@@ -720,8 +720,8 @@ it("keeps an off lane listed while the group holds its plan or an unfinished mas
   };
   const records = {
     workflow: {
-      status: "idle", problem: null, lanesOn: 0, runs: 3, hideOff: true, masterDue: false, group,
-      masterNow: null, replan: null,
+      status: "idle", problem: null, lanes: 3, lanesOn: 0, runs: 3, open: 0, hideOff: true, masterDue: false,
+      active: null, review: null, group, masterNow: null, replan: null,
     },
     lanes: [],
     runs: [],

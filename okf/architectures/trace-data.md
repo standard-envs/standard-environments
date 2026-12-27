@@ -1635,7 +1635,14 @@ list (workflow index or older detail) to `null` and preserves a supplied list (i
 supplied. It also parses each lane's optional `ordering` object (`run`, `run_id`, `saved_at`,
 and non-negative integer `activity_ms`), stripping unknown extra keys, mapping omitted `ordering`
 (index or older detail) to `null`, retaining raw `saved_at` strings without `Date` conversion,
-and keeping `ordering` across `withoutStarts` and `switchLane` (STA-1707). For a run's Refine action, `refineActionOf` keeps `label`, `note`, `enabled`,
+and keeping `ordering` across `withoutStarts` and `switchLane` (STA-1707). On each workflow
+record, `workflowSchema` parses optional non-negative integer `lanes` and `open` counts
+(`countSchema`), keeps existing `z.number()` wire acceptance on `lanes_on` and `runs`, and
+parses optional `active` (`kind`, nullable `lane`, `phase`) and `review` (`kind`, nullable
+`lane`) lists, accepting unknown `kind` or `phase` strings while stripping unknown extra keys
+(STA-1717). `recordsOf` maps omitted `lanes`, `open`, `active`, or `review` to `null`
+(distinct from `0` and `[]`) while keeping supplied lists in service order, and
+`withoutStarts` and `switchLane` preserve them unchanged. For a run's Refine action, `refineActionOf` keeps `label`, `note`, `enabled`,
 `whyNot` and `choices` and sets `acceptsAgent` when an input entry has `name === "agent"`,
 `type === "agent"` and `required === false` (STA-1692). Shared `actionSchema` accepts
 optional unknown `name`, `type` and `required` metadata so legacy records and other
