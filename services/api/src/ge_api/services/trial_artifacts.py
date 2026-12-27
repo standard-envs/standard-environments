@@ -325,12 +325,23 @@ class ResolvedTrialArtifacts:
     #: that holds it: the agent phase's, or the run a regrade graded; None for this one.
     task_log: str | None = None
     log_run: ResolvedTrialArtifacts | None = None
+    #: Outage from locating the optional second tree for `task_log`; omitted from
+    #: listings, raised on direct read or download of that named log.
+    task_log_unavailable: tuple[str, LaneOutputUnavailable] | None = None
 
     async def aclose(self) -> None:
-        """Release the bucket clients once every read of this trial is done."""
-        for run in (self, self.log_run):
-            if run is not None and run.reference is not None:
-                await run.reference.close()
+        """Release both bucket clients; an error on the first never skips the second."""
+        second = (
+            None
+            if self.log_run is None or self.log_run.reference is self.reference
+            else self.log_run.reference
+        )
+        try:
+            if self.reference is not None:
+                await self.reference.close()
+        finally:
+            if second is not None:
+                await second.close()
 
 
 #: Resolves one trial's artifacts for a backfill: an admin read with the stores wired.
@@ -686,12 +697,14 @@ async def resolve_trial_artifacts(
             return None
         try:
             if task_log is not None and log_trial is not None:
-                # A remote grader copies no log; the agent phase tree holds it.
-                log_run = await locate(log_trial, phase=AGENT_PHASE)
-                if log_run is None and log_trial is not trial:
-                    log_run = await locate(log_trial)
-                if log_run is not None or log_trial is trial:
-                    resolved = replace(resolved, task_log=task_log, log_run=log_run)
+                resolved = await _attach_task_log(
+                    resolved,
+                    trial=trial,
+                    log_trial=log_trial,
+                    task_log=task_log,
+                    locate_agent=partial(locate, log_trial, phase=AGENT_PHASE),
+                    locate_root=partial(locate, log_trial),
+                )
         except BaseException:
             await resolved.aclose()
             raise
@@ -730,9 +743,9 @@ async def resolve_trial_artifacts(
     resolved = replace(located, purged=purged)
     try:
         if task_log is not None and log_trial is not None:
-            # A grader on its own machine copies no log: the agent phase's tree has it.
-            log_run = (
-                await _locate_job_trial(
+            locate_agent = (
+                partial(
+                    _locate_job_trial,
                     session,
                     trial,
                     job,
@@ -742,12 +755,16 @@ async def resolve_trial_artifacts(
                     phase=AGENT_PHASE,
                 )
                 if log_trial is trial
-                else await locate(log_trial, phase=AGENT_PHASE)
+                else partial(locate, log_trial, phase=AGENT_PHASE)
             )
-            if log_run is None and log_trial is not trial:
-                log_run = await locate(log_trial)
-            if log_run is not None or log_trial is trial:
-                resolved = replace(resolved, task_log=task_log, log_run=log_run)
+            resolved = await _attach_task_log(
+                resolved,
+                trial=trial,
+                log_trial=log_trial,
+                task_log=task_log,
+                locate_agent=locate_agent,
+                locate_root=partial(locate, log_trial),
+            )
         # Review (STA-1624, a regrade's log misses its run's keys), shown invalid: this
         # joins those of `source_agent_job_id`, which `retry_grading_job` always sets.
         scrubber = await build_run_scrubber_for_job(
@@ -776,6 +793,32 @@ async def resolve_trial_artifacts(
             "files withheld: the run's credentials cannot be masked"
         )
     return replace(resolved, scrubber=scrubber)
+
+
+async def _attach_task_log(
+    resolved: ResolvedTrialArtifacts,
+    *,
+    trial: Trial,
+    log_trial: Trial,
+    task_log: str,
+    locate_agent: Callable[[], Awaitable[ResolvedTrialArtifacts | None]],
+    locate_root: Callable[[], Awaitable[ResolvedTrialArtifacts | None]],
+) -> ResolvedTrialArtifacts:
+    """Attach *task_log* from its optional second tree; record a lane outage on that
+    tree instead of falling back to *resolved* or failing listings."""
+    try:
+        # A remote grader copies no log; the agent phase tree holds it.
+        log_run = await locate_agent()
+        if log_run is None and log_trial is not trial:
+            log_run = await locate_root()
+    except LaneOutputUnavailable as exc:
+        logger.warning(
+            "task log tree for trial %s unavailable: %s", trial.trial_id, exc
+        )
+        return replace(resolved, task_log_unavailable=(task_log, exc))
+    if log_run is not None or log_trial is trial:
+        return replace(resolved, task_log=task_log, log_run=log_run)
+    return resolved
 
 
 async def _readable_log_trial(
@@ -1731,6 +1774,12 @@ def _servable_entry(resolved: ResolvedTrialArtifacts, name: str) -> _Entry | Non
         (entry for entry in _catalog(resolved, trajectories) if entry.name == name),
         None,
     )
+    if (
+        resolved.task_log_unavailable is not None
+        and name == resolved.task_log_unavailable[0]
+        and (trace is None or trace.kind == "agent-transcript")
+    ):
+        raise resolved.task_log_unavailable[1]
     if trace is not None or not name.startswith("artifacts/"):
         return trace
     return next(

@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: searched for client.ts, PlatformJob, retry_of_trial_id, retryOfTrialId, and regrade; client.ts appears only in frontmatter sources (L158) and regrade hits (L465-471, L802) cover QA selections/storage, never retry_of_trial_id. The note was not re-read."
   details: "STA-1624 part 2: client.ts reads existing retry_of_trial_id wire field as PlatformJob.retryOfTrialId."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T08:35:01.805976Z"
+  kind: reread
+  status: pass
+  method: "Read L102-106 against services/api/src/ge_api/services/trial_artifacts.py (ResolvedTrialArtifacts.aclose, _attach_task_log, _servable_entry) and services/api/src/ge_api/main.py:689,847 (_lane_output_unavailable). The rest of the note was not re-read."
+  details: "STA-1624 part 2: second-tree LaneOutputUnavailable omits task-log from listings without wrong-tree fallback while direct log reads still raise LaneOutputUnavailable (HTTP 503)."

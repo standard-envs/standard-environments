@@ -871,10 +871,10 @@ async def test_a_run_graded_on_its_own_machine_shows_the_log_its_agent_left(
     agent.close.assert_awaited_once()
 
 
-async def test_a_graded_run_that_cannot_be_read_releases_the_regrades_bucket(
+async def test_unexpected_second_tree_error_still_releases_the_first_bucket(
     monkeypatch,
 ):
-    """An outage of the second bucket must not leak the first one's client."""
+    """An unexpected second-tree failure still aborts and releases the first client."""
     graded, regrade = _row(), _row()
     monkeypatch.setattr(
         "ge_api.services.regrade.resolve_regrade_roots",
@@ -886,9 +886,9 @@ async def test_a_graded_run_that_cannot_be_read_releases_the_regrades_bucket(
     monkeypatch.setattr(
         ta,
         "locate_trial_artifacts",
-        AsyncMock(side_effect=[own, ta.LaneOutputUnavailable("down")]),
+        AsyncMock(side_effect=[own, RuntimeError("unexpected boom")]),
     )
-    with pytest.raises(ta.LaneOutputUnavailable):
+    with pytest.raises(RuntimeError, match="unexpected boom"):
         await ta.resolve_trial_artifacts(
             cast(Any, _Session(regrade, regrade, graded.trial_id, graded)),
             READER,
@@ -897,6 +897,424 @@ async def test_a_graded_run_that_cannot_be_read_releases_the_regrades_bucket(
             task_storage=cast(Any, object()),
         )
     held.close.assert_awaited_once()
+
+
+async def test_aclose_releases_second_reference_when_first_close_raises_oserror():
+    """An OSError closing the primary reference never skips closing `log_run`."""
+    attempts = [0, 0]
+
+    async def fail_first() -> None:
+        attempts[0] += 1
+        raise OSError("first close failed")
+
+    async def close_second() -> None:
+        attempts[1] += 1
+
+    first = SimpleNamespace(close=fail_first)
+    second = SimpleNamespace(close=close_second)
+    resolved = _trial(
+        {},
+        reference=cast(Any, first),
+        log_run=_trial({}, reference=cast(Any, second)),
+    )
+    with pytest.raises(OSError, match="first close failed"):
+        await resolved.aclose()
+    assert attempts == [1, 1]
+
+    # Sharing one reference closes it once.
+    shared_calls = 0
+
+    async def close_shared() -> None:
+        nonlocal shared_calls
+        shared_calls += 1
+
+    shared = SimpleNamespace(close=close_shared)
+    same_ref = _trial(
+        {},
+        reference=cast(Any, shared),
+        log_run=_trial({}, reference=cast(Any, shared)),
+    )
+    await same_ref.aclose()
+    assert shared_calls == 1
+
+
+async def test_second_tree_outage_preserves_traces_and_direct_log_503(monkeypatch):
+    """An optional second-tree LaneOutputUnavailable keeps artifact listings and other
+    traces readable without wrong-tree fallback, while direct log reads still raise
+    LaneOutputUnavailable (HTTP 503 via `main._lane_output_unavailable`)."""
+    import httpx
+    from fastapi import FastAPI
+
+    from ge_api.deps import (
+        get_artifact_storage,
+        get_current_user,
+        get_lane_output_storage,
+        get_object_storage,
+        get_original_artifact_storage,
+        get_services,
+        get_session,
+    )
+    from ge_api.main import _lane_output_unavailable
+
+    trial = _row()
+    job = SimpleNamespace(
+        job_id=trial.job_id,
+        output_dir="/job",
+        purged_at=None,
+        retry_of_trial_id=None,
+        imported_history=None,
+    )
+    own_files = {
+        "agent/lead/trajectory.json": '{"steps": []}',
+        LOG: "WRONG_OWN_TREE_LOG\n",
+    }
+    close_counts = 0
+
+    def _make_own() -> ta.ResolvedTrialArtifacts:
+        async def _close() -> None:
+            nonlocal close_counts
+            close_counts += 1
+
+        return _trial(
+            own_files,
+            team_members_enabled=True,
+            reference=cast(Any, SimpleNamespace(close=_close)),
+        )
+
+    def _session_with_job() -> Any:
+        sess = _Session(trial, trial)
+        sess.get = AsyncMock(return_value=job)
+        sess.close = AsyncMock()
+        return sess
+
+    monkeypatch.setattr(ta, "trial_task_log", AsyncMock(return_value=LOG))
+    monkeypatch.setattr(
+        ta,
+        "build_run_scrubber_for_job",
+        AsyncMock(return_value=lambda text: text),
+    )
+    monkeypatch.setattr(trials, "_trial_download_transfer", AsyncMock())
+
+    # 1. Direct router calls: task_log=False and task_log=True both list the available
+    # trace, never falling back to the wrong tree's same-name log.
+    for asked in (False, True):
+        monkeypatch.setattr(
+            ta,
+            "_locate_job_trial",
+            AsyncMock(
+                side_effect=[
+                    _make_own(),
+                    ta.LaneOutputUnavailable("agent tree unavailable"),
+                ]
+            ),
+        )
+        rows = await trials.list_trial_artifacts(
+            principal=READER,
+            session=cast(Any, _session_with_job()),
+            services=cast(Any, SimpleNamespace(secrets=object())),
+            storage=cast(Any, object()),
+            artifact_storage=cast(Any, None),
+            original_artifact_storage=cast(Any, None),
+            lane_outputs=cast(Any, None),
+            trial_id=trial.trial_id,
+            response=Response(),
+            outputs=False,
+            task_log=asked,
+        )
+        assert [row.name for row in rows] == ["agent/lead/trajectory.json"]
+
+    # Non-log artifact read with task_log=True still succeeds.
+    monkeypatch.setattr(
+        ta,
+        "_locate_job_trial",
+        AsyncMock(
+            side_effect=[
+                _make_own(),
+                ta.LaneOutputUnavailable("agent tree unavailable"),
+            ]
+        ),
+    )
+    lead = await trials.get_trial_artifact(
+        principal=READER,
+        session=cast(Any, _session_with_job()),
+        services=cast(Any, SimpleNamespace(secrets=object())),
+        storage=cast(Any, object()),
+        artifact_storage=cast(Any, None),
+        original_artifact_storage=cast(Any, None),
+        lane_outputs=cast(Any, None),
+        trial_id=trial.trial_id,
+        name="agent/lead/trajectory.json",
+        task_log=True,
+    )
+    assert isinstance(lead, ta.TrialArtifactContent)
+    assert lead.name == "agent/lead/trajectory.json"
+
+    # Direct read (even with empty_if_unavailable=True) and download raise outage.
+    for direct_call in (
+        lambda: trials.get_trial_artifact(
+            principal=READER,
+            session=cast(Any, _session_with_job()),
+            services=cast(Any, SimpleNamespace(secrets=object())),
+            storage=cast(Any, object()),
+            artifact_storage=cast(Any, None),
+            original_artifact_storage=cast(Any, None),
+            lane_outputs=cast(Any, None),
+            trial_id=trial.trial_id,
+            name=LOG,
+            empty_if_unavailable=True,
+            task_log=True,
+        ),
+        lambda: trials.download_trial_artifact(
+            principal=READER,
+            session=cast(Any, _session_with_job()),
+            services=cast(Any, SimpleNamespace(secrets=object())),
+            storage=cast(Any, object()),
+            artifact_storage=cast(Any, None),
+            original_artifact_storage=cast(Any, None),
+            lane_outputs=cast(Any, None),
+            trial_id=trial.trial_id,
+            name=LOG,
+            task_log=True,
+        ),
+    ):
+        monkeypatch.setattr(
+            ta,
+            "_locate_job_trial",
+            AsyncMock(
+                side_effect=[
+                    _make_own(),
+                    ta.LaneOutputUnavailable("agent tree unavailable"),
+                ]
+            ),
+        )
+        with pytest.raises(ta.LaneOutputUnavailable, match="agent tree unavailable"):
+            await direct_call()
+    assert close_counts == 5
+
+    # 2. HTTP check via actual main._lane_output_unavailable handler:
+    # listing answers 200 with available trace; direct preview & download answer 503.
+    app = FastAPI()
+    app.add_exception_handler(ta.LaneOutputUnavailable, _lane_output_unavailable)
+    app.include_router(trials.router)
+    app.dependency_overrides[get_current_user] = lambda: READER
+    app.dependency_overrides[get_session] = _session_with_job
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(secrets=object())
+    app.dependency_overrides[get_object_storage] = lambda: object()
+    app.dependency_overrides[get_artifact_storage] = lambda: None
+    app.dependency_overrides[get_original_artifact_storage] = lambda: None
+    app.dependency_overrides[get_lane_output_storage] = lambda: None
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        monkeypatch.setattr(
+            ta,
+            "_locate_job_trial",
+            AsyncMock(
+                side_effect=[
+                    _make_own(),
+                    ta.LaneOutputUnavailable("agent tree unavailable"),
+                ]
+            ),
+        )
+        listed = await client.get(
+            f"/trials/{trial.trial_id}/artifacts?outputs=false&task_log=true"
+        )
+        assert listed.status_code == 200
+        assert [row["name"] for row in listed.json()] == ["agent/lead/trajectory.json"]
+
+        for path in (
+            f"/trials/{trial.trial_id}/artifacts/{LOG}?empty_if_unavailable=true&task_log=true",
+            f"/trials/{trial.trial_id}/artifacts/{LOG}/download?task_log=true",
+        ):
+            monkeypatch.setattr(
+                ta,
+                "_locate_job_trial",
+                AsyncMock(
+                    side_effect=[
+                        _make_own(),
+                        ta.LaneOutputUnavailable("agent tree unavailable"),
+                    ]
+                ),
+            )
+            res = await client.get(path)
+            assert res.status_code == 503
+            assert res.json() == {"detail": "agent tree unavailable"}
+
+    # 3. Regrade with secrets=None: second-tree outage preserves regrade traces without
+    # falling back to regrade's own same-name log, and direct log read raises outage.
+    graded, regrade = _row(), _row()
+    monkeypatch.setattr(
+        "ge_api.services.regrade.resolve_regrade_roots",
+        AsyncMock(return_value={regrade.trial_id: SimpleNamespace(trial=graded)}),
+    )
+    regrade_own = _make_own()
+    monkeypatch.setattr(
+        ta,
+        "locate_trial_artifacts",
+        AsyncMock(
+            side_effect=[
+                regrade_own,
+                ta.LaneOutputUnavailable("graded tree unavailable"),
+            ]
+        ),
+    )
+    resolved = await ta.resolve_trial_artifacts(
+        cast(Any, _Session(regrade, regrade, graded.trial_id, graded)),
+        READER,
+        regrade.trial_id,
+        secrets=None,
+        task_storage=cast(Any, object()),
+    )
+    assert resolved is not None
+    assert [row.name for row in ta.artifact_page(resolved, "", False)[0]] == [
+        "agent/lead/trajectory.json"
+    ]
+    with pytest.raises(ta.LaneOutputUnavailable, match="graded tree unavailable"):
+        ta.read_artifact(resolved, LOG)
+    with pytest.raises(ta.LaneOutputUnavailable, match="graded tree unavailable"):
+        ta.open_artifact_download(resolved, LOG)
+    await resolved.aclose()
+
+
+async def test_second_tree_outage_preserves_artifact_collisions(monkeypatch):
+    """During a second-tree outage, a task naming `agent/trajectory.json` keeps that
+    trajectory readable, while naming an `agent-transcript` raises the outage."""
+    trial = _row()
+    own_files = {
+        "agent/trajectory.json": '{"steps": []}',
+        "agent/goose.txt": "raw agent output\n",
+    }
+
+    async def _resolve_for(named_log: str) -> ta.ResolvedTrialArtifacts:
+        monkeypatch.setattr(ta, "trial_task_log", AsyncMock(return_value=named_log))
+        monkeypatch.setattr(
+            ta,
+            "locate_trial_artifacts",
+            AsyncMock(
+                side_effect=[
+                    _trial(own_files),
+                    ta.LaneOutputUnavailable("agent tree unavailable"),
+                ]
+            ),
+        )
+        found = await ta.resolve_trial_artifacts(
+            cast(Any, _Session(trial, trial, None)),
+            READER,
+            trial.trial_id,
+            secrets=None,
+            task_storage=cast(Any, object()),
+        )
+        assert found is not None
+        return found
+
+    # Trajectory collision stays served as agent-trajectory.
+    traj_resolved = await _resolve_for("agent/trajectory.json")
+    traj = ta.read_artifact(traj_resolved, "agent/trajectory.json")
+    assert traj is not None and traj.kind == "agent-trajectory"
+
+    # Raw agent-transcript collision raises outage instead of serving wrong tree.
+    raw_resolved = await _resolve_for("agent/goose.txt")
+    with pytest.raises(ta.LaneOutputUnavailable, match="agent tree unavailable"):
+        ta.read_artifact(raw_resolved, "agent/goose.txt")
+
+
+async def test_primary_lookup_and_masking_failures_still_fail_closed(monkeypatch):
+    """Primary tree outages and masking failures remain 503 and close every handle."""
+    trial = _row()
+    job = SimpleNamespace(
+        job_id=trial.job_id,
+        output_dir="/job",
+        purged_at=None,
+        retry_of_trial_id=None,
+        imported_history=None,
+    )
+
+    def _session_with_job() -> Any:
+        sess = _Session(trial, trial)
+        sess.get = AsyncMock(return_value=job)
+        sess.close = AsyncMock()
+        return sess
+
+    monkeypatch.setattr(ta, "trial_task_log", AsyncMock(return_value=LOG))
+
+    # 1. Primary tree outage stays HTTP 503.
+    monkeypatch.setattr(
+        ta,
+        "_locate_job_trial",
+        AsyncMock(side_effect=ta.LaneOutputUnavailable("primary tree down")),
+    )
+    with pytest.raises(HTTPException) as primary_err:
+        await trials._resolve_trial_artifacts(
+            cast(Any, _session_with_job()),
+            READER,
+            cast(Any, None),
+            cast(Any, None),
+            trial.trial_id,
+            secrets=cast(Any, object()),
+            task_storage=cast(Any, object()),
+        )
+    assert primary_err.value.status_code == 503
+    assert "primary tree down" in str(primary_err.value.detail)
+
+    # 2. Masking failure (scrubber None) fails closed with 503 and closes BOTH handles.
+    attempts = [0, 0]
+
+    async def close_own() -> None:
+        attempts[0] += 1
+
+    async def close_agent() -> None:
+        attempts[1] += 1
+
+    monkeypatch.setattr(
+        ta,
+        "_locate_job_trial",
+        AsyncMock(
+            side_effect=[
+                _trial({}, reference=cast(Any, SimpleNamespace(close=close_own))),
+                _trial({}, reference=cast(Any, SimpleNamespace(close=close_agent))),
+            ]
+        ),
+    )
+    monkeypatch.setattr(ta, "build_run_scrubber_for_job", AsyncMock(return_value=None))
+    with pytest.raises(HTTPException) as mask_err:
+        await trials._resolve_trial_artifacts(
+            cast(Any, _session_with_job()),
+            READER,
+            cast(Any, None),
+            cast(Any, None),
+            trial.trial_id,
+            secrets=cast(Any, object()),
+            task_storage=cast(Any, object()),
+        )
+    assert mask_err.value.status_code == 503
+    assert attempts == [1, 1]
+
+    # 3. Masking failure during a second-tree outage still fails closed (503).
+    own_closed = AsyncMock()
+    monkeypatch.setattr(
+        ta,
+        "_locate_job_trial",
+        AsyncMock(
+            side_effect=[
+                _trial({}, reference=cast(Any, SimpleNamespace(close=own_closed))),
+                ta.LaneOutputUnavailable("agent tree unavailable"),
+            ]
+        ),
+    )
+    with pytest.raises(HTTPException) as mask_outage_err:
+        await trials._resolve_trial_artifacts(
+            cast(Any, _session_with_job()),
+            READER,
+            cast(Any, None),
+            cast(Any, None),
+            trial.trial_id,
+            secrets=cast(Any, object()),
+            task_storage=cast(Any, object()),
+        )
+    assert mask_outage_err.value.status_code == 503
+    assert "credentials cannot be masked" in str(mask_outage_err.value.detail)
+    own_closed.assert_awaited_once()
 
 
 @pytest.mark.parametrize("asked", [True, False])
