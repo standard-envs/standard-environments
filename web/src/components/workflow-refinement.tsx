@@ -288,6 +288,13 @@ export function counted(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+/** Label workflow activity that has no corresponding round status. */
+function activePhaseChip(phase: string) {
+  if (phase === "master_due") return <Chip tone="accent">Starts at the next wake</Chip>;
+  if (phase === "importing") return <Chip tone="accent">Importing</Chip>;
+  return <RoundChip status={phase} />;
+}
+
 /** The line under a workflow's name: its status, the service's counts and what is wrong with it. */
 export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRefinement }) {
   const { workflow, lanes } = refinement.records;
@@ -299,6 +306,7 @@ export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRef
           <span className="font-mono text-[10.5px] text-faint">
             {counted(workflow.lanesOn, "lane")} on · {counted(workflow.runs, "run")}
           </span>
+          {/* recordsOf converts omitted lane and waiting counts to null for both list and detail reads. */}
           {workflow.lanes !== null ? <span className="font-mono text-[10.5px] text-faint">{counted(workflow.lanes, "lane")} total</span> : null}
           {workflow.open !== null ? (
             <span className={`font-mono text-[10.5px] ${workflow.open ? "text-warn" : "text-faint"}`}>
@@ -313,9 +321,7 @@ export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRef
       {workflow?.active?.map(({ kind, lane, phase }, index) => (
         <p key={index} className="flex items-center gap-2 text-[11px]">
           {lane ?? kind}
-          {phase === "master_due" || phase === "importing" ? (
-            <Chip tone="accent">{phase === "master_due" ? "Starts at the next wake" : "Importing"}</Chip>
-          ) : <RoundChip status={phase} />}
+          {activePhaseChip(phase)}
         </p>
       ))}
       {workflow?.review?.length ? (
