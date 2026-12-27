@@ -2228,6 +2228,27 @@ describe("platform jobs", () => {
     });
   });
 
+  it("sends a standalone lineup without a single-agent selector, including an unchanged team", async () => {
+    const task_id = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const judgeCredentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
+    const fetch = vi.fn(async () => Response.json({ task_id }));
+    vi.stubGlobal("fetch", fetch);
+    const base = { taskId: task_id, sandbox: "gcpbatch", targets: [] };
+    // Inspect the requests only. The abbreviated response has no job fields.
+    await client.startRun({ ...base, teamSeats: {} }).catch(() => undefined);
+    await client.startRun({
+      ...base, sandboxProvisioningModel: "SPOT", judgeCredentialId,
+      teamSeats: { lead: { harness: "codex", providerModelId: "gpt-5" } },
+    }).catch(() => undefined);
+    const jobs = (fetch.mock.calls as unknown as [string, RequestInit][])
+      .filter(([url]) => url.endsWith("/jobs")).map(([, init]) => JSON.parse(init.body as string));
+    expect(jobs).toEqual([
+      { task_id, sandbox: { provider: "gcpbatch" }, team_lineup: { seats: {} } },
+      { task_id, sandbox: { provider: "gcpbatch", provisioning_model: "SPOT" }, judge_credential_id: judgeCredentialId,
+        team_lineup: { seats: { lead: { harness: "codex", provider_model_id: "gpt-5" } } } },
+    ]);
+  });
+
   it("sends the agents changed for a start.sh run beside its names", async () => {
     const task_id = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const credentialId = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";

@@ -7,6 +7,7 @@ import type {
 import type {
   JudgeSourceCatalog,
   PlatformJob,
+  ProvisioningModel,
   SandboxProvider,
 } from "@/data/client";
 import {
@@ -239,6 +240,7 @@ export interface RunLaunchRequest {
   env?: Record<string, string>;
   sandbox?: SandboxProvider;
   sandboxDiskGb?: number;
+  sandboxProvisioningModel?: ProvisioningModel;
   gateway?: "litellm";
   /** Harness -> true for each card that offers the compaction switch and has
    *  it on; a card left out is off. */
@@ -247,7 +249,7 @@ export interface RunLaunchRequest {
   startEnv?: StartEnv;
   /** Exact arguments for `start.sh`; omitted for default Harbor flags. */
   startArgs?: readonly string[];
-  /** The agents of that run's roster changed for it; the package's own word stands for the others. */
+  /** Named overrides for the team's roster. A standalone lineup has no individual targets. */
   teamSeats?: Choices["seats"];
 }
 
