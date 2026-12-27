@@ -174,6 +174,7 @@ describe("fetchRuns", () => {
       stage: null,
       cancelRequestedAt: null,
       reward: 1,
+      hasDimensionScores: false,
       solved: true,
       humanPreference: null,
       costUsd: 0.36,
