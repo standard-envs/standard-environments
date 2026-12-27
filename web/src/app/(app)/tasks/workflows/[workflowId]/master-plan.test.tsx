@@ -427,3 +427,216 @@ it("says why the group before this one had no master", async () => {
   show({ group: group({ last: { number: 2, round: null, note: { code: "all_failed", summary: "Every lane's plan failed twice." } } }) });
   expect(await card()).toHaveTextContent("Group 2 had no master: Every lane's plan failed twice.");
 });
+
+it("names selected plans in order and lists missing lanes while a ticked master starts", async () => {
+  show({
+    group: group({ number: 2, asked: true, picked: ["b-beta", "b-alpha"], missing: ["alpha", "beta"] }),
+    actions: buttons({ now: "A master is already asked for", again: "A master is already asked for" }),
+    lanes: [lane("alpha"), lane("beta")],
+    rounds: [round("b-alpha", "alpha", 80), round("b-beta", "beta", 60)],
+  });
+  const shown = await card();
+  expect(within(shown).getAllByRole("term").map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
+    ["Not in yet", "alpha, beta"],
+  ]);
+  expect(within(shown).getByRole("status")).toHaveTextContent(
+    "Starting a master plan from 2 selected plans: beta, alpha…",
+  );
+  expect(shown).not.toHaveTextContent("Nothing is in yet.");
+  expect(within(shown).getByRole("button", { name: "Plan the master now" })).toBeDisabled();
+  const paths = vi.mocked(fetch).mock.calls.map(([input]) => new URL(String(input), "http://localhost").pathname);
+  expect(paths.filter((path) => path.endsWith(`/refinement/workflows/${WF}`))).toHaveLength(1);
+  expect(paths.filter((path) => path.includes("/rounds/") || path.includes("/runs"))).toEqual([]);
+});
+
+it("uses singular phrasing for one selected plan and distinguishes repeated lanes and earlier masters", async () => {
+  show({
+    group: group({ number: 3, asked: true, picked: ["b-a1"], missing: ["alpha"] }),
+    actions: buttons({ now: "A master is already asked for", again: "A master is already asked for" }),
+    lanes: [lane("alpha")],
+    rounds: [round("b-a1", "alpha", 80, { run_name: "run-one" })],
+  });
+  expect(within(await card()).getByRole("status")).toHaveTextContent(
+    "Starting a master plan from the selected plan: alpha…",
+  );
+  cleanup();
+
+  show({
+    group: group({ number: 3, asked: true, picked: ["b-a2", "m1", "b-a1", "b-m-lane"], missing: ["alpha"] }),
+    actions: buttons({ now: "A master is already asked for", again: "A master is already asked for" }),
+    lanes: [lane("alpha"), lane("master")],
+    rounds: [
+      round("b-a1", "alpha", 120, { run_name: "run-one" }),
+      round("b-a2", "alpha", 60, { run_name: "run-two" }),
+      round("b-m-lane", "master", 50),
+      master("m1", 1, []),
+    ],
+  });
+  expect(within(await card()).getByRole("status")).toHaveTextContent(
+    "Starting a master plan from 4 selected plans: alpha (run-two), Master of group 1, alpha (run-one), master…",
+  );
+});
+
+it("disambiguates same-lane same-run plans by displayed minute and falls back to count when minutes collide", async () => {
+  show({
+    group: group({ number: 3, asked: true, picked: ["b-early", "b-late"], missing: ["alpha"] }),
+    actions: buttons({ now: "A master is already asked for", again: "A master is already asked for" }),
+    lanes: [lane("alpha")],
+    rounds: [
+      round("b-early", "alpha", 90, {
+        run: "same-run",
+        run_name: "Same Run",
+        stages: [stage("plan", 1, "done", "2026-12-25T10:00:00Z"), stage("build", 2, "skipped"), stage("pull_request", 3, "skipped")],
+      }),
+      round("b-late", "alpha", 60, {
+        run: "same-run",
+        run_name: "Same Run",
+        stages: [stage("plan", 1, "done", "2026-12-25T10:01:00Z"), stage("build", 2, "skipped"), stage("pull_request", 3, "skipped")],
+      }),
+    ],
+  });
+  const distinct = within(await card()).getByRole("status").textContent ?? "";
+  expect(distinct).toContain("Starting a master plan from 2 selected plans: alpha (Same Run, ");
+  expect(distinct).not.toContain("b-early");
+  expect(distinct).not.toContain("b-late");
+  const [firstPart, secondPart] = distinct.split(": ")[1]!.split("), ");
+  expect(firstPart).not.toBe(secondPart?.replace(/\)\u2026$/, ""));
+  cleanup();
+
+  show({
+    group: group({ number: 3, asked: true, picked: ["b-sec-1", "b-sec-2"], missing: ["alpha"] }),
+    actions: buttons({ now: "A master is already asked for", again: "A master is already asked for" }),
+    lanes: [lane("alpha")],
+    rounds: [
+      round("b-sec-1", "alpha", 90, {
+        run: "same-run",
+        run_name: "Same Run",
+        stages: [stage("plan", 1, "done", "2026-12-25T10:00:10Z"), stage("build", 2, "skipped"), stage("pull_request", 3, "skipped")],
+      }),
+      round("b-sec-2", "alpha", 89, {
+        run: "same-run",
+        run_name: "Same Run",
+        stages: [stage("plan", 1, "done", "2026-12-25T10:00:45Z"), stage("build", 2, "skipped"), stage("pull_request", 3, "skipped")],
+      }),
+    ],
+  });
+  const collided = within(await card()).getByRole("status");
+  expect(collided).toHaveTextContent("Starting a master plan from 2 selected plans…");
+  expect(collided.textContent).not.toContain("b-sec-1");
+  expect(collided.textContent).not.toContain("b-sec-2");
+});
+
+it("retains count-only status without leaking IDs for missing or incomplete picked rounds", async () => {
+  const cases = [
+    {
+      picked: ["missing-id"],
+      rounds: [] as unknown[],
+      expected: "Starting a master plan from the selected plan…",
+    },
+    {
+      picked: ["b-alpha", "stale-id-42"],
+      rounds: [round("b-alpha", "alpha", 80)],
+      expected: "Starting a master plan from 2 selected plans…",
+    },
+    {
+      picked: ["b-blank-lane"],
+      rounds: [round("b-blank-lane", "", 80, { lane: null })],
+      expected: "Starting a master plan from the selected plan…",
+    },
+    {
+      picked: ["m-no-group"],
+      rounds: [master("m-no-group", 1, [], { group: null })],
+      expected: "Starting a master plan from the selected plan…",
+    },
+    {
+      picked: ["c-custom"],
+      rounds: [round("c-custom", "alpha", 80, { kind: "custom" })],
+      expected: "Starting a master plan from the selected plan…",
+    },
+  ];
+  for (const item of cases) {
+    show({
+      group: group({ number: 2, asked: true, picked: item.picked, missing: ["alpha"] }),
+      actions: buttons({ now: "A master is already asked for", again: "A master is already asked for" }),
+      lanes: [lane("alpha")],
+      rounds: item.rounds,
+    });
+    const shown = await card();
+    const status = within(shown).getByRole("status");
+    expect(status).toHaveTextContent(item.expected);
+    for (const id of item.picked) expect(shown.textContent).not.toContain(id);
+    expect(within(shown).getAllByRole("term").map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
+      ["Not in yet", "alpha"],
+    ]);
+    cleanup();
+  }
+});
+
+it("shows selected plans and missing lanes to shared viewers without buttons, and hides status on a group note", async () => {
+  show({
+    actions: [],
+    group: group({ number: 2, asked: true, picked: ["b-alpha", "m1"], missing: ["alpha", "beta"] }),
+    lanes: [lane("alpha"), lane("beta")],
+    rounds: [round("b-alpha", "alpha", 80), master("m1", 1, [])],
+  });
+  const shared = await card();
+  expect(within(shared).getByRole("status")).toHaveTextContent(
+    "Starting a master plan from 2 selected plans: alpha, Master of group 1…",
+  );
+  expect(shared).not.toHaveTextContent("you ticked");
+  expect(within(shared).getAllByRole("term").map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
+    ["Not in yet", "alpha, beta"],
+  ]);
+  expect(within(shared).queryByRole("button")).toBeNull();
+  cleanup();
+
+  show({
+    group: group({
+      number: 2,
+      asked: true,
+      picked: ["b-alpha"],
+      missing: ["alpha", "beta"],
+      note: { code: "master_failed", summary: "The master could not start." },
+    }),
+    lanes: [lane("alpha"), lane("beta")],
+    rounds: [round("b-alpha", "alpha", 80)],
+  });
+  const noted = await card();
+  expect(within(noted).queryByRole("status")).toBeNull();
+  expect(noted).toHaveTextContent("The master could not start.");
+  expect(within(noted).getByRole("button", { name: "Try again" })).toBeEnabled();
+  expect(within(noted).getAllByRole("term").map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
+    ["Not in yet", "alpha, beta"],
+  ]);
+});
+
+it("restores the unstarted empty message when a live refresh clears picked plans and keeps picker drafts separate", async () => {
+  const made = show({
+    group: group({ number: 2, asked: true, picked: ["b-alpha", "b-beta"], missing: ["alpha", "beta"] }),
+    actions: buttons({ now: "A master is already asked for", again: "A master is already asked for" }),
+    lanes: [lane("alpha"), lane("beta")],
+    rounds: [round("b-alpha", "alpha", 80), round("b-beta", "beta", 60)],
+  });
+  expect(within(await card()).getByRole("status")).toHaveTextContent(
+    "Starting a master plan from 2 selected plans: alpha, beta…",
+  );
+  expect(within(await card()).getAllByRole("term").map((term) => term.textContent)).toEqual(["Not in yet"]);
+
+  made.body = doc({
+    group: group({ number: 3, asked: false, picked: [], missing: ["alpha", "beta"] }),
+    actions: buttons({ now: "No lane's plan is done yet" }),
+    lanes: [lane("alpha"), lane("beta")],
+    rounds: [round("b-alpha", "alpha", 80), round("b-beta", "beta", 60)],
+  });
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(async () => expect(within(await card()).queryByRole("status")).toBeNull());
+  expect(await card()).toHaveTextContent("Group 3, gathering. Nothing is in yet. It takes each lane's next run.");
+  expect(within(await card()).queryByRole("term")).toBeNull();
+
+  // Ticking a checkbox in the local chooser does not change the saved starting summary.
+  await userEvent.click(within(await card()).getByRole("button", { name: "Plan the master again…" }));
+  await userEvent.click(within(await card()).getAllByRole("checkbox")[0]);
+  expect(within(await card()).queryByRole("status")).toBeNull();
+  expect(await card()).toHaveTextContent("Group 3, gathering. Nothing is in yet. It takes each lane's next run.");
+});

@@ -393,7 +393,7 @@ it("keeps the tracker picker press pending through immediate clicks and refresh 
   busy.workflows[0].actions[1] = { ...busy.workflows[0].actions[1], enabled: false };
   response.body = busy;
   await refreshTracker();
-  expect(await screen.findByText("Starting a master plan from the 1 plan you ticked…")).toBeVisible();
+  expect(await screen.findByText("Starting a master plan from the selected plan: master…")).toBeVisible();
   expect(pickedRows().get("lane-older")).toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Sending…" }));
   expect(replan.mock.calls).toEqual([[{ n: 3, rounds: ["lane-round"] }]]);

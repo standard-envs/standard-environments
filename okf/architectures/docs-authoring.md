@@ -347,9 +347,10 @@ the steps and pull request above an approved plan, when GitHub is asked about it
 retry buttons, what Not published means and the change's download. Its eval paragraph
 (`tasks-agent-traces-plan-page-eval-p`, STA-1399) covers the card's Make an eval, what the eval form
 asks, what each role starts on, when Start eval stays off and what an eval costs.
-Its subsection "The master plan" (`tasks-agent-traces-master`, STA-1402) shows only
+Its subsection "The master plan" (`tasks-agent-traces-master`, STA-1402, updated in STA-1725) shows only
 where the refinement service is turned on. It covers Group, Group after review and
-Separate, the card's lists of the gathering group, the owner's two buttons and the pick
+Separate, the card's lists of the gathering group (including missing lanes when a master
+start is requested and resolved selected plan names or count-only fallback), the owner's two buttons and the pick
 list, what each charges for, what a failed master says, and how a master's plan page and a
 grouped lane's link to each other.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396, updated in

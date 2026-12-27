@@ -15,7 +15,7 @@ import {
   type RefinementWorkflow,
 } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
-import { formatRelative } from "@/lib/utils";
+import { formatRelative, formatViewerTimestamp } from "@/lib/utils";
 
 import { workflowRoundHref } from "../workflow-addresses";
 import { DrawnFrom } from "./rounds/[roundId]/plan-group";
@@ -54,7 +54,7 @@ export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds,
     <section aria-label="Master plan" className="surface-card space-y-3 px-4 py-3">
       <h2 className="font-mono text-[11.5px] font-medium">Master plan</h2>
       <Gathering workflowId={workflowId} group={group} lanes={lanes} />
-      <Standing workflow={workflow} group={group} lanes={lanes} />
+      <Standing workflow={workflow} group={group} lanes={lanes} rounds={rounds} named={named} />
       {workflow.masterNow ? <PlanNow workflowId={workflowId} userId={userId} group={group} action={workflow.masterNow} /> : null}
       {last && last.round === null && last.note ? (
         <p className="text-[11px] text-muted">Group {last.number} had no master: {last.note}</p>
@@ -97,8 +97,10 @@ export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds,
 /** Each lane of the gathering group under its state, or why there is none to list. */
 function Gathering({ workflowId, group, lanes }: { workflowId: string; group: RefinementGroup; lanes: readonly RefinementLane[] }) {
   const grouped = group.missing.length > 0 || lanes.some((lane) => lane.on && lane.grouping !== "off");
-  // Review note: with nothing in, no lane is listed, those not in yet included, as STA-1402's approved design has it.
-  if (STATES.every(([key]) => group[key].length === 0)) {
+  const started = group.asked || group.picked.length > 0;
+  // Review note: with nothing in and no master start requested or plans picked, no lane is listed,
+  // those not in yet included, as STA-1402's approved design has it.
+  if (STATES.every(([key]) => group[key].length === 0) && !(started && group.missing.length > 0)) {
     return (
       <p className="text-[11.5px] text-muted">
         {grouped
@@ -143,10 +145,74 @@ function Gathering({ workflowId, group, lanes }: { workflowId: string; group: Re
   );
 }
 
+/** A resolved label candidate for one saved ticked round before disambiguation. */
+interface PickedCandidate {
+  readonly base: string;
+  readonly run: string | null;
+  readonly at: string | null;
+}
+
+// Review finding (SSR/hydration TZ mismatch) shown invalid: page.tsx prefetches nothing and AppLayout mounts an empty
+// ViewerQueryClient, so MasterPlan renders only after client queries (folder, lanes, workflow records) settle in the browser.
+/** Format a round's plan completion or creation time in the viewer's zone, or null if invalid. */
+function roundTimestamp(round: RefinementRound): string | null {
+  const iso = round.stages.find((stage) => stage.label === "plan")?.endedAt ?? round.createdAt;
+  return iso && Number.isFinite(Date.parse(iso)) ? formatViewerTimestamp(iso) : null;
+}
+
+/** Resolve saved ticked round IDs in selected order, or null when any cannot be named safely. */
+function pickedNames(picked: readonly string[], rounds: readonly RefinementRound[], named: Named): string[] | null {
+  if (picked.length === 0) return [];
+  const byId = new Map(rounds.map((round) => [round.id, round]));
+  const items: PickedCandidate[] = [];
+  for (const id of picked) {
+    const round = byId.get(id);
+    if (!round) return null;
+    if (round.kind === "master") {
+      if (round.group === null || !Number.isInteger(round.group) || round.group < 1) return null;
+      items.push({ base: `Master of group ${round.group}`, run: null, at: roundTimestamp(round) });
+    } else if (round.kind === "lane") {
+      const lane = round.lane?.trim() ? round.lane : null;
+      if (!lane) return null;
+      const explicitRunName = round.runName?.trim() ? round.runName : undefined;
+      const rawRun = round.run?.trim() ? named(lane, round.run, explicitRunName) : (explicitRunName ?? null);
+      items.push({ base: lane, run: rawRun?.trim() ? rawRun : null, at: roundTimestamp(round) });
+    } else {
+      return null;
+    }
+  }
+  const baseCounts = new Map<string, number>();
+  for (const item of items) baseCounts.set(item.base, (baseCounts.get(item.base) ?? 0) + 1);
+  const withRun = items.map((item) => ({
+    item,
+    label: (baseCounts.get(item.base) ?? 0) > 1 && item.run ? `${item.base} (${item.run})` : item.base,
+  }));
+  const runCounts = new Map<string, number>();
+  for (const entry of withRun) runCounts.set(entry.label, (runCounts.get(entry.label) ?? 0) + 1);
+  const labels: string[] = [];
+  for (const { item, label } of withRun) {
+    if ((runCounts.get(label) ?? 0) === 1) {
+      labels.push(label);
+    } else if (item.at) {
+      const suffix = (baseCounts.get(item.base) ?? 0) > 1 && item.run ? `${item.run}, ${item.at}` : item.at;
+      labels.push(`${item.base} (${suffix})`);
+    } else {
+      return null;
+    }
+  }
+  return new Set(labels).size === labels.length ? labels : null;
+}
+
 // Review note: each sentence on this card is from STA-1402's approved design and says what the group
 // does or what a press will do. UI rule 2 is about notes on figures.
 /** What stands between the group and its master, as the records say it. */
-function Standing({ workflow, group, lanes }: { workflow: RefinementWorkflow; group: RefinementGroup; lanes: readonly RefinementLane[] }) {
+function Standing({ workflow, group, lanes, rounds, named }: {
+  workflow: RefinementWorkflow;
+  group: RefinementGroup;
+  lanes: readonly RefinementLane[];
+  rounds: readonly RefinementRound[];
+  named: Named;
+}) {
   // A plan stays in the group after its lane is set apart or turned off.
   const apart = group.done
     .filter((member) => lanes.some((lane) => lane.name === member.lane && (lane.grouping === "off" || !lane.on)))
@@ -155,6 +221,8 @@ function Standing({ workflow, group, lanes }: { workflow: RefinementWorkflow; gr
   // button on (`group_actions`); a lane that failed twice holds no master back (`master_due`).
   const allIn = group.done.length > 0 && group.waiting.length + group.review.length + group.missing.length === 0;
   const starting = group.asked && group.note === null;
+  const pickedSubject = group.picked.length === 1 ? "the selected plan" : counted(group.picked.length, "selected plan");
+  const pickedLabels = starting && group.picked.length > 0 ? pickedNames(group.picked, rounds, named) : null;
   return (
     <div className="space-y-0.5 text-[11px] text-muted">
       {apart.length > 0 ? <p>Holds finished plans from {apart.join(", ")}, from when they were grouped.</p> : null}
@@ -165,7 +233,9 @@ function Standing({ workflow, group, lanes }: { workflow: RefinementWorkflow; gr
       {starting ? (
         <p role="status">
           {group.picked.length > 0
-            ? `Starting a master plan from the ${counted(group.picked.length, "plan")} you ticked…`
+            ? pickedLabels
+              ? `Starting a master plan from ${pickedSubject}: ${pickedLabels.join(", ")}…`
+              : `Starting a master plan from ${pickedSubject}…`
             : "Starting a master plan…"}
         </p>
       ) : null}

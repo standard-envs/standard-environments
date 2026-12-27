@@ -881,7 +881,15 @@ number `n` of the group the page showed, and `.../replan` with `n` and the ticke
 The workflow's page draws its **Master plan** card where the workflow's record has a `group`:
 the lanes by their state, the two buttons from the record's actions, and each master round with
 the rounds it was drawn from, which the card names by the runs the page has loaded and else by
-their folders. The plan page names them from the app's own rows, as it does its own run. The
+their folders. While a group has a start request or saved `picked` plans (`asked || picked.length > 0`)
+and non-empty `missing` lanes, the gathering list still shows `Not in yet` even when no lane is in
+yet; an unstarted group with no plans and no start request keeps its empty-group message (STA-1725).
+While `asked` is true with no `note` and `picked` is non-empty, `Standing` uses neutral wording
+(`Starting a master plan from the selected plan…` / `from N selected plans…`) for both owners and
+shared viewers, resolves each saved ID against the workflow detail's `rounds` in selected order
+(`Master of group N` for prior masters, lane names qualified by run name or viewer-zone minute only
+when labels collide), and retains the count alone without exposing internal IDs if any selection is
+missing, incomplete or still collides after minute formatting. The plan page names them from the app's own rows, as it does its own run. The
 list of workflows, with lanes that are off hidden, keeps one listed while its plan is held by
 the group or a master still at work was drawn from it.
 
