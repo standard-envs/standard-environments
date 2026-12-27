@@ -619,7 +619,9 @@ The API reports which fields the command uses without exposing its text.
 Each workflow starts with its task defaults. Opening a seat leaves them intact.
 For an authored command the editor shows the harness or CLI, model and effort
 beside a credential picker. An untouched seat uses its initial task and member
-key when another edit hides the preview, except in package mode. Change harness
+key when another edit hides the preview, except in package mode.
+Changing just the credential keeps the original effort on the Task default
+line when the initial plan resolved it. Change harness
 or model opens the catalog. Keep task harness returns without dropping the login. Each editable row shows the selected credential
 label and provider or the applicable default. An unavailable key stays
 visible. An empty list of usable keys links to Settings. A replacement opens one

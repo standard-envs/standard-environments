@@ -505,7 +505,7 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
         />
       )}
       <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals}
-        keys={confirmed?.tasks[id]?.seat_keys} initialKeys={!offer && !confirmed ? plans[id]?.seat_keys : undefined} offer={offer}
+        keys={confirmed && (confirmed.tasks[id]?.seat_keys ?? {})} initialKeys={offer ? undefined : plans[id]?.seat_keys} offer={offer}
         credentials={credentials} credentialOptions={credentialOptions} endpoints={endpoints}
         vaultError={Boolean(vault.error)} vaultLoading={vault.isLoading} />
       <TeamModelSettingsPanel
@@ -735,6 +735,7 @@ function Editor({ user, members, value, change, refusals, keys, initialKeys, off
   const saved = new Map(credentials?.map((item) => [item.id, item]));
   const pick = active && pickOf(value, active.name);
   const resolved = active && (pick ? keys : keys ?? initialKeys)?.[active.name];
+  const taskDefault = active && pick ? initialKeys?.[active.name] : resolved;
 
   /** Only explicit picks travel with the plan. */
   function edit(name: string, pick?: SeatPick) {
@@ -786,7 +787,7 @@ function Editor({ user, members, value, change, refusals, keys, initialKeys, off
       </div>
       {active && <div className="grid min-w-0 gap-4 rounded border border-border bg-elev/30 p-3">
         <TeamSeatPicker key={active.name} user={user} credentials={credentials} seat={active}
-          defaultDescription={description(active, undefined, pick && "harness" in pick ? undefined : resolved)}
+          defaultDescription={description(active, undefined, pick && "harness" in pick ? undefined : taskDefault)}
           effort={authoredEffort(active, resolved)} resolvedId={resolved?.id}
           credentialOptions={credentialOptions}
           endpoints={endpoints} vaultError={vaultError}

@@ -892,6 +892,29 @@ it("shows the effort the launch finds in a model's name, on the row, in the edit
   expect(screen.getByText("Task default · cli-one · two-high")).toBeVisible();
 });
 
+it("keeps the task default effort separate from a changed credential's effort", async () => {
+  const fetch = setup([task], undefined, undefined, [levelInModel], { worker: home });
+  vault.credentials.push({ id: home.id, label: home.label, provider: home.provider, kind: "api_key", usable: true });
+  fireEvent.click(await screen.findByLabelText("Configure worker"));
+  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  expect(screen.getByText(/^Task default · /)).toHaveTextContent("cli-one · two-high · high");
+  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("—");
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  fetch.mockResolvedValueOnce(Response.json({ trials: "1", tasks: { first: {
+    members: [levelInModel], lineups: "1", trials: "1", experiment: "", compute: null, pricing: null,
+    seat_keys: { worker: { id: key, label: "Lab key", provider: "openai", effort: null, refusal: null } },
+  } } }));
+  fireEvent.click(screen.getByText("Show details"));
+  await waitFor(() => expect(screen.getByLabelText("Reasoning effort")).toHaveValue("default effort"));
+  expect(screen.getByText(/^Task default · /)).toHaveTextContent("cli-one · two-high · high");
+  expect(screen.getByLabelText("Credential")).toHaveValue(key);
+  fireEvent.click(screen.getByText("Use task default"));
+  expect(screen.getByLabelText("Credential")).toHaveValue(home.id);
+  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
+});
+
 it("claims no effort for a seat whose command takes none until the launch's check has read it", async () => {
   setup([task], undefined, undefined, [members[0], levelInModel]);
   expect((await screen.findByText("cli-one · two-high")).textContent).toBe("cli-one · two-high");
