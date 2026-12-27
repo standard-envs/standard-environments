@@ -60,7 +60,7 @@ SET LOCAL ROLE t2s_maker;
 -- Makes a person's role and schema, and <owner>_rows, the role their jobs work as: it changes rows and makes nothing.
 CREATE OR REPLACE FUNCTION t2s_shared.make_owner(owner text) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp SET createrole_self_grant = '' AS $f$
-DECLARE rows_role text := owner || '_rows';
+DECLARE rows_role text := owner || '_rows'; rel text;
 BEGIN
   IF owner IS NULL OR owner !~ '^t2s_[0-9a-f]{32}$' THEN
     RAISE EXCEPTION 'not an owner name' USING ERRCODE = 'invalid_parameter_value';
@@ -80,8 +80,13 @@ BEGIN
     -- Only the person may grant what is theirs, so t2s_maker has the person's rights for these three.
     EXECUTE format('GRANT %I TO CURRENT_USER WITH INHERIT TRUE', owner);
     EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', owner, rows_role);
-    -- The service's tables have no sequence, so there is no right to give on one.
-    EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE, MAINTAIN ON ALL TABLES IN SCHEMA %I TO %I', owner, rows_role);
+    -- The service's tables have no sequence; skip standalone owner_setting_evidence on legacy upgrades.
+    FOR rel IN SELECT c.relname FROM pg_catalog.pg_class c
+      WHERE c.relnamespace = to_regnamespace(owner) AND c.relkind IN ('r', 'p', 'v', 'm', 'f')
+        AND NOT (c.relname = 'owner_setting_evidence' AND c.relkind = 'r' AND NOT c.relispartition
+                 AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits WHERE inhrelid = c.oid OR inhparent = c.oid)) LOOP
+      EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE, MAINTAIN ON TABLE %I.%I TO %I', owner, rel, rows_role);
+    END LOOP;
     EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE %I IN SCHEMA %I GRANT SELECT, INSERT, UPDATE, DELETE, MAINTAIN ON TABLES TO %I',
       owner, owner, rows_role);
     EXECUTE format('GRANT %I TO CURRENT_USER WITH INHERIT FALSE', owner);

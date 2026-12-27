@@ -1,0 +1,7 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agy/sta-1697-service-only-owner-evidence"
+  at: "2026-12-26T21:42:18.905952Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named via covers glob infra/refinement/** (line 32) because infra/refinement/check_roles.sql, grant_refinement.sql, and README.md changed. Grepped okf/architectures/gcp-control-plane.md for refinement, grant_refinement, check_roles, owner_setting_evidence, _rows, and 'all of its owner' and read the Refinement service section (lines 321-351): it names no table grant list or SQL script and delegates role/table details to infra/refinement/README.md (lines 328, 344). The rest of the note was not read."
+  details: "STA-1697: narrowed check_roles.sql expected _rows grants and make_owner legacy grants for standalone ordinary table <owner>.owner_setting_evidence and documented the contract in infra/refinement/README.md; no table created and no cloud resources changed."
