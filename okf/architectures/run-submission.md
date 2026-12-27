@@ -5892,7 +5892,11 @@ The API authorizes all requested versions in a page and releases the
 database connection before reading their manifests, task.toml and Compose files.
 Hidden tasks return 404, unavailable files 409, and invalid choices 422.
 Each team returns the public roster, the CLI experiment and decimal strings for
-lineups and trials. Ordinary versions return null and add no trials.
+lineups and trials. The team's `has_start_sh` flag reports a non-directory entry
+at `team/launcher/start.sh` in the same manifest. The planner reads no script
+bytes for this flag. Check the contributor's setup through
+[`start-env`](../adrs/adr-0098-launch-from-a-packages-start-sh.md) before
+offering script execution. Ordinary versions return null and add no trials.
 A worker thread parses one lineup per version. The preview shows the agents' machine
 that an ordinary launch of the task takes when it names none: `shape.agent_phase_need`
 with the task's Compose services counted, or the first GPU shape for a GPU task

@@ -13,6 +13,7 @@ sources:
   - "packages/ge-core/src/ge_core/models/start_env.py"
   - "packages/ge-core/tests/test_gcp_batch_start_sh.py"
   - "packages/ge-cli-core/src/ge_cli_core/repo_manifest.py"
+  - "services/api/src/ge_api/routers/team_plans.py"
   - "services/api/src/ge_api/services/owner_trust.py"
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/services/start_env.py"
@@ -27,6 +28,7 @@ related:
   - "okf/architectures/two-vm-gcp-batch.md"
   - "okf/architectures/security-threat-model.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-1736"
   - "https://linear.app/standard-environments/issue/STA-1565"
   - "https://linear.app/standard-environments/issue/STA-1585"
   - "https://linear.app/standard-environments/issue/STA-1597"
@@ -47,6 +49,12 @@ asked for the option to launch from `start.sh`, for
 
 `POST /jobs` takes `start_sh: {"args": [...], "env": {...}}`. The job config keeps it
 under the same key. Without the key nothing changes.
+
+For [STA-1736](https://linear.app/standard-environments/issue/STA-1736), the
+task and benchmark forms share package discovery through `POST /tasks/team-plans`.
+Each team plan reports whether the stored manifest lists a file at
+`team/launcher/start.sh`. The task version determines this independently of
+the roster. The existing contributor check still governs script execution.
 
 The Batch agent phase restores the package's own layout and runs `start.sh` in a
 container of the runner image, with the machine's Docker socket. The phase runner

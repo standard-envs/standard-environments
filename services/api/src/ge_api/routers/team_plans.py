@@ -47,6 +47,7 @@ from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import admission_snapshot, stored_gateway_models
 from ge_api.services.regrade import config_regrade_reasons
 from ge_api.services.run_groups import RunGroupRefused
+from ge_api.services.start_env import START_SH_PATH
 from ge_api.services.task_tree import (
     MAX_CONCURRENT_MANIFEST_READS,
     ManifestReadBudget,
@@ -260,6 +261,8 @@ class PlannedTask(BaseModel):
     trials: str
     compute: ComputePreview | None = None
     pricing: PricingPreview | None = None
+    #: Stored wrapper presence only. The start-env read checks the caller.
+    has_start_sh: bool = False
     #: Seat name -> the key a launch uses, for all but a harness pick that names one.
     seat_keys: dict[str, SeatKey] = Field(default_factory=dict)
 
@@ -795,6 +798,7 @@ async def plan_tasks(
                 manifests = await budget.read(storage, [digests[k] for k in batch])
                 entries = {}
                 composes = {}
+                launchers: set[UUID] = set()
                 for task_id in batch:
                     entry = next(
                         (
@@ -813,6 +817,8 @@ async def plan_tasks(
                         raise TaskTreeUnavailable(f"Missing task.toml for {task_id}")
                     entries[task_id] = entry
                     for other in manifests[digests[task_id]]:
+                        if other.path == START_SH_PATH and not other.directory:
+                            launchers.add(task_id)
                         # One too large to read here leaves the size task.toml gives.
                         if (
                             other.path == ENVIRONMENT_COMPOSE
@@ -860,6 +866,7 @@ async def plan_tasks(
                         return await finish(len(output))
                     output[task_id] = task
                     if task:
+                        task.has_start_sh = task_id in launchers
                         # Review finding shown invalid: the page ends once its files
                         # pass `MAX_FILE_BYTES`, so `sources` holds no more than that.
                         sources[task_id] = raw

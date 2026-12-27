@@ -55,9 +55,11 @@ def _services(**fields) -> Mock:
     return Mock(spec_set=list(fields), **fields)
 
 
-async def stored(storage, declaration, compose=None):
+async def stored(storage, declaration, compose=None, *, script=None):
     """Store a manifest whose task declares the given workflow and Compose file."""
     files = {"task.toml": b'[task]\nname="a/b"\n' + declaration}
+    if script:
+        files[script] = b"#!/bin/sh\necho private-launcher\n"
     if compose is not None:
         files["environment/docker-compose.yaml"] = compose
     entries = []
@@ -104,6 +106,38 @@ name="clock"
 cli="script"
 command="private-script"
 """
+
+
+async def test_plan_reports_the_stored_package_launcher_per_version(
+    monkeypatch, bundle_storage
+):
+    """Only a packaged wrapper counts, even for identical teams in one selection."""
+    package, plain, decoy, custom, ordinary = [uuid4() for _ in range(5)]
+    wrapper = "team/launcher/start.sh"
+    scripted = (
+        b'[[metadata.team.members]]\nname="director"\ncli="script"\ncommand="run"\n'
+    )
+    digests = {
+        package: await stored(bundle_storage, TEAM, script=wrapper),
+        plain: await stored(bundle_storage, TEAM),
+        decoy: await stored(bundle_storage, TEAM, script="start.sh"),
+        custom: await stored(bundle_storage, scripted, script=wrapper),
+        ordinary: await stored(bundle_storage, b"", script=wrapper),
+    }
+    monkeypatch.setattr(
+        team_plans, "read_visible_task_digests", AsyncMock(return_value=digests)
+    )
+    body = team_plans.TeamPlanRequest.model_validate(
+        {"tasks": {str(key): {} for key in digests}}
+    )
+    result = await plan_tasks_without_prices(body, ALICE, AsyncMock(), bundle_storage)
+    plans = result.model_dump(mode="json")["tasks"]
+    assert plans[str(package)].get("has_start_sh") is True
+    assert plans[str(plain)].get("has_start_sh") is False
+    assert plans[str(decoy)].get("has_start_sh") is False
+    assert plans[str(custom)].get("has_start_sh") is True
+    assert result.tasks[ordinary] is None
+    assert "private-launcher" not in result.model_dump_json()
 
 
 async def test_plan_exact_versions_and_seat_overrides(monkeypatch, bundle_storage):

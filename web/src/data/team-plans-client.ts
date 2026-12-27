@@ -24,7 +24,7 @@ type Pricing = { seats: Rate[]; priced_seats: number; unpriced_seats: number; ju
 export type SeatKey =
   | { id: string; label: string; provider: CredentialProvider; effort: string | null; refusal: null }
   | { id: null; label: null; provider: null; effort: null; refusal: string };
-type Plan = { members: Seat[]; trials: string; lineups: string; experiment: string; compute: Compute | null; pricing: Pricing | null; seat_keys?: Record<string, SeatKey> };
+type Plan = { members: Seat[]; trials: string; lineups: string; experiment: string; compute: Compute | null; pricing: Pricing | null; has_start_sh?: boolean; seat_keys?: Record<string, SeatKey> };
 type Preview = { tasks: Record<string, Plan | null>; trials: string };
 export type TeamRequest = {
   tasks: Record<string, Choices>;

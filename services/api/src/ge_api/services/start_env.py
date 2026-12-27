@@ -87,7 +87,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import TooLarge
 
-_START = f"{LAUNCHER}/start.sh"
+START_SH_PATH = f"{LAUNCHER}/start.sh"
 _TASK = "task.toml"
 #: What `judge_login_env` fills a CLI's names with to see which takes what.
 _KEY, _ADDRESS = "key", "https://address"
@@ -387,7 +387,7 @@ async def read_start_env(
     try:
         with task_storage_reachable(storage):
             files = await read_bundle_files(
-                storage, digest, (_START, _TASK, *ENV_EXAMPLES)
+                storage, digest, (START_SH_PATH, _TASK, *ENV_EXAMPLES)
             )
     except LegacyTarballBundle:
         # It is not read file by file, so its page shows no option and no error.
@@ -399,7 +399,7 @@ async def read_start_env(
         TooLarge,
     ) as exc:
         raise TaskTreeUnavailable("task bundle is unavailable") from exc
-    if _START not in files:
+    if START_SH_PATH not in files:
         raise TaskTreeNotFound(f"no start.sh to run for task {task_id}")
     example = b"\n".join(files[path] for path in ENV_EXAMPLES if path in files)
     raw_toml = files.get(_TASK, b"")
