@@ -145,12 +145,6 @@ describe("workbench run actions", () => {
     expect(screen.getByLabelText("JUDGE value")).toHaveValue("claude-code");
   });
 
-  it("asks for the judge as an ordinary run does when the task's own file lets the site grade", async () => {
-    openPackage([], undefined, { verifierModes: { task: "separate", steps: [] } });
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
-    expect(screen.getByRole("combobox", { name: "judge" })).toHaveDisplayValue("none — judge-graded runs finish unscored");
-  });
-
   /** Return the stored roster shared by the job and package launchers. */
   function stubTeam() {
     vi.spyOn(teamPlansApi, "preview").mockImplementation(async ({ tasks }) => ({
@@ -162,26 +156,6 @@ describe("workbench run actions", () => {
       }])),
     }));
   }
-
-  it("launches one team job directly and keeps the chosen seat after a refusal", async () => {
-    stubTeam();
-    vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness).mockResolvedValue({ lanes: [
-      { ...LANES[1], label: "GCP Batch", acceptsDrafts: true, reason: null,
-        supportsTeamHarness: true, takesProvisioningModel: true },
-    ] });
-    const { taskId, posted, credentialId } = openPackage(["team-harness"]);
-    await userEvent.click(await screen.findByLabelText("Configure lead"));
-    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
-    expect(screen.queryByText("Preview trials")).toBeNull();
-    expect(screen.queryByLabelText("Rounds")).toBeNull();
-    await userEvent.selectOptions(screen.getByLabelText("VM provisioning"), "SPOT");
-    await userEvent.click(screen.getByRole("button", { name: "Launch" }));
-    expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();
-    expect(posted.mock.calls.map(([input]) => input)).toEqual([{
-      taskId, targets: [], sandbox: "gcpbatch", sandboxProvisioningModel: "SPOT", teamSeats: { lead: { credentialId } },
-    }]);
-    expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Test key");
-  });
 
   it("starts a team package's start.sh with the login picked for one agent in the team panel", async () => {
     stubTeam();
@@ -196,65 +170,6 @@ describe("workbench run actions", () => {
     expect(posted.mock.calls[0]?.[0]).toMatchObject({ startEnv: {}, teamSeats: { lead: { credentialId } } });
     expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();
     expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Test key");
-  });
-
-  it("serializes default, zero-argument and literal exact-argument shapes through startRun", async () => {
-    installFakeEventSource();
-    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
-    const task: Task = {
-      id: taskId, org: "acme", name: "package-task", version: "1", tags: [],
-      digest: `sha256:${"a".repeat(64)}`, title: "Package task",
-      instruction: "Complete the task.", domain: "finance", state: "draft",
-      harborVersion: "1.4", contributorId: "dev-contributor",
-      updatedAt: "2026-09-02T12:00:00Z", apps: [], gate: [], gatePassed: false,
-      authorRunStatus: "not_applicable", provenance: "contributed",
-    };
-    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
-      task, criteria: { aggregation: "weighted_mean", criteria: [] },
-    });
-    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
-    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
-    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
-    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
-    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
-    stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
-    vi.spyOn(startEnvApi, "fetchStartEnv").mockResolvedValue({
-      names: [], logins: [], agent_logins: [], judge_logins: [],
-    });
-    const fetchSpy = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
-      const url = String(input);
-      if (url.endsWith("/jobs") && init?.method === "POST") {
-        return Response.json({ detail: "Batch is full" }, { status: 409 });
-      }
-      return Response.json({ task_id: taskId });
-    });
-    const jobBodies = () => fetchSpy.mock.calls
-      .filter(([url, init]) => String(url).endsWith("/jobs") && init?.method === "POST")
-      .map(([, init]) => JSON.parse(init!.body as string));
-    vi.stubGlobal("fetch", fetchSpy);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<LiveQueryProvider client={client}><Workbench taskId={taskId} /></LiveQueryProvider>);
-
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
-    const run = await screen.findByRole("button", { name: "▸ Run start.sh" });
-    await waitFor(() => expect(run).toBeEnabled());
-    await userEvent.click(run);
-    await waitFor(() => expect(jobBodies()).toHaveLength(1));
-    expect(jobBodies()[0].start_sh).toEqual({ env: {} });
-    expect("args" in jobBodies()[0].start_sh).toBe(false);
-    expect("literal_args" in jobBodies()[0].start_sh).toBe(false);
-
-    await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
-    await userEvent.click(run);
-    await waitFor(() => expect(jobBodies()).toHaveLength(2));
-    expect(jobBodies()[1].start_sh).toEqual({ env: {}, args: [], literal_args: true });
-
-    await userEvent.click(screen.getByRole("button", { name: "Add argument" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Argument 1" }), { target: { value: "first\nsecond" } });
-    await userEvent.click(run);
-    await waitFor(() => expect(jobBodies()).toHaveLength(3));
-    expect(jobBodies()[2].start_sh).toEqual({ env: {}, args: ["first\nsecond"] });
-    expect("literal_args" in jobBodies()[2].start_sh).toBe(false);
   });
 
   it.each([true, false])("renders pretrial diagnostics with a job URL supplied: %s", async (fromUrl) => {

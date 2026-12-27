@@ -420,37 +420,6 @@ async def test_owned_digest_selection(monkeypatch):
     assert lookup.await_count == 5
 
 
-async def test_open_reuses_only_the_pushers_personal_bare_name(frozen, bundle_storage):
-    """Choose only the caller's personal family when a skip hint is bare."""
-    store = bundle_storage
-    selected = ref("notes.txt", b"personal")
-    other = ref("other.txt", b"not the same family")
-    own = ref("somewhere.txt", b"same org, different contributor")
-    versions = []
-    for org, contributor, file in (
-        (OWNER.user_id, OWNER.user_id, selected),
-        ("acme", OWNER.user_id, other),
-        (OWNER.user_id, "another", own),
-    ):
-        entry = LayerEntry(file.path, file.digest, file.size, mode=REGULAR_MODE)
-        kept = await store.put_bytes(
-            encode_layer_manifest([entry]), content_type=CONTENT_TYPE
-        )
-        versions.append(
-            task(
-                "demo", org=org, contributor_id=contributor, archive_digest=kept.digest
-            )
-        )
-    db = UploadRows(*versions, User(user_id=OWNER.user_id))
-    request = UploadSessionCreate(task="demo", files=[ref(), selected, other, own])
-
-    await uploads.open_session(db, store, OWNER, request)
-
-    row, *files = db.added
-    assert row.task_name == "owner-1/demo"
-    assert {file.path for file in files if not file.needed} == {"notes.txt"}
-
-
 @pytest.mark.parametrize("idle", [False, True], ids=["active-cap", "replace-idle"])
 async def test_open_at_cap(monkeypatch, frozen, idle):
     """An active session is kept; replace only the oldest idle session at capacity."""

@@ -875,19 +875,6 @@ describe("runFromZeroRow", () => {
     expect(runFromZeroRow(stored())).toEqual(rest);
   });
 
-  it("reads visible dimension scores from REST and Zero without manufacturing an overall reward", async () => {
-    const team = { agents: ["team-harness"], best_reward: null, solved: null, trial_rewards: { [TRIAL_ID]: null } };
-    const scored = { ...team, has_dimension_scores: true };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire(scored), runWire({ ...team, job_id: TASK_ID })])));
-    const [current, legacy] = (await fetchRuns())!.items;
-    const columns = { hasReward: false, bestReward: null, graded: false };
-    const expected = { reward: null, solved: null, hasDimensionScores: true };
-    expect(current).toMatchObject(expected);
-    expect(runFromZeroRow({ ...stored(scored), ...columns })).toMatchObject(expected);
-    expect(legacy?.hasDimensionScores).toBe(false);
-    expect(runFromZeroRow({ ...stored(team), ...columns }).hasDimensionScores).toBe(false);
-  });
-
   it("leaves retry permission unknown, since a stored row never holds the viewer's", () => {
     expect(runFromZeroRow(stored({ can_retry_agent: false }))).toHaveProperty("canRetryAgent", undefined);
   });

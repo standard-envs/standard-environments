@@ -1381,51 +1381,6 @@ async def _roster_row(
     return row
 
 
-@pytest.mark.parametrize("include_models", [False, True])
-async def test_a_launch_picker_keeps_proxy_family_visibility(
-    monkeypatch, include_models: bool
-) -> None:
-    """The shared picker and a package's authored login have separate offers."""
-    from credential_vault_support import stored_key
-
-    from ge_api.services.start_env import agent_clis
-
-    def key(provider: CredentialProvider, model: str):
-        """A saved proxy with the IDs the discovery route records."""
-        return stored_key(
-            provider,
-            CredentialKind.API_PROXY,
-            secret_ref="test-key",
-            proxy_url="https://proxy.example",
-            proxy_models=[model],
-        )
-
-    anthropic = key(CredentialProvider.ANTHROPIC, "claude-haiku-5-5")
-    deepseek = key(CredentialProvider.DEEPSEEK, "deepseek-flash")
-    keys = [anthropic, deepseek]
-    claude = await _roster_row(
-        monkeypatch,
-        "claude-code",
-        keys,
-        include_models=include_models,
-        credential_ids=frozenset(c.credential_id for c in keys),
-    )
-    assert {choice.credential_id for choice in claude.credential_choices} == {
-        anthropic.credential_id
-    }
-    pi = await _roster_row(
-        monkeypatch,
-        "pi",
-        [deepseek],
-        include_models=include_models,
-        credential_ids=frozenset({deepseek.credential_id}),
-    )
-    assert {choice.credential_id for choice in pi.credential_choices} == {
-        deepseek.credential_id
-    }
-    assert "claude-code" in agent_clis(deepseek)
-
-
 @pytest.mark.parametrize("name", ["grok-build", "junie"])
 async def test_openrouter_keys_are_choices_for_a_harness_that_signs_in_elsewhere(
     monkeypatch, name

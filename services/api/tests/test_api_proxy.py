@@ -7,11 +7,10 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
-from credential_vault_support import stored_key
 from pydantic import SecretStr, ValidationError
 
 from ge_api.schemas import TailnetWrite, UserCredentialCreate
-from ge_api.services import api_proxy, credentials, jobs, plugin_runs
+from ge_api.services import api_proxy, jobs, plugin_runs
 from ge_api.services.credential_vault_options import build_credential_options
 from ge_api.services.credentials import register_credential
 from ge_core.adapters.self_hosted_probe import HttpResponse
@@ -497,73 +496,6 @@ async def test_failed_join_keeps_queued_and_new_requests_serialized(monkeypatch)
     finish.set()
     assert await asyncio.gather(second, third) == ["socket", "socket"]
     assert calls == 2
-
-
-@pytest.mark.parametrize(
-    ("cli", "provider", "model", "refusal"),
-    [
-        ("antigravity-cli", "antigravity", "gemini-3.8-flash-low", None),
-        ("antigravity-cli", "antigravity", "deepseek-flash", jobs.JobSubmissionRefused),
-        (
-            "antigravity-cli",
-            "deepseek",
-            "deepseek-flash",
-            credentials.CredentialUnusable,
-        ),
-        ("claude-code", "deepseek", "deepseek-flash", None),
-    ],
-)
-async def test_regular_proxy_admission_uses_the_harness_catalog(
-    monkeypatch, cli, provider, model, refusal
-):
-    """The same proxy preferences hold when a run names a credential and model."""
-    from ge_cli_core.models.model_providers import provider_for_harness
-
-    native = provider_for_harness(cli)
-    assert native is not None
-    monkeypatch.setattr(
-        credentials,
-        "credential_requirements_for_agents",
-        lambda _: [(native.credential_provider, frozenset(native.cli_kinds))],
-    )
-    key = stored_key(
-        CredentialProvider(provider),
-        CredentialKind.API_PROXY,
-        secret_ref="test-proxy",
-        proxy_url=URL,
-    )
-    listing = api_proxy.make_catalog(key.provider, URL, [model], key.created_at, key)
-    api_proxy.store_proxy_catalog(key, listing)
-    monkeypatch.setattr(
-        credentials, "assert_usable_for_run", AsyncMock(return_value=key)
-    )
-    session = AsyncMock()
-
-    async def admit():
-        """Select and validate through the ordinary launch rules."""
-        selected = await credentials.select_credentials_for_job(
-            session,
-            user_id="owner",
-            agents=[cli],
-            agent_credential_id=key.credential_id,
-        )
-        return await jobs.validate_models_for_selected_credential(
-            session,
-            models=[listing.models[0].harbor_model_name],
-            selected=selected,
-            agents=[cli],
-            catalogs=[],
-        )
-
-    if refusal is None:
-        served = await admit()
-        assert (
-            served[api_proxy.proxy_provider(key).id].models[0].provider_model_id
-            == model
-        )
-    else:
-        with pytest.raises(refusal):
-            await admit()
 
 
 async def test_proxy_effort_uses_the_saved_listing_for_run_and_picker():

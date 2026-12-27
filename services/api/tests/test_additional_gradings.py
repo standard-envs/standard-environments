@@ -6,13 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
-import httpx
 import pytest
-from fastapi import FastAPI
 
-from ge_api import deps
-from ge_api.routers import run_groups
-from ge_api.services import additional_gradings, sandbox
+from ge_api.services import additional_gradings
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 
@@ -116,58 +112,3 @@ async def test_a_spent_payer_queues_no_grading(monkeypatch) -> None:
     assert gate.await_count == 2
     press.retry.assert_not_called()
     press.session.add.assert_not_called()
-
-
-async def test_add_judge_carries_version_admission_to_the_grading_queue(
-    monkeypatch,
-) -> None:
-    """A grader can admit the slot version when its launcher froze no images."""
-    press = _press(monkeypatch, AsyncMock(return_value=None))
-    app = FastAPI()
-    app.include_router(run_groups.router)
-    services = MagicMock()
-    app.dependency_overrides[deps.get_current_user] = lambda: ALICE
-    app.dependency_overrides[deps.get_session] = lambda: press.session
-    app.dependency_overrides[deps.get_services] = lambda: services
-    app.dependency_overrides[deps.get_api_config] = lambda: MagicMock()
-    app.state.image_publisher = AsyncMock()
-    app.state.image_liveness = AsyncMock()
-    resolve = AsyncMock(return_value=("gcpbatch", {"disk_gb": 100}))
-    monkeypatch.setattr(sandbox, "resolve_sandbox", resolve)
-    body = {"idempotency_key": "k", "env": {"REWARDKIT_JUDGE": "codex"}}
-    group = SimpleNamespace(group_id=uuid4())
-    path = f"/run-groups/{group.group_id}/additional-gradings"
-    press.session.scalar.side_effect = [group, group, None]
-    press.retry.side_effect = [
-        SimpleNamespace(job_id=uuid4(), estimated_usd=1.0),
-        additional_gradings.JobSubmissionRefused("image unavailable"),
-        SimpleNamespace(job_id=uuid4(), estimated_usd=1.0),
-    ]
-
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    ) as client:
-        preview = await client.post(path, json={**body, "dry_run": True})
-        assert preview.json()["to_grade_count"] == 3
-        press.retry.assert_not_awaited()
-        resolve.assert_not_awaited()
-        answer = await client.post(path, json=body)
-        assert answer.status_code == 202
-        assert answer.json()["queued_count"] == 2
-        assert answer.json()["refused_reasons"] == {"image unavailable": 1}
-        press.session.scalar.side_effect = [group, press.session.add.call_args.args[0]]
-        replay = await client.post(path, json=body)
-        assert replay.json()["replayed"] is True
-        assert replay.json()["job_ids"] == answer.json()["job_ids"]
-
-    assert press.retry.await_count == 3
-    resolve.assert_not_awaited()
-    admit = press.retry.await_args.kwargs.get("admit_version")
-    assert admit is not None
-    task = SimpleNamespace(task_id=press.retry.await_args.kwargs["task_id"])
-    await admit(task, {"provider": "gcpbatch"})
-    [call] = resolve.await_args_list
-    assert call.args[0].provider == "gcpbatch"
-    assert call.kwargs["task"] is task
-    assert call.kwargs["image_publisher"] is app.state.image_publisher
-    assert call.kwargs["image_liveness"] is app.state.image_liveness

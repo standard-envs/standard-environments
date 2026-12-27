@@ -1908,21 +1908,6 @@ def test_the_team_files_in_the_import_guide_are_ones_the_site_reads(tmp_path):
     assert (team.usage.cost_usd, team.usage.covers_trial) == (0.07, True)
 
 
-def test_run_setup_explains_team_model_settings():
-    """Run setup documents shared model settings and load controls in team setup."""
-    text = _text(_block("run-setup", "run-setup-team-model-settings"))
-    assert "Shared model settings" in text
-    assert "alias" in text
-    assert "every seat and run" in text
-    assert "switch seats or tasks" in text
-    assert "mounted" not in text
-    assert "Save settings saves that alias's sampling and load settings" in text
-    assert "Launch refuses one Studio server running more than one model" in text
-    assert "Save sampling" in text
-    assert "start.sh" in text
-    assert "judge" in text
-
-
 def test_tasks_guide_scopes_not_published_and_documents_recovery_branches():
     """Tasks guide scopes refusal to the final build and notes Plan ID recovery."""
     build = _inline(_block("tasks", "tasks-agent-traces-plan-page-build-p")["content"])

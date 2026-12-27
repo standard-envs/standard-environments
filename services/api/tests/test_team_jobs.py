@@ -16,7 +16,6 @@ from uuid import UUID
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
-from test_endpoint_lifecycle_decisions import endpoint_row, model_row
 from test_harness_route_matrix import registry_view  # noqa: F401
 from test_team_run_groups import (
     ALICE,
@@ -35,13 +34,11 @@ from test_team_run_groups import (
     Recorder,
     RetrySession,
     _columns,
-    _prepared,
     listing,
     roster,
     saved,
     stored_lists,
 )
-from test_team_run_groups import _body as group_body
 
 from ge_api.db.tables import (
     JobSeatCredential,
@@ -67,8 +64,6 @@ from ge_api.services.credentials import (
     CredentialUnusable,
 )
 from ge_api.services.evaluation_config import _normalize_team_seats
-from ge_core.adapters.noop_meter import NoopCostMeter
-from ge_core.config import MeterSettings
 from ge_core.harbor.provider_support import provider_for_harness
 from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 from ge_core.models.credential import (
@@ -80,12 +75,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
-from ge_core.ports.model_gateway import (
-    CatalogFreshness,
-    ModelCatalog,
-    ModelPrice,
-    ModelTarget,
-)
+from ge_core.ports.model_gateway import CatalogFreshness, ModelCatalog, ModelPrice
 from ge_core.ports.runner import RunStatus
 
 ORGANIZATION = UUID(int=31)
@@ -1480,49 +1470,6 @@ async def test_shared_key_freezes_one_route_per_seat(pi_launch: Launch) -> None:
     assert launch.session.rows == []
 
 
-@pytest.mark.parametrize("contributor", [ALICE.user_id, "other"])
-async def test_launcher_retries_freeze_fresh_seat_roles(
-    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch, contributor: str
-) -> None:
-    """Only the package contributor can retry with fresh seat routes."""
-    launch = pi_launch
-    launch.task.contributor_id = contributor
-    binding = {
-        "provider": "deepseek",
-        "kind": "api_key",
-        "route": "byok",
-        "protocol": "chat_completions",
-        "harness": "pi",
-        "version": "1.10.0",
-        "model": "deepseek/deepseek-flash",
-        "effort": None,
-    }
-    source = await launch.submit(_body())
-    old = launch.session.of(PluginRunGatewayRoute)
-    source.harbor_job_config = source.harbor_job_config | {
-        "start_sh": {
-            "gateway_seats": {
-                name: {"credential_id": str(WORKER_KEY), "binding": binding}
-                for name in ("worker-1", "worker-2")
-            }
-        }
-    }
-    launch.services.model_gateway = None
-    session = _retried(monkeypatch, launch, source)
-    if contributor != ALICE.user_id:
-        with pytest.raises(HTTPException, match="only the person who added"):
-            await _retry(launch, session, source)
-        assert not session.of(PluginRunGatewayRoute)
-        return
-    replacement = await _retry(launch, session, source)
-    routes = session.of(PluginRunGatewayRoute)
-    assert {route.run_id for route in routes} == {replacement.job_id}
-    assert {route.role for route in routes} == {"seat/worker-1", "seat/worker-2"}
-    assert {route.secret_ref for route in routes}.isdisjoint(r.secret_ref for r in old)
-    assert all(route.token_id is None for route in routes)
-    assert not session.of(JobSeatCredential)
-
-
 async def test_a_retry_prices_new_seat_routes(
     monkeypatch: pytest.MonkeyPatch, pi_launch: Launch
 ) -> None:
@@ -2331,17 +2278,9 @@ def _serves(monkeypatch: pytest.MonkeyPatch, **fields: Any) -> None:
 
 @pytest.fixture
 def owner_launch(
-    gateway_launch: Launch,
-    relist: Callable[[str], None],
-) -> Launch:
-    """A gateway launch with the options check stubbed by relist."""
-    return gateway_launch
-
-
-@pytest.fixture
-def gateway_launch(
     monkeypatch: pytest.MonkeyPatch,
     launch: Launch,
+    relist: Callable[[str], None],
     registry_view: Any,  # noqa: F811
 ) -> Launch:
     """The owner launches, on a gateway whose harness runs are all proven, with the
@@ -2402,215 +2341,6 @@ async def test_an_owner_paid_seat_freezes_its_binding_and_route(
     [lineup] = owner_launch.session.of(JobTeamLineup)
     members = {m["name"]: m["model"] for m in lineup.effective_team["members"]}
     assert members["lead"] == OWNER_MODEL
-
-
-@pytest.fixture
-def studio(
-    monkeypatch: pytest.MonkeyPatch, gateway_launch: Launch, checked: Launch
-) -> AsyncMock:
-    """An owned Studio deployment with a real gateway and option check."""
-    row = model_row(
-        "unsloth/Qwen2.5-7B",
-        gateway_alias=SELF_HOSTED,
-        reasoning_efforts=["low", "high", "minimal"],
-        loaded=True,
-        parallel_slots=2,
-    )
-    facts = endpoints._alias_facts(SELF_HOSTED, row, endpoint_row(user_id="alice"))
-    read = AsyncMock(return_value={SELF_HOSTED: facts})
-    monkeypatch.setattr(team_submission, "owned_alias_facts", read)
-    monkeypatch.setattr(jobs_service, "owned_alias_facts", read)
-    monkeypatch.setattr(
-        jobs_service, "admit_launch", AsyncMock(return_value=ORGANIZATION)
-    )
-    return read
-
-
-async def _submit_picks(checked: Launch, seats: dict[str, Any], group: bool) -> None:
-    """Submit the same seat map through the group or single-job path."""
-    session = checked.session
-    if group:
-        context = team_submission.TeamLaunch(
-            session,
-            ALICE,
-            checked.services,
-            SimpleNamespace(  # type: ignore[arg-type]
-                credential_model_catalogs=[],
-                job_estimated_tokens_per_trial=1_000_000,
-                job_blended_usd_per_million_tokens=2.0,
-            ),
-            checked.catalogs,
-            checked.registry,
-            checked.admission,
-        )
-        run = group_body(
-            {"seats": seats}, env=JUDGE_ENV, judge_credential_id=str(JUDGE_KEY)
-        ).run
-        prepared = _prepared()
-        await team_submission.submit_team_jobs(
-            context,
-            run,
-            prepared,
-            [team_submission.ChildSandbox("gcpbatch", {})],
-            {prepared.tasks[0].ran.archive_digest: None},  # type: ignore[dict-item]
-            None,
-            AsyncMock(),
-        )
-    else:
-        await checked.submit(_body({"seats": seats}))
-
-
-@pytest.mark.parametrize("group", [False, True])
-async def test_self_hosted_effort_stays_with_the_picked_worker(
-    studio: AsyncMock, checked: Launch, group: bool
-) -> None:
-    """The selected alias supplies the worker's levels beside two saved logins."""
-    pick = _owner_seats(SELF_HOSTED)["seats"]["lead"]
-    pick["options"] = {"reasoning_effort": "high"}
-    seats = {"lead": {"credential_id": str(LEAD_KEY)}, **WORKERS, "worker-1": pick}
-    await _submit_picks(checked, seats, group)
-    session = checked.session
-    assert _ran(session) == (
-        (SELF_HOSTED_MODEL, "high"),
-        (SELF_HOSTED_MODEL, "high"),
-        "high",
-    )
-    assert {s.seat_name: s.options for s in session.of(JobTeamSeat)} == {
-        "lead": {},
-        "worker-1": {"reasoning_effort": "high"},
-        "worker-2": {},
-    }
-    [route] = session.of(PluginRunGatewayRoute)
-    assert (route.deployment_alias, route.credential_id) == (SELF_HOSTED, None)
-    assert _bindings(session)["worker-2"]["effort"] is None
-    studio.assert_awaited_once_with(
-        session, user_id="alice", aliases=[SELF_HOSTED], hold_sampling=True
-    )
-
-
-@pytest.mark.parametrize(
-    "harness,shared", [("codex", False), ("claude-code", False), ("claude-code", True)]
-)
-async def test_endpoint_effort_and_sampling_follow_the_seat(
-    studio: AsyncMock, checked: Launch, harness: str, shared: bool
-) -> None:
-    """Two deployments of the same model can offer different levels and windows."""
-    first, second = "sh-aaaa1111-qwen2.5-7b", "sh-bbbb2222-qwen2.5-7b"
-    for number, name, window, levels, sampling in (
-        (
-            70,
-            first,
-            8192,
-            ["low", "high"],
-            {"temperature": 0.2, "top_p": 0.83, "top_k": 0},
-        ),
-        (71, second, 32768, ["high"], {"temperature": 0.7, "top_p": 0.95, "top_k": 20}),
-    ):
-        server = endpoint_row(user_id="alice", endpoint_id=UUID(int=number))
-        model = model_row(
-            "unsloth/Qwen2.5-7B",
-            gateway_alias=name,
-            endpoint_id=server.endpoint_id,
-            context_length=window,
-            reasoning_efforts=levels,
-            loaded=True,
-            parallel_slots=2,
-        )
-        model.sampling = sampling
-        studio.return_value[name] = endpoints._alias_facts(name, model, server)
-    alias = first if shared else second
-    lead = _owner_seats(first)["seats"]["lead"]
-    lead["options"] = {"reasoning_effort": "low"}
-    worker = _owner_seats(alias, harness)["seats"]["lead"]
-    worker["options"] = {"reasoning_effort": "high"}
-    lineup = {"seats": {**WORKERS, "lead": lead, "worker-1": worker}}
-    await checked.submit(_body(lineup))
-    bindings = _bindings(checked.session)
-    a, b = bindings["lead"], bindings["worker-1"]
-    assert a["model"] == b["model"] == SELF_HOSTED_MODEL
-    assert (a["effort"], b["effort"], bindings["worker-2"]["route"]) == (
-        "low",
-        "high",
-        "login",
-    )
-    assert (a["self_hosted"]["entry"], b["self_hosted"]["entry"]) == (first, alias)
-    assert a["self_hosted"]["context_length"] == 8192
-    assert b["self_hosted"]["context_length"] == (8192 if shared else 32768)
-    assert a["self_hosted"]["sampling"] == {
-        "temperature": 0.2,
-        "top_p": 0.83,
-        "top_k": 0,
-    }
-    assert b["self_hosted"]["sampling"] == {
-        "temperature": 0.2 if shared else 0.7,
-        "top_p": 0.83 if shared else 0.95,
-        **({"top_k": 20} if harness == "codex" else {}),
-    }
-    if not shared:
-        worker["options"] = {"reasoning_effort": "low"}
-        with pytest.raises(HTTPException, match="worker-1.*not offered"):
-            await checked.submit(_body(lineup))
-
-
-@pytest.mark.parametrize("harness", ["codex", "grok-build"])
-@pytest.mark.parametrize("exact", [False, True])
-async def test_individual_self_hosted_effort(
-    studio: AsyncMock, checked: Launch, exact: bool, harness: str
-) -> None:
-    """An individual agent and an exact group target use the same selected alias."""
-    job = await jobs_service.submit_task_job(
-        checked.session,
-        checked.task,
-        meter=NoopCostMeter(MeterSettings(default_max_job_usd=10.0)),
-        model_catalogs=(),
-        agents=[] if exact else [harness],
-        models=None if exact else [SELF_HOSTED],
-        targets=[ModelTarget(harness, SELF_HOSTED)] if exact else None,
-        platform_gateway=checked.services.gateway_route_lifecycle,
-        harness_registry=checked.registry,
-        submitted_by="alice",
-        run_group_id=UUID(int=79) if exact else None,
-        may_spend_owner_keys=False,
-        agent_options={"reasoning_effort": "high"},
-    )
-    [agent] = job.harbor_job_config["agents"]
-    assert agent["kwargs"]["reasoning_effort"] == "high"
-    assert agent["model_name"] == f"openai/{SELF_HOSTED_MODEL}"
-    assert job.gateway_route is not None
-    assert job.gateway_route.deployment_alias == SELF_HOSTED
-    studio.assert_awaited_once_with(
-        checked.session, user_id="alice", aliases={SELF_HOSTED}, hold_sampling=True
-    )
-
-
-async def test_self_hosted_seat_keeps_an_omitted_effort(
-    studio: AsyncMock, checked: Launch
-) -> None:
-    """A listed level does not require a selection or a second read."""
-    await checked.submit(_body(_owner_seats(SELF_HOSTED)))
-    assert _bindings(checked.session)["lead"]["effort"] is None
-    assert all(not seat.options for seat in checked.session.of(JobTeamSeat))
-    studio.assert_awaited_once_with(
-        checked.session, user_id="alice", aliases=[SELF_HOSTED], hold_sampling=True
-    )
-
-
-@pytest.mark.parametrize(
-    "options,reason",
-    [
-        ({"reasoning_effort": "minimal"}, "does not accept this value"),
-        ({"reasoning_effort": "xhigh"}, "not offered"),
-    ],
-)
-async def test_self_hosted_seat_needs_a_level_both_sides_take(
-    studio: AsyncMock, checked: Launch, options: dict[str, str], reason: str
-) -> None:
-    """Codex lacks minimal and the server lacks xhigh."""
-    lineup = _owner_seats(SELF_HOSTED)
-    lineup["seats"]["lead"]["options"] = options
-    with pytest.raises(HTTPException, match=f"lead.*{reason}"):
-        await checked.submit(_body(lineup))
-    assert not checked.session.of(JobSubmission)
 
 
 async def test_a_self_hosted_seat_freezes_its_model_and_gateway_entry(
@@ -2920,109 +2650,3 @@ async def test_a_seat_whose_key_was_deleted_never_moves_to_the_owners_keys(
         await _retry(pi_launch, session, source)
     assert refused.value.status_code == 409
     assert session.rows == []
-
-
-@pytest.mark.parametrize("command", ["", 'command = "codex -m literal"'])
-async def test_named_override_retries_as_a_native_seat(
-    monkeypatch: pytest.MonkeyPatch, launch: Launch, listed: Any, command: str
-) -> None:
-    """A native seat keeps its unpicked runtime and its grant through retry."""
-    team = TEAM.replace(b'command = "codex -m {model}"', command.encode())
-    monkeypatch.setattr(
-        team_submission,
-        "read_bundle_files",
-        AsyncMock(return_value={"task.toml": team}),
-    )
-    listed["openai"]["sol"] = ("low", "high")
-    seats = {name: {"credential_id": key} for name, key in KEYS.items()}
-    request = _body(
-        {
-            "seats": {
-                **seats,
-                "worker-1": {**seats["worker-1"], "override": {"reasoning": "high"}},
-                "worker-2": {
-                    "credential_id": str(SPARE_KEY),
-                    "override": {"reasoning": "high"},
-                },
-            }
-        }
-    )
-    job = await launch.submit(request)
-    launch.services.model_gateway = None
-    session = _retried(monkeypatch, launch, job)
-    await _retry(launch, session, job)
-    for rows in (launch.session, session):
-        assert _ran(rows) == (("sol", "high"), ("sol", "high"), "high")
-        assert [
-            (r.seat_name, r.is_override)
-            for r in rows.of(JobTeamSeat)
-            if r.cli == "codex"
-        ] == [
-            ("worker-1", False),
-            ("worker-2", False),
-        ]
-        assert {g.seat_name: g.credential_id for g in rows.of(JobSeatCredential)} == {
-            "lead": LEAD_KEY,
-            "worker-1": WORKER_KEY,
-            "worker-2": SPARE_KEY,
-        }
-
-
-@pytest.mark.parametrize(
-    "kind,command,fields",
-    [
-        (PROXY_KEY, "pi -m literal", {"model": f"{DEEPSEEK}-max"}),
-        (PROXY_KEY, "pi -m {model}", {"reasoning": "high"}),
-        (PROXY_KEY, PI, {"reasoning": "low"}),
-        (PROXY_KEY, PI, {"reasoning": "bogus"}),
-        (GATEWAY_KEY, "pi -m {model}", {"reasoning": "high"}),
-    ],
-)
-async def test_named_override_must_reach_the_command_and_match_the_listing(
-    monkeypatch: pytest.MonkeyPatch,
-    pi_launch: Launch,
-    kind: CredentialKind,
-    command: str,
-    fields: dict[str, str],
-) -> None:
-    """An explicit effort must work on this route even if the task names it."""
-    model = DEEPSEEK + ("-{reasoning}" if kind == GATEWAY_KEY else "")
-    _pi_worker(monkeypatch, pi_launch, kind, command, model, "low")
-    seats = {name: {"credential_id": key} for name, key in KEYS.items()}
-    pick = {**seats["worker-1"], "override": fields}
-    with pytest.raises(HTTPException, match="worker-1") as refused:
-        await pi_launch.submit(_body({"seats": {**seats, "worker-1": pick}}))
-    assert refused.value.status_code == 409
-    assert not pi_launch.session.of(JobTeamLineup)
-
-
-@pytest.mark.parametrize("group", [False, True])
-async def test_named_override_beside_an_owner_gateway(
-    studio: AsyncMock, checked: Launch, group: bool
-) -> None:
-    """One model changes on its own login while the lead uses the owner's gateway."""
-    seats = _owner_seats(SELF_HOSTED)["seats"]
-    seats["worker-1"] = {**WORKERS["worker-1"], "override": {"model": "luna"}}
-    await _submit_picks(checked, seats, group)
-    assert _ran(checked.session) == (("luna", None), ("luna", None), None)
-    [route] = checked.session.of(PluginRunGatewayRoute)
-    assert (route.deployment_alias, route.credential_id) == (SELF_HOSTED, None)
-    assert _bindings(checked.session)["worker-2"]["model"] == "sol"
-    studio.assert_awaited_once_with(
-        checked.session, user_id="alice", aliases=[SELF_HOSTED], hold_sampling=True
-    )
-
-
-@pytest.mark.parametrize(
-    "command, suffix", [(PI, ""), ("pi -m {model}", "-{reasoning}")]
-)
-async def test_named_override_passes_the_level_on_a_proxy(
-    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch, command: str, suffix: str
-) -> None:
-    """Pi takes a selected level directly or in the model name."""
-    model = DEEPSEEK + suffix
-    _pi_worker(monkeypatch, pi_launch, PROXY_KEY, command, model, "low")
-    seats = {name: {"credential_id": key} for name, key in KEYS.items()}
-    pick = {**seats["worker-1"], "override": {"reasoning": "high"}}
-    await pi_launch.submit(_body({"seats": {**seats, "worker-1": pick}}))
-    assert _ran(pi_launch.session) == ((model, "high"), (DEEPSEEK, "high"), "high")

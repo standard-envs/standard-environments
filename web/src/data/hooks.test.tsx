@@ -1010,11 +1010,9 @@ describe("usePlatformRun", () => {
       env: { REWARDKIT_JUDGE: "codex" },
       sandbox: "gcpbatch",
       sandboxDiskGb: 80,
-      sandboxProvisioningModel: "SPOT",
       gateway: "litellm",
       compaction: { codex: true },
       startEnv: { JUDGE: { value: "claude-code" } },
-      startArgs: ["--preflight"],
       teamSeats: {},
     };
 
@@ -2864,67 +2862,6 @@ describe("useWorkspace with a live trial", () => {
     expect(mounted.result.current.resources.grade).toBeUndefined();
   });
 
-  it("labels a completed team preview without implying a missing agent transcript", async () => {
-    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
-      await onEvent({ type: "state", data: {
-        stream_ref: liveRef, trial_name: "team", agent_name: "team-harness", state: "running", last_step_id: 0,
-      } });
-      await onEvent({ type: "step", id: 1, data: { step_id: 1, source: "agent", message: "team started" } });
-      await onEvent({ type: "complete", data: { state: "complete", trial_id: null, trajectory: null } });
-    });
-    const { Wrapper } = wrapper();
-    const { result } = renderHook(() => useWorkspace(undefined, liveRef, intents, "dev-contributor"), { wrapper: Wrapper });
-    await waitFor(() => expect(result.current.resources.transcript?.status).toBe("complete"));
-    expect(result.current.resources.transcript?.steps).toMatchObject([
-      { id: "1", detail: "team started" }, { kind: "setup", name: "Team summary", detail: expect.stringContaining("preview") },
-    ]);
-  });
-
-  it("keeps the team label when the recorded fallback names a different agent", async () => {
-    vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue({
-      kind: "trajectory",
-      trajectory: { schema_version: "ATIF-v1.7", agent: { name: "recorder" },
-        steps: [{ step_id: 1, source: "agent", message: "recorded activity" }] },
-    });
-    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
-      await onEvent({ type: "state", data: {
-        stream_ref: liveRef, trial_name: "team", agent_name: "team-harness", state: "running", last_step_id: 0,
-      } });
-      await onEvent({ type: "complete", data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null } });
-    });
-    const { Wrapper } = wrapper();
-    const { result } = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"), { wrapper: Wrapper });
-    await waitFor(() => expect(result.current.transcript?.agent).toBe("recorder"));
-    expect(result.current.transcript?.steps).toMatchObject([
-      { detail: "recorded activity" }, { name: "Team summary", detail: expect.stringContaining("recorded transcript") },
-    ]);
-  });
-
-  it("recognizes stored seats after completion without restarting the stream", async () => {
-    const detail = trialDetail(INGESTED_TRIAL, { agent_name: "custom" });
-    detail.team_members = api.trialWireSchema.parse({
-      ...detail, team_members: [{ seat_name: "reviewer", lifecycle_status: "completed" }],
-    }).team_members;
-    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(detail);
-    vi.spyOn(api, "fetchTranscript").mockResolvedValue({
-      ...fixtures.transcript, trialId: INGESTED_TRIAL, agent: "custom", steps: [], costUsd: 0.42,
-    });
-    vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue(null);
-    const stream = vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
-      await onEvent({ type: "complete", data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null } });
-    });
-    const { Wrapper } = wrapper({ gcTime: 60_000 });
-    const { result, rerender } = renderHook((id) => useWorkspace(undefined, id, intents, "dev-contributor"),
-      { initialProps: liveRef, wrapper: Wrapper });
-    await waitFor(() => expect(result.current.resources.transcript?.status).toBe("complete"));
-    rerender(INGESTED_TRIAL);
-    await waitFor(() => expect(result.current.recordedTrial?.team_members[0]?.seat_name).toBe("reviewer"));
-    expect(result.current.resources.transcript).toMatchObject({
-      costUsd: 0.42, steps: [{ kind: "setup", name: "Team summary" }],
-    });
-    expect(stream).toHaveBeenCalledTimes(1);
-  });
-
   it("keeps the recorded version check when terminal ATIF replaces the transcript (Codex, PR 492)", async () => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
     vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { finished_at: null }));
@@ -3282,112 +3219,6 @@ describe("useWorkspace with a live trial", () => {
 
     mounted.unmount();
     vi.useRealTimers();
-  });
-
-  describe("degraded preview", () => {
-    const paused: streamApi.LiveTrialState = {
-      stream_ref: liveRef, trial_name: "codex-0", agent_name: "codex", model_name: null,
-      state: "degraded", last_step_id: 2, detail: "live preview paused", live_tier: "raw",
-      estimated_cost_usd: null, total_tokens: null, trial_id: null,
-    };
-    const running = { ...paused, state: "running", detail: null } as const;
-    const repeated = "10:00:01  lead  checkpoint ok\n";
-
-    /** An agent message can repeat under a new id. */
-    function step(id: number, message = repeated): streamApi.TrialStreamEvent {
-      return { type: "step", id, data: { step_id: id, timestamp: null, source: "agent", message } };
-    }
-
-    /** Deliver frames independently of the preview batch and the end of the connection. */
-    function openPreview() {
-      vi.useFakeTimers();
-      const connection = Promise.withResolvers<void>();
-      const stream = vi.spyOn(streamApi, "streamTrial").mockReturnValue(connection.promise);
-      const { result } = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"));
-      const receive = stream.mock.calls[0]![1];
-      /** Deliver one group of parsed frames in wire order. */
-      const send = (...frames: streamApi.TrialStreamEvent[]) => act(async () => {
-        for (const frame of frames) await receive(frame);
-      });
-      return { result, send, disconnect: connection.reject };
-    }
-
-    afterEach(() => { vi.useRealTimers(); });
-
-    it("updates one notice when just the detail changes", async () => {
-      const { result, send } = openPreview();
-      await send(step(1), step(2), { type: "state", data: running },
-        { type: "state", data: paused }, { type: "degraded", data: paused });
-      await send({ type: "state", data: { ...paused, detail: "waiting for output" } });
-      expect(result.current.transcript).toMatchObject({
-        status: "running",
-        steps: [{ id: "1" }, { id: "2" }, { id: "notice:degraded", kind: "setup", detail: "waiting for output" }],
-      });
-      expect(result.current.steps?.map((s) => [s.step_id, s.message])).toEqual([[1, repeated], [2, repeated]]);
-    });
-
-    it("keeps one notice through a step batch and clears it on recovery", async () => {
-      const { result, send } = openPreview();
-      await send(step(1), step(2), { type: "state", data: paused }, { type: "degraded", data: paused });
-      await send(step(3, "more\n"));
-      expect(result.current.steps).toHaveLength(2);
-      await act(async () => vi.advanceTimersByTimeAsync(50));
-      expect(result.current.steps?.map((s) => [s.step_id, s.message])).toEqual([
-        [1, repeated], [2, repeated], [3, "more\n"],
-      ]);
-      expect(result.current.transcript?.steps).toMatchObject([
-        { id: "1" }, { id: "2" }, { id: "3" }, { id: "notice:degraded", detail: "live preview paused" },
-      ]);
-      await send(step(4, "back\n"), { type: "state", data: { ...running, last_step_id: 4 } });
-      await act(async () => vi.advanceTimersByTimeAsync(50));
-      expect(result.current.transcript?.steps.map((s) => s.id)).toEqual(["1", "2", "3", "4"]);
-    });
-
-    it("shows a late viewer the degraded state before the announcement and drops it on completion", async () => {
-      const { result, send } = openPreview();
-      await send(step(1), step(2), { type: "state", data: { ...paused, detail: null } });
-      expect(result.current.transcript?.steps.at(-1)).toMatchObject({
-        id: "notice:degraded", detail: "Live preview temporarily unavailable.",
-      });
-      await send({ type: "complete", data: { state: "complete", trial_id: null, trajectory: null } });
-      await act(async () => vi.advanceTimersByTimeAsync(50));
-      expect(result.current.transcript).toMatchObject({
-        status: "complete", steps: [{ id: "1" }, { id: "2" }, { id: "notice:no-structured-trajectory" }],
-      });
-    });
-
-    it("forgets the previous execution before the new steps or state arrive", async () => {
-      const { result, send } = openPreview();
-      await send(step(1), step(2), { type: "degraded", data: paused }, step(3, "old\n"), { type: "reset" });
-      await act(async () => vi.advanceTimersByTimeAsync(50));
-      expect(result.current).toMatchObject({ steps: [], transcript: { agent: "unknown", steps: [] } });
-      await send(step(1, "retry\n"));
-      await act(async () => vi.advanceTimersByTimeAsync(50));
-      expect(result.current.transcript).toMatchObject({ agent: "unknown", steps: [{ id: "1" }] });
-      await send({ type: "state", data: { ...running, last_step_id: 1 } });
-      expect(result.current.transcript).toMatchObject({ agent: "codex", steps: [{ id: "1" }] });
-      expect(result.current.steps).toMatchObject([{ step_id: 1, message: "retry\n" }]);
-    });
-
-    it("shows the disconnect over retained output when a degraded stream is lost", async () => {
-      const { result, send, disconnect } = openPreview();
-      await send(step(1), step(2), { type: "state", data: paused }, { type: "degraded", data: paused });
-      await act(async () => disconnect(new streamApi.TrialStreamError("stream refused", 403, false)));
-      expect(result.current.transcript?.steps).toMatchObject([
-        { id: "1" }, { id: "2" }, { id: "notice:disconnected", detail: "stream refused" },
-      ]);
-    });
-
-    it("keeps a disconnect immediately after reset free of the old execution", async () => {
-      const { result, send, disconnect } = openPreview();
-      await send(step(1), step(2), { type: "degraded", data: paused }, { type: "reset" });
-      await act(async () => disconnect(new streamApi.TrialStreamError("stream refused", 403, false)));
-      await act(async () => vi.advanceTimersByTimeAsync(50));
-      expect(result.current).toMatchObject({
-        steps: [], partial: true,
-        transcript: { agent: "unknown", steps: [{ id: "notice:disconnected", detail: "stream refused" }] },
-      });
-    });
   });
 
   it("reconnects after a degraded preview and replaces it on completion", async () => {

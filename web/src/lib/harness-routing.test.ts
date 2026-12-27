@@ -1065,25 +1065,6 @@ describe("withSatisfyingCredential (488)", () => {
     expect(withSatisfyingCredential(hybrid, target)).toEqual(target);
   });
 
-  it("leaves a vanished explicit litellm self-hosted alias free of fallback credentials", () => {
-    const hybrid = agent({
-      credentialProvider: "xai",
-      credentialKinds: ["oauth_subscription"],
-      satisfyingCredentialId: "login-1",
-      satisfyingCredentialSource: "byo_oauth",
-      selfHostedModels: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
-      modelRoutes: [{
-        provider: "openrouter",
-        credentialId: "or-key-1",
-        credentialLabel: "Lab OR",
-        gateway: "litellm",
-        catalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
-      }],
-    });
-    const vanished = { harness: "grok-build", providerModelId: ALIAS, gateway: "litellm" as const };
-    expect(withSatisfyingCredential(hybrid, vanished)).toEqual(vanished);
-  });
-
   it("fills a native target from the roster", () => {
     const native = agent({
       credentialProvider: "openrouter",

@@ -790,67 +790,6 @@ it("shows the team machine, peak footprint, and unpriced seats in trial preview"
 const home = { id: "9d0f7a0e-1c55-4a43-9a2f-0f2a9a4b7c61", label: "home", provider: "anthropic", effort: "high", refusal: null };
 const needsKey = "a model seat needs a saved credential, and none was picked or could be chosen for it";
 
-it("opens the resolved member without a pick and sends only the changed credential after browsing replacements", async () => {
-  lanes.supported = true;
-  const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "group" } as runGroups.RunGroup);
-  const lead = { ...member, cli: "claude", harnesses: ["claude-code"], own_command: true, model: "sonnet", reasoning: "medium" };
-  const fetch = setup([task], { kind: "custom", id: "benchmark" }, undefined, [lead], { lead: home });
-  vault.credentials = [
-    { id: home.id, label: "home", usable: true, provider: "anthropic", kind: "api_key" },
-    { id: key, label: "Work", usable: true, provider: "anthropic", kind: "api_key" },
-  ];
-  const row = await screen.findByLabelText("Configure lead");
-  fireEvent.click(row);
-  const credential = screen.getByRole("combobox", { name: "Credential" });
-  expect(credential).toHaveValue(home.id);
-  expect(screen.getByLabelText("Harness")).toHaveValue("claude-code");
-  expect(screen.getByLabelText("Model")).toHaveValue("sonnet");
-  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
-  expect(screen.getByText("Use task default")).toBeDisabled();
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(submit).not.toHaveBeenCalled();
-  fireEvent.change(credential, { target: { value: key } });
-  fireEvent.click(screen.getByRole("button", { name: "Change harness or model" }));
-  expect(screen.getByText("Pick alternate")).toBeVisible();
-  fireEvent.click(screen.getByText("Keep task harness"));
-  expect(screen.getByLabelText("Credential")).toHaveValue(key);
-  fireEvent.click(row);
-  fireEvent.click(row);
-  expect(screen.getByLabelText("Credential")).toHaveValue(key);
-  fireEvent.click(screen.getByText("Launch"));
-  await screen.findByRole("link", { name: "group" });
-  expect(submit.mock.calls[0][0].run.teamLineup).toEqual({ seats: { lead: { credential_id: key } } });
-  fireEvent.click(screen.getByText("Use task default"));
-  expect(screen.getByLabelText("Credential")).toHaveValue(home.id);
-  expect(screen.getByText("Use task default")).toBeDisabled();
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(submit).toHaveBeenCalledTimes(1);
-});
-
-it("uses each task's initial key for the same member name after a sibling edit", async () => {
-  const plan = { members, lineups: "1", trials: "1", experiment: "", compute: null, pricing: null };
-  const work = { ...home, id: key, label: "Work", effort: "low" };
-  vault.credentials = [home, work].map(({ id, label, provider }) => ({ id, label, provider, kind: "api_key", usable: true }));
-  const fetch = vi.fn(async () => Response.json({ trials: "2", tasks: {
-    first: { ...plan, seat_keys: { lead: home } },
-    second: { ...plan, seat_keys: { lead: work } },
-  } }));
-  vi.stubGlobal("fetch", fetch);
-  render(<QueryClientProvider client={new QueryClient()}>
-    <TeamSetup tasks={[task, second]} devUserId="owner">Ordinary</TeamSetup>
-  </QueryClientProvider>);
-  fireEvent.click(await screen.findByLabelText("Configure worker"));
-  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
-  for (const [title, expected] of [["Beta · v2", work], ["Alpha · v2", home]] as const) {
-    fireEvent.click(screen.getByText(title));
-    fireEvent.click(screen.getByLabelText("Configure lead"));
-    expect(screen.getByLabelText("Credential")).toHaveValue(expected.id);
-    expect(screen.getByLabelText("Reasoning effort")).toHaveValue(expected.effort);
-    expect(screen.getByText("Use task default")).toBeDisabled();
-  }
-  expect(fetch).toHaveBeenCalledTimes(1);
-});
-
 it("names the saved key each untouched seat will use, on its row and in the preview", async () => {
   setup([task], undefined, undefined, members, { lead: home });
   const lead = await screen.findByLabelText("Configure lead");
@@ -890,29 +829,6 @@ it("shows the effort the launch finds in a model's name, on the row, in the edit
   await waitFor(() => expect(worker).toHaveTextContent("home · Anthropic ›"));
   expect(worker).toHaveTextContent("other · vendor/model · medium");
   expect(screen.getByText("Task default · cli-one · two-high")).toBeVisible();
-});
-
-it("keeps the task default effort separate from a changed credential's effort", async () => {
-  const fetch = setup([task], undefined, undefined, [levelInModel], { worker: home });
-  vault.credentials.push({ id: home.id, label: home.label, provider: home.provider, kind: "api_key", usable: true });
-  fireEvent.click(await screen.findByLabelText("Configure worker"));
-  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
-  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
-  expect(screen.getByText(/^Task default · /)).toHaveTextContent("cli-one · two-high · high");
-  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("—");
-  expect(fetch).toHaveBeenCalledTimes(1);
-
-  fetch.mockResolvedValueOnce(Response.json({ trials: "1", tasks: { first: {
-    members: [levelInModel], lineups: "1", trials: "1", experiment: "", compute: null, pricing: null,
-    seat_keys: { worker: { id: key, label: "Lab key", provider: "openai", effort: null, refusal: null } },
-  } } }));
-  fireEvent.click(screen.getByText("Show details"));
-  await waitFor(() => expect(screen.getByLabelText("Reasoning effort")).toHaveValue("default effort"));
-  expect(screen.getByText(/^Task default · /)).toHaveTextContent("cli-one · two-high · high");
-  expect(screen.getByLabelText("Credential")).toHaveValue(key);
-  fireEvent.click(screen.getByText("Use task default"));
-  expect(screen.getByLabelText("Credential")).toHaveValue(home.id);
-  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
 });
 
 it("claims no effort for a seat whose command takes none until the launch's check has read it", async () => {

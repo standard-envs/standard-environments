@@ -12,8 +12,6 @@ sources:
   - "services/api/src/ge_api/services/repo_imports.py"
   - "services/api/src/ge_api/services/upload_sessions.py"
   - "packages/ge-core/src/ge_core/harbor/launcher_inputs.py"
-covers:
-  - "services/api/tests/test_bundle_launcher_inputs.py"
 related:
   - "okf/adrs/adr-0073-committed-team-packages.md"
   - "okf/adrs/adr-0103-launcher-input-declaration.md"

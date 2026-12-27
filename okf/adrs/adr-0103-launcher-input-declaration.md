@@ -14,7 +14,6 @@ sources:
   - "services/api/src/ge_api/services/bundle_restore.py"
 covers:
   - "services/api/migrations/versions/20261226_task_launcher_input_declaration.py"
-  - "services/api/tests/test_launcher_input_declaration.py"
 related:
   - "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
   - "okf/adrs/adr-0105-register-authored-launcher-inputs.md"

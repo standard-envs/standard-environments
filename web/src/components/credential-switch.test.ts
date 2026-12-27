@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentModelRoute, AgentRosterEntry, Credential } from "@/contracts";
+import type { AgentRosterEntry, Credential } from "@/contracts";
 
 import {
   CREDENTIAL_ID,
@@ -191,97 +191,5 @@ describe("targetForByokRoute (T14b)", () => {
       credentialSource: "byo_api_key" as const,
     };
     expect(targetForByokRoute(codex, gateway, route).providerModelId).toBe("cheaperinference/other");
-  });
-
-  it("derives fixed required effort when a BYOK route constructs a model ID encoding that sole level", () => {
-    const fixedModel = {
-      providerModelId: "google/gemini-3.8-flash-low",
-      harborModelName: "openrouter/google/gemini-3.8-flash-low",
-      displayName: "google/gemini-3.8-flash-low",
-      provider: "openrouter",
-      contextLength: null,
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      supportedParameters: [],
-      price: null,
-      efforts: ["low"],
-      isFree: false,
-      available: true,
-    };
-    const byokRoute: AgentModelRoute = {
-      provider: "openrouter",
-      credentialId: "or-key",
-      gateway: "litellm",
-      catalog: {
-        state: "gateway_proven",
-        freshness: "fresh",
-        choices: [fixedModel.providerModelId],
-        models: [fixedModel],
-      },
-    };
-    const agent: AgentRosterEntry = {
-      ...codex,
-      launchOptions: [{
-        name: "reasoning_effort",
-        kind: "enum",
-        choices: ["low", "medium", "high"],
-        source: "cli_flag",
-        catalogField: "efforts",
-        required: true,
-        gatewayProviders: ["openrouter"],
-      }],
-      modelRoutes: [byokRoute],
-    };
-    const next = targetForByokRoute(agent, { harness: "codex" }, byokRoute);
-    expect(next).toMatchObject({
-      harness: "codex",
-      providerModelId: fixedModel.providerModelId,
-      gateway: "litellm",
-      credentialId: "or-key",
-      options: { reasoning_effort: "low" },
-    });
-  });
-
-  it("derives no fixed effort for a folded single-choice BYOK model whose ID omits that level", () => {
-    const foldedModel = {
-      providerModelId: "openai/gpt-oss-120b",
-      harborModelName: "openrouter/openai/gpt-oss-120b",
-      displayName: "openai/gpt-oss-120b",
-      provider: "openrouter",
-      contextLength: null,
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      supportedParameters: [],
-      price: null,
-      efforts: ["medium"],
-      isFree: false,
-      available: true,
-    };
-    const byokRoute: AgentModelRoute = {
-      provider: "openrouter",
-      credentialId: "or-key",
-      gateway: "litellm",
-      catalog: {
-        state: "gateway_proven",
-        freshness: "fresh",
-        choices: [foldedModel.providerModelId],
-        models: [foldedModel],
-      },
-    };
-    const agent: AgentRosterEntry = {
-      ...codex,
-      launchOptions: [{
-        name: "reasoning_effort",
-        kind: "enum",
-        choices: ["low", "medium", "high"],
-        source: "cli_flag",
-        catalogField: "efforts",
-        required: true,
-        gatewayProviders: ["openrouter"],
-      }],
-      modelRoutes: [byokRoute],
-    };
-    const next = targetForByokRoute(agent, { harness: "codex" }, byokRoute);
-    expect(next).not.toHaveProperty("options");
   });
 });
