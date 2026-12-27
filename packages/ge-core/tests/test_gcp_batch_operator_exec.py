@@ -36,18 +36,21 @@ from ge_core.gcp_batch.manifest import (
     OperatorApproval,
     PhaseManifest,
     SecretPayload,
+    usage_object,
 )
 from ge_core.gcp_batch.operator_exec import (
     OperatorLaunch,
     pull_operator,
     recover_operator,
 )
+from ge_core.gcp_batch.registry import ObservedLayerBytes, PullEvidence
 from ge_core.gcp_batch.runner import (
     HostedTeamImage,
     PhaseSetupError,
     _operator_submission,
     run_phase,
 )
+from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.image_sources import ImageSourceError
 from ge_core.live.watcher import TrialWatcher
@@ -498,7 +501,15 @@ async def test_regrade_stages_the_verifier_and_pins_its_judge(
         "ge_core.gcp_batch.runner.put_run_tree",
         AsyncMock(return_value=Mock(digest="sha256:" + "a" * 64, size_bytes=1)),
     )
-    stage = Mock()
+
+    def cached(images: dict[str, str]) -> list[PullEvidence]:
+        """Staged pins are cached, but the operator pull is separate."""
+        return [
+            PullEvidence(ref, "linux/amd64", None, frozenset())
+            for ref in images.values()
+        ]
+
+    stage = Mock(side_effect=cached)
     await run_phase(
         job_id=JOB,
         phase=BatchPhase.GRADER,
@@ -508,8 +519,18 @@ async def test_regrade_stages_the_verifier_and_pins_its_judge(
         secret=secret,
         runner_image=RUNNER,
         stage=stage,
+        usage=Mock(stop=AsyncMock(return_value=PhaseUsage())),
+        observe_registry=AsyncMock(return_value=ObservedLayerBytes({}, frozenset())),
         collect_image_digests=Mock(return_value={}),
     )
+    [payload] = [
+        call.args[1]
+        for call in named.write.await_args_list
+        if call.args[0] == usage_object(JOB, BatchPhase.GRADER)
+    ]
+    usage = PhaseUsage.model_validate_json(payload)
+    assert usage.registry_pull_bytes is None
+    assert usage.registry_pull_bytes_by_region is None
     assert [c.args[0] for c in stage.call_args_list] == [sidecar, {"grade:1": VERIFIER}]
     assert not any(c.args[:2] == ("buildx", "build") for c in builds.await_args_list)
     [request] = written

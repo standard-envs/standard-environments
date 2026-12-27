@@ -244,8 +244,9 @@ observation cannot roll back a compute close; missing stays `NULL` distinct from
 measured `0`, and a map-only `registry_pull_bytes_by_region` does not populate
 `registry_pull_bytes`. No `transfer_usage_events` are written from VM-reported totals because the
 shared Batch VM identity can overwrite `jobs/` objects and a privileged VM controls its
-own usage file (ADR-0036, TM-27, [STA-987](https://linear.app/standard-environments/issue/STA-987)). Phase collection of these counters is
-tracked separately in STA-988, and VM transfer billing waits on an authenticated source.
+own usage file (ADR-0036, TM-27, [STA-987](https://linear.app/standard-environments/issue/STA-987)). The Batch runner fills these counters
+in each phase's `usage.json` (STA-988, `two-vm-gcp-batch.md`), and VM transfer billing
+waits on an authenticated source.
 
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked
