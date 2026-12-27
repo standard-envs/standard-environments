@@ -25,6 +25,8 @@ __all__ = [
     "declared_names",
     "env_quoted",
     "login_texts",
+    "launcher_gateway_env_names",
+    "seat_login_names",
     "start_env_text",
 ]
 
@@ -88,6 +90,21 @@ def declared_names(example: str) -> tuple[DeclaredName, ...]:
         *(DeclaredName(name, optional=False) for name in live),
         *(DeclaredName(name, optional=True) for name in rest if name not in live),
     )
+
+
+def seat_login_names(seat: str) -> tuple[str, str, str]:
+    """Return the launcher names for a seat's address, key and auth mode."""
+    prefix = "TEAM_SEAT_" + re.sub("[^A-Z0-9]", "_", seat.upper())
+    return f"{prefix}_URL", f"{prefix}_KEY", f"{prefix}_AUTH"
+
+
+def launcher_gateway_env_names(launch: Mapping[str, Any]) -> set[str]:
+    """The private variable names a launch's frozen gateway seats receive."""
+    return {
+        name
+        for seat in launch.get("gateway_seats", {})
+        for name in seat_login_names(seat)
+    }
 
 
 def env_quoted(value: str) -> str:

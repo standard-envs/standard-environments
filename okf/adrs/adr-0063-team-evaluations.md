@@ -81,6 +81,8 @@ agents'. A seat's picker offers no compaction checkbox, since a team launch sets
 trial preview then show the model's own name and the server where another seat shows a key.
 Outside `start.sh` mode, the planner renders one shared model settings and Studio load editor per selected self-hosted alias across the team tasks and judge, stays mounted across seat and task switches, verifies Studio saves and alias refreshes before submitting a new batch, and blocks submission on active reloads or unsaved non-Studio sampling edits.
 Restore the same version and lineup on retry with fresh external state.
+In `start.sh` mode the existing team picker also offers an eligible seat's saved
+gateway API keys using the package's start-env response ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)).
 
 ## Implementation boundary
 

@@ -2612,6 +2612,18 @@ async def retry_agent_job(
             admission=model_admission,
             refusal=JobSubmissionRefused,
         )
+    elif (source.harbor_job_config.get(START_SH_KEY) or {}).get("gateway_seats"):
+        from ge_api.services.team_submission import freeze_launcher_seats
+
+        await freeze_launcher_seats(
+            session,
+            replacement,
+            lifecycle=gateway_route_lifecycle,
+            catalogs=catalogs,
+            admission=model_admission,
+            own_keys=get_settings().cheaperinference_byok_enabled,
+            retry=True,
+        )
     if draft_run is not None:
         try:
             session.add(
@@ -6060,6 +6072,17 @@ async def submit_task_job(
     # here, no caller reads a server default before the flush, and RETURNING fills it.
     flush = flush or prepared_route is not None or draft_revision_id is not None
     try:
+        if start_sh and start_sh.get("gateway_seats"):
+            from ge_api.services.team_submission import freeze_launcher_seats
+
+            await freeze_launcher_seats(
+                session,
+                job,
+                lifecycle=gateway_lifecycle,
+                catalogs=catalogs,
+                admission=model_admission,
+                own_keys=cheaperinference_byok_enabled,
+            )
         if flush:
             await session.flush()
     except BaseException:

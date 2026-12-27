@@ -282,9 +282,9 @@ refuses it for one that takes a sign-in only (grok-build, antigravity-cli) (STA-
 choice with its saved model list. It can coexist with the provider's other
 sign-ins. Claude Code offers the Anthropic proxy and Antigravity CLI offers the
 Antigravity proxy, including Claude IDs that Antigravity owns. A provider
-without a dedicated CLI, such as DeepSeek, also appears on compatible
-native clients that use its protocol. Generic clients retain explicit
-provider choices. The roster and analysis picker use `offers_proxy`.
+without a dedicated CLI, such as DeepSeek, also appears on compatible launch clients.
+The run roster and team admission use `launch_proxy_supported`. Plugin and analysis
+choices use `offers_proxy`. Antigravity's own proxy lists native model IDs.
 The selector labels the credential and shows only known capabilities.
 A Codex listing includes visible models only. ID-only listings omit image,
 audio and realtime endpoints identified by the proxy catalog filter.

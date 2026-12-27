@@ -276,6 +276,7 @@ class ModelProvider:
     #: The account sets the models, not the release, so a pinned read adds the
     #: current list.
     models_follow_account: bool = False
+    native_models_only: bool = False
     disabled_reason: str | None = None
     delivery: DeliveryMode = DeliveryMode.NATIVE
     #: Outer litellm-native provider this row's judge route wraps, when its
@@ -634,6 +635,7 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
                 effort_suffix_pattern=AGY_EFFORT_SUFFIX_PATTERN,
                 models_follow_account=True,
+                native_models_only=True,
             ),
             ModelProvider(
                 id="grok",

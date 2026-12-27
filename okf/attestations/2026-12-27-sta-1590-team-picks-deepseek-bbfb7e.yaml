@@ -1,0 +1,49 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:21.325154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against be49e58bd and searched these notes for start_sh, launcher, SecretPayload and the per-job secret name. Their other sections were not re-read."
+  details: "The changed run-submission passages describe GCP Batch launcher gateway bindings and the separate grader secret."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:21.325154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against be49e58bd and searched these notes for start_sh, launcher, SecretPayload and the per-job secret name. Their other sections were not re-read."
+  details: "The changed run-submission passages describe GCP Batch launcher gateway bindings and the separate grader secret."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:21.325154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against be49e58bd and searched these notes for start_sh, launcher, SecretPayload and the per-job secret name. Their other sections were not re-read."
+  details: "The changed run-submission passages describe GCP Batch launcher gateway bindings and the separate grader secret."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:21.325154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against be49e58bd and searched these notes for start_sh, launcher, SecretPayload and the per-job secret name. Their other sections were not re-read."
+  details: "The changed run-submission passages describe GCP Batch launcher gateway bindings and the separate grader secret."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:21.325154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against be49e58bd and searched these notes for start_sh, launcher, SecretPayload and the per-job secret name. Their other sections were not re-read."
+  details: "The changed run-submission passages describe GCP Batch launcher gateway bindings and the separate grader secret."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:23.981173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Located gcp_batch/client.py in these notes and searched their text for ensure_secret, SecretPayload and start_sh. Compared that client diff against be49e58bd. Other sections were not re-read."
+  details: "The Batch client gains a held-version-only IAM binding path for launcher grading. The charging and review runner notes name the same module."
+- note: "okf/architectures/review-runners.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:23.981173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Located gcp_batch/client.py in these notes and searched their text for ensure_secret, SecretPayload and start_sh. Compared that client diff against be49e58bd. Other sections were not re-read."
+  details: "The Batch client gains a held-version-only IAM binding path for launcher grading. The charging and review runner notes name the same module."

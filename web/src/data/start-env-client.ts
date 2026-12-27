@@ -9,7 +9,8 @@ export type StartEnvOptions = {
   names: { name: string; optional: boolean }[];
   logins: { credential_id: string; label: string; part: LoginPart }[];
   /** The harnesses and programs whose agent each login can go to. */
-  agent_logins: { credential_id: string; clis: string[] }[];
+  agent_logins: { credential_id: string; clis: string[]; gateway_clis?: string[] }[];
+  gateway_seats?: string[];
   /** The names that give the package's judge each login its grader can reach. */
   judge_logins: { credential_id: string; env: StartEnv }[];
   /** Whether the platform's own grader can grade this version's default start.sh run. */

@@ -19,6 +19,12 @@ export function loginGoesTo(logins: AgentLogins, credentialId: string, cli?: str
   return logins.some((login) => login.credential_id === credentialId && cli !== undefined && login.clis.includes(cli));
 }
 
+/** Whether the saved key can fund this named seat through the gateway. */
+export function gatewayLoginGoesTo(offer: StartEnvOptions, name: string, credentialId: string, cli: string): boolean {
+  return Boolean(offer.gateway_seats?.includes(name) && offer.agent_logins.some((login) =>
+    login.credential_id === credentialId && login.gateway_clis?.includes(cli)));
+}
+
 /** The effort an agent on its own CLI keeps when none is picked: the package's, unless it goes with the model's name. */
 function keptEffort(pick: RunTargetSelection, seat: Seat): string | undefined {
   const inName = !seat.reasoning_in_command && seat.model?.endsWith(`-${seat.reasoning}`);
@@ -37,16 +43,19 @@ function startShRun(pick: RunTargetSelection, seat: Seat, model?: AgentCatalogMo
 
 /** The model a pick names, in the list of its login. */
 function pickedModel(row: AgentRosterEntry, pick: RunTargetSelection): AgentCatalogModel | undefined {
-  return pickedCatalogModel(agentForCredential(row, pick.credentialId), pick, false);
+  return pickedCatalogModel(agentForCredential(row, pick.gateway ? undefined : pick.credentialId), pick, Boolean(pick.gateway));
 }
 
-/** A harness without what start.sh never sees: the routes our own gateway serves, and every option but effort. The
- *  effort list of a *pick* on it holds what the site takes, and says what the *seat* runs at while none is picked. */
-export function startShRow(row: AgentRosterEntry, pick?: RunTargetSelection, seat?: Seat): AgentRosterEntry {
+/** A harness with the saved gateway routes and effort choices the package can use. */
+export function startShRow(row: AgentRosterEntry, pick?: RunTargetSelection, seat?: Seat, offer?: StartEnvOptions): AgentRosterEntry {
   const { modelCatalog, routing, launchOptions } = row;
   const effort = launchOptions?.filter((option) => option.name === EFFORT_OPTION);
+  const modelRoutes = row.modelRoutes?.filter(({ credentialId }) => credentialId && (
+    offer && seat ? gatewayLoginGoesTo(offer, seat.name, credentialId, row.name)
+      : pick?.gateway && pick.credentialId === credentialId
+  ));
   const shown = {
-    ...row, gatewayModels: undefined, selfHostedModels: undefined, modelRoutes: undefined,
+    ...row, gatewayModels: undefined, selfHostedModels: undefined, modelRoutes,
     routing: { ...routing, gatewaySmokeProven: false }, launchOptions: effort,
     // Our gateway's own list says nothing of what the package's login serves.
     modelCatalog: modelCatalog.state === "gateway_proven" ? { state: "unknown" as const, choices: [] } : modelCatalog,
@@ -77,8 +86,8 @@ export function startShRow(row: AgentRosterEntry, pick?: RunTargetSelection, sea
 export function startShRefusal(
   row: AgentRosterEntry | undefined, pick: RunTargetSelection, seat: Seat, refusalFor: (targets: RunTargetSelection[]) => string | null,
 ): string | null {
-  const agent = row && agentForCredential(startShRow(row, pick), pick.credentialId);
-  const model = agent && pickedCatalogModel(agent, pick, false);
+  const agent = row && agentForCredential(startShRow(row, pick), pick.gateway ? undefined : pick.credentialId);
+  const model = agent && pickedModel(agent, pick);
   /** What the site answers to one target. */
   const ask = (target: RunTargetSelection) => refusalFor([target]) ?? (agent ? launchOptionRefusal(agent, target, model) : null);
   const refusal = ask(pick);
@@ -88,29 +97,33 @@ export function startShRefusal(
 
 /** A pick as start.sh can take it. One on our own gateway is none, and a login that cannot go to the
  *  agent is left out, but one that stopped being usable stays, so its row says so. */
-function startShPick(pick: SeatPick, cli: string, logins: AgentLogins, vault?: readonly Credential[]): SeatPick | undefined {
+function startShPick(pick: SeatPick, seat: Seat, offer: StartEnvOptions, vault?: readonly Credential[]): SeatPick | undefined {
   const { credentialId } = pick;
-  const goes = !credentialId || loginGoesTo(logins, credentialId, "harness" in pick ? pick.harness : cli) ||
-    !vault?.find((item) => item.id === credentialId)?.usable;
-  if (!("harness" in pick)) return goes ? pick : undefined;
-  if (pick.gateway || isSelfHostedAlias(pick.providerModelId ?? "")) return undefined;
+  const cli = "harness" in pick ? pick.harness : seat.cli;
+  const gateway = credentialId && gatewayLoginGoesTo(offer, seat.name, credentialId, cli);
+  const stale = credentialId && !vault?.find((item) => item.id === credentialId)?.usable;
+  const goes = !credentialId || loginGoesTo(offer.agent_logins, credentialId, cli) || stale;
+  if (!("harness" in pick)) return goes || gateway ? pick : undefined;
+  const holdsGateway = gateway || (stale && offer.gateway_seats?.includes(seat.name));
+  if (isSelfHostedAlias(pick.providerModelId ?? "") || (pick.gateway && !holdsGateway)) return undefined;
   const effort = pick.options?.[EFFORT_OPTION];
   return {
     harness: pick.harness,
     ...(pick.providerModelId && { providerModelId: pick.providerModelId }),
     ...(pick.modelFreshness && { modelFreshness: pick.modelFreshness }),
-    ...(credentialId && goes && { credentialId, credentialSource: pick.credentialSource }),
+    ...(credentialId && (goes || (gateway && pick.gateway)) && { credentialId, credentialSource: pick.credentialSource }),
+    ...(pick.gateway && { gateway: pick.gateway, gatewayCatalogModel: pick.gatewayCatalogModel }),
     ...(effort !== undefined && { options: { [EFFORT_OPTION]: effort } }),
   };
 }
 
 /** A team's picks as start.sh can take them; an agent left with none keeps what its package says. */
 export function startShChoices(
-  { seats = {} }: Choices, members: readonly Seat[], logins: AgentLogins, vault?: readonly Credential[],
+  { seats = {} }: Choices, members: readonly Seat[], offer: StartEnvOptions, vault?: readonly Credential[],
 ): Choices {
-  const kept = members.flatMap(({ name, cli }) => {
-    const pick = Object.hasOwn(seats, name) && startShPick(seats[name], cli, logins, vault);
-    return pick ? [[name, pick] as const] : [];
+  const kept = members.flatMap((seat) => {
+    const pick = Object.hasOwn(seats, seat.name) && startShPick(seats[seat.name], seat, offer, vault);
+    return pick ? [[seat.name, pick] as const] : [];
   });
   return kept.length ? { seats: Object.fromEntries(kept) } : {};
 }

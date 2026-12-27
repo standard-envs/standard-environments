@@ -2871,6 +2871,36 @@ class _Bindings(list):
         self.append(SimpleNamespace(role=role, members=list(members)))
 
 
+async def test_binding_an_existing_held_version_cannot_restore_a_deleted_secret():
+    """Cleanup can delete the resource between version validation and IAM access."""
+    from google.api_core.exceptions import NotFound
+
+    from ge_core.gcp_batch.client import SecretVersionMissing
+
+    client = GoogleSecretClient.__new__(GoogleSecretClient)
+    client._project = PROJECT
+    client._worker_email = "worker@example.test"
+    raw = Mock()
+    client._client = raw
+    version = f"projects/{PROJECT}/secrets/ge-job-test-grader/versions/1"
+    raw.access_secret_version.return_value = SimpleNamespace(
+        name=version, payload=SimpleNamespace(data=b"grader payload")
+    )
+    raw.get_iam_policy.side_effect = NotFound("cleanup removed the secret")
+    with pytest.raises(SecretVersionMissing):
+        await client.ensure_secret(
+            "ge-job-test-grader",
+            b"grader payload",
+            accessor="runner@example.test",
+            labels={},
+            existing_version=version,
+        )
+    raw.access_secret_version.assert_called_once_with(request={"name": version})
+    raw.create_secret.assert_not_called()
+    raw.add_secret_version.assert_not_called()
+    raw.set_iam_policy.assert_not_called()
+
+
 async def test_google_secret_ensure_reuses_only_an_exact_existing_payload() -> None:
     payload = b'{"credential":"opaque"}'
 

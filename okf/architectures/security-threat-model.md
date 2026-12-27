@@ -507,6 +507,11 @@ runner hands all their sign-ins to the one class that starts them there. They ru
 as the same user, so each agent can read the others' sign-ins. The grading VM reads the same
 secret and drops the agents' grants before it starts Harbor.
 
+A two-phase `start.sh` job with saved gateway seats stores the grader payload in a
+worker-only secret. After the agent phase finishes, the worker grants the saved runner
+identity access to the existing grader secret and retires all versions of the agent
+secret before placing the grader. The role keys remain scoped to the job and model.
+
 A privileged task with control of a shared runner also has its CAS read and list
 access (`infra/gcpbatch/main.tf`, `runner_cas_reader`). That includes retained
 `se traces push` files and manifests under digest keys. The plugin-run account

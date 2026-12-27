@@ -1248,12 +1248,12 @@ async def test_a_group_retry_checks_its_judge_again(
 async def test_group_jobs_and_retries_keep_separate_byok_routes(
     monkeypatch: pytest.MonkeyPatch, listed: Any
 ) -> None:
-    """Same-model Antigravity seats spend separate keys in every group attempt."""
+    """Same-model Pi seats spend separate keys in every group attempt."""
     context = _keyed(monkeypatch)
     monkeypatch.setattr(
         sys.modules[__name__],
         "TEAM",
-        TEAM.replace(b"codex", b"agy").replace(b'"sol"', b'"gpt-5"'),
+        TEAM.replace(b"codex", b"pi").replace(b'"sol"', b'"gpt-5"'),
     )
     for key in (WORKER_KEY, SPARE_KEY):
         monkeypatch.setitem(SAVED, key, saved(key, "openai", CredentialKind.API_KEY))
