@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: searched zero-display-sync.md with rg for recordWriteRefusal, useKeyRefusal, keyRefusal, WorkflowRepository, LoopSettings (only line 556 matched keyRefusal for useZeroRevocationGate); body outside line 556 was not re-read."
   details: "No changes to zero-revocation-gate.ts in this commit; opt-in persistWhenAbsent and useKeyRefusal remain isolated from useZeroRevocationGate."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1639-ui-lane-repository-controls"
+  at: "2026-12-27T08:29:08.855706Z"
+  kind: reread
+  status: pass
+  method: "Read updated Loop settings Target paragraph (lines 1025-1065) against workflow-repository.tsx:215-295 and loop-settings.tsx; rest of trace-data.md was not re-read."
+  details: "Qualified generation gating on normal success and inline failure separately from workflow access loss closing picker and clearing inline error from any generation."

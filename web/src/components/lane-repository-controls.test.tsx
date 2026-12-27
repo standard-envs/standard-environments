@@ -590,6 +590,7 @@ it("persists a retired-client 403 delivered across an unmount-to-remount gap thr
   const user = userEvent.setup();
   let releaseDelete!: (res: Response) => void;
   let folderStatus = 200;
+  let folder503Count = 0;
   let settingsStatus = 200;
 
   vi.stubGlobal(
@@ -602,7 +603,10 @@ it("persists a retired-client 403 delivered across an unmount-to-remount gap thr
         });
       }
       if (path === `/trace-folders/${WORKFLOW}`) {
-        if (folderStatus !== 200) return Response.json({ detail: "Unavailable" }, { status: folderStatus });
+        if (folderStatus !== 200) {
+          folder503Count += 1;
+          return Response.json({ detail: "Unavailable" }, { status: folderStatus });
+        }
         return Response.json(folderWire({ laneRepositories: { alpha: ALPHA_OWN_LINK } }));
       }
       if (path.startsWith(`/refinement/workflows/${WORKFLOW}/settings`)) {
@@ -617,9 +621,17 @@ it("persists a retired-client 403 delivered across an unmount-to-remount gap thr
     }),
   );
 
+  /** Keep production retry count on the test client while removing the 1s backoff delay for this folder query. */
+  function ZeroFolderRetryDelay() {
+    const client = useQueryClient();
+    client.setQueryDefaults(traceKeys.folder(OWNER, WORKFLOW), { retryDelay: 0 });
+    return null;
+  }
+
   const tree = (role: "contributor" | "admin", mounted: boolean) => (
     <IdentityProvider initialIdentity={{ userId: OWNER, displayName: "Owner", role, canReview: role === "admin" }}>
       <ViewerQueryClient>
+        <ZeroFolderRetryDelay />
         <LiveEventsProvider>
           {mounted ? <WorkflowSettingsView workflowId={WORKFLOW} lane="alpha" /> : <div data-testid="away" />}
         </LiveEventsProvider>
@@ -651,6 +663,7 @@ it("persists a retired-client 403 delivered across an unmount-to-remount gap thr
   view.rerender(tree("admin", false));
   view.rerender(tree("admin", true));
   expect(await screen.findByText("Could not load this workflow.")).toBeInTheDocument();
+  expect(folder503Count).toBe(2);
   expect(screen.queryByText("acme/alpha · skills")).toBeNull();
   expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
 });

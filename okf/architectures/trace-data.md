@@ -1049,9 +1049,10 @@ back to the workflow link (STA-1639). `linkWorkflowRepository` and `unlinkWorkfl
 values locally before calling `fetch`, and percent-encode non-blank values as `?lane=` while leaving
 server `clean_lane` validation to the API. `WorkflowRepository` serializes writes per
 `(userId, workflowId, lane)` across remounts and retired viewer clients through module-scoped queues
-backed by `WeakRef` handles so retired caches are not retained. Each write clears its originating
-control's saving state in `finally`, while reconciliation, picker close and error display remain gated
-on the latest queue generation. Missing-source `404` (`PUT` with detail other than `"Workflow not found"`),
+backed by `WeakRef` handles so retired caches are not retained. Each write clears its originating control's saving state in `finally`. On normal success or inline
+failure, reconciliation, picker close and inline error display stay gated on the latest queue
+generation. Workflow access loss (`401`, `403`, or workflow `404`) clears any inline error, closes
+the picker and persists or delivers the refusal even when an earlier queued write receives it. Missing-source `404` (`PUT` with detail other than `"Workflow not found"`),
 `422` and tree `409` errors stay inline. `activeSourceId` drops disconnected sources and disables new
 tree fetches on an empty source list while keeping prior tree failures retryable. `401`, `403` and
 workflow `404` refusals persist in `zero-revocation-gate` via
