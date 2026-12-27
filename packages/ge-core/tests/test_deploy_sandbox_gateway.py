@@ -16,6 +16,7 @@ REPO = "us-east1-docker.pkg.dev/test-project/sandbox-gateway"
 IMAGE = f"{REPO}/sandbox-gateway@sha256:" + "a" * 64
 OTHER_IMAGE = f"{REPO}/sandbox-gateway@sha256:" + "b" * 64
 AUDIENCE = "https://app.example.com"
+DEPLOYER = "deployer@app-test.iam.gserviceaccount.com"
 
 
 def _load():
@@ -45,6 +46,7 @@ def _fake_runner(
     boot_code: str = "401",
     dns_readback: list[str] | None = None,
     existing_instances: list[dict[str, str]] | None = None,
+    deny_grant: bool = False,
 ):
     """Return a runner recording gcloud calls and stdin scripts."""
     calls: list[tuple[list[str], str | None]] = []
@@ -61,6 +63,10 @@ def _fake_runner(
         """Dispatch fake gcloud responses in the order a rollout issues them."""
         nonlocal wait_idx
         calls.append((args, input_text))
+        if deny_grant and "add-iam-policy-binding" in args:
+            if check:
+                raise subprocess.CalledProcessError(1, args, stderr="grant denied")
+            return _proc(args, returncode=1, stderr="grant denied")
         if args[:3] == ["gcloud", "compute", "instance-templates"]:
             return _proc(
                 args,
@@ -113,6 +119,7 @@ def _deploy_kwargs(run: Any, **overrides: Any) -> dict[str, Any]:
     """Return baseline arguments for deploy()."""
     base: dict[str, Any] = {
         "project": "sandboxes-test",
+        "deployer_account": DEPLOYER,
         "zone": "us-east1-b",
         "template": "se-gateway-tpl-1",
         "group": "se-gateway-us-east1-b",
@@ -185,6 +192,23 @@ def test_deploy_verifies_health_identity_boot_and_dns_before_signalling_old() ->
     health_idx = next(
         i for i, (a, _) in enumerate(calls) if any("/healthz" in x for x in a)
     )
+    grants = [a for a, _ in calls if "add-iam-policy-binding" in a]
+    assert grants == [
+        [
+            "gcloud",
+            "compute",
+            "instances",
+            "add-iam-policy-binding",
+            new_name,
+            "--project=sandboxes-test",
+            "--zone=us-east1-b",
+            f"--member=serviceAccount:{DEPLOYER}",
+            "--role=roles/compute.osAdminLogin",
+            "--condition=None",
+            "--quiet",
+        ]
+    ]
+    assert create_idx < calls.index((grants[0], None)) < health_idx
     id_idx = next(
         i
         for i, (a, _) in enumerate(calls)
@@ -224,6 +248,22 @@ def test_deploy_verifies_health_identity_boot_and_dns_before_signalling_old() ->
     assert "print(token" not in script
     assert "Bearer" in script
     assert not any("Bearer" in arg for arg in calls[id_idx][0])
+
+
+def test_denied_login_grant_deletes_the_replacement_before_ssh() -> None:
+    """An instance IAM error rolls back the new VM before any SSH or cutover."""
+    mod = _load()
+    run, calls = _fake_runner(deny_grant=True)
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        mod.deploy(**_deploy_kwargs(run))
+
+    created = next(a[4] for a, _ in calls if a[3] == "create")
+    assert error.value.cmd[3:5] == ["add-iam-policy-binding", created]
+    assert [a[:5] for a, _ in calls if a[3] == "delete"] == [
+        ["gcloud", "compute", "instances", "delete", created]
+    ]
+    assert not any(a[2] in ("ssh", "instance-groups", "record-sets") for a, _ in calls)
 
 
 @pytest.mark.parametrize(
@@ -564,6 +604,8 @@ def test_default_ports_match_terraform_locals() -> None:
             [
                 "--project",
                 "p",
+                "--deployer-account",
+                DEPLOYER,
                 "--zone",
                 "us-east1-b",
                 "--group",
@@ -583,6 +625,7 @@ def test_default_ports_match_terraform_locals() -> None:
     finally:
         mod.deploy = original_deploy
     assert rc == 0
+    assert captured["deployer_account"] == DEPLOYER
     assert captured["inside_port"] == expected_inside
     assert captured["outside_port"] == expected_outside
 

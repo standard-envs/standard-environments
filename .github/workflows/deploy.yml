@@ -1168,6 +1168,7 @@ jobs:
           set -euo pipefail
           uv run --no-project python scripts/deploy_sandbox_gateway.py \
             --project "$SANDBOX_GATEWAY_PROJECT" \
+            --deployer-account "$GCP_DEPLOYER_SERVICE_ACCOUNT" \
             --zone "$SANDBOX_GATEWAY_ZONE" \
             ${SANDBOX_GATEWAY_TEMPLATE:+--template "$SANDBOX_GATEWAY_TEMPLATE"} \
             --group "$SANDBOX_GATEWAY_GROUP" \

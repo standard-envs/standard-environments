@@ -427,7 +427,6 @@ run "gateway_off_creates_no_gateway_machine_resource_or_deployer_grant" {
       && length(google_compute_subnetwork_iam_member.deployer_gateway_network) == 0
       && length(google_dns_managed_zone_iam_member.deployer_gateway_dns) == 0
       && length(google_service_account_iam_member.deployer_acts_as_gateway) == 0
-      && length(google_project_iam_member.deployer_gateway_oslogin) == 0
       && length(google_project_iam_member.deployer_gateway_iap) == 0
       && google_secret_manager_secret.proxy_ca.secret_id == "ge-sandbox-proxy-ca"
       && google_secret_manager_secret_iam_member.gateway_proxy_ca.member == "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com"
@@ -555,12 +554,13 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
 
   assert {
     condition = (
-      google_project_iam_member.deployer_gateway_oslogin["enabled"].project == "sandboxes-test"
-      && google_project_iam_member.deployer_gateway_oslogin["enabled"].member == "serviceAccount:deployer@app-test.iam.gserviceaccount.com"
-      && google_project_iam_member.deployer_gateway_oslogin["enabled"].role == "roles/compute.osAdminLogin"
-      && length(google_project_iam_member.deployer_gateway_oslogin["enabled"].condition) == 0
+      google_project_iam_member.deployer_gateway_writes["enabled"].project == "sandboxes-test"
+      && google_project_iam_member.deployer_gateway_writes["enabled"].member == "serviceAccount:deployer@app-test.iam.gserviceaccount.com"
+      && google_project_iam_member.deployer_gateway_writes["enabled"].role == "projects/sandboxes-test/roles/seSandboxGatewayWrite"
+      && contains(google_project_iam_custom_role.gateway_deployer["write"].permissions, "compute.instances.getIamPolicy")
+      && contains(google_project_iam_custom_role.gateway_deployer["write"].permissions, "compute.instances.setIamPolicy")
     )
-    error_message = "The deployer needs OS Admin Login on the sandbox project without an instance name condition."
+    error_message = "The deployer needs both instance IAM permissions in the name-scoped gateway write role."
   }
 
   assert {

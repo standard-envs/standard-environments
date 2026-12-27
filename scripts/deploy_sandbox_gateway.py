@@ -223,6 +223,27 @@ def _create_instance(
         )
 
 
+def _grant_os_login(
+    run: Runner, project: str, zone: str, name: str, deployer_account: str
+) -> None:
+    """Grant the deployer SSH and sudo on this gateway for probes and later drain."""
+    run(
+        [
+            "gcloud",
+            "compute",
+            "instances",
+            "add-iam-policy-binding",
+            name,
+            f"--project={project}",
+            f"--zone={zone}",
+            f"--member=serviceAccount:{deployer_account}",
+            "--role=roles/compute.osAdminLogin",
+            "--condition=None",
+            "--quiet",
+        ]
+    )
+
+
 def _add_to_group(run: Runner, project: str, zone: str, group: str, name: str) -> None:
     """Register the replacement VM in the zone's unmanaged instance group."""
     run(
@@ -620,6 +641,7 @@ def _retire_older_instances(
 def deploy(
     *,
     project: str,
+    deployer_account: str,
     zone: str,
     group: str,
     dns_zone: str,
@@ -651,6 +673,7 @@ def deploy(
     try:
         attempted_create = True
         _create_instance(run, project, zone, chosen_template, name, image)
+        _grant_os_login(run, project, zone, name, deployer_account)
         ip = _internal_ip(run, project, zone, name)
         _wait_healthz(
             run,
@@ -693,6 +716,7 @@ def main(argv: list[str] | None = None) -> int:
     """Parse CLI arguments and execute one sandbox gateway rollout."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
+    parser.add_argument("--deployer-account", required=True)
     parser.add_argument("--zone", required=True)
     parser.add_argument("--template", default="")
     parser.add_argument("--group", required=True)
@@ -710,6 +734,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         name = deploy(
             project=args.project,
+            deployer_account=args.deployer_account,
             zone=args.zone,
             template=args.template,
             group=args.group,
