@@ -39,6 +39,12 @@ const hosted: AgentRosterEntry = {
       provider: "self_hosted", efforts: index ? [] : ["high"], harborModelName: `openai/${served!.gatewayAlias}` })) },
 };
 
+const authored = {
+  seat: { name: "lead", role: "lead", start: null, cli: "codex", harnesses: ["codex"], own_command: true,
+    model: "gpt-5", reasoning: "high", model_in_command: true, reasoning_in_command: true },
+  defaultDescription: "codex · gpt-5 · high", effort: "high",
+};
+
 const AGY_PROXY_ID = "agy-proxy";
 const agyFlashBase = { ...model("gemini-3.8-flash", { free: true }), harborModelName: "antigravity/gemini-3.8-flash", efforts: ["high", "medium", "low"] };
 const agyFlashLow = { ...model("gemini-3.8-flash-low", { free: true }), harborModelName: "antigravity/gemini-3.8-flash-low", efforts: ["low"] };
@@ -79,7 +85,7 @@ function show(harness: string, providerModelId: string) {
   /** The planner keeps the seat's pick between changes. */
   function Seat() {
     const [pick, setPick] = useState<SeatPick | undefined>(first);
-    return <TeamSeatPicker user="dev" credentials={[]} endpoints={SERVERS} vaultError={false} pick={pick}
+    return <TeamSeatPicker {...authored} user="dev" credentials={[]} endpoints={SERVERS} vaultError={false} pick={pick}
       change={(next) => { change(next); setPick(next); }} />;
   }
   render(<Seat />);
@@ -146,7 +152,7 @@ it("derives fixed AGY effort for team wire, hides the second prompt, and clears 
   /** The planner keeps the seat's pick between changes. */
   function Seat() {
     const [pick, setPick] = useState<SeatPick | undefined>(first);
-    return <TeamSeatPicker user="dev" credentials={[]} endpoints={SERVERS} vaultError={false} pick={pick}
+    return <TeamSeatPicker {...authored} user="dev" credentials={[]} endpoints={SERVERS} vaultError={false} pick={pick}
       change={(next) => { change(next); setPick(next); }} />;
   }
   render(<Seat />);
@@ -196,7 +202,7 @@ it("derives fixed AGY effort once when a late fresh catalog arrives for a team s
   /** The planner keeps the seat's pick between changes. */
   function Seat() {
     const [pick, setPick] = useState<SeatPick | undefined>(first);
-    return <TeamSeatPicker user="dev" credentials={[]} endpoints={SERVERS} vaultError={false} pick={pick}
+    return <TeamSeatPicker {...authored} user="dev" credentials={[]} endpoints={SERVERS} vaultError={false} pick={pick}
       change={(next) => { change(next); setPick(next); }} />;
   }
   try {
@@ -230,8 +236,7 @@ it("still marks a model the key's list lacks", async () => {
   expect(screen.getByRole("status", { name: "goose model selection" })).toHaveTextContent("Selected model — not offered");
 });
 
-it("keeps service, compute, and admin credentials out of the authored seat picker even when options are missing", async () => {
-  const user = userEvent.setup();
+it("keeps service, compute, and admin credentials out of the authored seat picker even when options are missing", () => {
   const base = {
     fingerprint: "meta",
     hint: "…safe",
@@ -242,7 +247,7 @@ it("keeps service, compute, and admin credentials out of the authored seat picke
     createdAt: "2026-12-26T00:00:00Z",
   };
   render(
-    <TeamSeatPicker
+    <TeamSeatPicker {...authored}
       user="dev"
       credentials={[
         { ...base, id: "openai-1", provider: "openai", kind: "api_key", label: "openai_key" },
@@ -256,7 +261,6 @@ it("keeps service, compute, and admin credentials out of the authored seat picke
     />,
   );
 
-  await user.click(screen.getByRole("button", { name: "Keep task harness" }));
   const select = screen.getByRole("combobox", { name: "Credential" });
   const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
   expect(labels).toContain("openai_key · OpenAI · API key");
@@ -265,8 +269,7 @@ it("keeps service, compute, and admin credentials out of the authored seat picke
   expect(labels.some((text) => text?.includes("admin_key"))).toBe(false);
 });
 
-it("excludes Linear even when stale options mark it as multiple, and excludes future server-only service providers", async () => {
-  const user = userEvent.setup();
+it("excludes Linear even when stale options mark it as multiple, and excludes future server-only service providers", () => {
   const base = {
     fingerprint: "meta",
     hint: "…safe",
@@ -277,7 +280,7 @@ it("excludes Linear even when stale options mark it as multiple, and excludes fu
     createdAt: "2026-12-26T00:00:00Z",
   };
   render(
-    <TeamSeatPicker
+    <TeamSeatPicker {...authored}
       user="dev"
       credentials={[
         { ...base, id: "openai-1", provider: "openai", kind: "api_key", label: "openai_key" },
@@ -295,7 +298,6 @@ it("excludes Linear even when stale options mark it as multiple, and excludes fu
     />,
   );
 
-  await user.click(screen.getByRole("button", { name: "Keep task harness" }));
   const select = screen.getByRole("combobox", { name: "Credential" });
   const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
   expect(labels).toContain("openai_key · OpenAI · API key");

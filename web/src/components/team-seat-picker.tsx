@@ -17,27 +17,25 @@ import { cardRowKey } from "@/lib/harness-versions";
 import { gatewayLoginGoesTo, loginGoesTo, startShRow } from "@/lib/start-sh-picks";
 
 /** Offer one ordinary harness card or a credential for the authored command. */
-export function TeamSeatPicker({ user, credentials: saved, credentialOptions, endpoints, vaultError, pick, change, startSh }: {
-  /** A start.sh run: this agent as its package starts it, and the agents each login can go to. */
-  startSh?: { seat: Seat; offer: StartEnvOptions };
+export function TeamSeatPicker({ user, credentials: saved, credentialOptions, endpoints, vaultError, pick, change,
+  seat, defaultDescription, effort, resolvedId, offer }: {
+  seat: Seat; defaultDescription: string; effort?: string; resolvedId?: string | null; offer?: StartEnvOptions;
   credentials?: readonly Credential[]; credentialOptions?: readonly CredentialOption[];
   endpoints?: readonly ModelEndpoint[]; vaultError: boolean;
   user: string; pick?: SeatPick; change: (next?: SeatPick) => void;
 }) {
-  const [keepingTask, setKeepingTask] = useState(false);
-  const authored = pick ? !("harness" in pick) : keepingTask;
+  const [browsing, setBrowsing] = useState(false);
   const targets = useMemo(() => pick && "harness" in pick ? [pick] : [], [pick]);
+  const authored = !browsing && !targets.length;
+  const credentialId = pick?.credentialId ?? resolvedId ?? "";
   const agents = usePickerRoster(user, targets);
   const catalog = useAgentCatalog(user);
   const options = selectorVerdictsWithCatalog(agents, catalog.data?.items);
-  const credentials = startSh
-    ? saved?.filter(({ id }) => loginGoesTo(startSh.offer.agent_logins, id, authored ? startSh.seat.cli : targets[0]?.harness) ||
-      (authored && gatewayLoginGoesTo(startSh.offer, startSh.seat.name, id, startSh.seat.cli)))
+  const credentials = offer
+    ? saved?.filter(({ id }) => loginGoesTo(offer.agent_logins, id, authored ? seat.cli : targets[0]?.harness) ||
+      (authored && gatewayLoginGoesTo(offer, seat.name, id, seat.cli)))
     : saved?.filter((credential) => isModelSeatCredential(credential, credentialOptions));
-  const strips = Boolean(startSh);
-  const seat = startSh?.seat;
-  const offer = startSh?.offer;
-  const rows = useMemo(() => seat ? new Map([...agents.rows].map(([key, row]) => {
+  const rows = useMemo(() => offer ? new Map([...agents.rows].map(([key, row]) => {
     const own = targets.find((target) => cardRowKey(target) === key);
     return [key, startShRow(row, own, seat, offer)];
   })) : agents.rows, [agents.rows, seat, offer, targets]);
@@ -50,7 +48,8 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
   };
   /** A route uses the task login until the user picks a credential. */
   function chooseTarget(target?: SeatPick) {
-    if (strips && target && "harness" in target && target.gateway && !target.credentialId) {
+    setBrowsing(false);
+    if (offer && target && "harness" in target && target.gateway && !target.credentialId) {
       change({ harness: target.harness });
       return;
     }
@@ -59,22 +58,28 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
 
   return <div className="@container min-w-0">
     <div className="grid min-w-0 gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="break-all text-sm font-semibold">{seat.name}</h4>
+        <Button size="sm" type="button" disabled={!pick} onClick={() => chooseTarget()}>Use task default</Button>
+      </div>
+      <div className="break-all font-mono text-xs text-muted">Task default · {defaultDescription}</div>
       {authored ? <div className="grid min-w-0 gap-2">
-        <Button type="button" size="sm" className="justify-self-start" onClick={() => {
-          setKeepingTask(false);
-          if (pick) change();
-        }}>Choose another harness</Button>
+        <div className="grid min-w-0 gap-2 @md:grid-cols-3">
+          {[[seat.harnesses?.length ? "Harness" : "CLI", seat.harnesses?.[0] ?? seat.cli],
+            ["Model", seat.model], ["Reasoning effort", effort]].map(([label, value]) =>
+            <label key={label} className="grid min-w-0 gap-1">
+              <span className="font-medium text-text">{label}</span>
+              <input readOnly className="input h-8 min-w-0 w-full text-xs text-model" value={value ?? "—"} />
+            </label>)}
+        </div>
         <label className="grid min-w-0 gap-1">
           <span className="text-xs font-medium text-text">Credential</span>
           <select aria-label="Credential" className="input h-8 min-w-0 w-full text-xs"
-            value={pick?.credentialId ?? ""} disabled={!credentials}
-            onChange={(event) => {
-              setKeepingTask(!event.target.value);
-              change(event.target.value ? { credentialId: event.target.value } : undefined);
-            }}>
+            value={credentialId} disabled={!credentials}
+            onChange={(event) => change(event.target.value ? { credentialId: event.target.value } : undefined)}>
             <option value="">Task default</option>
-            {pick?.credentialId && !credentials?.some((item) => item.id === pick.credentialId) &&
-              <option value={pick.credentialId} disabled>{credentials || vaultError ? "Credential unavailable" : "Loading…"}</option>}
+            {credentialId && !credentials?.some((item) => item.id === credentialId) &&
+              <option value={credentialId} disabled>{credentials || vaultError ? "Credential unavailable" : "Loading…"}</option>}
             {credentials?.map((credential) => <option key={credential.id} value={credential.id} disabled={!credential.usable}>
               {credential.label} · {providerLabel(credential.provider)} · {KIND_LABEL[credential.kind]}{!credential.usable && " · Unavailable"}
             </option>)}
@@ -83,15 +88,17 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
         {vaultError && <span role="alert" className="text-err">Could not load credentials.</span>}
         {!vaultError && credentials && !credentials.some((item) => item.usable) &&
           <Link className="text-accent hover:underline" href={settingsSectionHref("credentials")}>Add a credential</Link>}
+        <Button type="button" size="sm" className="justify-self-start"
+          onClick={() => setBrowsing(true)}>Change harness or model</Button>
       </div> : <>
         <AgentSelector agents={options} rows={rows} rowErrors={agents.rowErrors}
           unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => chooseTarget(next[0])}
           isLoading={agents.isPending} devUserId={user} credentials={credentials} endpoints={endpoints}
-          maxTargets={1} offerCompaction={false} unpickedLogin={strips ? "Task default" : undefined}
-          onLoadAgentModels={strips ? load : agents.loadAgentModels}
-          heldAgentModels={strips ? held : agents.heldAgentModels} />
-        {!pick && <Button type="button" size="sm" className="justify-self-start"
-          onClick={() => setKeepingTask(true)}>Keep task harness</Button>}
+          maxTargets={1} offerCompaction={false} unpickedLogin={offer ? "Task default" : undefined}
+          onLoadAgentModels={offer ? load : agents.loadAgentModels}
+          heldAgentModels={offer ? held : agents.heldAgentModels} />
+        {browsing && <Button type="button" size="sm" className="justify-self-start"
+          onClick={() => setBrowsing(false)}>Keep task harness</Button>}
       </>}
     </div>
   </div>;
