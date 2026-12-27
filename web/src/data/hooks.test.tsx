@@ -2864,6 +2864,67 @@ describe("useWorkspace with a live trial", () => {
     expect(mounted.result.current.resources.grade).toBeUndefined();
   });
 
+  it("labels a completed team preview without implying a missing agent transcript", async () => {
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({ type: "state", data: {
+        stream_ref: liveRef, trial_name: "team", agent_name: "team-harness", state: "running", last_step_id: 0,
+      } });
+      await onEvent({ type: "step", id: 1, data: { step_id: 1, source: "agent", message: "team started" } });
+      await onEvent({ type: "complete", data: { state: "complete", trial_id: null, trajectory: null } });
+    });
+    const { Wrapper } = wrapper();
+    const { result } = renderHook(() => useWorkspace(undefined, liveRef, intents, "dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.resources.transcript?.status).toBe("complete"));
+    expect(result.current.resources.transcript?.steps).toMatchObject([
+      { id: "1", detail: "team started" }, { kind: "setup", name: "Team summary", detail: expect.stringContaining("preview") },
+    ]);
+  });
+
+  it("keeps the team label when the recorded fallback names a different agent", async () => {
+    vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue({
+      kind: "trajectory",
+      trajectory: { schema_version: "ATIF-v1.7", agent: { name: "recorder" },
+        steps: [{ step_id: 1, source: "agent", message: "recorded activity" }] },
+    });
+    vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({ type: "state", data: {
+        stream_ref: liveRef, trial_name: "team", agent_name: "team-harness", state: "running", last_step_id: 0,
+      } });
+      await onEvent({ type: "complete", data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null } });
+    });
+    const { Wrapper } = wrapper();
+    const { result } = renderHook(() => useLiveTranscript(liveRef, "dev-contributor"), { wrapper: Wrapper });
+    await waitFor(() => expect(result.current.transcript?.agent).toBe("recorder"));
+    expect(result.current.transcript?.steps).toMatchObject([
+      { detail: "recorded activity" }, { name: "Team summary", detail: expect.stringContaining("recorded transcript") },
+    ]);
+  });
+
+  it("recognizes stored seats after completion without restarting the stream", async () => {
+    const detail = trialDetail(INGESTED_TRIAL, { agent_name: "custom" });
+    detail.team_members = api.trialWireSchema.parse({
+      ...detail, team_members: [{ seat_name: "reviewer", lifecycle_status: "completed" }],
+    }).team_members;
+    vi.spyOn(api, "fetchApiTrial").mockResolvedValue(detail);
+    vi.spyOn(api, "fetchTranscript").mockResolvedValue({
+      ...fixtures.transcript, trialId: INGESTED_TRIAL, agent: "custom", steps: [], costUsd: 0.42,
+    });
+    vi.spyOn(streamApi, "fetchRecordedTrajectory").mockResolvedValue(null);
+    const stream = vi.spyOn(streamApi, "streamTrial").mockImplementation(async (_reference, onEvent) => {
+      await onEvent({ type: "complete", data: { state: "complete", trial_id: INGESTED_TRIAL, trajectory: null } });
+    });
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const { result, rerender } = renderHook((id) => useWorkspace(undefined, id, intents, "dev-contributor"),
+      { initialProps: liveRef, wrapper: Wrapper });
+    await waitFor(() => expect(result.current.resources.transcript?.status).toBe("complete"));
+    rerender(INGESTED_TRIAL);
+    await waitFor(() => expect(result.current.recordedTrial?.team_members[0]?.seat_name).toBe("reviewer"));
+    expect(result.current.resources.transcript).toMatchObject({
+      costUsd: 0.42, steps: [{ kind: "setup", name: "Team summary" }],
+    });
+    expect(stream).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the recorded version check when terminal ATIF replaces the transcript (Codex, PR 492)", async () => {
     const trialId = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
     vi.spyOn(api, "fetchApiTrial").mockResolvedValue(trialDetail(trialId, { finished_at: null }));

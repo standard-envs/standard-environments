@@ -53,6 +53,7 @@ export function TeamTranscripts({ trialId, devUserId, runStatus, capabilities, a
   if (seats.length === 0) return null;
   return (
     <>
+      {autoSelect ? <h3 className="section-label px-3 pt-3">Agent transcripts</h3> : null}
       <div className="flex items-center gap-2 border-b border-border-soft px-3 py-2">
         <div role="group" aria-label="Show the transcript of" className="flex flex-1 flex-wrap items-center gap-1">
           {seats.map(({ row, label }) => (
@@ -61,7 +62,7 @@ export function TeamTranscripts({ trialId, devUserId, runStatus, capabilities, a
               size="sm"
               variant="ghost"
               aria-pressed={row === shown?.row}
-              className={cn(row === shown?.row && "bg-elev2 text-text")}
+              className={cn(row === shown?.row && "border-accent bg-accent-dim text-accent")}
               onClick={() => setSelection({ scope, name: row.name })}
             >
               {label}

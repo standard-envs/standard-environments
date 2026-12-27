@@ -3,6 +3,11 @@
 /** The harness whose run is a team: no one model ran it, and each seat keeps its own steps. */
 export const TEAM_HARNESS = "team-harness";
 
+/** A launcher can store seats under another name, and a regrade can keep the harness without seats. */
+export function isTeamRun(agent?: string, trial?: { agent_name: string; team_members: readonly unknown[] }) {
+  return agent === TEAM_HARNESS || trial?.agent_name === TEAM_HARNESS || Boolean(trial?.team_members.length);
+}
+
 /** A run's model as printed: *model*, else *fallback*, else nothing for a team. */
 export function modelOrFallback(agent: string | null | undefined, model: string | null | undefined, fallback: string): string | null {
   return model ?? (agent === TEAM_HARNESS ? null : fallback);

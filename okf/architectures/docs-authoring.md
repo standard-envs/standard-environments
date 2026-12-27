@@ -516,6 +516,8 @@ retained trajectory shows No steps recorded, and that `empty_if_unavailable=true
 empty 204 instead of a 404 for the combined, root or step trajectory of a trial the caller may read, while other files,
 a purged run, an unreadable trial and server errors answer as before (`prepared-display-reads.md`);
 `test_docs_seed_content.py` checks the option, the step path and those unchanged answers.
+The guide excludes team-harness trials and trials with saved members from this empty state.
+It directs readers from Team summary to the agent buttons on the task and trial pages (STA-1738).
 Since STA-1077 the trial guide's section table has a Team row. Two paragraphs explain that table:
 `read-a-trial-team-seats` says when it shows and what each seat state means, and
 `read-a-trial-team-seat-figures` says how each column is filled, which files an imported trial's
