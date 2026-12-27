@@ -1251,7 +1251,12 @@ Above an approved plan the page draws **Build** (STA-1401): the round's `stages`
 sentence, the pull request the record names with the state from that read, what a
 `not_published` entry says, what the record's `kept` says the round still has and, for the
 owner, the buttons the record offers, `retry_build` and `retry_pull_request`, each with the
-cost line. The workflow's page draws the same two on a round. The page asks GitHub's state
+cost line. The `not_published` refusal text states that the final build was not pushed
+(`plan-build.tsx`), since hosted builds push best-effort recovery snapshots to
+`trace-to-skill/recover-<Plan ID>-<attempt>` in the linked repository before hand-in
+(`trace-to-skill` `e38a4979`). Those branches stay in the linked repository without
+auto-merging and are separate from the final pull request; updates may stop if a check or push
+fails or the branch changes elsewhere. The workflow's page draws the same two on a round. The page asks GitHub's state
 when it is shown, on the round's notices and when the tab is looked at again, and not once
 it is `merged`. `POST .../rounds/{round_id}/pull-request/retry` passes to the service under
 the rules of the build's retry. `GET .../rounds/{round_id}/patch`, offered where

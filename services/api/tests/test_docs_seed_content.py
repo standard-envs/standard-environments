@@ -1873,3 +1873,23 @@ def test_run_setup_explains_team_model_settings():
     assert "Save sampling" in text
     assert "start.sh" in text
     assert "judge" in text
+
+
+def test_tasks_guide_scopes_not_published_and_documents_recovery_branches():
+    """Tasks guide scopes refusal to the final build and notes Plan ID recovery."""
+    build = _inline(_block("tasks", "tasks-agent-traces-plan-page-build-p")["content"])
+    assert "the final build was not pushed" in build
+    assert "nothing was pushed" not in build.lower()
+    assert "Earlier recovery snapshots may still be in the linked repository." in build
+
+    recovery = _inline(
+        _block("tasks", "tasks-agent-traces-plan-page-recovery-p")["content"]
+    )
+    assert "Plan ID" in recovery
+    assert "Round details" in recovery
+    assert "trace-to-skill/recover-<Plan ID>-" in recovery
+    assert "best-effort" in recovery
+    assert "without auto-merging" in recovery
+    assert "separate from the final pull request" in recovery
+    assert ".github/workflows/" in recovery
+    assert "—" not in recovery

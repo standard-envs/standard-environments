@@ -98,13 +98,13 @@ function NotPublished({ files }: { files: readonly string[] }) {
   if (files.length === 0) {
     return (
       <p className="text-[12.5px]">
-        Workflow files changed in the repository since the build, and the app may not push them. Nothing was pushed.
+        Workflow files changed in the repository since the build, and the app may not push them. The final build was not pushed.
       </p>
     );
   }
   return (
     <div className="space-y-1">
-      <p className="text-[12.5px]">It changes workflow files, which the app may not push. Nothing was pushed.</p>
+      <p className="text-[12.5px]">It changes workflow files, which the app may not push. The final build was not pushed.</p>
       <ul aria-label="Workflow files" className="font-mono text-[11px] text-muted">
         {files.map((file) => <li key={file} className="break-all">{file}</li>)}
       </ul>
