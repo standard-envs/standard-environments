@@ -400,6 +400,30 @@ it("enforces exact workflow, lane, ended run folder, run_id, and save instant ma
   expect(matchesLaneOrdering(SHOP, baseLane, { ...matched, savedAt: "2026-12-21T10:00:00.123999+00:00" })).toBe(false);
   // Matching started_at while ended_at differs must reject.
   expect(matchesLaneOrdering(SHOP, baseLane, { ...matched, savedAt: "2026-12-21T09:50:00.000000+00:00" })).toBe(false);
+
+  // UUID workflow_id matches across uppercase/lowercase, while non-UUID workflow, run_id, lane, and folder stay exact.
+  const uuidWf = "f0000000-0000-4000-8000-000000000010";
+  const uuidLane = makeLane(uuidWf, "web", {
+    run_id: "11111111-aaaa-4bbb-8ccc-111111111111",
+    folder: "f-real",
+    ended_at: "2026-12-21T10:00:00.123001Z",
+  });
+  expect(matchesLaneOrdering(uuidWf.toUpperCase(), uuidLane, matched)).toBe(true);
+  expect(matchesLaneOrdering("Shop", baseLane, matched)).toBe(false);
+  expect(
+    matchesLaneOrdering(
+      SHOP,
+      { ...baseLane, newest: { ...baseLane.newest, run_id: "run-non-uuid" } },
+      { ...matched, runId: "RUN-NON-UUID" },
+    ),
+  ).toBe(false);
+  expect(
+    matchesLaneOrdering(
+      SHOP,
+      { ...baseLane, newest: { ...baseLane.newest, folder: "F-Real" } },
+      matched,
+    ),
+  ).toBe(false);
 });
 
 it("keeps a strict total order across mixed ties and never mutates input arrays", () => {
@@ -936,4 +960,109 @@ it("keeps original order on legacy responses, revocation, stale app updates, unm
   await waitFor(() => expect(renderedLaneOrder()).toEqual(appOrder));
   expect(svc.calls.length).toBe(callsBeforeUnmount);
   expect(recordsOf([mixedOrderingDetail(false) as never], SHOP).lanes[0]?.name).toBe("order_claimed_step_newer");
+});
+
+it("orders hosted lanes and canonicalizes requests and SSE subjects when mounted with an uppercase workflow UUID", async () => {
+  const lowerWf = "f0000000-0000-4000-8000-000000000010";
+  const upperWf = lowerWf.toUpperCase();
+  const appLanes = [
+    makeLane(lowerWf, "order_run_newer", {
+      run_id: "00000000-0000-4000-8000-000000000003",
+      folder: "r-plain",
+      started_at: "2026-12-21T12:00:00.123789Z",
+      last_event_at: "2026-12-21T12:00:00.123789Z",
+      ended_at: "2026-12-21T12:00:00.123789Z",
+    }),
+    makeLane(lowerWf, "order_step_newer", {
+      run_id: "00000000-0000-4000-8000-000000000001",
+      folder: "r-step",
+      started_at: "2026-12-20T10:00:00.123456Z",
+      last_event_at: "2026-12-20T10:00:00.123456Z",
+      ended_at: "2026-12-20T10:00:00.123456Z",
+    }),
+  ];
+  const detail = {
+    format: 1,
+    workflows: [workflowDoc(lowerWf, { lanes: 3, runs: 2 })],
+    lanes: [
+      laneDoc(lowerWf, "order_run_newer", {
+        ordering: {
+          run: "r-plain",
+          run_id: "00000000-0000-4000-8000-000000000003",
+          saved_at: "2026-12-21T12:00:00.123789+00:00",
+          activity_ms: 1797854400123,
+        },
+      }),
+      laneDoc(lowerWf, "order_step_newer", {
+        ordering: {
+          run: "r-step",
+          run_id: "00000000-0000-4000-8000-000000000001",
+          saved_at: "2026-12-20T10:00:00.123456+00:00",
+          activity_ms: 1797951600000,
+        },
+      }),
+      laneDoc(lowerWf, "order_no_runs", {
+        runs: 0,
+        ordering: { run: null, run_id: null, saved_at: null, activity_ms: 0 },
+      }),
+    ],
+    runs: [],
+    rounds: [],
+    tracker: [],
+  };
+
+  const spies = stubApp(lowerWf, appLanes, OWNER);
+  const svc = stubRefinement({ status: 200, body: detail });
+
+  mountWorkflow(upperWf);
+
+  await waitFor(() => {
+    expect(renderedLaneOrder()).toEqual(["order_step_newer", "order_run_newer", "order_no_runs"]);
+  });
+
+  expect(spies.folder).toHaveBeenCalledWith(lowerWf, expect.anything());
+  expect(spies.lanes).toHaveBeenCalledWith(lowerWf, expect.anything());
+  expect(svc.calls).toContain(`/refinement/workflows/${lowerWf}`);
+  expect(streamSubjects()).toContain(`trace_folder:${lowerWf}`);
+  expect(streamSubjects()).toContain(`refinement:${lowerWf}`);
+  expect(screen.getByRole("link", { name: "order_step_newer" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${lowerWf}/lanes/order_step_newer`,
+  );
+
+  // Lowercase refinement SSE notice refreshes the mounted uppercase UUID workflow view.
+  svc.answer = {
+    status: 200,
+    body: {
+      ...detail,
+      lanes: [
+        laneDoc(lowerWf, "order_run_newer", {
+          ordering: {
+            run: "r-plain",
+            run_id: "00000000-0000-4000-8000-000000000003",
+            saved_at: "2026-12-21T12:00:00.123789+00:00",
+            activity_ms: 1797999999000,
+          },
+        }),
+        laneDoc(lowerWf, "order_step_newer", {
+          ordering: {
+            run: "r-step",
+            run_id: "00000000-0000-4000-8000-000000000001",
+            saved_at: "2026-12-20T10:00:00.123456+00:00",
+            activity_ms: 1797951600000,
+          },
+        }),
+        laneDoc(lowerWf, "order_no_runs", {
+          runs: 0,
+          ordering: { run: null, run_id: null, saved_at: null, activity_ms: 0 },
+        }),
+      ],
+    },
+  };
+  act(() => {
+    emitChange([`refinement:${lowerWf}`]);
+  });
+  await waitFor(() => {
+    expect(renderedLaneOrder()).toEqual(["order_run_newer", "order_step_newer", "order_no_runs"]);
+  });
 });

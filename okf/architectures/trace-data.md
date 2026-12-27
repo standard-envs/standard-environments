@@ -921,11 +921,16 @@ omitted or `group`-only, with no extra settings requests (STA-1699). Level 2 lis
 and keeping an off lane visible under `HideOffLanes` whenever `has_open_run` is true so an older
 open run is never hidden behind an ended newest run),
 any service-only lane when refinement is set, and uploaded `TraceGroupRow`s at the foot (still
-rendered while lanes load or fail). When workflow detail supplies `ordering` on lanes (STA-1707),
+rendered while lanes load or fail). `WorkflowPageView` canonicalizes uppercase workflow UUID
+route params via `canonicalUuid` (`workflow-lane-order.ts`, keeping non-UUID identifiers and
+lane names exact) for `WorkflowFolder` and derives child workflow IDs from `folder.folder_id`
+so cache keys, links, live subjects, and `recordsOf` stay aligned without altering `WorkflowFolder`
+or `recordsOf` for other routes. When workflow detail supplies `ordering` on lanes (STA-1707),
 `orderWorkflowLanes` (`workflow-lane-order.ts`) applies hosted `activityMs` only to an exact
-workflow, lane, newest ended run folder, case-insensitive `run_id`, and normalized exact save
-instant match (preserving sub-millisecond fractional digits across UTC offsets and trailing zeros,
-never matching on display name) or to a service-only lane, while preserving app activity for open,
+workflow (UUID-case-normalized via `canonicalUuid`), lane, newest ended run folder,
+`canonicalUuid`-matched `run_id`, and normalized exact save instant match (preserving
+sub-millisecond fractional digits across UTC offsets and trailing zeros, never matching on display
+name) or to a service-only lane, while preserving app activity for open,
 reopened, app-only and mismatched runs, service order on tied hosted rows, app order among app rows,
 and unmodified order on absent service data, legacy responses or refusals without mutating
 `query.data` or `records.lanes` for `MasterPlan` or other callers; it
