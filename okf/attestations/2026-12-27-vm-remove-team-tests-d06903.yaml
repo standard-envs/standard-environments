@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/vm-remove-team-tests"
+  at: "2026-12-27T22:04:37.732064Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for references to the affected test files and compared changed paths with the test-only diff. Did not re-read the remaining text or verify runtime behavior."
+  details: "Removed test cases added during the team launch work. Existing application behavior is outside this change."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/vm-remove-team-tests"
+  at: "2026-12-27T22:04:37.732064Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for references to the affected test files and compared changed paths with the test-only diff. Did not re-read the remaining text or verify runtime behavior."
+  details: "Removed test cases added during the team launch work. Existing application behavior is outside this change."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/vm-remove-team-tests"
+  at: "2026-12-27T22:04:37.732064Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for references to the affected test files and compared changed paths with the test-only diff. Did not re-read the remaining text or verify runtime behavior."
+  details: "Removed test cases added during the team launch work. Existing application behavior is outside this change."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/vm-remove-team-tests"
+  at: "2026-12-27T22:04:37.732064Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for references to the affected test files and compared changed paths with the test-only diff. Did not re-read the remaining text or verify runtime behavior."
+  details: "Removed test cases added during the team launch work. Existing application behavior is outside this change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/vm-remove-team-tests"
+  at: "2026-12-27T22:04:37.732064Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for references to the affected test files and compared changed paths with the test-only diff. Did not re-read the remaining text or verify runtime behavior."
+  details: "Removed test cases added during the team launch work. Existing application behavior is outside this change."
+- note: "okf/architectures/organizations.md"
+  by: "codex/vm-remove-team-tests"
+  at: "2026-12-27T22:04:37.732064Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for references to the affected test files and compared changed paths with the test-only diff. Did not re-read the remaining text or verify runtime behavior."
+  details: "Removed test cases added during the team launch work. Existing application behavior is outside this change."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/vm-remove-team-tests"
+  at: "2026-12-27T22:04:37.732064Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for references to the affected test files and compared changed paths with the test-only diff. Did not re-read the remaining text or verify runtime behavior."
+  details: "Removed test cases added during the team launch work. Existing application behavior is outside this change."

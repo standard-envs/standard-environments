@@ -12,9 +12,6 @@ sources:
   - "packages/ge-cli-core/src/ge_cli_core/team.py"
   - "packages/ge-core/src/ge_core/harbor/launch_options.py"
   - "packages/ge-core/src/ge_core/harbor/launch_option_types.py"
-covers:
-  - "packages/ge-core/tests/test_launcher_inputs.py"
-  - "packages/ge-core/tests/test_launcher_input_writer.py"
 related:
   - "okf/adrs/adr-0073-committed-team-packages.md"
   - "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
