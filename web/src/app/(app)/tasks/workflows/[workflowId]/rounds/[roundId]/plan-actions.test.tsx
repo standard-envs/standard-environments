@@ -407,7 +407,7 @@ it("sends one approval however often the button is pressed", async () => {
 // Break: an approved plan read as being built when no build could start, or sent to the wrong place to mend it.
 it.each([
   ["sign_in", "/settings?section=credentials"],
-  ["repository", `/tasks/workflows/${WF}`],
+  ["repository", "/settings?section=repositories"],
   ["balance", null],
 ])("says why an approved plan is not being built, with what mends %s", async (code, href) => {
   app({ approved: 1, failure: { code, summary: "The build could not start." } });

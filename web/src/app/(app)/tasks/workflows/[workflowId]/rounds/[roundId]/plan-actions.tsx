@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { MachineCost } from "@/components/machine-cost";
 import { counted } from "@/components/workflow-refinement";
 import {
@@ -25,21 +26,26 @@ import { pressFailure } from "../../workflow-run-actions";
 import { type CommentPlace, commentScope } from "./plan-comment";
 import { PlanEditor } from "./plan-editor";
 
-/** Why something did not happen, with where to mend it when the reader can. */
-export function ReasonLine({ reason, workflowId }: { reason: Reason; workflowId: string }) {
-  // A balance that is too low gets no link: the sentence says it all.
-  const mend: Record<string, readonly [string, string]> = {
-    sign_in: ["/settings?section=credentials", "Credentials settings"],
-    repository: [workflowHref(workflowId), "The workflow's repository"],
-  };
-  const found = reason.code === undefined ? undefined : mend[reason.code];
+const REPOSITORY_FAILURES: ReadonlySet<string> = new Set(["repository", "repository_changed", "app_permission"]);
+
+/** Show the service's reason and link the owner to GitHub App settings for repository failures. */
+export function ReasonLine({ reason, owned }: { reason: Reason; owned: boolean }) {
+  const repository = owned && reason.code !== undefined && REPOSITORY_FAILURES.has(reason.code);
   return (
     <p className="text-[12.5px] text-err">
       {reason.summary}
-      {found ? (
+      {reason.code === "sign_in" ? (
         <>
           {" "}
-          <Link className="underline" href={found[0]}>{found[1]}</Link>
+          <Link className="underline" href="/settings?section=credentials">Credentials settings</Link>
+        </>
+      ) : null}
+      {repository ? (
+        <>
+          {" "}
+          <Link className="text-accent underline" href={settingsSectionHref("repositories")} prefetch={false}>
+            Settings → Repositories
+          </Link>
         </>
       ) : null}
     </p>

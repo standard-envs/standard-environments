@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1714-plan-repository-settings"
+  at: "2026-12-27T03:40:36.042435Z"
+  kind: reread
+  status: pass
+  method: "Re-read the affected plan page, ReasonLine, PlanBuild, round parser and Settings section route against the changed ADR and trace-data sections. Read the Tasks plan guide and checked its coverage against docs-authoring. Compared repository pin handling with the round GET and explicit-link documentation."
+  details: "The plan keeps the service summary and gives workflow owners a Settings \u2192 Repositories link for repository, repository_changed and app_permission. Shared readers get the summary. The destination is independent of the saved repository."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1714-plan-repository-settings"
+  at: "2026-12-27T03:40:36.042435Z"
+  kind: reread
+  status: pass
+  method: "Re-read the affected plan page, ReasonLine, PlanBuild, round parser and Settings section route against the changed ADR and trace-data sections. Read the Tasks plan guide and checked its coverage against docs-authoring. Compared repository pin handling with the round GET and explicit-link documentation."
+  details: "The plan keeps the service summary and gives workflow owners a Settings \u2192 Repositories link for repository, repository_changed and app_permission. Shared readers get the summary. The destination is independent of the saved repository."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1714-plan-repository-settings"
+  at: "2026-12-27T03:40:36.042435Z"
+  kind: reread
+  status: pass
+  method: "Re-read the affected plan page, ReasonLine, PlanBuild, round parser and Settings section route against the changed ADR and trace-data sections. Read the Tasks plan guide and checked its coverage against docs-authoring. Compared repository pin handling with the round GET and explicit-link documentation."
+  details: "The plan keeps the service summary and gives workflow owners a Settings \u2192 Repositories link for repository, repository_changed and app_permission. Shared readers get the summary. The destination is independent of the saved repository."

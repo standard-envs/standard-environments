@@ -26,6 +26,7 @@ const LOCATION = {
 };
 const ONE_VERSION = "1 plan version, not approved";
 const ONE_VERSION_DETAIL = { ...LOCATION.details[0], plan_version_summary: ONE_VERSION };
+const REVISION_FAILED = { code: "revision_failed", summary: "The revision failed. The plan is as it was before." };
 
 /** A plan as a planner writes one; R2's text and what follows it differ by version. */
 function planText(r2 = "Text of R2.", more = "") {
@@ -50,14 +51,16 @@ function commentAction(enabled = true) {
   return { id: "comment", label: "Comment", enabled, why_not: enabled ? null : "The plan is already approved.", input: [] };
 }
 
+type Note = { code?: string; summary: string };
+
 interface Shape {
   status?: string;
   texts?: readonly string[];
   points?: readonly (readonly { item: string; line: number; heading: string }[])[];
   withheld?: Record<number, string>;
   approved?: number | null;
-  problem?: string | null;
-  failure?: string | null;
+  problem?: string | Note | null;
+  failure?: string | Note | null;
   actions?: unknown[];
   comments?: readonly { id: string; state: "draft" | "sent" | "answered"; item: string | null; text: string; answer?: string | null; withheld?: string }[];
 }
@@ -70,7 +73,10 @@ const STAGES = ["plan", "build", "pull_request"].map((label, position) => (
 /** One round's document in the service's record format. */
 function roundDoc({ status = "plan_ready", texts = [planText()], points, withheld = {}, approved = null, problem = null, failure = null, actions = [commentAction()], comments = [] }: Shape = {}) {
   /** A note as the service shapes one, or none. */
-  const note = (summary: string | null | undefined) => (summary ? { code: "made_up", summary } : null);
+  const note = (value: string | Note | null | undefined) => {
+    if (!value) return null;
+    return typeof value === "string" ? { code: "made_up", summary: value } : value;
+  };
   return {
     format: 1,
     rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-0412", status, stages: STAGES, failure: note(failure), actions: [], group: null, sources: [] }],
@@ -940,13 +946,59 @@ it.each([
   [{ status: "plan_failed", texts: [], failure: "The planner stopped." }, "The planner stopped.", "Plan failed"],
   [{ status: "built", texts: [] }, "This round has no plan.", "Built"],
   [{ status: "planning" }, "Being revised.", "Planning"],
-  [{ status: "plan_ready", problem: "The revision stopped." }, "The revision stopped.", null],
+  [{ status: "plan_ready", problem: REVISION_FAILED }, REVISION_FAILED.summary, null],
 ])("says where the round stands: %o", async (shape, words, chip) => {
   app({ body: roundDoc(shape) });
   renderPlan();
   expect(await screen.findByText(words)).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Settings → Repositories" })).toBeNull();
   if (chip) expect(screen.getByText(chip)).toBeInTheDocument();
   else expect(screen.queryByText("Plan ready for review")).not.toBeInTheDocument();
+});
+
+it.each([USER, "other"])("preserves the saved target when a custom plan's repository changed (owner %s)", async (owner) => {
+  folder({ owner });
+  const summary = "The workflow is linked to another repository now.";
+  const body = roundDoc({ status: "plan_failed", texts: [], failure: { code: "repository_changed", summary } });
+  Object.assign(body.rounds[0], { kind: "custom", stages: [{ ...STAGES[0], status: "failed" }, ...STAGES.slice(1)] });
+  const made = app({ body: { ...body, ...LOCATION } });
+  renderPlan();
+  expect(await screen.findByText(summary)).toBeInTheDocument();
+  const settings = screen.queryByRole("link", { name: "Settings → Repositories" });
+  if (owner === USER) expect(settings).toHaveAttribute("href", "/settings?section=repositories");
+  else expect(settings).toBeNull();
+  expect(screen.getByText(ORIGINAL.full_name)).toBeVisible();
+  expect(screen.getByText(ORIGINAL.folder)).toBeVisible();
+  expect(screen.getByText("1234abc")).toBeVisible();
+  expect(made.reads).toBe(1);
+  expect(made.saves).toEqual([]);
+});
+
+it.each([USER, "other"])("uses the signed code if a saved plan problem supplies one (owner %s)", async (owner) => {
+  folder({ owner });
+  const summary = "The linked repository can't be reached.";
+  app({ body: roundDoc({ problem: { code: "repository", summary }, actions: [] }) });
+  renderPlan();
+  expect(await screen.findByText(summary)).toBeInTheDocument();
+  const settings = screen.queryByRole("link", { name: "Settings → Repositories" });
+  if (owner === USER) expect(settings).toHaveAttribute("href", "/settings?section=repositories");
+  else expect(settings).toBeNull();
+});
+
+it.each([USER, "other"])("keeps credential guidance without inferring repository failures from prose (owner %s)", async (owner) => {
+  folder({ owner });
+  const summary = "No saved key or sign-in can be used for its CLI. Add one or renew it.";
+  const made = app({ body: roundDoc({ status: "plan_failed", texts: [], failure: { code: "sign_in", summary } }) });
+  renderPlan();
+  expect(await screen.findByText(summary)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Credentials settings" })).toHaveAttribute("href", "/settings?section=credentials");
+
+  const uncoded = "The linked repository can't be reached.";
+  made.read = { body: roundDoc({ status: "plan_failed", texts: [], failure: { summary: uncoded } }) };
+  await notice(made);
+  expect(await screen.findByText(uncoded)).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Settings → Repositories" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Credentials settings" })).toBeNull();
 });
 
 // Break: Escape wiping words, or leaving an empty box open with focus lost.

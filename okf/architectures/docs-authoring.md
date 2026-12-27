@@ -333,6 +333,8 @@ and how they relate to the version selected in Show (STA-1709).
 It explains how owners and shared readers open Saved Markdown for a readable
 version and see its filename and UTF-8 byte count (STA-1713).
 It identifies the original repository, subfolder and short commit on the plan page (STA-1641).
+It directs workflow owners to Settings → Repositories to check GitHub App access
+for repository failures and explains that shared readers see the failure message alone (STA-1714).
 Its build paragraph (`tasks-agent-traces-plan-page-build-p`, STA-1401) covers
 the steps and pull request above an approved plan, when GitHub is asked about it, the owner's
 retry buttons, what Not published means and the change's download. Its eval paragraph
