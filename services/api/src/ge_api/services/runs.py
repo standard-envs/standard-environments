@@ -152,7 +152,11 @@ from ge_core.models.load_settings import (
     published_load_settings,
 )
 from ge_core.models.sampling import SamplingValues
-from ge_core.models.trial import CostMeasurementSource, RewardStatus
+from ge_core.models.trial import (
+    PREFERRED_REWARD_DIMENSION,
+    CostMeasurementSource,
+    RewardStatus,
+)
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
@@ -235,6 +239,7 @@ class RunRow:
     human_preference: HumanPreferenceRead | None = None
     failure_trial_id: UUID | None = None
     imported: ImportedRunRead | None = None
+    has_dimension_scores: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -301,12 +306,13 @@ class TrialGradeSummary(NamedTuple):
     solved: bool | None
     counted: bool
     family: tuple[str, str] | None = None
+    has_dimension_scores: bool = False
 
 
 async def trial_grade_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID]
 ) -> dict[UUID, TrialGradeSummary]:
-    """Each trial's `(dimension, display_reward, solved, counted, family)` summary."""
+    """Resolve display grades and dimension-only team results in the same batch."""
     if not trial_ids:
         return {}
     ids = sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid)))
@@ -386,8 +392,24 @@ async def trial_grade_summaries(
             solved,
             counted.get(trial_id, False),
             families.get(trial_id),
+            has_dimension_scores=(
+                agents[trial_id] == TEAM_HARNESS
+                and grade_statuses[trial_id] == "complete"
+                and len(scored.get(trial_id, ())) == len(entries)
+                and all(
+                    name and name != PREFERRED_REWARD_DIMENSION and value is not None
+                    for name, value in entries
+                )
+            ),
         )
     return grades
+
+
+def _has_dimension_scores(
+    trial_ids: Iterable[UUID], grades: Mapping[UUID, TrialGradeSummary]
+) -> bool:
+    """Does any authoritative trial in this run have readable dimension-only scores?"""
+    return any(grades[t].has_dimension_scores for t in trial_ids if t in grades)
 
 
 # Review finding (share _job_best in score_projection or reward_rules) shown invalid:
@@ -735,6 +757,7 @@ def run_public_read(row: RunRow) -> RunRead:
         n_pending_trials=result.n_pending_trials if result else None,
         n_cancelled_trials=result.n_cancelled_trials if result else None,
         best_reward=row.best_reward,
+        has_dimension_scores=row.has_dimension_scores,
         solved=row.solved,
         human_preference=row.human_preference,
         imported=row.imported,
@@ -1571,6 +1594,7 @@ async def read_trial_summaries(
 # failure_trial_id in run_list_rows.row and REST overlays parts for mixed runs.
 DERIVED_RUN_FIELDS = (
     "best_reward",
+    "has_dimension_scores",
     "solved",
     "evaluation_configurations",
     "evaluation_configuration_unresolved_count",
@@ -1742,6 +1766,7 @@ def subset_run_read(
     subset = replace(
         row,
         best_reward=best,
+        has_dimension_scores=_has_dimension_scores(auth_ids, grades),
         solved=solved,
         evaluation_configurations=tuple(configs.values()),
         evaluation_configuration_unresolved_count=unresolved,
@@ -1867,10 +1892,11 @@ async def _hydrate_run_rows(
             failure_trial_id=_visible_failure_trial_id(
                 row.job, evidence, all_trials=all_trials
             ),
-            trial_ids=evidence.trials.get(row.job.job_id, ()),
+            trial_ids=trial_ids,
+            has_dimension_scores=_has_dimension_scores(trial_ids, grades),
             trial_rewards={
                 trial_id: grades[trial_id].display_reward
-                for trial_id in evidence.trials.get(row.job.job_id, ())
+                for trial_id in trial_ids
                 if trial_id in grades
             },
             evaluation_configurations=evidence.evaluation_configs.get(
