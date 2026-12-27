@@ -2383,33 +2383,43 @@ export function useLiveTranscript(
       pending = [];
     };
     let state: LiveTrialState | undefined;
-    let latest: Transcript | undefined;
     let retry = 0;
     let previewTimer: ReturnType<typeof setTimeout> | undefined;
     let recordedTrialId: string | undefined;
     let partial = false;
 
     const publish = (transcript: Transcript) => {
-      latest = transcript;
       if (active) {
         setSnapshot({ key, transcript, steps, error: null, isPending: false, recordedTrialId, partial });
       }
     };
+    /** Each running preview carries the current execution's notice. */
     const publishPreview = () => {
+      const preview = transcriptFromPreview(trialId, state, steps, "running");
+      publish(state?.state === "degraded"
+        ? withNotice(preview, "degraded", "Live preview degraded", state.detail ?? "Live preview temporarily unavailable.")
+        : preview);
+    };
+    /** Publish the steps accumulated since the batch was scheduled. */
+    const flushPreview = () => {
       previewTimer = undefined;
       if (!active || terminal) return;
       flushSteps();
-      publish(transcriptFromPreview(trialId, state, steps, "running"));
+      publishPreview();
     };
     const schedulePreview = () => {
-      if (previewTimer === undefined) previewTimer = setTimeout(publishPreview, 50);
+      if (previewTimer === undefined) previewTimer = setTimeout(flushPreview, 50);
     };
     const onEvent = (event: TrialStreamEvent) => {
       if (!active) return;
       if (event.type !== "step") flushSteps();
-      if (event.type === "state") {
+      if (event.type === "state" || event.type === "degraded") {
         state = event.data;
-        publish(transcriptFromPreview(trialId, state, steps, "running"));
+        if (event.type === "degraded" && previewTimer !== undefined) {
+          clearTimeout(previewTimer);
+          previewTimer = undefined;
+        }
+        publishPreview();
         return;
       }
       if (event.type === "step") {
@@ -2423,24 +2433,8 @@ export function useLiveTranscript(
         // 448: what follows is a new execution; the old steps are not its history.
         cursor = 0;
         steps = [];
+        state = undefined;
         schedulePreview();
-        return;
-      }
-      if (event.type === "degraded") {
-        state = event.data;
-        if (previewTimer !== undefined) {
-          clearTimeout(previewTimer);
-          previewTimer = undefined;
-        }
-        const preview = transcriptFromPreview(trialId, state, steps, "running");
-        publish(
-          withNotice(
-            preview,
-            "degraded",
-            "Live preview degraded",
-            event.data.detail ?? "Live preview temporarily unavailable.",
-          ),
-        );
         return;
       }
 
@@ -2540,19 +2534,13 @@ export function useLiveTranscript(
             // A pending preview would overwrite the notice; its steps join it instead.
             if (previewTimer !== undefined) clearTimeout(previewTimer);
             previewTimer = undefined;
-            if (pending.length > 0) {
+            // A reset sets cursor to zero before the next execution sends any steps or state.
+            if (state || cursor !== undefined) {
               flushSteps();
-              latest = transcriptFromPreview(trialId, state, steps, "running");
-            }
-            // A dead socket is a gap in our view, not a verdict on the trial.
-            // Where steps already arrived, keep them and say the stream
-            // stopped; only a stream that never produced anything surfaces as
-            // an error, and even then the page renders around it.
-            if (latest) {
               setSnapshot({
                 key,
                 transcript: withNotice(
-                  latest,
+                  transcriptFromPreview(trialId, state, steps, "running"),
                   "disconnected",
                   "Live stream disconnected",
                   cause.message,
@@ -2564,7 +2552,7 @@ export function useLiveTranscript(
               });
               return;
             }
-            setSnapshot({ key, transcript: latest, error: cause, isPending: false });
+            setSnapshot({ key, error: cause, isPending: false });
             return;
           }
           retry += 1;
