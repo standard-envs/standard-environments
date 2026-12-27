@@ -224,6 +224,7 @@ const roundDocumentSchema = z.object({
   details: z.array(z.object({
     round: z.string(), number: z.number().int().positive().optional(), tree: detailId.optional(),
     work_run: detailId.optional(), input_run: detailId.optional(), report_index: reportIndexSchema.optional(),
+    plan_versions: z.unknown().optional(), approved: z.unknown().optional(), plan_version_summary: z.unknown().optional(),
   })).optional(),
   detail_texts: z.array(z.object({ round: z.string(), title: z.string().optional(), goal: z.string().optional() })).optional(),
   rounds: z.array(roundSchema.omit({ agent: true, retry_of: true }).extend({
@@ -308,6 +309,7 @@ export interface RoundPlan {
   /** Oldest first; empty while the round has no plan. */
   readonly versions: readonly PlanVersion[];
   readonly approved: number | null;
+  readonly planVersionSummary: string | undefined;
   /** How the last revision ended, where it did not finish. */
   readonly problem: Reason | null;
   /** The plan's buttons; null to someone who may not act. */
@@ -334,10 +336,23 @@ function roundPlanOf(document: z.infer<typeof roundReadSchema>, workflowId: stri
   }
   /** Keep each dependent record with the opened round. */
   const matches = (row: { round: string }) => row.round === roundId;
-  const detail = document.details?.find(matches);
+  const details = document.details?.filter(matches) ?? [];
+  const [detail] = details;
   const words = document.detail_texts?.find(matches);
   const plan = document.plans.find(matches);
   const pull = document.pull_requests?.find(matches);
+  const versions = plan?.versions ?? [];
+  const approved = plan?.approved ?? null;
+  const completePlan = plan
+    ? document.plans.length === 1 && versions.length > 0
+    : document.plans.length === 0 && document.plan_texts.length === 0;
+  const summary = detail?.plan_version_summary;
+  const planVersionSummary = detail && typeof summary === "string" && summary.trim() !== "" &&
+    details.length === 1 && completePlan && detail.plan_versions === versions.length &&
+    detail.approved === (approved ?? undefined) &&
+    (approved === null || versions.some((version) => version.version === approved))
+    ? summary
+    : undefined;
   return {
     id: round.id,
     repository: document.round_repository ?? undefined,
@@ -356,7 +371,7 @@ function roundPlanOf(document: z.infer<typeof roundReadSchema>, workflowId: stri
     sources: round.sources.map((source) => ({ lane: source.lane, run: source.run_name ?? source.run, round: source.round })),
     status: round.status,
     failure: reasonOf(round.failure),
-    versions: (plan?.versions ?? []).map((version) => {
+    versions: versions.map((version) => {
       const stored = version.withheld ? undefined : document.plan_texts.find((each) => matches(each) && each.version === version.version);
       return {
         version: version.version,
@@ -367,7 +382,8 @@ function roundPlanOf(document: z.infer<typeof roundReadSchema>, workflowId: stri
         points: stored?.points ?? [],
       };
     }),
-    approved: plan?.approved ?? null,
+    approved,
+    planVersionSummary,
     problem: reasonOf(plan?.problem ?? null),
     commentAction: plan ? actionOf(plan.actions, "comment") : null,
     reviseAction: plan ? actionOf(plan.actions, "revise") : null,

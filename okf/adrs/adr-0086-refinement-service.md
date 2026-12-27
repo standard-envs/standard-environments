@@ -19,6 +19,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1653"
   - "https://linear.app/standard-environments/issue/STA-1652"
   - "https://linear.app/standard-environments/issue/STA-1657"
+  - "https://linear.app/standard-environments/issue/STA-1709"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -98,6 +99,11 @@ access before sending a card-list notice on the existing stream (decisions 2–3
 round document for the plan page's saved details and report index. The service
 selects the display text and supplies counts when the newest version has visible
 text (decisions 2–3).
+
+[STA-1709](https://linear.app/standard-environments/issue/STA-1709) shows the
+service's optional saved version count and approval summary from the round read
+and comment reply. The browser checks it against the round's saved plan metadata
+and displays the service's wording (decisions 2–3).
 
 [STA-1652](https://linear.app/standard-environments/issue/STA-1652) draws Saved rounds
 on the workflow's Runs view from the service's tracker selection in the signed detail.

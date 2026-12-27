@@ -1088,6 +1088,16 @@ after approval. In reading mode it shows the supplied `report_index` counts, inc
 zeros, when the selected version is the newest and has readable text. A withheld
 version stays hidden even if an older version has text.
 
+For lane, custom and master plans (STA-1709), the GET and comment reply can supply
+`plan_version_summary`. The browser shows the supplied wording in Round details
+when one matching detail agrees with the single matching plan's saved version
+count and approval. An approved version must be in the saved list. Zero requires
+empty plan and plan text lists, an explicit detail count of zero and no detail
+approval. An omitted, blank or inconsistent summary leaves the legacy display.
+The round's saved approval stays the same when the reader picks a different
+version. A successful comment reply replaces the summary with that reply's value,
+including absence, while the access and refresh rules apply to the whole round.
+
 The selected round GET can add `round_repository` with the stored `full_name`,
 `folder` and `commit` (STA-1641). The signed read uses the caller's current workflow
 access, and the service still decides which actions and drafts it returns. The app
