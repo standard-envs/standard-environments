@@ -39,7 +39,8 @@ Ordinary ORM task reads defer this column. Task list and detail responses, publi
 documents and Zero publications omit it. Versions created by draft sealing or fork creation
 leave the column empty.
 [ADR-0105](adr-0105-register-authored-launcher-inputs.md) describes when direct bundle import
-sets it on a fresh version.
+sets it on a fresh version. [ADR-0106](adr-0106-register-existing-launcher-inputs.md)
+covers contributor registration on an existing version.
 
 Before a consumer uses a declaration, it must match the current task version and archive
 address. Credentials belong in the existing launch credential path.

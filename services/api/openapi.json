@@ -15266,6 +15266,75 @@
         "title": "ImprovementIssueRead",
         "type": "object"
       },
+      "InputMember": {
+        "additionalProperties": false,
+        "description": "An authored row name and the declared fields for one platform member.",
+        "properties": {
+          "fields": {
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "name": {
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "fields"
+        ],
+        "title": "InputMember",
+        "type": "object"
+      },
+      "InputRoster": {
+        "additionalProperties": false,
+        "description": "Named member bindings at one literal location in an archive file.",
+        "properties": {
+          "location": {
+            "default": [],
+            "items": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "members": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/InputMember"
+            },
+            "minProperties": 1,
+            "propertyNames": {
+              "minLength": 1
+            },
+            "title": "Members",
+            "type": "object"
+          },
+          "name_key": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name Key"
+          }
+        },
+        "required": [
+          "members"
+        ],
+        "title": "InputRoster",
+        "type": "object"
+      },
       "InstructionOutcome": {
         "description": "What a bulk edit did to one task.",
         "properties": {
@@ -16564,6 +16633,69 @@
           "source"
         ],
         "title": "LaunchOptionRead",
+        "type": "object"
+      },
+      "LauncherInput": {
+        "additionalProperties": false,
+        "description": "One archive file with named roster locations and exact copies.",
+        "properties": {
+          "mirrors": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Mirrors",
+            "type": "array"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "rosters": {
+            "items": {
+              "$ref": "#/components/schemas/InputRoster"
+            },
+            "minItems": 1,
+            "title": "Rosters",
+            "type": "array"
+          }
+        },
+        "required": [
+          "path",
+          "rosters"
+        ],
+        "title": "LauncherInput",
+        "type": "object"
+      },
+      "LauncherInputDeclaration": {
+        "additionalProperties": false,
+        "description": "An external input declaration for one task version and archive address.",
+        "properties": {
+          "archive_digest": {
+            "pattern": "^sha256:[a-f0-9]{64}$",
+            "title": "Archive Digest",
+            "type": "string"
+          },
+          "inputs": {
+            "items": {
+              "$ref": "#/components/schemas/LauncherInput"
+            },
+            "minItems": 1,
+            "title": "Inputs",
+            "type": "array"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "archive_digest",
+          "inputs"
+        ],
+        "title": "LauncherInputDeclaration",
         "type": "object"
       },
       "LeaderboardComparisonGroup": {
@@ -66742,6 +66874,53 @@
         "summary": "Run Harbor checks on a task version",
         "tags": [
           "harbor-checks"
+        ]
+      }
+    },
+    "/tasks/{task_id}/launcher-inputs": {
+      "put": {
+        "description": "Let the contributor bind named roster fields without changing the archive.",
+        "operationId": "putLauncherInputs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LauncherInputDeclaration"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Register the launcher inputs for one task version",
+        "tags": [
+          "tasks"
         ]
       }
     },

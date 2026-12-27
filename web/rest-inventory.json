@@ -446,6 +446,7 @@
     {"method":"POST","path":"/tasks/{task_id}/gate","tag":"tasks","summary":"Run the validity gate on a task, server-side","kind":"write","files":["src/data/client.ts"]},
     {"method":"GET","path":"/tasks/{task_id}/harbor-checks","tag":"harbor-checks","summary":"A task version's Harbor checks report card","kind":"page-read","files":["src/data/harbor-checks.ts"]},
     {"method":"POST","path":"/tasks/{task_id}/harbor-checks","tag":"harbor-checks","summary":"Run Harbor checks on a task version","kind":"write","files":["src/data/harbor-checks.ts"]},
+    {"method":"PUT","path":"/tasks/{task_id}/launcher-inputs","tag":"tasks","summary":"Register the launcher inputs for one task version","kind":"write","files":[]},
     {"method":"GET","path":"/tasks/{task_id}/shares","tag":"tasks","summary":"Who this task is shared with","kind":"api-read","files":[]},
     {"method":"POST","path":"/tasks/{task_id}/shares","tag":"tasks","summary":"Share a task version with one user","kind":"write","files":[]},
     {"method":"DELETE","path":"/tasks/{task_id}/shares/{user_id}","tag":"tasks","summary":"Revoke a share","kind":"write","files":[]},

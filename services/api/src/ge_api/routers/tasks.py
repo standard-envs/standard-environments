@@ -82,6 +82,7 @@ from ge_api.services.gate import (
     quality_check_credential_id,
 )
 from ge_api.services.gate_read import read_task_validity_gate
+from ge_api.services.launcher_input_registration import register_launcher_inputs
 from ge_api.services.local_transfer import (
     PAYMENT_REQUIRED,
     LocalTransfer,
@@ -128,6 +129,7 @@ from ge_api.services.visibility import (
     visible_to,
 )
 from ge_cli_core.models.job_env import safe_job_env_selectors
+from ge_core.harbor.launcher_inputs import LauncherInputDeclaration
 from ge_core.models.review import ReviewState
 from ge_core.models.task import GateCredentialPolicy, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal
@@ -913,6 +915,31 @@ async def update_visibility(
     except VisibilityForbidden as exc:
         raise _forbidden(exc) from exc
     return await task_read(session, task, principal=principal)
+
+
+@router.put(
+    "/{task_id}/launcher-inputs",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Register the launcher inputs for one task version",
+)
+async def put_launcher_inputs(
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    task_id: UUID,
+    body: LauncherInputDeclaration,
+) -> None:
+    """Let the contributor bind named roster fields without changing the archive."""
+    try:
+        await register_launcher_inputs(session, storage, principal, task_id, body)
+    except TaskTreeNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except TaskTreeUnavailable as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
 
 
 @router.post(

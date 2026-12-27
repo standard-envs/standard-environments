@@ -131,6 +131,14 @@ mapping on a new version. It uses the row's UUID and final archive address. An i
 mapping leaves the version unbound. A reused version keeps its existing registration.
 [ADR-0105](../adrs/adr-0105-register-authored-launcher-inputs.md) describes registration.
 
+For an existing version, [ADR-0106](../adrs/adr-0106-register-existing-launcher-inputs.md)
+defines the optional `PUT /tasks/{task_id}/launcher-inputs`. As on `start-env`,
+a missing or invisible version, another contributor's version (even for an admin),
+a missing archive address, a legacy tarball or an absent launcher gives 404.
+A malformed request gives 422. A version, archive or mapping conflict, an
+unreadable bundle or a failed location check gives 409. A transient storage
+failure gives 503. Success returns 204 without disclosing the mapping.
+
 The task page offers to run a stored package's own `start.sh` (STA-1585). It asks
 `GET /tasks/{task_id}/start-env`, only when the viewer added the version, and shows the
 option when that answers. `read_start_env` answers 404 for a version the viewer cannot
