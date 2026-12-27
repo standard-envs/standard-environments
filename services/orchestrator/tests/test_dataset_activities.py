@@ -3517,7 +3517,7 @@ async def test_followup_activity_runs_the_script_and_reports_its_exit(
     await environment.run(activities.cli_run_followup, "run-1")
     monkeypatch.setenv("FOLLOWUP_EXIT", "1")
     script.write_text("#!/bin/sh\necho /reports/run.json >&2\nexit 1\n")
-    with pytest.raises(ApplicationError, match="report: /reports/run.json") as raised:
+    with pytest.raises(ApplicationError, match="exited 1; see latest.json") as raised:
         await environment.run(activities.cli_run_followup, "run-1")
     assert raised.value.non_retryable
 
@@ -3654,17 +3654,16 @@ async def test_a_cancelled_followup_kills_the_script_group(
             os.close(write_fd)
 
 
-async def test_followup_drains_large_stderr_without_buffering_all_of_it(
+async def test_followup_discards_large_unterminated_stderr_without_buffering(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Large stderr is drained incrementally while retaining the report-path line."""
+    """Large unterminated stderr is discarded without buffering in worker memory."""
     script = tmp_path / "scripts" / "cli-run-followup.sh"
     script.parent.mkdir()
     script.write_text(
         "#!/bin/sh\n"
-        'awk \'BEGIN { for (i = 0; i < 40000; i++) printf "trace %0100d\\n", i;'
-        ' for (i = 0; i < 70000; i++) printf "x";'
-        ' printf "\\n/reports/run.json\\n\\n" }\' >&2\n'
+        'awk \'BEGIN { chunk = sprintf("%01000d", 0);'
+        ' for (i = 0; i < 4000; i++) printf "%s", chunk }\' >&2\n'
         "exit 1\n"
     )
     script.chmod(0o755)
@@ -3677,9 +3676,7 @@ async def test_followup_drains_large_stderr_without_buffering_all_of_it(
     try:
         tracemalloc.reset_peak()
         before, _ = tracemalloc.get_traced_memory()
-        with pytest.raises(
-            ApplicationError, match="report: /reports/run.json"
-        ) as raised:
+        with pytest.raises(ApplicationError) as raised:
             await ActivityEnvironment().run(
                 DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
             )
@@ -3687,5 +3684,6 @@ async def test_followup_drains_large_stderr_without_buffering_all_of_it(
     finally:
         if not was_tracing:
             tracemalloc.stop()
-    assert raised.value.non_retryable
     assert peak - before < 1024 * 1024
+    assert raised.value.non_retryable
+    assert "latest.json" in str(raised.value)

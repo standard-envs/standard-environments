@@ -525,31 +525,6 @@ def _pulsed[**P, R](
     return pulsed
 
 
-async def _drain_last_line(stream: asyncio.StreamReader | None) -> str:
-    """Drain a subprocess stream incrementally, keeping only its last non-empty line."""
-    if stream is None:
-        return ""
-    last = ""
-    pending = bytearray()
-    while chunk := await stream.read(65536):
-        pending.extend(chunk)
-        cut = max(pending.rfind(b"\n"), pending.rfind(b"\r"))
-        if cut < 0:
-            continue
-        for raw in reversed(bytes(pending[:cut]).splitlines()):
-            stripped = raw.decode(errors="replace").strip()
-            if stripped:
-                last = stripped
-                break
-        del pending[: cut + 1]
-    for raw in reversed(bytes(pending).splitlines()):
-        stripped = raw.decode(errors="replace").strip()
-        if stripped:
-            last = stripped
-            break
-    return last
-
-
 class DatasetActivities:
     def __init__(
         self,
@@ -1420,7 +1395,7 @@ class DatasetActivities:
             process = await asyncio.create_subprocess_exec(
                 str(script),
                 stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
                 start_new_session=True,
             )
         except OSError as exc:
@@ -1432,7 +1407,6 @@ class DatasetActivities:
             async with asyncio.timeout(
                 CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT.total_seconds()
             ):
-                last_stderr = await _drain_last_line(process.stderr)
                 await process.wait()
         except TimeoutError as exc:
             with contextlib.suppress(ProcessLookupError):
@@ -1449,10 +1423,9 @@ class DatasetActivities:
             await process.wait()
             raise
         if process.returncode:
-            where = last_stderr or "no report path printed"
             raise ApplicationError(
                 f"cli run follow-up for {run_id} exited {process.returncode}; "
-                f"report: {where}",
+                "see latest.json in the follow-up report directory",
                 non_retryable=True,
             )
 

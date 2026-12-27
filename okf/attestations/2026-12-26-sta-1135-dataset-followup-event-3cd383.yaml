@@ -135,13 +135,20 @@
   by: "grok/sta-1135-dataset-followup-event"
   at: "2026-12-26T19:46:34.365924Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read live-events.md lines 1731-1736 after the edit. An import failure and a script that cannot start each fail once, and the failure names the report the script prints. A worker shutdown retries the pass, and a release waits while the child is open. Code: dataset_activities.py raises ApplicationError(non_retryable=True) on OSError and names the script's last stderr line; cli-run-followup.sh prints the report path last."
-  details: "A spawn failure no longer retries, and the error points at the report."
+  details: "A spawn failure no longer retries, and the error points at the report.\nRetraction: Retracted after narrowing PR 4808: cli_run_followup no longer captures stderr and scripts/cli-run-followup.sh no longer prints REPORT_PATH to stderr.\nSuperseded by latest.json failure pointer and stderr=DEVNULL."
 - note: "okf/architectures/live-events.md"
   by: "neon/sta-1135-dataset-followup-event"
   at: "2026-12-26T21:06:37.069523Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read live-events.md lines 1730-1743 against dataset_activities.py lines 1386-1434 and dataset_workflow.py lines 40-46 and 322-335 after the redesign edit. All four permanent failures (missing checkout root, OSError, nonzero exit naming the stderr report, and 2h local subprocess timeout killing the process group via os.killpg) raise ApplicationError(non_retryable=True); activity start_to_close_timeout is 2h 5m, heartbeat_timeout is 10m, and WorkerShutdown/heartbeat loss stay retryable."
-  details: "Added local 2h subprocess timeout with process-group kill and non_retryable=True on nonzero exit."
+  details: "Added local 2h subprocess timeout with process-group kill and non_retryable=True on nonzero exit.\nRetraction: Retracted after narrowing PR 4808: cli_run_followup no longer captures stderr and points nonzero exit to latest.json.\nSuperseded by latest.json failure pointer and stderr=DEVNULL."
+- note: "okf/architectures/live-events.md"
+  by: "neon/sta-1135-dataset-followup-event"
+  at: "2026-12-27T02:02:18.623918Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md lines 1730-1744 against dataset_activities.py lines 1386-1432, dataset_workflow.py lines 40-46 and 305-343, and scripts/cli-run-followup.sh lines 1-32 after narrowing PR 4808. cli_run_followup runs scripts/cli-run-followup.sh with stdout=DEVNULL and stderr=DEVNULL; missing checkout root, OSError, nonzero exit pointing to latest.json in the follow-up report directory, and 2h local subprocess timeout killing the process group via os.killpg each raise ApplicationError(non_retryable=True); activity start_to_close_timeout is 2h 5m, heartbeat_timeout is 10m, and WorkerShutdown/heartbeat loss stay retryable."
+  details: "Narrowed PR 4808: removed stderr capture and _drain_last_line; reverted scripts/cli-run-followup.sh; failure message points to latest.json."

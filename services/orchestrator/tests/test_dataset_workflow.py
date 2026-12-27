@@ -956,7 +956,6 @@ async def test_an_import_failure_runs_once_and_a_shutdown_retries(
     script.write_text(
         f"#!/bin/sh\necho 1 >> {calls}\n"
         f'if [ "$(wc -l < {calls})" -eq 1 ]; then\n'
-        "  echo /reports/run.json >&2\n"
         "  exit 1\n"
         "fi\n"
         "exit 0\n"
