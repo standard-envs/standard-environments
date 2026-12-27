@@ -24,7 +24,7 @@ token="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/
 secret="$(metadata ge-zero-env-secret)"
 trap 'rm -f "$config_dir/zero.env.new.$$" "$config_dir/.env.new.$$" "$config_dir/active-slot.new.$$"' EXIT
 curl -fsS -H "Authorization: Bearer $token" "https://secretmanager.googleapis.com/v1/projects/$project/secrets/$secret/versions/latest:access" \
-  | jq -er .payload.data | base64 --decode >"$config_dir/zero.env.new.$$"
+  | jq -ej '.payload.data | strings | try @base64d catch error("invalid base64 in Zero environment")' >"$config_dir/zero.env.new.$$"
 test -s "$config_dir/zero.env.new.$$"
 chmod 0600 "$config_dir/zero.env.new.$$"
 mv "$config_dir/zero.env.new.$$" "$config_dir/zero.env"
@@ -62,9 +62,9 @@ held="$other"; [ -z "$legacy" ] || held=legacy
 held_rc=0; "$release_bin" --hold-restart "$held" || held_rc=$?
 # 2 means the held slot may still run at unless-stopped (probe or hold failed); systemd retries the start.
 [ "$held_rc" -ne 2 ] || exit 1
-if ! GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
-  docker compose --project-directory "$config_dir" up --detach --wait "zero-$slot"; then
-  # A failed health wait can leave the slot running; restarting the held slot beside it is STA-477 again.
+if ! { GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
+  docker compose --project-directory "$config_dir" up --detach "zero-$slot" && "$release_bin" --wait-ready "$slot"; }; then
+  # A failed readiness wait can leave the slot running; restarting the held slot beside it is STA-477 again.
   if [ "$held_rc" -eq 0 ] && GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" \
     docker compose --project-directory "$config_dir" stop "zero-$slot" >/dev/null 2>&1; then
     "$release_bin" --restore-restart "$held" || true

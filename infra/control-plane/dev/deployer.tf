@@ -1,5 +1,5 @@
-# The deployer (KTD12) writes the main VM's release to a bucket the VM polls, and reads
-# the VM's report; only the Deploy workflow on main, in production, may act as it.
+# The deployer (KTD12) writes the main VM's release to a bucket the VM watches, and waits on
+# the VM's report (release_events.tf); only the Deploy workflow on main, in production, may act as it.
 
 resource "google_service_account" "deployer" {
   for_each     = local.main_vm
@@ -12,8 +12,8 @@ resource "google_project_iam_custom_role" "deployer" {
   for_each = local.main_vm
   role_id  = "geDevMainVmDeployer"
   title    = "GE dev main VM deployer"
-  # get: Deploy reads the plugin-run job's name and region from the VM's metadata.
-  permissions = ["compute.instances.get", "compute.instances.getGuestAttributes"]
+  # get: Deploy reads the plugin-run job's name and region, and where reports arrive, from the VM's metadata.
+  permissions = ["compute.instances.get"]
 }
 
 resource "google_compute_instance_iam_member" "deployer" {
@@ -25,7 +25,7 @@ resource "google_compute_instance_iam_member" "deployer" {
   member        = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
-# Deploy, and the operator releasing by hand, read whether the Zero VM runs a release's image.
+# Deploy reads where the Zero VM's reports arrive; a hand release waits on no report (set-zero-release.sh).
 resource "google_compute_instance_iam_member" "deployer_reads_zero" {
   for_each      = length(local.main_vm) > 0 ? local.zero_pilot : toset([])
   project       = var.project_id
@@ -35,6 +35,7 @@ resource "google_compute_instance_iam_member" "deployer_reads_zero" {
   member        = "serviceAccount:${google_service_account.deployer["ge-dev-main"].email}"
 }
 
+# The operator's hand release finds the Zero VM to stop and restart its agent (`gcloud compute ssh`).
 resource "google_compute_instance_iam_member" "operator_reads_zero_report" {
   for_each      = length(local.main_vm) > 0 ? local.zero_pilot : toset([])
   project       = var.project_id
@@ -44,8 +45,8 @@ resource "google_compute_instance_iam_member" "operator_reads_zero_report" {
   member        = var.operator_impersonator_member
 }
 
-# release.json: set-release.sh writes it, ge-release.sh polls it. zero.json: Deploy writes
-# it, the Zero VM polls it.
+# release.json: set-release.sh writes it, and its write wakes ge-release.sh. zero.json: Deploy
+# writes it, and its write wakes the Zero VM.
 locals {
   main_vm_release_bucket = "${var.project_id}-main-vm-release"
 }

@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Applies each new generation of gs://<GE_RELEASE_BUCKET>/release.json (KTD10): validate,
-# pull by digest, check health, report ge/release. `none` stops the stack; `--once` polls once.
+# Applies each new generation of gs://<GE_RELEASE_BUCKET>/release.json (KTD10) at start and on each write
+# the bucket announces: validate, pull by digest, check health, publish the report. `--once` reads once.
 set -euo pipefail
 
 readonly MD="${GE_METADATA_URL:-http://metadata.google.internal/computeMetadata/v1}"
 readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
-readonly POLL="${GE_RELEASE_POLL_SECONDS:-30}"
+readonly PUBSUB="${GE_PUBSUB_URL:-https://pubsub.googleapis.com}"
+# Seconds before a pass that did not finish, or a failed pull, is tried again (the interval this agent once polled at).
+readonly RETRY="${GE_RELEASE_RETRY_SECONDS:-30}"
 readonly ROOT="${GE_ROOT:-/opt/ge}"
 readonly HEALTH_TIMEOUT="${GE_HEALTH_TIMEOUT_SECONDS:-120}"
 # The worker answers no HTTP; one that dies at startup shows up as restarts within this.
@@ -15,24 +17,129 @@ readonly HEALTH_CHECKS="${GE_HEALTH_CHECKS:-api=http://127.0.0.1:8001/health/rea
 # Services whose new container starts beside the old one on its port (SO_REUSEPORT), in order.
 readonly SWAPS="${GE_SWAPS:-api=8001 web=3000}"
 readonly APPLIED="${ROOT}/release.applied"
+# startup.sh removes the saved generation and inputs so a boot applies the release again.
+readonly HEALTHY="${ROOT}/release.healthy"
+# Each pass sends the queued reports first and runs again while any remain.
+readonly OWED="${ROOT}/release.owed"
+# set-release.sh takes this before it stops the agent, and each pass holds it, so a stop waits for an apply.
+readonly LOCK="${GE_RELEASE_LOCK:-/run/ge-release.lock}"
+# One-shot deadline for each request but a held pull, so none a pass makes under LOCK holds
+# set-release.sh's stop without end; 30 s is the Zero agent's value (ge-zero-release.sh).
+readonly REQUEST_SECONDS=30
+# A held pull's deadline, meant to outlast the server's own hold (unmeasured); a pull it ends counts as an empty answer.
+readonly PULL_SECONDS=120
 # Written by startup.sh at boot: the deployer can write the release object and nothing
 # else, so the registry, instance, endpoint and bucket come from here.
 readonly CONF="${GE_RELEASE_CONF:-/etc/ge/release.conf}"
 
 conf() { sed -n "s/^$1=//p" "${CONF}" 2>/dev/null || true; }
 
-put_attribute() {
-  curl -fsS -X PUT -H "Metadata-Flavor: Google" --data "$2" \
-    "${MD}/instance/guest-attributes/ge/$1" >/dev/null \
-    || echo "ge-release: could not write guest attribute ge/$1" >&2
+# Every curl the agent makes, ending at the one-shot deadline $1 (Code 11), so no request waits without end.
+request() { local seconds="$1"; shift; curl --max-time "${seconds}" "$@"; }
+
+# One instance metadata value; release_events.tf names the subscription and topic here.
+metadata() { request "${REQUEST_SECONDS}" -fsS -H "Metadata-Flavor: Google" "${MD}/instance/attributes/$1"; }
+
+# Write the VM account's token to a private header file, so it stays out of `ps`; prints the file.
+auth_file() {
+  local token file
+  token="$(request "${REQUEST_SECONDS}" -fsS -H "Metadata-Flavor: Google" "${MD}/instance/service-accounts/default/token" \
+    | jq -er .access_token)" || return 1
+  file="$(mktemp)"
+  printf 'Authorization: Bearer %s\n' "${token}" >"${file}"
+  echo "${file}"
 }
 
-# ge/release-generation names the object generation a report answers, so set-release.sh
-# can tell a fresh report from an old one with the same text.
+# Keep the generation with its report even when both disk and Pub/Sub are unavailable.
+pending=""
 report() {
   echo "ge-release: $1"
-  put_attribute release "$1"
-  put_attribute release-generation "${generation}"
+  pending="$(jq -cn --arg text "$1" --arg generation "${generation}" \
+    '{messages: [{data: ($text | @base64), attributes: {vm: "main", generation: $generation}}]}')"
+  send_pending || retry_pass=1
+}
+
+# Try again before reading another generation. A restart loses a report held only in memory.
+send_pending() {
+  if printf '%s\n' "${pending}" >>"${OWED}"; then
+    publish_owed
+  else
+    echo "ge-release: could not keep the report in ${OWED}; sending it directly" >&2
+    publish "${pending}" || return 1
+  fi
+  pending=""
+}
+
+# Each line holds one report. Skip a torn line and replace the queue with the unsent suffix
+# after each accepted batch, under the pass lock. A failed rewrite leaves the original for replay.
+publish_owed() {
+  # Pub/Sub allows 1,000 messages per publish. On 2026-12-26 that many also exceeded Linux argv (PR 4210).
+  local batch=1000 body
+  while [[ -s "${OWED}" ]]; do
+    body="$(head -n "${batch}" "${OWED}" | jq -cRs '{messages: [split("\n")[] | fromjson? | .messages[]]}')" || return 0
+    [[ "${body}" == '{"messages":[]}' ]] || publish "${body}" || return 0
+    tail -n "+$((batch + 1))" "${OWED}" >"${OWED}.next" && mv "${OWED}.next" "${OWED}" || return 0
+    [[ -s "${OWED}" ]] || rm -f "${OWED}"
+  done
+}
+
+# Publish one report body, a messages array; 1 when Pub/Sub did not take it.
+publish() {
+  local topic="" auth="" rc=1
+  topic="$(metadata ge-release-report-topic)" && [[ -n "${topic}" ]] && auth="$(auth_file)" \
+    && printf '%s' "$1" | request "${REQUEST_SECONDS}" -fsS -X POST -H @"${auth}" -H "Content-Type: application/json" \
+      --data-binary @- "${PUBSUB}/v1/${topic}:publish" >/dev/null && rc=0
+  ((rc == 0)) || echo "ge-release: could not publish the report to ${topic:-ge-release-report-topic}" >&2
+  [[ -z "${auth}" ]] || rm -f "${auth}"
+  return "${rc}"
+}
+
+# Block on this VM's release subscription until release.json is written, and ack what came; 1 when a call failed.
+wait_for_change() {
+  local subscription="" auth body ids rc
+  subscription="$(metadata ge-release-changes)" && [[ -n "${subscription}" ]] \
+    || { echo "ge-release: metadata names no ge-release-changes subscription" >&2; return 1; }
+  # The server holds each pull until a message arrives or its own bound passes, then this asks again (ADR-0011).
+  # maxMessages is Pub/Sub's own ceiling for one pull, not a limit of ours.
+  # Review note (local review, 2026-12-18), shown invalid: asking again at once after an empty answer
+  # is the server-held wait batch_events.py makes in production (live-events.md), not a timer.
+  while :; do
+    auth="$(auth_file)" || return 1
+    body="$(request "${PULL_SECONDS}" -fsS -X POST -H @"${auth}" -H "Content-Type: application/json" \
+      --data '{"maxMessages":1000}' "${PUBSUB}/v1/${subscription}:pull")" || {
+      rc=$?
+      rm -f "${auth}"
+      ((rc == 28)) && continue
+      return 1
+    }
+    ids="$(jq -c '[.receivedMessages[]?.ackId]' <<<"${body}")" || { rm -f "${auth}"; return 1; }
+    [[ "${ids}" == '[]' ]] || break
+    rm -f "${auth}"
+  done
+  request "${REQUEST_SECONDS}" -fsS -X POST -H @"${auth}" -H "Content-Type: application/json" \
+    --data "$(jq -cn --argjson ids "${ids}" '{ackIds: $ids}')" "${PUBSUB}/v1/${subscription}:acknowledge" >/dev/null \
+    || echo "ge-release: could not ack ${subscription}; the wake comes again" >&2
+  rm -f "${auth}"
+}
+
+# Record a healthy apply, the generation last, so a record cut short has none and a restart applies again.
+remember_healthy() {
+  rm -f "${HEALTHY}/generation"
+  mkdir -p "${HEALTHY}" && cp "${CONF}" "${HEALTHY}/release.conf" \
+    && cp "${ROOT}/compose.yaml" "${HEALTHY}/compose.yaml" \
+    && printf '%s\n' "${generation}" >"${HEALTHY}/generation" \
+    || echo "ge-release: could not record the healthy generation; a restart applies it again" >&2
+}
+
+# Resume the saved healthy generation if release.conf and compose.yaml still match, else reapply from 0.
+resumed_generation() {
+  local saved
+  if saved="$(cat "${HEALTHY}/generation" 2>/dev/null)" && [[ "${saved}" =~ ^[0-9]+$ ]] \
+    && cmp -s "${CONF}" "${HEALTHY}/release.conf" && cmp -s "${ROOT}/compose.yaml" "${HEALTHY}/compose.yaml"; then
+    echo "${saved}"
+  else
+    echo 0
+  fi
 }
 
 # The lines that name a release; deploy.env's other lines are config from release.conf.
@@ -57,15 +164,67 @@ all_running() {
   done
 }
 
+# The line each HTTP service logs only once its socket listens: uvicorn's running line (ge_api.serve logs it
+# too), and Next's from its listening handler. A container that fails first exits, which ends its log stream.
+ready_line() {
+  case "$1" in
+    api) echo "Uvicorn running on " ;;
+    web) echo "Ready in " ;;
+  esac
+}
+
+# Wait up to $3 seconds (one past a spent deadline, as timeout 0 never ends) for service $1's container $2
+# to log its ready line. Its log stream ends if it exits first (moby monitor.go Reset).
+logged() {
+  local started rc=1 seconds=$(($3 > 0 ? $3 : 1)) dir pid parent
+  started="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$2")" || return 1
+  # Through a fifo, as bash before 4.4 sets no $! for <(...); the follower's own pid stops it once grep has the line.
+  parent="$(dirname "${LOCK}")" || return 1
+  dir="$(mktemp -d "${parent}/ge-release.XXXXXX")" || return 1
+  mkfifo "${dir}/logs" || { rm -rf "${dir}"; return 1; }
+  timeout "${seconds}" docker logs --follow --since "${started#* }" "$2" >"${dir}/logs" 2>&1 &
+  pid=$!
+  grep -qF -- "$(ready_line "$1")" <"${dir}/logs" && rc=0
+  kill "${pid}" 2>/dev/null || true
+  wait "${pid}" 2>/dev/null || true
+  rm -rf "${dir}"
+  return "${rc}"
+}
+
+# Whether one of container $1's processes holds a listener on port $2, read once after its ready line:
+# the old container shares the port, so only the pids show the listener is the new one's.
+binds() {
+  local pids listeners
+  pids="$(docker top "$1" -o pid)" || return 1
+  pids="$(grep -xE '[0-9]+' <<<"${pids// /}" | paste -sd'|')" || return 1
+  listeners="$(ss -Hltnp "sport = :$2")" || return 1
+  [[ "${listeners}" =~ pid=(${pids}), ]]
+}
+
+# Whether the health check at $1 answers ok to one read.
+serves() { request 5 -fsS "$1" 2>/dev/null | grep -q '"status":"ok"'; }
+
+# Whether every HTTP check serves and every service stays up through the settle window;
+# otherwise 1 with failed_service set.
 healthy_within() {
-  local deadline=$((SECONDS + HEALTH_TIMEOUT)) check expected baseline settled crashed
+  local deadline=$((SECONDS + HEALTH_TIMEOUT)) check expected baseline settled crashed service ids id
   baseline="$(restarts)" || { failed_service=compose; return 1; }
   for check in ${HEALTH_CHECKS}; do
-    until curl -fsS --max-time 5 "${check#*=}" 2>/dev/null | grep -q '"status":"ok"'; do
+    service="${check%%=*}"
+    ids="$(compose ps -q "${service}")" || { failed_service=compose; return 1; }
+    [[ -n "${ids}" ]] || { failed_service="${service}"; return 1; }
+    # A lone container answers for itself, even on rollback images without a running line.
+    if [[ "${ids}" == *$'\n'* ]]; then
+      for id in ${ids}; do
+        logged "${service}" "${id}" $((deadline - SECONDS)) || { failed_service="${service}"; return 1; }
+      done
+    fi
+    until serves "${check#*=}"; do
       if ((SECONDS >= deadline)); then
-        failed_service="${check%%=*}"
+        failed_service="${service}"
         return 1
       fi
+      # polling-allowed: retry <shell>.healthy_within failure-only backoff after an unsuccessful HTTP health check
       sleep 2
     done
   done
@@ -85,28 +244,22 @@ healthy_within() {
   fi
 }
 
-# How many sockets listen on port $1 (two while an old and a new copy share it).
-listeners() { ss -Hltn "sport = :$1" | wc -l; }
-
-# Start the new container beside the running one and remove the old once the new listens.
-# One that never listens (an old container not sharing its port) is left to the plain `up`.
+# Start the new container beside the running one and remove the old once the new serves the port.
+# One that never says so (an old container not sharing its port) is left to the plain `up`.
 swap() {
-  local service="$1" port="$2" old before new deadline=$((SECONDS + HEALTH_TIMEOUT))
+  local service="$1" port="$2" old new
   old="$(compose ps -q "${service}")" || return 0
   # Exactly one running: two mean an earlier swap was cut short, and the plain `up` settles it.
   [[ -n "${old}" && "${old}" != *$'\n'* ]] || return 0
-  before="$(listeners "${port}")" || return 0
   compose up -d --no-deps --no-recreate --scale "${service}=2" "${service}" || return 0
-  # Next binds before its handlers load; requests in that moment wait on them, not fail.
-  until (($(listeners "${port}") > before)); do
-    if ((SECONDS >= deadline)); then
-      new="$(compose ps -aq "${service}" | grep -vxF "${old}" || true)"
-      echo "ge-release: the new ${service} did not listen on :${port}; recreating it instead" >&2
-      [[ -z "${new}" ]] || docker rm -f ${new} >/dev/null || true
-      return 0
-    fi
-    sleep 1
-  done
+  new="$(compose ps -aq "${service}" | grep -vxF "${old}" || true)"
+  # Next logs its line on binding, before its handlers load; requests in that moment wait on them, not fail.
+  if [[ -z "${new}" || "${new}" == *$'\n'* ]] || ! logged "${service}" "${new}" "${HEALTH_TIMEOUT}" \
+    || ! binds "${new}" "${port}"; then
+    echo "ge-release: the new ${service} did not serve :${port}; recreating it instead" >&2
+    [[ -z "${new}" ]] || docker rm -f ${new} >/dev/null || true
+    return 0
+  fi
   docker stop ${old} >/dev/null && docker rm ${old} >/dev/null \
     || echo "ge-release: could not remove the old ${service}" >&2
 }
@@ -120,6 +273,7 @@ stop() {
   report "none stopped"
 }
 
+# Apply release JSON $1 and report its health, or stop the stack for `none`.
 apply() {
   local release="$1" commit registry image repository ref sql temporal sidecar refs=()
   local plugin_project plugin_account plugin_job plugin_region
@@ -234,6 +388,7 @@ apply() {
       echo "ge-release: skipping harness catalog update: HEALTH_TIMEOUT (${HEALTH_TIMEOUT}) must be a positive integer" >&2
     fi
     report "${commit} healthy"
+    if [[ -z "${pending}" ]]; then remember_healthy; fi
     # Old digests are never run again here; a rollback pulls by digest.
     docker image prune -af >/dev/null || echo "ge-release: image prune failed" >&2
   else
@@ -241,45 +396,70 @@ apply() {
   fi
 }
 
-# One read of the release object; ifGenerationNotMatch answers 304 while it is unchanged.
-poll() {
-  local bucket="$1" token status body headers auth answered
-  token="$(curl -fsS -H "Metadata-Flavor: Google" \
-    "${MD}/instance/service-accounts/default/token" | jq -er .access_token)" \
-    || { echo "ge-release: no access token from the metadata server" >&2; return 0; }
-  body="$(mktemp)" headers="$(mktemp)" auth="$(mktemp)"
-  printf 'Authorization: Bearer %s\n' "${token}" >"${auth}"
-  status="$(curl -sS -o "${body}" -D "${headers}" -w '%{http_code}' -H @"${auth}" \
+# A 304 means the release generation is unchanged. Incomplete reads leave retry_pass set.
+read_release() {
+  local bucket="$1" status body headers auth answered
+  auth="$(auth_file)" || { echo "ge-release: no access token from the metadata server" >&2; return 0; }
+  body="$(mktemp)" headers="$(mktemp)"
+  status="$(request "${REQUEST_SECONDS}" -sS -o "${body}" -D "${headers}" -w '%{http_code}' -H @"${auth}" \
     "${STORAGE}/storage/v1/b/${bucket}/o/release.json?alt=media&ifGenerationNotMatch=${generation}")" \
     || status=000
   case "${status}" in
     200)
       answered="$(awk 'tolower($1) == "x-goog-generation:" { print $2 }' "${headers}" | tr -d '\r')"
       if [[ -n "${answered}" ]]; then
+        # Deploy treats failed:pull and other apply reports as final. A new write retries the release.
         generation="${answered}"
+        retry_pass=0
         apply "$(cat "${body}")"
       else
         echo "ge-release: gs://${bucket}/release.json came with no x-goog-generation; not applied" >&2
       fi
       ;;
-    304 | 404) ;; # unchanged, or nothing released yet
+    304 | 404) retry_pass=0 ;; # unchanged, or nothing released yet
     *) echo "ge-release: gs://${bucket}/release.json answered HTTP ${status}" >&2 ;;
   esac
   rm -f "${body}" "${headers}" "${auth}"
 }
 
-main() {
+# Retry unsent reports before reading and applying a new generation.
+pass() {
   local bucket
-  generation=0
+  retry_pass=1
+  publish_owed
+  [[ -z "${pending}" ]] || send_pending || return 0
   bucket="$(conf GE_RELEASE_BUCKET)"
+  if [[ -n "${bucket}" ]]; then
+    read_release "${bucket}"
+  else
+    echo "ge-release: ${CONF} names no GE_RELEASE_BUCKET" >&2
+  fi
+  [[ ! -s "${OWED}" ]] || retry_pass=1
+}
+
+# One pass holding LOCK on fd 9, released before the agent waits; Python's flock where flock(1) is missing.
+locked_pass() {
+  exec 9>"${LOCK}"
+  if command -v flock >/dev/null; then flock 9; else python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; fi
+  pass
+  exec 9>&-
+}
+
+# Read at startup and after each batch of notifications. Retry an unfinished pass after the retry wait.
+main() {
+  generation="$(resumed_generation)"
+  locked_pass
+  [[ "${1:-}" == --once ]] && return 0
   while :; do
-    if [[ -n "${bucket}" ]]; then
-      poll "${bucket}"
-    else
-      echo "ge-release: ${CONF} names no GE_RELEASE_BUCKET" >&2
+    if ((retry_pass)); then
+      # polling-allowed: retry <shell>.main failure-only wait before a pass that did not finish runs again
+      sleep "${RETRY}"
+    elif ! wait_for_change; then
+      # polling-allowed: retry <shell>.main failure-only wait before a pull that failed is asked again
+      sleep "${RETRY}"
+      continue
     fi
-    [[ "${1:-}" == --once ]] && return 0
-    sleep "${POLL}"
+    locked_pass
   done
 }
 

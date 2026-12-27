@@ -77,8 +77,11 @@ class _GracefulServer(uvicorn.Server):
     """Uvicorn server that freezes startup objects and drains SSE streams on stop."""
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-        """Freeze the startup heap once uvicorn's lifespan startup has finished."""
+        """Log uvicorn's running line once the socket listens, then freeze the heap."""
         await super().startup(sockets=sockets)
+        # uvicorn logs it only for sockets it binds itself; ge-release.sh waits for it.
+        if sockets is not None:
+            self._log_started_message(sockets)
         gc.collect()
         gc.freeze()
 
