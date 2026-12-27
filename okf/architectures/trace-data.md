@@ -767,8 +767,12 @@ Evaluations → Refinements (STA-1651) joins card text and builds within each si
 document. Every build must match the card's workflow. The page preserves the supplied
 build order and selected round, interleaves cards by the service's descending
 timestamp strings, and preserves input order for ties. Cards with no work run are
-identified by workflow and session. The page shows only titles and goals the service
-supplies and shows supplied form times and agent sessions to workflow owners.
+identified by workflow and session. Only when the current list has no error and at least
+one visible card does the header show `counted(visible.length, "refinement")` followed by
+`, newest first.` (STA-1726); loading, stale, empty and failed states omit it. The page
+shows only titles and goals the service supplies, labels a non-empty goal with `Goal:`,
+and shows supplied form times and agent sessions to workflow owners. Each card shows
+`counted(card.rounds.length, "plan")` above its `<ol aria-label="Plans">` links.
 Plan links use the card's workflow and the named round, and pass `from=refinements`
 through `workflowRoundHref` (`REFINEMENTS_PLAN_SOURCE`) with `prefetch={false}` (STA-1672).
 Separate messages cover denied

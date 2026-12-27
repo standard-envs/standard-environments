@@ -48,11 +48,13 @@ it("interleaves signed batches and links to the service-selected plan before the
   renderCards();
 
   const list = await screen.findByRole("list", { name: "Saved refinement cards" }, { timeout: 350 });
+  expect(screen.getByText("4 refinements, newest first.")).toBeVisible();
   expect(within(list).getAllByRole("heading").map((heading) => heading.textContent))
     .toEqual(["Saved card 4", "Saved card 3", "Saved card 2", "Saved card 1"]);
   const card = within(list).getByRole("article", { name: "Saved card 3" });
-  expect(within(card).getByText("Goal 3")).toBeVisible();
+  expect(within(card).getByText("Goal:").closest("p")).toHaveTextContent("Goal: Goal 3");
   expect(within(card).getByText("Plan done")).toBeVisible();
+  expect(within(card).getByText("2 plans")).toBeVisible();
   expect(within(card).getByRole("link", { name: "Open selected plan" })).toHaveAttribute(
     "href", `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-1?from=refinements`,
   );
@@ -60,6 +62,9 @@ it("interleaves signed batches and links to the service-selected plan before the
     `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-1?from=refinements`,
     `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-2?from=refinements`,
   ]);
+  const single = within(list).getByRole("article", { name: "Saved card 1" });
+  expect(within(single).getByText("1 plan")).toBeVisible();
+  expect(within(single).getAllByRole("link")).toHaveLength(1);
   expect(read.mock.calls.map(([path]) => path)).toEqual([
     "/api/ge/trace-folders", "/api/ge/refinement/refinements",
   ]);
@@ -77,12 +82,18 @@ it("keeps a tree-only card beside a work run with the same identifier and leaves
   renderCards();
 
   const tree = await screen.findByRole("article", { name: "Session work-1" });
+  expect(screen.getByText("2 refinements, newest first.")).toBeVisible();
   expect(within(tree).queryByRole("heading")).toBeNull();
   expect(within(tree).queryByText("Goal 2")).toBeNull();
+  expect(within(tree).queryByText(/Goal:/u)).toBeNull();
+  expect(within(tree).queryByText(/\bRun\b/u)).toBeNull();
+  expect(within(tree).getByText("1 plan")).toBeVisible();
   expect(within(tree).getByRole("link", { name: "Open selected plan" })).toHaveAttribute(
     "href", `/tasks/workflows/${workflowId(1)}/rounds/run-2-1?from=refinements`,
   );
-  expect(screen.getByRole("article", { name: "Saved card 1" })).toBeVisible();
+  const owned = screen.getByRole("article", { name: "Saved card 1" });
+  expect(within(owned).getByText("Goal:").closest("p")).toHaveTextContent("Goal: Goal 1");
+  expect(within(owned).getByText("1 plan")).toBeVisible();
 });
 
 it("removes a revoked share during an old read and keeps it off screen after an error and retry", async () => {
@@ -105,6 +116,7 @@ it("removes a revoked share during an old read and keeps it off screen after an 
   renderCards();
 
   expect(await screen.findByRole("heading", { name: "Saved card 2" })).toBeVisible();
+  expect(screen.getByText("2 refinements, newest first.")).toBeVisible();
   expect(screen.getByText(/saved-owner-session/u)).toBeVisible();
   await waitFor(() => expect(streamSubjects()).toEqual([CARDS, VISIBILITY]));
   act(() => emitChange([CARDS]));
@@ -112,12 +124,16 @@ it("removes a revoked share during an old read and keeps it off screen after an 
   share = false;
   act(() => emitChange([VISIBILITY]));
   expect(screen.queryByText("Saved card 2")).toBeNull();
+  expect(screen.queryByText(/refinements?, newest first/u)).toBeNull();
   await act(async () => pending.resolve(Response.json([initial])));
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not read refinements.");
   expect(screen.queryByText("Goal 2")).toBeNull();
+  expect(screen.queryByText(/Goal:/u)).toBeNull();
+  expect(screen.queryByText(/refinements?, newest first/u)).toBeNull();
   expect(streamSubjects()).toEqual([CARDS, VISIBILITY]);
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByRole("heading", { name: "Saved card 1" })).toBeVisible();
+  expect(screen.getByText("1 refinement, newest first.")).toBeVisible();
   expect(screen.queryByText("Saved card 2")).toBeNull();
   expect(reads).toBe(4);
 });
@@ -133,11 +149,13 @@ it("follows the first card of an empty workflow and the first card after another
   vi.stubGlobal("fetch", read);
   renderCards();
   expect(await screen.findByText("No saved refinements yet.")).toBeVisible();
+  expect(screen.queryByText(/refinements?, newest first/u)).toBeNull();
   await waitFor(() => expect(streamSubjects()).toEqual([CARDS, VISIBILITY]));
 
   cards = [documentOf(saved(1))];
   act(() => emitChange([CARDS]));
   expect(await screen.findByRole("heading", { name: "Saved card 1" })).toBeVisible();
+  expect(screen.getByText("1 refinement, newest first.")).toBeVisible();
 
   scope = [folder(1), folder(2, "other")];
   act(() => emitChange([VISIBILITY]));
@@ -145,6 +163,7 @@ it("follows the first card of an empty workflow and the first card after another
   cards = [documentOf(saved(1), saved(2))];
   act(() => emitChange([CARDS]));
   expect(await screen.findByRole("heading", { name: "Saved card 2" })).toBeVisible();
+  expect(screen.getByText("2 refinements, newest first.")).toBeVisible();
   expect(streamSubjects()).toEqual([CARDS, VISIBILITY]);
 });
 
@@ -156,7 +175,9 @@ it("recovers a missed share removal when the live connection returns", async () 
     throw new Error(`Unexpected read ${path}`);
   }));
   renderCards();
-  expect(await screen.findByText("Goal 1")).toBeVisible();
+  const goalLabel = await screen.findByText("Goal:");
+  expect(goalLabel.closest("p")).toHaveTextContent("Goal: Goal 1");
+  expect(screen.getByText("1 refinement, newest first.")).toBeVisible();
   const stream = FakeSource.instances.at(-1)!;
   sharing = false;
   act(() => {
@@ -164,6 +185,8 @@ it("recovers a missed share removal when the live connection returns", async () 
     stream.emit("ready", JSON.stringify([CARDS, VISIBILITY]));
   });
   expect(screen.queryByText("Goal 1")).toBeNull();
+  expect(screen.queryByText(/Goal:/u)).toBeNull();
+  expect(screen.queryByText(/refinements?, newest first/u)).toBeNull();
   expect(await screen.findByText("No workflows available.")).toBeVisible();
 });
 
@@ -192,10 +215,41 @@ it("ignores a former viewer’s response and shows a shared card without owner f
   await waitFor(() => expect(read).toHaveBeenCalledTimes(4));
   await act(async () => previous.resolve(Response.json([ownCard])));
   expect(screen.queryByText("Private draft")).toBeNull();
+  expect(screen.queryByText(/refinements?, newest first/u)).toBeNull();
   await act(async () => current.resolve(Response.json([shared])));
-  expect(await screen.findByText("Shared submission")).toBeVisible();
+  const sharedGoal = await screen.findByText("Goal:");
+  expect(sharedGoal.closest("p")).toHaveTextContent("Goal: Shared submission");
+  expect(screen.getByText("1 refinement, newest first.")).toBeVisible();
   expect(screen.queryByText(/private-owner-session/u)).toBeNull();
   expect(screen.queryByText(/Form saved/u)).toBeNull();
+});
+
+it("counts only visible cards, omits Goal on empty text, and shows no count while loading", async () => {
+  const pending = Promise.withResolvers<Response>();
+  const filtered = saved(2);
+  const only = saved(1);
+  only.card.work_run = null;
+  only.text.goal = "";
+  const read = vi.fn(async (path: string) => {
+    if (path === "/api/ge/trace-folders") return Response.json([folder(1)]);
+    if (path === "/api/ge/refinement/refinements") return pending.promise;
+    throw new Error(`Unexpected read ${path}`);
+  });
+  vi.stubGlobal("fetch", read);
+  renderCards();
+
+  expect(await screen.findByText("Loading refinements…")).toBeVisible();
+  expect(screen.queryByText(/refinements?, newest first/u)).toBeNull();
+  await act(async () => pending.resolve(Response.json([documentOf(only, filtered)])));
+  const card = await screen.findByRole("article", { name: "Saved card 1" });
+  expect(screen.getByText("1 refinement, newest first.")).toBeVisible();
+  expect(within(card).queryByText(/Goal:/u)).toBeNull();
+  expect(within(card).queryByText(/\bRun\b/u)).toBeNull();
+  expect(within(card).getByText("1 plan")).toBeVisible();
+  expect(screen.queryByRole("article", { name: "Saved card 2" })).toBeNull();
+  expect(read.mock.calls.map(([path]) => path)).toEqual([
+    "/api/ge/trace-folders", "/api/ge/refinement/refinements",
+  ]);
 });
 
 it.each([
@@ -211,4 +265,5 @@ it.each([
   expect(await screen.findByText(notice)).toBeVisible();
   expect(screen.queryByRole("button", { name: "Retry" }) !== null).toBe(retry);
   expect(screen.queryByText("No saved refinements yet.")).toBeNull();
+  expect(screen.queryByText(/refinements?, newest first/u)).toBeNull();
 });
