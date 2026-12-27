@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
 import shutil
+import tarfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -3896,6 +3898,55 @@ def test_run_path_creates_then_opens_the_shell_unless_detached(
     res = CliRunner().invoke(app, ["sandbox", "run", "--json", str(folder)])
     assert res.exit_code == 2 and server.paths == []
     assert "--detach" in res.stderr
+
+
+def test_carry_in_file_inside_setup_folder_is_excluded_from_setup_archive(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unignored carry-in file (or hardlink) in folder never enters setup archive."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = folder / "inputs.tar"
+    payload = b"per-launch-private-carry-in-bytes"
+    carry.write_bytes(payload)
+    hardlink = folder / "inputs-hardlink.tar"
+    os.link(carry, hardlink)
+    archives: list[bytes] = []
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        """Capture uploaded setup archives while forwarding to the launch server."""
+        if request.url.path.endswith("/sandbox-setups") and request.method == "POST":
+            archives.append(request.read())
+        return server(request)
+
+    _mock_http(monkeypatch, _capture)
+    monkeypatch.chdir(folder)
+    res = CliRunner().invoke(app, ["sandbox", "create", "--carry-in", "./inputs.tar"])
+    assert res.exit_code == 0, res.output
+    assert len(archives) == 1
+    with tarfile.open(fileobj=io.BytesIO(archives[0]), mode="r:gz") as tar:
+        names = tar.getnames()
+        contents = b"".join(
+            (tar.extractfile(m).read() if tar.extractfile(m) else b"")
+            for m in tar.getmembers()
+            if m.isfile()
+        )
+    assert "inputs.tar" not in names
+    assert "inputs-hardlink.tar" not in names
+    assert payload not in contents
+    assert server.carry_in_calls == [(payload, "application/octet-stream")]
+
+    # An excluded carry-in file inside folder also does not count against MAX_UNPACKED.
+    from ge_cli_core import harness_package
+
+    big = folder / "big-carry.bin"
+    big.write_bytes(b"x" * 2048)
+    monkeypatch.setattr(harness_package, "MAX_UNPACKED", 1024)
+    server.carry_in_calls.clear()
+    res_big = CliRunner().invoke(
+        app, ["sandbox", "create", "--carry-in", "./big-carry.bin"]
+    )
+    assert res_big.exit_code == 0, res_big.output
+    assert server.carry_in_calls == [(b"x" * 2048, "application/octet-stream")]
 
 
 def test_carry_in_symlink_is_refused_before_any_call(

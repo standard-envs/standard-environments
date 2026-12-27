@@ -631,7 +631,8 @@ def _create(
     """Build the folder's image, launch it once and follow it to a start or an end."""
     section, manifest = _load(folder)
     _check_options(section, fields)
-    files = local_files(folder)
+    exclude = os.fstat(carry_in.fileno()) if carry_in is not None else None
+    files = local_files(folder, exclude=exclude)
     archive = pack(files)
     login = _push.load_login()
     row: dict[str, Any] = {}

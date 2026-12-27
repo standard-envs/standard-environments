@@ -186,7 +186,9 @@ anything is built; with no terminal the command exits 2 and prints every
 so the setup's own choice stands without it. `--carry-in FILE` on either opens
 that file without following a symlink in any path component (descriptor walk
 with `O_NOFOLLOW` on POSIX; refused on Windows where `O_NOFOLLOW` or `dir_fd`
-is unavailable), refuses anything but a regular file, sends
+is unavailable), refuses anything but a regular file, excludes that opened file
+(and any hardlink to it) from `local_files` by `(st_dev, st_ino)` before size
+accounting and packing so it never enters the setup archive, sends
 `wait_for_carry_in: true` and streams
 its bytes to `POST /sandboxes/{id}/carry-in` before the start is followed; a
 missing file, a path that is not a regular file, or an unreadable one exits 2

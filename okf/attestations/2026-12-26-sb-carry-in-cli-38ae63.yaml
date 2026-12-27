@@ -26,3 +26,31 @@
   status: pass
   method: "Re-read repo-sources.md lines 180-205 after editing; checked against cli/src/ge_cli/_sandbox.py (_open_carry_in refusing when O_NOFOLLOW or dir_fd is unavailable) and services/api/src/ge_api/docs_seed/sandboxes.json (line 88). Not read: other sections of repo-sources.md."
   details: "Refuse --carry-in on Windows when O_NOFOLLOW or dir_fd is unavailable instead of path-based lstat-then-open"
+- note: "okf/architectures/repo-sources.md"
+  by: "agy/sb-carry-in-cli"
+  at: "2026-12-27T02:21:57.628635Z"
+  kind: reread
+  status: pass
+  method: "Re-read repo-sources.md lines 180-208 and harness-library.md line 50 after editing; checked each changed sentence against packages/ge-cli-core/src/ge_cli_core/harness_package.py (local_files exclude) and cli/src/ge_cli/_sandbox.py (_create). Not read: other sections of both notes."
+  details: "Exclude opened carry-in file from local_files by (st_dev, st_ino) before size accounting and packing"
+- note: "okf/architectures/harness-library.md"
+  by: "agy/sb-carry-in-cli"
+  at: "2026-12-27T02:21:57.628635Z"
+  kind: reread
+  status: pass
+  method: "Re-read repo-sources.md lines 180-208 and harness-library.md line 50 after editing; checked each changed sentence against packages/ge-cli-core/src/ge_cli_core/harness_package.py (local_files exclude) and cli/src/ge_cli/_sandbox.py (_create). Not read: other sections of both notes."
+  details: "Exclude opened carry-in file from local_files by (st_dev, st_ino) before size accounting and packing"
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agy/sb-carry-in-cli"
+  at: "2026-12-27T02:22:00.460540Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both ADRs with rg for local_files|carry-in|carry_in|exclude|MAX_UNPACKED (0 matches); named by impact only because harness_package.py gained optional exclude parameter. Not read: full ADR bodies."
+  details: "Optional exclude parameter on local_files does not alter ADR packaging or sandbox contracts"
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "agy/sb-carry-in-cli"
+  at: "2026-12-27T02:22:00.460540Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both ADRs with rg for local_files|carry-in|carry_in|exclude|MAX_UNPACKED (0 matches); named by impact only because harness_package.py gained optional exclude parameter. Not read: full ADR bodies."
+  details: "Optional exclude parameter on local_files does not alter ADR packaging or sandbox contracts"
