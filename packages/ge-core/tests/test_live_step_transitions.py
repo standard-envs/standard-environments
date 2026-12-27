@@ -6,6 +6,8 @@ import asyncio
 import json
 import os
 import shutil
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -22,7 +24,9 @@ from ge_core.live.watcher import TrialWatcher
 from ge_core.live_relay import LiveRelayPush, LiveRelayReader
 from ge_core.live_trajectory import (
     LiveStreamState,
+    read_latest_step_batch,
     read_meta,
+    read_step_records,
     read_steps,
 )
 
@@ -1093,8 +1097,25 @@ def test_incremental_recovery_avoids_full_steps_scan_and_keeps_prefix_off_steady
     steps_size_before = steps_path.stat().st_size
     assert steps_size_before > 0
 
-    read_starts: list[int | None] = []
+    step_scan_ranges: list[tuple[int, int, int]] = []
+    active_steps_fds: set[int] = set()
+    tail_read_depth = 0
+    real_control_reader = live_trajectory_module._control_reader
     real_read_control = live_trajectory_module._read_control
+    real_read_range = live_trajectory_module._read_range
+
+    @contextmanager
+    def spy_control_reader(
+        trial_dir: Path, name: str, maximum: int, shared_lock: bool
+    ) -> Iterator[tuple[int, os.stat_result]]:
+        """Track descriptors opened for `.ge-live/steps.jsonl`."""
+        with real_control_reader(trial_dir, name, maximum, shared_lock) as (fd, before):
+            if name == "steps.jsonl":
+                active_steps_fds.add(fd)
+            try:
+                yield fd, before
+            finally:
+                active_steps_fds.discard(fd)
 
     def spy_read_control(
         trial_dir: Path,
@@ -1103,28 +1124,41 @@ def test_incremental_recovery_avoids_full_steps_scan_and_keeps_prefix_off_steady
         *,
         shared_lock: bool = False,
         last: int | None = None,
-        start: int | None = None,
     ) -> bytes:
-        """Record every start offset read from `.ge-live/steps.jsonl`."""
-        if name == "steps.jsonl":
-            read_starts.append(start if start is not None else (-1 if last else 0))
-        return real_read_control(
-            trial_dir,
-            name,
-            maximum,
-            shared_lock=shared_lock,
-            last=last,
-            start=start,
-        )
+        """Mark bounded `last`-tail control reads so full scans stay distinguishable."""
+        nonlocal tail_read_depth
+        bounded_tail = name == "steps.jsonl" and last is not None
+        if bounded_tail:
+            tail_read_depth += 1
+        try:
+            return real_read_control(
+                trial_dir,
+                name,
+                maximum,
+                shared_lock=shared_lock,
+                last=last,
+            )
+        finally:
+            if bounded_tail:
+                tail_read_depth -= 1
 
+    def spy_read_range(descriptor: int, start: int, end: int) -> bytes:
+        """Record every non-tail byte range read from `.ge-live/steps.jsonl`."""
+        if descriptor in active_steps_fds and tail_read_depth == 0:
+            step_scan_ranges.append((start, end, end - start))
+        return real_read_range(descriptor, start, end)
+
+    monkeypatch.setattr(live_trajectory_module, "_control_reader", spy_control_reader)
     monkeypatch.setattr(live_trajectory_module, "_read_control", spy_read_control)
+    monkeypatch.setattr(live_trajectory_module, "_read_range", spy_read_range)
 
     with log.open("a", encoding="utf-8") as handle:
         handle.write(_claude_tool_turn("c3", "a turn 2", "echo 3", "3", finish=True))
     # Restarted watcher must not full-scan steps.jsonl or run prefix checks.
     TrialWatcher().watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
 
-    assert 0 not in read_starts
+    assert all(start > 0 for start, _, _ in step_scan_ranges)
+    assert sum(nbytes for _, _, nbytes in step_scan_ranges) < steps_size_before
     assert prefix_calls == 0
     assert [s["message"] for s in read_steps(trial)] == [
         "Zebra prompt.\n",
@@ -1138,9 +1172,15 @@ def test_incremental_recovery_avoids_full_steps_scan_and_keeps_prefix_off_steady
     state_file = trial / ".ge-live" / "step-state.json"
     if state_file.exists():
         state_file.unlink()
+    step_scan_ranges.clear()
     with log.open("a", encoding="utf-8") as handle:
         handle.write(_claude_tool_turn("c4", "a turn 3", "echo 4", "4", finish=True))
     TrialWatcher().watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+    # Deleting step-state.json proves the _read_range spy sees a real full-file rebuild.
+    assert any(
+        start == 0 and nbytes >= steps_size_before
+        for start, _, nbytes in step_scan_ranges
+    )
     assert [s["message"] for s in read_steps(trial)] == [
         "Zebra prompt.\n",
         "z turn 1",
@@ -1240,8 +1280,8 @@ def test_inspect_trial_steps_allows_declared_steps_past_native_entry_cap(
 def test_drain_completes_all_declared_step_archives_past_base_poll_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`drain()` scales past `_MAX_FINAL_DRAIN_POLLS` so every step seals whole."""
-    monkeypatch.setattr(publisher_module, "_MAX_FINAL_DRAIN_POLLS", 2)
+    """`drain()` consumes all bounded chunks across archived steps until exhausted."""
+    monkeypatch.setattr(native_tail_module, "MAX_RAW_BYTES_PER_POLL", 16)
     output_dir = tmp_path / "jobs"
     output_dir.mkdir()
     declared = [(f"step-{i}", f"Prompt {i}.\n") for i in range(4)]
@@ -1273,7 +1313,9 @@ def test_drain_completes_all_declared_step_archives_past_base_poll_limit(
         for s in steps
         if s["source"] == "system" and s["message"] != "Verifier started."
     ]
-    assert agent_msgs == [f"10:00:0{i}  lead  step {i}\n" for i in range(4)]
+    assert "".join(agent_msgs) == "".join(
+        f"10:00:0{i}  lead  step {i}\n" for i in range(4)
+    )
     assert verifier_msgs == [f"v{i}\n" for i in range(4)]
 
 
@@ -1371,3 +1413,573 @@ def test_late_start_cumulative_raw_log_holds_and_scrubs_split_secret(
     assert SECRET not in agent_text
     assert "10:00:01  lead  [redacted" in agent_text
     assert agent_text.endswith(" done\n")
+
+
+INERT_SPLIT_TOKEN = "demo_inert_fixture_token_0123456789"
+
+
+def test_drain_completes_multi_step_multi_chunk_inputs_past_fixed_poll_bound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Progress-driven drain reads all bounded chunks across steps without spinning."""
+    monkeypatch.setattr(native_tail_module, "MAX_RAW_BYTES_PER_POLL", 64)
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    seq = ["frost", "dawn", "ash"]
+    task = _make_multistep_task(
+        tmp_path, [(name, f"{name} text\n") for name in seq], live_log="agent/team.log"
+    )
+    trial = _make_trial(output_dir, task, agent_name="team-harness")
+    expected: list[str] = []
+    for idx, name in enumerate(seq):
+        _start_step_dirs(trial, name)
+        # 1000 lines (~15 KB) per step -> ~704 chunks > old 521 fixed poll bound.
+        data = "".join(f"{idx} {j:04d} delta\n" for j in range(1000))
+        (trial / "steps" / name / "agent" / "team.log").write_text(
+            data, encoding="utf-8"
+        )
+        expected.append(data)
+    pub = LiveTrialPublisher()
+    jid = uuid4()
+    pub.drain(trial, job_id=jid, agent_name="team-harness", task_dir=task, final=True)
+    assert trial not in pub._retry_trials
+    msg = "".join(s["message"] for s in read_steps(trial) if s["source"] == "agent")
+    assert msg == "".join(expected)
+
+    # Immutable end-of-input control: a second drain does zero extra publishes.
+    pub_calls = 0
+    orig_pub = pub.publish
+
+    def count_publish(*args: Any, **kwargs: Any) -> Any:
+        """Count drain publish calls on settled input."""
+        nonlocal pub_calls
+        pub_calls += 1
+        return orig_pub(*args, **kwargs)
+
+    monkeypatch.setattr(pub, "publish", count_publish)
+    pub.drain(trial, job_id=jid, agent_name="team-harness", task_dir=task, final=True)
+    assert pub_calls == 1
+
+
+def test_drain_counts_real_input_progress_before_durable_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A single large structured turn spanning many chunks drains to completion."""
+    monkeypatch.setattr(native_tail_module, "MAX_RAW_BYTES_PER_POLL", 64)
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(tmp_path, [("zebra", "Z.\n"), ("alpha", "A.\n")])
+    trial = _make_trial(output_dir, task, agent_name="claude-code")
+    _start_step_dirs(trial, "zebra")
+    # 550 ignored progress chunks (> old 519 bound) before the turn closes.
+    noise = "".join(
+        json.dumps({"type": "ignored_progress", "idx": i, "pad": "x" * 60}) + "\n"
+        for i in range(420)
+    )
+    body = (
+        _claude_init("s1")
+        + "\n"
+        + noise
+        + _claude_tool_turn("c1", "BIG_TURN_DONE", "echo ok", "ok", finish=True)
+    )
+    (trial / "steps" / "zebra" / "agent" / "claude-code.txt").write_text(
+        body, encoding="utf-8"
+    )
+    pub = LiveTrialPublisher()
+    pub.drain(
+        trial, job_id=uuid4(), agent_name="claude-code", task_dir=task, final=True
+    )
+    assert trial not in pub._retry_trials
+    assert any("BIG_TURN_DONE" in s["message"] for s in read_steps(trial))
+
+
+def _codex_exec_msg(text: str) -> str:
+    """One Codex exec JSONL agent_message line as written to `agent/codex.txt`."""
+    return (
+        json.dumps(
+            {
+                "type": "item.completed",
+                "item": {"id": "item_1", "type": "agent_message", "text": text},
+            },
+            separators=(",", ":"),
+        )
+        + "\n"
+    )
+
+
+def test_codex_step_preserves_raw_fallback_when_sessions_appear_then_resets_next_step(
+    tmp_path: Path,
+) -> None:
+    """Codex stays on exec fallback for one step and archive, then resets on step 2."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(tmp_path, [("zebra", "Z.\n"), ("alpha", "A.\n")])
+    trial = _make_trial(output_dir, task, agent_name="codex")
+    job_id = uuid4()
+    _start_step_dirs(trial, "zebra")
+    raw = trial / "agent" / "codex.txt"
+    raw.write_text(_codex_exec_msg("zebra raw 1"), encoding="utf-8")
+    pub = LiveTrialPublisher()
+    pub.publish(trial, job_id=job_id, agent_name="codex", task_dir=task)
+
+    # Sessions file appears mid-step while raw fallback also grows.
+    sess_dir = trial / "agent" / "sessions"
+    sess_dir.mkdir(parents=True)
+    (sess_dir / "rollout-z.jsonl").write_text(
+        "\n".join(
+            [
+                _codex_message("assistant", "zebra session duplicate"),
+                _codex_token_count(1),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with raw.open("a", encoding="utf-8") as handle:
+        handle.write(_codex_exec_msg("zebra raw 2"))
+    pub.publish(trial, job_id=job_id, agent_name="codex", task_dir=task)
+
+    # Archiving zebra keeps exec fallback; step 2 chooses sessions fresh.
+    _archive_step(trial, "zebra")
+    with (trial / "steps" / "zebra" / "agent" / "codex.txt").open(
+        "a", encoding="utf-8"
+    ) as handle:
+        handle.write(_codex_exec_msg("zebra raw 3"))
+    _start_step_dirs(trial, "alpha")
+    alpha_sess = trial / "agent" / "sessions"
+    alpha_sess.mkdir(parents=True)
+    (alpha_sess / "rollout-a.jsonl").write_text(
+        "\n".join(
+            [
+                _codex_message("assistant", "alpha from session"),
+                _codex_token_count(2),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    pub.drain(trial, job_id=job_id, agent_name="codex", task_dir=task, final=True)
+
+    steps = read_steps(trial)
+    z_msgs = [
+        s["message"]
+        for s in steps
+        if s.get("extra", {}).get("trajectory_name") == "steps/zebra"
+        and s["source"] == "agent"
+    ]
+    a_msgs = [
+        s["message"]
+        for s in steps
+        if s.get("extra", {}).get("trajectory_name") == "steps/alpha"
+        and s["source"] == "agent"
+    ]
+    assert z_msgs == ["zebra raw 1", "zebra raw 2", "zebra raw 3"]
+    assert "zebra session duplicate" not in "".join(z_msgs)
+    assert any("alpha from session" in m for m in a_msgs)
+
+
+def test_combined_log_held_secret_suffix_allows_verifier_progress_without_flushing(
+    tmp_path: Path,
+) -> None:
+    """Held secret suffix in combined live_log never blocks root/archived verifiers."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path, [("zebra", "Z.\n"), ("alpha", "A.\n")], live_log="live/combined.log"
+    )
+    trial = _make_trial(output_dir, task, agent_name="team-harness")
+    job_id = uuid4()
+    token = INERT_SPLIT_TOKEN
+    scrub = Scrubber([token])
+    cut = 14
+    _start_step_dirs(trial, "zebra")
+    combined = trial / "live" / "combined.log"
+    combined.parent.mkdir(parents=True)
+    combined.write_text(f"hello\n{token[:cut]}", encoding="utf-8")
+    (trial / "verifier" / "test-stdout.txt").write_text(
+        "root verifier ok\n", encoding="utf-8"
+    )
+    pub = LiveTrialPublisher()
+    pub.drain(
+        trial,
+        job_id=job_id,
+        agent_name="team-harness",
+        scrub=scrub,
+        task_dir=task,
+        final=False,
+    )
+    assert trial not in pub._retry_trials
+    before_text = "".join(s["message"] for s in read_steps(trial))
+    assert "root verifier ok\n" in before_text
+    assert token[:cut] not in before_text
+
+    # Archiving zebra verifier and completing token in combined.log scrubs whole token.
+    _archive_step(trial, "zebra")
+    _start_step_dirs(trial, "alpha")
+    (trial / "verifier" / "test-stdout.txt").write_text(
+        "alpha verifier ok\n", encoding="utf-8"
+    )
+    with combined.open("a", encoding="utf-8") as handle:
+        handle.write(f"{token[cut:]}\nafter\n")
+    pub.drain(
+        trial,
+        job_id=job_id,
+        agent_name="team-harness",
+        scrub=scrub,
+        task_dir=task,
+        final=True,
+    )
+    all_text = "".join(s["message"] for s in read_steps(trial))
+    assert token[:cut] not in all_text
+    assert token not in all_text
+    assert "alpha verifier ok\n" in all_text
+    assert "[redacted" in all_text and "after\n" in all_text
+
+
+@pytest.mark.parametrize(
+    ("chunks", "restart_after_first"),
+    [
+        ([f"ok\n{INERT_SPLIT_TOKEN[:14]}", f"{INERT_SPLIT_TOKEN[14:]}\ndone\n"], False),
+        ([f"ok\n{INERT_SPLIT_TOKEN[:14]}", f"{INERT_SPLIT_TOKEN[14:]}\ndone\n"], True),
+        (
+            [
+                INERT_SPLIT_TOKEN[:10],
+                INERT_SPLIT_TOKEN[10:20],
+                f"{INERT_SPLIT_TOKEN[20:]}\nend\n",
+            ],
+            False,
+        ),
+        ([INERT_SPLIT_TOKEN[:14], INERT_SPLIT_TOKEN[14:]], False),
+    ],
+    ids=["two-step", "two-step-restart", "three-step", "two-step-eof"],
+)
+def test_cross_step_verifier_split_secret_is_scrubbed_without_raw_carry_on_disk(
+    tmp_path: Path, chunks: list[str], restart_after_first: bool
+) -> None:
+    """Inert token split across archived step verifiers never leaks or persists raw."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    names = [f"s{i}" for i in range(len(chunks))]
+    task = _make_multistep_task(tmp_path, [(n, f"{n}.\n") for n in names])
+    trial = _make_trial(output_dir, task, agent_name="plain")
+    job_id = uuid4()
+    token = INERT_SPLIT_TOKEN
+    scrub = Scrubber([token])
+
+    _start_step_dirs(trial, names[0])
+    (trial / "steps" / names[0] / "verifier" / "test-stdout.txt").write_text(
+        chunks[0], encoding="utf-8"
+    )
+    LiveTrialPublisher().drain(
+        trial, job_id=job_id, agent_name="plain", scrub=scrub, task_dir=task
+    )
+    state_path = trial / ".ge-live" / "step-state.json"
+    if state_path.exists():
+        raw_state = state_path.read_text(encoding="utf-8")
+        assert token[:10] not in raw_state
+        if restart_after_first:
+            state_path.unlink()
+
+    for name, text in zip(names[1:], chunks[1:], strict=True):
+        _start_step_dirs(trial, name)
+        (trial / "steps" / name / "verifier" / "test-stdout.txt").write_text(
+            text, encoding="utf-8"
+        )
+    LiveTrialPublisher().drain(
+        trial,
+        job_id=job_id,
+        agent_name="plain",
+        scrub=scrub,
+        task_dir=task,
+        final=True,
+    )
+    verifier_text = "".join(
+        s["message"]
+        for s in read_steps(trial)
+        if s["source"] == "system" and s["message"] != "Verifier started."
+    )
+    assert token not in verifier_text
+    assert token[:10] not in verifier_text
+    assert "[redacted" in verifier_text
+
+
+def test_innocent_held_verifier_prefix_stays_with_its_original_step(
+    tmp_path: Path,
+) -> None:
+    """An innocent held verifier prefix followed by unrelated text keeps its step."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(tmp_path, [("s0", "S0.\n"), ("s1", "S1.\n")])
+    trial = _make_trial(output_dir, task, agent_name="plain")
+    job_id = uuid4()
+    scrub = Scrubber([INERT_SPLIT_TOKEN])
+    prefix = INERT_SPLIT_TOKEN[:10]
+
+    _start_step_dirs(trial, "s0")
+    (trial / "steps" / "s0" / "verifier" / "test-stdout.txt").write_text(
+        f"ok\n{prefix}", encoding="utf-8"
+    )
+    LiveTrialPublisher().drain(
+        trial, job_id=job_id, agent_name="plain", scrub=scrub, task_dir=task
+    )
+    _start_step_dirs(trial, "s1")
+    (trial / "steps" / "s1" / "verifier" / "test-stdout.txt").write_text(
+        "unrelated text\n", encoding="utf-8"
+    )
+    LiveTrialPublisher().drain(
+        trial,
+        job_id=job_id,
+        agent_name="plain",
+        scrub=scrub,
+        task_dir=task,
+        final=True,
+    )
+    by_step: dict[str, str] = {"steps/s0": "", "steps/s1": ""}
+    for s in read_steps(trial):
+        if s["source"] == "system" and s["message"] != "Verifier started.":
+            traj = s.get("extra", {}).get("trajectory_name")
+            if traj in by_step:
+                by_step[traj] += s["message"]
+    assert by_step["steps/s0"] == f"ok\n{prefix}"
+    assert by_step["steps/s1"] == "unrelated text\n"
+
+
+def test_cross_step_verifier_carry_preserves_multibyte_utf8_across_slice_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Multibyte UTF-8 split across `read_source_slice` keeps exact byte offsets."""
+    monkeypatch.setattr(native_tail_module, "MAX_RAW_BYTES_PER_POLL", 16)
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(tmp_path, [("s0", "S0.\n"), ("s1", "S1.\n")])
+    trial = _make_trial(output_dir, task, agent_name="plain")
+    job_id = uuid4()
+    token = INERT_SPLIT_TOKEN
+    scrub = Scrubber([token])
+    # Slice boundary at 16 bytes cuts inside the 4-byte emoji after the token tail.
+    s1_body = f"{token[22:]}  {'🚀' * 6}\nend\n"
+
+    _start_step_dirs(trial, "s0")
+    (trial / "steps" / "s0" / "verifier" / "test-stdout.txt").write_text(
+        token[:22], encoding="utf-8"
+    )
+    _start_step_dirs(trial, "s1")
+    (trial / "steps" / "s1" / "verifier" / "test-stdout.txt").write_text(
+        s1_body, encoding="utf-8"
+    )
+    meta = LiveTrialPublisher().drain(
+        trial,
+        job_id=job_id,
+        agent_name="plain",
+        scrub=scrub,
+        task_dir=task,
+        final=True,
+    )
+    assert meta.state is LiveStreamState.RUNNING
+    text = "".join(
+        s["message"]
+        for s in read_steps(trial)
+        if s["source"] == "system" and s["message"] != "Verifier started."
+    )
+    assert token not in text
+    assert "\ufffd" not in text
+    assert f"{'🚀' * 6}\nend\n" in text
+
+
+def test_frontier_skips_completed_steps_on_steady_state_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Steady-state publish on active step probes only the frontier, not done steps."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    names = [f"step_{i:02d}" for i in range(10)]
+    task = _make_multistep_task(tmp_path, [(n, f"{n}.\n") for n in names])
+    trial = _make_trial(output_dir, task, agent_name="plain")
+    job_id = uuid4()
+    pub = LiveTrialPublisher()
+    for name in names[:-1]:
+        _start_step_dirs(trial, name)
+        (trial / "agent" / "plain.txt").write_text(f"{name} a\n", encoding="utf-8")
+        (trial / "verifier" / "test-stdout.txt").write_text(
+            f"{name} v\n", encoding="utf-8"
+        )
+        _archive_step(trial, name)
+    _start_step_dirs(trial, names[-1])
+    (trial / "agent" / "plain.txt").write_text("active 0\n", encoding="utf-8")
+    pub.drain(trial, job_id=job_id, agent_name="plain", task_dir=task)
+
+    probed_steps: list[str | None] = []
+    real_probe = publisher_module.probe_source
+
+    def spy_probe(*args: Any, **kwargs: Any) -> Any:
+        """Record which step names are probed during steady-state append."""
+        probed_steps.append(kwargs.get("step_name"))
+        return real_probe(*args, **kwargs)
+
+    monkeypatch.setattr(publisher_module, "probe_source", spy_probe)
+    with (trial / "agent" / "plain.txt").open("a", encoding="utf-8") as handle:
+        handle.write("active 1\n")
+    pub.publish(trial, job_id=job_id, agent_name="plain", task_dir=task)
+    assert not any(step in names[:-1] for step in probed_steps)
+    assert any("active 1\n" in s["message"] for s in read_steps(trial))
+
+
+@pytest.mark.parametrize("mode", ["final_same", "final_restarted", "live_verifier"])
+def test_single_step_codex_pending_final_and_verifier_transition(
+    tmp_path: Path, mode: str
+) -> None:
+    """Single-step Codex flushes a pending final turn and transitions to verifier."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = tmp_path / "single_task"
+    task.mkdir()
+    (task / "task.toml").write_text('version = "1.0"\n', encoding="utf-8")
+    (task / "instruction.md").write_text("Single step prompt.\n", encoding="utf-8")
+    trial = _make_trial(output_dir, task, agent_name="codex")
+    job_id = uuid4()
+
+    sessions = trial / "agent" / "sessions" / "2026" / "12" / "26"
+    sessions.mkdir(parents=True)
+    (sessions / "rollout-single.jsonl").write_text(
+        "\n".join(
+            [
+                _codex_event("turn_context", {"model": "gpt-5-mini"}, ts="t1"),
+                _codex_message("user", "Single step prompt.\n", ts="t1"),
+                _codex_message("assistant", "single complete", ts="t2"),
+                _codex_token_count(50),
+                _codex_message("assistant", "single pending final", ts="t3"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    watcher = TrialWatcher()
+    watcher.watch_job(output_dir, job_id=job_id, drain=True, raise_on_error=True)
+    assert [(s["source"], s["message"]) for s in read_steps(trial)] == [
+        ("user", "Single step prompt.\n"),
+        ("agent", "single complete"),
+    ]
+
+    (trial / "verifier" / "test-stdout.txt").write_text(
+        "single ver ok\n", encoding="utf-8"
+    )
+    next_watcher = TrialWatcher() if mode == "final_restarted" else watcher
+    next_watcher.watch_job(
+        output_dir,
+        job_id=job_id,
+        drain=True,
+        raise_on_error=True,
+        final=(mode != "live_verifier"),
+    )
+    assert [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(trial)
+    ] == [
+        ("user", "Single step prompt.\n", None),
+        ("agent", "single complete", None),
+        ("agent", "single pending final", None),
+        ("system", "Verifier started.", None),
+        ("system", "single ver ok\n", None),
+    ]
+
+
+def test_archive_only_multistep_publisher_discovers_codex_and_verifier(
+    tmp_path: Path,
+) -> None:
+    """Multi-step publisher discovers archived-only Codex sessions and verifiers."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path, [("draft", "Draft prompt.\n"), ("review", "Review prompt.\n")]
+    )
+    trial = _make_trial(output_dir, task, agent_name="codex")
+    job_id = uuid4()
+
+    archive = trial / "steps" / "draft"
+    (archive / "agent" / "sessions").mkdir(parents=True)
+    (archive / "verifier").mkdir(parents=True)
+    (archive / "agent" / "sessions" / "one.jsonl").write_text(
+        _codex_message("user", "prompt") + "\n" + _codex_message("assistant", "reply"),
+        encoding="utf-8",
+    )
+    (archive / "verifier" / "test-stdout.txt").write_text("score\n", encoding="utf-8")
+
+    meta = LiveTrialPublisher().drain(
+        trial, job_id=job_id, agent_name="codex", task_dir=task
+    )
+    assert meta.state is LiveStreamState.RUNNING
+    assert [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(trial)
+    ] == [
+        ("user", "prompt", "steps/draft"),
+        ("agent", "reply", "steps/draft"),
+        ("system", "Verifier started.", "steps/draft"),
+        ("system", "score\n", "steps/draft"),
+    ]
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_root_codex_session_moved_to_steps_draft_resumes_next_record(
+    tmp_path: Path, restarted: bool
+) -> None:
+    """Moving a root Codex rollout into steps/draft resumes at the prior offset."""
+    output_dir = tmp_path / "jobs"
+    output_dir.mkdir()
+    task = _make_multistep_task(
+        tmp_path, [("draft", "Draft prompt.\n"), ("review", "Review prompt.\n")]
+    )
+    trial = _make_trial(output_dir, task, agent_name="codex")
+    job_id = uuid4()
+
+    _start_step_dirs(trial, "draft")
+    sessions = trial / "agent" / "sessions"
+    sessions.mkdir(parents=True)
+    rollout = sessions / "rollout.jsonl"
+    first_record = _codex_message("user", "request") + "\n"
+    second_record = _codex_message("assistant", "answer")
+    rollout.write_text(first_record + second_record, encoding="utf-8")
+
+    publisher = LiveTrialPublisher()
+    publisher.drain(trial, job_id=job_id, agent_name="codex", task_dir=task)
+    first_batch = read_latest_step_batch(trial)
+    assert first_batch is not None
+    assert first_batch.cursor.source == "agent/sessions/rollout.jsonl"
+    assert first_batch.cursor.offset == len(first_record.encode("utf-8"))
+    _, offset_before_move = read_step_records(trial, after_offset=0)
+    assert [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(trial)
+    ] == [("user", "request", "steps/draft")]
+
+    # Harbor moves root agent/ into steps/draft/agent/ preserving inode identity.
+    (trial / "steps" / "draft" / "agent").rmdir()
+    (trial / "agent").rename(trial / "steps" / "draft" / "agent")
+    moved = trial / "steps" / "draft" / "agent" / "sessions" / "rollout.jsonl"
+
+    next_publisher = LiveTrialPublisher() if restarted else publisher
+    next_publisher.drain(trial, job_id=job_id, agent_name="codex", task_dir=task)
+    delta_records, offset_after_move = read_step_records(
+        trial, after_offset=offset_before_move
+    )
+    assert len(delta_records) == 1
+    delta_payload = json.loads(delta_records[0])
+    assert [s["message"] for s in delta_payload["steps"]] == ["answer"]
+    final_batch = read_latest_step_batch(trial)
+    assert final_batch is not None
+    assert final_batch.cursor.source == "steps/draft/agent/sessions/rollout.jsonl"
+    assert final_batch.cursor.offset == moved.stat().st_size
+    assert final_batch.cursor.event_count == 2
+    assert [
+        (s["source"], s["message"], (s.get("extra") or {}).get("trajectory_name"))
+        for s in read_steps(trial)
+    ] == [
+        ("user", "request", "steps/draft"),
+        ("agent", "answer", "steps/draft"),
+    ]
+    # Re-draining at EOF emits no duplicate records.
+    next_publisher.drain(trial, job_id=job_id, agent_name="codex", task_dir=task)
+    assert read_step_records(trial, after_offset=offset_after_move) == (
+        [],
+        offset_after_move,
+    )

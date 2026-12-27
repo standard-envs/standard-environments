@@ -1039,8 +1039,8 @@ Each wake drains the current bounded transcript input before waiting again; a fu
 read unfinished turn waits for new input rather than repeating projection work.
 An empty exhausted agent source receives one follow-up to select verifier output;
 an empty verifier then waits for its next native change. When verifier output exists
-but the agent-txt tail still holds read lines (a usage waiting for its call, or a turn
-with an unanswered call), that follow-up first folds them into steps as the stored fold
+but the agent tail still holds read lines (a usage waiting for its call, a turn
+with an unanswered call, or a single-step Codex pending turn), that follow-up first folds them into steps as the stored fold
 does, and the poll after it selects verifier output. Phase exit folds them the same
 way with no verifier output: `finish` ticks once more with `final=True`, so held lines
 reach steps before the last push the API builds the final document from. Both folds also
@@ -1048,10 +1048,15 @@ take a last record with no end yet as it stands, as the stored fold does, once e
 of the file is read, less a character the end of the file cuts short (the stored fold
 refuses such a log; see [the worker loop](../runbooks/worker-loop.md)).
 A tick before phase exit holds a prose line cut inside a character until the agent's next
-write and publishes what it would without that line, as the worker loop does. For a task
+write and publishes what it would without that line, as the worker loop does. `drain()`
+continues while durable batch progress or tailer read positions advance, stopping after
+two stalled polls when retries remain. For a task
 declaring valid `[[steps]]` in `task.toml`, `LiveTrialPublisher` walks archived
-`steps/<name>/{agent,verifier}/` and active root outputs in declaration order (handling mid-move
-verifier-first archival, skipped steps, cumulative `resume_trajectory` copies, and root-retained
+`steps/<name>/{agent,verifier}/` and active root outputs in declaration order from a
+monotonic `completed_prefix` frontier (handling mid-move
+verifier-first archival, skipped steps, cumulative `resume_trajectory` copies, durable
+per-step Codex source pinning, held-suffix verifier progress, cross-step verifier
+credential-prefix carry-over, and root-retained
 `live_log` files), tracks multi-step cursors incrementally in local `.ge-live/step-state.json`
 via seek-based `read_step_records`, and attaches `extra.trajectory_name = "steps/<name>"` only
 when proven by Harbor's archive or contiguous step-directory prefix (never on root-retained
