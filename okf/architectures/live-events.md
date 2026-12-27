@@ -1169,6 +1169,8 @@ When the folder allows refinement and the batch answers, the detail key takes ov
 A newer revision or a notice during setup triggers a refresh, including admission
 after the deadline. The batch covers earlier frames. If a batch fails and the
 original readers leave, a configured folder can take over heartbeat recovery.
+Opening a workflow or lane requests full records if cached rounds are missing
+or the viewer's cached batch started after the cached detail read.
 
 The workflow pages listen for `trace_folder:<workflow>` and the plan page also
 listens for `refinement:<workflow>:<round>` (STA-1653). A 401, 403 or 404 hides

@@ -627,7 +627,7 @@ it("does not replay a prior notice when the list remounts on a retained stream",
   ]);
 }, 950);
 
-it.each(["detail", "batch"])("keeps a newer batch whichever read finishes first (%s first)", async (first) => {
+it.each(["detail", "batch"])("keeps a newer batch and refreshes older records when the workflow opens (%s first)", async (first) => {
   folders([FIRST, SECOND]);
   const all = await tracesApi.fetchTraceFolders();
   vi.mocked(tracesApi.fetchTraceFolders).mockResolvedValue(all.slice(0, 1));
@@ -636,7 +636,7 @@ it.each(["detail", "batch"])("keeps a newer batch whichever read finishes first 
   const made = answering({}, { one: { [FIRST]: detail.promise } });
   const { Wrapper, client } = liveWrapper();
   admitStreams();
-  render(<AgentTraces />, { wrapper: Wrapper });
+  const view = render(<AgentTraces />, { wrapper: Wrapper });
   await screen.findByText(/12 runs/);
   act(() => emitChange([`refinement:${FIRST}`]));
   await waitFor(() => expect(made.calls).toHaveLength(2));
@@ -656,6 +656,13 @@ it.each(["detail", "batch"])("keeps a newer batch whichever read finishes first 
     await waitFor(() => expect(client.isFetching()).toBe(0));
   }
   expect(screen.getByText(/14 runs/)).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual([
+    "/refinement/workflows", `/refinement/workflows/${FIRST}`, "/refinement/workflows",
+  ]);
+
+  made.one[FIRST] = detailCount(15);
+  view.rerender(<WorkflowPageView workflowId={FIRST} />);
+  expect(await screen.findByText(/15 runs/, {}, { timeout: 400 })).toBeVisible();
 }, 950);
 
 it("leaves out a workflow's refinement and stops hearing its changes while a delete runs, and brings both back on a refusal", async () => {
