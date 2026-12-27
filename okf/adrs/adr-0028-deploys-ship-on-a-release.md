@@ -125,18 +125,15 @@ failed that way while older commits sat built and unshipped.
    Build ID for a pair. Legacy public records still take a full SHA. `DEPLOY_PAUSED` stops a tick's or a
    release's Migrate as it stopped a merge's; a dispatch still runs so Deploy records the
    pause and stops.
-7. **Beast's release healer runs on a one-shot deadline from workflow events.**
-   `.github/workflows/release-healer.yml` runs on `main` when `CI` finishes on a `push`
-   with `success` for actor `130847618`, or when `Build images` finishes with a
-   conclusion other than `success` or `skipped` from this repository for actor `130847618` or
-   `vars.RELEASE_TRIGGER_ACTOR_ID` (when set). It runs `infra/beast/arm-release-healer.sh`
-   on `beast` to replace any armed `ge-release-healer-deadline.timer` with a single
-   `20m5s` one-shot `systemd-run --user --collect` timer that starts
-   `ge-release-healer.service` ([STA-1135](https://linear.app/standard-environments/issue/STA-1135)).
-   A Build run that stays open with no `completed` event can still miss that deadline and
-   needs `systemctl --user start ge-release-healer.service` once GitHub closes it. The
-   healer can re-run an eligible CI or Build for `main`'s tip and dispatch a missing
-   landing deploy. It does not repair failed push CI runs and does not dispatch Migrate.
+7. **Workflow completions set a one-shot deadline for the release healer.**
+   On `main`, `.github/workflows/release-healer.yml` accepts a successful CI push by
+   actor `130847618` or a Build images completion from this repository by that actor
+   or the configured `vars.RELEASE_TRIGGER_ACTOR_ID`, excluding Build conclusions
+   `success` and `skipped`. On beast, `infra/beast/arm-release-healer.sh` replaces
+   pending `ge-release-healer-deadline-*.timer` units with a fresh `20m5s` deadline
+   for `ge-release-healer.service` ([STA-1135](https://linear.app/standard-environments/issue/STA-1135)).
+   The healer can rerun eligible CI or Build runs for the tip and dispatch a missing
+   landing deploy. Failed push CI and Migrate remain outside its scope.
    `DEPLOY_PAUSED` holds the landing dispatch, not CI or Build repair.
 8. **An hourly tick ships `main`'s newest built commit** (recommended defaults taken 2026-12-11, hourly since
    2026-12-14, the newest built commit since 2026-12-23; STA-582 / run 12-10-26-mac-i).

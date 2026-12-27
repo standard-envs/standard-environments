@@ -5,3 +5,24 @@
   status: unknown
   method: "Dependency-only: searched okf/architectures/in-app-docs.md for live-events, healer, release_healer, release-healer, workflow_run, arm-release-healer, deadline and timer (case-insensitive). Matches: line 9 (resource okf/architectures/live-events.md dependency), line 150 (unrelated 30-second response-send deadline), and line 169 (unrelated 30-second send deadline). No healer, workflow_run, arm-release-healer or timer matches. Did not read the rest of the note."
   details: "The referenced live-events note now describes the workflow_run one-shot 20m5s release healer deadline trigger (STA-1135-B)."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "codex/sta-1135-release-healer-event"
+  at: "2026-12-27T01:33:37.764921Z"
+  kind: reread
+  status: pass
+  method: "Checked decision 7, the live-events healer entry and main-vm healer instructions against release-healer.yml, arm-release-healer.sh, ge-release-healer.service, release.sh and the release_healer.py decision paths. Other sections were not reread."
+  details: "Documented which completions replace pending timers and how a fresh transient unit starts the healer once."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1135-release-healer-event"
+  at: "2026-12-27T01:33:37.764921Z"
+  kind: reread
+  status: pass
+  method: "Checked decision 7, the live-events healer entry and main-vm healer instructions against release-healer.yml, arm-release-healer.sh, ge-release-healer.service, release.sh and the release_healer.py decision paths. Other sections were not reread."
+  details: "Documented which completions replace pending timers and how a fresh transient unit starts the healer once."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1135-release-healer-event"
+  at: "2026-12-27T01:33:37.764921Z"
+  kind: reread
+  status: pass
+  method: "Checked decision 7, the live-events healer entry and main-vm healer instructions against release-healer.yml, arm-release-healer.sh, ge-release-healer.service, release.sh and the release_healer.py decision paths. Other sections were not reread."
+  details: "Documented which completions replace pending timers and how a fresh transient unit starts the healer once."

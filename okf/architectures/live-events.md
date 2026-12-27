@@ -1806,15 +1806,11 @@ authorization and durable evidence rules.
   `systemctl --user start ge-cli-run-followup.service`.
 - Stripe's deliveries have no route in this repository since STA-1061 slice 1.5; a build
   that takes payments receives them ([ADR-0045](../adrs/adr-0045-stripe-prepaid-checkout.md)).
-- The release healer service runs `scripts/release_healer.py` either explicitly or from
-  one coalesced `20m5s` one-shot `ge-release-healer-deadline.timer` armed by
-  `.github/workflows/release-healer.yml` (`infra/beast/arm-release-healer.sh`) on `CI`
-  push `success` (actor `130847618`) or non-`success`/non-`skipped` `Build images` from this repository
-  completion (actor `130847618` or `vars.RELEASE_TRIGGER_ACTOR_ID` when set) on `main`.
-  It has no recurring timer; a Build run that stays open with no `completed` event still
-  needs an explicit start once GitHub closes it. The healer repairs eligible CI, Build
-  images or landing runs, not failed push CI, and a release, not the healer, migrates
-  and deploys.
+- On beast, `.github/workflows/release-healer.yml` runs `infra/beast/arm-release-healer.sh`
+  for the [workflow completions in ADR-0028](../adrs/adr-0028-deploys-ship-on-a-release.md).
+  Each arm replaces pending `ge-release-healer-deadline-*.timer` units with a newly
+  named one-shot timer. After `20m5s` it requests a start of `ge-release-healer.service`,
+  which runs `scripts/release_healer.py`. Operators can also start the service directly.
 - `services/orchestrator/src/ge_orchestrator/runner_build_executor.py` subscribes before
   its authoritative Cloud Build snapshot, then waits for provider events for completion
   and uncertain-submit adoption. Durable GCS intents retain the duplicate-build fence.
