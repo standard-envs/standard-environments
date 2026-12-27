@@ -8,7 +8,6 @@ import { workflowHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { useApiKeys, useCreateApiKey } from "@/data/api-keys-hooks";
-import { DatasetRequestError } from "@/data/dataset-client";
 import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import {
   createTraceFolder,
@@ -39,6 +38,7 @@ import { useWorkflowLanes } from "./use-workflow-lanes";
 import { WorkflowProxyLine } from "./workflow-proxy-line";
 import { counted, RefinementNotice, useWorkflowRefinement, WorkflowRefinementLine } from "./workflow-refinement";
 import { WorkflowRepository } from "./workflow-repository";
+import { accessErrorStatus } from "./workflow-setting-field";
 
 /** One tone per group status, the tones a run's stage uses: waiting grey, working blue, done green, failed red. */
 const STATUS_TONE: Readonly<Record<TraceStatus, ChipProps["tone"]>> = {
@@ -322,10 +322,26 @@ function TraceFolderRow({
   useLiveSubjects([liveSubject.traceFolder(deletion.deleting ? null : folder.folder_id)], key);
   const data = refused ? undefined : detail.data;
   const refinement = useWorkflowRefinement(folder.folder_id, userId, !deletion.deleting && Boolean(data?.refinement));
-  const error = detail.error ?? refused;
-  const status = error instanceof DatasetRequestError ? error.status : undefined;
+  const accessStatus = accessErrorStatus(detail.error) ?? accessErrorStatus(refused);
   // A deleted or unshared workflow answers 404 before the list's re-read drops its row.
-  if (!deletion.deleting && status === 404) return null;
+  if (!deletion.deleting && accessStatus === 404) return null;
+  let folderAlert: ReactNode = null;
+  if (accessStatus === 401 || accessStatus === 403) {
+    folderAlert = (
+      <p role="alert" className="font-mono text-[11.5px] text-err">
+        You don&apos;t have access to this workflow.
+      </p>
+    );
+  } else if (detail.isError) {
+    folderAlert = (
+      <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+        Could not load this workflow.
+        <button type="button" className="button-secondary" onClick={() => void detail.refetch()}>
+          Retry
+        </button>
+      </p>
+    );
+  }
   return (
     <li aria-label={folder.name} className="px-4 py-3">
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
@@ -355,18 +371,7 @@ function TraceFolderRow({
       {deletion.deleting ? null : (
         <>
           {refinement ? <WorkflowRefinementLine refinement={refinement} /> : null}
-          {status === 401 || status === 403 ? (
-            <p role="alert" className="font-mono text-[11.5px] text-err">
-              You don&apos;t have access to this workflow.
-            </p>
-          ) : detail.isError ? (
-            <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
-              Could not load this workflow.
-              <button type="button" className="button-secondary" onClick={() => void detail.refetch()}>
-                Retry
-              </button>
-            </p>
-          ) : null}
+          {folderAlert}
           {data?.refinement ? (
             <WorkflowRepository
               workflowId={folder.folder_id}

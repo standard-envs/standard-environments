@@ -74,6 +74,17 @@ const INTERRUPTED_NOTICE = "Account changed during a save; review the current se
 const DEPENDENCY_SKIPPED_NOTICE = "Earlier agent change did not save; choose again.";
 const DEPENDENCY_ERROR_KEY = "__agent_dependency__";
 
+/** Pick the card's access-loss message, preferring settings refusal over workflow folder refusal. */
+function accessLossMessage(settingsErr: 401 | 403 | 404 | null, folderErr: 401 | 403 | 404 | null): string | null {
+  if (settingsErr !== null) {
+    return settingsErr === 404 ? "Loop settings were not found." : "You don't have access to these settings.";
+  }
+  if (folderErr !== null) {
+    return folderErr === 404 ? "This workflow was not found." : "You don't have access to this workflow.";
+  }
+  return null;
+}
+
 /** Return the coordinator map for *client*, creating one on first use. */
 function scopesFor(client: QueryClient): Map<string, ScopeCoordinator> {
   let map = SCOPE_COORDINATORS.get(client);
@@ -654,6 +665,14 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   }
   if (!accessLost && !databasePlaced) flatRows.push(databaseRow);
 
+  const accessLostMessage = accessLossMessage(settingsAccessErr, folderAccessErr);
+  let cardFailure: ReactNode = null;
+  if (accessLostMessage !== null) {
+    cardFailure = <Failure text={accessLostMessage} />;
+  } else if (serviceOn && settings.isError) {
+    cardFailure = <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} />;
+  }
+
   const card = (
     <div className="space-y-2">
       <section aria-label={heading} className="surface-card">
@@ -686,21 +705,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
               Refinement is not switched on yet.
             </p>
           ) : null}
-          {accessLost ? (
-            <Failure
-              text={
-                settingsAccessErr !== null
-                  ? settingsAccessErr === 404
-                    ? "Loop settings were not found."
-                    : "You don't have access to these settings."
-                  : folderAccessErr === 404
-                    ? "This workflow was not found."
-                    : "You don't have access to this workflow."
-              }
-            />
-          ) : serviceOn && settings.isError ? (
-            <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} />
-          ) : null}
+          {cardFailure}
           {status && !accessLost ? (
             <p
               role={status.startsWith("Not saved:") ? "alert" : "status"}

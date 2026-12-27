@@ -721,6 +721,75 @@ it("guards L1 AgentTraces summary and refinement subscription behind folder refu
   expect(refinementCalls).toBe(callsBeforeRefusal);
 });
 
+it.each([403, 404] as const)(
+  "keeps L1 TraceFolderRow %i access refusal intact when a later folder refetch fails with transient 503",
+  async (denialStatus) => {
+    const user = userEvent.setup();
+    let folderStatus = 200;
+    let folder503Count = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init: RequestInit = {}) => {
+        const path = String(input).slice(API_BASE_URL.length);
+        if (init.method === "DELETE" && path === `/workflows/${WORKFLOW}/repository`) {
+          return Response.json(
+            { detail: denialStatus === 404 ? "Workflow not found" : "Denied" },
+            { status: denialStatus },
+          );
+        }
+        if (path === "/trace-folders") {
+          return Response.json([
+            { folder_id: WORKFLOW, owner_id: OWNER, name: "Rex", created_at: "2026-12-01T00:00:00Z" },
+          ]);
+        }
+        if (path === `/trace-folders/${WORKFLOW}`) {
+          if (folderStatus !== 200) {
+            folder503Count += 1;
+            return Response.json({ detail: "Unavailable" }, { status: folderStatus });
+          }
+          return Response.json(folderWire({ repository: WF_LINK }));
+        }
+        if (path === `/workflows/${WORKFLOW}/lanes`) return Response.json({ lanes: [] });
+        if (path === "/refinement/workflows" || path === `/refinement/workflows/${WORKFLOW}`) {
+          return Response.json(recordsDoc());
+        }
+        if (path === "/settings/plugins/mine") return Response.json({ picks: [] });
+        return Response.json({ detail: `unplanned ${path}` }, { status: 500 });
+      }),
+    );
+
+    const { Wrapper, client } = liveWrapper();
+    render(<AgentTraces />, { wrapper: Wrapper });
+
+    const row = await screen.findByRole("listitem", { name: "Rex" });
+    expect(await within(row).findByText("acme/wf · skills")).toBeInTheDocument();
+
+    folderStatus = 503;
+    await user.click(within(row).getByRole("button", { name: "Unlink" }));
+    if (denialStatus === 404) {
+      await waitFor(() => expect(screen.queryByRole("listitem", { name: "Rex" })).toBeNull());
+    } else {
+      expect(await within(row).findByText("You don't have access to this workflow.")).toBeInTheDocument();
+    }
+
+    // Trigger a transient 503 refetch while the access refusal is latched and flush notifyManager into React.
+    await act(async () => {
+      await client.refetchQueries({ queryKey: traceKeys.folder(OWNER, WORKFLOW), exact: true });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(folder503Count).toBe(1);
+    expect(client.getQueryState(traceKeys.folder(OWNER, WORKFLOW))?.error).toMatchObject({ status: 503 });
+    expect(screen.queryByText("Could not load this workflow.")).toBeNull();
+    if (denialStatus === 404) {
+      expect(screen.queryByRole("listitem", { name: "Rex" })).toBeNull();
+    } else {
+      expect(within(row).getByText("You don't have access to this workflow.")).toBeInTheDocument();
+      expect(within(row).queryByRole("button", { name: "Retry" })).toBeNull();
+    }
+  },
+);
+
 it("distinguishes PUT Workflow not found 404 from missing-source 404, keeps tree 409 and lane 422 inline, and accepts a valid runless lane", async () => {
   const user = userEvent.setup();
   let putMode: "missing-source" | "invalid-lane" | "ok" | "workflow-404" = "missing-source";
