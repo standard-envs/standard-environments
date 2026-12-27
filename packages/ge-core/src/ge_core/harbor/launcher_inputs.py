@@ -10,7 +10,6 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from tempfile import TemporaryDirectory
 from typing import Annotated, Any, Self, cast
 from uuid import UUID
 
@@ -454,6 +453,8 @@ def prepare_launcher_inputs(
 ) -> Path:
     """Prepare private/content from the verified bundle for later restoration.
     The caller owns the private directory and supplies already admitted values."""
+    from tempfile import TemporaryDirectory
+
     if private.resolve().is_relative_to(bundle.resolve()):
         raise ValueError("the private directory must be outside the verified archive")
     content = private / "content"

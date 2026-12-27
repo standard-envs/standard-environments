@@ -111,6 +111,13 @@ host = "EH"
 reason = "Harbor's 0700 temporary directory holds the config pipe link on the execution host (and on the contributor's machine for `se`), and main's finally removes it"
 
 [[allow]]
+module = "packages/ge-core/src/ge_core/harbor/launcher_inputs.py"
+function = "prepare_launcher_inputs"
+names = ["tempfile"]
+host = "EH"
+reason = "stage the package under the execution host's private directory and remove the intermediate staging tree when preparation exits"
+
+[[allow]]
 module = "packages/ge-core/src/ge_core/gcp_batch/metadata_guard.py"
 function = "_set_default_parent"
 names = ["tempfile"]
