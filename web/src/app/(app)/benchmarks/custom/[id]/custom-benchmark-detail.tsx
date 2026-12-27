@@ -3,7 +3,7 @@
 import { TrainingExport } from "@/components/training-export/drawer";
 import type { Scope } from "@/components/training-export/source";
 
-import { TeamSetup } from "@/components/team-planner";
+import { BenchmarkTeamSetup } from "@/components/benchmark-team-setup";
 
 import { BenchmarkDetails } from "@/components/benchmark-details";
 import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
@@ -985,7 +985,7 @@ function MemberTable({
       ) : null}
       {canLaunch && launcherShown ? (
         <div hidden={!launchable}>
-          <TeamSetup devUserId={devUserId} tasks={launchIds.flatMap((id) => byId.get(id)?.task ?? [])}
+          <BenchmarkTeamSetup devUserId={devUserId} tasks={launchIds.flatMap((id) => byId.get(id)?.task ?? [])}
             source={customBenchmarkSource(benchmark.benchmarkId)} onLaunchingChange={setLaunching}>
             <BenchmarkRunLauncher
               source={customBenchmarkSource(benchmark.benchmarkId)}
@@ -996,7 +996,7 @@ function MemberTable({
               totalTaskCount={order.length}
               onLaunchingChange={setLaunching}
             />
-          </TeamSetup>
+          </BenchmarkTeamSetup>
         </div>
       ) : null}
 

@@ -71,7 +71,7 @@ import { API_BASE_URL } from "@/lib/api-base";
 import { tokenCount } from "@/lib/atif";
 import { modelOrFallback, readRunEnding, TEAM_HARNESS } from "@/lib/team-run";
 import { sandboxStageSchema, type SandboxStage } from "./runs-client";
-import type { StartEnv } from "./start-env-client";
+import { startShBody, type StartEnv } from "./start-env-client";
 import { type Choices, wireLineup } from "./team-plans-client";
 
 export type PlatformJobStatus =
@@ -883,20 +883,6 @@ export function requestErrorDetail(
     | "Documentation",
 ): string {
   return detailMessage(payload) ?? `${subject} request failed with HTTP ${status}`;
-}
-
-/** Build the `start_sh` payload; empty exact arguments require `literal_args`. */
-function startShBody(
-  env: StartEnv | undefined,
-  args: readonly string[] | undefined,
-): { env?: StartEnv; args?: string[]; literal_args?: true } | undefined {
-  if (!env && args === undefined) return undefined;
-  return {
-    ...(env ? { env } : {}),
-    ...(args !== undefined
-      ? { args: [...args], ...(args.length === 0 ? { literal_args: true as const } : {}) }
-      : {}),
-  };
 }
 
 /** Launch a single agent, an ordered target matrix or a team lineup. */

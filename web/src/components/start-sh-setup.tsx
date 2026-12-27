@@ -6,7 +6,8 @@ import { type ReactNode, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import type { VerifierModes } from "@/contracts";
 import type { RunLaunchRequest } from "@/data/run-setup";
-import { fetchStartEnv, type StartEnv, type StartEnvOptions } from "@/data/start-env-client";
+import type { StartEnv, StartEnvOptions } from "@/data/start-env-client";
+import { startEnvQuery } from "@/data/start-env-query";
 import type { Choices } from "@/data/team-plans-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { startShSiteGrades } from "@/lib/start-sh-picks";
@@ -58,12 +59,10 @@ export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, v
   taskId: string; contributorId: string; devUserId: string; children: (startSh?: StartSh) => ReactNode;
   on: boolean; onToggle: (on: boolean) => void; verifierModes?: VerifierModes | null;
 } & Launch) {
-  const key = ["start-env", devUserId, taskId];
   const own = contributorId === devUserId;
-  const offer = useQuery({
-    queryKey: key, queryFn: ({ signal }) => fetchStartEnv(taskId, signal), enabled: own, retry: false,
-  });
-  useLiveSubjects([own && Boolean(offer.data) && liveSubject.credentials(devUserId)], key);
+  const query = startEnvQuery(taskId, devUserId);
+  const offer = useQuery({ ...query, enabled: own });
+  useLiveSubjects([own && Boolean(offer.data) && liveSubject.credentials(devUserId)], [...query.queryKey]);
   // Held here, so switching the option loses nothing picked or typed.
   const [names, setNames] = useState<Names>({ picks: {}, added: [], draft: "" });
   const [args, setArgs] = useState<ArgsState>({ exact: false, items: [], nextId: 0 });

@@ -56,6 +56,12 @@ Each team plan reports whether the stored manifest lists a file at
 `team/launcher/start.sh`. The task version determines this independently of
 the roster. The existing contributor check still governs script execution.
 
+The task page, a private benchmark and a Tasks selection run a team package by its own
+`start.sh` unless the person turns that off, since the package's launcher is what its author
+ran. They send the default arguments. A version with no team keeps the option off, because an
+ordinary agent can run it. The pages offer it to the version's contributor alone, as before.
+The CLI's `se task team-run` still launches the ordinary team.
+
 After contributor and sandbox admission, `resolve_start_sh_launch` resolves any
 named lineup picks and the final grading placement before the job is written.
 

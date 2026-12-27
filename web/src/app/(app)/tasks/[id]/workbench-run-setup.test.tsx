@@ -157,10 +157,10 @@ describe("workbench run actions", () => {
     }));
   }
 
-  it("starts a team package's start.sh with the login picked for one agent in the team panel", async () => {
+  it("runs a team package by its own start.sh unless it is switched off, with the login picked for one agent", async () => {
     stubTeam();
     const { posted, credentialId } = openPackage(["team-harness"]);
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
+    expect(await screen.findByRole("checkbox", { name: "Run the package's start.sh" })).toBeChecked();
     await userEvent.click(await screen.findByLabelText("Configure lead"));
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
     const run = screen.getByRole("button", { name: "▸ Run start.sh" });

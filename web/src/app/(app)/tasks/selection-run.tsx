@@ -1,6 +1,6 @@
 "use client";
 
-import { TeamSetup } from "@/components/team-planner";
+import { BenchmarkTeamSetup } from "@/components/benchmark-team-setup";
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
@@ -207,7 +207,7 @@ export function SelectionRun({
           </p>
           {/* Another create's navigation would drop a launch started under it. */}
           <fieldset disabled={locked} className="contents">
-            <TeamSetup devUserId={devUserId} tasks={tasks}
+            <BenchmarkTeamSetup devUserId={devUserId} tasks={tasks}
               source={promptArms ? undefined : customBenchmarkSource(step.benchmark.benchmarkId)} onLaunchingChange={setLaunching}>
               <BenchmarkRunLauncher
                 source={customBenchmarkSource(step.benchmark.benchmarkId)}
@@ -220,7 +220,7 @@ export function SelectionRun({
                 promptArms={promptArms}
                 onLaunched={onLaunched}
               />
-            </TeamSetup>
+            </BenchmarkTeamSetup>
           </fieldset>
         </div>
       ) : null}
