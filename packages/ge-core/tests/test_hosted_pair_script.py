@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 from hosted_image_test_support import _git
 
@@ -15,6 +17,15 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 RUNNER = REPO_ROOT / "scripts" / "test_hosted_pair.py"
 PUBLIC_HOOK = REPO_ROOT / ".githooks" / "pre-push"
 ZERO_SHA = "0" * 40
+
+
+def _load_runner() -> Any:
+    """Import scripts/test_hosted_pair.py as a module."""
+    spec = importlib.util.spec_from_file_location("test_hosted_pair_mod", RUNNER)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _init_repo(repo: Path, files: dict[str, str]) -> str:
@@ -158,6 +169,7 @@ def test_private_side_runs_full_suite_and_snapshots_non_head(tmp_path: Path) -> 
         str(core.resolve() / rel)
         for rel in (
             "packages/ge-cli-core/src",
+            "packages/ge-cloud-run-identity/src",
             "packages/ge-core/src",
             "services/api/src",
             "services/worker/src",
@@ -497,3 +509,61 @@ def test_public_side_checks_pushed_commit_snapshot_not_dirty_working_tree(
     assert calls[1]["uv_project_env"] == str(Path(calls[1]["se_core_dir"]) / ".venv")
     assert calls[2]["uv_project_env"] == str(Path(calls[2]["se_core_dir"]) / ".venv")
     assert not Path(calls[0]["se_core_dir"]).exists()
+
+
+def test_public_side_treats_cloud_run_identity_as_hosted_coupled(
+    tmp_path: Path,
+) -> None:
+    """Changing packages/ge-cloud-run-identity/ triggers the private suite
+    with its mypy root."""
+    rel_path = "packages/ge-cloud-run-identity/src/ge_cloud_run_identity/__init__.py"
+    runner_mod = _load_runner()
+    assert runner_mod.is_hosted_coupled(rel_path) is True
+
+    core = tmp_path / "core"
+    core_sha = _init_repo(core, {".gitignore": ".hosted/\n", rel_path: "x = 1\n"})
+    hosted = core / ".hosted"
+    _init_repo(hosted, {"pyproject.toml": "[project]\nname='hosted'\n"})
+
+    paths_file = tmp_path / "paths.json"
+    paths_file.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "groups": [{"sha": core_sha, "paths": [rel_path]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bin_dir = tmp_path / "bin"
+    log = tmp_path / "uv.jsonl"
+    _write_recording_uv(bin_dir, log)
+
+    res = subprocess.run(
+        [
+            sys.executable,
+            str(RUNNER),
+            "--side",
+            "public",
+            "--paths-file",
+            str(paths_file),
+        ],
+        cwd=core,
+        text=True,
+        capture_output=True,
+        env=_runner_env(
+            bin_dir, {"SE_CORE_DIR": str(core), "SE_HOSTED_DIR": str(hosted)}
+        ),
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert log.exists(), f"private suite was skipped: {res.stdout}"
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [c["argv"] for c in calls] == [
+        ["run", "--project", str(hosted.resolve()), "ruff", "check", "."],
+        ["run", "--project", str(core.resolve()), "--frozen", "mypy"],
+        ["run", "--project", str(core.resolve()), "--frozen", "pytest"],
+    ]
+    assert f"{calls[1]['se_core_dir']}/packages/ge-cloud-run-identity/src" in calls[1][
+        "mypypath"
+    ].split(":")
