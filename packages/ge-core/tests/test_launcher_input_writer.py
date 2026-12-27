@@ -631,3 +631,27 @@ def test_command_cannot_be_selected_as_a_harness_option(
         )
     assert list(private.iterdir()) == []
     assert (bundle / "task.toml").read_bytes() == _ORDINARY
+
+
+def test_frozen_inputs_keep_the_ordinary_writer_separate() -> None:
+    """The native selection cannot also target the ordinary member writer's file."""
+    with pytest.raises(ValueError, match="native roster sources"):
+        launcher_inputs.FrozenLauncherInputs(
+            task_id=_TASK,
+            declaration=_declaration(_json_input()),
+            members={"blue": launcher_inputs.MemberValues({"model": "custom"})},
+        )
+
+
+def test_frozen_inputs_do_not_coerce_fractional_types_to_integers() -> None:
+    """A JSON float is not an admitted integer even if its numeric value is whole."""
+    with pytest.raises(ValueError, match="num_retries"):
+        launcher_inputs.FrozenLauncherInputs.model_validate(
+            {
+                "task_id": _TASK,
+                "declaration": LauncherInputDeclaration(
+                    task_id=_TASK, archive_digest=_ARCHIVE, inputs=(_json_input(),)
+                ),
+                "members": {"blue": {"values": {"num_retries": 1.0}}},
+            }
+        )

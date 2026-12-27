@@ -1596,7 +1596,13 @@ makes the agent phase run the task package's `start.sh` in place of Harbor.
   whatever mode it was stored with. `uv` comes from the image's
   `/opt/ge/hub-runtime.tar`. When the job's `start_sh.members` changes agents,
   `_write_members` sets their fields in that copy's `task/task.toml` before the
-  container is created, keeping the file's other text. Without it the file is not opened.
+  container is created, keeping the file's other text.
+- **Declared inputs.** When the saved job includes `start_sh.launcher_inputs`,
+  the worker projects that selection into the agent manifest's `launcher_inputs`
+  field and removes it from the phase's `start_sh` copy. The grader gets neither.
+  Before restoring the package layout, the VM prepares the declared JSON or TOML
+  files and their mirrors in the private copy ([ADR-0104](../adrs/adr-0104-read-declared-launcher-inputs.md)).
+  Without a selection the VM uses the original copy step.
 - **Supervision.** `LocalHarborRunner` attaches to that container as to Harbor, so
   its exit code is the phase's. Stop sends it TERM and
   waits up to 60 s for it to end. The containers a launcher started are its own to stop; a launcher that

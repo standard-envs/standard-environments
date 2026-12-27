@@ -17,17 +17,28 @@ from ge_core.harbor.custom_agent_loader import (
     load_custom_agent_class,
 )
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
+from ge_core.harbor.launch_option_types import (
+    EFFORT_OPTION,
+    GATEWAY_OPTION_PROVIDERS,
+    LaunchOption,
+    LaunchOptionKind,
+    Scalar,
+)
 from ge_core.pinned_clis import pinned_cli
 from ge_core.ports.model_gateway import CatalogModel
 
 __all__ = [
     "CATALOG_CONTEXT_WINDOWS",
     "CATALOG_EFFORTS",
+    "EFFORT_OPTION",
+    "GATEWAY_OPTION_PROVIDERS",
     "LAUNCH_OPTION_POLICY",
     "spelled_scalar",
     "LaunchOption",
+    "LaunchOptionKind",
     "LaunchOptionPolicy",
     "LaunchOptionRefused",
+    "Scalar",
     "admit_launch_options",
     "catalog_choices_for",
     "declared_launch_options",
@@ -39,21 +50,9 @@ __all__ = [
     "user_facing_launch_options",
 ]
 
-LaunchOptionKind = Literal["str", "int", "bool", "enum"]
-Scalar = str | int | bool
-
 #: Catalog fields a bound launch option's choices may come from.
 CATALOG_EFFORTS = "efforts"
 CATALOG_CONTEXT_WINDOWS = "context_windows"
-#: The launch option that names a run's reasoning level.
-EFFORT_OPTION = "reasoning_effort"
-#: Gateway providers accepting each harness-declared launch option: every registry row,
-#: since every route carries the level upstream (wire check 2026-12-19).
-GATEWAY_OPTION_PROVIDERS = {
-    EFFORT_OPTION: tuple(
-        dict.fromkeys(str(row.credential_provider) for row in MODEL_PROVIDERS.values())
-    )
-}
 #: Free strings an agent hands to the model untouched (mini-swe-agent, swe-agent):
 #: with no provider row binding them, their values are the model's catalog field.
 PASSTHROUGH_CATALOG_BINDINGS = {EFFORT_OPTION: CATALOG_EFFORTS}
@@ -67,31 +66,6 @@ _INT_SPELLING = re.compile(r"-?[0-9]+")
 
 class LaunchOptionRefused(ValueError):
     """A launch option or value the pinned agent, the policy, or the catalog rejects."""
-
-
-@dataclass(frozen=True, slots=True)
-class LaunchOption:
-    """One agent tunable as Harbor declares it, kind-normalised for callers."""
-
-    name: str
-    kind: LaunchOptionKind
-    choices: tuple[str, ...] = ()
-    default: Scalar | None = None
-    #: `agent_option`: an `options_model` field the adapter reads itself.
-    source: Literal["cli_flag", "env_var", "agent_option"] = "cli_flag"
-    #: Set when the provider row binds the option to a catalog field.
-    catalog_field: str | None = None
-    #: A model listing tiers runs only at a level the launch names; no CLI default.
-    required: bool = False
-
-    @property
-    def gateway_providers(self) -> tuple[str, ...]:
-        """Providers accepting this bounded option through the harness's own flag."""
-        return (
-            GATEWAY_OPTION_PROVIDERS.get(self.name, ())
-            if self.kind == "enum" and (self.choices or self.catalog_field)
-            else ()
-        )
 
 
 @dataclass(frozen=True, slots=True)

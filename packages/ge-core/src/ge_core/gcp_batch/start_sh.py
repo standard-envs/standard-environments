@@ -26,7 +26,8 @@ from ge_core.gcp_batch.operator_exec import (
     recover_operator,
 )
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
-from ge_core.thread_work import joined
+from ge_core.harbor.launcher_inputs import FrozenLauncherInputs, prepare_launcher_inputs
+from ge_core.thread_work import joined, shielded_thread
 
 if TYPE_CHECKING:
     from ge_core.ports.runner import JobSpec
@@ -79,13 +80,30 @@ class StartShLaunch:
         }
 
 
-def _restore(bundle: Path, private: Path, jobs: Path) -> Path:
+def _restore(
+    bundle: Path,
+    private: Path,
+    jobs: Path,
+    archive_digest: str,
+    launcher_inputs: FrozenLauncherInputs | None,
+) -> Path:
     """Lay the package out as its author wrote it, its `jobs` in the shipped folder."""
     private.mkdir(mode=0o700)
     for name in ("home", "tmp"):
         (private / name).mkdir(mode=0o700)
-    content = private / "content"
-    shutil.copytree(bundle, content, symlinks=True)
+    if launcher_inputs is None:
+        content = private / "content"
+        shutil.copytree(bundle, content, symlinks=True)
+    else:
+        content = prepare_launcher_inputs(
+            bundle,
+            private,
+            launcher_inputs.declaration,
+            task_id=launcher_inputs.task_id,
+            archive_digest=archive_digest,
+            members=launcher_inputs.members,
+            registry_options=launcher_inputs.registry_options(),
+        )
     package = restore_package(content)
     if package == content:
         raise ValueError("this task version has no start.sh")
@@ -137,12 +155,16 @@ async def _create(
     env: str,
     members: Mapping[str, Mapping[str, Any]],
     grades: bool,
+    archive_digest: str,
+    launcher_inputs: FrozenLauncherInputs | None,
 ) -> StartShLaunch:
     """Create the launcher's container, its folders at the VM's own paths, since the
     Docker daemon it drives resolves every mount there."""
     private = _private(work, job_id)
     jobs = work / "runner" / str(job_id) / LOCAL_JOBS_SUBDIR
-    package = await asyncio.to_thread(_restore, bundle, private, jobs)
+    package = await shielded_thread(
+        _restore, bundle, private, jobs, archive_digest, launcher_inputs
+    )
     await asyncio.to_thread(_write_env, package, env)
     await asyncio.to_thread(_write_members, package, members)
     environment = {
@@ -201,6 +223,9 @@ async def start_sh_container(
     env: str = "",
     members: Mapping[str, Mapping[str, Any]] | None = None,
     grades: bool = True,
+    *,
+    archive_digest: str,
+    launcher_inputs: FrozenLauncherInputs | None = None,
 ) -> AsyncIterator[StartShLaunch]:
     """Hold one launcher container; its package and settings go with it, unshipped.
     *env* is its `.env` text, *members* the picked agents, *grades* off for a grader."""
@@ -208,7 +233,16 @@ async def start_sh_container(
     completed = False
     try:
         yield await _create(
-            work, job_id, bundle, image, args, env, members or {}, grades
+            work,
+            job_id,
+            bundle,
+            image,
+            args,
+            env,
+            members or {},
+            grades,
+            archive_digest,
+            launcher_inputs,
         )
         completed = True
     finally:
