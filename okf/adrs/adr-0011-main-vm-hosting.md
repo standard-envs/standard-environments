@@ -130,8 +130,8 @@ nightly window this ADR first set.
    `ge-billing` job, which can acknowledge main's notifications and publish main's reports.
    Main queues reports with their generations in `release.owed`. It sends batches of up
    to 1,000 messages through curl's stdin, retaining a failed batch and later reports
-   for the next pass (2026-12-26, PR 4210). If it cannot append a
-   report, it tries to publish that report once. Zero retries the pass after a failed
+   for the next pass (2026-12-26, PR 4210). If append and direct publication both fail,
+   main retains the report in memory for retry. Zero retries the pass after a failed
    publish and reports the current running attempt again when it reconciles that image.
    Deploy reads each VM's report subscription from metadata before writing. Its
    `scripts/release_report_wait.py` acknowledges even unrelated reports, so hand releases

@@ -1833,10 +1833,9 @@ authorization and durable evidence rules.
   [ADR-0011 decision 7](../adrs/adr-0011-main-vm-hosting.md) covers restart, lock and report
   recovery. See [Zero operations](../../infra/zero/README.md) for the retry conditions.
   During a main VM swap, `infra/main-vm/ge-release.sh` follows the new container's log
-  and checks its listener once with `ss` before stopping the old container. The subsequent
-  health check accepts a lone container's OK response directly. Otherwise it waits for
-  each container's ready line and retries a failed HTTP check after 2 s until the health
-  deadline (`GE_HEALTH_TIMEOUT_SECONDS`, 120 s).
+  and checks its listener once with `ss` before stopping the old container. The final HTTP
+  check waits for ready lines only with multiple containers. A failed check retries after
+  2 s if the health deadline has not passed (`GE_HEALTH_TIMEOUT_SECONDS`, 120 s).
   `infra/zero/ge-zero-release.sh` waits for Docker's start event if the slot is down.
   If the first `/keepalive` fails, it follows the log from the slot's start and requires
   a successful second read after `zero-dispatcher listening`. The event and log waits

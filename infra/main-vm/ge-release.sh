@@ -51,21 +51,24 @@ auth_file() {
   echo "${file}"
 }
 
-# Keep the outcome and publish it where set-release.sh waits (release_events.tf); the generation
-# names the write it answers, so a fresh report is told from an old one with the same text.
+# Keep the generation with its report even when both disk and Pub/Sub are unavailable.
+pending=""
 report() {
-  local message
   echo "ge-release: $1"
-  message="$(jq -cn --arg text "$1" --arg generation "${generation}" \
+  pending="$(jq -cn --arg text "$1" --arg generation "${generation}" \
     '{messages: [{data: ($text | @base64), attributes: {vm: "main", generation: $generation}}]}')"
-  # Kept beside any report an earlier failed send left, so each generation's waiter still gets its own.
-  # A keep that fails (a full disk) leaves no later pass this report to resend, so it is sent once here.
-  if printf '%s\n' "${message}" >>"${OWED}"; then
+  send_pending || retry_pass=1
+}
+
+# Try again before reading another generation. A restart loses a report held only in memory.
+send_pending() {
+  if printf '%s\n' "${pending}" >>"${OWED}"; then
     publish_owed
   else
-    echo "ge-release: could not keep the report in ${OWED}; sending it once" >&2
-    publish "${message}" || true
+    echo "ge-release: could not keep the report in ${OWED}; sending it directly" >&2
+    publish "${pending}" || return 1
   fi
+  pending=""
 }
 
 # Each line holds one report. Skip a torn line and replace the queue with the unsent suffix
@@ -212,18 +215,18 @@ healthy_within() {
     service="${check%%=*}"
     ids="$(compose ps -q "${service}")" || { failed_service=compose; return 1; }
     [[ -n "${ids}" ]] || { failed_service="${service}"; return 1; }
-    # A lone container is the only one on its port, so an answer is its own; a log that
-    # rotated since cannot hide it. One that does not answer yet has its ready line ahead.
-    [[ "${ids}" != *$'\n'* ]] && serves "${check#*=}" && continue
-    for id in ${ids}; do
-      logged "${service}" "${id}" $((deadline - SECONDS)) || { failed_service="${service}"; return 1; }
-    done
+    # A lone container answers for itself, even on rollback images without a running line.
+    if [[ "${ids}" == *$'\n'* ]]; then
+      for id in ${ids}; do
+        logged "${service}" "${id}" $((deadline - SECONDS)) || { failed_service="${service}"; return 1; }
+      done
+    fi
     until serves "${check#*=}"; do
       if ((SECONDS >= deadline)); then
         failed_service="${service}"
         return 1
       fi
-      # polling-allowed: retry <shell>.healthy_within failure-only wait after a failed read of a service that logged it serves
+      # polling-allowed: retry <shell>.healthy_within failure-only backoff after an unsuccessful HTTP health check
       sleep 2
     done
   done
@@ -396,8 +399,7 @@ apply() {
   fi
 }
 
-# One read of the release object; ifGenerationNotMatch answers 304 while it is unchanged.
-# Clears retry_pass only for an answer it finished with: a 200 it applied or reported failed, 304 or 404.
+# A 304 means the release generation is unchanged. Incomplete reads leave retry_pass set.
 read_release() {
   local bucket="$1" status body headers auth answered
   auth="$(auth_file)" || { echo "ge-release: no access token from the metadata server" >&2; return 0; }
@@ -409,6 +411,7 @@ read_release() {
     200)
       answered="$(awk 'tolower($1) == "x-goog-generation:" { print $2 }' "${headers}" | tr -d '\r')"
       if [[ -n "${answered}" ]]; then
+        # Deploy treats failed:pull and other apply reports as final. A new write retries the release.
         generation="${answered}"
         retry_pass=0
         apply "$(cat "${body}")"
@@ -422,12 +425,12 @@ read_release() {
   rm -f "${body}" "${headers}" "${auth}"
 }
 
-# One pass: resend the kept reports, read release.json and apply a new generation. It runs again unless
-# the read finished and no report is kept.
+# Retry unsent reports before reading and applying a new generation.
 pass() {
   local bucket
   retry_pass=1
   publish_owed
+  [[ -z "${pending}" ]] || send_pending || return 0
   bucket="$(conf GE_RELEASE_BUCKET)"
   if [[ -n "${bucket}" ]]; then
     read_release "${bucket}"

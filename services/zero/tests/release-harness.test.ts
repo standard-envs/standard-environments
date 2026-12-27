@@ -332,14 +332,49 @@ test('a host whose GNU timeout is named gtimeout still gives the scripts timeout
     assert.equal(readlinkSync(join(bin, 'timeout')), join(host, 'gtimeout'));
   });
 
+/** Simulate host tools without GNU date, in-place sed or base64 flags. */
+function restrictHostTools(directory: string): void {
+  const bin = join(directory, 'bin');
+  for (const [name, check] of [['date', '[ "$1" != +%s.%N ] || { echo 1700000000.N; exit 0; }'],
+    ['sed', '[ "$1" != -i ] || exit 2']]) {
+    const path = join(bin, name);
+    const real = readlinkSync(path);
+    rmSync(path);
+    writeFileSync(path, `#!/bin/sh\n${check}\nexec '${real}' "$@"\n`, {mode: 0o755});
+  }
+  const tool = join(bin, 'base64');
+  rmSync(tool, {force: true});
+  writeFileSync(tool, '#!/bin/sh\nexit 2\n', {mode: 0o755});
+}
+
+test('a restricted host consumes successive wakes and timestamps a restart',
+  /** Verify each pull removes one batch and Docker gets a fractional timestamp. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    restrictHostTools(zero.directory);
+    zero.restarting('zero-blue');
+    const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
+    assert.equal(result.status, 0, result.stderr);
+    const pulls = join(zero.directory, 'pulls');
+    writeFileSync(pulls, ['a1', 'a2'].map(ackId => JSON.stringify({receivedMessages: [{ackId, message: {}}]})).join('\n') + '\n');
+    for (const id of ['a1', 'a2']) {
+      const pull = zero.call('wait_for_change');
+      assert.equal(pull.status, 0, pull.stderr || id);
+    }
+    assert.deepEqual({
+      cursor: /^events --since \d+\.\d+ --filter container=ge-zero-zero-blue-1 --filter event=start \|/m.test(zero.calls()),
+      acks: readFileSync(join(zero.directory, 'acks'), 'utf8').trim().split('\n'),
+      remaining: readFileSync(pulls, 'utf8'),
+    }, {cursor: true, acks: ['{"ackIds":["a1"]}', '{"ackIds":["a2"]}'], remaining: ''});
+  });
+
 test('a Zero report survives a host without GNU base64',
   /** Verify the agent and the harness preserve the image and attempt without GNU flags. */
   t => {
     const zero = vm(undefined);
     t.after(zero.clean);
-    const tool = join(zero.directory, 'bin', 'base64');
-    rmSync(tool, {force: true});
-    writeFileSync(tool, '#!/bin/sh\nexit 2\n', {mode: 0o755});
+    restrictHostTools(zero.directory);
     const report = `running ${OLD} attempt a1`;
     const result = zero.call('report', report);
     assert.equal(result.status, 0, result.stderr);

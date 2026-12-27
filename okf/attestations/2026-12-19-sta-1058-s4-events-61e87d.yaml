@@ -355,3 +355,24 @@
   status: pass
   method: "Read ADR-0011 128\u2013135 and main-vm.md 165 against main_vm.tf 8 and 260\u2013263, billing_job.tf 19, release_events.tf 32\u201335 and 51\u201374, ge-release.sh 54\u201393 and 425\u2013462, ge-zero-release.sh 52\u201359 and 719\u2013721. Other sections outside this check."
   details: "Main and billing share release permissions. Main streams up to 1,000 queued reports per publish and keeps a refused batch for retry."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T23:59:36.867202Z"
+  kind: reread
+  status: pass
+  method: "Checked ADR-0011 131\u2013135, main-vm 165, 210\u2013214, 829\u2013833 and 858\u2013864, live-events 1809\u20131814 against ge-release.sh 54\u201384, 207\u2013245 and 409\u2013464, set-release.sh 64\u2013115, set-zero-release.sh 64\u201387, mise.toml 239\u2013256, deploy.yml 184\u2013188 and release_report_wait.py 22\u201359. Other sections outside this check."
+  details: "Main retries a lost append and failed send in memory. A lone container uses HTTP retries. A later manual release can supersede a pending write. A late match cannot change the outcome during shutdown."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T23:59:36.867202Z"
+  kind: reread
+  status: pass
+  method: "Checked ADR-0011 131\u2013135, main-vm 165, 210\u2013214, 829\u2013833 and 858\u2013864, live-events 1809\u20131814 against ge-release.sh 54\u201384, 207\u2013245 and 409\u2013464, set-release.sh 64\u2013115, set-zero-release.sh 64\u201387, mise.toml 239\u2013256, deploy.yml 184\u2013188 and release_report_wait.py 22\u201359. Other sections outside this check."
+  details: "Main retries a lost append and failed send in memory. A lone container uses HTTP retries. A later manual release can supersede a pending write. A late match cannot change the outcome during shutdown."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-26T23:59:36.867202Z"
+  kind: reread
+  status: pass
+  method: "Checked ADR-0011 131\u2013135, main-vm 165, 210\u2013214, 829\u2013833 and 858\u2013864, live-events 1809\u20131814 against ge-release.sh 54\u201384, 207\u2013245 and 409\u2013464, set-release.sh 64\u2013115, set-zero-release.sh 64\u201387, mise.toml 239\u2013256, deploy.yml 184\u2013188 and release_report_wait.py 22\u201359. Other sections outside this check."
+  details: "Main retries a lost append and failed send in memory. A lone container uses HTTP retries. A later manual release can supersede a pending write. A late match cannot change the outcome during shutdown."

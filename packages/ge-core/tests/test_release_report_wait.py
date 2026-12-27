@@ -56,7 +56,7 @@ class _Stream:
         """Record that the waiter ended the stream."""
         self.cancelled = True
 
-    def result(self) -> None:
+    def result(self, timeout: float | None = None) -> None:
         """A cancelled stream ends with nothing to report."""
 
     def add_done_callback(self, callback: Any) -> None:
@@ -144,6 +144,46 @@ def test_no_answer_by_the_deadline_returns_none_with_the_last_report() -> None:
     assert stream.cancelled
 
 
+@pytest.mark.parametrize("during", ["subscribe", "shutdown"])
+def test_expired_wait_rejects_late_reports_and_bounds_shutdown(
+    monkeypatch, during
+) -> None:
+    """A late callback is acked even when it races the timeout or cancellation."""
+    module = _module()
+    now = 100.0
+    monkeypatch.setattr(module, "monotonic", lambda: now, raising=False)
+    late = _Message(b"abc1234 healthy", {"generation": "42"})
+    drains = []
+
+    class LateStream(_Stream):
+        """Advance the clock past the deadline before delivering the match."""
+
+        def __call__(self, subscription: str, callback: Any) -> _Stream:
+            """Deliver a stale report in time and optionally a late one."""
+            nonlocal now
+            super().__call__(subscription, callback)
+            self.receive = callback
+            now += 2
+            if during == "subscribe":
+                callback(late)
+            return self
+
+        def result(self, timeout: float | None = None) -> None:
+            """Simulate callbacks running while the cancelled stream drains."""
+            drains.append(timeout)
+            if during == "shutdown":
+                self.receive(late)
+            raise TimeoutError
+
+    stream = LateStream([_Message(b"old", {"generation": "41"})])
+    outcome = module.wait_for_report(
+        stream, SUB, lambda _, attrs: attrs["generation"] == "42", 0.001
+    )
+    assert outcome == (None, "old")
+    assert stream.cancelled and late.acked
+    assert drains == [0]
+
+
 def test_main_prints_the_report_or_fails_naming_the_last(monkeypatch, capsys) -> None:
     """The exit status and output set-release.sh and set-zero-release.sh read."""
     module = _module()
@@ -173,7 +213,9 @@ def test_a_stream_that_ends_by_itself_fails_at_once_naming_its_error(
     module = _module()
     monkeypatch.setenv("GE_RELEASE_WAIT_TOKEN", "ya29.fake")
     monkeypatch.setattr(module, "_subscribe", lambda token: _RefusedStream())
-    monkeypatch.setattr(module, "threading", SimpleNamespace(Event=_NoBlockEvent))
+    monkeypatch.setattr(
+        module, "threading", SimpleNamespace(Event=_NoBlockEvent, Lock=threading.Lock)
+    )
 
     status = module.main([SUB, "--timeout", "30", "--generation", "8"])
 

@@ -1,6 +1,4 @@
-"""Wait on a release VM's report subscription (control-plane/dev/release_events.tf).
-
-Prints the answering report, or exits 1 at the deadline or when the stream breaks."""
+"""Print the release VM's matching report or exit 1 on timeout or a broken stream."""
 
 from __future__ import annotations
 
@@ -10,10 +8,10 @@ import os
 import sys
 import threading
 from collections.abc import Callable
+from time import monotonic
 from typing import Any
 
-#: Called with the subscription and a message callback; returns a future that has
-#: `cancel`, `result`, `add_done_callback`, `done` and `exception`.
+#: The subscription and callback return a StreamingPullFuture.
 Subscribe = Callable[[str, Callable[[Any], None]], Any]
 
 
@@ -29,6 +27,8 @@ def wait_for_report(
 ) -> tuple[str | None, str]:
     """The report *answers* accepts, or None at *timeout*, and the last text seen;
     StreamEnded if the stream ends first. Each message is acked as it arrives."""
+    deadline = monotonic() + timeout
+    lock = threading.Lock()
     found = threading.Event()
     seen: dict[str, str | None] = {"match": None, "last": ""}
 
@@ -36,25 +36,27 @@ def wait_for_report(
         """Ack one report and keep it when it answers this release."""
         text = bytes(message.data).decode()
         message.ack()
-        seen["last"] = text
-        if not found.is_set() and answers(text, dict(message.attributes)):
-            seen["match"] = text
-            found.set()
+        matches = answers(text, dict(message.attributes))
+        with lock:
+            if found.is_set() or monotonic() >= deadline:
+                return
+            seen["last"] = text
+            if matches:
+                seen["match"] = text
+                found.set()
 
     future = subscribe(subscription, receive)
-    # A stream that ends by itself, as on a refused grant, ends the wait at once.
     future.add_done_callback(lambda _: found.set())
-    found.wait(timeout)
-    if seen["match"] is None and future.done():
-        raise StreamEnded(str(future.exception() or "the stream ended"))
-    # Review note (local review, 2026-12-19), shown invalid: result() waits for the
-    # stream to stop and pubsub 2.42.0 sends queued acks first (helper_threads.py);
-    # the process then exits, freeing the client, whose close() waited 7 s more on
-    # api_core's reopen lock when the endpoint refused the connection.
+    found.wait(max(0, deadline - monotonic()))
+    with lock:
+        found.set()
+        if seen["match"] is None and future.done():
+            raise StreamEnded(str(future.exception() or "the stream ended"))
+    # Drain queued acks within the same budget. Process exit frees the client.
+    # Explicit close waited 7 s on a refused endpoint (PR 4210).
     future.cancel()
-    # A cancelled stream ends with an error; the report already decided the outcome.
     with contextlib.suppress(Exception):
-        future.result()
+        future.result(timeout=max(0, deadline - monotonic()))
     return seen["match"], seen["last"] or ""
 
 
@@ -64,8 +66,7 @@ def _subscribe(token: str) -> Subscribe:
     from google.oauth2.credentials import Credentials
 
     client = SubscriberClient(credentials=Credentials(token))
-    # Without this the stream reports its end while a report's callback still runs,
-    # which the wait would read as a broken stream (pubsub's _shutdown, 2.42.0).
+    # Let in-flight callbacks finish before signalling a broken stream (pubsub 2.42.0).
     return lambda subscription, callback: client.subscribe(
         subscription, callback, await_callbacks_on_shutdown=True
     )

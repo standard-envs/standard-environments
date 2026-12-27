@@ -211,7 +211,8 @@ case "$url" in
     printf -- '--data %s vm=%s\\n' "$(jq -r '.messages[0].data | @base64d' <<<"$body")" "$(jq -r '.messages[0].attributes.vm' <<<"$body")" >>"$TEST_STATE/reports" ;;
   *:pull)
     test -s "$TEST_STATE/pulls" || exit 22
-    line="$(head -n 1 "$TEST_STATE/pulls")"; sed -i 1d "$TEST_STATE/pulls"
+    line="$(head -n 1 "$TEST_STATE/pulls")"
+    tail -n +2 "$TEST_STATE/pulls" >"$TEST_STATE/pulls.next" && mv "$TEST_STATE/pulls.next" "$TEST_STATE/pulls" || exit 1
     [ "$line" != TIMEOUT ] || exit 28
     printf '%s\\n' "$line" ;;
   *:acknowledge) prev=; for a in "$@"; do [ "$prev" = --data ] && printf '%s\\n' "$a" >>"$TEST_STATE/acks"; prev="$a"; done ;;

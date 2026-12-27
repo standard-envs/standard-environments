@@ -236,6 +236,7 @@ class Vm:
     reports: list[str] = field(default_factory=list)
     generations: list[str] = field(default_factory=list)
     refuse_reports: bool = False
+    publish_failures: int = 0
     refuse_generation: str | None = None
     # Each pull answers the next entry's ack ids ([] is the server's empty answer),
     # then 503 once none are left.
@@ -341,6 +342,10 @@ def _handler(state: Vm) -> type[BaseHTTPRequestHandler]:
         def _publish(self, messages: list[dict[str, Any]]) -> None:
             """Record each report; one not marked as this VM's (attribute `vm`) is
             refused, so every report the agent sends must carry it."""
+            if state.publish_failures:
+                state.publish_failures -= 1
+                self._send(503)
+                return
             if (
                 state.refuse_reports
                 or len(messages) > 1000
@@ -1505,6 +1510,26 @@ def test_a_report_that_cannot_be_kept_is_still_sent(watcher: Watcher) -> None:
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
 
 
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="Linux's /dev/full")
+def test_failed_append_and_publish_retry_without_another_apply(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    """A report survives two refused sends and reaches Deploy without another pull."""
+    watcher.env.update(
+        GE_SWAPS=" ", GE_HEALTH_TIMEOUT_SECONDS="0", FAKE_SERVICES="api web"
+    )
+    (watcher.root / "release.owed").symlink_to("/dev/full")
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.state.publish_failures = 2
+
+    assert _loop(watcher, tmp_path, stop_after=3) == ["7", "7", "7"]
+
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+    assert watcher.state.generations == ["1"]
+    assert len(watcher.state.pull_bodies) == 1
+    assert watcher.docker_calls().count(_compose(watcher.root, "pull")) == 1
+
+
 # A stalled endpoint: a call naming FAKE_STALL never answers unless --max-time ends it.
 STALLING_CURL = """#!/usr/bin/env bash
 if [[ "$*" == *"$FAKE_STALL"* ]]; then
@@ -1557,16 +1582,38 @@ def test_a_running_service_that_answers_is_ready_without_reading_its_log(
     assert _follow("web-old") not in watcher.docker_calls()
 
 
-def test_an_api_that_does_not_answer_at_first_is_ready_once_it_logs_it_serves(
+def test_a_lone_rollback_api_recovers_without_a_running_line(watcher: Watcher) -> None:
+    """An older image supplies no marker even after its HTTP endpoint comes up."""
+    watcher.env["FAKE_NO_RUNNING_LINE"] = "api-old api-new"
+    watcher.env.update(
+        GE_SWAPS="api=18001", GE_HEALTH_TIMEOUT_SECONDS="10", FAKE_SERVICES="api web"
+    )
+    watcher.state.unready_reads["api"] = 1
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    assert "rm -f api-new" in watcher.docker_calls()
+    assert "stop api-old" not in watcher.docker_calls()
+    assert _follow("api-old") not in watcher.docker_calls()
+    assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+def test_multiple_api_containers_must_each_log_readiness(
     watcher: Watcher,
 ) -> None:
-    """An api that has not served yet is followed into its ready line, then read."""
+    """Require both running lines before retrying a failed HTTP check."""
+    watcher.env["FAKE_TWO_RUNNING"] = "api"
+    watcher.env.update(
+        GE_SWAPS="api=18001", GE_HEALTH_TIMEOUT_SECONDS="10", FAKE_SERVICES="api web"
+    )
     watcher.state.unready_reads["api"] = 1
     watcher.state.release = json.dumps(RELEASE)
 
     watcher.once()
 
     assert _follow("api-old") in watcher.docker_calls()
+    assert _follow("api-new") in watcher.docker_calls()
     assert _follow("web-old") not in watcher.docker_calls()
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
 
@@ -1664,7 +1711,7 @@ def test_a_log_follower_still_open_after_its_ready_line_is_stopped(
 def test_a_running_api_that_neither_answers_nor_logs_it_serves_fails_the_release(
     watcher: Watcher,
 ) -> None:
-    """An api that does not answer has not served yet, so its log decides."""
+    """A lone API that stays unready through its deadline fails the release."""
     watcher.env["FAKE_NEVER_SERVES"] = "api-old"
     watcher.state.health["api"] = 503
     watcher.state.release = json.dumps(RELEASE)

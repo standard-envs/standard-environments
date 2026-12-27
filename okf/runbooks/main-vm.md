@@ -162,7 +162,7 @@ file alone does not reproduce the production worker.
 | Piece | Where |
 |---|---|
 | `startup.sh` | every boot: Docker (its release key checked against the pinned SHA-256 before apt trusts it), jq, OpenSSL and the pinned `cloudflared` `.deb`, the scratch disk at `/mnt/ge-data`, environment files, runner trust and Temporal pairs from Secret Manager, then `ge-release.service` |
-| `ge-release.sh` | `/usr/local/bin/ge-release` reads `release.json` at startup and after each batch on `ge-dev-main-release-changes`. The runtime account shared with `ge-billing` can acknowledge these wakes and publish to `ge-dev-main-release-reports`. Under the pass lock, the agent retries reports from `/opt/ge/release.owed` before reading the object. It appends new reports and sends up to 1,000 per request through curl's stdin. After each successful publish it replaces the queue with the remaining lines. A failed replacement can cause redelivery. The agent skips torn lines. If an append fails, it tries to publish that report once directly. Failed pulls and unfinished passes retry after 30 s by default. See [ADR-0011 decision 7](../adrs/adr-0011-main-vm-hosting.md) for deadlines and restart behavior. |
+| `ge-release.sh` | `/usr/local/bin/ge-release` reads `release.json` at startup and after each batch on `ge-dev-main-release-changes`. The runtime account shared with `ge-billing` can acknowledge these wakes and publish to `ge-dev-main-release-reports`. Under the pass lock, the agent retries reports from `/opt/ge/release.owed` before reading the object. It appends new reports and sends up to 1,000 per request through curl's stdin. After each successful publish it replaces the queue with the remaining lines. A failed replacement can cause redelivery. The agent skips torn lines. If both append and direct publication fail, the agent retries the in-memory report before reading another generation. Restarting loses that copy. Failed pulls and unfinished passes retry after 30 s by default. See [ADR-0011 decision 7](../adrs/adr-0011-main-vm-hosting.md) for deadlines and restart behavior. |
 | `compose.yaml`, `release.conf` | written at boot to `/opt/ge/compose.yaml` and `/etc/ge/release.conf` (registry, Cloud SQL instance, Temporal endpoint, release bucket); a release reads only its bucket object |
 | `ge-web-egress.service` | an nftables table ordered before `docker.service`. The `web` container (uid 1000, all capabilities dropped, no new privileges) gets DNS from the metadata server but a TCP reset on any other port at both metadata addresses (`169.254.169.254` and `fd20:ce::254`), blocking access to the runtime account's token. The interface is IPv4-only today, so the IPv6 rule is preventive until the subnet gains IPv6 |
 | Temporal pairs | `/etc/ge/temporal/{main-api,main-worker}/`, uid 65532, mode 0400, mounted read-only into the API and worker |
@@ -211,12 +211,8 @@ and `_GracefulServer.startup` writes it once the socket listens (2026-12-22, PR 
 built between 2026-11-02 and that change runs a `ge_api.serve` that never writes the line, so a
 rollback to one waits out `GE_HEALTH_TIMEOUT_SECONDS` (120 s), removes the new api, and the plain
 `compose up` recreates it, with an API gap as before the swap existed. Until 2026-12-17 it polled
-`ss` for a second listener. The
-health check first reads each HTTP service's check once (`/health/ready` for the API, `/health`
-for the web) when the service runs one container: no other container of the service shares the
-port, so an `ok` answer is that container's, however much of its log Docker has rotated. A service
-that does not answer yet, or runs two containers after a swap cut short, is read from its log
-(2026-12-19). The compose
+`ss` for a second listener. A lone container can pass the final HTTP check after a failed
+probe without logging a running line. Multiple containers must each log readiness first. The compose
 file gives `api` (`uvicorn`) the workers' `stop_grace_period: 150s` for open requests (2026-12-16
 23:52:39 UTC, `ge-api-1714`). Web keeps Docker's 10 s default: `reuse-port.cjs` closes idle,
 0-byte, partial-header, upgraded, and post-response keep-alive sockets on `SIGTERM` (after `ge-web-1722`
@@ -847,10 +843,11 @@ or JSON path filters when the cache goes back to 1.11.5, discarding their unsent
 mutations. The web and landing Zero clients use read-only queries and send writes
 through the API. [Zero 1.12 release notes](https://zero.rocicorp.dev/docs/release-notes/1.12#breaking-changes)
 
-`set-release.sh` keeps its response and token files in a private folder under
-`~/.cache/ge-ops/`, removed on exit (a killed run's files are cleared by the next run: by the owner pid in their names, or once they are a day old), and writes `release.json` only if its generation is still the one it read,
-so a Mac release and a merge's never overwrite each other (the loser exits with
-"another release was written").
+On exit `set-release.sh` removes its private response and token files from `~/.cache/ge-ops/`.
+The next run removes files with a dead owner PID or older than a day. A write to `release.json`
+between the generation read and the upload makes Cloud Storage reject the upload with HTTP 412.
+Manual releases bypass Deploy's queue. A later write can supersede either VM's release
+before its agent reads it, leaving Deploy waiting for a report until timeout.
 
 `GE_RELEASE_TIMEOUT_SECONDS` defaults to 900 s, raised from 600 s after STA-1345
 on 2026-12-22. The VM shell parses it in the SSH command, so the script exits 2
@@ -875,13 +872,11 @@ so a run can take several times the configured timeout.
 A hand release prints the generation it wrote and leaves the report for Deploy,
 the subscriber. Check the outcome with `gcloud compute ssh ge-dev-main --zone
 us-east1-b --tunnel-through-iap --command 'sudo journalctl -u ge-release -n 50'`.
-Deploy runs `scripts/release_report_wait.py` and prints the report whose
-`generation` attribute matches the write. A broken stream ends the wait at once
-with its error. The agent can report the following outcomes.
+Deploy uses `scripts/release_report_wait.py` to print the report matching the write's
+`generation`. A broken stream or timeout before a match fails the wait, even if a report arrives during shutdown.
 
-- `<commit> healthy`: within 120 s the API's `/health/ready` (Postgres and object storage) and the
-  web's `/health` answered `"status":"ok"`; a service running more than one container, as during a
-  swap, or a lone one that did not answer at once, first logged that each of its containers serves. Every Compose service was running on both
+- `<commit> healthy`: the API's `/health/ready` (Postgres and object storage) and the
+  web's `/health` answered `"status":"ok"`. Every Compose service was running on both
   sides of the 30 s settle window. The container names, restart counts and states matched
   the snapshot taken after `compose up`. The watcher then prunes unused images from the
   20 GB boot disk. A rollback pulls by digest.

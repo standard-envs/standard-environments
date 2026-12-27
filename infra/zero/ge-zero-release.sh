@@ -369,7 +369,8 @@ slot_ready() {
   name="$(slot_container "$1")"
   # Review note (PR 4210, 2026-12-22), shown invalid: end is set before the start-event wait, so the log wait
   # below gets only what that wait left (the 600/100 harness test); the event wait is the first, so it has it all.
-  since="$(date +%s.%N)" end=$(($(date +%s) + ready_seconds))
+  since="$(python3 -c 'import time; print("%d.%09d" % divmod(time.time_ns(), 10**9))')" || return 1
+  end=$(($(date +%s) + ready_seconds))
   if [ "$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null)" != running ]; then
     fifo="$(new_fifo)" || return 1
     timeout "$ready_seconds" docker events --since "$since" --filter "container=$name" --filter event=start >"$fifo" &
