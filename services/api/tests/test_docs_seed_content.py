@@ -1731,6 +1731,21 @@ def test_end_time_bullets_follow_the_when_lead_in():
     ]
 
 
+def test_sandboxes_guide_says_failed_save_stops_and_keeps_the_sandbox():
+    """The guide says a failed save at the deadline stops and keeps the sandbox."""
+    save = _inline(_block("sandboxes", "sandboxes-end-save")["content"])
+    assert "the sandbox is stopped and kept with its files" in save
+    assert "charged only for storage until you start or delete it" in save
+    assert (
+        "deleted without them if you discard it, if stopping fails, "
+        "if its machine's time limit ends it, or if the machine is lost." in save
+    )
+    assert "the sandbox is deleted without them." not in save
+    lost = _inline(_block("sandboxes", "sandboxes-trouble-lost")["content"])
+    assert "stopped after a failed save" in lost
+    assert "machine's time limit was reached or stopping failed" in lost
+
+
 def test_every_option_the_sandboxes_guide_shows_is_one_the_cli_registers():
     """Each `--flag` the guide shows is an option of some `se sandbox` command.
     Prose and code blocks both count, so a flag the CLI lacks fails the guide."""
