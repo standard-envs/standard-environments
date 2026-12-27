@@ -94,7 +94,7 @@ function laneSummary(workflowId: string, name: string, runs = 3): WorkflowLane {
   return { name, runs, newest: runRow(workflowId, name), has_open_run: false };
 }
 
-/** Exact signed `single_owner` overrides from `STA-1617-OVERRIDES/payloads.json` (private `c6eb063f`). */
+/** Signed single-lane override fixture matching the records-v1 contract. */
 const SIGNED_SINGLE_OVERRIDES = [
   { name: "linear", label: "Linear", value: null },
   { name: "group", label: "Grouping", value: "review" },
@@ -106,7 +106,7 @@ const SIGNED_SINGLE_OVERRIDES = [
   { name: "extras", label: "Skills and plugins to bundle", value: null },
 ];
 
-/** Exact signed `many_shop_owner` web overrides from `STA-1617-OVERRIDES/payloads.json`. */
+/** Signed multi-lane web override fixture matching the records-v1 contract. */
 const SIGNED_SHOP_WEB_OVERRIDES = [
   { name: "group", label: "Grouping", value: "review" },
   { name: "compact_at", label: "Compact at", value: 75 },
@@ -116,7 +116,7 @@ const SIGNED_SHOP_WEB_OVERRIDES = [
   { name: "rules", label: "Rules for this repo", value: null },
 ];
 
-/** Exact signed `many_shop_owner` worker overrides from `STA-1617-OVERRIDES/payloads.json`. */
+/** Signed multi-lane worker override fixture matching the records-v1 contract. */
 const SIGNED_SHOP_WORKER_OVERRIDES = [
   { name: "stop_at", label: "Stop at", value: "pr" },
   { name: "cli", label: "Agent CLI", value: "agy" },
@@ -124,7 +124,7 @@ const SIGNED_SHOP_WORKER_OVERRIDES = [
   { name: "effort", label: "Effort", value: "high" },
 ];
 
-/** Exact signed `many_other_owner` web overrides from `STA-1617-OVERRIDES/payloads.json`. */
+/** Signed second-workflow web override fixture matching the records-v1 contract. */
 const SIGNED_OTHER_WEB_OVERRIDES = [
   { name: "group", label: "Grouping", value: "on" },
   { name: "builders", label: "Helper builders", value: 8 },
