@@ -391,8 +391,10 @@ re-mints every client.
 - The VM runs no trial. The EC2 lane (2026-10-02 to 2026-10-05) ran Harbor in this VM's
   worker and drove each trial's AWS VM over SSH. It is retired
   ([tombstone](../architectures/aws-ec2-lane.md)). Three things left with it:
-  `openssh-client` in the image, the four `GE_EC2__*` values, and the token-creator grant
-  on `ge-registry-puller`. The grep above drops a stale `GE_EC2__` or `GE_AWSBATCH` line.
+  `openssh-client` in the image (re-added to `IMAGES["runtime"].apt_packages` in
+  `scripts/build_hosted_image.py` on 2026-12-27), the four `GE_EC2__*` values, and the
+  token-creator grant on `ge-registry-puller`. The grep above drops a stale `GE_EC2__` or
+  `GE_AWSBATCH` line.
   When a lane leaves `RunnerEnvironment`, write the secret without it and rerun the boot
   script before a release carries the change: the new image refuses a lane value it does not know and
   will not start.
@@ -700,7 +702,9 @@ Build adds the release tag to a digest only when the content key and registry
 digest both match that record. A missing, expired or mismatched record causes a
 build. The next record comes from the fresh push or the verified reused digest.
 
-Web hashes its archived files and build URL. Runtime hashes its staged execution wheels,
+Web hashes its archived files and build URL. Runtime installs `ca-certificates`, `curl`,
+and `openssh-client` (`IMAGES["runtime"].apt_packages` in `scripts/build_hosted_image.py`)
+and hashes its apt plan alongside its staged execution wheels,
 Harbor wheels and locked requirements, including the ge-core extras named by
 `services/api`'s `ge-core` dependency so plugin-run keeps the harness packages
 control-plane supplied before the split; control-plane hashes its staged application files
