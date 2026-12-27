@@ -190,11 +190,24 @@ def _create_instance(
     cache_root = Path.home() / ".cache" / "ge-ops"
     cache_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="se-gateway-meta-", dir=cache_root) as tmp:
-        meta_args: list[str] = []
+        entries: list[str] = []
         for idx, (key, value) in enumerate(sorted(metadata.items())):
             path = Path(tmp) / f"meta-{idx}"
             path.write_text(value, encoding="utf-8")
-            meta_args.extend(["--metadata-from-file", f"{key}={path}"])
+            entries.append(f"{key}={path}")
+        delimiter = ","
+        if any("," in entry for entry in entries) or entries[0].startswith("^"):
+            for candidate in ("@", "|", ":", ";", "~"):
+                if not any(candidate in entry for entry in entries):
+                    delimiter = candidate
+                    break
+            else:
+                raise DeployError("metadata keys/paths leave no safe gcloud delimiter")
+        meta_value = (
+            ",".join(entries)
+            if delimiter == ","
+            else f"^{delimiter}^{delimiter.join(entries)}"
+        )
         run(
             [
                 "gcloud",
@@ -205,7 +218,7 @@ def _create_instance(
                 f"--project={project}",
                 f"--zone={zone}",
                 f"--source-instance-template={template}",
-                *meta_args,
+                f"--metadata-from-file={meta_value}",
             ]
         )
 
