@@ -42,6 +42,7 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.batch_evidence import attested_agent_trial, load_phase_tree
 from ge_core.harbor.error_policy import reward_counts
 from ge_core.harbor.evidence import strip_reserved_fields
+from ge_core.harbor.launcher_inputs import FrozenLauncherInputs
 from ge_core.harbor.regrade_policy import (
     SOURCE_AGENT_OUTCOME_UNKNOWN,
     agent_outputs_recorded,
@@ -197,6 +198,8 @@ class PackageCopySpec:
     archive_digest: str | None = None
     task_ref_digest: str | None = None
     members_json: str | None = None
+    task_id: UUID | None = None
+    launcher_inputs_json: str | None = None
 
     def members(self) -> dict[str, dict[str, Any]]:
         """Decode the frozen member edits in their original key order."""
@@ -210,6 +213,8 @@ def source_package_copy(
     task_digest: str | None,
     archive_digest: str | None,
     config: Mapping[str, Any] | None,
+    *,
+    task_id: UUID | None = None,
 ) -> PackageCopySpec | None:
     """Return None for ordinary jobs, or a frozen package-copy spec for `start_sh`."""
     if not isinstance(config, Mapping) or config.get(START_SH_KEY) is None:
@@ -234,7 +239,7 @@ def source_package_copy(
         return PackageCopySpec(False, archive_digest, ref_digest)
     raw_members = chosen.get("members")
     if raw_members is None:
-        return PackageCopySpec(True, archive_digest, ref_digest, "{}")
+        raw_members = {}
     if not isinstance(raw_members, Mapping) or any(
         not isinstance(member, str)
         or not isinstance(fields, Mapping)
@@ -247,9 +252,14 @@ def source_package_copy(
         encoded = json.dumps(
             raw_members, sort_keys=False, allow_nan=False, separators=(",", ":")
         )
-    except (TypeError, ValueError):
+        if "launcher_inputs" not in chosen:
+            return PackageCopySpec(True, archive_digest, ref_digest, encoded)
+        native = json.dumps(
+            chosen["launcher_inputs"], allow_nan=False, separators=(",", ":")
+        )
+    except (TypeError, ValueError, RecursionError):
         return PackageCopySpec(False, archive_digest, ref_digest)
-    return PackageCopySpec(True, archive_digest, ref_digest, encoded)
+    return PackageCopySpec(True, archive_digest, ref_digest, encoded, task_id, native)
 
 
 type _DigestKey = tuple[asyncio.AbstractEventLoop, int, str, PackageCopySpec]
@@ -282,12 +292,25 @@ async def expected_source_task_digest(
     try:
         with task_storage_reachable(storage):
             if task is None or task.done():
+                native = None
+                if package_copy.launcher_inputs_json is not None:
+                    native = FrozenLauncherInputs.model_validate_json(
+                        package_copy.launcher_inputs_json
+                    )
+                    if (
+                        native.task_id != package_copy.task_id
+                        or native.declaration.task_id != package_copy.task_id
+                        or native.declaration.archive_digest
+                        != package_copy.archive_digest
+                    ):
+                        return None
                 task = asyncio.create_task(
                     restored_package_digest(
                         storage,
                         package_copy.archive_digest,
                         expected_stored_digest=task_digest,
                         members=package_copy.members(),
+                        launcher_inputs=native,
                     )
                 )
                 _inflight_package_digests[key] = task
@@ -370,6 +393,7 @@ async def source_agent_provenance(
             task.digest if task is not None else None,
             task.archive_digest if task is not None else None,
             source.harbor_job_config,
+            task_id=source.task_id,
         ),
     )
 

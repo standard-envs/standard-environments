@@ -72,3 +72,9 @@ The runner checks the declaration against that UUID and the phase archive digest
 when it resolves the selected fields. The existing member writer handles changes
 to `task.toml` separately. The caller still supplies the admitted selection.
 Confirm that the package reads the changed files before offering a setting.
+
+For a grading retry that needs the original task digest, use the same renderer
+on the pinned manifest with the source job's saved option types and selections.
+Replay the edits before restoring package paths so that a mirror inside the task
+contributes to its digest under the usual Harbor rules. A launcher-only file
+stays outside that digest. Rebuilding the digest does not execute the launcher.

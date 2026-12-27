@@ -53,6 +53,7 @@ import re
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+from glob import escape
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import UUID
@@ -110,13 +111,18 @@ from ge_core.gcp_batch.shape import (
 )
 from ge_core.gcp_batch.start_sh import _write_members
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
-from ge_core.harbor.launcher_inputs import LauncherInputDeclaration
+from ge_core.harbor.launcher_inputs import (
+    FrozenLauncherInputs,
+    LauncherInputDeclaration,
+    render_launcher_inputs,
+)
 from ge_core.harbor.source_approval import approved_team_images
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
     LayerEntry,
+    digest_bytes,
     encode_layer_manifest,
     tree_entries,
 )
@@ -124,7 +130,12 @@ from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import TeamExecutionDescriptor
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.task_tree import ManifestPath, ManifestTree, TaskPath
+from ge_core.task_tree import (
+    MAX_EXPANDED_VIEW_BYTES,
+    ManifestPath,
+    ManifestTree,
+    TaskPath,
+)
 
 #: Our additive profile table in `task.toml`. SPEC 3.2 still writes it `[ng]`;
 #: ruling R30 settles it as `ge`, which `ge_core.models.task` and the `ge` CLI
@@ -935,36 +946,62 @@ async def restored_package_digest(
     *,
     expected_stored_digest: str,
     members: Mapping[str, Mapping[str, Any]] | None = None,
+    launcher_inputs: FrozenLauncherInputs | None = None,
 ) -> str | None:
-    """Harbor's lock digest for a `start_sh` package's restored copy with *members*,
-    or None when the stored archive fails version or layout checks."""
+    """Rebuild the package lock digest with the saved ordinary and native edits."""
     overrides = f"{LAUNCHER}/task/"
     held = (f"{overrides}{name}" for name in DIGEST_FILES)
     patterns = ("task.toml", "**/.harborignore", *DIGEST_FILES, *held)
-    async with open_bundle(storage, archive_digest, patterns) as opened:
+    paths = launcher_inputs.selected_paths() if launcher_inputs else set()
+    async with open_bundle(
+        storage,
+        archive_digest,
+        patterns,
+        expand=(lambda _: paths) if paths else None,
+        extra_caps={escape(path): MAX_EXPANDED_VIEW_BYTES for path in paths},
+    ) as opened:
         return await asyncio.to_thread(
             _restored_package_digest,
-            opened.entries,
-            opened.files,
+            opened,
+            archive_digest,
             expected_stored_digest,
             members or {},
+            launcher_inputs,
         )
 
 
 def _restored_package_digest(
-    entries: tuple[LayerEntry, ...],
-    files: Mapping[str, bytes],
+    opened: OpenedBundle,
+    archive_digest: str,
     expected_stored_digest: str,
     members: Mapping[str, Mapping[str, Any]],
+    launcher_inputs: FrozenLauncherInputs | None,
 ) -> str | None:
-    """Compute the expected VM task digest from a stored package's manifest entries."""
-    stored_tree = ManifestTree(entries, files)
-    if harbor_content_digest(stored_tree.root) != expected_stored_digest:
+    """Apply native edits before package restoration and ordinary edits after it."""
+    if harbor_content_digest(opened.root) != expected_stored_digest:
         return None
-    if not (stored_tree.root / LAUNCHER / "start.sh").is_file():
+    if not (opened.root / LAUNCHER / "start.sh").is_file():
         return None
+    entries, files = opened.entries, opened.files
     if "task.toml" not in files:
         return None
+    if launcher_inputs is not None:
+        edits = render_launcher_inputs(
+            opened.root,
+            launcher_inputs.declaration,
+            task_id=launcher_inputs.task_id,
+            archive_digest=archive_digest,
+            members=launcher_inputs.members,
+            registry_options=launcher_inputs.registry_options(),
+        )
+        if edits:
+            files = {**files, **edits}
+            entries = tuple(
+                replace(entry, size=len(data), digest=digest_bytes(data))
+                if (data := edits.get(entry.path)) is not None
+                else entry
+                for entry in entries
+            )
     restored_entries, restored_files = _remap_package_entries(
         entries, files, strict=True
     )

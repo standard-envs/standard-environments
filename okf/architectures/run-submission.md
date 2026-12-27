@@ -1285,6 +1285,14 @@ since in production they were mostly quotas that reset hours later.
   overrides must not collide with base files or directories or sit under a non-directory
   `team/launcher/task`, `authored_package_task` strips package stamps, and
   `start_sh._write_members` applies `start_sh.members` in its saved key order.
+  When the source saved `start_sh.launcher_inputs`, the rebuild checks the selected
+  and declared UUIDs against the source job and the declaration against the archive.
+  It renders native edits and mirrors on the original manifest before restoring paths
+  and applying the ordinary edits. The saved selection participates in both the
+  snapshot comparison and the digest cache key. Selected native files and mirrors
+  share the expanded view's 64 MiB budget with the digest metadata. A selected
+  file can exceed the usual 2 MiB metadata limit. An over-budget view leaves
+  the source unknown.
   Concurrent reads on one event loop share an active rebuild for the same storage
   instance, task digest and frozen package inputs. Cancelling a waiter leaves that
   rebuild running. A retry request reuses the digest across its slots and checks
