@@ -1,0 +1,109 @@
+- note: "okf/adrs/adr-0106-default-task-names-on-upload.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:34.317903Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against qualified_upload_toml, prepare_stored_bundle, both upload handlers, open_session and finalized-session bookkeeping, read_folder/index_folder, unsent_sheet, and the CLI trust gate; ran the affected mocked intake and local CAS checks. The untouched sections were not re-verified."
+  details: "Default bare task names in user uploads and imports before Harbor hashes the stored declaration."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:34.317903Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against qualified_upload_toml, prepare_stored_bundle, both upload handlers, open_session and finalized-session bookkeeping, read_folder/index_folder, unsent_sheet, and the CLI trust gate; ran the affected mocked intake and local CAS checks. The untouched sections were not re-verified."
+  details: "Default bare task names in user uploads and imports before Harbor hashes the stored declaration."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:34.317903Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against qualified_upload_toml, prepare_stored_bundle, both upload handlers, open_session and finalized-session bookkeeping, read_folder/index_folder, unsent_sheet, and the CLI trust gate; ran the affected mocked intake and local CAS checks. The untouched sections were not re-verified."
+  details: "Default bare task names in user uploads and imports before Harbor hashes the stored declaration."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:34.317903Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against qualified_upload_toml, prepare_stored_bundle, both upload handlers, open_session and finalized-session bookkeeping, read_folder/index_folder, unsent_sheet, and the CLI trust gate; ran the affected mocked intake and local CAS checks. The untouched sections were not re-verified."
+  details: "Default bare task names in user uploads and imports before Harbor hashes the stored declaration."
+- note: "okf/schemas/task-toml.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:34.317903Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against qualified_upload_toml, prepare_stored_bundle, both upload handlers, open_session and finalized-session bookkeeping, read_folder/index_folder, unsent_sheet, and the CLI trust gate; ran the affected mocked intake and local CAS checks. The untouched sections were not re-verified."
+  details: "Default bare task names in user uploads and imports before Harbor hashes the stored declaration."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:34.317903Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against qualified_upload_toml, prepare_stored_bundle, both upload handlers, open_session and finalized-session bookkeeping, read_folder/index_folder, unsent_sheet, and the CLI trust gate; ran the affected mocked intake and local CAS checks. The untouched sections were not re-verified."
+  details: "Default bare task names in user uploads and imports before Harbor hashes the stored declaration."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:36.115669Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read ADR-0033 section Decision and main-vm section on /llms.txt delivery. The public prose gains the authenticated upload default. The serving and deploy mechanisms were not read or changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:36.115669Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read ADR-0033 section Decision and main-vm section on /llms.txt delivery. The public prose gains the authenticated upload default. The serving and deploy mechanisms were not read or changed."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:37.803066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for POST /bundles, /uploads, [task] name, repo import and se push and compared the upload passages changed in run-submission.md. The dependent notes were not reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:37.803066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for POST /bundles, /uploads, [task] name, repo import and se push and compared the upload passages changed in run-submission.md. The dependent notes were not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:37.803066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for POST /bundles, /uploads, [task] name, repo import and se push and compared the upload passages changed in run-submission.md. The dependent notes were not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:37.803066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for POST /bundles, /uploads, [task] name, repo import and se push and compared the upload passages changed in run-submission.md. The dependent notes were not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:37.803066Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note bodies for POST /bundles, /uploads, [task] name, repo import and se push and compared the upload passages changed in run-submission.md. The dependent notes were not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:22:39.478784Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the docs-authoring guide descriptions for se push, upload sessions and repository imports. Existing seed blocks now describe the upload default. Seed processing, targets and unrelated sections were not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:38:14.103598Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against bundles._store_plugin_version and secret_scan.task_toml_refusal. The packed-route boundary test passed at the existing limit and refused name and plugin-stamp overflow. The rest of the note was not reread."
+  details: "Keep newly qualified declarations inside the existing upload size limit after stamping."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:58:20.175220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the CLI change against main.push ordering and _push._owned_benchmark/to_benchmark. The existing lookup, create and append rules and upload-failure behavior are untouched. The benchmark API and its website callers were not re-verified."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:58:21.692441Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the scaffold structure and identity passages against the diff, build_task_scaffold and validate_task_identity. The same fullmatch, dot-segment check and error move to a shared helper. Generated files and layout were not independently re-verified for this record."

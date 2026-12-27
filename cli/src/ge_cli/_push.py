@@ -28,6 +28,7 @@ from ge_cli import COMMAND
 from ge_cli._workflow_state import config_homes
 from ge_cli_core.harbor.publishable_files import collect_publishable_files
 from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
+from ge_cli_core.harbor.task_identity import qualified_upload_toml
 from ge_cli_core.job_history import history_member, job_trials
 from ge_cli_core.repo_manifest import (
     LAUNCHER_LINE,
@@ -474,6 +475,32 @@ class _CappedSink(io.BytesIO):
         if self.tell() + len(data) > limit:
             raise PushRefused(f"the packed {self._packed} is over the upload limit")
         return super().write(data)
+
+
+@contextmanager
+def gate_task(task_dir: Path, bundle: bytes, user_id: str) -> Iterator[Path]:
+    """Run Harbor on a qualified copy of the checked pack if its name was bare."""
+    original = (task_dir / "task.toml").read_bytes()
+    qualified = qualified_upload_toml(original, user_id)
+    if qualified == original:
+        yield task_dir
+        return
+
+    from ge_cli import _task_archive
+
+    cache = Path.home() / ".cache" / "general-environments" / "tmp"
+    cache.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(prefix="se-gate-task-", dir=cache) as temp:
+        archive = Path(temp) / "task.tar.gz"
+        archive.write_bytes(bundle)
+        root = Path(temp) / "checked" / task_dir.name
+        root.mkdir(parents=True)
+        _task_archive._extract_archive(archive, root)
+        declaration = root / "task.toml"
+        if declaration.read_bytes() != original:
+            raise PushRefused("task.toml changed after packing")
+        declaration.write_bytes(qualified)
+        yield root
 
 
 def publishable_files(root: Path) -> list[Path]:

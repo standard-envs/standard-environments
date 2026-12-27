@@ -71,6 +71,9 @@ Agents, Images, Files for the grader and Keys.
 | `se push` | The upload answer |
 | `se task validate --start-sheet` | The unsent-files route; without the flag, validate sends the site nothing |
 
+The unsent-files route qualifies a bare task name with the caller's ID in its
+in-memory view before running Harbor's checks.
+
 The unsent-files route takes what an upload takes: a signed-in contributor, an upload slot,
 and the same size and path checks. It writes nothing to disk or the bucket. Past a view's
 64 MiB of contents (`MAX_EXPANDED_VIEW_BYTES`) the sheet is the one "could not be read"

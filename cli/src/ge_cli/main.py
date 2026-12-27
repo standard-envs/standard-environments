@@ -983,13 +983,14 @@ def _push_one(
             )
     evidence = None
     if trust:
-        nop, oracle, checked_at = _gate.run_ladder(
-            task_dir,
-            judge=judge.judge,
-            model=judge.model,
-            effort=judge.effort,
-            judge_env_file=judge.env_file,
-        )
+        with _push.gate_task(task_dir, bundle, user) as gate_dir:
+            nop, oracle, checked_at = _gate.run_ladder(
+                gate_dir,
+                judge=judge.judge,
+                model=judge.model,
+                effort=judge.effort,
+                judge_env_file=judge.env_file,
+            )
         for rung in (nop, oracle):
             typer.echo(f"  {_rung_line(rung)}")
         if not (nop.clean and oracle.clean):

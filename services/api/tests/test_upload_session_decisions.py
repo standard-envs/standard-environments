@@ -420,6 +420,37 @@ async def test_owned_digest_selection(monkeypatch):
     assert lookup.await_count == 5
 
 
+async def test_open_reuses_only_the_pushers_personal_bare_name(frozen, bundle_storage):
+    """Choose only the caller's personal family when a skip hint is bare."""
+    store = bundle_storage
+    selected = ref("notes.txt", b"personal")
+    other = ref("other.txt", b"not the same family")
+    own = ref("somewhere.txt", b"same org, different contributor")
+    versions = []
+    for org, contributor, file in (
+        (OWNER.user_id, OWNER.user_id, selected),
+        ("acme", OWNER.user_id, other),
+        (OWNER.user_id, "another", own),
+    ):
+        entry = LayerEntry(file.path, file.digest, file.size, mode=REGULAR_MODE)
+        kept = await store.put_bytes(
+            encode_layer_manifest([entry]), content_type=CONTENT_TYPE
+        )
+        versions.append(
+            task(
+                "demo", org=org, contributor_id=contributor, archive_digest=kept.digest
+            )
+        )
+    db = UploadRows(*versions, User(user_id=OWNER.user_id))
+    request = UploadSessionCreate(task="demo", files=[ref(), selected, other, own])
+
+    await uploads.open_session(db, store, OWNER, request)
+
+    row, *files = db.added
+    assert row.task_name == "owner-1/demo"
+    assert {file.path for file in files if not file.needed} == {"notes.txt"}
+
+
 @pytest.mark.parametrize("idle", [False, True], ids=["active-cap", "replace-idle"])
 async def test_open_at_cap(monkeypatch, frozen, idle):
     """An active session is kept; replace only the oldest idle session at capacity."""
@@ -686,9 +717,10 @@ async def test_task_finalize_records_manifest_and_result(monkeypatch, frozen, cr
         )
         checked.append(streamed.manifest.digest)
 
-    async def prepare(storage, digest, *, unpacked_bytes):
+    async def prepare(storage, digest, *, unpacked_bytes, uploader_id):
         """Require the checked manifest and listed size."""
         assert storage is store and checked == [digest]
+        assert uploader_id == OWNER.user_id
         assert unpacked_bytes == first.size + second.size
         prepared.archive_digest = digest
         return prepared
@@ -875,17 +907,21 @@ async def test_drop_staged_keeps_failed_copy(caplog, monkeypatch):
     assert "left 1 staged upload files" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("name", "qualified"),
+    [("fixture/compose", "fixture/compose"), ("compose", "owner-1/compose")],
+)
 async def test_team_finalize_retry_returns_the_prepared_manifest(
-    monkeypatch, frozen, bundle_storage
+    monkeypatch, frozen, bundle_storage, name, qualified
 ):
     """A lost response must not turn the original upload into the download receipt."""
     row = upload_row()
     version, gate = version_and_gate()
     contents = {
         "task.toml": (
-            b'[task]\nname="fixture/compose"\n'
-            b'[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
-        ),
+            f'[task]\nname="{name}"\n'
+            '[[metadata.team.plugins]]\nsource="team/plugins/sample"\n'
+        ).encode(),
         "instruction.md": b"Do the thing.\n",
         "environment/Dockerfile": b"FROM scratch\n",
         "team/plugins/sample/a": b"first",
@@ -900,6 +936,7 @@ async def test_team_finalize_retry_returns_the_prepared_manifest(
 
     async def index_task(session, principal, prepared):
         """Return the task identity and the upload's own prepared archive."""
+        assert prepared.metadata.qualified_name == qualified
         version.digest = prepared.digest
         return IngestResult(
             version,

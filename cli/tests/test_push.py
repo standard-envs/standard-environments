@@ -591,9 +591,20 @@ def test_push_trust_needs_a_clean_local_gate(tmp_path, monkeypatch, login):
     assert "local gate did not pass" in result.output
 
 
-@pytest.mark.parametrize("package", [False, True])
-def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login, package):
+@pytest.mark.parametrize(
+    ("package", "name", "qualified"),
+    [
+        (False, "acme/widget", "acme/widget"),
+        (True, "acme/widget", "acme/widget"),
+        (False, "widget", "dev-contributor/widget"),
+        (True, "widget", "dev-contributor/widget"),
+    ],
+)
+def test_push_trust_sends_the_gate_document(
+    tmp_path, monkeypatch, login, package, name, qualified
+):
     """A clean gate uploads, then trusts the new version with the gate as evidence."""
+    import tomllib
     from datetime import UTC, datetime
 
     from ge_cli import _gate
@@ -601,10 +612,13 @@ def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login, packag
     from ge_core.models.task import GateRung
 
     target = tmp_path / "t"
+    authored = target / "cases/example/task" if package else target
+    make_task(authored, name)
+    declaration = authored / "task.toml"
+    original = declaration.read_bytes()
     if package:
         import subprocess
 
-        make_task(target / "cases/example/task")
         (target / "cases/example/start.sh").write_text("start")
         (target / "se.toml").write_text(
             'schema=1\n[tasks]\nroot="cases"\nkind="team-package"'
@@ -623,18 +637,26 @@ def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login, packag
             ],
         ):
             subprocess.run(["git", *args], cwd=target, check=True)
-    else:
-        make_task(target)
-    monkeypatch.setattr(
-        _gate,
-        "run_ladder",
-        lambda *a, **k: (
+
+    def gate(root, **kwargs):
+        """Harbor receives the authenticated name without any change to the source."""
+        assert (
+            tomllib.loads((root / "task.toml").read_text())["task"]["name"] == qualified
+        )
+        assert declaration.read_bytes() == original
+        return (
             RungResult(rung=GateRung.NOP, reward=0.0, exceptions=0),
             RungResult(rung=GateRung.ORACLE, reward=1.0, exceptions=0),
             datetime.now(UTC),
-        ),
-    )
-    task = {"task_id": "id-t", "org": "acme", "name": "widget", "version": 1}
+        )
+
+    monkeypatch.setattr(_gate, "run_ladder", gate)
+    task = {
+        "task_id": "id-t",
+        "org": qualified.partition("/")[0],
+        "name": "widget",
+        "version": 1,
+    }
     task |= {
         "state": "draft",
         "visibility": "private",
@@ -651,7 +673,8 @@ def test_push_trust_sends_the_gate_document(tmp_path, monkeypatch, login, packag
 
     seen = mock_platform(monkeypatch, handler)
     result = runner.invoke(app, ["push", "--trust", str(tmp_path / "t")])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert declaration.read_bytes() == original
     assert seen[1].url.path == "/api/ge/tasks/id-t/trust"
     evidence = json.loads(seen[1].read())["evidence"]
     assert (evidence["nop_reward"], evidence["oracle_reward"]) == (0.0, 1.0)

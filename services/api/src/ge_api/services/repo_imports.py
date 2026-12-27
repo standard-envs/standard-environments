@@ -819,6 +819,7 @@ async def read_folder(
             streamed.manifest.digest,
             unpacked_bytes=streamed.unpacked_bytes,
             review=source.review_settings,
+            uploader_id=source.owner_id,
         )
         history = tuple(
             LayerEntry(e.path, kept[e.sha].digest, e.size, mode=REGULAR_MODES[e.mode])

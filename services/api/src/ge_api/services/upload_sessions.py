@@ -63,6 +63,7 @@ from ge_api.services.trace_upload_finalize import (
     iter_bounded_utf8_lines as _iter_bounded_utf8_lines,  # noqa: F401
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
+from ge_cli_core.harbor.task_identity import upload_task_name
 from ge_cli_core.scrubber import scrub
 from ge_cli_core.secret_scan import name_matters, task_toml_refusal
 from ge_cli_core.trace_layout import (
@@ -188,11 +189,15 @@ async def open_session(
         target = await _history_target(session, principal, body.history_task_id)
         jobs = {scrub(ref.path.split("/")[1]) for ref in body.files}
         historical = await _history_files(session, storage, principal, target, jobs)
+    task = body.task
+    if task and body.history_task_id is None:
+        try:
+            task = upload_task_name(task, principal.user_id)
+        except ValueError:
+            task = None
     now = datetime.now(UTC)
     owned = (
-        set()
-        if is_trace
-        else await _owned_digests(session, storage, principal, body.task)
+        set() if is_trace else await _owned_digests(session, storage, principal, task)
     )
     # One caller's opens run one at a time, in every API process, so the cap holds.
     # Reviewed: `key_share=True` without `read` is FOR NO KEY UPDATE, not FOR KEY
@@ -245,7 +250,7 @@ async def open_session(
         owner_id=principal.user_id,
         kind=UploadSessionKind(body.kind),
         history_task_id=body.history_task_id,
-        task_name=body.task,
+        task_name=task,
         folder_name=body.folder,
         folder_id=body.folder_id,
         trace_label=body.label,
@@ -817,7 +822,7 @@ async def _finalize(
     streamed = StreamedBundle(manifest, entries, unpacked, frozenset(flagged))
     await check_upload_secrets(storage, streamed, allow=row.allow)
     prepared = await prepare_stored_bundle(
-        storage, manifest.digest, unpacked_bytes=unpacked
+        storage, manifest.digest, unpacked_bytes=unpacked, uploader_id=principal.user_id
     )
     result = await index_prepared_bundle(session, principal, prepared)
     if result.created:

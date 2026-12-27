@@ -19,6 +19,7 @@ from pathlib import Path, PurePosixPath
 from uuid import NAMESPACE_URL, uuid5
 
 from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION, pinned_harbor_version
+from ge_cli_core.harbor.task_identity import validate_task_identity
 from ge_cli_core.harbor.task_instruction import declared_instruction_paths
 from ge_cli_core.task_path import TaskPath
 
@@ -33,7 +34,6 @@ DEFAULT_AGENT_IMAGE = "ge-minimal:0.1.0"
 # by hand from beast (build_verifier_image.py, push_task_image.py), never by CI.
 DEFAULT_VERIFIER_IMAGE = "ge-verifier:0.4.8"
 
-_IDENTITY = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*/[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 _GUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 _HARBOR_CANARY = re.compile(
     rf"^\s*(?:<!--\s*|#\s*)?harbor-canary\s+GUID\s+{_GUID}(?:\s*-->)?\s*$",
@@ -149,11 +149,7 @@ def build_task_scaffold(
 ) -> TaskScaffold:
     """Render one immutable scaffold without touching disk or global state."""
     qualified_name = f"{org}/{name}"
-    if not _IDENTITY.fullmatch(qualified_name) or ".." in qualified_name:
-        raise ValueError(
-            "task identity must be Harbor's org/name shape using letters, digits, "
-            "hyphens, underscores, and dots, without '..'"
-        )
+    validate_task_identity(qualified_name)
     if not isinstance(description, str):
         raise ValueError("task description must be text")
     if (
