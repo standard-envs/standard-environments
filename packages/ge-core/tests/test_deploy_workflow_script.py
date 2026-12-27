@@ -959,6 +959,7 @@ def test_sandbox_gateway_skips_superseded_and_preserves_rollback(
         "  last-payload|newest-payload) echo '{}' ;;\n"
         f"  sandbox-gateway-sha) echo '{shas[gw_last_role]}' ;;\n"
         f"  sandbox-gateway-digest) echo '{digest_b}' ;;\n"
+        "  sandbox-gateway-startup-hash|sandbox-gateway-input-hash) echo old ;;\n"
         "  *) exit 1 ;;\n"
         "esac\n"
     )
@@ -983,6 +984,7 @@ def test_sandbox_gateway_skips_superseded_and_preserves_rollback(
     run_env = {
         **os.environ,
         "COMMIT": shas[commit_role],
+        "INFRA_COMMIT": shas[commit_role],
         "BUILT": built if event == "workflow_run" else "",
         "SELECTED": payload if (event == "workflow_run" and not built) else "",
         "ROLLBACK": payload if event == "workflow_dispatch" else "",
@@ -1037,6 +1039,10 @@ case "${1:-}" in
   terraform-failed) echo "${TERRAFORM_FAILED:-}" ;;
   gateway-failed) echo "${GATEWAY_FAILED:-}" ;;
   sandbox-gateway-digest) echo "${SANDBOX_GATEWAY_DIGEST:-}" ;;
+  sandbox-gateway-startup-hash) echo "${LAST_HASH:-}" ;;
+  sandbox-gateway-input-hash) echo "${2:-$APPLIED}" ;;
+  last-payload) echo '{}' ;;
+  sandbox-gateway-sha) echo "" ;;
   *) echo "usage: last-release.sh sha | pending-args | terraform-failed" >&2; exit 2 ;;
 esac
 """
@@ -1134,6 +1140,68 @@ def _run_deploy_step(
 
 DECIDE = "Decide whether anything deployable changed since the last production release"
 SKIP_APPLY = "Skip a merge a newer Terraform apply already carries"
+
+
+@pytest.mark.parametrize("previous", ["", "c" * 64, "b" * 40])
+def test_tick_retries_gateway_startup_changes(tmp_path: Path, previous: str) -> None:
+    """A successful Terraform apply cannot hide a failed gateway replacement."""
+    scripts = tmp_path / "repo/scripts"
+    scripts.mkdir(parents=True)
+    image = "r/sandbox-gateway@sha256:" + "a" * 64
+    payload = json.dumps(
+        {"pair": {"release_id": "1-2"}, "commit": "a" * 40, "sandbox_gateway": image}
+    )
+    (scripts / "hosted_build_record.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        f"Path(sys.argv[1]).write_text({payload!r})"
+    )
+    done, outputs, _ = _run_deploy_step(
+        tmp_path,
+        DECIDE,
+        "pending",
+        LAST_RELEASE_STUB,
+        READER_APP_ID="1",
+        SANDBOX_GATEWAY_PROJECT="test",
+        SANDBOX_GATEWAY_DIGEST=image,
+        TICK_COMMIT="b" * 40,
+        LAST_HASH=previous,
+    )
+    assert done.returncode == 0, done.stderr
+    assert ("noop=true" in outputs) == (previous == "b" * 40)
+
+
+@pytest.mark.parametrize("event", ["workflow_run", "workflow_dispatch"])
+def test_gateway_startup_change_clears_digest_skip(tmp_path: Path, event: str) -> None:
+    """Use the selected infra commit on release and applied infra on rollback."""
+    job = _workflow()["jobs"]["sandbox-gateway"]
+    step = next(s for s in job["steps"] if s.get("id") == "decide")
+    image = "r/sandbox-gateway@sha256:" + "a" * 64
+    payload = json.dumps({"sandbox_gateway": image})
+    done, outputs, _ = _run_deploy_step(
+        tmp_path,
+        step["name"],
+        "sandbox-gateway",
+        LAST_RELEASE_STUB,
+        EVENT=event,
+        BUILT=payload if event == "workflow_run" else "",
+        ROLLBACK=payload if event == "workflow_dispatch" else "",
+        SANDBOX_GATEWAY_DIGEST=image,
+        LAST_HASH="c" * 64,
+        APPLIED="d" * 40,
+        INFRA_COMMIT="b" * 40,
+    )
+    assert done.returncode == 0, done.stderr
+    expected = ("b" if event == "workflow_run" else "d") * 40
+    assert dict(line.split("=", 1) for line in outputs.splitlines()) == {
+        "rollout": "true",
+        "image": image,
+        "last": "",
+        "startup_hash": expected,
+    }
+    assert job["env"]["INFRA_COMMIT"] == "${{ needs.pending.outputs.infra_commit }}"
+    opened = next(s for s in job["steps"] if s.get("name") == "Open the Deployment")
+    assert opened["env"]["STARTUP_HASH"] == "${{ steps.decide.outputs.startup_hash }}"
+    assert "startup_hash: $startup_hash" in opened["run"]
 
 
 def test_a_noop_tick_needs_every_decision_to_find_nothing(tmp_path: Path) -> None:

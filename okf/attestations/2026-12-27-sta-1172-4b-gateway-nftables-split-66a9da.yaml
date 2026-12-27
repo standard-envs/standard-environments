@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1172-4b"
+  at: "2026-12-27T23:50:45.531495Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0090 Web proxy and Release placement and main-vm Sandbox gateway rollouts against gateway.tf, gateway-startup.sh, deploy_sandbox_gateway.py, deploy.yml and last-release.sh. Other sections and live enforcement unverified."
+  details: "Documented separate UIDs, firewall exceptions, proxy challenge, startup hashing and rollback prerequisites."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1172-4b"
+  at: "2026-12-27T23:50:45.531495Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0090 Web proxy and Release placement and main-vm Sandbox gateway rollouts against gateway.tf, gateway-startup.sh, deploy_sandbox_gateway.py, deploy.yml and last-release.sh. Other sections and live enforcement unverified."
+  details: "Documented separate UIDs, firewall exceptions, proxy challenge, startup hashing and rollback prerequisites."

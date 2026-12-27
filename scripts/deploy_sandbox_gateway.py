@@ -409,6 +409,41 @@ def _wait_healthz(
     )
 
 
+def _wait_proxy_ready(
+    run: Runner,
+    project: str,
+    zone: str,
+    name: str,
+    deployer_account: str,
+    proxy_port: int,
+    deadline: float,
+    timeout_seconds: int,
+    *,
+    monotonic: Callable[[], float],
+    sleeper: Callable[[float], None],
+) -> None:
+    """Require an authentication challenge from the local proxy before joining."""
+    cmd = (
+        f"curl -sS -o /dev/null -w '%{{http_code}}' --max-time 10 "
+        f"--noproxy '' --proxy http://127.0.0.1:{proxy_port} "
+        f"--proxy-user {PROBE_SANDBOX_ID}:invalid-probe http://example.com/"
+    )
+    _retry_ssh(
+        run,
+        project,
+        zone,
+        name,
+        deployer_account,
+        cmd,
+        "proxy readiness",
+        deadline,
+        timeout_seconds,
+        is_ok=lambda res: res.returncode == 0 and res.stdout.strip() == "407",
+        monotonic=monotonic,
+        sleeper=sleeper,
+    )
+
+
 def _wait_healthy(
     run: Runner,
     project: str,
@@ -667,6 +702,7 @@ def deploy(
     inside_port: int = 8443,
     outside_port: int = 8080,
     admin_port: int = 8081,
+    proxy_port: int = 8444,
     wait_timeout_seconds: int = 600,
     last_digest: str = "",
     run: Runner = _default_run,
@@ -696,6 +732,18 @@ def deploy(
             name,
             deployer_account,
             outside_port,
+            deadline,
+            wait_timeout_seconds,
+            monotonic=monotonic,
+            sleeper=sleeper,
+        )
+        _wait_proxy_ready(
+            run,
+            project,
+            zone,
+            name,
+            deployer_account,
+            proxy_port,
             deadline,
             wait_timeout_seconds,
             monotonic=monotonic,
@@ -745,6 +793,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--audience", required=True)
     parser.add_argument("--inside-port", type=int, default=8443)
     parser.add_argument("--outside-port", type=int, default=8080)
+    parser.add_argument("--proxy-port", type=int, default=8444)
     parser.add_argument("--admin-port", type=int, default=8081)
     parser.add_argument("--wait-timeout-seconds", type=int, default=600)
     parser.add_argument("--last-digest", default="")
@@ -764,6 +813,7 @@ def main(argv: list[str] | None = None) -> int:
             inside_port=args.inside_port,
             outside_port=args.outside_port,
             admin_port=args.admin_port,
+            proxy_port=args.proxy_port,
             wait_timeout_seconds=args.wait_timeout_seconds,
             last_digest=args.last_digest,
         )

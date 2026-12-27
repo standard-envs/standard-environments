@@ -164,10 +164,16 @@ one setup may fail and the next try succeeds.
 
 ### Web proxy
 
-The gateway serves sandboxes' web proxy on TCP port 8444. Its service account reads the
-one certificate-authority secret in the app project, so a compromise of the
-internet-facing gateway can read the CA private key and mint certificates every sandbox
-trusts. That grant covers the one secret only, and the gateway keeps the key in memory.
+The gateway runs two host-network containers from one image. Core (UID 65532)
+reads the CA secret. The web proxy (UID 65533, TCP 8444) gets the signing key
+in memory through core's bearer-authenticated listener on `127.0.0.1:8082`.
+A compromise of either process can still expose the signing key that sandboxes trust.
+
+The host nftables table `inet se_gateway_proxy_egress` restricts UID 65533.
+It permits established TCP replies from port 8444, TCP to the control listener
+and UDP or TCP port 53 to `169.254.169.254` and `fd20:ce::254`.
+It then rejects link-local, loopback, host-local, RFC 1918, shared IPv4
+(`100.64.0.0/10`) and unique local IPv6 destinations.
 
 ### Sidebar
 
@@ -225,7 +231,8 @@ public release builds, migrates and deploys the two repositories together. Each 
 an Alembic migration chain with one tip; dependencies can change the effective heads.
 The gateway has its own small image and is deployed by the public release after the main
 application. The release workflow assembles the publication from both repositories,
-migrates before deployment and deploys the gateway when its image changes.
+migrates before deployment and checks the gateway image and startup files for
+[rollout changes](../runbooks/main-vm.md#sandbox-gateway-rollouts).
 
 ## Alternatives considered
 

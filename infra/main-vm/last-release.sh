@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One fact about production releases from GitHub Deployments (KTD9), per mode: a release's
 # commit or payload, the newest attempt, the database's schema, or a gateway or Terraform apply.
-# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | terraform-sha | terraform-failed | state <id>
+# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | sandbox-gateway-startup-hash | sandbox-gateway-input-hash [<commit>] | terraform-sha | terraform-failed | state <id>
 set -euo pipefail
 
 # GitHub API reads use the helper to retry transient network failures (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
-mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | terraform-sha | terraform-failed | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | sandbox-gateway-startup-hash | sandbox-gateway-input-hash [<commit>] | terraform-sha | terraform-failed | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -238,12 +238,25 @@ if [[ "${mode}" == sandbox-gateway-sha ]]; then
   exit 0
 fi
 
-if [[ "${mode}" == sandbox-gateway-digest ]]; then
-  # Print the image digest from the newest successful sandbox gateway rollout.
+if [[ "${mode}" == sandbox-gateway-input-hash ]]; then
+  # Rollbacks skip Terraform and use the last successfully applied template inputs.
+  if [[ -z "$want" ]]; then
+    applied="$(newest_success production "&task=terraform-release")"
+    [[ -z "$applied" ]] && exit 0
+    want="${applied#*:}"
+  fi
+  git show "$want:infra/sandboxes/gateway-startup.sh" "$want:infra/sandboxes/gateway.tf" |
+    sha256sum | cut -d ' ' -f 1
+  exit 0
+fi
+
+if [[ "${mode}" == sandbox-gateway-digest || "${mode}" == sandbox-gateway-startup-hash ]]; then
+  field=image
+  [[ "$mode" == sandbox-gateway-startup-hash ]] && field=startup_hash
   applied="$(newest_success production "&task=sandbox-gateway-release")"
   [[ -z "${applied}" ]] && exit 0
   "$retry_network" gh api "repos/${repo}/deployments/${applied%%:*}" \
-    --jq '.payload.image // empty'
+    --jq ".payload.${field} // empty"
   exit 0
 fi
 
