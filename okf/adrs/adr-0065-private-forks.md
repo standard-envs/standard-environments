@@ -77,10 +77,18 @@ starts private.
 
 `PATCH /tasks/{task_id}/visibility` locks the version and checks its
 contributor and parent digest before moving between `private` and
-`public_fork`. Even an operator needs to own the version. A hidden task
-returns 404. A visible task returns 403 for an unauthorized change, a
-missing fork parent digest, a move directly between publication and a
-different sharing state, or a missing security approval on publication.
+`public_fork`. Even an operator needs to own the version. On publication
+(`visibility = public_fork`), `fork_lineage_publishable` in `visibility.py`
+walks `tasks.forked_from_digest` and requires every non-signed-in-readable
+ancestor to be owned by the publisher, stopping at any approved ancestor
+already readable by every signed-in account (`benchmark`, accepted `listed`,
+`public_fork`, `returned_fork`, or a live published benchmark's approved
+`public_member`) and failing closed on missing or cyclic ancestors.
+Unpublishing back to `private` skips this ancestor check so owners can always
+withdraw publication. A hidden task returns 404. A visible task returns 403
+for an unauthorized change, a missing fork parent digest, a nonpublic foreign
+or missing/cyclic ancestor on publication, a move directly between publication
+and a different sharing state, or a missing security approval on publication.
 The task list and workspace clients both decode `public_fork` using
 `TASK_VISIBILITIES`. The database enforces lineage. Revision `c2ecf5e0a471` adds the label
 and updates the [stored read keys](../architectures/zero-display-sync.md).

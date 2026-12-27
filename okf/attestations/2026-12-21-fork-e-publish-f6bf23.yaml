@@ -30,20 +30,6 @@
   status: pass
   method: "Read okf/adrs/adr-0033-hand-written-llms-txt.md (lines 1-71) and re-read landing/public/llms.txt (lines 75-100) after updating the Custom benchmarks section for FORK-E-FORKABLE."
   details: "Updated Custom benchmarks section to note signed-in writers can fork a published version while direct runs still require separate execution rights."
-- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
-  by: "antigravity/fork-e-publish"
-  at: "2026-12-26T21:54:59.076221Z"
-  kind: reread
-  status: pass
-  method: "Read okf/adrs/adr-0066-grader-credential-boundary.md (lines 1-79, full) against services/api/src/ge_api/services/owner_trust.py (lines 1-258, full). Only TRUSTABLE_VISIBILITY and trust_task changed to include TaskVisibility.PUBLIC_FORK; raw_judge_credential_admitted and raw_judge_credential_admitted_for_job are unchanged."
-  details: "Verified ADR-0066 raw judge credential boundary is unaffected by adding TaskVisibility.PUBLIC_FORK to owner_trust.TRUSTABLE_VISIBILITY."
-- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
-  by: "antigravity/fork-e-publish"
-  at: "2026-12-26T21:55:01.206476Z"
-  kind: reread
-  status: pass
-  method: "Read okf/adrs/adr-0098-launch-from-a-packages-start-sh.md (lines 1-169, full) against services/api/src/ge_api/services/owner_trust.py (lines 1-258, full). Only TRUSTABLE_VISIBILITY and trust_task changed to include TaskVisibility.PUBLIC_FORK; start_sh_refusal is unchanged."
-  details: "Verified ADR-0098 start.sh launch boundary is unaffected by adding TaskVisibility.PUBLIC_FORK to owner_trust.TRUSTABLE_VISIBILITY."
 - note: "okf/adrs/adr-0082-team-credentials.md"
   by: "antigravity/fork-e-publish"
   at: "2026-12-27T01:19:56.293748Z"

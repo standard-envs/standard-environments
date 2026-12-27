@@ -180,9 +180,21 @@ def _version(visibility: TaskVisibility, parent: str | None = DIGEST_B) -> Task:
 
 async def test_owner_can_publish_and_retract_the_locked_version() -> None:
     """Repeat publication leaves the family refresh queue alone."""
+    from types import SimpleNamespace
+
     session = AsyncMock(spec=AsyncSession)
     task = _version(TaskVisibility.PRIVATE)
     session.scalar.side_effect = [task, False, task, False, task]
+    session.execute.return_value = SimpleNamespace(
+        all=lambda: [
+            SimpleNamespace(
+                digest=DIGEST_B,
+                contributor_id=STRANGER,
+                parent_digest=None,
+                signed_in_readable=True,
+            )
+        ]
+    )
     with patch(
         "ge_api.services.canonical_task_counts.lock_task_writes", new=AsyncMock()
     ):
@@ -194,6 +206,208 @@ async def test_owner_can_publish_and_retract_the_locked_version() -> None:
             await set_visibility(session, task, _principal(AUTHOR), target)
             assert task.visibility is target
     assert session.add.call_count == 2
+    assert session.execute.await_count == 2
+
+
+DIGEST_C = "sha256:" + "c" * 64
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [
+            dict(
+                digest=DIGEST_B,
+                contributor_id=STRANGER,
+                parent_digest=None,
+                signed_in_readable=False,
+            )
+        ],
+        [
+            dict(
+                digest=DIGEST_B,
+                contributor_id=AUTHOR,
+                parent_digest=DIGEST_C,
+                signed_in_readable=False,
+            ),
+            dict(
+                digest=DIGEST_C,
+                contributor_id=STRANGER,
+                parent_digest=None,
+                signed_in_readable=False,
+            ),
+        ],
+        [],
+        [
+            dict(
+                digest=DIGEST_B,
+                contributor_id=AUTHOR,
+                parent_digest=DIGEST_C,
+                signed_in_readable=False,
+            )
+        ],
+        [
+            dict(
+                digest=DIGEST_B,
+                contributor_id=AUTHOR,
+                parent_digest=DIGEST_C,
+                signed_in_readable=False,
+            ),
+            dict(
+                digest=DIGEST_C,
+                contributor_id=AUTHOR,
+                parent_digest=DIGEST_B,
+                signed_in_readable=False,
+            ),
+        ],
+        [
+            dict(
+                digest=DIGEST_B,
+                contributor_id=AUTHOR,
+                parent_digest=DIGEST_A,
+                signed_in_readable=False,
+            ),
+            dict(
+                digest=DIGEST_A,
+                contributor_id=AUTHOR,
+                parent_digest=DIGEST_B,
+                signed_in_readable=True,
+            ),
+        ],
+    ],
+    ids=[
+        "foreign-nonpublic-parent",
+        "foreign-nonpublic-grandparent",
+        "missing-parent",
+        "missing-grandparent",
+        "cyclic-ancestors",
+        "cycle-back-to-self",
+    ],
+)
+async def test_publish_fork_refuses_nonpublic_foreign_missing_and_cyclic_ancestors(
+    rows: list[dict[str, object]],
+) -> None:
+    """Publishing to public_fork fails closed on foreign nonpublic, missing, or cyclic
+    ancestors so another user's private/shared/org task cannot be exfiltrated."""
+    from types import SimpleNamespace
+
+    session = AsyncMock(spec=AsyncSession)
+    task = _version(TaskVisibility.PRIVATE, parent=DIGEST_B)
+    session.scalar.side_effect = [task, False]
+    session.execute.return_value = SimpleNamespace(
+        all=lambda: [SimpleNamespace(**row) for row in rows]
+    )
+    with (
+        patch(
+            "ge_api.services.canonical_task_counts.lock_task_writes", new=AsyncMock()
+        ) as lock_writes,
+        pytest.raises(VisibilityForbidden, match="nonpublic ancestor"),
+    ):
+        await set_visibility(
+            session, task, _principal(AUTHOR), TaskVisibility.PUBLIC_FORK
+        )
+    assert task.visibility is TaskVisibility.PRIVATE
+    assert lock_writes.await_count == 0
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [
+            dict(
+                digest=DIGEST_B,
+                contributor_id=STRANGER,
+                parent_digest=None,
+                signed_in_readable=True,
+            )
+        ],
+        [
+            dict(
+                digest=DIGEST_B,
+                contributor_id=AUTHOR,
+                parent_digest=DIGEST_C,
+                signed_in_readable=False,
+            ),
+            dict(
+                digest=DIGEST_C,
+                contributor_id=STRANGER,
+                parent_digest=None,
+                signed_in_readable=True,
+            ),
+        ],
+        [
+            dict(
+                digest=DIGEST_B,
+                contributor_id=AUTHOR,
+                parent_digest=DIGEST_C,
+                signed_in_readable=False,
+            ),
+            dict(
+                digest=DIGEST_C,
+                contributor_id=AUTHOR,
+                parent_digest=None,
+                signed_in_readable=False,
+            ),
+        ],
+    ],
+    ids=[
+        "signed-in-readable-foreign-parent",
+        "owned-parent-of-signed-in-readable-grandparent",
+        "wholly-owned-private-chain",
+    ],
+)
+async def test_publish_fork_allows_owned_or_signed_in_readable_ancestors(
+    rows: list[dict[str, object]],
+) -> None:
+    """Publishing succeeds when every nonpublic ancestor is owned by the publisher or
+    reaches an already signed-in readable ancestor, with exact SQL bounds."""
+    from types import SimpleNamespace
+
+    session = AsyncMock(spec=AsyncSession)
+    task = _version(TaskVisibility.PRIVATE, parent=DIGEST_B)
+    session.scalar.side_effect = [task, False]
+    session.execute.return_value = SimpleNamespace(
+        all=lambda: [SimpleNamespace(**row) for row in rows]
+    )
+    with patch(
+        "ge_api.services.canonical_task_counts.lock_task_writes", new=AsyncMock()
+    ):
+        await set_visibility(
+            session, task, _principal(AUTHOR), TaskVisibility.PUBLIC_FORK
+        )
+    assert task.visibility is TaskVisibility.PUBLIC_FORK
+    stmt, params = session.execute.call_args.args
+    sql = str(stmt)
+    assert "WITH RECURSIVE chain" in sql
+    assert "task_run_returns" in sql
+    assert "custom_benchmark_tasks" in sql
+    assert "custom_benchmarks" in sql
+    assert "b.visibility = 'public'" in sql
+    assert "b.archived_at IS NULL" in sql
+    assert "b.deletion_started_at IS NULL" in sql
+    assert "c.generated_origin IS DISTINCT FROM :unapproved" in sql
+    assert params == {
+        "start_digest": DIGEST_B,
+        "publisher_id": AUTHOR,
+        "unapproved": "unapproved",
+        "benchmark": "benchmark",
+        "listed": "listed",
+        "accepted": "accepted",
+        "public_fork": "public_fork",
+    }
+
+
+async def test_unpublish_fork_skips_ancestor_lineage_check() -> None:
+    """Unpublishing back to private works even if ancestors disappeared or narrowed."""
+    session = AsyncMock(spec=AsyncSession)
+    task = _version(TaskVisibility.PUBLIC_FORK, parent=DIGEST_B)
+    session.scalar.side_effect = [task]
+    with patch(
+        "ge_api.services.canonical_task_counts.lock_task_writes", new=AsyncMock()
+    ):
+        await set_visibility(session, task, _principal(AUTHOR), TaskVisibility.PRIVATE)
+    assert task.visibility is TaskVisibility.PRIVATE
+    assert session.execute.await_count == 0
 
 
 @pytest.mark.parametrize(

@@ -496,14 +496,6 @@ async def raw_judge_credential_admitted_for_subject(
     )
 
 
-def start_sh_refusal(contributor_id: str | None, principal: Principal) -> str | None:
-    """Why *principal* may not run this version's own `start.sh`: it drives the run
-    machine's Docker, so only the person who added the version may, no admin bypass."""
-    if contributor_id == principal.user_id:
-        return None
-    return START_SH_OWNER_REFUSAL
-
-
 async def start_sh_refusal_for_subject(
     session: AsyncSession, subject: Any, user_id: str | None
 ) -> str | None:

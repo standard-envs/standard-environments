@@ -1038,10 +1038,17 @@ Benchmark-derived authoring writes lock the task family identity, task/draft row
 ## Owner-published forks
 
 Only the contributor can publish or withdraw a fork version under the task row lock.
-Publication opens the version and its files to signed-in readers on every lane.
-It grants no run, gate, fork or edit rights. The generated-task security check applies
-before publication. [Private forks](../adrs/adr-0065-private-forks.md) lists the
-independent grants that survive withdrawal.
+Before publishing to `public_fork`, `fork_lineage_publishable` (`visibility.py`)
+requires every non-signed-in-readable ancestor along `tasks.forked_from_digest`
+to be owned by the publisher (stopping at an approved `benchmark`, accepted
+`listed`, `public_fork`, `returned_fork`, or live published benchmark member,
+and failing closed on missing or cyclic ancestors), so forking another
+contributor's shared, organization, or benchmark-Edit task cannot expose its
+bundle to all signed-in accounts. Unpublishing to `private` skips this ancestor
+check. Publication opens the version and its files to signed-in readers on every
+lane. It grants no run, gate, fork or edit rights. The generated-task security
+check applies before publication. [Private forks](../adrs/adr-0065-private-forks.md)
+lists the independent grants that survive withdrawal.
 
 ## Published custom benchmarks (2026-11-05)
 

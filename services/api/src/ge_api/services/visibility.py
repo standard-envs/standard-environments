@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     TaskShare,
     Trial,
 )
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.schemas import WorkbenchTargets
 from ge_api.services.benchmark_access import (
     CandidateJobIds,
@@ -539,6 +540,18 @@ async def set_visibility(
             )
     if visibility is not TaskVisibility.PRIVATE:
         await _require_security_approval(session, task.task_id)
+    if visibility is TaskVisibility.PUBLIC_FORK:
+        assert task.forked_from_digest is not None
+        if not await fork_lineage_publishable(
+            session,
+            publisher_id=principal.user_id,
+            parent_digest=task.forked_from_digest,
+            task_digest=task.digest,
+        ):
+            raise VisibilityForbidden(
+                "Cannot publish a fork whose nonpublic ancestor is owned by "
+                "another contributor."
+            )
     changed = task.visibility != visibility
     if changed:
         from ge_api.services.canonical_task_counts import lock_task_writes
@@ -628,6 +641,119 @@ async def revoke_share(
         )
     await session.flush()
     return revoked
+
+
+async def fork_lineage_publishable(
+    session: AsyncSession,
+    *,
+    publisher_id: str,
+    parent_digest: str,
+    task_digest: str | None = None,
+) -> bool:
+    """Whether every non-signed-in-readable ancestor from *parent_digest* up is owned
+    by *publisher_id*; missing, cyclic or nonpublic foreign ancestors refuse."""
+    lineage = sa.text(
+        """
+        WITH RECURSIVE chain(
+            task_id, digest, contributor_id, visibility, state,
+            generated_origin, parent_digest, visited
+        ) AS (
+            SELECT
+                t.task_id,
+                t.digest,
+                t.contributor_id,
+                t.visibility::text,
+                t.state::text,
+                t.generated_origin,
+                t.forked_from_digest,
+                ARRAY[t.digest]
+            FROM tasks t
+            WHERE t.digest = :start_digest
+            UNION ALL
+            SELECT
+                p.task_id,
+                p.digest,
+                p.contributor_id,
+                p.visibility::text,
+                p.state::text,
+                p.generated_origin,
+                p.forked_from_digest,
+                c.visited || p.digest
+            FROM chain c
+            JOIN tasks p ON p.digest = c.parent_digest
+            WHERE c.parent_digest IS NOT NULL
+              AND NOT (p.digest = ANY(c.visited))
+              AND c.contributor_id = :publisher_id
+              AND NOT (
+                  c.generated_origin IS DISTINCT FROM :unapproved
+                  AND (
+                      c.visibility = :benchmark
+                      OR (c.visibility = :listed AND c.state = :accepted)
+                      OR c.visibility = :public_fork
+                  )
+              )
+        )
+        SELECT DISTINCT
+            c.digest,
+            c.contributor_id,
+            c.parent_digest,
+            (
+                c.generated_origin IS DISTINCT FROM :unapproved
+                AND (
+                    c.visibility = :benchmark
+                    OR (c.visibility = :listed AND c.state = :accepted)
+                    OR c.visibility = :public_fork
+                    OR EXISTS (
+                        SELECT 1
+                        FROM task_run_returns x
+                        JOIN tasks rp ON rp.task_id = x.parent_task_id
+                        WHERE x.fork_task_id = c.task_id
+                          AND rp.visibility::text = :benchmark
+                    )
+                    OR EXISTS (
+                        SELECT 1
+                        FROM custom_benchmark_tasks m
+                        JOIN custom_benchmarks b ON b.benchmark_id = m.benchmark_id
+                        WHERE m.task_id = c.task_id
+                          AND b.visibility = 'public'
+                          AND b.archived_at IS NULL
+                          AND b.deletion_started_at IS NULL
+                    )
+                )
+            ) AS signed_in_readable
+        FROM chain c
+        """
+    )
+    rows = (
+        await session.execute(
+            lineage,
+            {
+                "start_digest": parent_digest,
+                "publisher_id": publisher_id,
+                "unapproved": GENERATED_ORIGIN_UNAPPROVED,
+                "benchmark": TaskVisibility.BENCHMARK.value,
+                "listed": TaskVisibility.LISTED.value,
+                "accepted": ReviewState.ACCEPTED.value,
+                "public_fork": TaskVisibility.PUBLIC_FORK.value,
+            },
+        )
+    ).all()
+    by_digest = {row.digest: row for row in rows}
+    cur: str | None = parent_digest
+    visited: set[str] = {task_digest} if task_digest is not None else set()
+    while cur is not None:
+        if cur in visited:
+            return False
+        visited.add(cur)
+        row = by_digest.get(cur)
+        if row is None:
+            return False
+        if row.signed_in_readable:
+            return True
+        if row.contributor_id != publisher_id:
+            return False
+        cur = row.parent_digest
+    return True
 
 
 async def _require_security_approval(session: AsyncSession, task_id: UUID) -> None:

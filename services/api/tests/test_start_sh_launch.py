@@ -781,3 +781,10 @@ async def test_start_sh_retry_refusal_enforces_fork_lineage() -> None:
         Principal(user_id="victim", role=Role.CONTRIBUTOR),
     )
     assert refusal is not None and "unreviewed task from another contributor" in refusal
+
+
+def test_obsolete_owner_only_start_sh_refusal_is_removed() -> None:
+    """The weaker owner-only start_sh_refusal helper is gone after lineage migration."""
+    from ge_api.services import owner_trust
+
+    assert not hasattr(owner_trust, "start_sh_refusal")
