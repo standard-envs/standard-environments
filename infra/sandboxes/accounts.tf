@@ -280,20 +280,16 @@ resource "google_service_account_iam_member" "deployer_acts_as_gateway" {
   member             = local.deployer_member
 }
 
+# OS Login denied certificate signing with the se-gateway- name condition.
+# admin-ssh-to-gateway limits IAP SSH by tag. Sandbox VMs disable OS Login in metadata.
 resource "google_project_iam_member" "deployer_gateway_oslogin" {
   for_each = local.gateway_toggle
   project  = var.sandbox_project_id
   role     = "roles/compute.osAdminLogin"
   member   = local.deployer_member
-  condition {
-    title      = "se-gateway-oslogin-only"
-    expression = "resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\")"
-  }
 }
 
-# IAP does not support resource.name (cloud.google.com/iam/docs/conditions-attribute-reference);
-# restrict to TunnelInstance port 22. admin-ssh-to-gateway limits port 22 to tag
-# sandbox-gateway, and deployer_gateway_oslogin limits OS Login to se-gateway- names.
+# IAP does not support resource.name (cloud.google.com/iam/docs/conditions-attribute-reference).
 resource "google_project_iam_member" "deployer_gateway_iap" {
   for_each = local.gateway_toggle
   project  = var.sandbox_project_id

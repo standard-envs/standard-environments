@@ -555,11 +555,22 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
 
   assert {
     condition = (
-      google_project_iam_member.deployer_gateway_oslogin["enabled"].condition[0].expression == "resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\")"
+      google_project_iam_member.deployer_gateway_oslogin["enabled"].project == "sandboxes-test"
+      && google_project_iam_member.deployer_gateway_oslogin["enabled"].member == "serviceAccount:deployer@app-test.iam.gserviceaccount.com"
+      && google_project_iam_member.deployer_gateway_oslogin["enabled"].role == "roles/compute.osAdminLogin"
+      && length(google_project_iam_member.deployer_gateway_oslogin["enabled"].condition) == 0
+    )
+    error_message = "The deployer needs OS Admin Login on the sandbox project without an instance name condition."
+  }
+
+  assert {
+    condition = (
+      google_compute_instance_template.gateway["enabled"].tags == toset(["sandbox-gateway"])
+      && google_compute_instance_template.gateway["enabled"].metadata["enable-oslogin"] == "TRUE"
       && google_project_iam_member.deployer_gateway_iap["enabled"].condition[0].expression == "resource.type == \"iap.googleapis.com/TunnelInstance\" && destination.port == 22"
       && contains(google_project_iam_custom_role.gateway_deployer["read"].permissions, "compute.projects.get")
     )
-    error_message = "Deployer OS Login holds only on se-gateway- instances, IAP restricts to TunnelInstance port 22, and compute.projects.get is granted."
+    error_message = "The gateway needs its IAP firewall tag and OS Login, and the deployer needs IAP on TunnelInstance port 22 and compute.projects.get."
   }
 
   assert {
