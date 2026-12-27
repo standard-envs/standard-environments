@@ -20,6 +20,8 @@ BENCH = {
     "benchmark_id": str(UUID(int=42)),
     "name": "Field Notes",
     "owner_id": "dev-contributor",
+    "archived_at": None,
+    "can_edit": True,
     "visibility": "private",
     "task_count": 3,
 }
@@ -54,7 +56,15 @@ def task(i, domain=DOMAIN):
     }
 
 
-def push(tmp_path, monkeypatch, tasks, *options, existing=(), status=201):
+def push(
+    tmp_path,
+    monkeypatch,
+    tasks,
+    *options,
+    existing=(BENCH,),
+    status=200,
+    lookup_error=None,
+):
     """Upload to a platform returning one owned benchmark per page."""
     uploads = iter(tasks)
 
@@ -63,6 +73,9 @@ def push(tmp_path, monkeypatch, tasks, *options, existing=(), status=201):
         if request.url.path.endswith("/uploads/s1/finalize"):
             return httpx.Response(200, json={"created": False, "task": next(uploads)})
         if request.method == "GET" and request.url.path == ROOT:
+            assert not seen.opens, "opened an upload before resolving the benchmark"
+            if lookup_error is not None:
+                return lookup_error
             offset = int(request.url.params.get("offset", 0))
             return httpx.Response(
                 200,
@@ -73,21 +86,9 @@ def push(tmp_path, monkeypatch, tasks, *options, existing=(), status=201):
                     "offset": offset,
                 },
             )
-        if request.url.path == ROOT + "/taxonomy":
-            return httpx.Response(
-                200,
-                json={
-                    "axes": [
-                        {
-                            "axis": "domain",
-                            "terms": [{"key": DOMAIN, "label": "Software & Computing"}],
-                        }
-                    ]
-                },
-            )
-        assert request.method == "POST" and request.url.path in (ROOT, APPEND)
+        assert request.method == "POST" and request.url.path == APPEND
         return httpx.Response(
-            status, json=BENCH if status < 400 else {"detail": "name already taken"}
+            status, json=BENCH if status < 400 else {"detail": "benchmark archived"}
         )
 
     seen = mock_platform(monkeypatch, handler)
@@ -96,21 +97,71 @@ def push(tmp_path, monkeypatch, tasks, *options, existing=(), status=201):
     result = runner.invoke(
         app, ["push", str(tmp_path), "--benchmark", "Field Notes", *options]
     )
+    if lookup_error is not None or BENCH not in existing:
+        assert not seen.opens and not seen.sent
     return result, [r for r in seen if r.url.path.startswith(ROOT)]
 
 
-def test_create_with_unique_versions_and_most_frequent_labels(tmp_path, monkeypatch):
-    """Repeated uploads count once and the first batch belongs in the create."""
+@pytest.mark.parametrize(
+    ("existing", "message"),
+    [
+        ([], "Field Notes"),
+        ([{**BENCH, "name": "Field notes"}], "Field Notes"),
+        ([{**BENCH, "visibility": "public"}], "public"),
+        ([{**BENCH, "benchmark_id": None}], "Field Notes"),
+        ([{**BENCH, "owner_id": "other"}], "Field Notes"),
+        ([{**BENCH, "can_edit": False}], "Field Notes"),
+        ([{**BENCH, "archived_at": "2026-12-01T00:00:00Z"}], "Field Notes"),
+    ],
+)
+def test_refuse_before_upload(tmp_path, monkeypatch, existing, message):
+    """A missing or unusable destination stops even a push with creation flags."""
+    result, requests = push(
+        tmp_path,
+        monkeypatch,
+        [task(1)],
+        "--benchmark-domain",
+        DOMAIN,
+        "--benchmark-capability",
+        CAPABILITY,
+        existing=existing,
+    )
+    assert result.exit_code == 1, result.output
+    assert message in result.output and "My Tasks" not in result.output
+    assert [(r.method, r.url.path) for r in requests] == [("GET", ROOT)]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [httpx.Response(503, json={"detail": "busy"}), httpx.Response(200, text="invalid")],
+)
+def test_lookup_failure(tmp_path, monkeypatch, error):
+    """Do not upload when My Benchmarks cannot be read."""
+    result, requests = push(tmp_path, monkeypatch, [task(1)], lookup_error=error)
+    assert result.exit_code == 1, result.output
+    assert "Field Notes" in result.output and "My Tasks" not in result.output
+    assert [(r.method, r.url.path) for r in requests] == [("GET", ROOT)]
+
+
+def test_append_unique_versions_with_legacy_flags(tmp_path, monkeypatch):
+    """Repeated uploads count once and legacy arguments cannot change labels."""
     first = task(1, "engineering")
-    result, requests = push(tmp_path, monkeypatch, [first, first, task(2), task(3)])
+    result, requests = push(
+        tmp_path,
+        monkeypatch,
+        [first, first, task(2), task(3)],
+        "--benchmark-domain",
+        DOMAIN,
+        "--benchmark-capability",
+        CAPABILITY,
+    )
     assert result.exit_code == 0, result.output
-    assert [(r.method, r.url.path) for r in requests] == [("GET", ROOT), ("POST", ROOT)]
+    assert [(r.method, r.url.path) for r in requests] == [
+        ("GET", ROOT),
+        ("POST", APPEND),
+    ]
     assert json.loads(requests[-1].content) == {
-        "name": "Field Notes",
-        "visibility": "private",
-        "domain_keys": [DOMAIN],
-        "capability_keys": [CAPABILITY],
-        "tasks": [reference(i) for i in (1, 2, 3)],
+        "tasks": [reference(i) for i in (1, 2, 3)]
     }
     assert f"https://ge.test/benchmarks/custom/{BENCH['benchmark_id']}" in result.output
 
@@ -132,34 +183,6 @@ def test_append_exact_name_on_later_page(tmp_path, monkeypatch):
     assert json.loads(requests[-1].content) == {"tasks": [reference(1)]}
 
 
-def test_missing_labels_explain_retry(tmp_path, monkeypatch):
-    """Name the missing flags and their available keys after a private upload."""
-    result, requests = push(tmp_path, monkeypatch, [task(1, None)])
-    assert result.exit_code == 1, result.output
-    assert (
-        "--benchmark-domain" in result.output
-        and "--benchmark-capability" in result.output
-    )
-    assert DOMAIN in result.output
-    assert all(r.method == "GET" for r in requests)
-
-
-def test_explicit_creation_labels(tmp_path, monkeypatch):
-    """Tasks without taxonomy can seed any named benchmark."""
-    result, requests = push(
-        tmp_path,
-        monkeypatch,
-        [task(1, None)],
-        "--benchmark-domain",
-        DOMAIN,
-        "--benchmark-capability",
-        CAPABILITY,
-    )
-    assert result.exit_code == 0, result.output
-    body = json.loads(requests[-1].content)
-    assert body["domain_keys"] == [DOMAIN] and body["capability_keys"] == [CAPABILITY]
-
-
 def test_failed_upload_skips_membership(tmp_path, monkeypatch):
     """Never add half a collection when a task is refused."""
     result, requests = push(
@@ -167,48 +190,34 @@ def test_failed_upload_skips_membership(tmp_path, monkeypatch):
     )
     assert result.exit_code == 1, result.output
     assert "1 of 2 refused" in result.output and "Skipped benchmark" in result.output
-    assert requests == []
+    assert [(r.method, r.url.path) for r in requests] == [("GET", ROOT)]
 
 
 def test_benchmark_failure_preserves_uploads(tmp_path, monkeypatch):
-    """Distinguish a failed create from a failed upload."""
+    """Distinguish a failed append from a failed upload."""
     result, _ = push(tmp_path, monkeypatch, [task(1)], status=409)
     assert result.exit_code == 1, result.output
-    assert "name already taken" in result.output and "My Tasks" in result.output
+    assert "benchmark archived" in result.output and "My Tasks" in result.output
 
 
-def test_public_name_is_not_a_private_destination(tmp_path, monkeypatch):
-    """Avoid sending private tasks to an already published benchmark."""
-    result, requests = push(
-        tmp_path, monkeypatch, [task(1)], existing=[{**BENCH, "visibility": "public"}]
-    )
-    assert result.exit_code == 1, result.output
-    assert "public" in result.output and all(r.method == "GET" for r in requests)
-
-
-def test_batches_create_then_append():
+def test_batches_append_to_resolved_id():
     """A collection can span more than one API request."""
     writes = []
 
     def handler(request):
-        """Record the create and append bodies."""
-        if request.method == "GET":
-            return httpx.Response(
-                200, json={"items": [], "total": 0, "limit": 50, "offset": 0}
-            )
+        """Return a different ID to catch accidental redirection of later batches."""
         writes.append((request.url.path, json.loads(request.content)["tasks"]))
-        return httpx.Response(200, json=BENCH)
+        return httpx.Response(200, json={**BENCH, "benchmark_id": str(UUID(int=10))})
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
-        _push.to_benchmark(
+        link = _push.to_benchmark(
             _push.load_login(),
             http,
-            "Field Notes",
+            UUID(BENCH["benchmark_id"]),
             [task(i) for i in range(1, 1002)],
-            None,
-            None,
         )
+    assert link == f"https://ge.test/benchmarks/custom/{BENCH['benchmark_id']}"
     assert writes == [
-        (ROOT, [reference(i) for i in range(1, 1001)]),
+        (APPEND, [reference(i) for i in range(1, 1001)]),
         (APPEND, [reference(1001)]),
     ]

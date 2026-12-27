@@ -16,6 +16,7 @@ related:
   - "okf/architectures/ui-lab-consoles.md"
   - "okf/architectures/repo-imports.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-1739"
   - "https://linear.app/standard-environments/issue/STA-1070"
 ---
 
@@ -26,12 +27,16 @@ choosing a collection on each push. The same task can belong to several
 benchmarks. The destination belongs on the command line so a contributor can
 reuse a task directory without editing its manifest.
 
-`se push` keeps its private upload flow. With `--benchmark NAME`, the CLI finds
-an exact name among the caller's live benchmarks. It uses the existing create
-and append endpoints, passing the task ID and Harbor digest from each upload.
-Creation takes the first batch and uses the website's primary label defaults
-unless the caller supplies keys. An existing private benchmark keeps its labels
-and other members. The CLI skips public destinations. Each committed launcher
+[STA-1739](https://linear.app/standard-environments/issue/STA-1739) separates
+creation from upload so a typo cannot create a new benchmark. With
+`--benchmark NAME`, the CLI checks the caller's active benchmarks before
+uploading. It requires an exact, case-sensitive match the caller owns and can
+edit, with private visibility. It uses that benchmark ID for every append,
+passing the task ID and Harbor digest from each upload. The deprecated
+`--benchmark-domain` and `--benchmark-capability` options still require
+`--benchmark` and have no effect on labels.
+
+Each committed launcher
 package (ADR-0073) contributes one task. The connected repository still owns
 membership after its next successful import.
 

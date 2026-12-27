@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1739"
+  at: "2026-12-27T17:27:40.358905Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for se push, benchmark and CLI page references. Checked the static page and llms passages against the edited text. Did not reread the packaging, deployment or release instructions."
+  details: "The public CLI page and llms describe existing destinations. Install commands, links and serving are unchanged."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1739"
+  at: "2026-12-27T17:27:40.358905Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for se push, benchmark and CLI page references. Checked the static page and llms passages against the edited text. Did not reread the packaging, deployment or release instructions."
+  details: "The public CLI page and llms describe existing destinations. Install commands, links and serving are unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1739"
+  at: "2026-12-27T17:27:40.358905Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for se push, benchmark and CLI page references. Checked the static page and llms passages against the edited text. Did not reread the packaging, deployment or release instructions."
+  details: "The public CLI page and llms describe existing destinations. Install commands, links and serving are unchanged."

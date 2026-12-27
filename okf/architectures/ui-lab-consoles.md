@@ -691,13 +691,11 @@ it, an admin who can write gets Build with agent, which opens the chat at `/task
 `plugin`, which keys its history and last-conversation pointer by plugin; a session
 with `evidence` false shows no selection rail, refinement mode or sources. Tasks
 uploaded with `se push` land here as the caller's contributed versions.
-With `--benchmark NAME`, the CLI also looks up the exact name in My Benchmarks
-after all uploads and any requested trust receipts succeed. It appends distinct
-task IDs and digests to a private benchmark or creates one with the first batch.
-A public name cannot receive a private push. Creation uses the most frequent
-primary domain and capability, with ties going to the first task in upload order.
-`--benchmark-domain` and `--benchmark-capability` supply or override those keys
-on creation. A failed benchmark request leaves successful uploads in My Tasks.
+With `--benchmark NAME`, the CLI checks My Benchmarks before uploading. It
+requires the exact name of an active, editable private benchmark the caller
+owns. After uploads and requested trust receipts succeed, it appends distinct
+task IDs and their digests to that benchmark. A failed append leaves completed
+uploads in My Tasks. See [ADR-0064](../adrs/adr-0064-cli-benchmark-destination.md).
 The usual version updates on save still apply.
 
 A private
