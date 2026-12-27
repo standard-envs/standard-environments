@@ -1759,11 +1759,16 @@ authorization and durable evidence rules.
   to find publication candidates and retained runs; it has no timer. A publication that
   reaches cleanup starts `DatasetCliRunFollowupWorkflow` as a detached child
   (`dataset_workflow.py`), and that child's `dataset_cli_run_followup` activity runs the
-  same script. A missing checkout root, a script that cannot start, a non-zero exit
-  (which points to `latest.json` in the follow-up report directory; subprocess output is
-  discarded) and a 2 h local subprocess timeout (which kills the script's process group
-  before failing, strictly below the 2 h 5 m activity timeout) each fail once without
-  retrying. A worker shutdown or heartbeat loss retries the pass, and a release waits
+  same script with a unique per-attempt `GE_CLI_RUN_FOLLOWUP_REPORT_PATH` under
+  `GE_CLI_RUN_FOLLOWUP_REPORT_DIR` (or `/mnt/HDD14TB/datasets/reports/cli-run-followup`
+  when unset or empty). When `GE_CLI_RUN_FOLLOWUP_REPORT_PATH` is non-empty, the script
+  writes to that path and updates `latest.json` beside it only if the file exists; when
+  unset or empty, it falls back to a UTC-timestamped file in `REPORT_DIR`. A missing checkout root, a script that cannot
+  start, a non-zero exit and a 2 h local subprocess timeout (which kills the script's
+  process group before failing, strictly below the 2 h 5 m activity timeout) each fail
+  once without retrying. Subprocess output is discarded (`DEVNULL`); non-zero exit and
+  timeout errors name the per-run report path when written, say no report was written at
+  that path otherwise, or report the path as unavailable on `OSError`. A worker shutdown or heartbeat loss retries the pass, and a release waits
   while the child is open. The child id is fixed and may be reused, so a
   publication that finishes while one is open signals it to run another pass, and a
   publication that finishes after it closed starts it again. The activity finds the script
