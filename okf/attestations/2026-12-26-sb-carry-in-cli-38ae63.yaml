@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read docs-authoring.md lines 775-790 and repo-sources.md lines 180-210 after editing; checked each sentence against cli/src/ge_cli/_sandbox.py (_carry_in_parts, _open_carry_in_posix, _open_carry_in_windows, _open_carry_in) and services/api/src/ge_api/docs_seed/sandboxes.json (sandboxes-carry-in blocks). Not read: other sections of both notes."
   details: "Documented --carry-in in sandboxes.json and updated no-symlink open to per-component POSIX walk and Windows fallback"
+- note: "okf/architectures/repo-sources.md"
+  by: "agy/sb-carry-in-cli"
+  at: "2026-12-27T01:40:11.218878Z"
+  kind: reread
+  status: pass
+  method: "Re-read repo-sources.md lines 180-205 after editing; checked against cli/src/ge_cli/_sandbox.py (_open_carry_in refusing when O_NOFOLLOW or dir_fd is unavailable) and services/api/src/ge_api/docs_seed/sandboxes.json (line 88). Not read: other sections of repo-sources.md."
+  details: "Refuse --carry-in on Windows when O_NOFOLLOW or dir_fd is unavailable instead of path-based lstat-then-open"

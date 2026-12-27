@@ -3949,51 +3949,31 @@ def test_carry_in_intermediate_symlink_is_refused_before_any_call(
     assert "secret-value" not in res_rel.output
 
 
-def test_carry_in_windows_fallback_opens_regular_file_and_refuses_symlinks(
+def test_carry_in_refuses_windows_without_o_nofollow_before_any_call(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Without POSIX O_NOFOLLOW (Windows), regular files upload and symlinks fail."""
+    """Without POSIX O_NOFOLLOW or dir_fd (Windows), refuse before any HTTP call."""
     folder, server = _launch_setup(tmp_path, monkeypatch)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    secret = outside / "secret.bin"
-    secret.write_bytes(b"windows-secret")
-    link_dir = tmp_path / "linkdir"
-    link_dir.symlink_to(outside)
-    leaf_link = tmp_path / "leaf.link"
-    leaf_link.symlink_to(secret)
     regular = tmp_path / "ok.bin"
     regular.write_bytes(b"windows-ok")
 
-    # Direct check with every POSIX-only os attribute absent (as on Windows).
     with monkeypatch.context() as win:
-        for attr in ("O_NOFOLLOW", "O_NONBLOCK", "O_DIRECTORY", "set_blocking"):
-            win.delattr(os, attr, raising=False)
-        for bad in (leaf_link, link_dir / "secret.bin"):
-            with (
-                pytest.raises(_push.PushRefused, match="not a regular file"),
-                _sandbox._open_carry_in(bad),
-            ):
-                pass
-        with _sandbox._open_carry_in(regular) as handle:
-            assert handle is not None
-            assert handle.read() == b"windows-ok"
-
-    # End-to-end CLI check with O_NOFOLLOW absent so `_open_carry_in_windows` runs.
-    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
-    for bad in (leaf_link, link_dir / "secret.bin"):
-        res_bad = CliRunner().invoke(
-            app, ["sandbox", "create", str(folder), "--carry-in", str(bad)]
+        win.delattr(os, "O_NOFOLLOW", raising=False)
+        res = CliRunner().invoke(
+            app, ["sandbox", "create", str(folder), "--carry-in", str(regular)]
         )
-        assert res_bad.exit_code == 2, res_bad.output
-        assert "not a regular file" in res_bad.stderr
-        assert server.paths == []
+    assert res.exit_code == 2, res.output
+    assert "--carry-in is not supported on Windows yet" in res.stderr
+    assert server.paths == []
 
-    res_ok = CliRunner().invoke(
-        app, ["sandbox", "create", str(folder), "--carry-in", str(regular)]
-    )
-    assert res_ok.exit_code == 0, res_ok.output
-    assert server.carry_in_calls == [(b"windows-ok", "application/octet-stream")]
+    with monkeypatch.context() as no_dir_fd:
+        no_dir_fd.setattr(os, "supports_dir_fd", set())
+        res_dir = CliRunner().invoke(
+            app, ["sandbox", "create", str(folder), "--carry-in", str(regular)]
+        )
+    assert res_dir.exit_code == 2, res_dir.output
+    assert "--carry-in is not supported on Windows yet" in res_dir.stderr
+    assert server.paths == []
 
 
 def test_carry_in_file_is_closed_before_the_start_is_followed(

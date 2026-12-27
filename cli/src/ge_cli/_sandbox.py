@@ -551,58 +551,20 @@ def _open_carry_in_posix(path: Path) -> int:
     return fd
 
 
-def _is_link_or_reparse(st: os.stat_result) -> bool:
-    """Return True when *st* is a symlink or a Windows reparse point."""
-    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-    attrs = getattr(st, "st_file_attributes", 0)
-    return stat.S_ISLNK(st.st_mode) or bool(reparse and (attrs & reparse))
-
-
-def _open_carry_in_windows(path: Path) -> int:
-    """Reject symlinks in every component via lstat, then open and re-verify fstat."""
-    anchor, rest = _carry_in_parts(path)
-    cur = Path(anchor)
-    try:
-        for part in rest[:-1]:
-            cur = cur / part
-            st = os.lstat(cur)
-            if _is_link_or_reparse(st) or not stat.S_ISDIR(st.st_mode):
-                raise _push.PushRefused(f"{path} is not a regular file")
-        leaf = cur / rest[-1]
-        leaf_st = os.lstat(leaf)
-        if _is_link_or_reparse(leaf_st) or not stat.S_ISREG(leaf_st.st_mode):
-            raise _push.PushRefused(f"{path} is not a regular file")
-        fd = os.open(leaf, os.O_RDONLY | getattr(os, "O_BINARY", 0))
-    except OSError as exc:
-        raise _push.PushRefused(f"{path} is not a regular file") from exc
-    try:
-        fst = os.fstat(fd)
-        same = not leaf_st.st_ino or (
-            fst.st_ino == leaf_st.st_ino and fst.st_dev == leaf_st.st_dev
-        )
-        if not stat.S_ISREG(fst.st_mode) or not same:
-            raise _push.PushRefused(f"{path} is not a regular file")
-    except Exception:
-        os.close(fd)
-        raise
-    return fd
-
-
 @contextmanager
 def _open_carry_in(path: Path | None) -> Iterator[IO[bytes] | None]:
     """Open *path* before launch and keep that descriptor until upload finishes."""
     if path is None:
         yield None
         return
-    if hasattr(os, "O_NOFOLLOW"):
-        fd = _open_carry_in_posix(path)
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            os.close(fd)
-            raise _push.PushRefused(f"{path} is not a regular file")
-        if hasattr(os, "O_NONBLOCK") and hasattr(os, "set_blocking"):
-            os.set_blocking(fd, True)
-    else:
-        fd = _open_carry_in_windows(path)
+    if not hasattr(os, "O_NOFOLLOW") or not os.supports_dir_fd:
+        raise _push.PushRefused("--carry-in is not supported on Windows yet")
+    fd = _open_carry_in_posix(path)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
+        raise _push.PushRefused(f"{path} is not a regular file")
+    if hasattr(os, "O_NONBLOCK") and hasattr(os, "set_blocking"):
+        os.set_blocking(fd, True)
     with os.fdopen(fd, "rb") as handle:
         yield handle
 
