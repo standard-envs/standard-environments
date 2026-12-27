@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent3/sta-1639-lane-repository-controls"
+  at: "2026-12-27T02:29:31.487371Z"
+  kind: reread
+  status: pass
+  method: "Read Loop settings Target paragraph (lines 974-985) against web/src/data/workflow-runs-client.ts:274-315, web/src/app/(app)/tasks/workflows/workflow-lane-name.ts:1-7, and services/api/src/ge_api/routers/workflows.py:409-456; rest of trace-data.md was not re-read."
+  details: "Narrowed STA-1639 records optional lane support on linkWorkflowRepository and unlinkWorkflowRepository with trimLane blank refusal and ?lane= encoding while leaving clean_lane validation to the API."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "agent3/sta-1639-lane-repository-controls"
+  at: "2026-12-27T02:29:34.401573Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/adrs/adr-0093-workflow-run-ended-event.md with rg for linkWorkflowRepository|unlinkWorkflowRepository|sendRepository|repository|lane_repositories (0 matches); body was not re-read."
+  details: "Narrowed STA-1639 edits only linkWorkflowRepository, unlinkWorkflowRepository, and sendRepository in workflow-runs-client.ts and leaves workflow.run.ended untouched."

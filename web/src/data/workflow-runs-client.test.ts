@@ -9,8 +9,10 @@ import {
   fetchWorkflowLanes,
   fetchWorkflowRun,
   fetchWorkflowRuns,
+  linkWorkflowRepository,
   safeSourceUrl,
   streamWorkflowSession,
+  unlinkWorkflowRepository,
   WorkflowStreamError,
   type WorkflowSessionStreamEvent,
 } from "./workflow-runs-client";
@@ -249,6 +251,137 @@ describe("workflow run client", () => {
     expect(safeSourceUrl("data:text/html,hi")).toBeNull();
     expect(safeSourceUrl("not-a-url")).toBeNull();
     expect(safeSourceUrl(null)).toBeNull();
+  });
+});
+
+describe("workflow repository link client", () => {
+  const SOURCE_ID = "50000000-0000-4000-8000-000000000101";
+
+  it("keeps original workflow-wide PUT and DELETE URLs and request bodies when lane is omitted", async () => {
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ full_name: "acme/wf", folder: "skills" }, { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await linkWorkflowRepository(WORKFLOW_ID, SOURCE_ID, "skills");
+    await unlinkWorkflowRepository(WORKFLOW_ID);
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      apiUrl(`/workflows/${WORKFLOW_ID}/repository`),
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_id: SOURCE_ID, folder: "skills" }),
+      },
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      apiUrl(`/workflows/${WORKFLOW_ID}/repository`),
+      { method: "DELETE" },
+    );
+  });
+
+  it("sends an accepted trimmed lane without a slash on both PUT and DELETE", async () => {
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ full_name: "acme/alpha", folder: "skills" }, { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await linkWorkflowRepository(WORKFLOW_ID, SOURCE_ID, "skills", "  nightly-build  ");
+    await unlinkWorkflowRepository(WORKFLOW_ID, "  nightly-build  ");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      apiUrl(`/workflows/${WORKFLOW_ID}/repository?lane=nightly-build`),
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_id: SOURCE_ID, folder: "skills" }),
+      },
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      apiUrl(`/workflows/${WORKFLOW_ID}/repository?lane=nightly-build`),
+      { method: "DELETE" },
+    );
+  });
+
+  it("trims Python-equivalent edge whitespace and percent-encodes lane characters independently of server validation", async () => {
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ detail: "Invalid lane" }, { status: 422 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      linkWorkflowRepository(WORKFLOW_ID, SOURCE_ID, "", "\u001f control/plane+team%20 \u001c"),
+    ).rejects.toMatchObject({
+      name: "DatasetRequestError",
+      status: 422,
+      message: "Invalid lane",
+    });
+    await unlinkWorkflowRepository(WORKFLOW_ID, " control/plane+team%20 ");
+
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      1,
+      apiUrl(`/workflows/${WORKFLOW_ID}/repository?lane=control%2Fplane%2Bteam%2520`),
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source_id: SOURCE_ID, folder: "" }),
+      },
+    );
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2,
+      apiUrl(`/workflows/${WORKFLOW_ID}/repository?lane=control%2Fplane%2Bteam%2520`),
+      { method: "DELETE" },
+    );
+  });
+
+  it.each(["", "   ", "\t\n\u001f\u001c"])(
+    "refuses blank lane %j locally on both PUT and DELETE without calling fetch",
+    async (blankLane) => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal("fetch", fetchMock);
+
+      await expect(
+        linkWorkflowRepository(WORKFLOW_ID, SOURCE_ID, "skills", blankLane),
+      ).rejects.toThrow("Lane must not be empty.");
+      await expect(unlinkWorkflowRepository(WORKFLOW_ID, blankLane)).rejects.toThrow(
+        "Lane must not be empty.",
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it("propagates DatasetRequestError status and detail on 401, 403, 404, and non-JSON failures", async () => {
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json({ detail: "Sign in required" }, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ detail: "Forbidden" }, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ detail: "Workflow not found" }, { status: 404 }))
+      .mockResolvedValueOnce(new Response("upstream unavailable", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(linkWorkflowRepository(WORKFLOW_ID, SOURCE_ID, "", "nightly")).rejects.toMatchObject({
+      name: "DatasetRequestError",
+      status: 401,
+      message: "Sign in required",
+    });
+    await expect(unlinkWorkflowRepository(WORKFLOW_ID, "nightly")).rejects.toMatchObject({
+      name: "DatasetRequestError",
+      status: 403,
+      message: "Forbidden",
+    });
+    await expect(linkWorkflowRepository(WORKFLOW_ID, SOURCE_ID, "", "nightly")).rejects.toMatchObject({
+      name: "DatasetRequestError",
+      status: 404,
+      message: "Workflow not found",
+    });
+    await expect(unlinkWorkflowRepository(WORKFLOW_ID, "nightly")).rejects.toMatchObject({
+      name: "DatasetRequestError",
+      status: 503,
+      message: "Repository request failed with HTTP 503",
+    });
   });
 });
 

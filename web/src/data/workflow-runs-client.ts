@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { trimLane } from "@/app/(app)/tasks/workflows/workflow-lane-name";
 import type { AtifStep } from "@/contracts/atif";
 import { requestErrorDetail } from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -270,34 +271,47 @@ export async function endWorkflowRun(
   return workflowEndSchema.parse(payload);
 }
 
-/** Change a workflow's repository link; both routes answer its owner only. */
-async function sendRepository(workflowId: string, init: RequestInit): Promise<void> {
-  const response = await fetch(
-    `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/repository`,
-    init,
-  );
+/** Canonicalize a supplied lane and refuse blank values so `?lane=` never falls back to workflow scope. */
+function targetLaneParam(lane: string): string {
+  const canonical = trimLane(lane);
+  if (!canonical) {
+    throw new Error("Lane must not be empty.");
+  }
+  return canonical;
+}
+
+/** Change a workflow's or explicit lane's repository link; both routes answer its owner only. */
+async function sendRepository(workflowId: string, init: RequestInit, lane?: string): Promise<void> {
+  const base = `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/repository`;
+  const url = lane === undefined ? base : `${base}?lane=${encodeURIComponent(targetLaneParam(lane))}`;
+  const response = await fetch(url, init);
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
     throw new DatasetRequestError(requestErrorDetail(payload, response.status, "Repository"), response.status);
   }
 }
 
-/** Link the workflow to a connected repository and a folder in it, "" for all of it. */
+/** Link the workflow or explicit *lane* to a connected repository and a folder in it, "" for all of it. */
 export function linkWorkflowRepository(
   workflowId: string,
   sourceId: string,
   folder: string,
+  lane?: string,
 ): Promise<void> {
-  return sendRepository(workflowId, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ source_id: sourceId, folder }),
-  });
+  return sendRepository(
+    workflowId,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source_id: sourceId, folder }),
+    },
+    lane,
+  );
 }
 
-/** Unlink the workflow; the repository stays connected. */
-export function unlinkWorkflowRepository(workflowId: string): Promise<void> {
-  return sendRepository(workflowId, { method: "DELETE" });
+/** Unlink the workflow or explicit *lane*; the repository stays connected. */
+export function unlinkWorkflowRepository(workflowId: string, lane?: string): Promise<void> {
+  return sendRepository(workflowId, { method: "DELETE" }, lane);
 }
 
 /** Read one workflow run and its sessions, oldest start first. */
