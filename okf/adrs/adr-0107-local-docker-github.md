@@ -33,6 +33,8 @@ Mount a temporary directory read-only with the grant and a Git credential
 helper. Use Git's process configuration to rewrite GitHub remotes to the
 site's `/api/github-git/OWNER/REPO.git` route. Git matches URL prefixes, so
 the helper checks the entire destination before supplying a password.
+A grant for `Org/Lib` can also rewrite `Org/Library` to an unusable URL.
+Run Git for such a sibling outside that container.
 The server enforces repository and scope even if the command reads the file
 directly. A grant is a bearer credential. Use a trusted image and command.
 

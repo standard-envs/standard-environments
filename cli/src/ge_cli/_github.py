@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import os
+import signal
 import subprocess
 import tempfile
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -16,7 +19,7 @@ import httpx
 import typer
 
 from ge_cli import _push
-from ge_cli._sandbox_ssh import _cleanup_on_signal
+from ge_cli._sandbox_ssh import _cleanup_on_signal, _signals_to_handle
 
 app = typer.Typer(
     help="Use a saved GitHub key for one repository.", no_args_is_help=True
@@ -88,26 +91,35 @@ def _grant(repo: str, secret: str, write: bool) -> Iterator[tuple[str, str]]:
     endpoint = f"{login.url}/github-grants"
     payload = {"repo": repo, "secret": secret, "scope": "write" if write else "read"}
     with _cleanup_on_signal() as cleanup, _push.client() as client:
-        response = client.post(endpoint, headers=login.headers, json=payload)
-        data = response.raise_for_status().json()
-        grant_id = UUID(data["grant_id"])
+        grant_id = None
         try:
+            # Deliver a pending termination only once the grant can be revoked.
+            with ExitStack() as issuing:
+                if hasattr(signal, "pthread_sigmask"):
+                    mask = signal.pthread_sigmask(
+                        signal.SIG_BLOCK, _signals_to_handle()
+                    )
+                    issuing.callback(signal.pthread_sigmask, signal.SIG_SETMASK, mask)
+                response = client.post(endpoint, headers=login.headers, json=payload)
+                data = response.raise_for_status().json()
+                grant_id = UUID(data["grant_id"])
             token = data["token"]
             if not isinstance(token, str) or not token or not token.isprintable():
                 raise ValueError
             yield site, token
         finally:
             cleanup()
-            try:
-                client.delete(
-                    f"{endpoint}/{grant_id}", headers=login.headers
-                ).raise_for_status()
-            except httpx.HTTPError:
-                typer.echo(
-                    "Revocation failed. Disable this key’s GitHub access in Settings.",
-                    err=True,
-                )
-                raise
+            if grant_id is not None:
+                try:
+                    client.delete(
+                        f"{endpoint}/{grant_id}", headers=login.headers
+                    ).raise_for_status()
+                except httpx.HTTPError:
+                    typer.echo(
+                        "Revocation failed. Turn off GitHub access in Settings.",
+                        err=True,
+                    )
+                    raise
 
 
 def _environment(site: str, repo: str) -> dict[str, str]:
@@ -118,6 +130,7 @@ def _environment(site: str, repo: str) -> dict[str, str]:
         ("credential.useHttpPath", "true"),
         (f"credential.{remote}.helper", f"{_MOUNT}/helper"),
     ]
+    # Git matches prefixes. The helper only answers for the exact relay URL.
     for name in dict.fromkeys((repo, repo.lower())):
         for root in ("https://github.com/", "git@github.com:"):
             for suffix in ("", ".git"):
@@ -147,6 +160,7 @@ def docker(
         raise typer.BadParameter("Supply -- IMAGE COMMAND...")
     with (
         _errors(),
+        ExitStack() as children,
         _grant(repo, secret, push) as (site, token),
         tempfile.TemporaryDirectory(prefix="se-github-") as directory,
     ):
@@ -158,20 +172,30 @@ def docker(
         helper = folder / "helper"
         helper.write_text(_HELPER)
         helper.chmod(0o700)
+        mount = io.StringIO()
+        csv.writer(mount).writerow(
+            ["type=bind", f"src={directory}", f"dst={_MOUNT}", "readonly"]
+        )
         args = [
             "docker",
             "run",
             "--rm",
             "--mount",
-            f"type=bind,src={directory},dst={_MOUNT},readonly",
+            mount.getvalue().rstrip("\r\n"),
         ]
         for key, value in _environment(site, repo).items():
             args.extend(["--env", f"{key}={value}"])
-        child = subprocess.Popen([*args, "--", *command])
+        try:
+            child = subprocess.Popen([*args, "--", *command])
+        except FileNotFoundError:
+            raise _push.PushRefused("Docker executable not found.") from None
         try:
             code = child.wait()
         except SystemExit as exc:
-            child.send_signal(int(str(exc.code)) - 128)
+            # Revoke even if Docker is slow to finish handling the signal.
+            children.callback(child.wait)
+            if isinstance(exc.code, int):
+                child.send_signal(exc.code - 128)
             raise
     raise typer.Exit(code if code >= 0 else 128 - code)
 

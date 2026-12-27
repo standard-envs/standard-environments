@@ -1,9 +1,11 @@
 """Exercise GitHub delegation with mock responses and a Docker stand-in."""
 
+import csv
 import json
 import os
 import signal
 import subprocess
+import tempfile
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -86,8 +88,13 @@ def test_docker(
     flags: list[str],
     scope: str,
     code: int,
+    tmp_path: Path,
 ) -> None:
     """Check the mount while Docker is running and teardown after both exit codes."""
+    if flags:
+        folder = tmp_path / "scratch,space"
+        folder.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(folder))
     mounts: list[Path] = []
     popen = subprocess.Popen
 
@@ -98,8 +105,10 @@ def test_docker(
         assert "host-key" not in repr((args, kwargs))
         assert "delegated" not in repr((args, kwargs))
         mount = args[args.index("--mount") + 1]
-        assert mount.startswith("type=bind,src=") and mount.endswith(",readonly")
-        directory = Path(mount.split(",")[1].removeprefix("src="))
+        fields = next(csv.reader([mount]))
+        assert fields[0] == "type=bind" and fields[1].startswith("src=")
+        assert fields[2:] == ["dst=/run/se-github", "readonly"]
+        directory = Path(fields[1].removeprefix("src="))
         mounts.append(directory)
         assert directory.stat().st_mode & 0o777 == 0o700
         token = directory / "grant"
@@ -120,7 +129,18 @@ def test_docker(
                     ["git", "ls-remote", "--get-url", url], env=env, text=True
                 )
                 assert rewritten.strip() == remote
-            for url in (remote, remote + "2", remote.replace("site.", "other.")):
+            sibling = subprocess.check_output(
+                ["git", "ls-remote", "--get-url", "https://github.com/Org/Library.git"],
+                env=env,
+                text=True,
+            ).strip()
+            assert sibling == remote + "rary.git"
+            for url in (
+                remote,
+                sibling,
+                remote + "2",
+                remote.replace("site.", "other."),
+            ):
                 _, _, host, path = url.split("/", 3)
                 reply = subprocess.check_output(
                     [str(directory / "helper"), "get"],
@@ -191,17 +211,27 @@ def test_interrupted(
 ) -> None:
     """A missing Docker executable and a termination signal both unwind the grant."""
     child = Mock()
-    child.wait.side_effect = lambda: signal.raise_signal(signal.SIGTERM)
+
+    def terminate_once() -> int:
+        """Terminate during the first wait and allow the second to reap the child."""
+        if child.wait.call_count == 1:
+            signal.raise_signal(signal.SIGTERM)
+        return -signal.SIGTERM
+
+    child.wait.side_effect = terminate_once
     launch = Mock(return_value=child)
     if failure == "missing":
-        launch.side_effect = FileNotFoundError
+        launch.side_effect = FileNotFoundError(2, "No such file or directory", "docker")
     monkeypatch.setattr(subprocess, "Popen", launch)
     result = runner.invoke(app, [*DOCKER, *COMMAND])
     assert result.exit_code == (1 if failure == "missing" else 143)
     if failure == "signal":
         child.send_signal.assert_called_once_with(signal.SIGTERM)
+        assert child.wait.call_count == 2
+    else:
+        assert "docker" in result.stderr.lower()
     args = launch.call_args.args[0]
-    assert not Path(args[args.index("--mount") + 1].split(",")[1][4:]).exists()
+    assert not Path(next(csv.reader([args[args.index("--mount") + 1]]))[1][4:]).exists()
     assert [r.method for r in calls] == ["POST", "DELETE"]
 
 
@@ -228,3 +258,23 @@ def test_revoke_failure(
     assert result.exit_code == 1 and URL in result.stdout
     assert "Revocation failed" in result.stderr and "host-key" not in result.output
     assert [r.url.path for r in calls] == [GRANTS, PULLS]
+
+
+def test_interrupted_issuance(
+    calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A termination during grant decoding must revoke before exiting."""
+    decode = httpx.Response.json
+
+    def terminate(response: httpx.Response) -> object:
+        """Simulate termination once the issue response has arrived."""
+        signal.raise_signal(signal.SIGTERM)
+        return decode(response)
+
+    launch = Mock()
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    monkeypatch.setattr(httpx.Response, "json", terminate)
+    result = runner.invoke(app, [*DOCKER, *COMMAND])
+    assert result.exit_code == 143
+    launch.assert_not_called()
+    assert [r.method for r in calls] == ["POST", "DELETE"]
