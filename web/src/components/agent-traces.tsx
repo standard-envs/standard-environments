@@ -8,7 +8,6 @@ import { workflowHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { useApiKeys, useCreateApiKey } from "@/data/api-keys-hooks";
-import { DatasetRequestError } from "@/data/dataset-client";
 import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import {
   createTraceFolder,
@@ -24,6 +23,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { formatRelative } from "@/lib/utils";
+import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { TraceDropZone } from "./trace-drop-zone";
 import { useWorkflowDeletion, WorkflowManage } from "./workflow-manage";
@@ -38,6 +38,7 @@ import { useWorkflowLanes } from "./use-workflow-lanes";
 import { WorkflowProxyLine } from "./workflow-proxy-line";
 import { counted, RefinementNotice, useWorkflowRefinement, WorkflowRefinementLine } from "./workflow-refinement";
 import { WorkflowRepository } from "./workflow-repository";
+import { accessErrorStatus } from "./workflow-setting-field";
 
 /** One tone per group status, the tones a run's stage uses: waiting grey, working blue, done green, failed red. */
 const STATUS_TONE: Readonly<Record<TraceStatus, ChipProps["tone"]>> = {
@@ -306,18 +307,41 @@ function TraceFolderRow({
     onWorkflowDeleting?.(folder.folder_id),
   );
   const [setupOpen, setSetupOpen] = useState(false);
+  useObserveQueryRefusals();
+  const client = useQueryClient();
   const key = traceKeys.folder(userId, folder.folder_id);
+  const refused = keyRefusal(client, key);
   // Review note: one read per folder, kept without a measured cost (CLAUDE.md Code 12, Evidence 4):
   // a folder's notice re-reads only that folder, and no incident has shown a caller with many folders.
   const detail = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchTraceFolder(folder.folder_id, signal),
     enabled: !deletion.deleting,
+    notifyOnChangeProps: refused ? "all" : undefined,
   });
   useLiveSubjects([liveSubject.traceFolder(deletion.deleting ? null : folder.folder_id)], key);
-  const refinement = useWorkflowRefinement(folder.folder_id, userId, !deletion.deleting && Boolean(detail.data?.refinement));
+  const data = refused ? undefined : detail.data;
+  const refinement = useWorkflowRefinement(folder.folder_id, userId, !deletion.deleting && Boolean(data?.refinement));
+  const accessStatus = accessErrorStatus(detail.error) ?? accessErrorStatus(refused);
   // A deleted or unshared workflow answers 404 before the list's re-read drops its row.
-  if (!deletion.deleting && detail.error instanceof DatasetRequestError && detail.error.status === 404) return null;
+  if (!deletion.deleting && accessStatus === 404) return null;
+  let folderAlert: ReactNode = null;
+  if (accessStatus === 401 || accessStatus === 403) {
+    folderAlert = (
+      <p role="alert" className="font-mono text-[11.5px] text-err">
+        You don&apos;t have access to this workflow.
+      </p>
+    );
+  } else if (detail.isError) {
+    folderAlert = (
+      <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
+        Could not load this workflow.
+        <button type="button" className="button-secondary" onClick={() => void detail.refetch()}>
+          Retry
+        </button>
+      </p>
+    );
+  }
   return (
     <li aria-label={folder.name} className="px-4 py-3">
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
@@ -347,27 +371,20 @@ function TraceFolderRow({
       {deletion.deleting ? null : (
         <>
           {refinement ? <WorkflowRefinementLine refinement={refinement} /> : null}
-          {detail.isError ? (
-            <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
-              Could not load this workflow.
-              <button type="button" className="button-secondary" onClick={() => void detail.refetch()}>
-                Retry
-              </button>
-            </p>
-          ) : null}
-          {detail.data?.refinement ? (
+          {folderAlert}
+          {data?.refinement ? (
             <WorkflowRepository
               workflowId={folder.folder_id}
               userId={userId}
-              repository={detail.data.refinement.repository}
+              repository={data.refinement.repository}
               owned={folder.owner_id === userId}
             />
           ) : null}
-          {detail.data ? (
+          {data ? (
             <WorkflowSummary
               workflowId={folder.folder_id}
               userId={userId}
-              groupCount={detail.data.groups.length}
+              groupCount={data.groups.length}
               withRefinement={Boolean(refinement)}
             />
           ) : null}

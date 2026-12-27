@@ -400,8 +400,8 @@ it("resolves lane repository links strictly at the canonical trimmed lane withou
   expect(screen.getByText("org/lane-repo · skills")).toBeInTheDocument();
   expect(screen.queryByText("None linked for this lane.")).toBeNull();
   expect(screen.queryByText(/org\/wf-repo/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Change" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Unlink" })).toBeInTheDocument();
   expect(made.reads).toEqual([`${SAVE}?lane=control%20plane`]);
 
   cleanup();
