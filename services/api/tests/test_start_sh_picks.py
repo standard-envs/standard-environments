@@ -437,7 +437,12 @@ async def test_gateway_credential_only_uses_the_served_model(
         }
     )
     monkeypatch.setattr(team_submission, "read_bundle_files", read)
-    binding = {"route": "byok", "model": "deepseek/deepseek-flash", "harness": "codex"}
+    binding = {
+        "route": "byok",
+        "model": "deepseek/deepseek-flash",
+        "harness": "codex",
+        "effort": "high",
+    }
     monkeypatch.setattr(
         team_submission, "_login_binding", AsyncMock(return_value=binding)
     )
@@ -454,8 +459,10 @@ async def test_gateway_credential_only_uses_the_served_model(
     assert chosen.get("members", {}) == patch
 
 
+@pytest.mark.parametrize("explicit", [False, True])
 @pytest.mark.parametrize("takes_effort", [False, True])
-async def test_a_gateway_pick_can_pass_its_explicit_effort(
+async def test_a_gateway_binding_records_the_effort_its_command_passes(
+    explicit: bool,
     takes_effort: bool,
     launch: Launch,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
@@ -509,18 +516,16 @@ async def test_a_gateway_pick_can_pass_its_explicit_effort(
             }
         ),
     )
-    pick = _body(
-        {
-            "own-list": {
-                "credential_id": str(key.credential_id),
-                "harness": "pi",
-                "provider_model_id": model,
-                "gateway": "litellm",
-                "options": {"reasoning_effort": "low"},
-            }
-        }
-    )
-    if not takes_effort:
+    seat: dict[str, Any] = {"credential_id": str(key.credential_id)}
+    if explicit:
+        seat.update(
+            harness="pi",
+            provider_model_id=model,
+            gateway="litellm",
+            options={"reasoning_effort": "low"},
+        )
+    pick = _body({"own-list": seat})
+    if explicit and not takes_effort:
         with pytest.raises(HTTPException) as refused:
             await start(pick)
         assert refused.value.status_code == 409
@@ -530,8 +535,12 @@ async def test_a_gateway_pick_can_pass_its_explicit_effort(
         router.submit_task_job.assert_not_awaited()
         return
     chosen = await start(pick)
-    assert chosen["members"] == {"own-list": {"model": model, "reasoning": "low"}}
-    assert chosen["gateway_seats"]["own-list"]["binding"]["effort"] == "low"
+    member = {"model": model}
+    if explicit:
+        member["reasoning"] = "low"
+    assert chosen["members"] == {"own-list": member}
+    expected = member.get("reasoning", "high") if takes_effort else None
+    assert chosen["gateway_seats"]["own-list"]["binding"]["effort"] == expected
 
 
 @pytest.mark.parametrize("seats", [None, {}])

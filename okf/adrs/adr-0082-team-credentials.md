@@ -425,3 +425,5 @@ its own. Revoking a login cancels the active jobs whose own-key seats use it.
 Report a team's gateway spend only when the gateway metered every seat that
 runs a model. With a sign-in or proxy seat in the team, that spend is unknown
 rather than a partial figure.
+A package launcher stores only its selected gateway grants, so the worker
+leaves its whole-agent gateway spend unknown. A metered judge is read separately.

@@ -2330,6 +2330,7 @@ class JobService:
     ) -> list[GatewayRoute]:
         """A hosted team's seat keys, or none unless the gateway meters every model
         seat: part of a team's calls would read as all of its cost."""
+        # A package can start model callers beyond the seats with gateway grants.
         if not runs_team(job.harbor_job_config):
             return []
         seats = await session.scalars(

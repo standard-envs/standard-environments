@@ -81,8 +81,8 @@ from ge_core.harbor.provider_support import (
     harness_admits_model,
     harness_is_credentialless,
     harness_key_path_is_reachable,
-    launch_proxy_supported,
     offers_proxy,
+    supports_proxy,
 )
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -639,18 +639,16 @@ async def list_agent_roster(
         )
         # Other providers are available by explicit choice only.
         if definition.error is None and (
-            not plugin_picks or plugin_gateway_channel(definition.name, proxy=True)
+            plugin_gateway_channel(definition.name, proxy=True)
+            if plugin_picks
+            else supports_proxy(definition.name)
         ):
             runnable.extend(
                 c
                 for c in credentials
                 if c.kind is CredentialKind.API_PROXY
                 and c.provider is not provider
-                and (
-                    offers_proxy(definition.name, c.provider)
-                    if plugin_picks
-                    else launch_proxy_supported(definition.name, c.provider)
-                )
+                and offers_proxy(definition.name, c.provider)
                 and credential_health(c) in RUNNABLE_HEALTH
             )
         offered = _offered_credentials(runnable, runnable_selected)

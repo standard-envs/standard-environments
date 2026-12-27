@@ -1618,17 +1618,16 @@ async def start_sh_picks(
                         if isinstance(pick, SeatTarget)
                         else None
                     )
-                    if (
-                        effort is not None
-                        and used_reasoning(
-                            {**old, **members.get(seat.seat_name, {}), "model": served}
-                        )
-                        != effort
-                    ):
+                    passed = used_reasoning(
+                        {**old, **members.get(seat.seat_name, {}), "model": served}
+                    )
+                    if effort is not None and effort != passed:
                         raise RunGroupRefused(
                             f"{label}: the command cannot pass the selected reasoning"
                             " effort"
                         )
+                    if binding["effort"] is not None and binding["effort"] != passed:
+                        binding = {**binding, "effort": None}
                 if served != old.get("model") or "model" in members.get(
                     seat.seat_name, {}
                 ):

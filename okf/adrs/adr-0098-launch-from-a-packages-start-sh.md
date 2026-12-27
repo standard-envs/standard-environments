@@ -127,9 +127,10 @@ that seat, those names are distinct, and Batch has a reachable HTTPS inference o
 The job freezes the named binding under `start_sh.gateway_seats` and stores a gateway
 route per selected role. Retry freezes fresh routes from that binding. A credential-only
 pick writes a model change when the gateway's served ID requires one. The package's own
-command must be able to send that ID. The agent gets its scoped key through its private
-`.env`. For separate grading, the worker holds a grader payload without the gateway
-seat material and retires the full agent secret before launching the grader with its
+command must be able to send that ID. A retained command's grant records an effort
+when that command passes the bound level with the served model. The agent gets its
+scoped key through its private `.env`. For separate grading, the worker holds a grader
+payload without the gateway seat material and retires the full agent secret before launching the grader with its
 own pinned secret version. Drain these separated launches before rolling back to a
 worker that predates this handoff.
 This route delivers the named environment tuple to the existing package reader and
