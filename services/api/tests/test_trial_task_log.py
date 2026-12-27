@@ -15,6 +15,7 @@ from fastapi import HTTPException, Response
 
 from ge_api.routers import trials
 from ge_api.services import trial_artifacts as ta
+from ge_api.services.regrade import RegradeRoot
 from ge_core.layer_manifest import LayerEntry, digest_bytes
 from ge_core.ports.identity import Principal, Role
 
@@ -298,17 +299,24 @@ async def test_resolve_respects_imported_version_on_original_and_regrade(
     if regrade:
         monkeypatch.setattr(
             "ge_api.services.regrade.resolve_regrade_roots",
-            AsyncMock(return_value={shown.trial_id: SimpleNamespace(trial=orig)}),
+            AsyncMock(
+                return_value={
+                    shown.trial_id: RegradeRoot(trial=orig, source_agent_job_id=None)
+                }
+            ),
         )
     task_row = SimpleNamespace(archive_digest="sha256:a")
     history = {"version": version}
     if not with_secrets:
         answers: list[Any] = [shown, shown]
         if regrade:
-            answers.extend([orig.trial_id, orig, history])
+            answers.extend([orig, history])
         else:
-            answers.extend([None, history])
-        session = _Session(*answers)
+            answers.extend([history])
+        session = _Session(
+            *answers,
+            job_row=(orig.trial_id if regrade else None, None, None, None),
+        )
         session.get = AsyncMock(return_value=task_row)
 
         async def locate(
@@ -333,6 +341,9 @@ async def test_resolve_respects_imported_version_on_original_and_regrade(
             output_dir="/jobs/j",
             purged_at=None,
             retry_of_trial_id=orig.trial_id if regrade else None,
+            source_agent_job_id=None,
+            source_agent_provenance=None,
+            external_ref=None,
             imported_history=history,
         )
         answers = [shown, shown]
@@ -386,11 +397,19 @@ async def test_resolve_respects_imported_version_on_original_and_regrade(
 
 
 class _Session:
-    """A session that answers each `scalar` in turn and counts its closes."""
+    """A session that answers each `scalar` in turn and one optional job lookup."""
 
-    def __init__(self, *answers: Any) -> None:
-        """Queue *answers*."""
+    def __init__(
+        self,
+        *answers: Any,
+        job_row: tuple[Any, Any, Any, Any] | None = (None, None, None, None),
+    ) -> None:
+        """Queue *answers* for `scalar` and *job_row* for `execute`."""
         self.scalar = AsyncMock(side_effect=answers)
+        self.execute = AsyncMock(
+            return_value=SimpleNamespace(one_or_none=lambda: job_row)
+        )
+        self.get: AsyncMock = AsyncMock(return_value=None)
         self.close = AsyncMock()
 
 
@@ -534,15 +553,24 @@ async def test_regrade_both_legs_enforce_non_board_run_log_acl_and_trial_evidenc
     monkeypatch.setattr(visibility, "job_logs_readable_to", spy_job_logs_readable)
     monkeypatch.setattr(
         "ge_api.services.regrade.resolve_regrade_roots",
-        AsyncMock(return_value={regrade.trial_id: SimpleNamespace(trial=graded)}),
+        AsyncMock(
+            return_value={
+                regrade.trial_id: RegradeRoot(trial=graded, source_agent_job_id=None)
+            }
+        ),
     )
 
     class _RecordingSession:
         """Session stub recording compiled PostgreSQL statements for `scalar`."""
 
-        def __init__(self, *answers: Any) -> None:
+        def __init__(
+            self,
+            *answers: Any,
+            job_row: tuple[Any, Any, Any, Any] | None = (None, None, None, None),
+        ) -> None:
             """Queue *answers* for successive `scalar` calls."""
             self._answers = list(answers)
+            self._job_row = job_row
             self.close = AsyncMock()
 
         async def scalar(self, stmt: Any) -> Any:
@@ -550,8 +578,15 @@ async def test_regrade_both_legs_enforce_non_board_run_log_acl_and_trial_evidenc
             seen_queries.append(str(stmt.compile(dialect=postgresql.dialect())))
             return self._answers.pop(0)
 
+        async def execute(self, stmt: Any) -> Any:
+            """Record compiled *stmt* and return the queued job lookup tuple."""
+            seen_queries.append(str(stmt.compile(dialect=postgresql.dialect())))
+            return SimpleNamespace(one_or_none=lambda: self._job_row)
+
     # Permitted control: both legs authorized -> list, preview, and download succeed.
-    permitted_session = _RecordingSession(regrade, regrade, graded.trial_id, graded)
+    permitted_session = _RecordingSession(
+        regrade, regrade, graded, job_row=(graded.trial_id, None, None, None)
+    )
     resolved_ok, _ = await _resolved(
         monkeypatch,
         cast(Any, permitted_session),
@@ -570,12 +605,15 @@ async def test_regrade_both_legs_enforce_non_board_run_log_acl_and_trial_evidenc
     # Queries 1 (regrade) and 3 (graded root) are both `_readable_log_trial` checks.
     for acl_sql in (seen_queries[1], seen_queries[3]):
         assert "JOIN job_submissions" in acl_sql
+        assert "trials.job_id =" in acl_sql
         assert "trials.owner_only" in acl_sql
         assert "campaign_tasks" not in acl_sql
         assert "campaigns" not in acl_sql
 
     # Denial control: regrade readable, graded root denied (campaign-only/private).
-    denied_session = _RecordingSession(regrade, regrade, graded.trial_id, None)
+    denied_session = _RecordingSession(
+        regrade, regrade, None, job_row=(graded.trial_id, None, None, None)
+    )
     resolved_denied, named_denied = await _resolved(
         monkeypatch,
         cast(Any, denied_session),
@@ -630,7 +668,7 @@ async def test_a_run_that_is_no_regrade_reads_its_own_log(monkeypatch):
     monkeypatch.setattr("ge_api.services.regrade.resolve_regrade_roots", walk)
     resolved, named = await _resolved(
         monkeypatch,
-        _Session(trial, trial, None),
+        _Session(trial, trial),
         trial,
         {trial.trial_id: _trial({LOG: TEXT})},
         task_storage=cast(Any, object()),
@@ -651,18 +689,22 @@ async def test_a_regrade_shows_the_log_of_the_run_it_graded(
     """Regrade task_log requires run permission on both the regrade and its source run,
     never falls back to the regrade's own tree, and releases every opened bucket."""
     graded, regrade = _row(), _row()
-    walk = AsyncMock(return_value={regrade.trial_id: SimpleNamespace(trial=graded)})
+    walk = AsyncMock(
+        return_value={
+            regrade.trial_id: RegradeRoot(trial=graded, source_agent_job_id=None)
+        }
+    )
     monkeypatch.setattr("ge_api.services.regrade.resolve_regrade_roots", walk)
     held = {
         row.trial_id: SimpleNamespace(close=AsyncMock()) for row in (graded, regrade)
     }
     answers: list[Any] = [regrade, regrade if regrade_readable else None]
     if regrade_readable:
-        answers.extend([graded.trial_id, graded if source_readable else None])
+        answers.append(graded if source_readable else None)
     allowed = regrade_readable and source_readable
     resolved, named = await _resolved(
         monkeypatch,
-        _Session(*answers),
+        _Session(*answers, job_row=(graded.trial_id, None, None, None)),
         regrade,
         {
             graded.trial_id: _trial(
@@ -695,13 +737,19 @@ async def test_regrade_with_missing_source_trees_never_serves_regrade_tree_log(
     """When both source trees of a regrade are absent, a same-name file on the
     regrade's own tree is never listed, previewed, or downloaded as `task-log`."""
     graded, regrade = _row(), _row()
-    walk = AsyncMock(return_value={regrade.trial_id: SimpleNamespace(trial=graded)})
+    walk = AsyncMock(
+        return_value={
+            regrade.trial_id: RegradeRoot(trial=graded, source_agent_job_id=None)
+        }
+    )
     monkeypatch.setattr("ge_api.services.regrade.resolve_regrade_roots", walk)
     own = _trial({LOG: "wrong source", "agent/lead/trajectory.json": "{}"})
     if not with_secrets:
         resolved, _ = await _resolved(
             monkeypatch,
-            _Session(regrade, regrade, graded.trial_id, graded),
+            _Session(
+                regrade, regrade, graded, job_row=(graded.trial_id, None, None, None)
+            ),
             regrade,
             {graded.trial_id: None, regrade.trial_id: own},
             task_storage=cast(Any, object()),
@@ -712,6 +760,9 @@ async def test_regrade_with_missing_source_trees_never_serves_regrade_tree_log(
             output_dir="/jobs/j",
             purged_at=None,
             retry_of_trial_id=graded.trial_id,
+            source_agent_job_id=None,
+            source_agent_provenance=None,
+            external_ref=None,
             imported_history=None,
         )
         session = _Session(regrade, regrade, graded)
@@ -722,14 +773,15 @@ async def test_regrade_with_missing_source_trees_never_serves_regrade_tree_log(
         monkeypatch.setattr(
             ta, "build_run_scrubber_for_job", AsyncMock(return_value=str)
         )
-        resolved = await ta.resolve_trial_artifacts(
+        found = await ta.resolve_trial_artifacts(
             cast(Any, session),
             READER,
             regrade.trial_id,
             secrets=cast(Any, object()),
             task_storage=cast(Any, object()),
         )
-        assert resolved is not None
+        assert found is not None
+        resolved = found
     assert resolved.task_log is None
     assert [row.name for row in ta.artifact_page(resolved, "", False)[0]] == [
         "agent/lead/trajectory.json"
@@ -749,7 +801,7 @@ async def test_direct_run_without_agent_phase_tree_keeps_own_tree_log(
     if not with_secrets:
         resolved, _ = await _resolved(
             monkeypatch,
-            _Session(trial, trial, None),
+            _Session(trial, trial),
             trial,
             {trial.trial_id: own},
             agent_trees={trial.trial_id: None},
@@ -761,6 +813,9 @@ async def test_direct_run_without_agent_phase_tree_keeps_own_tree_log(
             output_dir="/jobs/j",
             purged_at=None,
             retry_of_trial_id=None,
+            source_agent_job_id=None,
+            source_agent_provenance=None,
+            external_ref=None,
             imported_history=None,
         )
         session = _Session(trial, trial)
@@ -770,14 +825,15 @@ async def test_direct_run_without_agent_phase_tree_keeps_own_tree_log(
         monkeypatch.setattr(
             ta, "build_run_scrubber_for_job", AsyncMock(return_value=str)
         )
-        resolved = await ta.resolve_trial_artifacts(
+        found = await ta.resolve_trial_artifacts(
             cast(Any, session),
             READER,
             trial.trial_id,
             secrets=cast(Any, object()),
             task_storage=cast(Any, object()),
         )
-        assert resolved is not None
+        assert found is not None
+        resolved = found
     assert resolved.task_log == LOG
     assert resolved.log_run is None
     assert (LOG, "task-log") in [
@@ -803,6 +859,9 @@ async def test_resolve_with_secrets_preserves_single_job_load_masking_and_team(
         output_dir="/jobs/j",
         purged_at=None,
         retry_of_trial_id=None,
+        source_agent_job_id=None,
+        source_agent_provenance=None,
+        external_ref=None,
         imported_history=None,
     )
     session = _Session(trial, trial)
@@ -845,16 +904,20 @@ async def test_a_run_graded_on_its_own_machine_shows_the_log_its_agent_left(
     """The grader's folder holds the agents' files and no log, which stays in the agent
     phase's tree; every bucket opened for it is released."""
     ran, regrade = _row(), _row()
-    walk = AsyncMock(return_value={regrade.trial_id: SimpleNamespace(trial=ran)})
+    walk = AsyncMock(
+        return_value={
+            regrade.trial_id: RegradeRoot(trial=ran, source_agent_job_id=None)
+        }
+    )
     monkeypatch.setattr("ge_api.services.regrade.resolve_regrade_roots", walk)
     own, agent = (SimpleNamespace(close=AsyncMock()) for _ in range(2))
     shown = regrade if regraded else ran
     copied = {"agent/lead/trajectory.json": "{}"}
     resolved, _named = await _resolved(
         monkeypatch,
-        _Session(regrade, regrade, ran.trial_id, ran)
+        _Session(regrade, regrade, ran, job_row=(ran.trial_id, None, None, None))
         if regraded
-        else _Session(ran, ran, None),
+        else _Session(ran, ran),
         shown,
         {
             ran.trial_id: _trial(copied),
@@ -879,7 +942,11 @@ async def test_unexpected_second_tree_error_still_releases_the_first_bucket(
     graded, regrade = _row(), _row()
     monkeypatch.setattr(
         "ge_api.services.regrade.resolve_regrade_roots",
-        AsyncMock(return_value={regrade.trial_id: SimpleNamespace(trial=graded)}),
+        AsyncMock(
+            return_value={
+                regrade.trial_id: RegradeRoot(trial=graded, source_agent_job_id=None)
+            }
+        ),
     )
     held = SimpleNamespace(close=AsyncMock())
     own = _trial({}, reference=cast(Any, held))
@@ -891,7 +958,15 @@ async def test_unexpected_second_tree_error_still_releases_the_first_bucket(
     )
     with pytest.raises(RuntimeError, match="unexpected boom"):
         await ta.resolve_trial_artifacts(
-            cast(Any, _Session(regrade, regrade, graded.trial_id, graded)),
+            cast(
+                Any,
+                _Session(
+                    regrade,
+                    regrade,
+                    graded,
+                    job_row=(graded.trial_id, None, None, None),
+                ),
+            ),
             READER,
             regrade.trial_id,
             secrets=None,
@@ -907,6 +982,9 @@ def _job_session(trial: Any) -> Any:
         output_dir="/job",
         purged_at=None,
         retry_of_trial_id=None,
+        source_agent_job_id=None,
+        source_agent_provenance=None,
+        external_ref=None,
         imported_history=None,
     )
     sess = _Session(trial, trial)
@@ -1083,7 +1161,11 @@ async def test_second_tree_outage_preserves_traces_and_direct_log_503(monkeypatc
     graded, regrade = _row(), _row()
     monkeypatch.setattr(
         "ge_api.services.regrade.resolve_regrade_roots",
-        AsyncMock(return_value={regrade.trial_id: SimpleNamespace(trial=graded)}),
+        AsyncMock(
+            return_value={
+                regrade.trial_id: RegradeRoot(trial=graded, source_agent_job_id=None)
+            }
+        ),
     )
     monkeypatch.setattr(
         ta,
@@ -1096,7 +1178,12 @@ async def test_second_tree_outage_preserves_traces_and_direct_log_503(monkeypatc
         ),
     )
     resolved = await ta.resolve_trial_artifacts(
-        cast(Any, _Session(regrade, regrade, graded.trial_id, graded)),
+        cast(
+            Any,
+            _Session(
+                regrade, regrade, graded, job_row=(graded.trial_id, None, None, None)
+            ),
+        ),
         READER,
         regrade.trial_id,
         secrets=None,
@@ -1136,7 +1223,7 @@ async def test_second_tree_outage_preserves_artifact_collisions(monkeypatch):
             ),
         )
         found = await ta.resolve_trial_artifacts(
-            cast(Any, _Session(trial, trial, None)),
+            cast(Any, _Session(trial, trial)),
             READER,
             trial.trial_id,
             secrets=None,
@@ -1259,3 +1346,762 @@ async def test_the_list_the_read_and_the_download_take_the_same_flag(
                 await read(**common, name=LOG)
             assert refused.value.status_code == 404
     assert given == [storage if asked else None] * 3
+
+
+class _RecordingStorage:
+    """In-memory layered storage recording every digest opened."""
+
+    def __init__(
+        self, blobs: dict[str, bytes], *, fail_digests: set[str] | None = None
+    ) -> None:
+        """Hold *blobs* and optional *fail_digests* that raise an outage."""
+        self.blobs = blobs
+        self.fail_digests = fail_digests or set()
+        self.opened_digests: list[str] = []
+        self.closes = 0
+
+    async def get_prefix(self, digest: str, max_bytes: int) -> bytes:
+        """Return up to *max_bytes* of *digest* or raise absent/outage."""
+        self.opened_digests.append(digest)
+        if digest in self.fail_digests:
+            raise OSError("source bucket unreachable")
+        if digest not in self.blobs:
+            raise FileNotFoundError(digest)
+        return self.blobs[digest][:max_bytes]
+
+    def open_reader(self, digest: str, **_options: Any) -> Any:
+        """Open a reader on *digest* and record the read."""
+        import io
+
+        self.opened_digests.append(digest)
+        return io.BytesIO(self.blobs[digest])
+
+    def read_range(self, digest: str, start: int, end: int) -> bytes:
+        """Read inclusive byte range from *digest* and record the read."""
+        self.opened_digests.append(digest)
+        return self.blobs[digest][start : end + 1]
+
+    async def close(self) -> None:
+        """Record a handle close."""
+        self.closes += 1
+
+
+def _pack_layered(
+    job_id: Any,
+    trial_name: str,
+    files: dict[str, str],
+    *,
+    job_files: dict[str, str] | None = None,
+) -> tuple[str, dict[str, bytes]]:
+    """Build a valid layer manifest digest and blob map for one job trial."""
+    from ge_core.layer_manifest import encode_layer_manifest
+
+    blobs: dict[str, bytes] = {}
+    entries: list[LayerEntry] = []
+    for rel, body_text in files.items():
+        body = body_text.encode()
+        digest = digest_bytes(body)
+        blobs[digest] = body
+        entries.append(
+            LayerEntry(
+                path=f"jobs/{job_id}/{trial_name}/{rel}",
+                digest=digest,
+                size=len(body),
+            )
+        )
+    for rel, body_text in (job_files or {}).items():
+        body = body_text.encode()
+        digest = digest_bytes(body)
+        blobs[digest] = body
+        entries.append(
+            LayerEntry(
+                path=f"jobs/{job_id}/{rel}",
+                digest=digest,
+                size=len(body),
+            )
+        )
+    manifest = encode_layer_manifest(entries)
+    manifest_digest = digest_bytes(manifest)
+    blobs[manifest_digest] = manifest
+    return manifest_digest, blobs
+
+
+class _SqlRetrySession:
+    """Offline session evaluating compiled PostgreSQL ACL and lookup queries."""
+
+    def __init__(
+        self,
+        *,
+        principal: Principal,
+        trials_by_id: dict[Any, Any],
+        jobs_by_id: dict[Any, Any],
+        tasks_by_id: dict[Any, Any],
+        phases_by_job: dict[Any, list[tuple[str, str | None]]],
+        readable_jobs: set[Any],
+    ) -> None:
+        """Store in-memory rows and per-principal non-board readable job ids."""
+        self.principal = principal
+        self.trials_by_id = trials_by_id
+        self.jobs_by_id = jobs_by_id
+        self.tasks_by_id = tasks_by_id
+        self.phases_by_job = phases_by_job
+        self.readable_jobs = readable_jobs
+        self.sql_log: list[str] = []
+        self.get_job_calls = 0
+        self.execute_job_calls = 0
+        self.close = AsyncMock()
+
+    def _compile(self, stmt: Any) -> tuple[str, dict[str, Any]]:
+        """Compile *stmt* to PostgreSQL SQL and bound parameters."""
+        from sqlalchemy.dialects import postgresql
+
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        sql = str(compiled)
+        self.sql_log.append(sql)
+        return sql, dict(compiled.params)
+
+    def _trial_allowed(self, row: Any, *, non_board: bool) -> bool:
+        """Evaluate trial/job privacy (`owner_only`) and non-board log ACL."""
+        job = self.jobs_by_id.get(row.job_id)
+        if job is None:
+            return False
+        is_owner = row.submitted_by == self.principal.user_id
+        if (row.owner_only or job.owner_only) and not is_owner:
+            return False
+        if not non_board:
+            return True
+        if self.principal.is_admin:
+            return True
+        return row.job_id in self.readable_jobs
+
+    async def get(self, model: Any, pk: Any, **_options: Any) -> Any:
+        """Return the stored JobSubmission or Task row for *pk*."""
+        name = getattr(model, "__name__", "")
+        if name == "JobSubmission":
+            self.get_job_calls += 1
+            return self.jobs_by_id.get(pk)
+        if name == "Task":
+            return self.tasks_by_id.get(pk)
+        return None
+
+    async def scalar(self, stmt: Any) -> Any:
+        """Evaluate single-column and Trial ACL SELECT statements."""
+        sql, params = self._compile(stmt)
+        if "FROM trial_team_members" in sql:
+            return False
+        if "SELECT job_submissions.imported_history" in sql:
+            job = self.jobs_by_id.get(params["job_id_1"])
+            return None if job is None else job.imported_history
+        if "SELECT job_submissions.retry_of_trial_id" in sql:
+            job = self.jobs_by_id.get(params["job_id_1"])
+            return None if job is None else job.retry_of_trial_id
+        if "SELECT job_submissions.source_agent_provenance" in sql:
+            job = self.jobs_by_id.get(params["job_id_1"])
+            return None if job is None else job.source_agent_provenance
+        if "FROM trials" in sql:
+            trial_id = params.get("trial_id_1")
+            row = self.trials_by_id.get(trial_id)
+            if row is None:
+                return None
+            # Only enforce `trials.job_id =` when the statement actually filters it.
+            if "trials.job_id = %(job_id_1)s" in sql and row.job_id != params.get(
+                "job_id_1"
+            ):
+                return None
+            non_board = "FROM trials JOIN job_submissions" in sql
+            return row if self._trial_allowed(row, non_board=non_board) else None
+        raise AssertionError(f"unexpected scalar query: {sql}")
+
+    async def execute(self, stmt: Any) -> Any:
+        """Evaluate JobProviderPhase and JobSubmission multi-column lookups."""
+        sql, params = self._compile(stmt)
+        if "FROM job_provider_phases" in sql:
+            rows = list(self.phases_by_job.get(params["job_id_1"], []))
+            return SimpleNamespace(tuples=lambda: iter(rows))
+        if "FROM job_submissions" in sql:
+            self.execute_job_calls += 1
+            job = self.jobs_by_id.get(params["job_id_1"])
+            if job is None:
+                return SimpleNamespace(one_or_none=lambda: None)
+            tuple_row = (
+                job.retry_of_trial_id,
+                job.source_agent_job_id,
+                job.source_agent_provenance,
+                job.external_ref,
+            )
+            return SimpleNamespace(one_or_none=lambda: tuple_row)
+        raise AssertionError(f"unexpected execute query: {sql}")
+
+
+def _retry_fixture(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    principal: Principal,
+    retry_owner_only: bool = False,
+    source_owner_only: bool = False,
+    source_readable: bool = True,
+    retry_readable: bool = True,
+    source_trial_exists: bool = True,
+    source_trial_wrong_job: bool = False,
+    provenance: Any = "valid",
+    retry_of_trial_id: Any = None,
+    source_agent_job_id_mode: str = "source",
+    include_retry_external_ref: bool = True,
+    source_storage_mode: str = "agent",
+    manual_atop_auto: bool = False,
+    manual_cyclic: bool = False,
+    manual_scrubber_matches: bool = True,
+    manual_own_provenance: Any = "same",
+    retry_task_declares_log: bool = False,
+) -> dict[str, Any]:
+    """Assemble realistic source, retry, storage, and SQL-checking session fixtures."""
+    import json
+
+    src_job_id, retry_job_id = uuid4(), uuid4()
+    src_trial_id, retry_trial_id = uuid4(), uuid4()
+    other_job_id = uuid4()
+    src_task_id, retry_task_id = uuid4(), uuid4()
+    owner_id = "owner"
+    src_owner_id = owner_id if source_readable and not source_owner_only else "other"
+    retry_owner_id = owner_id if retry_readable and not retry_owner_only else "other"
+
+    src_files = {LOG: TEXT, "agent/lead/trajectory.json": '{"src": true}'}
+    src_agent_digest, src_blobs = _pack_layered(src_job_id, "trial-a", src_files)
+    src_root_digest, src_root_blobs = _pack_layered(src_job_id, "trial-a", src_files)
+    output_manifest = json.dumps(
+        [
+            {
+                "type": "file",
+                "status": "ok",
+                "destination": "artifacts/report.txt",
+            }
+        ]
+    )
+    grader_files = {
+        LOG: "GRADER_DECOY_LOG\n",
+        "agent/lead/trajectory.json": '{"steps": [{"message": "grader-copy"}]}',
+        "verifier/reward-details.json": '{"reward": 1.0}',
+        "artifacts/manifest.json": output_manifest,
+        "artifacts/report.txt": "GRADER_OUTPUT_REPORT\n",
+    }
+    grader_digest, grader_blobs = _pack_layered(
+        retry_job_id,
+        "trial-retry",
+        grader_files,
+        job_files={"harbor.log": "RETRY_GRADER_HARBOR_LOG\n"},
+    )
+
+    all_blobs = {**grader_blobs}
+    fail_digests: set[str] = set()
+    if source_storage_mode == "agent":
+        all_blobs.update(src_blobs)
+    elif source_storage_mode == "root":
+        all_blobs.update(src_root_blobs)
+    elif source_storage_mode == "outage":
+        fail_digests.add(src_agent_digest)
+        fail_digests.add(src_root_digest)
+
+    storage = _RecordingStorage(all_blobs, fail_digests=fail_digests)
+
+    if provenance == "valid":
+        prov_value: Any = {"outcome": "succeeded", "trial_id": str(src_trial_id)}
+    elif provenance == "self":
+        prov_value = {"outcome": "succeeded", "trial_id": str(retry_trial_id)}
+    else:
+        prov_value = provenance
+
+    if source_agent_job_id_mode == "source":
+        src_job_ref: Any = src_job_id
+    elif source_agent_job_id_mode == "self":
+        src_job_ref = retry_job_id
+    else:
+        src_job_ref = None
+
+    retry_ext_ref = (
+        json.dumps(
+            {
+                "regrade_source_job_id": str(src_job_id),
+                "agent": {"output_digest": src_agent_digest},
+                "grader": {"output_digest": grader_digest},
+            }
+        )
+        if include_retry_external_ref
+        else None
+    )
+
+    src_trial = SimpleNamespace(
+        trial_id=src_trial_id,
+        job_id=other_job_id if source_trial_wrong_job else src_job_id,
+        task_id=src_task_id,
+        trial_name="trial-a",
+        agent_name="team-harness",
+        submitted_by=src_owner_id,
+        owner_only=source_owner_only,
+        harbor_payload=(
+            {"config": {"source_trial": {"path": f"/jobs/{src_job_id}/trial-a"}}}
+            if source_storage_mode in ("agent", "outage")
+            else {}
+        ),
+    )
+    retry_trial = SimpleNamespace(
+        trial_id=retry_trial_id,
+        job_id=retry_job_id,
+        task_id=retry_task_id,
+        trial_name="trial-retry",
+        agent_name="team-harness",
+        submitted_by=retry_owner_id,
+        owner_only=retry_owner_only,
+        harbor_payload={
+            "config": {"source_trial": {"path": f"/jobs/{src_job_id}/trial-a"}}
+        },
+    )
+
+    def _make_job(
+        job_id: Any, *, submitted_by: str, owner_only: bool = False, **fields: Any
+    ) -> SimpleNamespace:
+        """Build a realistic JobSubmission mock with default null lineage fields."""
+        defaults: dict[str, Any] = {
+            "job_id": job_id,
+            "output_dir": f"/missing/{job_id}",
+            "environment": "gcpbatch",
+            "purged_at": None,
+            "submitted_by": submitted_by,
+            "owner_only": owner_only,
+            "retry_of_trial_id": None,
+            "source_agent_job_id": None,
+            "source_agent_provenance": None,
+            "external_ref": None,
+            "harbor_job_config": {},
+            "imported_history": None,
+        }
+        return SimpleNamespace(**(defaults | fields))
+
+    src_job = _make_job(
+        src_job_id, submitted_by=src_owner_id, owner_only=source_owner_only
+    )
+    other_job = _make_job(other_job_id, submitted_by=owner_id)
+    retry_job = _make_job(
+        retry_job_id,
+        submitted_by=retry_owner_id,
+        owner_only=retry_owner_only,
+        retry_of_trial_id=retry_of_trial_id,
+        source_agent_job_id=src_job_ref,
+        source_agent_provenance=prov_value,
+        external_ref=retry_ext_ref,
+    )
+
+    trials_by_id: dict[Any, Any] = {retry_trial_id: retry_trial}
+    if source_trial_exists:
+        trials_by_id[src_trial_id] = src_trial
+    jobs_by_id: dict[Any, Any] = {
+        src_job_id: src_job,
+        other_job_id: other_job,
+        retry_job_id: retry_job,
+    }
+    phases_by_job: dict[Any, list[tuple[str, str | None]]] = {
+        retry_job_id: [("grader", grader_digest)],
+        src_job_id: (
+            [("agent", src_agent_digest)]
+            if source_storage_mode in ("agent", "outage")
+            else [("grader", src_root_digest)]
+            if source_storage_mode == "root"
+            else []
+        ),
+    }
+
+    if manual_atop_auto:
+        auto_job_id, auto_trial_id = uuid4(), uuid4()
+        auto_trial = SimpleNamespace(
+            trial_id=auto_trial_id,
+            job_id=auto_job_id,
+            task_id=retry_task_id,
+            trial_name="trial-auto",
+            agent_name="team-harness",
+            submitted_by=retry_owner_id,
+            owner_only=False,
+            harbor_payload={},
+        )
+        auto_job = _make_job(
+            auto_job_id,
+            submitted_by=retry_owner_id,
+            source_agent_job_id=src_job_id,
+            source_agent_provenance=prov_value,
+            external_ref=retry_ext_ref,
+        )
+        trials_by_id[auto_trial_id] = auto_trial
+        jobs_by_id[auto_job_id] = auto_job
+        retry_job.retry_of_trial_id = auto_trial_id
+        retry_job.source_agent_job_id = (
+            src_job_id if manual_scrubber_matches else auto_job_id
+        )
+        retry_job.source_agent_provenance = (
+            prov_value if manual_own_provenance == "same" else manual_own_provenance
+        )
+        monkeypatch.setattr(
+            "ge_api.services.regrade.resolve_regrade_roots",
+            AsyncMock(
+                return_value={
+                    retry_trial_id: RegradeRoot(
+                        trial=cast(Any, auto_trial),
+                        source_agent_job_id=src_job_id,
+                        cyclic=manual_cyclic,
+                    )
+                }
+            ),
+        )
+    elif retry_of_trial_id is not None:
+        monkeypatch.setattr(
+            "ge_api.services.regrade.resolve_regrade_roots",
+            AsyncMock(
+                return_value={
+                    retry_trial_id: RegradeRoot(
+                        trial=cast(Any, src_trial),
+                        source_agent_job_id=None,
+                        cyclic=manual_cyclic,
+                    )
+                }
+            ),
+        )
+
+    tasks_by_id = {
+        src_task_id: SimpleNamespace(task_id=src_task_id, archive_digest="sha256:src"),
+        retry_task_id: SimpleNamespace(
+            task_id=retry_task_id, archive_digest="sha256:retry"
+        ),
+    }
+
+    async def fake_display(_session: Any, task: Any) -> Any:
+        """Original task declares `live_log`; retry task declares only when asked."""
+        if task.task_id == src_task_id or retry_task_declares_log:
+            return ("", TOML, None)
+        return ("", "", None)
+
+    monkeypatch.setattr(
+        "ge_api.services.task_display.stored_task_display", fake_display
+    )
+    scrub_fn = lambda text: text.replace(SECRET, "[masked-secret]")  # noqa: E731
+    monkeypatch.setattr(
+        ta, "build_run_scrubber_for_job", AsyncMock(return_value=scrub_fn)
+    )
+
+    readable_jobs: set[Any] = {other_job_id}
+    if retry_readable:
+        readable_jobs.add(retry_job_id)
+    if source_readable:
+        readable_jobs.add(src_job_id)
+
+    session = _SqlRetrySession(
+        principal=principal,
+        trials_by_id=trials_by_id,
+        jobs_by_id=jobs_by_id,
+        tasks_by_id=tasks_by_id,
+        phases_by_job=phases_by_job,
+        readable_jobs=readable_jobs,
+    )
+
+    async def lane_storage(_job: Any, _phase: str) -> Any:
+        """Return the recording storage for every lane phase."""
+        return storage
+
+    return {
+        "session": session,
+        "storage": storage,
+        "lane_storage": lane_storage,
+        "retry_trial": retry_trial,
+        "src_trial": src_trial,
+        "src_agent_digest": src_agent_digest,
+        "src_root_digest": src_root_digest,
+        "grader_digest": grader_digest,
+    }
+
+
+def _assert_grader_files_usable(resolved: ta.ResolvedTrialArtifacts) -> None:
+    """Confirm retry transcripts, grader logs, verifier, and outputs stay usable."""
+    rows, _ = ta.artifact_page(resolved, "", outputs=False)
+    names = {row.name for row in rows}
+    assert {
+        "agent/lead/trajectory.json",
+        "harbor.log",
+        "verifier/reward-details.json",
+    } <= names
+    traj = ta.read_artifact(resolved, "agent/lead/trajectory.json")
+    assert traj is not None and "grader-copy" in traj.text
+    harbor = ta.read_artifact(resolved, "harbor.log")
+    assert harbor is not None and "RETRY_GRADER_HARBOR_LOG" in harbor.text
+    out_rows, _ = ta.artifact_page(resolved, "", outputs=True)
+    assert "artifacts/report.txt" in [row.name for row in out_rows]
+    out = ta.read_artifact(resolved, "artifacts/report.txt")
+    assert out is not None and "GRADER_OUTPUT_REPORT" in out.text
+
+
+@pytest.mark.parametrize("with_secrets", [False, True], ids=["lookup", "job-supplied"])
+async def test_auto_retry_with_proven_persisted_source_reads_original_log_both_paths(
+    monkeypatch, with_secrets
+):
+    """Automatic retry with proven persisted source serves original combined log via
+    original task version on both job-supplied and lookup paths."""
+    owner = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+    fx = _retry_fixture(monkeypatch, principal=owner)
+    resolved = await ta.resolve_trial_artifacts(
+        cast(Any, fx["session"]),
+        owner,
+        fx["retry_trial"].trial_id,
+        lane_output_storage=fx["lane_storage"],
+        secrets=cast(Any, object()) if with_secrets else None,
+        task_storage=cast(Any, object()),
+    )
+    assert resolved is not None
+    try:
+        assert resolved.task_log == LOG
+        rows, _ = ta.artifact_page(resolved, "", outputs=False)
+        assert (LOG, "task-log") in [(row.name, row.kind) for row in rows]
+        preview = ta.read_artifact(resolved, LOG)
+        download = ta.open_artifact_download(resolved, LOG)
+        assert preview is not None and download is not None
+        whole = "".join(cast(Any, download.chunks))
+        for body in (preview.text, whole):
+            assert "planner  says  Start." in body
+            assert "GRADER_DECOY_LOG" not in body
+            assert SECRET not in body
+        _assert_grader_files_usable(resolved)
+        acl_queries = [
+            q for q in fx["session"].sql_log if "FROM trials JOIN job_submissions" in q
+        ]
+        assert len(acl_queries) == 2
+        for acl_sql in acl_queries:
+            assert "trials.trial_id =" in acl_sql
+            assert "trials.job_id =" in acl_sql
+            assert "trials.owner_only" in acl_sql
+            assert "campaign_tasks" not in acl_sql
+            assert "campaigns" not in acl_sql
+        if with_secrets:
+            assert fx["session"].execute_job_calls == 0
+        else:
+            assert fx["session"].execute_job_calls == 1
+    finally:
+        await resolved.aclose()
+
+
+@pytest.mark.parametrize("with_secrets", [False, True], ids=["lookup", "job-supplied"])
+@pytest.mark.parametrize(
+    ("case", "opts"),
+    [
+        ("retry-denied", {"retry_readable": False}),
+        ("source-denied", {"source_readable": False}),
+        (
+            "source-owner-only-admin",
+            {
+                "principal": Principal(user_id="admin", role=Role.ADMIN),
+                "source_owner_only": True,
+            },
+        ),
+        (
+            "retry-owner-only-admin",
+            {
+                "principal": Principal(user_id="admin", role=Role.ADMIN),
+                "retry_owner_only": True,
+            },
+        ),
+        ("mismatched-source-job-trial-id", {"source_trial_wrong_job": True}),
+        ("self-reference", {"source_agent_job_id_mode": "self", "provenance": "self"}),
+        ("no-source-trial-row", {"source_trial_exists": False}),
+        (
+            "unknown-provenance",
+            {"provenance": {"outcome": "unknown", "trial_id": str(uuid4())}},
+        ),
+        (
+            "multi-trial-provenance",
+            {"provenance": {"outcome": "unknown", "trial_id": None}},
+        ),
+        (
+            "failed-provenance",
+            {"provenance": {"outcome": "failed", "trial_id": str(uuid4())}},
+        ),
+        (
+            "external-ref-alone",
+            {"source_agent_job_id_mode": "none", "provenance": None},
+        ),
+    ],
+)
+async def test_auto_retry_denials_and_mismatches_withhold_log_without_opening_source(
+    monkeypatch, with_secrets, case, opts
+):
+    """Unauthorized, missing, mismatched, unproven, or external_ref-only retries never
+    open source storage or serve grader decoys, while keeping grader files usable."""
+    principal = opts.get("principal", Principal(user_id="owner", role=Role.CONTRIBUTOR))
+    fixture_opts = {k: v for k, v in opts.items() if k != "principal"}
+    fx = _retry_fixture(
+        monkeypatch,
+        principal=principal,
+        retry_task_declares_log=True,
+        **fixture_opts,
+    )
+    resolved = await ta.resolve_trial_artifacts(
+        cast(Any, fx["session"]),
+        principal,
+        fx["retry_trial"].trial_id,
+        lane_output_storage=fx["lane_storage"],
+        secrets=cast(Any, object()) if with_secrets else None,
+        task_storage=cast(Any, object()),
+    )
+    if case == "retry-owner-only-admin":
+        assert resolved is None
+        assert fx["src_agent_digest"] not in fx["storage"].opened_digests
+        return
+    assert resolved is not None
+    try:
+        assert resolved.task_log is None
+        rows, _ = ta.artifact_page(resolved, "", outputs=False)
+        assert LOG not in [row.name for row in rows]
+        assert ta.read_artifact(resolved, LOG) is None
+        assert ta.open_artifact_download(resolved, LOG) is None
+        assert fx["src_agent_digest"] not in fx["storage"].opened_digests
+        assert fx["src_root_digest"] not in fx["storage"].opened_digests
+        _assert_grader_files_usable(resolved)
+    finally:
+        await resolved.aclose()
+
+
+@pytest.mark.parametrize("with_secrets", [False, True], ids=["lookup", "job-supplied"])
+@pytest.mark.parametrize("mode", ["missing", "outage"])
+async def test_auto_retry_missing_or_unavailable_source_storage_keeps_grader_files(
+    monkeypatch, with_secrets, mode
+):
+    """Missing source storage withholds the log without grader substitute; source
+    storage outage preserves listings and raises 503 on direct log reads."""
+    owner = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+    fx = _retry_fixture(monkeypatch, principal=owner, source_storage_mode=mode)
+    resolved = await ta.resolve_trial_artifacts(
+        cast(Any, fx["session"]),
+        owner,
+        fx["retry_trial"].trial_id,
+        lane_output_storage=fx["lane_storage"],
+        secrets=cast(Any, object()) if with_secrets else None,
+        task_storage=cast(Any, object()),
+    )
+    assert resolved is not None
+    try:
+        rows, _ = ta.artifact_page(resolved, "", outputs=False)
+        assert LOG not in [row.name for row in rows]
+        _assert_grader_files_usable(resolved)
+        if mode == "missing":
+            assert ta.read_artifact(resolved, LOG) is None
+            assert ta.open_artifact_download(resolved, LOG) is None
+        else:
+            with pytest.raises(ta.LaneOutputUnavailable):
+                ta.read_artifact(resolved, LOG)
+            with pytest.raises(ta.LaneOutputUnavailable):
+                ta.open_artifact_download(resolved, LOG)
+    finally:
+        await resolved.aclose()
+
+
+@pytest.mark.parametrize("with_secrets", [False, True], ids=["lookup", "job-supplied"])
+@pytest.mark.parametrize(
+    ("case", "opts", "allowed"),
+    [
+        ("allowed", {}, True),
+        ("cyclic", {"manual_cyclic": True}, False),
+        ("scrubber-uncovered", {"manual_scrubber_matches": False}, False),
+        (
+            "unproven-root",
+            {"provenance": {"outcome": "unknown", "trial_id": str(uuid4())}},
+            False,
+        ),
+        (
+            "mismatched-own-provenance",
+            {
+                "manual_own_provenance": {
+                    "outcome": "succeeded",
+                    "trial_id": str(uuid4()),
+                }
+            },
+            False,
+        ),
+        ("source-denied", {"source_readable": False}, False),
+    ],
+)
+async def test_manual_atop_auto_checks_cycle_provenance_scrubber_and_acl(
+    monkeypatch, with_secrets, case, opts, allowed
+):
+    """Manual retry atop automatic retry checks cycle, original provenance, scrubber
+    coverage, and source permissions before opening source storage."""
+    owner = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+    fx = _retry_fixture(monkeypatch, principal=owner, manual_atop_auto=True, **opts)
+    resolved = await ta.resolve_trial_artifacts(
+        cast(Any, fx["session"]),
+        owner,
+        fx["retry_trial"].trial_id,
+        lane_output_storage=fx["lane_storage"],
+        secrets=cast(Any, object()) if with_secrets else None,
+        task_storage=cast(Any, object()),
+    )
+    assert resolved is not None
+    try:
+        rows, _ = ta.artifact_page(resolved, "", outputs=False)
+        assert (LOG in [row.name for row in rows]) is allowed
+        _assert_grader_files_usable(resolved)
+        if allowed:
+            preview = ta.read_artifact(resolved, LOG)
+            assert preview is not None and "planner  says  Start." in preview.text
+            assert SECRET not in preview.text
+        else:
+            assert ta.read_artifact(resolved, LOG) is None
+            assert fx["src_agent_digest"] not in fx["storage"].opened_digests
+    finally:
+        await resolved.aclose()
+
+
+async def test_auto_retry_mismatched_supplied_job_falls_back_to_lookup(monkeypatch):
+    """A supplied job whose job_id does not match trial falls back to DB lookup."""
+    owner = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+    fx = _retry_fixture(monkeypatch, principal=owner)
+    wrong_job = SimpleNamespace(
+        job_id=uuid4(),
+        retry_of_trial_id=None,
+        source_agent_job_id=None,
+        source_agent_provenance=None,
+        external_ref=None,
+    )
+    found = await ta._log_trial(
+        cast(Any, fx["session"]), owner, fx["retry_trial"], job=cast(Any, wrong_job)
+    )
+    assert found is fx["src_trial"]
+    assert fx["session"].execute_job_calls == 1
+
+
+@pytest.mark.parametrize("with_secrets", [False, True], ids=["lookup", "job-supplied"])
+@pytest.mark.parametrize("mode", ["direct-split-vm", "plain-manual"])
+async def test_direct_and_manual_controls_preserved_with_recording_storage(
+    monkeypatch, with_secrets, mode
+):
+    """Direct split-VM runs and plain manual retries keep reading their combined log."""
+    import json
+
+    owner = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+    if mode == "plain-manual":
+        fx = _retry_fixture(monkeypatch, principal=owner, retry_of_trial_id=uuid4())
+        target_id = fx["retry_trial"].trial_id
+    else:
+        fx = _retry_fixture(monkeypatch, principal=owner)
+        src_job = fx["session"].jobs_by_id[fx["src_trial"].job_id]
+        src_job.external_ref = json.dumps(
+            {"agent": {"output_digest": fx["src_agent_digest"]}}
+        )
+        target_id = fx["src_trial"].trial_id
+    resolved = await ta.resolve_trial_artifacts(
+        cast(Any, fx["session"]),
+        owner,
+        target_id,
+        lane_output_storage=fx["lane_storage"],
+        secrets=cast(Any, object()) if with_secrets else None,
+        task_storage=cast(Any, object()),
+    )
+    assert resolved is not None
+    try:
+        assert resolved.task_log == LOG
+        preview = ta.read_artifact(resolved, LOG)
+        assert preview is not None and "planner  says  Start." in preview.text
+        assert SECRET not in preview.text
+    finally:
+        await resolved.aclose()

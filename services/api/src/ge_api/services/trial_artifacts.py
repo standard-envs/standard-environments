@@ -827,8 +827,8 @@ async def _readable_log_trial(
     trial_id: UUID,
     job_id: UUID | None,
 ) -> Trial | None:
-    """Return *trial_id* only when *principal* passes trial privacy and the run-log
-    ACL (`job_logs_readable_to`), never campaign-board or public-task trace grants."""
+    """Return *trial_id* of *job_id* only when *principal* passes trial privacy and
+    the run-log ACL (`job_logs_readable_to`), never board or public-task grants."""
     from ge_api.services.visibility import job_logs_readable_to, trial_evidence_allowed
 
     if job_id is None:
@@ -839,10 +839,48 @@ async def _readable_log_trial(
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .where(
             Trial.trial_id == trial_id,
+            Trial.job_id == job_id,
             trial_evidence_allowed(principal),
             job_logs_readable_to(principal, asked),
         )
     )
+
+
+def _external_ref_has_regrade_source(external_ref: str | None) -> bool:
+    """Whether *external_ref* names a regrade source job on its own."""
+    if not external_ref:
+        return False
+    try:
+        parsed = json.loads(external_ref)
+    except (ValueError, TypeError):
+        return False
+    return isinstance(parsed, dict) and bool(parsed.get("regrade_source_job_id"))
+
+
+async def _proven_log_trial(
+    session: AsyncSession,
+    principal: Principal,
+    trial: Trial,
+    source_job_id: UUID,
+    provenance: Mapping[str, Any] | None,
+    *,
+    root_trial: Trial | None = None,
+) -> Trial | None:
+    """Return the persisted source trial proven by *provenance* when *principal* may
+    read that exact `(source_job_id, trial_id)` run's logs, else None."""
+    from ge_api.services.regrade import proven_source_identity
+
+    identity = proven_source_identity(source_job_id, provenance)
+    if identity is None:
+        return None
+    proven_job_id, proven_trial_id = identity
+    excluded = (trial,) if root_trial is None else (trial, root_trial)
+    if any(
+        proven_job_id == other.job_id or proven_trial_id == other.trial_id
+        for other in excluded
+    ):
+        return None
+    return await _readable_log_trial(session, principal, proven_trial_id, proven_job_id)
 
 
 async def _log_trial(
@@ -852,30 +890,74 @@ async def _log_trial(
     *,
     job: JobSubmission | None = None,
 ) -> Trial | None:
-    """The trial whose run wrote *trial*'s log: a regrade's graded root when *principal*
-    may read both runs, else *trial* when *principal* may read its run."""
-    from ge_api.services.regrade import resolve_regrade_roots
+    """The trial whose run wrote *trial*'s log: a regrade's graded root or proven
+    source trial when *principal* may read both runs, else *trial* for a direct run."""
+    from ge_api.services.regrade import proven_source_identity, resolve_regrade_roots
 
     if (
         await _readable_log_trial(session, principal, trial.trial_id, trial.job_id)
         is None
     ):
         return None
-    graded = (
-        job.retry_of_trial_id
-        if job is not None
-        else await session.scalar(
-            sa.select(JobSubmission.retry_of_trial_id).where(
-                JobSubmission.job_id == trial.job_id
+    if job is not None and job.job_id == trial.job_id:
+        graded = job.retry_of_trial_id
+        source_job_id = job.source_agent_job_id
+        provenance = job.source_agent_provenance
+        external_ref = job.external_ref
+    else:
+        row = (
+            await session.execute(
+                sa.select(
+                    JobSubmission.retry_of_trial_id,
+                    JobSubmission.source_agent_job_id,
+                    JobSubmission.source_agent_provenance,
+                    JobSubmission.external_ref,
+                ).where(JobSubmission.job_id == trial.job_id)
             )
-        )
-    )
+        ).one_or_none()
+        if row is None:
+            return None
+        graded, source_job_id, provenance, external_ref = row
     if graded is None:
+        if source_job_id is not None:
+            return await _proven_log_trial(
+                session, principal, trial, source_job_id, provenance
+            )
+        if _external_ref_has_regrade_source(external_ref):
+            return None
         return trial
     roots = await resolve_regrade_roots(session, [trial], check_source=False)
-    root_trial = roots[trial.trial_id].trial
+    root = roots[trial.trial_id]
+    if root.cyclic:
+        return None
+    root_trial = root.trial
+    if root.source_agent_job_id is not None:
+        # Only return an original log that `build_run_scrubber_for_job` also scrubs.
+        if source_job_id != root.source_agent_job_id:
+            return None
+        root_provenance = (
+            provenance
+            if root_trial.trial_id == trial.trial_id
+            else await session.scalar(
+                sa.select(JobSubmission.source_agent_provenance).where(
+                    JobSubmission.job_id == root_trial.job_id
+                )
+            )
+        )
+        if provenance is not None and proven_source_identity(
+            source_job_id, provenance
+        ) != proven_source_identity(root.source_agent_job_id, root_provenance):
+            return None
+        return await _proven_log_trial(
+            session,
+            principal,
+            trial,
+            root.source_agent_job_id,
+            root_provenance,
+            root_trial=root_trial,
+        )
     if root_trial.trial_id == trial.trial_id:
-        return trial
+        return None
     return await _readable_log_trial(
         session, principal, root_trial.trial_id, root_trial.job_id
     )

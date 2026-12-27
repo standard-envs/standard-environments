@@ -73,7 +73,7 @@ new kind.
 | What the task page opens on | The log, while the run is live and after it has ended, also on a reload. A run that ended with no line in its log opens on `Logs` when it failed, else on `Transcript`. |
 | When the run ends | A tab that is open keeps its text and the reader's place, also when the run fails. Its stream brings the last lines and closes, and the page opens no second one. If that stream was lost, the tab reads the stored trial's log, as one opened after the end does. If the run failed before the log had a line, the page opens `Logs`. |
 | After the end | The tab is named `Combined log`, so it is not mistaken for `Logs`. Opened then, it reads the stored file and offers it as a download. A file that one read of the API returns whole (4 MiB) shows from its first line. A larger one opens with its last 4 MiB, says so, and has a `Show the whole log` button that loads all of it. A run that stored no such file, or an empty one, replays its stream, which is kept where live previews are kept: in the lane's bucket, or in the stored run folder of a Docker run. If the list of the run's files cannot be read, the tab shows the error and `Retry`, and replays nothing. The trial page shows the stored file under `combined log`, and nothing there when there is none. |
-| A regrade | Its pages show the log of the run it graded, when the reader may read both runs. The grader's own run stores none. Once the regrade has ended, its own file list says whether the task page has the tab, because the graded run may be of another version, which names a log when this one does not, or the reverse. |
+| A regrade | Its pages show the log of the run it graded when the reader passes `job_logs_readable_to` and `trial_evidence_allowed` on both runs for the exact `(job_id, trial_id)` pair (`_readable_log_trial`). Manual retries walk `retry_of_trial_id`; automatic grading retries (and non-cyclic manual retries atop them whose `source_agent_job_id` matches the root so `build_run_scrubber_for_job` covers it, with matching provenance) resolve a persisted source `Trial` only via `proven_source_identity(source_agent_job_id, source_agent_provenance)`, never from retry `external_ref` alone or the grader tree. The grader's own run stores none. Once the regrade has ended, its own file list says whether the task page has the tab, because the graded run may be of another version, which names a log when this one does not, or the reverse. |
 | A run graded on a machine of its own | Its log is read from the agent phase's tree. The grader's tree holds none. |
 
 ## What the page knows about a line
@@ -98,6 +98,8 @@ filter needs only the source.
 - **A task with `[[steps]]`.** The live preview reads no step's log folder, for any agent,
   and after the end only a file in the trial's own folder is read.
 - **The output of a second container,** unless the task writes it to the file.
-- **A saved group's automatic grading retry.** It names its source job and no trial, so its
-  pages show no log.
+- **An automatic grading retry without a verified persisted source trial.** Automatic
+  retries whose `source_agent_provenance` is absent, unknown, failed, or multi-trial
+  (`trial_id` null), or whose verified source has no persisted `Trial` row (such as a
+  no-trial Batch source), show no combined log and never fall back to the grader tree.
 - **The draft page.** It shows no live transcript of any run.

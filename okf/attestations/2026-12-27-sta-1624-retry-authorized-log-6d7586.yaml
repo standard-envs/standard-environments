@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "agent3/sta-1624-retry-authorized-log"
+  at: "2026-12-27T09:33:06.864815Z"
+  kind: reread
+  status: pass
+  method: "Read A regrade row (L77) and What it leaves out (L95-105) against trial_artifacts.py (_readable_log_trial L824-846, _external_ref_has_regrade_source L849-857, _proven_log_trial L860-881, _log_trial L884-961, _attach_task_log L799-821), regrade.py (proven_source_identity L102-107), and job_logs.py (_build_run_scrubber L534-549). Other rows were not re-read."
+  details: "GROUP-RETRY-LOG (STA-1624): automatic grading retries with proven persisted source trials resolve original combined log under exact (job_id, trial_id) non-board run-log ACL."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent3/sta-1624-retry-authorized-log"
+  at: "2026-12-27T09:33:08.434858Z"
+  kind: reread
+  status: pass
+  method: "Read What a team run shows regrade and Not covered paragraphs (L356-367) against trial_artifacts.py (_readable_log_trial L824-846, _external_ref_has_regrade_source L849-857, _proven_log_trial L860-881, _log_trial L884-961). The rest of the note was not re-read."
+  details: "GROUP-RETRY-LOG (STA-1624): updated regrade and Not covered clauses for proven persisted automatic retry combined log lookup."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent3/sta-1624-retry-authorized-log"
+  at: "2026-12-27T09:33:10.102837Z"
+  kind: reread
+  status: pass
+  method: "Read The agent phase folder task_log exception sentence (L1126-1131) against trial_artifacts.py (_readable_log_trial L824-846, _external_ref_has_regrade_source L849-857, _proven_log_trial L860-881, _log_trial L884-961). The rest of the note was not re-read."
+  details: "GROUP-RETRY-LOG (STA-1624): documented exact (job_id, trial_id) and proven_source_identity source lookup on agent-phase task_log reads."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent3/sta-1624-retry-authorized-log"
+  at: "2026-12-27T09:33:11.766223Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched full body after frontmatter (L250+) uncut for dataset-loading, agent phase, live_log, combined log, task_log, proven_source_identity, job_logs_readable_to, and _log_trial; only L259 cites dataset-loading-pipeline.md and zero hits mention task logs or _log_trial. The note was not re-read."
+  details: "GROUP-RETRY-LOG (STA-1624): dataset-loading-pipeline.md updated agent-phase task_log sentence for proven persisted automatic retry lookup."

@@ -355,14 +355,15 @@ ran, never a fixed name, and returns none for an imported trial whose version is
 as another kind keeps that kind and is not shown as the log. A version that names no log, a file that was not
 stored, one with no text and one over `MAX_SOURCE_BYTES` (512 MiB, for every trace) show no log, and no empty box
 on the trial page. A regrade shows the log of the
-run it graded when the reader may read both runs (`_log_trial`), since a grader's run stores none. A run graded on a
+run it graded when the reader passes `job_logs_readable_to` and `trial_evidence_allowed` for both runs on the exact `(job_id, trial_id)` pair (`_readable_log_trial`, `_log_trial`), since a grader's run stores none: manual retries walk `retry_of_trial_id`, while automatic grading retries (and non-cyclic manual retries atop them whose `source_agent_job_id` matches the root for scrubbing and whose provenance agrees) resolve a persisted source `Trial` only via `proven_source_identity` (`_proven_log_trial`), never from retry `external_ref` alone or the grader tree. A run graded on a
 machine of its own ships two trees, and its log is read from the agent phase's (`resolve_trial_artifacts`). Whoever may read
 the run's logs (`job_logs_readable_to` and `trial_evidence_allowed`, never campaign-board or public-task trace visibility grants) may read
 its log, masked by the run's credentials as every trace is; the rest of the run folder keeps its own
 rule. Without `task_log=true` no route names the log, so other readers of the list are unchanged.
 
 Not covered: a log inside a step's folder, for a task with `[[steps]]`; a team run whose version named no log, which
-shows its agents' transcripts only; and a saved group's automatic grading retry, which names its source job and no trial.
+shows its agents' transcripts only; and an automatic grading retry without a verified persisted source `Trial` row
+(absent, unknown, failed, or multi-trial provenance, or a no-trial source job).
 
 ### 5. The task page and its bundle files
 
