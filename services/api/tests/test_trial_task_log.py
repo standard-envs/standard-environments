@@ -1533,6 +1533,17 @@ class _SqlRetrySession:
         raise AssertionError(f"unexpected execute query: {sql}")
 
 
+SRC_AGENT_LOG = (
+    f"10:00:01  planner  says  Agent phase start.\n"
+    f"10:00:02  builder  runs  echo {SECRET}\n"
+)
+SRC_ROOT_LOG = (
+    f"10:00:01  planner  says  Root phase start.\n"
+    f"10:00:02  builder  runs  echo {SECRET}\n"
+)
+GRADER_DECOY_LOG = "GRADER_DECOY_LOG\n"
+
+
 def _retry_fixture(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -1547,14 +1558,14 @@ def _retry_fixture(
     retry_of_trial_id: Any = None,
     source_agent_job_id_mode: str = "source",
     include_retry_external_ref: bool = True,
-    source_storage_mode: str = "agent",
+    source_storage_mode: str = "agent-and-root",
     manual_atop_auto: bool = False,
     manual_cyclic: bool = False,
     manual_scrubber_matches: bool = True,
     manual_own_provenance: Any = "same",
     retry_task_declares_log: bool = False,
 ) -> dict[str, Any]:
-    """Assemble realistic source, retry, storage, and SQL-checking session fixtures."""
+    """Assemble distinct-phase source, retry, storage, and SQL session fixtures."""
     import json
 
     src_job_id, retry_job_id = uuid4(), uuid4()
@@ -1565,9 +1576,18 @@ def _retry_fixture(
     src_owner_id = owner_id if source_readable and not source_owner_only else "other"
     retry_owner_id = owner_id if retry_readable and not retry_owner_only else "other"
 
-    src_files = {LOG: TEXT, "agent/lead/trajectory.json": '{"src": true}'}
-    src_agent_digest, src_blobs = _pack_layered(src_job_id, "trial-a", src_files)
-    src_root_digest, src_root_blobs = _pack_layered(src_job_id, "trial-a", src_files)
+    src_agent_files = {
+        LOG: SRC_AGENT_LOG,
+        "agent/lead/trajectory.json": '{"src_phase": "agent"}',
+    }
+    src_root_files = {
+        LOG: SRC_ROOT_LOG,
+        "agent/lead/trajectory.json": '{"src_phase": "root"}',
+    }
+    src_agent_digest, src_blobs = _pack_layered(src_job_id, "trial-a", src_agent_files)
+    src_root_digest, src_root_blobs = _pack_layered(
+        src_job_id, "trial-a", src_root_files
+    )
     output_manifest = json.dumps(
         [
             {
@@ -1578,7 +1598,7 @@ def _retry_fixture(
         ]
     )
     grader_files = {
-        LOG: "GRADER_DECOY_LOG\n",
+        LOG: GRADER_DECOY_LOG,
         "agent/lead/trajectory.json": '{"steps": [{"message": "grader-copy"}]}',
         "verifier/reward-details.json": '{"reward": 1.0}',
         "artifacts/manifest.json": output_manifest,
@@ -1590,15 +1610,23 @@ def _retry_fixture(
         grader_files,
         job_files={"harbor.log": "RETRY_GRADER_HARBOR_LOG\n"},
     )
+    src_agent_log_digest = digest_bytes(SRC_AGENT_LOG.encode())
+    src_root_log_digest = digest_bytes(SRC_ROOT_LOG.encode())
+    grader_log_digest = digest_bytes(GRADER_DECOY_LOG.encode())
+    assert len({src_agent_digest, src_root_digest, grader_digest}) == 3
+    assert len({src_agent_log_digest, src_root_log_digest, grader_log_digest}) == 3
 
     all_blobs = {**grader_blobs}
     fail_digests: set[str] = set()
-    if source_storage_mode == "agent":
+    if source_storage_mode == "agent-and-root":
         all_blobs.update(src_blobs)
-    elif source_storage_mode == "root":
         all_blobs.update(src_root_blobs)
-    elif source_storage_mode == "outage":
+    elif source_storage_mode == "root-only":
+        all_blobs.update(src_root_blobs)
+    elif source_storage_mode == "agent-outage-with-root":
+        all_blobs.update(src_root_blobs)
         fail_digests.add(src_agent_digest)
+    elif source_storage_mode == "root-outage":
         fail_digests.add(src_root_digest)
 
     storage = _RecordingStorage(all_blobs, fail_digests=fail_digests)
@@ -1639,7 +1667,7 @@ def _retry_fixture(
         owner_only=source_owner_only,
         harbor_payload=(
             {"config": {"source_trial": {"path": f"/jobs/{src_job_id}/trial-a"}}}
-            if source_storage_mode in ("agent", "outage")
+            if source_storage_mode in ("agent-and-root", "agent-outage-with-root")
             else {}
         ),
     )
@@ -1701,12 +1729,11 @@ def _retry_fixture(
     phases_by_job: dict[Any, list[tuple[str, str | None]]] = {
         retry_job_id: [("grader", grader_digest)],
         src_job_id: (
-            [("agent", src_agent_digest)]
-            if source_storage_mode in ("agent", "outage")
-            else [("agent", src_agent_digest), ("grader", src_root_digest)]
-            if source_storage_mode == "missing"
+            [("agent", src_agent_digest), ("grader", src_root_digest)]
+            if source_storage_mode
+            in ("agent-and-root", "agent-outage-with-root", "missing")
             else [("grader", src_root_digest)]
-            if source_storage_mode == "root"
+            if source_storage_mode in ("root-only", "root-outage")
             else []
         ),
     }
@@ -1802,20 +1829,26 @@ def _retry_fixture(
         phases_by_job=phases_by_job,
         readable_jobs=readable_jobs,
     )
+    phase_requests: list[tuple[Any, str]] = []
 
-    async def lane_storage(_job: Any, _phase: str) -> Any:
-        """Return the recording storage for every lane phase."""
+    async def lane_storage(job_row: Any, phase: str) -> Any:
+        """Record *(job_id, phase)* and return the recording storage."""
+        phase_requests.append((job_row.job_id, phase))
         return storage
 
     return {
         "session": session,
         "storage": storage,
         "lane_storage": lane_storage,
+        "phase_requests": phase_requests,
         "retry_trial": retry_trial,
         "src_trial": src_trial,
         "src_agent_digest": src_agent_digest,
         "src_root_digest": src_root_digest,
         "grader_digest": grader_digest,
+        "src_agent_log_digest": src_agent_log_digest,
+        "src_root_log_digest": src_root_log_digest,
+        "grader_log_digest": grader_log_digest,
     }
 
 
@@ -1838,14 +1871,71 @@ def _assert_grader_files_usable(resolved: ta.ResolvedTrialArtifacts) -> None:
     assert out is not None and "GRADER_OUTPUT_REPORT" in out.text
 
 
+def _assert_selected_phase_log(
+    fx: dict[str, Any],
+    resolved: ta.ResolvedTrialArtifacts,
+    expected_phase: str,
+    *,
+    is_retry: bool = True,
+) -> None:
+    """Assert combined log content, masking, phase requests, and opened digests."""
+    assert resolved.task_log == LOG
+    rows, _ = ta.artifact_page(resolved, "", outputs=False)
+    assert (LOG, "task-log") in [(row.name, row.kind) for row in rows]
+    preview = ta.read_artifact(resolved, LOG)
+    download = ta.open_artifact_download(resolved, LOG)
+    assert preview is not None and download is not None
+    whole = "".join(cast(Any, download.chunks))
+    opened = fx["storage"].opened_digests
+    reqs = fx["phase_requests"]
+    src_job_id = fx["src_trial"].job_id
+    for body in (preview.text, whole):
+        assert "GRADER_DECOY_LOG" not in body
+        assert SECRET not in body
+        if expected_phase == "agent":
+            assert "Agent phase start." in body
+            assert "Root phase start." not in body
+        else:
+            assert "Root phase start." in body
+            assert "Agent phase start." not in body
+    assert fx["grader_log_digest"] not in opened
+    if expected_phase == "agent":
+        assert fx["src_agent_digest"] in opened
+        assert fx["src_agent_log_digest"] in opened
+        assert fx["src_root_log_digest"] not in opened
+        assert (src_job_id, "agent") in reqs
+        if is_retry:
+            assert fx["src_root_digest"] not in opened
+            assert (src_job_id, "grader") not in reqs
+    else:
+        assert fx["src_root_digest"] in opened
+        assert fx["src_root_log_digest"] in opened
+        assert fx["src_agent_digest"] not in opened
+        assert fx["src_agent_log_digest"] not in opened
+        assert (src_job_id, "grader") in reqs
+        assert (src_job_id, "agent") not in reqs
+
+
+def _assert_no_source_opened(fx: dict[str, Any]) -> None:
+    """Assert neither source phase manifest, source log blob, nor decoy log opened."""
+    opened = fx["storage"].opened_digests
+    assert fx["src_agent_digest"] not in opened
+    assert fx["src_root_digest"] not in opened
+    assert fx["src_agent_log_digest"] not in opened
+    assert fx["src_root_log_digest"] not in opened
+    assert fx["grader_log_digest"] not in opened
+    assert all(job_id != fx["src_trial"].job_id for job_id, _ in fx["phase_requests"])
+
+
 @pytest.mark.parametrize("with_secrets", [False, True], ids=["lookup", "job-supplied"])
+@pytest.mark.parametrize("source_mode", ["agent-and-root", "root-only"])
 async def test_auto_retry_with_proven_persisted_source_reads_original_log_both_paths(
-    monkeypatch, with_secrets
+    monkeypatch, with_secrets, source_mode
 ):
-    """Automatic retry with proven persisted source serves original combined log via
-    original task version on both job-supplied and lookup paths."""
+    """Automatic retry with proven persisted source serves distinct agent or root
+    phase log via original task version on both job-supplied and lookup paths."""
     owner = Principal(user_id="owner", role=Role.CONTRIBUTOR)
-    fx = _retry_fixture(monkeypatch, principal=owner)
+    fx = _retry_fixture(monkeypatch, principal=owner, source_storage_mode=source_mode)
     resolved = await ta.resolve_trial_artifacts(
         cast(Any, fx["session"]),
         owner,
@@ -1856,17 +1946,8 @@ async def test_auto_retry_with_proven_persisted_source_reads_original_log_both_p
     )
     assert resolved is not None
     try:
-        assert resolved.task_log == LOG
-        rows, _ = ta.artifact_page(resolved, "", outputs=False)
-        assert (LOG, "task-log") in [(row.name, row.kind) for row in rows]
-        preview = ta.read_artifact(resolved, LOG)
-        download = ta.open_artifact_download(resolved, LOG)
-        assert preview is not None and download is not None
-        whole = "".join(cast(Any, download.chunks))
-        for body in (preview.text, whole):
-            assert "planner  says  Start." in body
-            assert "GRADER_DECOY_LOG" not in body
-            assert SECRET not in body
+        expected_phase = "agent" if source_mode == "agent-and-root" else "root"
+        _assert_selected_phase_log(fx, resolved, expected_phase)
         _assert_grader_files_usable(resolved)
         acl_queries = [
             q for q in fx["session"].sql_log if "FROM trials JOIN job_submissions" in q
@@ -1950,7 +2031,7 @@ async def test_auto_retry_denials_and_mismatches_withhold_log_without_opening_so
     )
     if case == "retry-owner-only-admin":
         assert resolved is None
-        assert fx["src_agent_digest"] not in fx["storage"].opened_digests
+        _assert_no_source_opened(fx)
         return
     assert resolved is not None
     try:
@@ -1959,20 +2040,19 @@ async def test_auto_retry_denials_and_mismatches_withhold_log_without_opening_so
         assert LOG not in [row.name for row in rows]
         assert ta.read_artifact(resolved, LOG) is None
         assert ta.open_artifact_download(resolved, LOG) is None
-        assert fx["src_agent_digest"] not in fx["storage"].opened_digests
-        assert fx["src_root_digest"] not in fx["storage"].opened_digests
+        _assert_no_source_opened(fx)
         _assert_grader_files_usable(resolved)
     finally:
         await resolved.aclose()
 
 
 @pytest.mark.parametrize("with_secrets", [False, True], ids=["lookup", "job-supplied"])
-@pytest.mark.parametrize("mode", ["missing", "outage"])
+@pytest.mark.parametrize("mode", ["missing", "agent-outage-with-root", "root-outage"])
 async def test_auto_retry_missing_or_unavailable_source_storage_keeps_grader_files(
     monkeypatch, with_secrets, mode
 ):
     """Missing source storage withholds the log without grader substitute; source
-    storage outage preserves listings and raises 503 on direct log reads."""
+    phase outage keeps listings and raises 503 without falling back to another phase."""
     owner = Principal(user_id="owner", role=Role.CONTRIBUTOR)
     fx = _retry_fixture(monkeypatch, principal=owner, source_storage_mode=mode)
     resolved = await ta.resolve_trial_artifacts(
@@ -1988,10 +2068,21 @@ async def test_auto_retry_missing_or_unavailable_source_storage_keeps_grader_fil
         rows, _ = ta.artifact_page(resolved, "", outputs=False)
         assert LOG not in [row.name for row in rows]
         _assert_grader_files_usable(resolved)
+        assert fx["grader_log_digest"] not in fx["storage"].opened_digests
         if mode == "missing":
             assert ta.read_artifact(resolved, LOG) is None
             assert ta.open_artifact_download(resolved, LOG) is None
+            _assert_no_source_opened(fx)
         else:
+            if mode == "agent-outage-with-root":
+                assert fx["src_agent_digest"] in fx["storage"].opened_digests
+                assert fx["src_root_digest"] not in fx["storage"].opened_digests
+                assert fx["src_root_log_digest"] not in fx["storage"].opened_digests
+                assert (fx["src_trial"].job_id, "grader") not in fx["phase_requests"]
+            else:
+                assert fx["src_root_digest"] in fx["storage"].opened_digests
+                assert fx["src_agent_digest"] not in fx["storage"].opened_digests
+                assert (fx["src_trial"].job_id, "agent") not in fx["phase_requests"]
             with pytest.raises(ta.LaneOutputUnavailable):
                 ta.read_artifact(resolved, LOG)
             with pytest.raises(ta.LaneOutputUnavailable):
@@ -2004,7 +2095,8 @@ async def test_auto_retry_missing_or_unavailable_source_storage_keeps_grader_fil
 @pytest.mark.parametrize(
     ("case", "opts", "allowed"),
     [
-        ("allowed", {}, True),
+        ("allowed-agent-and-root", {"source_storage_mode": "agent-and-root"}, True),
+        ("allowed-root-only", {"source_storage_mode": "root-only"}, True),
         ("cyclic", {"manual_cyclic": True}, False),
         (
             "scrubber-uncovered",
@@ -2033,7 +2125,7 @@ async def test_manual_atop_auto_checks_cycle_provenance_scrubber_and_acl(
     monkeypatch, with_secrets, case, opts, allowed
 ):
     """Manual retry atop automatic retry checks cycle, original provenance, scrubber
-    coverage, and source permissions before opening source storage."""
+    coverage, and source permissions before opening distinct source phase storage."""
     owner = Principal(user_id="owner", role=Role.CONTRIBUTOR)
     fx = _retry_fixture(monkeypatch, principal=owner, manual_atop_auto=True, **opts)
     resolved = await ta.resolve_trial_artifacts(
@@ -2050,12 +2142,11 @@ async def test_manual_atop_auto_checks_cycle_provenance_scrubber_and_acl(
         assert (LOG in [row.name for row in rows]) is allowed
         _assert_grader_files_usable(resolved)
         if allowed:
-            preview = ta.read_artifact(resolved, LOG)
-            assert preview is not None and "planner  says  Start." in preview.text
-            assert SECRET not in preview.text
+            expected_phase = "root" if case == "allowed-root-only" else "agent"
+            _assert_selected_phase_log(fx, resolved, expected_phase)
         else:
             assert ta.read_artifact(resolved, LOG) is None
-            assert fx["src_agent_digest"] not in fx["storage"].opened_digests
+            _assert_no_source_opened(fx)
     finally:
         await resolved.aclose()
 
@@ -2079,24 +2170,45 @@ async def test_auto_retry_mismatched_supplied_job_falls_back_to_lookup(monkeypat
 
 
 @pytest.mark.parametrize("with_secrets", [False, True], ids=["lookup", "job-supplied"])
-@pytest.mark.parametrize("mode", ["direct-split-vm", "plain-manual"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "direct-split-vm",
+        "direct-root-only",
+        "plain-manual-agent-and-root",
+        "plain-manual-root-only",
+    ],
+)
 async def test_direct_and_manual_controls_preserved_with_recording_storage(
     monkeypatch, with_secrets, mode
 ):
-    """Direct split-VM runs and plain manual retries keep reading their combined log."""
+    """Direct split-VM/root-only runs and plain manual retries select their distinct
+    agent or root phase tree on both caller shapes."""
     import json
 
     owner = Principal(user_id="owner", role=Role.CONTRIBUTOR)
-    if mode == "plain-manual":
-        fx = _retry_fixture(monkeypatch, principal=owner, retry_of_trial_id=uuid4())
-        target_id = fx["retry_trial"].trial_id
-    else:
-        fx = _retry_fixture(monkeypatch, principal=owner)
-        src_job = fx["session"].jobs_by_id[fx["src_trial"].job_id]
-        src_job.external_ref = json.dumps(
-            {"agent": {"output_digest": fx["src_agent_digest"]}}
+    if mode.startswith("plain-manual"):
+        source_mode = "root-only" if mode.endswith("root-only") else "agent-and-root"
+        fx = _retry_fixture(
+            monkeypatch,
+            principal=owner,
+            retry_of_trial_id=uuid4(),
+            source_storage_mode=source_mode,
         )
+        target_id = fx["retry_trial"].trial_id
+        is_retry = True
+    else:
+        source_mode = "root-only" if mode == "direct-root-only" else "agent-and-root"
+        fx = _retry_fixture(
+            monkeypatch, principal=owner, source_storage_mode=source_mode
+        )
+        src_job = fx["session"].jobs_by_id[fx["src_trial"].job_id]
+        if source_mode == "agent-and-root":
+            src_job.external_ref = json.dumps(
+                {"agent": {"output_digest": fx["src_agent_digest"]}}
+            )
         target_id = fx["src_trial"].trial_id
+        is_retry = False
     resolved = await ta.resolve_trial_artifacts(
         cast(Any, fx["session"]),
         owner,
@@ -2107,9 +2219,13 @@ async def test_direct_and_manual_controls_preserved_with_recording_storage(
     )
     assert resolved is not None
     try:
-        assert resolved.task_log == LOG
-        preview = ta.read_artifact(resolved, LOG)
-        assert preview is not None and "planner  says  Start." in preview.text
-        assert SECRET not in preview.text
+        expected_phase = "root" if source_mode == "root-only" else "agent"
+        _assert_selected_phase_log(fx, resolved, expected_phase, is_retry=is_retry)
+        if is_retry:
+            _assert_grader_files_usable(resolved)
+        else:
+            traj = ta.read_artifact(resolved, "agent/lead/trajectory.json")
+            assert traj is not None and '"src_phase": "root"' in traj.text
+            assert (resolved.log_run is None) is (source_mode == "root-only")
     finally:
         await resolved.aclose()
