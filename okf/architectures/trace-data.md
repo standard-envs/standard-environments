@@ -1098,6 +1098,13 @@ The round's saved approval stays the same when the reader picks a different
 version. A successful comment reply replaces the summary with that reply's value,
 including absence, while the access and refresh rules apply to the whole round.
 
+On lane, custom and master plan pages (STA-1713), **Saved Markdown** uses the selected
+version's readable `plan_texts` entry from the same round document. The button shows
+the `<version>.md` filename and the UTF-8 byte count, including zero for saved empty
+text. It opens the saved string as preformatted text. Withheld or missing text has
+no button. The preview closes on version, round or viewer changes, on a change
+between owner and shared access, and when the existing access checks hide the plan.
+
 The selected round GET can add `round_repository` with the stored `full_name`,
 `folder` and `commit` (STA-1641). The signed read uses the caller's current workflow
 access, and the service still decides which actions and drafts it returns. The app

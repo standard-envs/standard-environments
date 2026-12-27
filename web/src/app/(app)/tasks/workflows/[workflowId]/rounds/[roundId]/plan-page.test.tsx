@@ -526,13 +526,17 @@ it("distinguishes a zero index from missing plan text and missing counts", async
   const made = app({ body: { ...body, details } });
   renderPlan();
   expect(await screen.findByText(/Report index/)).toHaveTextContent("0 entries · 0 items · 0 missing");
+  await userEvent.click(screen.getByRole("button", { name: /^Saved Markdown/ }));
   made.read = { body: { ...body, details, plan_texts: [] } };
   await notice(made);
   expect(await screen.findByText("Plan text unavailable.")).toBeVisible();
   expect(screen.queryByText(/Report index/)).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Saved Markdown/ })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Saved Markdown source" })).toBeNull();
   made.read = { body };
   await notice(made);
   expect(await screen.findByText("A short plan.")).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Saved Markdown/ })).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText(/Report index/)).toBeNull();
 });
 
@@ -567,6 +571,94 @@ it("joins a comment reply by round and drops missing fields on the next notice",
   expect(screen.queryByText(/plan version, not approved|Saved goal|Report index|Plan ready for review/)).toBeNull();
 });
 
+it("opens the exact saved Markdown with its UTF-8 byte count", async () => {
+  const text = "\n# Café 🚀\r\n<strong>literal</strong>  \t\r\n";
+  const made = app({ body: roundDoc({ texts: [text], points: [[]] }) });
+  renderPlan();
+
+  const button = await screen.findByRole("button", { name: "Saved Markdown · 1.md (44 bytes)" });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  button.focus();
+  await userEvent.keyboard("{Enter}");
+
+  const source = screen.getByRole("region", { name: "Saved Markdown source" });
+  expect(source.textContent).toBe(text);
+  expect(source.querySelector("strong")).toBeNull();
+  expect(button).toHaveAttribute("aria-expanded", "true");
+  await userEvent.keyboard(" ");
+  expect(screen.queryByRole("region", { name: "Saved Markdown source" })).toBeNull();
+  expect(made.reads).toBe(1);
+  expect(made.saves).toHaveLength(0);
+});
+
+it("closes when the shown version changes and can open an empty saved version", async () => {
+  const made = app({ body: roundDoc({ texts: ["", "Older words.", "Current words."], points: [[], [], []] }) });
+  renderPlan();
+
+  await userEvent.click(await screen.findByRole("button", { name: "Saved Markdown · 3.md (14 bytes)" }));
+  const compare = screen.getByRole("combobox", { name: "Compare with" });
+  await userEvent.selectOptions(compare, "1");
+  expect(screen.getByRole("region", { name: "Saved Markdown source" }).textContent).toBe("Current words.");
+
+  const show = screen.getByRole("combobox", { name: "Show version" });
+  await userEvent.selectOptions(show, "1");
+  const empty = screen.getByRole("button", { name: "Saved Markdown · 1.md (0 bytes)" });
+  expect(empty).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("region", { name: "Saved Markdown source" })).toBeNull();
+  await userEvent.click(empty);
+  expect(screen.getByRole("region", { name: "Saved Markdown source" }).textContent).toBe("");
+
+  await userEvent.selectOptions(show, "3");
+  expect(screen.getByRole("button", { name: "Saved Markdown · 3.md (14 bytes)" })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("combobox", { name: "Compare with" })).toHaveValue("1");
+  expect(made.reads).toBe(1);
+  expect(made.saves).toHaveLength(0);
+});
+
+it("toggles the preview without replacing an unsaved comment box", async () => {
+  const user = userEvent.setup();
+  const made = app();
+  renderPlan();
+  const typing = await openBox(user, "R2");
+  await user.type(typing, "unsaved comment");
+
+  const button = screen.getByRole("button", { name: /^Saved Markdown/ });
+  fireEvent.click(button);
+  expect(screen.getByRole("region", { name: "Saved Markdown source" }).textContent).toBe(planText());
+  fireEvent.click(button);
+  expect(await box("R2")).toBe(typing);
+  expect(typing).toHaveValue("unsaved comment");
+  expect(made.reads).toBe(1);
+  expect(made.saves).toHaveLength(0);
+});
+
+it("closes the preview when ownership or the round changes", async () => {
+  app();
+  const view = renderPlan();
+  const name = /^Saved Markdown · 1\.md/;
+  await userEvent.click(await screen.findByRole("button", { name }));
+
+  folder({ owner: "other" });
+  act(() => emitChange([`trace_folder:${WF}`]));
+  await waitFor(() => expect(screen.getByRole("button", { name })).toHaveAttribute("aria-expanded", "false"));
+  expect(screen.queryByRole("region", { name: "Saved Markdown source" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name }));
+
+  const nextRound = "shop-web-2";
+  const next = roundDoc({ actions: [], texts: ["Another round."], points: [[]] });
+  next.rounds[0].id = nextRound;
+  next.plans[0].round = nextRound;
+  next.plan_texts[0].round = nextRound;
+  vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(next)));
+  view.rerender(<PlanPageView workflowId={WF} roundId={nextRound} />);
+
+  const button = await screen.findByRole("button", { name: "Saved Markdown · 1.md (14 bytes)" });
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("region", { name: "Saved Markdown source" })).toBeNull();
+  await userEvent.click(button);
+  expect(screen.getByRole("region", { name: "Saved Markdown source" }).textContent).toBe("Another round.");
+});
+
 it("keeps a withheld latest version separate from an earlier visible one", async () => {
   const body = roundDoc({ texts: [planText(), "Withheld"], withheld: { 2: "Version kept back." } });
   app({ body: {
@@ -599,6 +691,7 @@ it.each([USER, "other"])("keeps the approval on withheld v3 when the reader sele
   renderPlanFrom(true);
   const reason = await screen.findByText("Version kept back.");
   expect(reason).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Saved Markdown/ })).toBeNull();
   expect(screen.getByText(summary)).toBeVisible();
   expect(screen.queryByText(/Version 3 is approved\.|Text of R1\.|Report index/)).toBeNull();
   expect(screen.getByRole("heading", { name: "Build" })).toBeVisible();
@@ -608,8 +701,13 @@ it.each([USER, "other"])("keeps the approval on withheld v3 when the reader sele
   expect(show).toHaveValue("3");
   await userEvent.selectOptions(show, "1");
   expect(screen.getByText("Text of R1.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /^Saved Markdown · 1\.md/ }));
+  expect(screen.getByRole("region", { name: "Saved Markdown source" }).textContent).toBe(planText());
   expect(screen.getByText(summary)).toBeVisible();
   expect(screen.queryByText(/Version kept back|Report index/)).toBeNull();
+  await userEvent.selectOptions(show, "3");
+  expect(screen.queryByRole("button", { name: /^Saved Markdown/ })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Saved Markdown source" })).toBeNull();
   expect(made.reads).toBe(1);
   expect(made.saves).toHaveLength(0);
 });
@@ -654,10 +752,13 @@ it.each([401, 403, 404])("keeps a refused round hidden through a 503 until a suc
   const made = app({ body: { ...roundDoc(), detail_texts: [{ round: ROUND, title: "Revoked title" }] } });
   renderPlan();
   await point("R1");
+  await userEvent.click(screen.getByRole("button", { name: /^Saved Markdown/ }));
   made.read = { status, body: { detail: "Refused" } };
   await notice(made);
   await screen.findByText(/This plan was not found|Could not (load|refresh) this plan/);
   expect(screen.queryByText("Revoked title")).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Saved Markdown/ })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Saved Markdown source" })).toBeNull();
   made.read = { status: 503, body: { detail: "Unavailable" } };
   await notice(made);
   await screen.findByText(/Could not refresh this plan|Refinement is unavailable/);
@@ -665,6 +766,7 @@ it.each([401, 403, 404])("keeps a refused round hidden through a 503 until a suc
   made.read = { body: { ...roundDoc(), detail_texts: [{ round: ROUND, title: "Fresh title" }] } };
   await notice(made);
   expect(await screen.findByText("Fresh title")).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Saved Markdown/ })).toHaveAttribute("aria-expanded", "false");
 });
 
 it("does not let a late comment reply restore a revoked plan", async () => {

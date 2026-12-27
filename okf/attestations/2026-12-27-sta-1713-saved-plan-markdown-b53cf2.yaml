@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1713-saved-plan-markdown"
+  at: "2026-12-27T02:55:59.533451Z"
+  kind: reread
+  status: pass
+  method: "Read the changed plan-page, guide and ADR passages against PlanPageView, RoundView, Versions, SavedMarkdown, WorkflowFolder, keyRefusal, roundPlanOf and the Tasks seed. Other sections were outside this reread."
+  details: "The selected visible version can open as saved text, with its filename and UTF-8 byte count, on the existing plan page."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1713-saved-plan-markdown"
+  at: "2026-12-27T02:55:59.533451Z"
+  kind: reread
+  status: pass
+  method: "Read the changed plan-page, guide and ADR passages against PlanPageView, RoundView, Versions, SavedMarkdown, WorkflowFolder, keyRefusal, roundPlanOf and the Tasks seed. Other sections were outside this reread."
+  details: "The selected visible version can open as saved text, with its filename and UTF-8 byte count, on the existing plan page."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1713-saved-plan-markdown"
+  at: "2026-12-27T02:55:59.533451Z"
+  kind: reread
+  status: pass
+  method: "Read the changed plan-page, guide and ADR passages against PlanPageView, RoundView, Versions, SavedMarkdown, WorkflowFolder, keyRefusal, roundPlanOf and the Tasks seed. Other sections were outside this reread."
+  details: "The selected visible version can open as saved text, with its filename and UTF-8 byte count, on the existing plan page."

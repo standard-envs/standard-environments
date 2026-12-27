@@ -20,6 +20,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1652"
   - "https://linear.app/standard-environments/issue/STA-1657"
   - "https://linear.app/standard-environments/issue/STA-1709"
+  - "https://linear.app/standard-environments/issue/STA-1713"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -104,6 +105,11 @@ text (decisions 2–3).
 service's optional saved version count and approval summary from the round read
 and comment reply. The browser checks it against the round's saved plan metadata
 and displays the service's wording (decisions 2–3).
+
+[STA-1713](https://linear.app/standard-environments/issue/STA-1713) previews the
+selected version's saved Markdown from the existing signed round document.
+The browser displays the text as supplied and computes its UTF-8 byte count
+under the same workflow and round access checks as the plan reader (decisions 2–3).
 
 [STA-1652](https://linear.app/standard-environments/issue/STA-1652) draws Saved rounds
 on the workflow's Runs view from the service's tracker selection in the signed detail.

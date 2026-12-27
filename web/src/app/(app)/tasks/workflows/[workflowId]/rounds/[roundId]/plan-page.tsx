@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { counted, Failure, UNAVAILABLE, useSwitchedOn } from "@/components/workflow-refinement";
 import { RoundChip, RoundSteps } from "@/components/workflow-round";
@@ -233,6 +233,9 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
           </label>
         ) : null}
       </div>
+      {shown.text !== null ? (
+        <SavedMarkdown key={`${shown.version} ${owned}`} version={shown.version} text={shown.text} />
+      ) : null}
       {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-muted">Being revised.</p> : null}
       {data.problem !== null ? <ReasonLine reason={data.problem} workflowId={place.workflowId} /> : null}
       {data.approved !== null && data.planVersionSummary === undefined ? (
@@ -292,5 +295,31 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
         )}
       </PlanActions>
     </>
+  );
+}
+
+/** Open the selected version's saved text beside the plan reader. */
+function SavedMarkdown({ version, text }: { version: number; text: string }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const bytes = new TextEncoder().encode(text).length;
+
+  return (
+    <div className="space-y-2">
+      <button
+        type="button"
+        className="button-secondary"
+        aria-expanded={open}
+        aria-controls={id}
+        onClick={() => setOpen(!open)}
+      >
+        Saved Markdown · {version}.md ({counted(bytes, "byte")})
+      </button>
+      <div id={id} role="region" aria-label="Saved Markdown source" hidden={!open}>
+        {open ? (
+          <pre className="surface-card whitespace-pre-wrap p-3 font-mono text-[12px] [overflow-wrap:anywhere]">{text}</pre>
+        ) : null}
+      </div>
+    </div>
   );
 }
