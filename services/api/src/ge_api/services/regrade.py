@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
@@ -11,12 +12,14 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
+from tomlkit.exceptions import TOMLKitError
 
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.db.tables.harbor import Job, Trial
 from ge_api.db.tables.jobs import JobSubmission, RunnerHandle
 from ge_api.db.tables.tasks import Task
+from ge_api.services.bundles import restored_package_digest
 from ge_api.services.task_runtime import verifier_environment_mode
 from ge_api.services.task_storage import TaskStorageUnreachable, task_storage_reachable
 from ge_api.services.visibility import runnable_to, visible_to
@@ -25,9 +28,10 @@ from ge_cli_core.models.model_shapes import (
     is_cheaperinference_judge_route,
     is_self_hosted_judge_route,
 )
-from ge_core.bundle import read_bundle_files
+from ge_core.bundle import read_bundle_files, task_reference_digest
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     AttemptFailure,
@@ -47,9 +51,11 @@ from ge_core.harbor.regrade_policy import (
     source_agent_refusal,
     source_gateway_requests,
 )
+from ge_core.layer_manifest import LayerManifestError
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import REGRADE_ERROR
+from ge_core.storage_stream import TooLarge
 from ge_core.task_tree import NotFetched, StoredTreeCorrupt
 
 
@@ -183,6 +189,108 @@ def agent_phase_failure(payload: Mapping[str, Any]) -> AttemptFailure | None:
     return source_agent_trial_failure([payload])
 
 
+@dataclass(frozen=True, slots=True)
+class PackageCopySpec:
+    """Frozen inputs that reconstruct a `start_sh` job's disposable task copy."""
+
+    valid: bool
+    archive_digest: str | None = None
+    task_ref_digest: str | None = None
+    members_json: str | None = None
+
+    def members(self) -> dict[str, dict[str, Any]]:
+        """Decode the frozen member edits in their original key order."""
+        if not self.members_json:
+            return {}
+        loaded = json.loads(self.members_json)
+        return loaded if isinstance(loaded, dict) else {}
+
+
+def source_package_copy(
+    task_digest: str | None,
+    archive_digest: str | None,
+    config: Mapping[str, Any] | None,
+) -> PackageCopySpec | None:
+    """Return None for ordinary jobs, or a frozen package-copy spec for `start_sh`."""
+    if not isinstance(config, Mapping) or config.get(START_SH_KEY) is None:
+        return None
+    chosen = config.get(START_SH_KEY)
+    tasks = config.get("tasks")
+    ref_digest = (
+        task_reference_digest(tasks[0]["path"])
+        if isinstance(tasks, list)
+        and len(tasks) == 1
+        and isinstance(tasks[0], Mapping)
+        and isinstance(tasks[0].get("path"), str)
+        else None
+    )
+    if (
+        not isinstance(chosen, Mapping)
+        or task_digest is None
+        or not isinstance(archive_digest, str)
+        or not archive_digest
+        or ref_digest != archive_digest
+    ):
+        return PackageCopySpec(False, archive_digest, ref_digest)
+    raw_members = chosen.get("members")
+    if raw_members is None:
+        return PackageCopySpec(True, archive_digest, ref_digest, "{}")
+    if not isinstance(raw_members, Mapping) or any(
+        not isinstance(member, str)
+        or not isinstance(fields, Mapping)
+        or any(not isinstance(field, str) for field in fields)
+        for member, fields in raw_members.items()
+    ):
+        return PackageCopySpec(False, archive_digest, ref_digest)
+    try:
+        # Preserve insertion/JSONB key order: `tomlkit` appends new keys in order.
+        encoded = json.dumps(
+            raw_members, sort_keys=False, allow_nan=False, separators=(",", ":")
+        )
+    except (TypeError, ValueError):
+        return PackageCopySpec(False, archive_digest, ref_digest)
+    return PackageCopySpec(True, archive_digest, ref_digest, encoded)
+
+
+async def expected_source_task_digest(
+    task_digest: str | None,
+    package_copy: PackageCopySpec | None,
+    storage: ObjectStorage | None,
+) -> str | None:
+    """Expected agent lock digest: published for ordinary runs,
+    or rebuilt from the pinned archive for `start_sh`."""
+    if package_copy is None:
+        return task_digest
+    if (
+        task_digest is None
+        or storage is None
+        or not package_copy.valid
+        or package_copy.archive_digest is None
+    ):
+        return None
+    try:
+        with task_storage_reachable(storage):
+            return await restored_package_digest(
+                storage,
+                package_copy.archive_digest,
+                expected_stored_digest=task_digest,
+                members=package_copy.members(),
+            )
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        RecursionError,
+        NotFetched,
+        StoredTreeCorrupt,
+        LayerManifestError,
+        TooLarge,
+        TOMLKitError,
+    ):
+        return None
+
+
 async def source_agent_provenance(
     session: AsyncSession, source: JobSubmission, storage: ObjectStorage | None
 ) -> dict[str, Any] | None:
@@ -230,6 +338,11 @@ async def source_agent_provenance(
         (handle_row.provider, handle_row.handle) if handle_row is not None else None,
         task.digest if task is not None else None,
         storage,
+        package_copy=source_package_copy(
+            task.digest if task is not None else None,
+            task.archive_digest if task is not None else None,
+            source.harbor_job_config,
+        ),
     )
 
 
@@ -239,6 +352,8 @@ async def retained_agent_provenance(
     handle_row: tuple[str, str] | None,
     task_digest: str | None,
     storage: ObjectStorage,
+    *,
+    package_copy: PackageCopySpec | None = None,
 ) -> dict[str, Any]:
     """Classify a no-Trial Batch source's agent phase from storage alone, so a caller
     can read its rows, end the transaction, then wait on the tree."""
@@ -254,12 +369,17 @@ async def retained_agent_provenance(
             or handle.agent.output_digest != digest
         ):
             return {"outcome": "unknown", "trial_id": None}
+        expected_digest = await expected_source_task_digest(
+            task_digest, package_copy, storage
+        )
+        if expected_digest is None:
+            return {"outcome": "unknown", "trial_id": None}
         with task_storage_reachable(storage):
             tree = await load_phase_tree(
                 job_id, [(BatchPhase.AGENT, storage, digest)], handle_row[1]
             )
             result = await asyncio.to_thread(
-                attested_agent_trial, tree.root / str(job_id), job_id, task_digest
+                attested_agent_trial, tree.root / str(job_id), job_id, expected_digest
             )
         if result is None:
             return {"outcome": "unknown", "trial_id": None}

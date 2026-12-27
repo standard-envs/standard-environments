@@ -1274,7 +1274,28 @@ since in production they were mostly quotas that reset hours later.
   `result.json` whose read fails, or that is not JSON, also stores the errored grade.
   A grade with a verified (`succeeded`) source record skips this check, since the request
   already verified that source from its attested trial or by reading the answer and lock
-  (`retained_agent_provenance`), so a later failed read does not withhold it. For this
+  (`retained_agent_provenance`), so a later failed read does not withhold it. When the
+  source job ran a package's own `start.sh` (`harbor_job_config["start_sh"]` is not
+  `None`), both `retained_agent_provenance` and ingest's fallback lock check
+  (`_regrade_source_failure`) compare the agent `lock.json` against the expected digest
+  rebuilt in memory from the pinned `Task.archive_digest` (`bundles.restored_package_digest`
+  via `regrade.expected_source_task_digest`, STA-1727): the stored archive must match
+  `Task.digest`, `harbor_job_config["tasks"]` must hold one reference resolving to
+  `Task.archive_digest`, `team/launcher/start.sh` must exist as a file, `team/launcher/task/`
+  overrides must not collide with base files or directories or sit under a non-directory
+  `team/launcher/task`, `authored_package_task` strips package stamps, and
+  `start_sh._write_members` applies `start_sh.members` in its saved key order. Ingest
+  computes that `start_sh` digest before taking `FOR NO KEY UPDATE` on `job_submissions`
+  (`with_for_update(key_share=True)`, stored in `_SourceTaskSnapshot`) and re-reads the
+  source's relevant copy inputs (`JobSubmission.task_id`, `Task.digest`, and
+  `PackageCopySpec` from `Task.archive_digest`, `harbor_job_config["tasks"]`, and
+  `harbor_job_config["start_sh"]` including ordered `members`) under lock and in
+  post-commit `_recheck_replacement`, refusing any mismatch (including
+  package-to-ordinary or ordinary-to-package) with no storage read under lock; ordinary
+  jobs keep their fresh database read of `Task.digest`. Run-group retries include
+  `PackageCopySpec` in `_SourceProvenanceState` so a change between prefetch and retry
+  lock raises `SourceChangedDuringRead`; a launcher that changed the task tree further,
+  or any absent, mismatched, or malformed input, stays `unknown`. For this
   check, ingest reads the agent `lock.json` only for a job it applies to
   (`_checks_agent_lock`, before the tree read), so this read cannot fail the ingest of a
   verified grade or of a job that is not a source-only regrade. A local corpus import
