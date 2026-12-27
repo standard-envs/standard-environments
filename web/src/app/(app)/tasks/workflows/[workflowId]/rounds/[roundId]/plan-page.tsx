@@ -161,6 +161,7 @@ function RoundDetails({ data }: { data: RoundPlan }) {
           </div>
         ))}
       </dl>
+      {data.planVersionSummary && <p className="text-[12.5px] text-muted">{data.planVersionSummary}</p>}
       {data.approved === null && <RoundSteps stages={data.stages} />}
     </section>
   );
@@ -234,7 +235,9 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
       </div>
       {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-muted">Being revised.</p> : null}
       {data.problem !== null ? <ReasonLine reason={data.problem} workflowId={place.workflowId} /> : null}
-      {data.approved !== null ? <p className="text-[12.5px] text-muted">Version {data.approved} is approved.</p> : null}
+      {data.approved !== null && data.planVersionSummary === undefined ? (
+        <p className="text-[12.5px] text-muted">Version {data.approved} is approved.</p>
+      ) : null}
       {data.approved !== null ? <PlanBuild place={place} data={data} owned={owned} /> : null}
       {mode === "write" && unsent.length > 0 ? (
         <p className="text-[12.5px]">

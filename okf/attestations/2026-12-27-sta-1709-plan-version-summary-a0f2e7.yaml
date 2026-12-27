@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1709-plan-version-summary"
+  at: "2026-12-27T02:07:07.588493Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed round-plan and guide sections against roundDocumentSchema, roundPlanOf, PlanPageView, Versions, the existing comment cache update and the Tasks seed paragraph. Other sections were outside this reread."
+  details: "The page carries the optional service summary from the selected round document, validates its saved metadata and shows it in Round details."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1709-plan-version-summary"
+  at: "2026-12-27T02:07:07.588493Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed round-plan and guide sections against roundDocumentSchema, roundPlanOf, PlanPageView, Versions, the existing comment cache update and the Tasks seed paragraph. Other sections were outside this reread."
+  details: "The page carries the optional service summary from the selected round document, validates its saved metadata and shows it in Round details."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1709-plan-version-summary"
+  at: "2026-12-27T02:07:07.588493Z"
+  kind: reread
+  status: pass
+  method: "Checked the changed round-plan and guide sections against roundDocumentSchema, roundPlanOf, PlanPageView, Versions, the existing comment cache update and the Tasks seed paragraph. Other sections were outside this reread."
+  details: "The page carries the optional service summary from the selected round document, validates its saved metadata and shows it in Round details."

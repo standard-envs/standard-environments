@@ -151,9 +151,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("reads the saved repository from the app round GET and ignores a hosted comment location", async () => {
-  const repository = { full_name: "example/original", folder: "deep/evals", commit: "f".repeat(40) };
-  const body = {
+/** One saved plan and the round document the app receives. */
+function roundPlanDocument() {
+  return {
     format: 1, rounds: [round("run-8")],
     details: [{ round: "run-8", app_round_id: "4576d795-72b3-5c29-ad66-320a4b334f38", plan_versions: 1 }],
     plans: [{
@@ -163,12 +163,65 @@ it("reads the saved repository from the app round GET and ignores a hosted comme
     plan_texts: [{ round: "run-8", version: 1, text: "### R1 Checkout", points: [{ item: "R1", line: 0 }] }],
     comments: [], comment_texts: [], pull_requests: [],
   };
+}
+
+it("reads the saved repository from the app round GET and ignores a hosted comment location", async () => {
+  const repository = { full_name: "example/original", folder: "deep/evals", commit: "f".repeat(40) };
+  const body = roundPlanDocument();
   const calls = mockFetch(200, { ...body, round_repository: repository });
   expect((await fetchRoundPlan(WF, "run-8")).repository).toEqual(repository);
   expect((await savePlanComment(WF, "run-8", "R1", "")).repository).toBeUndefined();
   expect(calls).toHaveLength(2);
   mockFetch(200, { ...body, round_repository: null });
   expect((await fetchRoundPlan(WF, "run-8")).repository).toBeUndefined();
+});
+
+it("carries the service plan summary through both round and comment replies", async () => {
+  const body = roundPlanDocument();
+  const summary = "1 plan version, not approved";
+  const calls = mockFetch(200, {
+    ...body,
+    details: [{ ...body.details[0], plan_version_summary: summary }],
+  });
+  const read = await fetchRoundPlan(WF, "run-8");
+  const comment = await savePlanComment(WF, "run-8", "R1", "");
+  expect([read.planVersionSummary, comment.planVersionSummary]).toEqual([summary, summary]);
+  expect(calls).toHaveLength(2);
+});
+
+it("accepts the service summary for an explicitly empty round", async () => {
+  const summary = "0 plan versions, not approved";
+  mockFetch(200, {
+    ...roundPlanDocument(),
+    plans: [],
+    plan_texts: [],
+    details: [{ round: "run-8", plan_versions: 0, plan_version_summary: summary }],
+  });
+  expect((await fetchRoundPlan(WF, "run-8")).planVersionSummary).toBe(summary);
+});
+
+it.each([
+  ["legacy detail", { round: "run-8", plan_versions: 1 }],
+  ["wrong round", { round: "run-9", plan_versions: 1, plan_version_summary: "1 plan version, not approved" }],
+  ["wrong count", { round: "run-8", plan_versions: 0, plan_version_summary: "0 plan versions, not approved" }],
+  ["wrong approval", { round: "run-8", plan_versions: 1, approved: 1, plan_version_summary: "1 plan version, version 1 approved" }],
+  ["invalid summary", { round: "run-8", plan_versions: 1, plan_version_summary: 1 }],
+])("keeps the plan readable when the detail has a %s", async (_case, detail) => {
+  mockFetch(200, { ...roundPlanDocument(), details: [detail] });
+  const plan = await fetchRoundPlan(WF, "run-8");
+  expect(plan.planVersionSummary).toBeUndefined();
+  expect(plan.versions[0]?.text).toBe("### R1 Checkout");
+});
+
+it("does not accept an empty summary in place of a plan for another round", async () => {
+  const body = roundPlanDocument();
+  mockFetch(200, {
+    ...body,
+    plans: [{ ...body.plans[0], round: "run-9" }],
+    plan_texts: [],
+    details: [{ round: "run-8", plan_versions: 0, plan_version_summary: "0 plan versions, not approved" }],
+  });
+  expect((await fetchRoundPlan(WF, "run-8")).planVersionSummary).toBeUndefined();
 });
 
 it("preserves tracker order, missing times, full history and exact lane+folder saved_at in one fetch", async () => {
