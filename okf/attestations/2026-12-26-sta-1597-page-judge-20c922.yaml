@@ -208,3 +208,10 @@
   status: pass
   method: "Read start.sh unset judge fallback sentence against startShUnsetTaskDefault (start-sh-picks.ts), JudgeControls.judgeTaskDefault (run-setup.tsx), and start_sh_grading (start_env.py). Rest of notes not re-read."
   details: "Clarifies unset fallback runs the package script without assuming a default judge exists in the script."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-27T05:54:03.072913Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0004-two-vm-isolated-execution.md in full (lines 1-103) against the gcp_batch_runner.py diff (_graded_in_place, _ensure_secret held, _promote_secret, _advance_to_grader, _secret_version, _secret_job_id, submit, discard_secrets, reconcile)."
+  details: "No body change: two-VM isolation invariant for start.sh is preserved and strengthened by holding the judge login in worker-only ge-job-<uuid>-grader until agent phase success; literal_start_sh_args stays graded_in_place per ADR-0098."
