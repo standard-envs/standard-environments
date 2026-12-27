@@ -995,3 +995,96 @@ it("sends optional AgentPick on refineRun only, omits agent when absent, and lea
   expect(bodies[6]).toEqual({ lane: "web", run: "monday", refined: true });
   expect("agent" in bodies[6]).toBe(false);
 });
+
+it("parses optional lane ordering with exact saved_at strings, maps omitted ordering to null, and preserves it across actions", async () => {
+  const stepOrdering = {
+    run: "r-step",
+    run_id: "00000000-0000-4000-8000-000000000001",
+    saved_at: "2026-12-20T10:00:00.123456+00:00",
+    activity_ms: 1797951600000,
+    future_ordering_key: "ignored",
+  };
+  const emptyOrdering = { run: null, run_id: null, saved_at: null, activity_ms: 0 };
+  const otherOrdering = {
+    run: "r-other",
+    run_id: "00000000-0000-4000-8000-000000000099",
+    saved_at: "2026-12-21T12:00:00.123789+00:00",
+    activity_ms: 1797854400123,
+  };
+
+  mockFetch(200, {
+    format: 1,
+    workflows: [workflow({ id: WF }), workflow({ id: OTHER })],
+    lanes: [
+      lane("order_step_newer", { workflow: WF, actions: [action("switch", "On")], ordering: stepOrdering }),
+      lane("order_no_runs", { workflow: WF, on: false, runs: 0, actions: [action("switch", "On")], ordering: emptyOrdering }),
+      lane("order_legacy", { workflow: WF, actions: [] }),
+      lane("order_step_newer", { workflow: OTHER, actions: [], ordering: otherOrdering }),
+    ],
+    runs: [],
+    rounds: [],
+  });
+  const doc = await fetchWorkflowRefinement(WF);
+  const forWf = recordsOf([doc], WF);
+  const forOther = recordsOf([doc], OTHER);
+
+  expect(forWf.lanes.map((each) => each.name)).toEqual(["order_step_newer", "order_no_runs", "order_legacy"]);
+  expect(forWf.lanes[0]?.ordering).toEqual({
+    run: "r-step",
+    runId: "00000000-0000-4000-8000-000000000001",
+    savedAt: "2026-12-20T10:00:00.123456+00:00",
+    activityMs: 1797951600000,
+  });
+  expect(forWf.lanes[1]?.ordering).toEqual({ run: null, runId: null, savedAt: null, activityMs: 0 });
+  expect(forWf.lanes[2]?.ordering).toBeNull();
+  expect(forOther.lanes[0]?.ordering).toEqual({
+    run: "r-other",
+    runId: "00000000-0000-4000-8000-000000000099",
+    savedAt: "2026-12-21T12:00:00.123789+00:00",
+    activityMs: 1797854400123,
+  });
+
+  // withoutStarts keeps ordering intact while stripping start actions.
+  const stripped = withoutStarts(forWf);
+  expect(stripped.lanes[0]?.ordering).toEqual(forWf.lanes[0]?.ordering);
+  expect(stripped.lanes[1]?.switchAction).toBeNull();
+  expect(stripped.lanes[1]?.ordering).toEqual({ run: null, runId: null, savedAt: null, activityMs: 0 });
+
+  // switchLane returns a detail document whose lane ordering stays intact.
+  mockFetch(200, {
+    format: 1,
+    workflows: [workflow()],
+    lanes: [lane("order_step_newer", { ordering: stepOrdering })],
+    runs: [],
+    rounds: [],
+  });
+  const switched = recordsOf([await switchLane(WF, "order_step_newer", true)], WF);
+  expect(switched.lanes[0]?.ordering).toEqual(forWf.lanes[0]?.ordering);
+
+  // Index responses omit ordering and map it to null.
+  mockFetch(200, [{ format: 1, workflows: [workflow()], lanes: [lane("order_step_newer")] }]);
+  const fromIndex = recordsOf(await fetchRefinementList(), WF);
+  expect(fromIndex.lanes[0]?.ordering).toBeNull();
+
+  // Malformed ordering payloads are rejected.
+  const malformed: unknown[] = [
+    null,
+    "bad",
+    { run: "r", run_id: null, saved_at: null },
+    { run: "r", run_id: null, saved_at: null, activity_ms: -1 },
+    { run: "r", run_id: null, saved_at: null, activity_ms: 1.5 },
+    { run: 42, run_id: null, saved_at: null, activity_ms: 0 },
+    { run: null, run_id: 42, saved_at: null, activity_ms: 0 },
+    { run: null, run_id: null, saved_at: 42, activity_ms: 0 },
+  ];
+  for (const ordering of malformed) {
+    mockFetch(200, {
+      format: 1,
+      workflows: [workflow()],
+      lanes: [lane("order_step_newer", { ordering })],
+      runs: [],
+      rounds: [],
+    });
+    await expect(fetchWorkflowRefinement(WF)).rejects.toThrow();
+  }
+});

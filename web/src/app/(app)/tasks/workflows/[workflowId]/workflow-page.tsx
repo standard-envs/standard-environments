@@ -27,6 +27,7 @@ import { workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow
 import { CustomRefinements } from "./custom-refinements";
 import { MasterPlan } from "./master-plan";
 import { WorkflowEvents } from "./workflow-events";
+import { canonicalUuid, orderWorkflowLanes } from "./workflow-lane-order";
 import { WorkflowTracker } from "./workflow-tracker";
 
 /** A page of one workflow: *children* once its folder is read, or why there is no page. */
@@ -80,9 +81,11 @@ export function WorkflowFolder({ workflowId, requireRefinement = true, children 
 
 /** Level 2: one workflow's lanes and uploaded trace groups, or with `?view=log` its event log. */
 export function WorkflowPageView({ workflowId, log = false }: { workflowId: string; log?: boolean }) {
+  const canonicalId = canonicalUuid(workflowId);
   return (
-    <WorkflowFolder workflowId={workflowId} requireRefinement={log}>
+    <WorkflowFolder workflowId={canonicalId} requireRefinement={log}>
       {(folder, userId, failed) => {
+        const id = folder.folder_id;
         const owned = folder.owner_id === userId;
         const serviceOn = Boolean(folder.refinement);
         return (
@@ -93,7 +96,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                   log
                     ? [
                         { label: "Workflows", href: tasksSectionHref("workflows") },
-                        { label: folder.name, href: workflowHref(workflowId) },
+                        { label: folder.name, href: workflowHref(id) },
                       ]
                     : [{ label: "Workflows", href: tasksSectionHref("workflows") }]
                 }
@@ -105,7 +108,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                 {!log && owned ? (
                   <WorkflowDownloadButton folder={folder}>
                     {serviceOn ? (
-                      <Link className="button-secondary" href={workflowSettingsHref(workflowId)}>
+                      <Link className="button-secondary" href={workflowSettingsHref(id)}>
                         Settings
                       </Link>
                     ) : null}
@@ -118,24 +121,24 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
               {failed}
               {serviceOn ? (
                 <nav aria-label="Workflow views" className={SECTION_FRAME}>
-                  <Link href={workflowHref(workflowId)} aria-current={log ? undefined : "page"} className={sectionClass(!log)}>
+                  <Link href={workflowHref(id)} aria-current={log ? undefined : "page"} className={sectionClass(!log)}>
                     Runs
                   </Link>
-                  <Link href={workflowLogHref(workflowId)} aria-current={log ? "page" : undefined} className={sectionClass(log)}>
+                  <Link href={workflowLogHref(id)} aria-current={log ? "page" : undefined} className={sectionClass(log)}>
                     Event log
                   </Link>
                 </nav>
               ) : null}
               {/* Review note: the Event log takes precedence. Runs shows Loop settings and stored lanes even when refinement is off. */}
               {log ? (
-                <WorkflowEvents workflowId={workflowId} userId={userId} />
+                <WorkflowEvents workflowId={id} userId={userId} />
               ) : (
                 <>
                   <LoopSettingsCard folder={folder} userId={userId} credentialMode="summary" />
                   {serviceOn ? (
                     <RefinedLanes
-                      key={JSON.stringify([userId, workflowId])}
-                      workflowId={workflowId}
+                      key={JSON.stringify([userId, id])}
+                      workflowId={id}
                       userId={userId}
                       owned={owned}
                       refinement={folder.refinement}
@@ -143,7 +146,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                     />
                   ) : (
                     <LaneList
-                      workflowId={workflowId}
+                      workflowId={id}
                       userId={userId}
                       owned={owned}
                       refinement={null}
@@ -235,14 +238,7 @@ function LaneList({
       </>
     );
   }
-  const byName = new Map(query.data.map((lane) => [lane.name, lane]));
-  // A lane the service knows with no app run yet is listed after the rest.
-  const entries = [
-    ...query.data.map((lane) => ({ name: lane.name, lane })),
-    ...(records?.lanes ?? [])
-      .filter((lane) => !byName.has(lane.name))
-      .map((lane) => ({ name: lane.name, lane: undefined })),
-  ];
+  const entries = orderWorkflowLanes(workflowId, query.data, records);
   const anyOff = owned && records !== null && entries.some((entry) => !isOn(records, entry.name));
   const hideOff = owned && (records?.workflow?.hideOff ?? false);
   const shown =
