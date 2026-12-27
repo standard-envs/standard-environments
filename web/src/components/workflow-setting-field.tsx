@@ -146,23 +146,18 @@ function SelectOptions({ options, value, lockOthers = false }: {
   );
 }
 
-/** Number placeholder for a lane or workflow, preferring the service's effective value when a default differs. */
+/** Show the count after clearing. Older records establish it only for an already inherited or default value. */
 function numberPlaceholder(
   setting: RefinementSetting,
   inherited: RefinementSetting | undefined,
   lane: string | undefined,
   workflowName: string,
 ): string {
-  if (lane) {
-    if (inherited !== undefined && setting.value === inherited.value) {
-      return `Same as ${workflowName}: ${String(inherited.value ?? "")}`;
-    }
-    return `${String(setting.value ?? "")} (default)`;
-  }
-  if (setting.inheritedFrom === "default" && setting.value !== null && setting.value !== undefined) {
-    return String(setting.value);
-  }
-  return setting.placeholder ?? "";
+  const alreadyInherited = setting.inheritedFrom === "default" || (lane && setting.inheritedFrom === "workflow");
+  const count = setting.clearedValue ?? (alreadyInherited ? setting.value : undefined);
+  if (!Number.isSafeInteger(count)) return "";
+  if (!lane || !inherited) return String(count);
+  return count === inherited.value ? `Same as ${workflowName}: ${count}` : `${count} (default)`;
 }
 
 /** One setting row: label, control (or read-only text), and help text always visible underneath. */

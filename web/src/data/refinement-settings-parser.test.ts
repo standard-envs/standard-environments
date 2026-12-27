@@ -24,6 +24,36 @@ function rawSetting(name: string, type: string, over: Record<string, unknown> = 
 }
 
 describe("parseRefinementSettings and agentSettingOf", () => {
+  it("keeps a cleared count of zero distinct from an absent answer and the original hint", () => {
+    const parsed = parseRefinementSettings({
+      format: 1,
+      settings: [
+        rawSetting("planners", "number", { value: 2, set: true, inherited_from: "workflow", placeholder: "1", cleared_value: 0 }),
+        rawSetting("planners", "number", { lane: "web", value: 0, set: true, inherited_from: "lane", cleared_value: 2 }),
+        rawSetting("builders", "number", { value: 0, set: true, placeholder: "0" }),
+      ],
+      setting_texts: [],
+    }, "web");
+    expect(parsed.workflow[0]).toMatchObject({ value: 2, placeholder: "1", clearedValue: 0 });
+    expect(parsed.lane[0]).toMatchObject({ value: 0, placeholder: null, clearedValue: 2 });
+    expect(parsed.workflow[1].clearedValue).toBeUndefined();
+  });
+
+  it("keeps the card readable without guessing a cleared count beyond integer precision", () => {
+    const count = Number.MAX_SAFE_INTEGER + 1;
+    const parsed = parseRefinementSettings({
+      format: 1,
+      settings: [
+        rawSetting("builders", "number", { value: count, set: true, inherited_from: "workflow", cleared_value: 0 }),
+        rawSetting("builders", "number", { lane: "web", value: 2, set: true, inherited_from: "lane", cleared_value: count }),
+      ],
+      setting_texts: [],
+    }, "web");
+    expect(parsed.workflow[0].clearedValue).toBe(0);
+    expect(parsed.lane[0].value).toBe(2);
+    expect(parsed.lane[0].clearedValue).toBeUndefined();
+  });
+
   it("parses placeholder, setting_defaults, models[].added, and adapts split cli/model/effort records", () => {
     const payload = {
       format: 1,

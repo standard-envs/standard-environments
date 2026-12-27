@@ -1030,6 +1030,11 @@ trace ingest rule above. The app sends the models in an agent's choices (and the
 `agentSettingOf` adapts either separate `cli`/`model`/`effort` records (preferring
 `model.instead` when present) or legacy combined `type: "agent"` records for the eval form's
 builder default (`eval-form.tsx`).
+For numbers, `numberPlaceholder` previews the service's optional `cleared_value` while
+the input is empty (STA-1703). The preview accepts nonnegative safe integers, including zero.
+Without a usable answer, the card shows the current safe integer for a default or a lane
+that inherits from the workflow. Other clears stay blank. An ordinary save refusal keeps
+the preview and reports the error.
 The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusable
 `LoopSettingsCard` section (`web/src/components/loop-settings.tsx`, STA-1647, STA-1660).
 The disclosure heading includes Target and, when present, Stop at and workflow New lanes.

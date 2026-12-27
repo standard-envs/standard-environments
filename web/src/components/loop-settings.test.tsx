@@ -29,6 +29,7 @@ interface RawSetting {
   label: string;
   help: string;
   placeholder: string | null;
+  cleared_value?: number;
   choices: { value: string; label: string; models?: { value: string; efforts: string[]; added?: boolean }[] }[] | null;
   value: unknown;
   instead?: string | null;
@@ -381,6 +382,116 @@ it("shows true effective number default on Codex lanes instead of stale workflow
   const planners = await screen.findByRole("textbox", { name: "Planner helpers" });
   expect(planners).toHaveValue("");
   expect(planners).toHaveAttribute("placeholder", "1 (default)");
+});
+
+it("shows the inherited count while clearing a saved lane zero and after refusal", async () => {
+  const made = stubService(serviceDoc({
+    lane: "web",
+    wfOverrides: { builders: { value: 2, inherited_from: "workflow", cleared_value: 0 } },
+    laneOverrides: { builders: { value: 0, inherited_from: "lane", cleared_value: 2 } },
+  }));
+  const post = Promise.withResolvers<void>();
+  made.held = post.promise;
+  made.refusals.builders = { status: 422, detail: "Change refused." };
+  renderCard({}, "web");
+  const box = await screen.findByRole("textbox", { name: "Helper builders" });
+  expect(box).toHaveValue("0");
+
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "" } });
+  expect(box).toHaveValue("");
+  expect(box).toHaveAttribute("placeholder", "Same as Rex lanes: 2");
+  await act(async () => { vi.advanceTimersByTime(600); });
+  vi.useRealTimers();
+  expect(made.saves).toEqual([{ path: `${SAVE}/builders`, body: { value: "", lane: "web" } }]);
+  expect(screen.getByText("Saving…")).toBeVisible();
+  expect(box).toHaveValue("");
+  expect(box).toHaveAttribute("placeholder", "Same as Rex lanes: 2");
+  post.resolve();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Not saved: Change refused.");
+  expect(box).toHaveValue("");
+  expect(box).toHaveAttribute("placeholder", "Same as Rex lanes: 2");
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith(`${SAVE}?lane=web`))).toHaveLength(1);
+});
+
+it("shows the workflow cleared count of zero through the reread, then fills the saved default", async () => {
+  const made = stubService(serviceDoc({
+    wfOverrides: {
+      cli: { value: "codex", inherited_from: "workflow" },
+      model: { value: "gpt-6.2-sol", inherited_from: "workflow" },
+      planners: { value: 2, inherited_from: "workflow", placeholder: "1", cleared_value: 0 },
+    },
+  }));
+  renderCard();
+  const box = await screen.findByRole("textbox", { name: "Planner helpers" });
+  expect(box).toHaveValue("2");
+  const refresh = Promise.withResolvers<Response>();
+  made.refresh = refresh.promise;
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "" } });
+  await act(async () => { vi.advanceTimersByTime(600); });
+  vi.useRealTimers();
+  expect(made.saves).toEqual([{ path: `${SAVE}/planners`, body: { value: "" } }]);
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith(SAVE))).toHaveLength(2);
+  expect(box).toHaveValue("");
+  expect(box).toHaveAttribute("placeholder", "0");
+  expect(screen.getByText("Saving…")).toBeVisible();
+  const reread = serviceDoc({
+    wfOverrides: {
+      cli: { value: "codex", inherited_from: "workflow" },
+      model: { value: "gpt-6.2-sol", inherited_from: "workflow" },
+      planners: { value: 0, inherited_from: "default", placeholder: "1", cleared_value: 0 },
+    },
+  });
+  refresh.resolve(Response.json(reread));
+  expect(await screen.findByText("Saved.")).toBeVisible();
+  expect(box).toHaveValue("0");
+});
+
+it("refreshes the clear hint in both CLI directions even when lane and workflow counts stay equal", async () => {
+  const made = stubService(serviceDoc({
+    lane: "web",
+    laneOverrides: { planners: { value: 1, inherited_from: "lane", cleared_value: 1 } },
+  }));
+  renderCard({}, "web");
+  const cli = await screen.findByRole("combobox", { name: "Agent CLI" });
+  const box = screen.getByRole("textbox", { name: "Planner helpers" });
+  for (const [next, model, count, hint] of [
+    ["codex", "gpt-6.2-sol", 0, "0 (default)"],
+    ["claude", "claude-opus-5-5", 1, "Same as Rex lanes: 1"],
+  ] as const) {
+    made.refresh = Promise.resolve(Response.json(serviceDoc({
+      lane: "web",
+      laneOverrides: {
+        cli: { value: next, inherited_from: "lane" },
+        model: { value: model, inherited_from: "lane" },
+        planners: { value: 1, inherited_from: "lane", cleared_value: count },
+      },
+    })));
+    fireEvent.change(cli, { target: { value: next } });
+    await waitFor(() => expect(box).toHaveAttribute("placeholder", hint));
+    expect(box).toHaveValue("1");
+    expect(cli).toHaveValue(next);
+  }
+});
+
+it("leaves legacy lane override clears blank even with matching counts or unknown provenance", async () => {
+  stubService(serviceDoc({
+    lane: "web",
+    laneOverrides: {
+      planners: { value: 1, inherited_from: "lane" },
+      builders: { value: 0, inherited_from: "unknown" },
+    },
+  }));
+  renderCard({}, "web");
+  const box = await screen.findByRole("textbox", { name: "Planner helpers" });
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "" } });
+  expect(box).toHaveValue("");
+  expect(box).toHaveAttribute("placeholder", "");
+  const uncertain = screen.getByRole("textbox", { name: "Helper builders" });
+  expect(uncertain).toHaveValue("");
+  expect(uncertain).toHaveAttribute("placeholder", "");
 });
 
 it("debounces text saves, enforces FIFO ordering per field, and keeps refused fields on the status line until fixed", async () => {
@@ -3721,6 +3832,9 @@ it("shows read-only pre-switch-on defaults for owner and shared reader with sing
   expect(within(within(card).getByRole("group", { name: "Database" })).getByText("—")).toBeInTheDocument();
   expect(card.textContent).not.toMatch(/No target: runs wait|None linked|No database connected/);
 
+  const planners = within(card).getByRole("group", { name: "Planner helpers" });
+  expect(within(planners).getByRole("textbox")).toHaveAttribute("readonly");
+  expect(planners).toHaveTextContent(/1 by default.*0 by default on Codex/);
   const brief = within(within(card).getByRole("group", { name: "Brief" })).getByRole("textbox");
   expect(brief).toHaveAttribute("readonly");
   expect(brief).toHaveAttribute("placeholder", "Default");
@@ -3747,6 +3861,8 @@ it("shows read-only pre-switch-on defaults for owner and shared reader with sing
   const laneCard = await screen.findByRole("region", { name: "Loop settings for mac" });
   expect(within(laneCard).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
   expect(within(within(laneCard).getByRole("group", { name: "Brief" })).getByText("Default")).toBeInTheDocument();
+  expect(within(laneCard).getByRole("group", { name: "Planner helpers" })).toHaveTextContent(/1 by default.*0 by default on Codex/);
+  expect(within(laneCard).getByRole("group", { name: "Stop at" })).not.toHaveTextContent("Where a separate lane");
   expect(within(laneCard).queryAllByRole("combobox")).toEqual([]);
   expect(within(laneCard).queryAllByRole("textbox")).toEqual([]);
   expect(laneCard.textContent).not.toContain("gpt-6.2-sol");

@@ -308,10 +308,22 @@ it("still offers the CLI's default among an agent's models", async () => {
   expect(models.getByRole("option", { name: /CLI's default/ })).toBeEnabled();
 });
 
+it("leaves a legacy workflow override clear blank when the old placeholder may be stale", async () => {
+  app();
+  service([setting("helpers", "number", { value: 3, set: true, inherited_from: "workflow", placeholder: "1" })]);
+  renderPage();
+  const box = (await field("helpers")).getByRole("textbox");
+  expect(box).toHaveValue("3");
+  vi.useFakeTimers();
+  fireEvent.change(box, { target: { value: "" } });
+  expect(box).toHaveValue("");
+  expect(box).toHaveAttribute("placeholder", "");
+});
+
 it("reverts a workflow number to default when cleared", async () => {
   app();
   const made = service([
-    setting("helpers", "number", { value: 3, set: true, inherited_from: "workflow", placeholder: "1" }),
+    setting("helpers", "number", { value: 3, set: true, inherited_from: "workflow", placeholder: "1", cleared_value: 1 }),
     setting("limit", "number", { value: 2, set: true }),
   ]);
   renderPage();
