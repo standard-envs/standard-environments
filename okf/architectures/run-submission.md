@@ -6127,7 +6127,8 @@ OpenAI-compatible proxy passes here without proof that it serves Responses.
 ### One team job outside a run group (2026-12-22, STA-1076)
 
 `POST /jobs` takes `team_lineup` and `profile_credentials` with the run group's names, types and rules for one
-stored task. It makes one job with one trial (`team_submission.submit_team_job`). The route refuses it with 409
+stored task. The workbench sends the selected seats here without an `agents` field, including an empty seat map for task defaults.
+It makes one job with one trial (`team_submission.submit_team_job`). The route refuses it with 409
 on a lane whose `supports_team_harness` is false, before it refreshes a picked harness
 version, reads the task, checks a key or writes a row. With no `sandbox`, that lane is the runner's configured
 default, which can be `gke`. A launch is also refused when:

@@ -144,7 +144,7 @@ it("keeps the team panel on, with the package's names in place of rounds and the
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent("codex · gpt-5 · high");
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Task default");
   for (const gone of ["Rounds", "Max concurrent trials"]) expect(screen.queryByLabelText(gone)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Preview trials" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
   expect(screen.queryByText("Preview only")).toBeNull();
   // The panel's own judge picker fills these names, so the form does not ask for them again.
   expect(screen.getByLabelText("PROXY value")).toBeVisible();

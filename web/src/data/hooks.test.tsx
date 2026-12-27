@@ -1010,6 +1010,7 @@ describe("usePlatformRun", () => {
       env: { REWARDKIT_JUDGE: "codex" },
       sandbox: "gcpbatch",
       sandboxDiskGb: 80,
+      sandboxProvisioningModel: "SPOT",
       gateway: "litellm",
       compaction: { codex: true },
       startEnv: { JUDGE: { value: "claude-code" } },

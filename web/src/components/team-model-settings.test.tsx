@@ -621,7 +621,7 @@ async function expectSubmittedGroups(expected: readonly { title: string; groupId
     expect(link).toHaveAttribute("href", `/benchmarks/custom/55555555-5555-4555-8555-555555555555?view=runs&group=${groupId}`);
     expect(link.closest("p")).toHaveTextContent(`${title}: ${groupId}`);
   }
-  expect(screen.getByRole("button", { name: "Submit team tasks" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Launch" })).toBeEnabled();
   expect(screen.queryByRole("button", { name: "Edit setup" })).toBeNull();
   expect(screen.getByRole("combobox", { name: "Execution lane" })).toBeEnabled();
 }
@@ -723,9 +723,9 @@ it("keeps shared saved settings open when resetting one seat and submits only th
   expect(within(panel).getByLabelText("Temperature")).toHaveValue("0.3");
   expect(within(panel).getByLabelText("Top-k")).toHaveValue("0");
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   await waitFor(() => expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(true));
   const submit = server.calls.find((c) => c.method === "POST" && c.path === "/run-groups")!.body as {
     selection: { task_ids: string[] };
@@ -788,9 +788,9 @@ it("keeps two endpoints sharing one raw model and an untouched login seat comple
   expect(within(forms[1]).getByLabelText("Top-k")).toHaveValue("20");
   expect(server.findRow(EP_2, ALIAS_2)?.model.sampling).toEqual({ temperature: 0.5, top_p: 0.85, top_k: 20, reasoning: "on" });
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   await waitFor(() => expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(true));
   const submit = server.calls.find((c) => c.method === "POST" && c.path === "/run-groups")!.body as {
     selection: { task_ids: string[] };
@@ -830,12 +830,12 @@ it("preserves unsaved edits across seat switches and joins an in-flight save on 
   expect(within(screen.getByRole("region", { name: "Shared model settings" })).getByLabelText("Temperature")).toHaveValue("0.3");
   expect(within(screen.getByRole("region", { name: "Shared model settings" })).getByLabelText("Top-k")).toHaveValue("0");
 
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
   fireEvent.click(within(panel).getByRole("button", { name: "Save settings" }));
   await waitFor(() => expect(server.calls.some((c) => c.method === "PUT")).toBe(true));
   expect(within(panel).getByRole("button", { name: "Saving…" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   await act(async () => heldList.resolve(Response.json(structuredClone(server.endpoints))));
 
   await waitFor(() => expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(true));
@@ -862,9 +862,9 @@ it("refuses competing Studio models on one endpoint within one task, but allows 
   renderTeam();
   await pickSeatModel("lead", "Unsloth Studio · Studio Box A", ALIAS_1);
   await pickSeatModel("worker", "Unsloth Studio · Studio Box A", ALIAS_1_ALT);
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
 
   expect(await screen.findByRole("alert")).toHaveTextContent("one model at a time");
   expect(server.calls.some((c) => c.method === "PUT" || (c.method === "POST" && c.path === "/run-groups"))).toBe(false);
@@ -878,9 +878,9 @@ it("refuses competing Studio models on one endpoint within one task, but allows 
   await pickSeatModel("lead", "Unsloth Studio · Studio Box A", ALIAS_1);
   fireEvent.click(screen.getByRole("button", { name: "Task Two · v1" }));
   await pickSeatModel("lead", "Unsloth Studio · Studio Box A", ALIAS_1_ALT);
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
 
   await waitFor(() => expect(server.calls.filter((c) => c.method === "POST" && c.path === "/run-groups")).toHaveLength(2));
   const submits = server.calls.filter((c) => c.method === "POST" && c.path === "/run-groups");
@@ -900,11 +900,11 @@ it("keeps edits and blocks submission on sampling 500, 409 hold, load 500, and f
   const panel = await screen.findByRole("region", { name: "Shared model settings" });
   fireEvent.change(within(panel).getByLabelText("Temperature"), { target: { value: "0.3" } });
   fireEvent.change(within(panel).getByLabelText("Context length"), { target: { value: "65536" } });
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
 
   server.hooks.onSampling = () => Response.json({ detail: "Synthetic sampling failure" }, { status: 500 });
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Model settings were not applied");
   expect(within(panel).getByLabelText("Temperature")).toHaveValue("0.3");
   expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(false);
@@ -915,17 +915,31 @@ it("keeps edits and blocks submission on sampling 500, 409 hold, load 500, and f
 
   server.hooks.onSampling = undefined;
   server.hooks.onLoad = () => Response.json({ detail: "Synthetic load failure" }, { status: 500 });
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   await waitFor(() => expect(within(panel).getByRole("status")).toHaveTextContent("Synthetic load failure"));
   expect(within(panel).getByLabelText("Context length")).toHaveValue(65536);
 
   server.hooks.onLoad = () => Response.json({ state: "failed", error: "OOM during load" });
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   await waitFor(() => expect(within(panel).getByRole("status")).toHaveTextContent("OOM during load"));
   expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(false);
 });
 
-it("rekeys a rotated alias during launch, clears preview confirmation, and refuses stale submit", async () => {
+/** A new Launch click after a rotation must never send the old alias. */
+async function launchRefreshedTeam(server: ReturnType<typeof createServer>) {
+  expect(screen.queryByRole("region", { name: "Run details" })).toBeNull();
+  const launch = screen.getByRole("button", { name: "Launch" });
+  expect(launch).toBeEnabled();
+  fireEvent.click(launch);
+  expect(launch).toBeDisabled();
+  await expectSubmittedGroups([{ title: "Team One", groupId: GROUP_1 }]);
+  const groups = server.calls.filter((call) => call.method === "POST" && call.path === "/run-groups");
+  expect(groups.map((call) => call.body)).toMatchObject([{
+    run: { team_lineup: { seats: { lead: { provider_model_id: ALIAS_1_V2 } } } },
+  }]);
+}
+
+it("rekeys a rotated alias during launch, stops the stale launch, and sends the refreshed model on retry", async () => {
   const server = createServer([
     makeEndpoint({ endpoint_id: EP_1, label: "Studio Box A", models: [makeModel({ model_id: MODEL_ID, gateway_alias: ALIAS_1 })] }),
   ], { includeThird: true });
@@ -947,9 +961,9 @@ it("rekeys a rotated alias during launch, clears preview confirmation, and refus
   await pickSeatModel("lead", "Unsloth Studio · Studio Box A", ALIAS_1);
   const panel = await screen.findByRole("region", { name: "Shared model settings" });
   fireEvent.change(within(panel).getByLabelText("Context length"), { target: { value: "65536" } });
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   await waitFor(() => {
     expect(server.calls.some((c) => c.method === "POST" && c.path.endsWith("/load"))).toBe(true);
     expect(streamSubjects()).toContain(`endpoints:${USER_ID}`);
@@ -964,7 +978,7 @@ it("rekeys a rotated alias during launch, clears preview confirmation, and refus
   expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(false);
   expect(screen.getByRole("region", { name: "Shared model settings" })).toHaveTextContent(ALIAS_1_V2);
   expect(screen.getByRole("region", { name: "Shared model settings" })).not.toHaveTextContent(new RegExp(`\\b${ALIAS_1}\\b(?!-v2)`));
-  expect(screen.getByRole("button", { name: "Submit team tasks" })).toBeDisabled();
+  await launchRefreshedTeam(server);
 });
 
 it("includes a selected self-hosted judge in shared controls and keeps its alias rotation isolated from seats", async () => {
@@ -989,16 +1003,16 @@ it("includes a selected self-hosted judge in shared controls and keeps its alias
 
   // Competing Studio models between seat and judge on EP_1 are refused before saving either.
   fireEvent.change(judgeModel, { target: { value: ALIAS_1_ALT } });
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("one model at a time");
   expect(server.calls.some((c) => c.method === "PUT" || (c.method === "POST" && c.path === "/run-groups"))).toBe(false);
 
   // Rotating the judge's alias on EP_2 updates judge only, leaving lead on EP_1 untouched.
   fireEvent.change(judgeModel, { target: { value: ALIAS_2 } });
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
   server.hooks.onLoad = (epId, alias, body) => {
     const row = server.findRow(epId, alias);
     if (epId === EP_2 && row?.model.load_options) {
@@ -1016,7 +1030,7 @@ it("includes a selected self-hosted judge in shared controls and keeps its alias
   };
   const judgeForm = within(panel).getAllByRole("form")[1];
   fireEvent.change(within(judgeForm).getByLabelText("Context length"), { target: { value: "65536" } });
-  fireEvent.click(screen.getByRole("button", { name: "Submit team tasks" }));
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   await waitFor(() => {
     expect(server.calls.some((c) => c.method === "POST" && c.path === `/settings/endpoints/${EP_2}/models/${ALIAS_2}/load`)).toBe(true);
     expect(streamSubjects()).toContain(`endpoints:${USER_ID}`);
@@ -1068,10 +1082,10 @@ it("gates non-Studio sampling edits until saved and hides shared settings in sta
 
   const panel = await screen.findByRole("region", { name: "Shared model settings" });
   expect(within(panel).getByRole("button", { name: "Save sampling" })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
   fireEvent.change(within(panel).getByLabelText("Temperature"), { target: { value: "0.4" } });
-  expect(screen.getByRole("button", { name: "Submit team tasks" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Launch" })).toBeDisabled();
   expect(screen.getByText(/has an unsaved edit/i)).toBeVisible();
 
   fireEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
@@ -1154,14 +1168,14 @@ it("recovers a rotated alias on 3a-i manual save without showing an owner key, r
   fireEvent.change(within(panel).getByLabelText("Top-k"), { target: { value: "0" } });
   fireEvent.change(within(panel).getByLabelText("Context length"), { target: { value: "65536" } });
   fireEvent.change(within(panel).getByLabelText("Lanes"), { target: { value: "2" } });
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  await screen.findByRole("region", { name: "Run details" });
 
   fireEvent.click(within(panel).getByRole("button", { name: "Save settings" }));
   await waitFor(() => {
     expect(within(panel).getByRole("status")).toHaveTextContent("model not found");
     expect(panel).toHaveTextContent(ALIAS_1_V2);
-    expect(screen.getByRole("button", { name: "Submit team tasks" })).toBeDisabled();
+    expect(screen.queryByRole("region", { name: "Run details" })).toBeNull();
   });
   const route = screen.getByRole("combobox", { name: "grok-build route" }) as HTMLSelectElement;
   expect(route.value).toBe(`self-hosted:endpoint:${EP_1}`);
@@ -1176,9 +1190,10 @@ it("recovers a rotated alias on 3a-i manual save without showing an owner key, r
   expect(server.calls.filter((c) => c.method === "POST" && c.path.endsWith("/load"))).toHaveLength(1);
   expect(server.calls.some((c) => c.method === "POST" && c.path === "/run-groups")).toBe(false);
   expect(detailCalls).toBeLessThanOrEqual(1);
+  await launchRefreshedTeam(server);
 });
 
-it("keeps bound server route during 3a-iv manual load rotation, refreshes once on live event, and requires re-preview", async () => {
+it("keeps bound server route during 3a-iv manual load rotation, refreshes once on live event, and drops stale run details", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
     const server = createServer([
@@ -1217,8 +1232,8 @@ it("keeps bound server route during 3a-iv manual load rotation, refreshes once o
     fireEvent.change(within(panel).getByLabelText("Top-k"), { target: { value: "0" } });
     fireEvent.change(within(panel).getByLabelText("Context length"), { target: { value: "65536" } });
     fireEvent.change(within(panel).getByLabelText("Lanes"), { target: { value: "2" } });
-    fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-    await screen.findByRole("region", { name: "Trial preview" });
+    fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+    await screen.findByRole("region", { name: "Run details" });
 
     fireEvent.click(within(panel).getByRole("button", { name: "Save settings" }));
     await waitFor(() => {
@@ -1240,7 +1255,7 @@ it("keeps bound server route during 3a-iv manual load rotation, refreshes once o
     await waitFor(() => {
       expect(within(panel).getByRole("status")).toHaveTextContent(`Model alias ${ALIAS_1} not found`);
       expect(panel).toHaveTextContent(ALIAS_1_V2);
-      expect(screen.getByRole("button", { name: "Submit team tasks" })).toBeDisabled();
+      expect(screen.queryByRole("region", { name: "Run details" })).toBeNull();
     });
     expect(progressCalls).toBe(4);
     expect(detailCalls).toBeLessThanOrEqual(1);
@@ -1253,6 +1268,10 @@ it("keeps bound server route during 3a-iv manual load rotation, refreshes once o
     expect(within(panel).getByLabelText("Top-k")).toHaveValue("0");
     expect(within(panel).getByLabelText("Context length")).toHaveValue(65536);
     expect(within(panel).getByLabelText("Lanes")).toHaveValue(2);
+    // Only the superseded alias failed. A fresh request can load the new variant.
+    delete server.hooks.onLoad;
+    delete server.hooks.onLoadProgress;
+    await launchRefreshedTeam(server);
   } finally {
     vi.useRealTimers();
   }

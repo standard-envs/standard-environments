@@ -143,7 +143,8 @@ describe("workbench run actions", () => {
     expect(screen.getByLabelText("JUDGE value")).toHaveValue("claude-code");
   });
 
-  it("starts a team package's start.sh with the login picked for one agent in the team panel", async () => {
+  /** Return the stored roster shared by the job and package launchers. */
+  function stubTeam() {
     vi.spyOn(teamPlansApi, "preview").mockImplementation(async ({ tasks }) => ({
       trials: "1",
       tasks: Object.fromEntries(Object.keys(tasks).map((id) => [id, {
@@ -152,6 +153,31 @@ describe("workbench run actions", () => {
         trials: "1", lineups: "1", experiment: "", compute: null, pricing: null,
       }])),
     }));
+  }
+
+  it("launches one team job directly and keeps the chosen seat after a refusal", async () => {
+    stubTeam();
+    vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness).mockResolvedValue({ lanes: [
+      { ...LANES[1], label: "GCP Batch", acceptsDrafts: true, reason: null,
+        supportsTeamHarness: true, takesProvisioningModel: true },
+    ] });
+    const { taskId, posted, credentialId } = openPackage(["team-harness"]);
+    await userEvent.click(await screen.findByLabelText("Configure lead"));
+    await userEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
+    expect(screen.queryByText("Preview trials")).toBeNull();
+    expect(screen.queryByLabelText("Rounds")).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText("VM provisioning"), "SPOT");
+    await userEvent.click(screen.getByRole("button", { name: "Launch" }));
+    expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();
+    expect(posted.mock.calls.map(([input]) => input)).toEqual([{
+      taskId, targets: [], sandbox: "gcpbatch", sandboxProvisioningModel: "SPOT", teamSeats: { lead: { credentialId } },
+    }]);
+    expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Test key");
+  });
+
+  it("starts a team package's start.sh with the login picked for one agent in the team panel", async () => {
+    stubTeam();
     const { posted, credentialId } = openPackage(["team-harness"]);
     await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
     await userEvent.click(await screen.findByLabelText("Configure lead"));

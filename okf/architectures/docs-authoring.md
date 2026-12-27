@@ -116,7 +116,7 @@ from interrupted downloads. It directs clients to verify the gzip trailer before
 STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP and
 Read a trial.
 Evaluations locates the tag list under Task metadata. Custom benchmarks covers
-seat defaults, catalog overrides, the shared judge and the trial preview.
+seat defaults, catalog overrides, the shared judge, optional run details and direct launch. Run setup explains how Launch starts one workbench trial or a group per selected team task.
 Its `custom-benchmarks-team-axes` paragraph says which options a replaced seat takes, and which effort a
 seat on its task default runs with. Its `custom-benchmarks-team-selection` paragraph says how large a team can be.
 Its `custom-benchmarks-team-launch` paragraph says how to give a seat a self-hosted model, when the launch is refused, how many lanes the team takes and when it waits (STA-1072). `custom-benchmarks-team-modes` says what such a seat shows.
@@ -560,7 +560,7 @@ the models configured there. The attempt table follows `OUTCOME_PAYERS`, `PAYER_
 as the user's (STA-170), and Retry and rerun's paragraph on that reason says the same. The section also says nothing is charged for compute yet and only the owner reads amounts. Run setup's Harness
 options section (under Agent, #2361) says the controls come from the pinned harness, that a gateway route offers only
 reasoning effort when the model and harness share levels (ADR-0068). It explains how to choose an optional level for a self-hosted
-agent or team seat and clear a level the server stopped listing. Its `Shared model settings` paragraph (`run-setup-team-model-settings`, `test_run_setup_explains_team_model_settings`) explains team setup's per-alias shared model and Studio load editor across seats and judge, kept open across seat and task switches, manual `Save settings` versus `Submit team tasks` competing-model refusal and alias refresh, non-Studio `Save sampling` gating, and `start.sh` exclusion. An own-key route uses the key's list
+agent or team seat and clear a level the server stopped listing. Its `Shared model settings` paragraph (`run-setup-team-model-settings`, `test_run_setup_explains_team_model_settings`) explains team setup's per-alias shared model and Studio load editor across seats and judge, kept open across seat and task switches, manual `Save settings` versus `Launch` competing-model refusal and alias refresh, non-Studio `Save sampling` gating, and `start.sh` exclusion. An own-key route uses the key's list
 when the provider has no public one. The guide describes the public list's effort requirement for CLI
 and API launches. Grok Build's `context window` takes a whole number of tokens and needs a picked model. Its table
 lists each pinned harness's other user-facing options and values as `user_facing_launch_options` returns them at the pin;
