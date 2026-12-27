@@ -162,7 +162,7 @@ export function withCompaction(
   return on ? { ...next, compaction: true } : next;
 }
 
-/** Keep fixed effort derived once on transitions, without refilling a level dropped on refresh. */
+/** Keep fixed effort derived once on fresh transitions, without refilling a level dropped on refresh. */
 function carryWithFixed(
   agent: AgentRosterEntry,
   previous: RunTargetSelection,
@@ -180,11 +180,7 @@ function carryWithFixed(
   ) {
     return next;
   }
-  return withFixedLaunchOptions(
-    agent,
-    next,
-    pickedCatalogModel(agent, next, Boolean(next.gateway)),
-  );
+  return withFixedLaunchOptions(agent, next, freshPickedModel(agent, next));
 }
 
 /** A rebuilt target keeps the previous options and a switched-on compaction;
@@ -266,6 +262,34 @@ export function pickedCatalogModel(
     ? ownKeyCatalogModel(route, target.providerModelId)
     : find(route?.catalog.models);
   return own ?? find(agent.gatewayModels?.models);
+}
+
+/** The picked model when its own catalog source is fresh enough to derive a fixed effort. */
+export function freshPickedModel(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+): AgentCatalogModel | undefined {
+  if (!target.providerModelId) return undefined;
+  if (!target.gateway) {
+    return agent.modelCatalog.freshness === "fresh"
+      ? pickedCatalogModel(agent, target, false)
+      : undefined;
+  }
+  if (endpointPick(target)) return undefined;
+  if (target.gatewayCatalogModel) {
+    return target.modelFreshness === "fresh" ? target.gatewayCatalogModel : undefined;
+  }
+  if (target.credentialId) {
+    const route = agent.modelRoutes?.find(
+      (candidate) => isByokRoute(candidate) && candidate.credentialId === target.credentialId,
+    );
+    return route?.catalog.freshness === "fresh"
+      ? ownKeyCatalogModel(route, target.providerModelId)
+      : undefined;
+  }
+  return agent.gatewayModels?.freshness === "fresh"
+    ? pickedCatalogModel(agent, target, true)
+    : undefined;
 }
 
 /** A refusal's words for an unset required option; the team planner matches them to spot a missing level. */

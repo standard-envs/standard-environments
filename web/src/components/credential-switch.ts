@@ -10,7 +10,6 @@ import type { CredentialModelListing } from "@/data/client";
 import {
   agentForCredential,
   agentOffersByokModel,
-  ownKeyCatalogModel,
   agentOffersNativeModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
@@ -22,6 +21,7 @@ import { isSelfHostedAlias } from "@/lib/self-hosted";
 import { cardRow, cardRowKey } from "@/lib/harness-versions";
 import {
   carryLaunchOptions,
+  freshPickedModel,
   withFixedLaunchOptions,
 } from "@/lib/launch-options";
 
@@ -172,9 +172,7 @@ export function targetForByokRoute(
   };
   const picked = fresh
     ? fresh.find((model) => model.harborModelName === providerModelId)
-    : route.catalog.freshness === "fresh" && providerModelId
-      ? ownKeyCatalogModel(route, providerModelId)
-      : undefined;
+    : freshPickedModel(agent, built);
   return withFixedLaunchOptions(agent, built, picked);
 }
 

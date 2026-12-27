@@ -869,8 +869,44 @@ describe("fixed single effort encoded by the model ID", () => {
       providerModelId: gwModel.providerModelId,
       gateway: "litellm",
       gatewayCatalogModel: gwModel,
+      modelFreshness: "fresh",
     });
     expect(switched.options).toEqual({ reasoning_effort: "low" });
+
+    const staleGateway = carryLaunchOptions(gwAgent, previous, {
+      harness: "antigravity-cli",
+      providerModelId: gwModel.providerModelId,
+      gateway: "litellm",
+      gatewayCatalogModel: gwModel,
+      modelFreshness: "stale",
+    });
+    expect(staleGateway.options).toBeUndefined();
+
+    const staleOwnerKeys = carryLaunchOptions(
+      {
+        ...gwAgent,
+        gatewayModels: {
+          state: "gateway_proven",
+          freshness: "stale",
+          choices: [gwModel.providerModelId],
+          models: [gwModel],
+        },
+      },
+      previous,
+      {
+        harness: "antigravity-cli",
+        providerModelId: gwModel.providerModelId,
+        gateway: "litellm",
+      },
+    );
+    expect(staleOwnerKeys.options).toBeUndefined();
+
+    const staleNative = carryLaunchOptions(
+      { ...agy, modelCatalog: { ...agy.modelCatalog, freshness: "stale" } },
+      { ...basePick, providerModelId: flashBase.providerModelId, options: { reasoning_effort: "high" } },
+      basePick,
+    );
+    expect(staleNative.options).toBeUndefined();
 
     const droppedOnRefresh = carryLaunchOptions(
       gwAgent,

@@ -39,7 +39,6 @@ import {
   isByokRoute,
   keysBesideSignIn,
   nativeListIsFresh,
-  ownKeyCatalogModel,
   OWNER_KEYS_PROVIDER,
   ownerKeysProviderLabel,
   ownerKeysRouteLabel,
@@ -100,6 +99,7 @@ import {
 import {
   carryLaunchOptions,
   endpointPick,
+  freshPickedModel,
   offersCompaction,
   pickedCatalogModel,
   withCompaction,
@@ -179,34 +179,6 @@ function defaultRoute(
     ? route.catalog.models.find((model) => model.available)?.harborModelName
     : route.catalog.choices[0];
   return id ? { providerModelId: id, gateway: "litellm", credentialId: route.credentialId } : undefined;
-}
-
-/** The picked model when its own catalog source is fresh enough to derive a fixed effort. */
-function freshPickedModel(
-  agent: AgentRosterEntry,
-  target: RunTargetSelection,
-): AgentCatalogModel | undefined {
-  if (!target.providerModelId) return undefined;
-  if (!target.gateway) {
-    return agent.modelCatalog.freshness === "fresh"
-      ? pickedCatalogModel(agent, target, false)
-      : undefined;
-  }
-  if (endpointPick(target)) return undefined;
-  if (target.gatewayCatalogModel) {
-    return target.modelFreshness === "fresh" ? target.gatewayCatalogModel : undefined;
-  }
-  if (target.credentialId) {
-    const route = agent.modelRoutes?.find(
-      (candidate) => isByokRoute(candidate) && candidate.credentialId === target.credentialId,
-    );
-    return route?.catalog.freshness === "fresh"
-      ? ownKeyCatalogModel(route, target.providerModelId)
-      : undefined;
-  }
-  return agent.gatewayModels?.freshness === "fresh"
-    ? pickedCatalogModel(agent, target, true)
-    : undefined;
 }
 
 /** A card with no model takes a fresh stored list's default (PR 2688 r4), keeping absent picks
