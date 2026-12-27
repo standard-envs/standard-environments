@@ -1,4 +1,4 @@
-import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { useWorkflowRefinement } from "@/components/workflow-refinement";
@@ -15,6 +15,9 @@ import { WorkflowPageView } from "./workflow-page";
 
 const OWNER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
+const OTHER = "f0000000-0000-4000-8000-000000000002";
+const AGAIN = "Plan the master again from the ticked plans";
+const OFFERED = ["lane-round", "lane-older", "master.2"];
 const AT = "2026-11-01T08:30:00Z";
 
 /** A signed workflow detail response with a lane named master and no group. */
@@ -46,15 +49,73 @@ function detail() {
   };
 }
 
+/** A grouped detail with two plans from a lane named master and one actual master. */
+function pickerDetail(roundIds: readonly string[] | undefined, group: Record<string, unknown> = {}, workflowId = WF) {
+  const base = detail();
+  const current = { ...base.rounds[0], workflow: workflowId };
+  const first = base.tracker[0];
+  return {
+    ...base,
+    workflows: [{
+      ...base.workflows[0],
+      id: workflowId,
+      group: {
+        number: 3, done: [], review: [], waiting: [], failed: [], missing: [], picked: [],
+        asked: false, waits_for_button: true, note: null, last: null, ...group,
+      },
+      actions: [
+        { id: "master_now", label: "Plan the master now", enabled: false, why_not: "No lane's plan is done yet", input: [] },
+        {
+          id: "replan", label: AGAIN, enabled: true, why_not: null,
+          input: [{ name: "runs", type: "rounds", choices: null, required: true, round_ids: roundIds }],
+        },
+      ],
+    }],
+    lanes: base.lanes.map((lane) => ({ ...lane, workflow: workflowId })),
+    runs: base.runs.map((run) => ({ ...run, workflow: workflowId })),
+    rounds: [
+      current,
+      { ...current, id: "lane-older", created_at: "2026-10-30T00:00:00Z" },
+      { ...current, id: "master.2", kind: "master", group: 2, lane: null, run: null },
+      { ...current, id: "unoffered" },
+      { ...current, id: "hidden" },
+      { ...current, id: "foreign", workflow: workflowId === WF ? OTHER : WF },
+    ],
+    tracker: [
+      first,
+      { ...first, round: "lane-older", role: "earlier" },
+      { ...first, round: "master.2", role: "master" },
+      { ...first, round: "unoffered" },
+      { ...first, round: "foreign" },
+    ],
+  };
+}
+
+/** Find each checkbox by its own row's existing plan link. */
+function pickedRows() {
+  const tracker = within(screen.getByRole("region", { name: "Saved rounds" }));
+  return new Map(tracker.getAllByRole("link", { name: "Open the plan" }).flatMap((link) => {
+    const row = link.closest("li")!;
+    const box = within(row).queryByRole("checkbox");
+    return box ? [[link.getAttribute("href")!.split("/").at(-1)!, box]] : [];
+  }));
+}
+
+/** Deliver the workflow's existing change event after its subscription has opened. */
+async function refreshTracker() {
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => emitChange([`refinement:${WF}`]));
+}
+
 /** Mount the real workflow page while controlling its REST replies. */
 function setup() {
   installFakeEventSource();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
-  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
-    folder_id: WF, owner_id: OWNER, name: "Tracked workflow", created_at: AT, groups: [],
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async (workflowId) => ({
+    folder_id: workflowId, owner_id: OWNER, name: "Tracked workflow", created_at: AT, groups: [],
     refinement: { repository: null, lane_repositories: new Map() },
-  });
+  }));
   const run: runsApi.WorkflowRun = {
     run_id: "stored-run", workflow_id: WF, lane: "master", folder: "saved-run", name: "Existing app run",
     source_url: null, started_at: AT, last_event_at: AT, ended_at: AT,
@@ -66,9 +127,15 @@ function setup() {
   vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([run]);
   const response = { body: detail() as unknown, status: 200 };
   const base = detail();
-  const fetch = vi.fn(/** Answer only routes used by the workflow page. */ async (input: RequestInfo | URL) => {
+  const replan = vi.fn<(_body: unknown) => Promise<Response>>().mockImplementation(async () => Response.json(response.body));
+  const fetch = vi.fn(/** Answer only routes used by the workflow page. */ async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
-    if (path === `/refinement/workflows/${WF}`) return Response.json(response.body, { status: response.status });
+    if (init?.method === "POST" && path === `/refinement/workflows/${WF}/replan`) {
+      return replan(JSON.parse(String(init.body)));
+    }
+    if (path === `/refinement/workflows/${WF}` || path === `/refinement/workflows/${OTHER}`) {
+      return Response.json(response.body, { status: response.status });
+    }
     if (path === "/refinement/workflows") {
       return Response.json([{ format: base.format, workflows: base.workflows, lanes: base.lanes }]);
     }
@@ -83,7 +150,7 @@ function setup() {
     throw new Error(`Unexpected fetch ${String(input)}`);
   });
   vi.stubGlobal("fetch", fetch);
-  return { ...liveWrapper(), lanes, response, fetch };
+  return { ...liveWrapper(), lanes, response, fetch, replan };
 }
 
 afterEach(() => {
@@ -239,4 +306,209 @@ it("keeps the level-one seed usable before a refusal and hides it after the deta
   response.status = 200;
   act(() => emitChange([`refinement:${WF}`]));
   await waitFor(() => expect(result.current?.records.rounds?.[0]?.id).toBe("lane-round"));
+});
+
+it("uses exact tracker picker IDs in display order and submits in tick order", async () => {
+  const { Wrapper, response, replan } = setup();
+  response.body = pickerDetail(["master.2", "lane-older", "lane-round", "hidden", "foreign"]);
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+  const send = await screen.findByRole("button", { name: AGAIN });
+  const master = within(await screen.findByRole("region", { name: "Master plan" }));
+  expect(master.getByRole("link", { name: "Open the master plan" })).toHaveAttribute(
+    "href", `/tasks/workflows/${WF}/rounds/master.2`,
+  );
+  expect(master.queryByRole("button", { name: "Plan the master again…" })).toBeNull();
+  expect(master.getByRole("button", { name: "Plan the master now" })).toBeDisabled();
+  expect(send).toBeDisabled();
+  const boxes = pickedRows();
+  expect([...boxes.keys()]).toEqual(OFFERED);
+  expect(boxes.get("lane-older")).toHaveAccessibleName("master");
+  expect(boxes.get("master.2")).toHaveAccessibleName("Master of group 2");
+  for (const id of ["lane-older", "lane-round", "master.2", "lane-round", "lane-round"]) {
+    fireEvent.click(boxes.get(id)!);
+  }
+  fireEvent.click(send);
+  await waitFor(() => expect(replan.mock.calls).toEqual([[{ n: 3, rounds: ["lane-older", "master.2", "lane-round"] }]]));
+});
+
+it("leaves the tracker picker empty on explicit empty IDs and keeps the legacy chooser on omission", async () => {
+  const { Wrapper, response } = setup();
+  response.body = pickerDetail([]);
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+  expect(await screen.findByRole("button", { name: AGAIN })).toBeDisabled();
+  expect(pickedRows().size).toBe(0);
+  expect(screen.queryByRole("button", { name: "Plan the master again…" })).toBeNull();
+
+  response.body = pickerDetail(undefined);
+  await refreshTracker();
+  fireEvent.click(await screen.findByRole("button", { name: "Plan the master again…" }));
+  const master = within(screen.getByRole("region", { name: "Master plan" }));
+  expect(master.getAllByRole("checkbox")).toHaveLength(2);
+  expect(pickedRows().size).toBe(0);
+  expect(screen.getAllByRole("button", { name: AGAIN })).toHaveLength(1);
+});
+
+it("drops unavailable tracker picker ticks and preserves the remaining ticks on refusal", async () => {
+  const { Wrapper, response, replan, lanes } = setup();
+  lanes.mockRejectedValue(new DatasetRequestError("Unavailable", 503));
+  response.body = pickerDetail(OFFERED, { asked: true, picked: ["master.2"], note: { code: "master_failed", summary: "Could not start" } });
+  replan.mockResolvedValueOnce(Response.json({ detail: "a master from ticked plans is starting already" }, { status: 409 }));
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+  const send = await screen.findByRole("button", { name: AGAIN });
+  expect(await screen.findByText("Could not load this workflow's lanes.")).toBeVisible();
+  fireEvent.click(pickedRows().get("master.2")!);
+  fireEvent.click(pickedRows().get("lane-older")!);
+  expect(pickedRows().get("lane-round")).not.toBeChecked();
+  response.body = pickerDetail(["master.2"]);
+  await refreshTracker();
+  await waitFor(() => expect([...pickedRows().keys()]).toEqual(["master.2"]));
+
+  response.body = pickerDetail(OFFERED);
+  await refreshTracker();
+  await waitFor(() => expect([...pickedRows().keys()]).toEqual(OFFERED));
+  expect(pickedRows().get("lane-older")).not.toBeChecked();
+  expect(pickedRows().get("master.2")).toBeChecked();
+  fireEvent.click(send);
+  expect(await screen.findByText("A master from ticked plans is starting already")).toBeVisible();
+  expect(replan.mock.calls).toEqual([[{ n: 3, rounds: ["master.2"] }]]);
+  expect(pickedRows().get("master.2")).toBeChecked();
+});
+
+it("keeps the tracker picker press pending through immediate clicks and refresh and retains new ticks", async () => {
+  const { Wrapper, response, replan, client } = setup();
+  const held = Promise.withResolvers<Response>();
+  replan.mockReturnValueOnce(held.promise);
+  response.body = pickerDetail(OFFERED);
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+  const send = await screen.findByRole("button", { name: AGAIN });
+  fireEvent.click(pickedRows().get("lane-round")!);
+  act(() => {
+    send.click();
+    send.click();
+  });
+  expect(await screen.findByRole("button", { name: "Sending…" })).toBeDisabled();
+
+  fireEvent.click(pickedRows().get("lane-older")!);
+  const busy = pickerDetail(OFFERED, { asked: true, picked: ["lane-round"] });
+  busy.workflows[0].actions[1] = { ...busy.workflows[0].actions[1], enabled: false };
+  response.body = busy;
+  await refreshTracker();
+  expect(await screen.findByText("Starting a master plan from the 1 plan you ticked…")).toBeVisible();
+  expect(pickedRows().get("lane-older")).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Sending…" }));
+  expect(replan.mock.calls).toEqual([[{ n: 3, rounds: ["lane-round"] }]]);
+
+  response.body = pickerDetail(OFFERED);
+  await act(async () => held.resolve(Response.json(response.body)));
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(pickedRows().get("lane-round")).not.toBeChecked();
+  expect(pickedRows().get("lane-older")).toBeChecked();
+  fireEvent.click(await screen.findByRole("button", { name: AGAIN }));
+  await waitFor(() => expect(replan.mock.calls).toEqual([
+    [{ n: 3, rounds: ["lane-round"] }],
+    [{ n: 3, rounds: ["lane-older"] }],
+  ]));
+});
+
+it("keeps the replan press pending when a tracker picker refresh switches to legacy controls", async () => {
+  const { Wrapper, response, replan, client } = setup();
+  const held = Promise.withResolvers<Response>();
+  replan.mockReturnValueOnce(held.promise);
+  response.body = pickerDetail(OFFERED);
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+  const send = await screen.findByRole("button", { name: AGAIN });
+  fireEvent.click(pickedRows().get("lane-round")!);
+  fireEvent.click(send);
+  await waitFor(() => expect(replan).toHaveBeenCalledTimes(1));
+
+  response.body = pickerDetail(undefined);
+  await refreshTracker();
+  fireEvent.click(await screen.findByRole("button", { name: "Plan the master again…" }));
+  const legacy = within(screen.getByRole("region", { name: "Master plan" }));
+  fireEvent.click(legacy.getAllByRole("checkbox")[0]);
+  const pending = legacy.getByRole("button", { name: "Sending…" });
+  expect(pending).toBeDisabled();
+  fireEvent.click(pending);
+  expect(replan.mock.calls).toEqual([[{ n: 3, rounds: ["lane-round"] }]]);
+
+  await act(async () => held.resolve(Response.json(response.body)));
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(await legacy.findByRole("button", { name: AGAIN })).toBeEnabled();
+
+  response.body = pickerDetail(undefined, { number: 4 });
+  await refreshTracker();
+  await waitFor(() => expect(legacy.getByRole("button", { name: "Plan the master again…" })).toHaveAttribute("aria-expanded", "false"));
+  fireEvent.click(legacy.getByRole("button", { name: "Plan the master again…" }));
+  expect(legacy.getByRole("button", { name: AGAIN })).toBeDisabled();
+});
+
+it("does not replay a tracker picker selection into a successor group", async () => {
+  const { Wrapper, response, replan, client } = setup();
+  const held = Promise.withResolvers<Response>();
+  replan.mockReturnValueOnce(held.promise);
+  response.body = pickerDetail(OFFERED);
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+  const send = await screen.findByRole("button", { name: AGAIN });
+  fireEvent.click(pickedRows().get("lane-round")!);
+  fireEvent.click(send);
+  await waitFor(() => expect(replan).toHaveBeenCalledTimes(1));
+
+  response.body = pickerDetail(OFFERED, { number: 4 });
+  await refreshTracker();
+  expect(await screen.findByText("Group 4", { exact: true })).toBeVisible();
+  expect(pickedRows().get("lane-round")).not.toBeChecked();
+  fireEvent.click(pickedRows().get("lane-round")!);
+  expect(screen.getByRole("button", { name: "Sending…" })).toBeDisabled();
+  await act(async () => held.resolve(Response.json(response.body)));
+  await waitFor(() => expect(client.isMutating()).toBe(0));
+  expect(pickedRows().get("lane-round")).toBeChecked();
+  fireEvent.click(await screen.findByRole("button", { name: AGAIN }));
+  await waitFor(() => expect(replan.mock.calls).toEqual([
+    [{ n: 3, rounds: ["lane-round"] }],
+    [{ n: 4, rounds: ["lane-round"] }],
+  ]));
+});
+
+it("hides tracker picker controls when ownership or workflow access goes away", async () => {
+  const { Wrapper, response } = setup();
+  response.body = pickerDetail(OFFERED);
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+  await screen.findByRole("button", { name: AGAIN });
+  fireEvent.click(pickedRows().get("lane-round")!);
+
+  const shared = pickerDetail(undefined);
+  response.body = { ...shared, workflows: [{ ...shared.workflows[0], own: false, actions: [] }] };
+  act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
+  await waitFor(() => {
+    expect(screen.getByRole("region", { name: "Saved rounds" })).toBeVisible();
+    expect(pickedRows().size).toBe(0);
+    expect(screen.queryByRole("button", { name: AGAIN })).toBeNull();
+  });
+
+  response.body = pickerDetail(OFFERED);
+  act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
+  await screen.findByRole("button", { name: AGAIN });
+  expect(pickedRows().get("lane-round")).not.toBeChecked();
+  fireEvent.click(pickedRows().get("lane-round")!);
+  response.status = 403;
+  await refreshTracker();
+  expect(await screen.findByText("You don't have access to these refinement results.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: AGAIN })).toBeNull();
+
+  response.status = 200;
+  await refreshTracker();
+  await screen.findByRole("button", { name: AGAIN });
+  expect(pickedRows().get("lane-round")).not.toBeChecked();
+});
+
+it("does not carry tracker picker ticks to another workflow with the same round IDs", async () => {
+  const { Wrapper, response } = setup();
+  response.body = pickerDetail(OFFERED);
+  const view = render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+  await screen.findByRole("button", { name: AGAIN });
+  fireEvent.click(pickedRows().get("lane-round")!);
+  response.body = pickerDetail(OFFERED, {}, OTHER);
+  view.rerender(<WorkflowPageView workflowId={OTHER} />);
+  expect(await screen.findByRole("button", { name: AGAIN })).toBeDisabled();
+  expect(pickedRows().get("lane-round")).not.toBeChecked();
 });

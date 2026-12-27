@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1657"
+  at: "2026-12-27T01:01:38.992003Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed tracker, Tasks guide, and adapter passages against the existing workflow detail read, replanActionOf, WorkflowTracker, PlanAgain, useReplanPress and replanMaster. Other sections were not re-read."
+  details: "Recorded the owner action input, tracker row controls, absent versus empty IDs, tick and press scope, and legacy picker."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1657"
+  at: "2026-12-27T01:01:38.992003Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed tracker, Tasks guide, and adapter passages against the existing workflow detail read, replanActionOf, WorkflowTracker, PlanAgain, useReplanPress and replanMaster. Other sections were not re-read."
+  details: "Recorded the owner action input, tracker row controls, absent versus empty IDs, tick and press scope, and legacy picker."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1657"
+  at: "2026-12-27T01:01:38.992003Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed tracker, Tasks guide, and adapter passages against the existing workflow detail read, replanActionOf, WorkflowTracker, PlanAgain, useReplanPress and replanMaster. Other sections were not re-read."
+  details: "Recorded the owner action input, tracker row controls, absent versus empty IDs, tick and press scope, and legacy picker."

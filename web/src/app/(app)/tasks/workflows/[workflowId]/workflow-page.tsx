@@ -134,6 +134,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                   <LoopSettingsCard folder={folder} userId={userId} credentialMode="summary" />
                   {serviceOn ? (
                     <RefinedLanes
+                      key={JSON.stringify([userId, workflowId])}
                       workflowId={workflowId}
                       userId={userId}
                       owned={owned}
@@ -180,7 +181,14 @@ function RefinedLanes({ workflowId, userId, owned, refinement, groups }: {
         <Failure text={records.failureText} onRetry={retry} />
       ) : null}
       <CustomRefinements workflowId={workflowId} userId={userId} owned={owned} refinement={refinement} />
-      {held ? <WorkflowTracker workflowId={workflowId} records={held} /> : null}
+      {held ? (
+        <WorkflowTracker
+          workflowId={workflowId}
+          userId={userId}
+          owned={owned}
+          records={held}
+        />
+      ) : null}
       {/* Records the list card cached hold no runs or rounds, so no lane's full status is read from them. */}
       <LaneList
         workflowId={workflowId}

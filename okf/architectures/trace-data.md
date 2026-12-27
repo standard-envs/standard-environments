@@ -1558,8 +1558,26 @@ identifies a master. Each row uses its round status, safe stages and failure sum
 supplied phase, the existing plan route and the filtered tracker PR URL when present.
 
 An omitted tracker leaves the card absent. A supplied empty tracker shows No rounds to show.
-Hide off applies to the separate lane list. The Master plan card keeps its controls and
-history. Shared viewers can read the tracker, which has links and no action controls.
+Hide off applies to the separate lane list. Shared viewers can read the tracker and open its links.
+
+#### Choosing saved plans for a master (STA-1657)
+
+The workflow's replan action carries optional `round_ids` on its `runs` input of type
+`rounds`. `replanActionOf` projects these IDs independently of choices and button state.
+A supplied array gives checkboxes to the resolved tracker rows with matching IDs, in
+tracker order, when the current owner has the workflow's replan action and a group.
+A supplied empty array gives no checkboxes. When the field is omitted, the Master plan
+card offers its earlier picker from round history. The card also keeps its master
+links and Plan the master now action. Shared viewers and readers without start access
+receive no tracker picker.
+
+The tracker keeps ticks in click order for the current viewer, workflow and displayed
+group. It clears ticks for plans that leave the offer. The button needs a tick and
+an enabled action. Both picker layouts use the same viewer and workflow mutation
+key to block another replan until the press and its detail refresh settle. The
+tracker sends the displayed group number and ticked IDs through the existing replan
+request. A successful press clears the sent IDs from that picker's current ticks.
+A refusal leaves the remaining eligible ticks and shows the press failure.
 
 `useWorkflowDetail` masks the exact viewer and workflow's cached signed records after a
 401, 403 or 404, including on the workflow list, the workflow page and the lane run list.

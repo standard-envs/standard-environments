@@ -8,7 +8,6 @@ import { counted } from "@/components/workflow-refinement";
 import { RoundChip, WorkflowRound } from "@/components/workflow-round";
 import {
   planMaster,
-  replanMaster,
   type RefinementAction,
   type RefinementGroup,
   type RefinementLane,
@@ -20,7 +19,7 @@ import { formatRelative } from "@/lib/utils";
 
 import { workflowRoundHref } from "../workflow-addresses";
 import { DrawnFrom } from "./rounds/[roundId]/plan-group";
-import { pressFailure, RetryBuild, usePress } from "./workflow-run-actions";
+import { pressFailure, RetryBuild, usePress, useReplanPress } from "./workflow-run-actions";
 
 /** A group's lists of lanes, in the order and words the card says them. */
 const STATES = [["done", "Plan done"], ["waiting", "Planning"], ["review", "Waiting for you"], ["failed", "Failed twice"]] as const;
@@ -80,8 +79,16 @@ export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds,
           </div>
         </details>
       ) : null}
-      {workflow.replan ? (
-        <PlanAgain workflowId={workflowId} userId={userId} group={group} action={workflow.replan} rounds={rounds} named={named} />
+      {workflow.replan?.roundIds === null ? (
+        <PlanAgain
+          key={group.number}
+          workflowId={workflowId}
+          userId={userId}
+          group={group}
+          action={workflow.replan}
+          rounds={rounds}
+          named={named}
+        />
       ) : null}
     </section>
   );
@@ -263,7 +270,7 @@ function PlanAgain({ workflowId, userId, group, action, rounds, named }: Omit<Ca
   useEffect(() => {
     if (open) first.current?.focus();
   }, [open]);
-  const press = usePress<readonly string[]>(userId, workflowId, (sent) => replanMaster(workflowId, group.number, sent));
+  const press = useReplanPress(userId, workflowId);
   const offered = offeredPlans(rounds, named);
   const chosen = offered.filter((plan) => ticked.has(plan.id)).map((plan) => plan.id);
   // A plan that left the list takes its tick with it, so it comes back unticked.
@@ -323,11 +330,9 @@ function PlanAgain({ workflowId, userId, group, action, rounds, named }: Omit<Ca
               className="button-secondary"
               disabled={press.isPending || !action.enabled || chosen.length === 0}
               onClick={() =>
-                press.mutate(chosen, {
-                  onSuccess: () => {
-                    setOpen(false);
-                    setTicked(new Set());
-                  },
+                press.submit(group.number, chosen, () => {
+                  setOpen(false);
+                  setTicked(new Set());
                 })
               }
             >
