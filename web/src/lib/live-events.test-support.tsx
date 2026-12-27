@@ -69,9 +69,9 @@ function newestStream(): FakeSource {
   return stream;
 }
 
-/** Say the newest stream's server now listens for its subjects. */
-export function markReady(): void {
-  newestStream().emit("ready");
+/** Say the server now listens for the listed subjects, or echo the stream's request. */
+export function markReady(subjects?: string[]): void {
+  newestStream().emit("ready", subjects === undefined ? undefined : JSON.stringify(subjects));
 }
 
 /** Deliver one change frame on the newest stream. */

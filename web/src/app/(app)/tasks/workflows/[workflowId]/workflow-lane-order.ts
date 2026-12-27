@@ -3,14 +3,10 @@ import { z } from "zod";
 import type { RefinementLane, RefinementLaneOrdering, WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowLane } from "@/data/workflow-runs-client";
 
+import { canonicalUuid } from "../workflow-addresses";
+
 const ISO_OFFSET_DATETIME = z.iso.datetime({ offset: true });
 const ISO_PARTS = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:\d{2})$/;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-/** Lowercase a canonical 8-4-4-4-12 hex UUID while keeping non-UUID identifiers exact. */
-export function canonicalUuid(value: string): string {
-  return UUID_PATTERN.test(value) ? value.toLowerCase() : value;
-}
 
 /** One parsed UTC instant preserving exact trimmed fractional digits alongside integer floor ms. */
 export interface ExactInstant {

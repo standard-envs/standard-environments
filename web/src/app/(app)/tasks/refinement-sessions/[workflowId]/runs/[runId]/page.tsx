@@ -1,3 +1,4 @@
+import { canonicalUuid } from "../../../../workflows/workflow-addresses";
 import { WorkflowRunView } from "../../../../workflows/[workflowId]/runs/[runId]/workflow-run";
 
 /** One run collected of somebody's refinement job, for the admins. */
@@ -9,5 +10,12 @@ export default async function CollectedRunPage({
   searchParams: Promise<{ session?: string }>;
 }) {
   const [{ workflowId, runId }, { session }] = await Promise.all([params, searchParams]);
-  return <WorkflowRunView workflowId={workflowId} runId={runId} initialSessionId={session} collected />;
+  return (
+    <WorkflowRunView
+      workflowId={canonicalUuid(workflowId)}
+      runId={canonicalUuid(runId)}
+      initialSessionId={session}
+      collected
+    />
+  );
 }

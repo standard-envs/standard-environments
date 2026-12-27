@@ -9,6 +9,7 @@ import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 
 import { EvalFormView } from "./eval-form";
+import RoundEvalPage from "./page";
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -113,8 +114,8 @@ function app(form = formDoc(), settings: object[] = []) {
     /** What a start waits for before it is answered. */
     hold: undefined as Promise<void> | undefined,
   };
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const { pathname } = new URL(String(input), "http://localhost");
+  const read = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const pathname = new URL(String(input), "http://localhost").pathname.toLowerCase();
     const workflow = `/refinement/workflows/${WF}`;
     let answer: Answer;
     if (made.down && pathname.endsWith(made.down)) answer = { status: made.downStatus, body: {} };
@@ -132,17 +133,18 @@ function app(form = formDoc(), settings: object[] = []) {
       answer = made.answers.length > 1 ? made.answers.shift()! : made.answers[0];
     } else throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${pathname}`);
     return new Response(JSON.stringify(answer.body), { status: answer.status ?? 200 });
-  }));
-  return made;
+  });
+  vi.stubGlobal("fetch", read);
+  return Object.assign(made, { read });
 }
 
 /** Mount the page for the workflow's owner, unless told otherwise. */
-function renderForm(owner = USER) {
+function renderForm(owner = USER, page = <EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} />) {
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
     folder_id: WF, owner_id: owner, name: "shop", created_at: AT, groups: [], refinement: { repository: null },
   });
   const { client, Wrapper } = liveWrapper();
-  return { ...render(<EvalFormView workflowId={WF} roundId={ROUND} />, { wrapper: Wrapper }), client };
+  return { ...render(page, { wrapper: Wrapper }), client };
 }
 
 /** One role's part of the form. */
@@ -173,6 +175,30 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+it("refreshes the direct eval on its round notice while keeping the existing draft slot", async () => {
+  const workflowId = WF.toUpperCase();
+  const key = "ge.eval-form.v1:" + USER + ":" + workflowId + ":" + ROUND;
+  const id = "fad00000-0000-4000-8000-000000000001";
+  window.sessionStorage.setItem(key, JSON.stringify({ id, values: { scenarios: "Kept scenario" } }));
+  const made = app();
+  const page = await RoundEvalPage({ params: Promise.resolve({ workflowId, roundId: ROUND }) });
+  const { client } = renderForm(USER, page);
+  const scenarios = await screen.findByLabelText("Scenarios");
+  expect(scenarios).toHaveValue("Kept scenario");
+  const subject = "refinement:" + WF + ":" + ROUND;
+  await act(async () => markReady(["trace_folder:" + WF, "refinement:" + WF, subject]));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+
+  const before = made.read.mock.calls.length;
+  await act(async () => emitChange(["refinement:" + WF + ":another-round"]));
+  expect(made.read).toHaveBeenCalledTimes(before);
+  await act(async () => emitChange([subject]));
+  expect(made.read).toHaveBeenCalledTimes(before + 1);
+  expect(String(made.read.mock.lastCall?.[0])).toContain("/refinement/workflows/" + WF + "/rounds/" + ROUND + "/eval-form");
+  fireEvent.change(scenarios, { target: { value: "Edited scenario" } });
+  expect(JSON.parse(window.sessionStorage.getItem(key)!)).toMatchObject({ id, values: { scenarios: "Edited scenario" } });
 });
 
 it("keeps Start off, with why, until the judge has a CLI", async () => {
@@ -550,7 +576,7 @@ it("keeps the eval form hidden after a settings refusal and manual patch until i
   await act(async () => { await client.refetchQueries({ queryKey, exact: true }); });
   expect(client.getQueryState(queryKey)?.error).toMatchObject({ status: 403 });
   act(() => { client.setQueryData(queryKey, cached); });
-  rerender(<EvalFormView workflowId={WF} roundId={ROUND} />);
+  rerender(<EvalFormView workflowId={WF} draftWorkflowId={WF} roundId={ROUND} />);
   expect(screen.queryByRole("button", { name: "Start eval" })).toBeNull();
   expect(screen.queryByRole("group", { name: "Builder" })).toBeNull();
   made.downStatus = 503;

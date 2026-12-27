@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AGY_ID, WORKFLOW_PLUGIN_HREF, workflowCredential, workflowPluginCard } from "@/components/workflow-proxy-line.test-support";
@@ -15,6 +16,7 @@ import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { WorkflowLaneView } from "./lane-page";
+import WorkflowLanePage from "./page";
 
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
@@ -177,6 +179,7 @@ function setup({
   linked = false,
   workflowLinked = false,
   runs = [makeLaneRun("r-1", "nightly")],
+  page,
 }: {
   lane?: string;
   owner?: string;
@@ -184,6 +187,7 @@ function setup({
   linked?: boolean;
   workflowLinked?: boolean;
   runs?: WorkflowRun[];
+  page?: ReactElement;
 } = {}) {
   const folder = { folder_id: WF, owner_id: owner, name: "Rex Agent Teams", created_at: "2026-12-04T10:00:00Z" };
   const repository = { full_name: "acme/skills", folder: "", linked_at: folder.created_at, source_id: null };
@@ -197,7 +201,7 @@ function setup({
   });
   const fetchRuns = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs);
   const { Wrapper, client } = liveWrapper();
-  const rendered = render(<WorkflowLaneView workflowId={WF} lane={lane} />, { wrapper: Wrapper });
+  const rendered = render(page ?? <WorkflowLaneView workflowId={WF} lane={lane} />, { wrapper: Wrapper });
   return { fetchRuns, rendered, client };
 }
 
@@ -212,6 +216,52 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it.each([
+  { access: "owner", owner: USER, workflowId: WF },
+  { access: "owner", owner: USER, workflowId: WF.toUpperCase() },
+  { access: "shared reader", owner: "another-user", workflowId: WF.toUpperCase() },
+])("refreshes the direct lane for $access at $workflowId on matching notices after ready", async ({ owner, workflowId }) => {
+  const folderSubject = "trace_folder:" + WF;
+  const workflowSubject = "refinement:" + WF;
+  const lane = "Ops%2FMac";
+  const page = await WorkflowLanePage({
+    params: Promise.resolve({ workflowId, lane: encodeURIComponent(lane) }),
+  });
+  const made = service(doc());
+  const readRun = vi.spyOn(runsApi, "fetchWorkflowRun");
+  const readSession = vi.spyOn(runsApi, "streamWorkflowSession");
+  const { client, fetchRuns } = setup({ page, owner, lane, setUp: true });
+  expect(await screen.findByRole("heading", { name: lane })).toBeInTheDocument();
+  await screen.findByRole("listitem", { name: "nightly" });
+  await waitFor(() => expect(streamSubjects().map((subject) => subject.toLowerCase())).toContain(workflowSubject));
+  const ready = [folderSubject, workflowSubject];
+  if (owner === USER) ready.push("gateway_calls:" + USER, "refinement_models:" + USER);
+  await act(async () => markReady(ready.sort()));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+
+  const runsBefore = fetchRuns.mock.calls.length;
+  /** Count workflow detail reads without counting settings or other reads. */
+  const detailReads = () => made.calls.filter((path) => path === "/refinement/workflows/" + WF).length;
+  const detailBefore = detailReads();
+  fetchRuns.mockResolvedValue([makeLaneRun("r-2", "new run", { lane })]);
+  await act(async () => emitChange(["trace_folder:f0000000-0000-4000-8000-000000000099"]));
+  expect(fetchRuns).toHaveBeenCalledTimes(runsBefore);
+  expect(detailReads()).toBe(detailBefore);
+
+  await act(async () => emitChange([folderSubject]));
+  expect(fetchRuns).toHaveBeenCalledTimes(runsBefore + 1);
+  expect(fetchRuns).toHaveBeenLastCalledWith(WF, undefined, expect.any(AbortSignal), lane);
+  expect(await screen.findByRole("listitem", { name: "new run" })).toBeInTheDocument();
+
+  await act(async () => emitChange([workflowSubject]));
+  expect(detailReads()).toBe(detailBefore + 1);
+  expect(streamSubjects()).toContain(workflowSubject);
+  expect(fetchRuns).toHaveBeenCalledTimes(runsBefore + 1);
+  expect(readRun).not.toHaveBeenCalled();
+  expect(readSession).not.toHaveBeenCalled();
+  expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
 });
 
 it("keeps the lane's runs and Plugins link available when the credential read fails", async () => {

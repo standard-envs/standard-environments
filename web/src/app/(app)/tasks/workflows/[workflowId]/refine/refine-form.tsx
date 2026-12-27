@@ -24,7 +24,11 @@ const LEAVE = "What you typed stays in this tab until you close it. Leave the fo
 const FIELDS = [["wrong", "What went wrong"], ["goal", "Goal"], ["notes", "Notes"]] as const;
 
 /** The page that starts a custom refinement of one workflow, for its owner. */
-export function RefineFormView({ workflowId }: { workflowId: string }) {
+export function RefineFormView({ workflowId, draftWorkflowId }: {
+  workflowId: string;
+  /** The workflow ID as written in the link that opened the draft. */
+  draftWorkflowId: string;
+}) {
   return (
     <WorkflowFolder workflowId={workflowId}>
       {/** The form, for the workflow's owner. */ (folder, userId, failed) => (
@@ -39,7 +43,13 @@ export function RefineFormView({ workflowId }: { workflowId: string }) {
             {failed}
             {folder.owner_id === userId ? (
               <SwitchedOn plugin="workflow-refinement">
-                <Form key={`${userId} ${workflowId}`} userId={userId} workflowId={workflowId} refinement={folder.refinement} />
+                <Form
+                  key={`${userId} ${draftWorkflowId}`}
+                  userId={userId}
+                  workflowId={workflowId}
+                  draftWorkflowId={draftWorkflowId}
+                  refinement={folder.refinement}
+                />
               </SwitchedOn>
             ) : (
               <Failure text="Only the workflow's owner can start a refinement." />
@@ -64,10 +74,15 @@ function runValue(lane: string, folder: string): string {
 }
 
 /** The run, the typed words and Start. */
-function Form({ userId, workflowId, refinement }: { userId: string; workflowId: string; refinement: TraceFolderDetail["refinement"] }) {
-  const [draft, setDraft] = useState(/** What the tab kept. */ () => restoreDraft(userId, workflowId));
+function Form({ userId, workflowId, draftWorkflowId, refinement }: {
+  userId: string;
+  workflowId: string;
+  draftWorkflowId: string;
+  refinement: TraceFolderDetail["refinement"];
+}) {
+  const [draft, setDraft] = useState(/** What the tab kept. */ () => restoreDraft(userId, draftWorkflowId));
   /** Change what is kept. */
-  const change = (patch: Partial<RefinementDraft>) => setDraft((was) => keepDraft(userId, workflowId, { ...was, ...patch }));
+  const change = (patch: Partial<RefinementDraft>) => setDraft((was) => keepDraft(userId, draftWorkflowId, { ...was, ...patch }));
   const list = useRunPages(workflowId, userId, true);
   const router = useRouter();
   const client = useQueryClient();

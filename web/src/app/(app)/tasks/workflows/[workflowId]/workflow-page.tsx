@@ -23,11 +23,11 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { tasksSectionHref } from "../../tasks-sections";
-import { workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow-addresses";
+import { canonicalUuid, workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow-addresses";
 import { CustomRefinements } from "./custom-refinements";
 import { MasterPlan } from "./master-plan";
 import { WorkflowEvents } from "./workflow-events";
-import { canonicalUuid, orderWorkflowLanes } from "./workflow-lane-order";
+import { orderWorkflowLanes } from "./workflow-lane-order";
 import { WorkflowTracker } from "./workflow-tracker";
 
 /** A page of one workflow: *children* once its folder is read, or why there is no page. */

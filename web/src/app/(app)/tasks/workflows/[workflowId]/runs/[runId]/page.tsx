@@ -1,3 +1,4 @@
+import { canonicalUuid } from "../../../workflow-addresses";
 import { WorkflowRunView } from "./workflow-run";
 
 /** One workflow run's live page, showing its sessions and the selected lane. */
@@ -14,8 +15,8 @@ export default async function WorkflowRunPage({
   ]);
   return (
     <WorkflowRunView
-      workflowId={workflowId}
-      runId={runId}
+      workflowId={canonicalUuid(workflowId)}
+      runId={canonicalUuid(runId)}
       initialSessionId={session}
     />
   );

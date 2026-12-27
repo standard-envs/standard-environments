@@ -1,3 +1,10 @@
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Lowercase a canonical 8-4-4-4-12 hex UUID while keeping non-UUID identifiers exact. */
+export function canonicalUuid(value: string): string {
+  return UUID_PATTERN.test(value) ? value.toLowerCase() : value;
+}
+
 /** Where a workflow's page is. */
 export function workflowHref(workflowId: string): string {
   return `/tasks/workflows/${workflowId}`;

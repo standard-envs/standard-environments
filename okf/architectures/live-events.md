@@ -997,6 +997,10 @@ the initially admitted set. Revoked or expired credentials silently lose all sub
 local dev-header simulation still uses its effective fixture role. A revoked or expired
 stream cannot regain subjects; it needs a new connection with fresh credentials.
 
+The trace folder, trace run and refinement subject keys use lowercase UUIDs on the stream.
+Direct workflow pages normalize their route UUIDs before subscribing (STA-1728).
+The browser compares subject strings exactly, including any round suffix.
+
 This uses the same credential and account policy as a fresh request. The API receives
 Authorization or development identity headers; in a build that signs people in, the web
 bridge turns a browser's AuthKit session into an Authorization bearer before forwarding.
