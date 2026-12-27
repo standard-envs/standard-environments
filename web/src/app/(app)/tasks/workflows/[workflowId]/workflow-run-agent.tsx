@@ -7,6 +7,8 @@ import type { AgentPick } from "@/data/refinement-client";
 
 /** Keep the selection on this run and send exactly what the current options show. */
 export function useRunAgent(offered: boolean, disabled: boolean) {
+  // Review note: the workflow's Runs tab lists lane links. The lane page renders
+  // WorkflowPageRun under that lane's LoopSettingsCard.
   const catalog = useContext(LaneAgentCatalog);
   const [pick, setPick] = useState<AgentPick>();
   const choices = offered ? catalog?.choices : undefined;

@@ -31,3 +31,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the note for refusal and revocation handling and read the REST recovery passage. Checked the new write helper against the existing cache listener. Did not reread the other Zero readers."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1693-one-run-agent"
+  at: "2026-12-27T04:00:36.075325Z"
+  kind: reread
+  status: pass
+  method: "Checked the lane row repeat-click paragraph against RunActions and usePress in workflow-run-actions.tsx, their caller in workflow-page-run.tsx and the lane page. Other sections were not reread."

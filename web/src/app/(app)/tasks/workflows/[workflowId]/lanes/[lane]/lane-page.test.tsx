@@ -553,6 +553,65 @@ it("submits once for two immediate Refine clicks and accepts another press after
   expect(made.sent).toEqual([request, request]);
 });
 
+it("sends one Mark for immediate and pending clicks and allows a retry after refusal", async () => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  fireEvent.change(await row.findByRole("combobox", { name: "Round CLI" }), { target: { value: "future" } });
+  const mark = row.getByRole("button", { name: "Mark as refined" });
+  let finish!: (response: Answer) => void;
+  made.press = new Promise<Answer>((resolve) => { finish = resolve; });
+  act(() => {
+    mark.click();
+    mark.click();
+  });
+  expect(await row.findByRole("button", { name: "Sending…" })).toBeDisabled();
+  expect(row.getByRole("button", { name: "Refine this run" })).toBeEnabled();
+  await userEvent.click(mark);
+  const request = [`/refinement/workflows/${WF}/mark`, { lane: "control-plane", run: "f-nightly", refined: true }];
+  expect(made.sent).toEqual([request]);
+  finish({ status: 409, body: { detail: "cannot mark this run" } });
+  expect(await row.findByRole("alert")).toHaveTextContent("Cannot mark this run");
+  made.press = null;
+  made.answer = doc({ runs: [record("nightly", { refined: true, refined_by: "user", actions: agentButtons("Refine again") })] });
+  await userEvent.click(mark);
+  expect(await row.findByRole("button", { name: "Mark as not refined" })).toBeEnabled();
+  expect(row.queryByRole("alert")).toBeNull();
+  expect(made.sent).toEqual([request, request]);
+});
+
+it.each([
+  ["Mark as refined", "Refine this run", "mark", "refine"],
+  ["Refine this run", "Mark as refined", "refine", "mark"],
+])("keeps the %s retry pending when the other action starts before redraw", async (first, second, path, otherPath) => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  const retry = await row.findByRole("button", { name: first });
+  const other = row.getByRole("button", { name: second });
+  made.press = { status: 409, body: { detail: "run changed" } };
+  await userEvent.click(retry);
+  expect(await row.findByRole("alert")).toHaveTextContent("Run changed");
+
+  let finish!: (response: Answer) => void;
+  made.press = new Promise<Answer>((resolve) => { finish = resolve; });
+  act(() => {
+    retry.click();
+    other.click();
+  });
+  await waitFor(() => expect(other).toBeDisabled());
+  expect(retry).toBeDisabled();
+  expect(row.queryByRole("alert")).toBeNull();
+  finish({ body: {} });
+  await waitFor(() => expect(other).toBeEnabled());
+  expect(await row.findByRole("button", { name: first })).toBeEnabled();
+  made.press = null;
+  await userEvent.click(retry);
+  expect(made.sent.map(([url]) => url.split("/").at(-1))).toEqual([path, path, otherPath, path]);
+});
+
 it("clears a missing CLI permanently and keeps the pending press through catalog changes", async () => {
   const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
   made.settings = catalog();

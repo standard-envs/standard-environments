@@ -84,6 +84,7 @@ function Refused({ error, on }: { error: unknown; on: "run" | "round" }) {
 /** The owner's buttons on one finished run. */
 export function RunActions({ userId, run, record }: { userId: string; run: WorkflowRun; record: RefinementRun | undefined }) {
   const submitting = useRef(false);
+  const markPending = useRef(false);
   const pressed = { lane: run.lane, run: run.folder };
   const refine = usePress(userId, run.workflow_id, ({ seen, agent }: { seen: string | null; agent?: AgentPick }) =>
     agent ? refineRun(run.workflow_id, pressed, seen, agent) : refineRun(run.workflow_id, pressed, seen),
@@ -107,7 +108,7 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
   function submit() {
     if (submitting.current) return;
     submitting.current = true;
-    if (mark.isError) mark.reset();
+    if (!markPending.current && mark.isError) mark.reset();
     refine.mutate({ seen: record?.rounds.at(-1) ?? record?.round ?? null, agent }, {
       /** A later press can retry a refusal. */
       onSettled: () => { submitting.current = false; },
@@ -136,8 +137,13 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
             className="button-secondary"
             disabled={mark.isPending || !marking.enabled}
             onClick={() => {
+              if (markPending.current) return;
+              markPending.current = true;
               if (!submitting.current && refine.isError) refine.reset();
-              mark.mutate(!record.refined);
+              mark.mutate(!record.refined, {
+                /** Release Mark after the workflow refresh, including on refusal. */
+                onSettled: () => { markPending.current = false; },
+              });
             }}
           >
             {mark.isPending ? "Sending…" : markLabel}

@@ -869,6 +869,8 @@ lane. A missing model selects the first remaining model. Effort stays selected
 if that model supports it. Clearing or losing the CLI removes the override.
 Missing settings or lost settings access hide the picker and leave the run
 actions in place. Mark sends no agent, and picking an agent saves no settings.
+Refine and Mark work independently. Each ignores repeat clicks on the same row
+while its request and the following workflow refresh are pending.
 
 Two press for a group of lanes (STA-1402): `POST /refinement/workflows/{id}/master` with the
 number `n` of the group the page showed, and `.../replan` with `n` and the ticked round ids.
