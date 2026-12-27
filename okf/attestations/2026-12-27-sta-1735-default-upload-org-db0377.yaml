@@ -95,3 +95,15 @@
   status: pass
   method: "Read the added sentence against bundles._store_plugin_version and secret_scan.task_toml_refusal. The packed-route boundary test passed at the existing limit and refused name and plugin-stamp overflow. The rest of the note was not reread."
   details: "Keep newly qualified declarations inside the existing upload size limit after stamping."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:58:20.175220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared the CLI change against main.push ordering and _push._owned_benchmark/to_benchmark. The existing lookup, create and append rules and upload-failure behavior are untouched. The benchmark API and its website callers were not re-verified."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "codex/sta-1735-default-upload-org"
+  at: "2026-12-27T15:58:21.692441Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the scaffold structure and identity passages against the diff, build_task_scaffold and validate_task_identity. The same fullmatch, dot-segment check and error move to a shared helper. Generated files and layout were not independently re-verified for this record."
