@@ -2250,7 +2250,7 @@ async def _source_provenance_state(
         task_digest=digest,
         handle=(handle.provider, handle.handle) if handle is not None else None,
         package_copy=source_package_copy(
-            digest, archive_digest, source.harbor_job_config, task_id=source.task_id
+            digest, archive_digest, source.harbor_job_config
         ),
     )
 

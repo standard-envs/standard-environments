@@ -151,10 +151,6 @@ exit code and shipping stay as they are. The package's `jobs` folder
 is the phase's job folder. Everything else in the package stays on the machine and
 is deleted when the launcher ends.
 
-If the worker has an admitted selection for a second roster, it sends the
-selection with the agent phase. The VM applies it in the private copy before
-restoring the package layout ([ADR-0104](adr-0104-read-declared-launcher-inputs.md)).
-
 Omitted or empty `args` with `literal_args` unset or `false` (including legacy
 saved empty `args: []` rows) become `--yes --job-name <job id>`. Nonempty `args`,
 or an empty list `[]` with `literal_args: true`, are passed word for word without
@@ -234,12 +230,8 @@ payload without the gateway seat material and retires the full agent secret befo
 own pinned secret version. Drain these separated launches before rolling back to a
 worker that predates this handoff.
 This route delivers the named environment tuple to the existing package reader and
-applies the model to `task/task.toml`. Separate roster readers need the declared-input
-integration in ADR-0104 before they can apply the same model.
-
-[ADR-0104](adr-0104-read-declared-launcher-inputs.md) defines how to read declared
-JSON or TOML roster files and prepare a private copy before package restoration.
-The launcher receives changes through the ordinary member path described above.
+applies the model to `task/task.toml`. A package that keeps a second roster file reads the
+picks from `task/task.toml` itself.
 
 When `GET /tasks/{id}/start-env` reports `site_grades: true` (from `resolve_sandbox` with
 `image_publisher=None` and `_verifier_rules` on `task.toml`, failing closed on transient

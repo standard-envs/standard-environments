@@ -2201,7 +2201,7 @@ async def _read_source_task_identity(
         task_id=row.task_id,
         task_digest=row.digest,
         package_copy=source_package_copy(
-            row.digest, row.archive_digest, row.harbor_job_config, task_id=row.task_id
+            row.digest, row.archive_digest, row.harbor_job_config
         ),
     )
 

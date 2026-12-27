@@ -53,14 +53,12 @@ import re
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from glob import escape
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import UUID
 
 import pathspec
 import sqlalchemy as sa
-from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import instance_state, set_committed_value
 
@@ -117,18 +115,12 @@ from ge_core.gcp_batch.shape import (
 )
 from ge_core.gcp_batch.start_sh import _write_members
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
-from ge_core.harbor.launcher_inputs import (
-    FrozenLauncherInputs,
-    LauncherInputDeclaration,
-    render_launcher_inputs,
-)
 from ge_core.harbor.source_approval import approved_team_images
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
     REGULAR_MODE,
     LayerEntry,
-    digest_bytes,
     encode_layer_manifest,
     tree_entries,
 )
@@ -136,12 +128,7 @@ from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import TeamExecutionDescriptor
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.task_tree import (
-    MAX_EXPANDED_VIEW_BYTES,
-    ManifestPath,
-    ManifestTree,
-    TaskPath,
-)
+from ge_core.task_tree import ManifestPath, ManifestTree, TaskPath
 
 #: Our additive profile table in `task.toml`. SPEC 3.2 still writes it `[ng]`;
 #: ruling R30 settles it as `ge`, which `ge_core.models.task` and the `ge` CLI
@@ -360,7 +347,12 @@ async def lock_task_identities(
 
 @dataclass(slots=True)
 class BundleMetadata:
-    """The indexed fields and validity-gate inputs of a task bundle."""
+    """Everything promoted out of a bundle, and nothing else.
+
+    Deliberately not a mirror of `task.toml`. Each field here earns its place by
+    appearing in a WHERE or an ORDER BY somewhere; the rest of the file stays in
+    object storage and is read from there.
+    """
 
     org: str
     name: str
@@ -397,8 +389,6 @@ class BundleMetadata:
     canary_present: bool = False
     schema_valid: bool = False
     schema_errors: list[str] = field(default_factory=list)
-    #: Unvalidated declaration from an archived team package.
-    launcher_inputs: object = field(default=None, repr=False)
 
     @property
     def qualified_name(self) -> str:
@@ -490,13 +480,6 @@ def parse_bundle(
         tags = [*tags, TEAM_HARNESS]
     elif holds_start_sh and launcher == "package":
         tags = [*tags, PACKAGE_TAG]
-    launcher_inputs = metadata.get("launcher_inputs")
-    if launcher_inputs is not None and not (
-        isinstance(root, ManifestPath)
-        and runtime.has_team
-        and (root / LAUNCHER / "start.sh").is_file()
-    ):
-        launcher_inputs = None
     return BundleMetadata(
         org=org,
         name=name,
@@ -527,7 +510,6 @@ def parse_bundle(
         canary_present=canary_present,
         schema_valid=not errors,
         schema_errors=errors,
-        launcher_inputs=launcher_inputs,
     )
 
 
@@ -956,62 +938,36 @@ async def restored_package_digest(
     *,
     expected_stored_digest: str,
     members: Mapping[str, Mapping[str, Any]] | None = None,
-    launcher_inputs: FrozenLauncherInputs | None = None,
 ) -> str | None:
-    """Rebuild the package lock digest with the saved ordinary and native edits."""
+    """Harbor's lock digest for a `start_sh` package's restored copy with *members*,
+    or None when the stored archive fails version or layout checks."""
     overrides = f"{LAUNCHER}/task/"
     held = (f"{overrides}{name}" for name in DIGEST_FILES)
     patterns = ("task.toml", "**/.harborignore", *DIGEST_FILES, *held)
-    paths = launcher_inputs.selected_paths() if launcher_inputs else set()
-    async with open_bundle(
-        storage,
-        archive_digest,
-        patterns,
-        expand=(lambda _: paths) if paths else None,
-        extra_caps={escape(path): MAX_EXPANDED_VIEW_BYTES for path in paths},
-    ) as opened:
+    async with open_bundle(storage, archive_digest, patterns) as opened:
         return await asyncio.to_thread(
             _restored_package_digest,
-            opened,
-            archive_digest,
+            opened.entries,
+            opened.files,
             expected_stored_digest,
             members or {},
-            launcher_inputs,
         )
 
 
 def _restored_package_digest(
-    opened: OpenedBundle,
-    archive_digest: str,
+    entries: tuple[LayerEntry, ...],
+    files: Mapping[str, bytes],
     expected_stored_digest: str,
     members: Mapping[str, Mapping[str, Any]],
-    launcher_inputs: FrozenLauncherInputs | None,
 ) -> str | None:
-    """Apply native edits before package restoration and ordinary edits after it."""
-    if harbor_content_digest(opened.root) != expected_stored_digest:
+    """Compute the expected VM task digest from a stored package's manifest entries."""
+    stored_tree = ManifestTree(entries, files)
+    if harbor_content_digest(stored_tree.root) != expected_stored_digest:
         return None
-    if not (opened.root / LAUNCHER / "start.sh").is_file():
+    if not (stored_tree.root / LAUNCHER / "start.sh").is_file():
         return None
-    entries, files = opened.entries, opened.files
     if "task.toml" not in files:
         return None
-    if launcher_inputs is not None:
-        edits = render_launcher_inputs(
-            opened.root,
-            launcher_inputs.declaration,
-            task_id=launcher_inputs.task_id,
-            archive_digest=archive_digest,
-            members=launcher_inputs.members,
-            registry_options=launcher_inputs.registry_options(),
-        )
-        if edits:
-            files = {**files, **edits}
-            entries = tuple(
-                replace(entry, size=len(data), digest=digest_bytes(data))
-                if (data := edits.get(entry.path)) is not None
-                else entry
-                for entry in entries
-            )
     restored_entries, restored_files = _remap_package_entries(
         entries, files, strict=True
     )
@@ -1424,12 +1380,6 @@ async def index_prepared_bundles(
         else:
             task = created[item.digest]
             gate = _gate_row(session, task, item.metadata)
-            if (
-                item.metadata.launcher_inputs is not None
-                and provenance is None
-                and task.forked_from_digest is None
-            ):
-                _register_launcher_inputs(task, item.metadata.launcher_inputs)
         results.append(
             IngestResult(
                 task=task,
@@ -1448,21 +1398,6 @@ async def index_prepared_bundles(
 
         await refresh_canonical_member_readiness(session, refreshed_ids)
     return results
-
-
-def _register_launcher_inputs(task: Task, inputs: object) -> None:
-    """Bind valid launcher metadata to the new task row and its stored archive."""
-    try:
-        declaration = LauncherInputDeclaration.model_validate(
-            {
-                "task_id": task.task_id,
-                "archive_digest": task.archive_digest,
-                "inputs": inputs,
-            }
-        )
-    except ValidationError:
-        return
-    task.launcher_input_declaration = declaration.model_dump(mode="json")
 
 
 async def lock_and_tag_teams(

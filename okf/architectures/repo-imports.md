@@ -126,11 +126,6 @@ The CLI reads the manifest and the blobs from one revision. The importer keeps
 only the manifest and an empty tree in `repo_import_trees`. Reuse also requires the
 same manifest digest so changing the mapping takes effect.
 
-The shared CLI and GitHub indexer can register a team package's optional launcher input
-mapping on a new version. It uses the row's UUID and final archive address. An invalid
-mapping leaves the version unbound. A reused version keeps its existing registration.
-[ADR-0105](../adrs/adr-0105-register-authored-launcher-inputs.md) describes registration.
-
 A folder with a bare `[task].name` is stored under the repository source owner's
 user ID. The import uses the same declaration and content digest as a push
 authenticated as that owner with the same files and modes.

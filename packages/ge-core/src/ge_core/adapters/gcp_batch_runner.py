@@ -159,7 +159,6 @@ from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
-from ge_core.harbor.launcher_inputs import FrozenLauncherInputs
 from ge_core.harbor.team_contract import is_team_harness_contract
 from ge_core.harbor.team_environment import is_team_job_config, team_sizing_inputs
 from ge_core.layer_manifest import manifest_logical_bytes, read_layer_manifest
@@ -1461,17 +1460,7 @@ class GcpBatchRunner:
             or team is not None
             or (regrade is None and is_team_job_config(spec.harbor_job_config))
         )
-        launcher_inputs = None
-        chosen = config.get(START_SH_KEY)
-        if agent and isinstance(chosen, dict) and "launcher_inputs" in chosen:
-            # Keep the replayable job intact and carry the selection once on the wire.
-            launch = chosen.copy()
-            launcher_inputs = FrozenLauncherInputs.model_validate(
-                launch.pop("launcher_inputs")
-            )
-            config = config | {START_SH_KEY: launch}
         return PhaseManifest(
-            launcher_inputs=launcher_inputs,
             schema_version=3 if grader else 2 if team is not None else 1,
             team_regrade=grader,
             team_execution=team,

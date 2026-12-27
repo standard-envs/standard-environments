@@ -1764,8 +1764,6 @@ async def run_phase(
                     literal_start_sh_args(chosen),
                     start_env_text(launcher_env, saved),
                     chosen.get("members"),
-                    archive_digest=manifest.task_archive_digests[0],
-                    launcher_inputs=manifest.launcher_inputs,
                     grades=not (spec.harbor_job_config.get("verifier") or {}).get(
                         "disable"
                     ),
