@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1725-master-selected-plans"
+  at: "2026-12-27T06:21:16.165114Z"
+  kind: reread
+  status: pass
+  method: "Read the added/edited STA-1725 sentences in trace-data.md (Master plan card gathering missing lanes and neutral Standing picked-plan resolution/fallback for owners and shared viewers) and docs-authoring.md (tasks-agent-traces-master summary) against master-plan.tsx (Gathering, roundTimestamp, pickedNames, Standing) and docs_seed/tasks.json:126. Other sections of those notes were not re-read."
+  details: "STA-1725: Show selected plan names and missing lanes while the next master starts"
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1725-master-selected-plans"
+  at: "2026-12-27T06:21:16.165114Z"
+  kind: reread
+  status: pass
+  method: "Read the added/edited STA-1725 sentences in trace-data.md (Master plan card gathering missing lanes and neutral Standing picked-plan resolution/fallback for owners and shared viewers) and docs-authoring.md (tasks-agent-traces-master summary) against master-plan.tsx (Gathering, roundTimestamp, pickedNames, Standing) and docs_seed/tasks.json:126. Other sections of those notes were not re-read."
+  details: "STA-1725: Show selected plan names and missing lanes while the next master starts"
