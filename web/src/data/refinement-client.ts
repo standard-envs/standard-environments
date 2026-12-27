@@ -60,12 +60,20 @@ const laneOverrideSchema = z.object({
   label: z.string(),
   value: z.union([z.string(), z.number().int().nonnegative()]).nullable(),
 });
+/** Selected ended run identity, canonical save instant and millisecond activity for a hosted lane. */
+const laneOrderingSchema = z.object({
+  run: z.string().nullable(),
+  run_id: z.string().nullable(),
+  saved_at: z.string().nullable(),
+  activity_ms: z.number().int().nonnegative(),
+});
 const laneSchema = z.object({
   workflow: z.string(),
   name: z.string(),
   on: z.boolean(),
   grouping: z.string(),
   overrides: z.array(laneOverrideSchema).optional(),
+  ordering: laneOrderingSchema.optional(),
   status: z.string(),
   runs: z.number(),
   open: z.number(),
@@ -582,12 +590,22 @@ export interface RefinementGroup {
 /** One explicit lane setting summary from a workflow detail read, in service order. */
 export type RefinementLaneOverride = Readonly<z.infer<typeof laneOverrideSchema>>;
 
+/** Selected ended run identity, canonical save instant and millisecond activity for ordering a hosted lane. */
+export interface RefinementLaneOrdering {
+  readonly run: string | null;
+  readonly runId: string | null;
+  readonly savedAt: string | null;
+  readonly activityMs: number;
+}
+
 export interface RefinementLane {
   readonly name: string;
   readonly on: boolean;
   readonly grouping: string;
   /** Safe explicit lane overrides in service order; null when omitted, empty when none to show. */
   readonly overrides: readonly RefinementLaneOverride[] | null;
+  /** Selected ended run ordering metadata from workflow detail; null when omitted. */
+  readonly ordering: RefinementLaneOrdering | null;
   readonly status: string;
   readonly runs: number;
   readonly open: number;
@@ -896,6 +914,14 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
       on: lane.on,
       grouping: lane.grouping,
       overrides: lane.overrides ?? null,
+      ordering: lane.ordering
+        ? {
+            run: lane.ordering.run,
+            runId: lane.ordering.run_id,
+            savedAt: lane.ordering.saved_at,
+            activityMs: lane.ordering.activity_ms,
+          }
+        : null,
       status: lane.status,
       runs: lane.runs,
       open: lane.open,

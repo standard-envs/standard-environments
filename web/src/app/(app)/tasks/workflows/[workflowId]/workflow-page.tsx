@@ -27,6 +27,7 @@ import { workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow
 import { CustomRefinements } from "./custom-refinements";
 import { MasterPlan } from "./master-plan";
 import { WorkflowEvents } from "./workflow-events";
+import { orderWorkflowLanes } from "./workflow-lane-order";
 import { WorkflowTracker } from "./workflow-tracker";
 
 /** A page of one workflow: *children* once its folder is read, or why there is no page. */
@@ -235,14 +236,7 @@ function LaneList({
       </>
     );
   }
-  const byName = new Map(query.data.map((lane) => [lane.name, lane]));
-  // A lane the service knows with no app run yet is listed after the rest.
-  const entries = [
-    ...query.data.map((lane) => ({ name: lane.name, lane })),
-    ...(records?.lanes ?? [])
-      .filter((lane) => !byName.has(lane.name))
-      .map((lane) => ({ name: lane.name, lane: undefined })),
-  ];
+  const entries = orderWorkflowLanes(workflowId, query.data, records);
   const anyOff = owned && records !== null && entries.some((entry) => !isOn(records, entry.name));
   const hideOff = owned && (records?.workflow?.hideOff ?? false);
   const shown =

@@ -921,7 +921,14 @@ omitted or `group`-only, with no extra settings requests (STA-1699). Level 2 lis
 and keeping an off lane visible under `HideOffLanes` whenever `has_open_run` is true so an older
 open run is never hidden behind an ended newest run),
 any service-only lane when refinement is set, and uploaded `TraceGroupRow`s at the foot (still
-rendered while lanes load or fail); it
+rendered while lanes load or fail). When workflow detail supplies `ordering` on lanes (STA-1707),
+`orderWorkflowLanes` (`workflow-lane-order.ts`) applies hosted `activityMs` only to an exact
+workflow, lane, newest ended run folder, case-insensitive `run_id`, and normalized exact save
+instant match (preserving sub-millisecond fractional digits across UTC offsets and trailing zeros,
+never matching on display name) or to a service-only lane, while preserving app activity for open,
+reopened, app-only and mismatched runs, service order on tied hosted rows, app order among app rows,
+and unmodified order on absent service data, legacy responses or refusals without mutating
+`query.data` or `records.lanes` for `MasterPlan` or other callers; it
 keeps the `Runs` and `Event log` tabs, `LaneHeading`, `HideOffLanes`, `MasterPlan`,
 `CustomRefinements` and `Settings` links when `folder.refinement` is set, and renders no
 disabled refinement controls when it is not. Each lane links to level 3,
@@ -1577,7 +1584,10 @@ while ignoring unknown extra fields (STA-1617). `recordsOf` maps an omitted `ove
 list (workflow index or older detail) to `null` and preserves a supplied list (including
 `[]`, explicit `0`, and withheld `null` values) in service order without remapping, and
 `withoutStarts`, `switchLane`, and workflow re-reads after lane setting saves keep it as
-supplied. For a run's Refine action, `refineActionOf` keeps `label`, `note`, `enabled`,
+supplied. It also parses each lane's optional `ordering` object (`run`, `run_id`, `saved_at`,
+and non-negative integer `activity_ms`), stripping unknown extra keys, mapping omitted `ordering`
+(index or older detail) to `null`, retaining raw `saved_at` strings without `Date` conversion,
+and keeping `ordering` across `withoutStarts` and `switchLane` (STA-1707). For a run's Refine action, `refineActionOf` keeps `label`, `note`, `enabled`,
 `whyNot` and `choices` and sets `acceptsAgent` when an input entry has `name === "agent"`,
 `type === "agent"` and `required === false` (STA-1692). Shared `actionSchema` accepts
 optional unknown `name`, `type` and `required` metadata so legacy records and other
