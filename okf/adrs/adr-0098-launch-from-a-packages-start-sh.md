@@ -76,8 +76,13 @@ Each initial job carries its resolved invocation, and the comparison digest
 includes each version's package execution digest. The latter includes the
 effective ordered arguments, roster changes, saved binding references and
 grading placement. Login values are resolved for the worker's payload, outside
-group records and comparison identity. A request that omits `run.start_sh`
-keeps the ordinary group identity and dispatch.
+group records and comparison identity. When the package grades in place, its
+group fingerprint skips dataset image identities. Groups with platform grading
+still include resolved dataset image identities. A request that omits
+`run.start_sh` keeps the ordinary group identity and dispatch.
+
+Package groups keep the versions they selected. To run a newer version, submit
+a new package launch for that version.
 
 The group target's judge field describes one representative initial job.
 Other package jobs can name different in-place judges.

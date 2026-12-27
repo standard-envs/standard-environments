@@ -26,6 +26,7 @@ from test_run_group_skill_overlay_visibility import _patch_calc_helpers, _Result
 
 from ge_api.db.session import SETTLED_KEY
 from ge_api.db.tables import (
+    EnvironmentImage,
     JobCredential,
     JobEnv,
     JobSeatCredential,
@@ -66,6 +67,7 @@ from ge_api.services.run_groups import (
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings
 from ge_core.gcp_batch.start_sh import literal_start_sh_args
+from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
@@ -869,6 +871,67 @@ async def test_package_group_admits_all_children_before_writing_jobs(
         job.job_id for job in jobs
     ]
     assert not db.of(JobTeamSeat)
+
+
+@pytest.mark.parametrize("mode", ["ordinary", "package site", "package in place"])
+async def test_group_image_identity_uses_the_admitted_grading_placement(
+    mode: str,
+) -> None:
+    """Only a package that grades in place is independent of registry image rows."""
+    package = mode != "ordinary"
+    in_place = mode == "package in place"
+    launch = {"args": [], "literal_args": in_place}
+    body = RunGroupSubmitRequest.model_validate(
+        {
+            "dataset_id": str(UUID(int=9)),
+            "selection": {"mode": "all"},
+            "idempotency_key": "package-images",
+            "run": {
+                "sandbox": {"provider": "gcpbatch"},
+                **(
+                    {"start_sh": {str(TASK_ID): launch}}
+                    if package
+                    else {"agents": ["nop"]}
+                ),
+            },
+        }
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        task_id=TASK_ID,
+        environment="gcpbatch",
+        sandbox_graded_in_place=in_place,
+        harbor_job_config={
+            "agents": [{"name": "team-harness" if package else "nop"}],
+            "n_attempts": 1,
+            **({"start_sh": launch} if package else {}),
+        },
+    )
+    image = EnvironmentImage(
+        reference="package-image:local",
+        resolved_digest=None,
+        digest_source=ImageDigestSource.UNRESOLVED,
+    )
+    db = Recorder()
+    db.scalars.return_value = [image]
+    session = cast(AsyncSession, db)
+    if in_place:
+        before = await finalize_run_group(session, ALICE, body, _prepared(), [job])
+        db.scalars.assert_not_awaited()
+    else:
+        with pytest.raises(RunGroupRefused, match="requires resolved dataset image"):
+            await finalize_run_group(session, ALICE, body, _prepared(), [job])
+        assert not db.of(RunGroup)
+
+    image.resolved_digest = "sha256:" + "b" * 64
+    image.digest_source = ImageDigestSource.LOCAL_IMAGE_ID
+    after = await finalize_run_group(session, ALICE, body, _prepared(), [job])
+    if in_place:
+        assert (
+            before.comparison_fingerprint_digest == after.comparison_fingerprint_digest
+        )
+        db.scalars.assert_not_awaited()
+    assert db.of(RunGroupAttemptInitialJob)[-1].job_id == job.job_id
 
 
 def test_package_snapshot_keeps_effective_identity_as_a_digest() -> None:

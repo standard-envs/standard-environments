@@ -6265,8 +6265,11 @@ contributors, saved bindings, Batch sandbox and effective grading placement
 before fan-out. One supplied lineup uses the ordinary shared lineup check.
 Otherwise each task's own package supplies its roster. A package round is one
 job and fills one slot. The frozen invocation contributes a digest per version
-to the comparison fingerprint. The stored launch preserves the explicitly
-selected versions for Run again, which refuses a changed selection. Campaigns
+to the comparison fingerprint. `finalize_run_group` skips dataset image
+identities when the package grades in place. The stored launch preserves the
+explicitly selected versions for Run again, which refuses a changed selection.
+`newer_version_task_ids` offers no newer version from that group, and the rerun
+request directs the caller to select the version from its benchmark. Campaigns
 and harness-version comparisons continue to use their existing route.
 
 The group target's judge field reads the initial job with the lowest job ID for

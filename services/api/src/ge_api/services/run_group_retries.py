@@ -525,6 +525,12 @@ def stored_launch_runs(
     return runs
 
 
+def require_newer_version_launch(run: RunGroupLaunchRequest) -> None:
+    """Keep the stored package invocation bound to the versions it names."""
+    if run.start_sh is not None:
+        raise RunGroupRefused("select the newer package version from its benchmark")
+
+
 async def settled_failed_or_void_tasks(
     session: AsyncSession, group: RunGroup, void_pairs: dict[UUID, UUID] | None = None
 ) -> list[tuple[str, str, int]]:
@@ -683,7 +689,8 @@ async def newer_version_task_ids(
         return []  # a compared run moves with its siblings, which only Run again does
     try:
         # The rerun refuses as Run again does, so it is offered only where it starts.
-        stored_launch_runs(group, [group], principal)
+        [run] = stored_launch_runs(group, [group], principal)
+        require_newer_version_launch(run)
         await require_own_seat_keys(session, [group], principal)
     except (RunGroupRefused, RunGroupForbidden):
         return []

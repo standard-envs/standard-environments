@@ -1348,6 +1348,52 @@ async def _team_snapshot(
     )
 
 
+async def _comparison_dataset_images(
+    session: AsyncSession, task_ids: Sequence[UUID], dataset_id: UUID | None
+) -> list[CanonicalValue]:
+    """Read registry identities for selected tasks and unlinked publication images."""
+    linked_to_any_task = sa.exists(
+        sa.select(TaskEnvironmentImage.task_id).where(
+            TaskEnvironmentImage.image_id == EnvironmentImage.image_id
+        )
+    )
+    image_ids = sa.union(
+        sa.select(TaskEnvironmentImage.image_id).where(
+            TaskEnvironmentImage.task_id.in_(task_ids)
+        ),
+        # Unlinked dataset images belong to a publication; a custom benchmark has none.
+        sa.select(EnvironmentImage.image_id).where(
+            EnvironmentImage.imported_from_dataset_id == dataset_id,
+            sa.literal(dataset_id is not None),
+            ~linked_to_any_task,
+        ),
+    )
+    image_rows = tuple(
+        await session.scalars(
+            sa.select(EnvironmentImage)
+            .where(EnvironmentImage.image_id.in_(image_ids))
+            .order_by(
+                EnvironmentImage.reference,
+                EnvironmentImage.resolved_digest,
+                EnvironmentImage.image_id,
+            )
+        )
+    )
+    if any(row.resolved_digest is None for row in image_rows):
+        raise RunGroupRefused(
+            "comparison fingerprint requires resolved dataset image identity"
+        )
+    return [
+        {
+            "reference": row.reference,
+            "digest": row.resolved_digest,
+            "source": row.digest_source.value,
+        }
+        for row in image_rows
+        if row.resolved_digest is not None
+    ]
+
+
 async def finalize_run_group(
     session: AsyncSession,
     principal: Principal,
@@ -1444,47 +1490,13 @@ async def finalize_run_group(
         }
         for job in jobs[::jobs_per_task]
     ]
-    selected_task_ids = [row.task.task_id for row in prepared.tasks]
-    linked_to_any_task = sa.exists(
-        sa.select(TaskEnvironmentImage.task_id).where(
-            TaskEnvironmentImage.image_id == EnvironmentImage.image_id
+    dataset_images = (
+        []
+        if snapshot.package_graded_in_place
+        else await _comparison_dataset_images(
+            session, list(selected_by_id), body.dataset_id
         )
     )
-    image_ids = sa.union(
-        sa.select(TaskEnvironmentImage.image_id).where(
-            TaskEnvironmentImage.task_id.in_(selected_task_ids)
-        ),
-        # Unlinked dataset images belong to a publication; a custom benchmark has none.
-        sa.select(EnvironmentImage.image_id).where(
-            EnvironmentImage.imported_from_dataset_id == body.dataset_id,
-            sa.literal(body.dataset_id is not None),
-            ~linked_to_any_task,
-        ),
-    )
-    image_rows = tuple(
-        await session.scalars(
-            sa.select(EnvironmentImage)
-            .where(EnvironmentImage.image_id.in_(image_ids))
-            .order_by(
-                EnvironmentImage.reference,
-                EnvironmentImage.resolved_digest,
-                EnvironmentImage.image_id,
-            )
-        )
-    )
-    if any(row.resolved_digest is None for row in image_rows):
-        raise RunGroupRefused(
-            "comparison fingerprint requires resolved dataset image identity"
-        )
-    dataset_images: list[CanonicalValue] = [
-        {
-            "reference": row.reference,
-            "digest": row.resolved_digest,
-            "source": row.digest_source.value,
-        }
-        for row in image_rows
-        if row.resolved_digest is not None
-    ]
     fingerprint = _group_comparison_fingerprint(
         prepared,
         snapshot,

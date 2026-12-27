@@ -41,6 +41,7 @@ from ge_api.services.credentials import (
 from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
 from ge_api.services.run_group_retries import (
     newer_version_task_ids,
+    require_newer_version_launch,
     require_own_seat_keys,
     stored_launch_runs,
 )
@@ -179,10 +180,7 @@ async def rerun_request(
             | RunGroupSubsetSelection
         )
         if newer:
-            if runs[0].start_sh is not None:
-                raise RunGroupRefused(
-                    "select the newer package version from its benchmark"
-                )
+            require_newer_version_launch(runs[0])
             # Only settled failures qualify, so the rest of the run may still be going.
             # Review finding shown invalid: Retry failed pressed as well is a second run
             # the user asked for, on the old version; once it starts, its slot is no
