@@ -132,7 +132,7 @@ and where to add one when the account has no usable credentials. The CLI guide s
 from verifying provider access and starting a run.
 
 The CLI and Validate and push guides describe choosing a private benchmark with
-`se push --benchmark`. Validate and push covers label defaults, overrides and retries.
+`se push --benchmark`. Validate and push covers the check before upload, deprecated options and retries.
 Since STA-1574 (2026-12-24) Validate and push also covers the start sheet
 (`validate-and-push-start-sheet`): where it shows, what `--start-sheet` sends, each line
 and when it asks for a fix. Task format points to it.

@@ -760,19 +760,19 @@ def push(
         None,
         "--benchmark",
         metavar="NAME",
-        help="Use a private benchmark by exact name. Create it if missing.",
+        help="Add to an existing private benchmark you own by exact name.",
     ),
     benchmark_domain: str | None = typer.Option(
         None,
         "--benchmark-domain",
         metavar="KEY",
-        help="Domain for a new benchmark. Defaults to the most common primary domain.",
+        help="Deprecated. Ignored with --benchmark.",
     ),
     benchmark_capability: str | None = typer.Option(
         None,
         "--benchmark-capability",
         metavar="KEY",
-        help="New benchmark capability. Defaults to the top primary capability.",
+        help="Deprecated. Ignored with --benchmark.",
     ),
     repo: str | None = typer.Option(
         None,
@@ -810,6 +810,17 @@ def push(
         except (_push.PushRefused, httpx.HTTPError) as exc:
             typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
             raise typer.Exit(code=2) from exc
+        benchmark_id = None
+        if benchmark is not None:
+            try:
+                benchmark_id = _push.owned_benchmark(login, http, benchmark, user)
+            except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+                typer.secho(
+                    f"Cannot use benchmark {benchmark!r}: {exc}",
+                    fg=typer.colors.RED,
+                    err=True,
+                )
+                raise typer.Exit(code=1) from exc
         for task_dir, package in tasks.items():
             try:
                 typer.echo(f"{task_dir}")
@@ -859,20 +870,11 @@ def push(
         # Nothing to refresh until a task has uploaded.
         if full_name is not None and uploaded:
             _say_connected(login, http, full_name)
-        if benchmark is not None and refused:
-            typer.echo(
-                "Upload incomplete. Skipped benchmark creation or append.", err=True
-            )
-        elif benchmark is not None:
+        if benchmark_id is not None and refused:
+            typer.echo("Upload incomplete. Skipped benchmark append.", err=True)
+        elif benchmark_id is not None:
             try:
-                link = _push.to_benchmark(
-                    login,
-                    http,
-                    benchmark,
-                    uploaded,
-                    benchmark_domain,
-                    benchmark_capability,
-                )
+                link = _push.to_benchmark(login, http, benchmark_id, uploaded)
             except (
                 _push.PushRefused,
                 httpx.HTTPError,
