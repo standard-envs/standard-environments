@@ -44,7 +44,8 @@ money, this repo's tooling, and limits or button-by-button steps. Of the tools o
 it describes just the benchmark builder and Task QA, each saying it stays admin-only until an admin
 opens it to everyone. The public pages list includes the CLI reference at `/docs/cli/`.
 The team section distinguishes Harbor task collections from launcher
-packages and names the manifest field for local overrides.
+packages and names the manifest field for local overrides. It shows where to
+set a model or reasoning level in a CLI experiment that keeps the agent's command.
 There is no `llms-full.txt`.
 
 In-app docs rule 1 in `CLAUDE.md` keeps it current: the PR that changes a feature updates this

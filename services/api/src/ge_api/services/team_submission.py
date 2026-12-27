@@ -105,11 +105,14 @@ from ge_cli_core.team import (
     Experiment,
     LineupChoices,
     LineupPlan,
+    SeatChoice,
     SeatCredential,
+    SeatOverride,
     SeatTarget,
     admitted_model,
     command_inputs,
     launched_reasoning,
+    planned_reasoning,
     runs_own_command,
     used_reasoning,
     workflow,
@@ -236,10 +239,9 @@ def _runtime_keys(plan: LineupPlan, named: Mapping[str, UUID]) -> dict[str, UUID
 
 
 def _cohort_digests(plan: LineupPlan) -> list[str]:
-    """Each target's digest without whose key a seat uses or whether it compacts; only
-    a catalog or key choice, which makes one lineup, puts either in the digest."""
+    """Hash the effective team with its catalog picks, without keys or compaction."""
     if plan.bindings:
-        seats: dict[str, SeatCredential | SeatTarget] = {
+        seats: dict[str, SeatChoice] = {
             name: target.model_copy(update={"credential_id": None, "compaction": None})
             for name, target in plan.overrides.items()
         }
@@ -283,7 +285,7 @@ def plan_lineups(
             role=member.get("role"),
             cli=member["cli"],
             model=member.get("model"),
-            reasoning=used_reasoning(member),
+            reasoning=planned_reasoning(member, choice),
             command_bound_model=model_bound,
             command_bound_reasoning=reasoning_bound,
             is_scripted=label is None,
@@ -403,7 +405,7 @@ async def _seat_binding(
     *,
     versions: Mapping[str, str],
     frozen: Mapping[str, str] | None = None,
-    selection: SeatCredential | SeatTarget | None = None,
+    selection: SeatChoice | None = None,
     lists: dict[tuple[Any, ...], ModelCatalog] | None = None,
 ) -> dict[str, Any] | None:
     """What *seat* runs on *key*, or none for a script, with no credential material. Its
@@ -904,8 +906,27 @@ def _frozen_seat(seat: TeamTargetSeat, member: dict[str, Any]) -> TeamTargetSeat
     )
 
 
+def _check_override(
+    seat: TeamTargetSeat, member: dict[str, Any], pick: SeatOverride
+) -> None:
+    """Check that the selected inputs reach the CLI on its admitted route."""
+    if (
+        pick.override.model is not None
+        and runs_own_command(member)
+        and not seat.command_bound_model
+    ):
+        raise JobSubmissionRefused("the command has no model input")
+    effort = pick.override.reasoning
+    if effort is not None and seat.reasoning != effort:
+        raise JobSubmissionRefused(
+            "the command cannot pass the selected reasoning effort"
+        )
+
+
 def _freeze_seats(
-    targets: Sequence[TeamTarget], teams: Sequence[dict[str, Any]]
+    targets: Sequence[TeamTarget],
+    teams: Sequence[dict[str, Any]],
+    lineup: LineupChoices | None = None,
 ) -> tuple[tuple[TeamTarget, ...], list[dict[str, Any]]]:
     """Admitted *targets* and their *teams*, each seat, its grant and its member naming
     one model and effort: the VM runs the team, and pages and retries read the seats."""
@@ -922,6 +943,14 @@ def _freeze_seats(
         ]
         ran = {m["name"]: m for m in members}
         seats = tuple(_frozen_seat(s, ran[s.seat_name]) for s in admitted)
+        for seat in seats:
+            pick = lineup.seats.get(seat.seat_name) if lineup else None
+            if not isinstance(pick, SeatOverride):
+                continue
+            try:
+                _check_override(seat, written[seat.seat_name], pick)
+            except JobSubmissionRefused as exc:
+                raise RunGroupRefused(f"seat {seat.seat_name!r}: {exc}") from exc
         frozen_targets.append(replace(target, seats=seats))
         frozen_teams.append({**team, "members": members})
     return tuple(frozen_targets), frozen_teams
@@ -1196,7 +1225,8 @@ async def submit_team_jobs(
         [seat.credential_id for target in admitted for seat in target.seats]
     )
     frozen = {
-        task: _freeze_seats(admitted, teams) for task, teams in plan.teams.items()
+        task: _freeze_seats(admitted, teams, launch.team_lineup)
+        for task, teams in plan.teams.items()
     }
     plan = replace(
         plan,
@@ -1286,7 +1316,7 @@ async def submit_team_job(
     )
     judge = await _team_judge(context, launch, [task])
     admitted = await context.admit(launch, targets)
-    [target], [team] = _freeze_seats(admitted, [team])
+    [target], [team] = _freeze_seats(admitted, [team], launch.team_lineup)
     job = _team_job(context, task, target, sandbox, continuation, judge)
     grants = _seat_grants(target)
     bindings = {role: key.credential_id for role, key in judge.keys.items()}

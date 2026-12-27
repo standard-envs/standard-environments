@@ -39,7 +39,8 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.models.platform_gateway_providers import gateway_provider_for_model
 from ge_cli_core.models.provider_upstreams import provider_upstream
 from ge_cli_core.team import (
-    SeatCredential,
+    SeatChoice,
+    SeatOverride,
     SeatTarget,
     TeamJudge,
     team_model_is_self_hosted,
@@ -678,13 +679,13 @@ def _team_cli_choice(
 
 def resolve_team_seat(
     member: Mapping[str, Any],
-    selection: SeatCredential | SeatTarget | None,
+    selection: SeatChoice | None,
     *,
     version: str | None,
     credential: TeamCredential | None,
 ) -> TeamModelChoice | None:
-    """Use the authored seat, whose effort stops no launch, or its replacement. Scripts
-    get no grant."""
+    """Check explicit effort against the seat's route and list. Inherited effort
+    stays permissive and scripts get no grant."""
     if member.get("cli") == "script":
         if (
             selection is not None
@@ -698,7 +699,12 @@ def resolve_team_seat(
         credential, selection.credential_id if selection else None, CredentialRole.AGENT
     )
     options: Mapping[str, Any] = {}
-    if isinstance(selection, SeatTarget):
+    authored = True
+    if isinstance(selection, SeatOverride):
+        member = selection.override.apply(dict(member))
+        authored = selection.override.reasoning is None
+    elif isinstance(selection, SeatTarget):
+        authored = False
         if selection.compaction is not None:
             raise ValueError("unsupported team seat option")
         if (selection.gateway == "litellm") != (funding.route == "byok"):
@@ -712,7 +718,7 @@ def resolve_team_seat(
         member.get("reasoning"),
         funding,
         options,
-        authored=not isinstance(selection, SeatTarget),
+        authored=authored,
     )
 
 

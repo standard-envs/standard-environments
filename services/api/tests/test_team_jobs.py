@@ -2383,14 +2383,8 @@ def studio(
     return read
 
 
-@pytest.mark.parametrize("group", [False, True])
-async def test_self_hosted_effort_stays_with_the_picked_worker(
-    studio: AsyncMock, checked: Launch, group: bool
-) -> None:
-    """The selected alias supplies the worker's levels beside two saved logins."""
-    pick = _owner_seats(SELF_HOSTED)["seats"]["lead"]
-    pick["options"] = {"reasoning_effort": "high"}
-    seats = {"lead": {"credential_id": str(LEAD_KEY)}, **WORKERS, "worker-1": pick}
+async def _submit_picks(checked: Launch, seats: dict[str, Any], group: bool) -> None:
+    """Submit the same seat map through the group or single-job path."""
     session = checked.session
     if group:
         context = team_submission.TeamLaunch(
@@ -2421,6 +2415,18 @@ async def test_self_hosted_effort_stays_with_the_picked_worker(
         )
     else:
         await checked.submit(_body({"seats": seats}))
+
+
+@pytest.mark.parametrize("group", [False, True])
+async def test_self_hosted_effort_stays_with_the_picked_worker(
+    studio: AsyncMock, checked: Launch, group: bool
+) -> None:
+    """The selected alias supplies the worker's levels beside two saved logins."""
+    pick = _owner_seats(SELF_HOSTED)["seats"]["lead"]
+    pick["options"] = {"reasoning_effort": "high"}
+    seats = {"lead": {"credential_id": str(LEAD_KEY)}, **WORKERS, "worker-1": pick}
+    await _submit_picks(checked, seats, group)
+    session = checked.session
     assert _ran(session) == (
         (SELF_HOSTED_MODEL, "high"),
         (SELF_HOSTED_MODEL, "high"),
@@ -2871,3 +2877,109 @@ async def test_a_seat_whose_key_was_deleted_never_moves_to_the_owners_keys(
         await _retry(pi_launch, session, source)
     assert refused.value.status_code == 409
     assert session.rows == []
+
+
+@pytest.mark.parametrize("command", ["", 'command = "codex -m literal"'])
+async def test_named_override_retries_as_a_native_seat(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch, listed: Any, command: str
+) -> None:
+    """A native seat keeps its unpicked runtime and its grant through retry."""
+    team = TEAM.replace(b'command = "codex -m {model}"', command.encode())
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(return_value={"task.toml": team}),
+    )
+    listed["openai"]["sol"] = ("low", "high")
+    seats = {name: {"credential_id": key} for name, key in KEYS.items()}
+    request = _body(
+        {
+            "seats": {
+                **seats,
+                "worker-1": {**seats["worker-1"], "override": {"reasoning": "high"}},
+                "worker-2": {
+                    "credential_id": str(SPARE_KEY),
+                    "override": {"reasoning": "high"},
+                },
+            }
+        }
+    )
+    job = await launch.submit(request)
+    launch.services.model_gateway = None
+    session = _retried(monkeypatch, launch, job)
+    await _retry(launch, session, job)
+    for rows in (launch.session, session):
+        assert _ran(rows) == (("sol", "high"), ("sol", "high"), "high")
+        assert [
+            (r.seat_name, r.is_override)
+            for r in rows.of(JobTeamSeat)
+            if r.cli == "codex"
+        ] == [
+            ("worker-1", False),
+            ("worker-2", False),
+        ]
+        assert {g.seat_name: g.credential_id for g in rows.of(JobSeatCredential)} == {
+            "lead": LEAD_KEY,
+            "worker-1": WORKER_KEY,
+            "worker-2": SPARE_KEY,
+        }
+
+
+@pytest.mark.parametrize(
+    "kind,command,fields",
+    [
+        (PROXY_KEY, "pi -m literal", {"model": f"{DEEPSEEK}-max"}),
+        (PROXY_KEY, "pi -m {model}", {"reasoning": "high"}),
+        (PROXY_KEY, PI, {"reasoning": "low"}),
+        (PROXY_KEY, PI, {"reasoning": "bogus"}),
+        (GATEWAY_KEY, "pi -m {model}", {"reasoning": "high"}),
+    ],
+)
+async def test_named_override_must_reach_the_command_and_match_the_listing(
+    monkeypatch: pytest.MonkeyPatch,
+    pi_launch: Launch,
+    kind: CredentialKind,
+    command: str,
+    fields: dict[str, str],
+) -> None:
+    """An explicit effort must work on this route even if the task names it."""
+    model = DEEPSEEK + ("-{reasoning}" if kind == GATEWAY_KEY else "")
+    _pi_worker(monkeypatch, pi_launch, kind, command, model, "low")
+    seats = {name: {"credential_id": key} for name, key in KEYS.items()}
+    pick = {**seats["worker-1"], "override": fields}
+    with pytest.raises(HTTPException, match="worker-1") as refused:
+        await pi_launch.submit(_body({"seats": {**seats, "worker-1": pick}}))
+    assert refused.value.status_code == 409
+    assert not pi_launch.session.of(JobTeamLineup)
+
+
+@pytest.mark.parametrize("group", [False, True])
+async def test_named_override_beside_an_owner_gateway(
+    studio: AsyncMock, checked: Launch, group: bool
+) -> None:
+    """One model changes on its own login while the lead uses the owner's gateway."""
+    seats = _owner_seats(SELF_HOSTED)["seats"]
+    seats["worker-1"] = {**WORKERS["worker-1"], "override": {"model": "luna"}}
+    await _submit_picks(checked, seats, group)
+    assert _ran(checked.session) == (("luna", None), ("luna", None), None)
+    [route] = checked.session.of(PluginRunGatewayRoute)
+    assert (route.deployment_alias, route.credential_id) == (SELF_HOSTED, None)
+    assert _bindings(checked.session)["worker-2"]["model"] == "sol"
+    studio.assert_awaited_once_with(
+        checked.session, user_id="alice", aliases=[SELF_HOSTED], hold_sampling=True
+    )
+
+
+@pytest.mark.parametrize(
+    "command, suffix", [(PI, ""), ("pi -m {model}", "-{reasoning}")]
+)
+async def test_named_override_passes_the_level_on_a_proxy(
+    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch, command: str, suffix: str
+) -> None:
+    """Pi takes a selected level directly or in the model name."""
+    model = DEEPSEEK + suffix
+    _pi_worker(monkeypatch, pi_launch, PROXY_KEY, command, model, "low")
+    seats = {name: {"credential_id": key} for name, key in KEYS.items()}
+    pick = {**seats["worker-1"], "override": {"reasoning": "high"}}
+    await pi_launch.submit(_body({"seats": {**seats, "worker-1": pick}}))
+    assert _ran(pi_launch.session) == ((model, "high"), (DEEPSEEK, "high"), "high")

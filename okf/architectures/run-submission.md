@@ -5911,9 +5911,8 @@ Borrowed rates use the last priced row per public ID before checking uniqueness.
 After pricing, the preview fills each task's `seat_keys`: for each model seat but a harness pick that
 names its key, the id, label and provider of the caller's key the launch would use, or the launch's
 reason for refusing the seat. A seat that keeps the task's own command also gets the effort its row would
-store on that key (`effort`, from `_freeze_seats`; none is the CLI's own default). `members` leaves out an
-effort the command has no place for (`used_reasoning`), and until a key is found the planner claims no
-effort for a seat whose command takes a model and no effort. The preview runs the launch's own code on the version's `task.toml`: `plan_lineups`,
+store on that key (`effort`, from `_freeze_seats`; none is the CLI's own default). `members` shows an explicit
+`override.reasoning` even on a headless CLI. For inherited effort it uses `used_reasoning`. The preview runs the launch's own code on the version's `task.toml`: `plan_lineups`,
 then `TeamLaunch.admit` on that one seat, which calls the hosted credential resolver. A harness pick
 off the gateway gets the launch's choice of a key (`_own_key`) and then its binding check
 (`_seat_binding`) at the release the launch would freeze; `admit`'s model and option check of a pick
@@ -5943,6 +5942,11 @@ experiments; the CLI and `POST /run-groups` do. It creates no jobs, run groups o
 The web client sends a seats map keyed by the task's agent names.
 An entry contains a saved credential UUID alone or a catalog harness with
 its model, credential reference, gateway, compaction and launch options.
+The API and CLI also take `override` with a nonempty `model` or `reasoning` string or both,
+plus an optional sibling `credential_id`. The preview and its unpriced seat row use the
+resulting model. The exported TOML keeps the explicit fields. Remove `override` to reset
+both fields, leaving a login alone or omitting the seat. Scripted members and `start_sh`
+launches cannot use this form.
 Numeric options must be finite so the CLI can stream valid JSON.
 An omitted member keeps its task configuration. The seat map and profile
 experiments are separate formats. The Bespoke submission route below remains separate.
@@ -6005,7 +6009,9 @@ stored on the seat and refreshed before any row is written, as a named one is.
 `run_group_targets.lineup_digest` and `run_group_team_target_seats` hold the group's lineups;
 `job_team_lineups`, `job_team_seats` and `job_seat_credentials` hold each job's. Rows hold credential IDs, never
 secrets. A run group read returns each target's `lineup_digest` and `seat_summary`, without commands, prompts or
-credentials. A team group's comparison fingerprint adds each lineup's digest without its keys and compaction choices
+credentials. The lineup digest includes explicit seat choices. For comparison, `_cohort_digests` starts
+from the team with named model and effort changes applied and keeps the catalog picks.
+A team group's comparison fingerprint adds each lineup's digest without its keys and compaction choices
 (ADR-0070), each seat key's provider, and the build of each seat's self-hosted model when any seat has one
 (`ExecutionSnapshot.seat_builds`); other groups' fingerprints are unchanged.
 
@@ -6050,6 +6056,10 @@ A seat given a harness in the launcher, off the gateway, first passes an ordinar
 listed model by its id or by its Harbor name (`by_id`). So does the check of a refinement job's role
 ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)), whose CLI is told the list's id. An ordinary launch's
 bare id stays refused, because Harbor runs that name as sent.
+
+For a named override, the preview and both submission routes check
+[the command inputs and effort](../adrs/adr-0082-team-credentials.md#decision)
+in `_freeze_seats`. The preview puts a refusal in `seat_keys` for that seat.
 
 Before anything is stored, `_freeze_seats` writes each admitted seat's model and effort into the seat row, its grant and
 the team the VM runs. The row holds the model that was admitted (`admitted_model`): a level written after it

@@ -81,13 +81,13 @@ from ge_cli_core.team import (
     Experiment,
     LineupChoices,
     LineupPlan,
+    SeatChoice,
     SeatChoices,
-    SeatCredential,
     SeatTarget,
     TeamJudge,
     command_inputs,
+    planned_reasoning,
     team_model_is_self_hosted,
-    used_reasoning,
     workflow,
 )
 from ge_core.adapters.cheaperinference_catalog import current_price
@@ -192,14 +192,16 @@ class TeamSeat(BaseModel):
     role: str | None = None
 
     @classmethod
-    def from_member(cls, member: dict[str, object]) -> "TeamSeat":
+    def from_member(
+        cls, member: dict[str, object], choice: SeatChoice | None = None
+    ) -> "TeamSeat":
         """Describe editable fields without exposing the template."""
         model, reasoning = command_inputs(member)
         named = str(member.get("model") or "")
         return cls.model_validate(
             {
                 **member,
-                "reasoning": used_reasoning(member),
+                "reasoning": planned_reasoning(member, choice),
                 "harnesses": seat_harnesses(str(member["cli"]), named)[:1],
                 "own_command": bool(member.get("command")),
                 "model_in_command": model,
@@ -327,7 +329,10 @@ def plan_version(
                 peak_memory_mib=peak * shape.memory_mib,
             )
     return PlannedTask(
-        members=[TeamSeat.from_member(member) for member in team["members"]],
+        members=[
+            TeamSeat.from_member(member, choices.seats.get(member["name"]))
+            for member in grid.team["members"]
+        ],
         experiment=tomlkit.dumps(
             {
                 "rounds": rounds,
@@ -610,7 +615,7 @@ async def _seat_key(
     seat: TeamTargetSeat,
     member: dict[str, Any],
     *,
-    pick: SeatCredential | SeatTarget | None,
+    pick: SeatChoice | None,
 ) -> SeatKey | None:
     """One seat's key or refusal from the launch's own check, or none when the launch
     takes no saved key or the read fails."""
@@ -644,7 +649,9 @@ async def _seat_key(
                     )
             else:
                 admitted = await context.admit(launch, [replace(target, seats=(seat,))])
-                [frozen_target], _ = _freeze_seats(admitted, [{"members": [member]}])
+                [frozen_target], _ = _freeze_seats(
+                    admitted, [{"members": [member]}], launch.team_lineup
+                )
                 [admitted_seat] = frozen_target.seats
                 key = await context.session.get(
                     UserCredential, admitted_seat.credential_id

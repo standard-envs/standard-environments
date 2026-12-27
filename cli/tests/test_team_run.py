@@ -374,3 +374,73 @@ def test_lane_refusal_is_reported(
     assert result.exit_code == 2
     assert "lane does not support teams" in result.output
     assert GROUP not in result.output
+
+
+def test_named_override_round_trips_with_a_catalog_pick(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The local preview, hosted preview and group launch agree on the two picks."""
+    (tmp_path / "task.toml").write_text(
+        "".join(
+            f'[[metadata.team.members]]\nname="{name}"\ncli="pi"\n'
+            'model="openai/old"\nreasoning="low"\n'
+            'command="pi -m {model} --effort {reasoning} --fixture-flag keep"\n'
+            for name in ("blue", "green")
+        )
+    )
+    green_key = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2"
+    config = tmp_path / "experiment.toml"
+    config.write_text(
+        f'[seats.blue]\ncredential_id="{KEY}"\n[seats.blue.override]\nmodel="openai/new"\n'
+        f'[seats.green]\nharness="codex"\nprovider_model_id="sol"\ncredential_id="{green_key}"\n'
+        "[seats.green.options]\ntop_k=0\n"
+    )
+    args = ["--experiment", str(config)]
+    local = CliRunner().invoke(app, ["task", "team-plan", str(tmp_path), *args])
+    assert local.exit_code == 0, local.output
+    [target] = json.loads(local.output)["targets"]
+    assert target["members"][0] == {
+        "name": "blue",
+        "cli": "pi",
+        "model": "openai/new",
+        "reasoning": "low",
+    }
+    assert "fixture-flag" not in local.output
+    lineup = {
+        "seats": {
+            "blue": {"credential_id": KEY, "override": {"model": "openai/new"}},
+            "green": {
+                "harness": "codex",
+                "provider_model_id": "sol",
+                "credential_id": green_key,
+                "options": {"top_k": 0},
+            },
+        }
+    }
+    assert target["seats"] == lineup["seats"]
+    requests: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Keep the serialized requests and answer without a server."""
+        requests.append(request)
+        if request.url.path.endswith("/team-plans"):
+            return httpx.Response(
+                200, json={"tasks": {TASK: {"lineups": "1", "trials": "1"}}}
+            )
+        return httpx.Response(
+            202, json={"group_id": GROUP, "targets": [], "attempts": {"total_count": 1}}
+        )
+
+    monkeypatch.setattr(
+        _push, "load_login", lambda: _push.Login("https://ge.test/api/ge", "token")
+    )
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    run = ["task", "team-run", TASK, "--dataset", BENCHMARK, *args]
+    for flags in (["--dry-run"], []):
+        result = CliRunner().invoke(app, [*run, *flags])
+        assert result.exit_code == 0, result.output
+    preview, launch = requests
+    assert json.loads(preview.content)["tasks"][TASK] == lineup
+    assert json.loads(launch.content)["run"]["team_lineup"] == lineup

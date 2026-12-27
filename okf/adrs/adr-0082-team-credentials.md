@@ -50,11 +50,18 @@ different accounts. The judge has a separate selection and lifetime.
 
 ## Decision
 
-`resolve_team_seat` takes a member and either a saved credential ID or a
-complete catalog selection. A credential alone keeps the task's runtime.
+`resolve_team_seat` takes a member with a saved credential, a named override
+or a complete catalog selection. A credential alone keeps the task's runtime.
 A replacement supplies the harness, model and reasoning together. A script
 takes no model, reasoning or credential. The caller must supply the chosen
 ID and role explicitly. There is no host login or first-seat fallback.
+
+A [named override](adr-0063-team-evaluations.md#implementation-boundary) can
+name its own `credential_id` beside `override`. Check an explicit effort against
+the model and route as for a catalog pick. Inherited effort follows the task
+default rules below. If the agent runs its own command, a selected model needs
+`{model}`. Check the effort that reaches the CLI after resolving the served
+model name. A mismatch with the requested level refuses that seat on every lane.
 
 A seat that names no credential and no gateway gets one from
 `select_credentials_for_job`, the function an ordinary run uses. It looks at the

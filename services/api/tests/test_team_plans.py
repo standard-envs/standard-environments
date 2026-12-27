@@ -1,5 +1,6 @@
 """Team setup reads only approved fields from the caller's versioned task manifests."""
 
+import tomllib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import UUID, uuid4
@@ -10,9 +11,11 @@ from harbor.agents.installed.claude_code import ClaudeCode
 from test_endpoint_lifecycle_decisions import endpoint_row, model_row
 from test_team_run_groups import (
     ALICE,
+    GREEN_SWAP,
     JUDGE_ENV,
     LISTED_RELEASE,
     LOGIN,
+    PI_PAIR,
     listing,
     saved,
 )
@@ -2367,3 +2370,66 @@ mystery = "PRIVATE-VALUE"
     assert str(refused.value) == (
         "task acme/team: a hosted team cannot use members.0.mystery, members.0.start"
     )
+
+
+async def test_named_override_preview_exports_and_prices_the_effective_model(
+    monkeypatch, bundle_storage
+):
+    """The chosen key, effort, price label and exported plan follow the same model."""
+    proxy = saved(uuid4(), "openai", CredentialKind.API_PROXY)
+    choices = {"blue": {"override": {"model": "openai/new"}}, "green": GREEN_SWAP}
+    [plan], _, _ = await _keyed_preview(
+        monkeypatch,
+        bundle_storage,
+        {proxy: {"new": ("high",)}},
+        seats=choices,
+        team=PI_PAIR,
+    )
+    assert _keys(plan) == {"blue": _named(proxy, "low")}
+    assert (plan.members[0].model, plan.members[0].reasoning) == ("openai/new", "low")
+    assert "stay private" not in plan.model_dump_json()
+    assert "fixture-flag" not in plan.model_dump_json()
+    assert tomllib.loads(plan.experiment)["seats"] == choices
+    task = uuid4()
+    body = team_plans.TeamPlanRequest.model_validate(
+        {"tasks": {task: {"seats": choices}}}
+    )
+    await team_plans.price_plans(
+        {task: plan}, body, ALICE, AsyncMock(), _services(litellm_proxy=None), Mock()
+    )
+    assert plan.pricing.seats[0].model == "openai/new"
+    assert plan.pricing.seats[0].input_usd_per_million is None
+
+
+async def test_named_override_preview_reports_a_literal_command_by_seat(
+    monkeypatch, bundle_storage
+):
+    """An unbound choice leaves the draft visible and reports the incompatible seat."""
+    proxy = saved(uuid4(), "openai", CredentialKind.API_PROXY)
+    team = PI_PAIR.replace(b"{model}", b"old", 1)
+    [plan], _, _ = await _keyed_preview(
+        monkeypatch,
+        bundle_storage,
+        {proxy: {"new": (), "old": ()}},
+        team=team,
+        seats={"blue": {"override": {"model": "openai/new"}}},
+    )
+    assert _keys(plan)["blue"] == _refused("the command has no model input")
+    assert _keys(plan)["green"] == _named(proxy, "low")
+
+
+async def test_named_override_preview_keeps_explicit_headless_effort(
+    monkeypatch, bundle_storage
+):
+    """Codex takes the selected level even when its command text has no placeholder."""
+    login = saved(uuid4(), "openai")
+    team = PI_PAIR.replace(b'"pi"', b'"codex"').replace(b" --effort {reasoning}", b"")
+    [plan], _, _ = await _keyed_preview(
+        monkeypatch,
+        bundle_storage,
+        {login: {"old": ("low", "high")}},
+        team=team,
+        seats={"blue": {"override": {"reasoning": "high"}}},
+    )
+    assert _keys(plan)["blue"] == _named(login, "high")
+    assert [seat.reasoning for seat in plan.members] == ["high", None, None]

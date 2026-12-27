@@ -112,6 +112,12 @@ neither takes the deployment's default.
 
 The CLI and `POST /run-groups` accept profile experiments. The hosted preview
 accepts one configuration per seat and skips template comparisons.
+For [STA-1682](https://linear.app/standard-environments/issue/STA-1682), the CLI
+and ordinary team API also accept `seats.<name>.override` with a model, reasoning
+level or both. Merge those fields into that agent’s own runtime. A catalog pick
+on another seat still replaces its runtime. The lineup digest records the explicit
+choice. The comparison uses the resulting runtime, so restating a task default
+does not split the cohort.
 A run group stores each distinct lineup as one target and each task, lineup and
 round as one job (STA-1076, 2026-12-22). Its tasks must share the same lineups and
 seats. A comparison ignores whose key a seat uses and whether it compacts.

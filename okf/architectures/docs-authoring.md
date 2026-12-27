@@ -121,6 +121,8 @@ Its `custom-benchmarks-team-axes` paragraph says which options a replaced seat t
 seat on its task default runs with. Its `custom-benchmarks-team-selection` paragraph says how large a team can be.
 Its `custom-benchmarks-team-launch` paragraph says how to give a seat a self-hosted model, when the launch is refused, how many lanes the team takes and when it waits (STA-1072). `custom-benchmarks-team-modes` says what such a seat shows.
 The CLI guide describes the judge fields in each downloaded experiment.
+Its `cli-team-override` section shows how to change a model or effort while keeping
+the command, choose a saved login and reset the seat (STA-1682).
 It shows where to select a credential, how to identify it on a closed row
 and where to add one when the account has no usable credentials. The CLI guide specifies finite numeric options. The CLI also supports linked grids. The guide distinguishes counting trials
 from verifying provider access and starting a run.
