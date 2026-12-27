@@ -681,6 +681,11 @@ def _package_digest(job: JobSubmission, launch: Mapping[str, Any]) -> str:
             "members": launch.get("members", {}),
             "env": launch.get("env", {}),
             "gateway_seats": launch.get("gateway_seats", {}),
+            **(
+                {"launcher_inputs": launch["launcher_inputs"]}
+                if "launcher_inputs" in launch
+                else {}
+            ),
             "judge_credential": next(
                 (
                     str(row.credential_id)

@@ -706,6 +706,8 @@ def test_native_group_selects_an_invocation_per_stored_version() -> None:
     ("change", "refusal"),
     [
         ("default", None),
+        ("selected", None),
+        ("bad native", "cannot apply selected launcher fields"),
         ("foreign", "only the person who added"),
         ("partial", "every selected task version"),
         ("docker", "gcpbatch only"),
@@ -715,7 +717,7 @@ def test_native_group_selects_an_invocation_per_stored_version() -> None:
     ],
 )
 async def test_package_group_admits_all_children_before_writing_jobs(
-    monkeypatch: pytest.MonkeyPatch, change: str, refusal: str | None
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: str, refusal: str | None
 ) -> None:
     """Two authored shapes can launch together, with no partial writes on refusal."""
     prepared = _prepared()
@@ -749,6 +751,47 @@ async def test_package_group_admits_all_children_before_writing_jobs(
             else {}
         ),
     }
+    storage: Any = MagicMock()
+    mapped = change in {"selected", "bad native"}
+    if mapped:
+        from test_package_regrade_provenance import _store_package
+
+        from ge_api.services.bundles import _register_launcher_inputs
+        from ge_core.adapters.local_storage import LocalFileStorage
+
+        storage = LocalFileStorage(tmp_path / "cas")
+        run["team_lineup"] = {
+            "seats": {"worker-1": {"harness": "codex", "provider_model_id": "sol"}}
+        }
+        for task in (first.task, other):
+            package[str(task.task_id)]["selected_fields"] = {"worker-1": ["model"]}
+            source = "team/launcher/" + task.name + ".json"
+            stored = await _store_package(
+                storage,
+                tmp_path,
+                name=task.name,
+                task_toml='schema_version="1.4"\n[task]\nname="example/demo"\n'
+                + TEAM.decode(),
+                extra_files={source: json.dumps({task.name: {"model": "old"}})},
+            )
+            task.digest = stored.digest
+            task.archive_digest = stored.archive_digest
+            key = "missing" if task is other and change == "bad native" else task.name
+            _register_launcher_inputs(
+                task,
+                [
+                    {
+                        "path": source,
+                        "rosters": [
+                            {
+                                "members": {
+                                    "worker-1": {"name": key, "fields": ["model"]}
+                                }
+                            }
+                        ],
+                    }
+                ],
+            )
     if change == "grid":
         run["team_lineup"] = GRID
     body = RunGroupSubmitRequest.model_validate(
@@ -767,7 +810,7 @@ async def test_package_group_admits_all_children_before_writing_jobs(
         """Provide distinct authored teams for the two immutable archives."""
         return {
             "task.toml": TEAM
-            if digest == first.task.archive_digest or change == "grid"
+            if digest == first.task.archive_digest or change == "grid" or mapped
             else roster(["codex"])
         }
 
@@ -800,11 +843,12 @@ async def test_package_group_admits_all_children_before_writing_jobs(
         start_env, "stored_task_toml", AsyncMock(return_value='version = "1.0"')
     )
     session = cast(Any, db)
+    session.refresh = AsyncMock()
     session.get = AsyncMock(return_value=None)
     session.scalar = AsyncMock(return_value=None)
     meter = MeterSettings(default_max_job_usd=10.0)
     services = SimpleNamespace(
-        storage=MagicMock(),
+        storage=storage,
         secrets=MagicMock(),
         settings=SimpleNamespace(
             secrets=SimpleNamespace(live_probe=False),
@@ -865,7 +909,27 @@ async def test_package_group_admits_all_children_before_writing_jobs(
         ["--name", "two words", "0", ""],
         ["--name", "two words", "0", ""],
     ]
-    assert all("members" not in job.harbor_job_config["start_sh"] for job in jobs)
+    if mapped:
+        assert session.refresh.await_count == 2
+        for job in jobs:
+            config = job.harbor_job_config["start_sh"]
+            assert "selected_fields" not in config
+            frozen = config["launcher_inputs"]
+            assert (
+                frozen["task_id"]
+                == str(job.task_id)
+                == frozen["declaration"]["task_id"]
+            )
+            assert frozen["members"]["worker-1"]["values"] == {"model": "sol"}
+            expected = first.task if job.task_id == first.task.task_id else other
+            assert frozen["declaration"]["archive_digest"] == expected.archive_digest
+            assert (
+                frozen["declaration"]["inputs"][0]["path"]
+                == f"team/launcher/{expected.name}.json"
+            )
+    else:
+        session.refresh.assert_not_awaited()
+        assert all("members" not in job.harbor_job_config["start_sh"] for job in jobs)
     assert [slot.sample_ordinal for slot in db.of(RunGroupAttemptSlot)] == [0, 1, 0, 1]
     assert [row.job_id for row in db.of(RunGroupAttemptInitialJob)] == [
         job.job_id for job in jobs
@@ -1392,6 +1456,8 @@ async def test_package_group_retries_use_the_original_authority_and_invocation(
     monkeypatch: pytest.MonkeyPatch, operator: bool, case: str
 ) -> None:
     """Retry agents under the package owner and regrade from retained output."""
+    from test_package_regrade_provenance import _native_inputs
+
     launch = Recorder()
     group, [source] = await _launch(launch, _body({"authored": True}))
     [slot] = launch.of(RunGroupAttemptSlot)
@@ -1401,6 +1467,7 @@ async def test_package_group_retries_use_the_original_authority_and_invocation(
         "env": {},
         "gateway_seats": {"lead": {"credential_id": str(LEAD_KEY), "binding": {}}},
     }
+    invocation["launcher_inputs"] = _native_inputs(source.task_id, "sha256:" + "a" * 64)
     source.harbor_job_config = source.harbor_job_config | {"start_sh": invocation}
     source.retained_output_ref = "sha256:" + "f" * 64
     saved_get = RetrySession.get

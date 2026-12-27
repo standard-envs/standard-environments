@@ -8,6 +8,7 @@ status: stable
 timestamp: "2026-12-26"
 sources:
   - "packages/ge-core/src/ge_core/harbor/launcher_inputs.py"
+  - "services/api/src/ge_api/services/team_submission.py"
   - "packages/ge-cli-core/src/ge_cli_core/harbor/safe_read.py"
   - "packages/ge-cli-core/src/ge_cli_core/team.py"
   - "packages/ge-core/src/ge_core/harbor/launch_options.py"
@@ -65,6 +66,18 @@ can stage it from the updated source.
 
 The helper places the completed copy at `private/content` for restoration. An empty
 selection leaves the copied files untouched.
+
+Package submission accepts optional `start_sh.selected_fields` by member.
+Each name selects a field of that member's catalog target. An explicit choice
+can match the ordinary default while changing a second roster. Neither a login
+alone nor an unmarked target requests an edit to the second roster.
+
+For marked choices the shared resolver reads the version's private declaration.
+It checks the native files with the same renderer used for the VM copy. A stale
+native declaration, missing binding or unequal mirror fails the selection.
+Without native sources the ordinary writer still handles CLI, model and effort.
+Additional registered options require native bindings. The group keeps the field
+names for Run again and hashes the frozen selection in the execution snapshot.
 
 For Batch package launches, the agent phase can carry the selected task UUID,
 the declaration for native files, member values and their registered option types.

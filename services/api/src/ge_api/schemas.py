@@ -903,6 +903,17 @@ class StartShLaunchRequest(BaseModel):
     #: The names of its `.env`, each a saved login of the caller's or a plain value.
     env: StartEnv = Field(default_factory=dict)
 
+    #: Names chosen explicitly, separate from defaults used for catalog admission.
+    selected_fields: dict[str, list[str]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+
+    @field_validator("selected_fields")
+    @classmethod
+    def normalize_fields(cls, fields: dict[str, list[str]]) -> dict[str, list[str]]:
+        """Give equivalent choices one order for request replay."""
+        return {name: sorted(set(keys)) for name, keys in fields.items() if keys}
+
 
 class JobSubmitRequest(BaseModel):
     """Ask for one Harbor run against one stored task version (SPEC 8.7).
@@ -1013,13 +1024,34 @@ class JobSubmitRequest(BaseModel):
                 if name not in beside
                 and getattr(self, name) != field.get_default(call_default_factory=True)
             ]
-            for agent, seat in (
-                self.team_lineup.seats.items() if self.team_lineup else ()
-            ):
+            seats = self.team_lineup.seats if self.team_lineup else {}
+            selected = self.start_sh.selected_fields
+            for agent, fields in selected.items():
+                pick = seats.get(agent)
+                if not isinstance(pick, SeatTarget):
+                    raise ValueError(f"selected_fields needs a target for {agent!r}")
+                supplied = {
+                    key
+                    for key, value in pick.runtime().items()
+                    if isinstance(value, str) and value
+                }
+                supplied.update(
+                    pick.options.keys()
+                    - {EFFORT_OPTION, "cli", "model", "reasoning", "command"}
+                )
+                if missing := set(fields) - supplied:
+                    raise ValueError(
+                        f"missing selected fields for {agent!r}: {sorted(missing)}"
+                    )
+            for agent, seat in seats.items():
                 if isinstance(seat, SeatOverride):
                     ignored.append(f"override of agent {agent!r}")
                 if isinstance(seat, SeatTarget):
-                    named = seat.options.keys() - {EFFORT_OPTION}
+                    named = (
+                        seat.options.keys()
+                        - {EFFORT_OPTION}
+                        - (set(selected.get(agent, ())) - {"cli", "model", "reasoning"})
+                    )
                     if seat.compaction is not None:
                         named.add("compaction")
                     if seat.gateway and seat.credential_id is None:

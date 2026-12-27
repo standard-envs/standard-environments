@@ -29,6 +29,7 @@ from ge_api.schemas import (
     JobSubmitRequest,
     RunGroupLaunchRequest,
 )
+from ge_api.services.bundles import open_launcher_bundle
 from ge_api.services.continuation import plan_continuation
 from ge_api.services.credentials import (
     CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
@@ -128,7 +129,17 @@ from ge_core.bundle import LegacyTarballBundle, read_bundle_files
 from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
-from ge_core.harbor.launch_options import EFFORT_OPTION
+from ge_core.harbor.launch_options import (
+    EFFORT_OPTION,
+    LaunchOptionKind,
+    user_facing_launch_options,
+)
+from ge_core.harbor.launcher_inputs import (
+    FrozenLauncherInputs,
+    LauncherInputDeclaration,
+    MemberValues,
+    render_launcher_inputs,
+)
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     TeamCatalogUnread,
@@ -1493,9 +1504,9 @@ async def _login_binding(
     seat: TeamTargetSeat,
     stored: dict[str, Any],
     picked: Mapping[str, Any],
-) -> dict[str, Any] | None:
-    """What *seat* runs on its picked login. Where that needs an effort and none was
-    picked, it is asked with the one the agent keeps, if its command takes one."""
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Return the saved login binding and any options admitted against its catalog.
+    Retry a missing effort with the one the command keeps."""
     try:
         [admitted] = await context.admit(launch, [replace(target, seats=(seat,))])
     except RunGroupRefused as refused:
@@ -1537,7 +1548,7 @@ async def _login_binding(
                 for model in catalog.models
                 if seat.model in (model.provider_model_id, model.harbor_model_name)
             ):
-                return binding
+                return binding, None
         if effort is None:
             raise
         options = choice.options | {EFFORT_OPTION: effort}
@@ -1548,7 +1559,57 @@ async def _login_binding(
             launch.model_copy(update={"team_lineup": lineup}),
             [replace(target, seats=(seat,))],
         )
-    return admitted.seats[0].binding
+    return admitted.seats[0].binding, admitted.seats[0].options
+
+
+async def _freeze_launcher_inputs(
+    context: TeamLaunch,
+    task: Task,
+    members: dict[str, MemberValues],
+    kinds: dict[str, dict[str, LaunchOptionKind]],
+) -> FrozenLauncherInputs | None:
+    """Check the submitted fields against this version's registered native files."""
+    await context.session.refresh(task, attribute_names=["launcher_input_declaration"])
+    raw = task.launcher_input_declaration
+    storage = context.services.storage
+    digest = task.archive_digest or ""
+    try:
+        declaration = (
+            LauncherInputDeclaration.model_validate(raw) if raw is not None else None
+        )
+        sources = (
+            tuple(source for source in declaration.inputs if source.path != "task.toml")
+            if declaration
+            else ()
+        )
+        if not sources or declaration is None:
+            if kinds:
+                raise RunGroupRefused("launch options require a declared native roster")
+            return None
+        frozen = FrozenLauncherInputs(
+            task_id=task.task_id,
+            declaration=declaration.model_copy(update={"inputs": sources}),
+            members=members,
+            option_kinds=kinds,
+        )
+        if declaration.task_id != task.task_id or declaration.archive_digest != digest:
+            raise RunGroupRefused("launcher inputs belong to another package version")
+        with task_storage_reachable(storage):
+            async with open_launcher_bundle(storage, digest, frozen) as opened:
+                await asyncio.to_thread(
+                    render_launcher_inputs,
+                    opened.root,
+                    frozen.declaration,
+                    task_id=task.task_id,
+                    archive_digest=digest,
+                    members=members,
+                    registry_options=frozen.registry_options(),
+                )
+    except (ValueError, FileNotFoundError) as exc:
+        raise RunGroupRefused(
+            f"cannot apply selected launcher fields for {task.org}/{task.name}"
+        ) from exc
+    return frozen
 
 
 async def start_sh_picks(
@@ -1561,7 +1622,10 @@ async def start_sh_picks(
     authored = launch.model_copy(update={"team_lineup": LineupChoices()})
     _, [stored] = await _read_lineups(*source, authored, context.versions)
     [target], [team] = await _read_lineups(*source, launch, context.versions)
-    chosen, members, grants = launch.start_sh.model_dump(), {}, {}
+    chosen = launch.start_sh.model_dump(exclude={"selected_fields"})
+    members, grants = {}, {}
+    native: dict[str, MemberValues] = {}
+    kinds: dict[str, dict[str, LaunchOptionKind]] = {}
     choices = launch.team_lineup.seats if launch.team_lineup else {}
     gateway_seats: list[str] | None = None
     for seat, old, new in zip(
@@ -1569,10 +1633,10 @@ async def start_sh_picks(
     ):
         label = f"seat {seat.seat_name!r}"
         # An agent with no login picked runs on the launcher's own: none is chosen here.
-        binding = (
+        binding, admitted = (
             await _login_binding(context, launch, target, seat, old, new)
             if seat.credential_id
-            else None
+            else (None, None)
         )
         if (
             seat.is_override
@@ -1584,6 +1648,36 @@ async def start_sh_picks(
             )
         if seat.is_override:
             changed = _launcher_member(old, new, binding)
+            fields = launch.start_sh.selected_fields.get(seat.seat_name)
+            if fields:
+                values = {
+                    "cli": changed["cli"],
+                    "model": seat.model,
+                    "reasoning": seat.options.get(EFFORT_OPTION),
+                }
+                if binding and binding["route"] == "byok":
+                    values["model"] = binding["model"]
+                options = {
+                    key: seat.options[key] for key in fields if key not in values
+                }
+                if options:
+                    if admitted is None:
+                        admitted = launch_option_kwargs(
+                            context.catalogs.provider_for_harness(seat.cli),
+                            agent=seat.cli,
+                            agent_options=options,
+                        )
+                    if options.keys() - admitted.keys():
+                        raise RunGroupRefused(f"{label}: unavailable launch option")
+                    values.update({key: admitted[key] for key in options})
+                    kinds.setdefault(seat.cli, {}).update(
+                        (option.name, option.kind)
+                        for option in user_facing_launch_options(seat.cli)
+                        if option.name in options
+                    )
+                native[seat.seat_name] = MemberValues(
+                    {key: values[key] for key in fields}, seat.cli
+                )
             members[seat.seat_name] = {
                 name: changed.get(name)
                 for name in old.keys() | changed.keys()
@@ -1660,6 +1754,10 @@ async def start_sh_picks(
             for name, value in chosen["env"].items()
             if name not in gateway_names
         }
+    if native:
+        frozen = await _freeze_launcher_inputs(context, task, native, kinds)
+        if frozen is not None:
+            chosen["launcher_inputs"] = frozen.model_dump(mode="json")
     return chosen | ({"members": members} if members else {})
 
 

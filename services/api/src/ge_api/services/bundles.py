@@ -52,6 +52,7 @@ import hashlib
 import re
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import asdict, dataclass, field, replace
 from glob import escape
 from pathlib import Path, PurePosixPath
@@ -940,6 +941,23 @@ def _remap_package_entries(
     return tuple(restored_entries), restored_files
 
 
+def open_launcher_bundle(
+    storage: ObjectStorage,
+    archive_digest: str,
+    launcher_inputs: FrozenLauncherInputs | None,
+    patterns: Sequence[str] = ("task.toml",),
+) -> AbstractAsyncContextManager[OpenedBundle]:
+    """Read the same literal roster files and mirrors at submission and replay."""
+    paths = launcher_inputs.selected_paths() if launcher_inputs else set()
+    return open_bundle(
+        storage,
+        archive_digest,
+        patterns,
+        expand=(lambda _: paths) if paths else None,
+        extra_caps={escape(path): MAX_EXPANDED_VIEW_BYTES for path in paths},
+    )
+
+
 async def restored_package_digest(
     storage: ObjectStorage,
     archive_digest: str,
@@ -952,13 +970,8 @@ async def restored_package_digest(
     overrides = f"{LAUNCHER}/task/"
     held = (f"{overrides}{name}" for name in DIGEST_FILES)
     patterns = ("task.toml", "**/.harborignore", *DIGEST_FILES, *held)
-    paths = launcher_inputs.selected_paths() if launcher_inputs else set()
-    async with open_bundle(
-        storage,
-        archive_digest,
-        patterns,
-        expand=(lambda _: paths) if paths else None,
-        extra_caps={escape(path): MAX_EXPANDED_VIEW_BYTES for path in paths},
+    async with open_launcher_bundle(
+        storage, archive_digest, launcher_inputs, patterns
     ) as opened:
         return await asyncio.to_thread(
             _restored_package_digest,

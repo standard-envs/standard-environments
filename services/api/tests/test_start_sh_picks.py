@@ -444,7 +444,7 @@ async def test_gateway_credential_only_uses_the_served_model(
         "effort": "high",
     }
     monkeypatch.setattr(
-        team_submission, "_login_binding", AsyncMock(return_value=binding)
+        team_submission, "_login_binding", AsyncMock(return_value=(binding, {}))
     )
     chosen = await start(
         _body(

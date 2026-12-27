@@ -1464,7 +1464,8 @@ class GcpBatchRunner:
         launcher_inputs = None
         chosen = config.get(START_SH_KEY)
         if agent and isinstance(chosen, dict) and "launcher_inputs" in chosen:
-            # Keep the replayable job intact and carry the selection once on the wire.
+            # start_sh_picks freezes the server's declaration after seat admission.
+            # Keep it on the job for replay but off the launcher's own config.
             launch = chosen.copy()
             launcher_inputs = FrozenLauncherInputs.model_validate(
                 launch.pop("launcher_inputs")

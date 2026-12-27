@@ -6267,6 +6267,14 @@ does. The Import from GitHub guide describes the page and the request.
 when the request includes a `team_lineup`, then passes the resulting launch to
 `start_sh_grading` before the job stores the launch and sandbox.
 
+The optional `start_sh.selected_fields` maps member names to explicit field
+names on those targets. For a registered second roster, `start_sh_picks`
+checks the named fields and exact mirrors before storing `start_sh.launcher_inputs`.
+It uses the served model for a marked gateway model, even when the ordinary
+command already supplies a prefix. The server supplies the declaration and
+option kinds. Run again keeps the marked names. The package execution digest
+includes the frozen inputs when present. See [ADR-0104](../adrs/adr-0104-read-declared-launcher-inputs.md).
+
 For `POST /run-groups`, `run.start_sh` maps every selected task version to its
 individual launcher request. The group checks exact membership, original
 contributors, saved bindings, Batch sandbox and effective grading placement
