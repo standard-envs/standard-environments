@@ -1137,7 +1137,9 @@ def test_plugins_guide_names_the_open_code_review_traces_artifact():
     steps = workflow["jobs"]["review"]["steps"]
     upload = next(s for s in steps if "upload-artifact" in s.get("uses", ""))["with"]
     script = (ROOT / "packages/plugins/open-code-review/keep_traces.py").read_text()
-    words = re.search(r're\.compile\(r"([A-Z|]+)"', script).group(1).split("|")
+    pattern = re.search(r're\.compile\(r"([A-Z|]+)"', script)
+    assert pattern is not None
+    words = pattern.group(1).split("|")
     text = _section("settings-plugins", "settings-plugins-external")
 
     assert upload["name"].split("${{")[0] + "<run id>-<attempt>" in text
@@ -1147,6 +1149,7 @@ def test_plugins_guide_names_the_open_code_review_traces_artifact():
         r"MIN_CREDENTIAL = (\d+)",
         (ROOT / "packages/plugins/code-review/src/review_core/ci/guard.py").read_text(),
     )
+    assert floor is not None
     assert f"{floor.group(1)} characters or more" in text
 
 
@@ -1328,7 +1331,9 @@ def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
     """The table skips `disable web search`, so the sentence above it says most pinned
     harnesses offer it and gives its values; a pin that changes either fails here."""
     text = _inline(_block("run-setup", "run-setup-harness-options-list-p")["content"])
-    stated = re.search(r"disable web search \(([^)]*)\)", text)[1]
+    match = re.search(r"disable web search \(([^)]*)\)", text)
+    assert match is not None
+    stated = match[1]
     offers = [
         option
         for harness in PINNED_HARNESS_PROVIDER_SUPPORT
