@@ -1,10 +1,14 @@
-import { cleanup, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import * as repoSources from "@/data/repo-sources-client";
 import * as benchmarks from "@/data/custom-benchmarks-client";
 import { customBenchmark, TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
 import * as identity from "@/lib/identity-store";
+import * as groups from "@/data/run-groups-client";
+import * as plans from "@/data/team-plans-client";
+import * as startEnv from "@/data/start-env-client";
+import * as api from "@/data/client";
 import type { RunGroup } from "@/data/run-groups-client";
 import { BENCHMARK_ID, member, renderDetail, serve } from "./custom-benchmark-detail.test-support";
 
@@ -36,4 +40,35 @@ it("opens queued prompt launches in Runs without replacing completed comparisons
   await userEvent.setup().click(await screen.findByRole("button", { name: "Launch prompt" }));
   expect(window.location.search).toBe("?view=runs&compare=completed&baseline=completed&group=new-group");
   expect(replace).not.toHaveBeenCalled();
+});
+
+it("submits the full benchmark as one package group with every version pinned", async () => {
+  identity.setIdentity(identity.PRESETS.contributor);
+  const rows = [member(1), member(2)].map((row) => ({ ...row, task: { ...row.task, tags: ["team-harness"] } }));
+  serve(rows);
+  vi.spyOn(benchmarks, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+  vi.spyOn(repoSources, "fetchRepoSources").mockResolvedValue([]);
+  vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(groups, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [{
+    provider: "gcpbatch", label: "Batch", description: "Batch", acceptsDrafts: true, ready: true, reason: null,
+  }] });
+  vi.spyOn(plans, "preview").mockImplementation(async ({ tasks }) => ({
+    tasks: Object.fromEntries(Object.keys(tasks).map((id) => [id, {
+      members: [{ name: "local", cli: "script", start: "now", model: null, role: null, reasoning: null,
+        model_in_command: false, reasoning_in_command: false }],
+      trials: "1", lineups: "1", pricing: null, compute: null, experiment: "", has_start_sh: true,
+    }])), trials: String(Object.keys(tasks).length),
+  }));
+  vi.spyOn(startEnv, "fetchStartEnv").mockResolvedValue({ names: [], logins: [], agent_logins: [], judge_logins: [] });
+  const submit = vi.spyOn(groups, "submitRunGroup").mockResolvedValue({ groupId: "one-group" } as RunGroup);
+  renderDetail();
+  fireEvent.click(await screen.findByLabelText("Select Task 1"));
+  fireEvent.click(screen.getByLabelText("Select Task 2"));
+  const launch = await screen.findByRole("button", { name: "Launch" });
+  await waitFor(() => expect(launch).toBeEnabled());
+  fireEvent.click(launch);
+  expect(await screen.findByRole("link", { name: "one-group" })).toBeVisible();
+  expect(submit.mock.calls.map(([input]) => input.selection)).toEqual([{ mode: "all" }]);
+  expect(Object.keys(submit.mock.calls[0][0].run.packages ?? {})).toEqual(rows.map((row) => row.task.id));
 });

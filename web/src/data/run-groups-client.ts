@@ -1,5 +1,6 @@
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 import { z } from "zod";
+import { startShBody, type StartEnv } from "./start-env-client";
 import type { CredentialSource, JudgeSelectors, LaunchOptions } from "@/contracts";
 
 import {
@@ -747,6 +748,7 @@ export interface SubmitRunGroupInput {
     | { readonly mode: "subset"; readonly taskIds: readonly string[] };
   readonly idempotencyKey: string;
   readonly run: {
+    readonly packages?: Readonly<Record<string, { startEnv?: StartEnv; startArgs?: readonly string[] }>>;
     readonly agents?: readonly string[];
     /** Harness -> picked CLI release; a harness left out takes the newest. */
     readonly harnessVersions?: Readonly<Record<string, string>>;
@@ -1367,7 +1369,11 @@ export async function submitRunGroup(
     ...sourceField(input.source),
     selection: selectionBody(input.selection),
     idempotency_key: input.idempotencyKey,
-    run: runBody(input.run),
+    run: {
+      ...runBody(input.run),
+      ...(input.run.packages && { start_sh: Object.fromEntries(Object.entries(input.run.packages)
+        .map(([id, setup]) => [id, startShBody(setup.startEnv, setup.startArgs)])) }),
+    },
   });
 }
 

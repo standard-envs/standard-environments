@@ -44,7 +44,8 @@ money, this repo's tooling, and limits or button-by-button steps. Of the tools o
 it describes just the benchmark builder and Task QA, each saying it stays admin-only until an admin
 opens it to everyone. The public pages list includes the CLI reference at `/docs/cli/`.
 The team section distinguishes Harbor task collections from launcher
-packages and names the manifest field for local overrides. It shows where to
+packages and names the manifest field for local overrides. It describes the package
+defaults and the choice of ordinary team execution on the task and benchmark pages. It shows where to
 set a model or reasoning level in a CLI experiment that keeps the agent's command.
 It also describes the explicit package selection on the benchmark API.
 There is no `llms-full.txt`.

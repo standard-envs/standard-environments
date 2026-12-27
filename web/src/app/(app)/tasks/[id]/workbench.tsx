@@ -39,7 +39,6 @@ import { StateChip } from "@/components/state-chip";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { ForkToEditButton } from "@/components/fork-to-edit";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
-import { StartShSetup } from "@/components/start-sh-setup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
 import {
   openTaskDraft,
@@ -243,14 +242,16 @@ export function Workbench({
   const people = usePersonNames(task ? [task.org] : []);
   const taskRunRefusal = task?.canRun === false ? "You do not have permission to run this task." : null;
   const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
+  // A tagged version waits for its setup before the header can launch an ordinary agent.
+  const scope = JSON.stringify([identity.userId, taskId]);
+  const [route, setRoute] = useState<{ scope: string; ordinary: boolean }>();
+  const onRouteChange = useCallback((ordinary: boolean) => setRoute({ scope, ordinary }), [scope]);
+  const held = showRunSetup && (route?.scope === scope ? !route.ordinary : task?.tags?.includes("team-harness"));
   const startRun = useCallback(() => {
-    if (taskRunRefusal) return;
+    if (taskRunRefusal || held) return;
     setConfiguring(false);
     start();
-  }, [start, taskRunRefusal]);
-  // The version whose own start.sh the setup is on, so the header's Run cannot start an agent beside it.
-  const [startShTask, setStartShTask] = useState<string | null>(null);
-  const startShPicked = showRunSetup && startShTask === taskId;
+  }, [start, taskRunRefusal, held]);
   // The run whose open live log has a line, so its reader has a place to keep when the run fails.
   const [loggedJob, setLoggedJob] = useState<string>();
   const markLogged = useCallback(() => setLoggedJob(run.job?.id), [run.job?.id]);
@@ -279,7 +280,7 @@ export function Workbench({
   /** Start a team or the version's own start.sh; a refused start leaves the setup and its picks open. */
   const startTask = useCallback(async (request: RunLaunchRequest) => {
     await launch(request);
-    setStartShTask(null);
+    setRoute(undefined);
     setConfiguring(false);
   }, [launch]);
 
@@ -477,7 +478,7 @@ export function Workbench({
           onClick={startRun}
           disabled={
             runBlocked ||
-            startShPicked ||
+            held ||
             selectedTargets.length === 0 ||
             Boolean(targetRefusal)
           }
@@ -764,20 +765,8 @@ export function Workbench({
             />
             </TranscriptReadContext.Provider>
           ) : (
-            <StartShSetup
-              key={`${identity.userId}:${task.id}`}
-              taskId={task.id}
-              contributorId={task.contributorId}
-              devUserId={identity.userId}
-              on={startShPicked}
-              onToggle={(on) => setStartShTask(on ? taskId : null)}
-              start={startTask}
-              disabled={runBlocked}
-              refusal={taskRunRefusal ?? run.unavailableReason}
-              verifierModes={task.verifierModes}
-            >{(startSh) =>
-            <TeamSetup devUserId={identity.userId} tasks={[task]} startSh={startSh}
-              job={{ start: startTask, disabled: runBlocked, refusal: taskRunRefusal ?? run.unavailableReason }}>
+            <TeamSetup key={scope} devUserId={identity.userId} tasks={[task]}
+              job={{ start: startTask, disabled: runBlocked, refusal: taskRunRefusal ?? run.unavailableReason, onRouteChange }}>
               <EmptyRun
                 picker={picker}
                 agentsLoading={agentsLoading}
@@ -833,7 +822,6 @@ export function Workbench({
                 unavailableReason={taskRunRefusal ?? targetRefusal ?? run.unavailableReason}
               />
             </TeamSetup>
-            }</StartShSetup>
           )}
           </div>
           {/* task.toml shares the run pane, so the run stays in view while it is open. */}

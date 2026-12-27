@@ -30,3 +30,17 @@ export async function fetchStartEnv(taskId: string, signal: AbortSignal): Promis
   if (!response.ok) throw new Error("Could not read this version's start.sh setup.");
   return response.json();
 }
+
+/** Build the `start_sh` payload; empty exact arguments require `literal_args`. */
+export function startShBody(
+  env: StartEnv | undefined,
+  args: readonly string[] | undefined,
+): { env?: StartEnv; args?: string[]; literal_args?: true } | undefined {
+  if (!env && args === undefined) return undefined;
+  return {
+    ...(env ? { env } : {}),
+    ...(args !== undefined
+      ? { args: [...args], ...(args.length === 0 ? { literal_args: true as const } : {}) }
+      : {}),
+  };
+}

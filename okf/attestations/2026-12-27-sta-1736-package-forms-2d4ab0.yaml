@@ -1,0 +1,116 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:30.297562Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch and guide passages against TeamSetup, TeamLaunch, usePackageSetups, startShSiteGrades, start_sh_grading and the group request schema. Checked synthetic browser captures for task and benchmark requests. Other sections and VM execution were outside this check."
+  details: "Describe the team package defaults, explicit ordinary selection and one benchmark group with per-version inputs."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:30.297562Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch and guide passages against TeamSetup, TeamLaunch, usePackageSetups, startShSiteGrades, start_sh_grading and the group request schema. Checked synthetic browser captures for task and benchmark requests. Other sections and VM execution were outside this check."
+  details: "Describe the team package defaults, explicit ordinary selection and one benchmark group with per-version inputs."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:30.297562Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch and guide passages against TeamSetup, TeamLaunch, usePackageSetups, startShSiteGrades, start_sh_grading and the group request schema. Checked synthetic browser captures for task and benchmark requests. Other sections and VM execution were outside this check."
+  details: "Describe the team package defaults, explicit ordinary selection and one benchmark group with per-version inputs."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:30.297562Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch and guide passages against TeamSetup, TeamLaunch, usePackageSetups, startShSiteGrades, start_sh_grading and the group request schema. Checked synthetic browser captures for task and benchmark requests. Other sections and VM execution were outside this check."
+  details: "Describe the team package defaults, explicit ordinary selection and one benchmark group with per-version inputs."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:30.297562Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch and guide passages against TeamSetup, TeamLaunch, usePackageSetups, startShSiteGrades, start_sh_grading and the group request schema. Checked synthetic browser captures for task and benchmark requests. Other sections and VM execution were outside this check."
+  details: "Describe the team package defaults, explicit ordinary selection and one benchmark group with per-version inputs."
+- note: "okf/architectures/team-harness.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:30.297562Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch and guide passages against TeamSetup, TeamLaunch, usePackageSetups, startShSiteGrades, start_sh_grading and the group request schema. Checked synthetic browser captures for task and benchmark requests. Other sections and VM execution were outside this check."
+  details: "Describe the team package defaults, explicit ordinary selection and one benchmark group with per-version inputs."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:30.297562Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch and guide passages against TeamSetup, TeamLaunch, usePackageSetups, startShSiteGrades, start_sh_grading and the group request schema. Checked synthetic browser captures for task and benchmark requests. Other sections and VM execution were outside this check."
+  details: "Describe the team package defaults, explicit ordinary selection and one benchmark group with per-version inputs."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:30.297562Z"
+  kind: reread
+  status: pass
+  method: "Read the edited launch and guide passages against TeamSetup, TeamLaunch, usePackageSetups, startShSiteGrades, start_sh_grading and the group request schema. Checked synthetic browser captures for task and benchmark requests. Other sections and VM execution were outside this check."
+  details: "Describe the team package defaults, explicit ordinary selection and one benchmark group with per-version inputs."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:32.800527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team launch, team lineup, team-plans, start.sh, start_sh, taskSelection, one group per task and team-harness. Checked the selection comparison, Studio editor exclusion, wheel staging and team sizing passages. Did not reread other sections or verify deployment."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:32.800527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team launch, team lineup, team-plans, start.sh, start_sh, taskSelection, one group per task and team-harness. Checked the selection comparison, Studio editor exclusion, wheel staging and team sizing passages. Did not reread other sections or verify deployment."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:32.800527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team launch, team lineup, team-plans, start.sh, start_sh, taskSelection, one group per task and team-harness. Checked the selection comparison, Studio editor exclusion, wheel staging and team sizing passages. Did not reread other sections or verify deployment."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:32.800527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team launch, team lineup, team-plans, start.sh, start_sh, taskSelection, one group per task and team-harness. Checked the selection comparison, Studio editor exclusion, wheel staging and team sizing passages. Did not reread other sections or verify deployment."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:32.800527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team launch, team lineup, team-plans, start.sh, start_sh, taskSelection, one group per task and team-harness. Checked the selection comparison, Studio editor exclusion, wheel staging and team sizing passages. Did not reread other sections or verify deployment."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:32.800527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team launch, team lineup, team-plans, start.sh, start_sh, taskSelection, one group per task and team-harness. Checked the selection comparison, Studio editor exclusion, wheel staging and team sizing passages. Did not reread other sections or verify deployment."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:32.800527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team launch, team lineup, team-plans, start.sh, start_sh, taskSelection, one group per task and team-harness. Checked the selection comparison, Studio editor exclusion, wheel staging and team sizing passages. Did not reread other sections or verify deployment."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:32.800527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team launch, team lineup, team-plans, start.sh, start_sh, taskSelection, one group per task and team-harness. Checked the selection comparison, Studio editor exclusion, wheel staging and team sizing passages. Did not reread other sections or verify deployment."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:32.800527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team launch, team lineup, team-plans, start.sh, start_sh, taskSelection, one group per task and team-harness. Checked the selection comparison, Studio editor exclusion, wheel staging and team sizing passages. Did not reread other sections or verify deployment."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1736-package-forms"
+  at: "2026-12-27T17:21:32.800527Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team launch, team lineup, team-plans, start.sh, start_sh, taskSelection, one group per task and team-harness. Checked the selection comparison, Studio editor exclusion, wheel staging and team sizing passages. Did not reread other sections or verify deployment."

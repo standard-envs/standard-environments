@@ -54,4 +54,4 @@ A public network policy explains messages about ignored additional allowlists. N
 
 ## When the package owns startup
 
-An individual launch with `start_sh` restores a private copy of the package and invokes its `start.sh` in the runner container. The script controls setup and may start its own services and Harbor. Read its own build and setup evidence. The platform collects the package's jobs directory. [ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md) explains argument handling and when grading stays with the script.
+Each task or benchmark job with `start_sh` restores a private copy of the package and invokes its `start.sh` in the runner container. The script controls setup and may start its own services and Harbor. Read its own build and setup evidence. The platform collects the package's jobs directory. [ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md) explains argument handling and when grading stays with the script.

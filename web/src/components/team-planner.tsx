@@ -16,7 +16,7 @@ import {
 } from "@/app/(app)/runs/studio-launch-verification";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import type { Credential, CredentialOption, CredentialProvider, EndpointModel, ModelEndpoint, RunTargetSelection } from "@/contracts";
+import type { Credential, CredentialOption, CredentialProvider, EndpointModel, ModelEndpoint, RunTargetSelection, VerifierModes } from "@/contracts";
 import { fetchEndpoint } from "@/data/client";
 import { queryKeys, useVault } from "@/data/hooks";
 import { providerLabel } from "@/lib/credential-catalog";
@@ -37,17 +37,17 @@ import { configurationModelLabel, findSelfHostedModel, isSelfHostedAlias, selfHo
 import { useModelSettings } from "@/lib/use-model-settings";
 import { useStudioAliasHandoff } from "@/lib/use-studio-alias-handoff";
 import { useStudioModelBindings } from "@/lib/use-studio-model-bindings";
-import { preview, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
+import { preview, wireLineup, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { JudgeControls, NO_MODEL_REFUSAL, useJudgeSetup, useTargetPick } from "./run-setup";
-import type { Panel, StartSh } from "./start-sh-setup";
+import { StartShSetup, usePackageDrafts, usePackageSetups, type Panel, type StartSh } from "./start-sh-setup";
 import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
 import { collectTeamModelSettings, TeamModelSettingsPanel } from "./team-model-settings";
 import { TeamSeatPicker } from "./team-seat-picker";
 import { TeamLaunch, type TeamJob } from "./team-launch";
-import type { BenchmarkSource } from "@/data/run-groups-client";
+import type { BenchmarkSource, SubmitRunGroupInput } from "@/data/run-groups-client";
 
-type Version = { id: string; title: string; version: number | string; tags?: readonly string[] };
+type Version = { id: string; title: string; version: number | string; tags?: readonly string[]; contributorId?: string; verifierModes?: VerifierModes | null };
 /** Run setup's refusal of each picked seat, keyed by the pick as JSON. */
 type Refusals = Readonly<Record<string, string>>;
 type StudioStatus = { readonly refusal: string | null; readonly notices: readonly string[] };
@@ -59,16 +59,25 @@ const caption = "font-mono text-[11px] text-muted";
 const NO_KEY_LISTS = new Map<string, never>();
 
 /** Avoid any extra requests for ordinary tasks. The tag is a discovery hint only. */
-export function TeamSetup({ tasks, devUserId, children, source, job, onLaunchingChange, startSh }: {
+export function TeamSetup({ tasks, devUserId, children, source, job, onLaunchingChange, startSh, taskSelection, selectedCount }: {
+  taskSelection?: SubmitRunGroupInput["selection"]; selectedCount?: number;
   tasks: readonly Version[]; devUserId: string; children: ReactNode; source?: BenchmarkSource; job?: TeamJob;
   onLaunchingChange?: (launching: boolean) => void;
   /** The one task's own start.sh is what runs: its form takes the place of rounds, concurrency and the preview. */
   startSh?: StartSh;
 }) {
   const teams = tasks.filter((task) => task.tags?.includes("team-harness"));
+  const scope = JSON.stringify([devUserId, source]);
+  const packageDrafts = usePackageDrafts(scope, teams);
+  const [routes, setRoutes] = useState({ scope, ordinary: [] as string[] });
+  const ordinary = routes.scope === scope ? routes.ordinary.filter((id) => teams.some((team) => team.id === id)) : [];
+  if (routes.scope !== scope || routes.ordinary.length !== ordinary.length) setRoutes({ scope, ordinary });
+  if (!teams.length && job) return <Standalone key={scope + tasks[0].id} version={tasks[0]} user={devUserId} job={job}>{children}</Standalone>;
   if (!teams.length) return <Ordinary user={devUserId} startSh={startSh}>{children}</Ordinary>;
-  return <Planner key={JSON.stringify([devUserId, tasks.map((task) => task.id).sort(), teams.map((task) => task.id).sort()])}
-    versions={teams} user={devUserId} selection={tasks.length} source={source} job={job} onLaunchingChange={onLaunchingChange}
+  return <Planner key={JSON.stringify([scope, taskSelection?.mode, tasks.map((task) => task.id).sort(), teams.map((task) => task.id).sort()])}
+    versions={teams} user={devUserId} selection={selectedCount ?? tasks.length} taskSelection={taskSelection}
+    packageDrafts={packageDrafts} ordinary={ordinary} toggle={(id) => setRoutes({ scope, ordinary: ordinary.includes(id)
+      ? ordinary.filter((other) => id !== other) : [...ordinary, id] })} source={source} job={job} onLaunchingChange={onLaunchingChange}
     startSh={startSh}>{children}</Planner>;
 }
 
@@ -171,30 +180,74 @@ function Ordinary({ user, startSh, children }: { user: string; startSh?: StartSh
   </>;
 }
 
+/** Preserve manual launch for a package without a readable team workflow. */
+function Standalone({ user, version, job, children }: {
+  user: string; version: Version; job: TeamJob; children?: ReactNode;
+}) {
+  const [on, setOn] = useState(false);
+  const ordinary = !on && Boolean(children);
+  const { onRouteChange } = job;
+  useLayoutEffect(() => { onRouteChange?.(ordinary); }, [onRouteChange, ordinary]);
+  return <StartShSetup taskId={version.id} contributorId={version.contributorId ?? ""} devUserId={user}
+    verifierModes={version.verifierModes} on={on} onToggle={setOn} {...job}>
+    {(setup) => <Ordinary user={user} startSh={setup}>{children}</Ordinary>}
+  </StartShSetup>;
+}
+
 /** Launch the current edits. Only estimates and downloads depend on the last plan read. */
-function Planner({ versions, user, children, selection, source, job, onLaunchingChange, startSh }: {
+function Planner({ versions, user, children, selection, source, job, onLaunchingChange, startSh: manual, taskSelection, packageDrafts, ordinary, toggle }: {
+  packageDrafts: ReturnType<typeof usePackageDrafts>;
+  taskSelection?: SubmitRunGroupInput["selection"]; ordinary: string[]; toggle: (id: string) => void;
   versions: Version[]; user: string; children: ReactNode; selection: number; source?: BenchmarkSource; job?: TeamJob;
   onLaunchingChange?: (launching: boolean) => void; startSh?: StartSh;
 }) {
   const destination = source ?? job;
-  const offer = startSh?.offer;
-  const queryClient = useQueryClient();
-  const modelSettings = useModelSettings();
-  const rawJudge = useJudgeSetup(user);
-  const siteGrades = startSh ? resolvedSiteGrades(startSh, rawJudge) : false;
-  const startShMode = useMemo(() => (offer ? { offer, siteGrades } : undefined), [offer, siteGrades]);
-  const judge = startShJudge(rawJudge, startShMode);
-  const vault = useVault(user, { credentialOptions: true });
-  const credentials = vault.resources.credentials;
-  const credentialOptions = vault.resources.credentialOptions;
-  const rawEndpoints = vault.resources.endpoints;
-  const [review, setReview] = useState(0);
   const [original] = useState<TeamRequest>(() => ({
     tasks: Object.fromEntries(versions.map(({ id }) => [id, {}])), rounds: 1, concurrency: 1,
   }));
   const [draft, setDraft] = useState(original);
   const [submitted, setSubmitted] = useState(original);
   const [active, setActive] = useState(versions[0].id);
+  const query = (body: TeamRequest) => ({
+    queryKey: ["team-plans", user, body],
+    queryFn: ({ signal }: { signal: AbortSignal }) => preview(body, signal),
+    retry: false, staleTime: Infinity, gcTime: 0,
+  });
+  const initial = useQuery(query(original));
+  const result = useQuery(query(submitted));
+  const version = versions[0];
+  const plan = initial.data?.tasks[version.id];
+  const discovered = destination ? versions.filter(({ id }) => {
+    const workflow = initial.data?.tasks[id];
+    return workflow && workflow.has_start_sh !== false;
+  }) : [];
+  const reads = usePackageSetups(user, discovered, packageDrafts, undefined, Boolean(source));
+  const enabled = discovered.filter(({ id }) => !ordinary.includes(id));
+  const native = enabled.length > 0;
+  const setups = new Map(enabled.map(({ id }) => [id, reads[id].setup]));
+  if (manual) setups.set(version.id, manual);
+  const onRouteChange = job?.onRouteChange;
+  useLayoutEffect(() => {
+    if (plan) onRouteChange?.(!native);
+    else if (!initial.data && !initial.isError) onRouteChange?.(false);
+  }, [plan, native, initial.data, initial.isError, onRouteChange]);
+  const queryClient = useQueryClient();
+  const modelSettings = useModelSettings();
+  const rawJudge = useJudgeSetup(user);
+  const modes = new Map<string, StartShMode>([...setups].flatMap(([id, setup]) => setup
+    ? [[id, { offer: setup.offer, siteGrades: resolvedSiteGrades(setup, rawJudge) }] as const] : []));
+  const shared = [...modes.values()];
+  const startShMode = shared.find((mode) => !mode.siteGrades) ?? shared[0];
+  const judge = startShJudge(rawJudge, startShMode && !startShMode.siteGrades ? {
+    siteGrades: false, offer: { ...startShMode.offer, judge_logins: startShMode.offer.judge_logins.filter(({ credential_id }) =>
+      shared.every(({ offer }) => offer.judge_logins.some((login) => login.credential_id === credential_id))) },
+  } : startShMode);
+  const script = native || Boolean(manual);
+  const vault = useVault(user, { credentialOptions: true });
+  const credentials = vault.resources.credentials;
+  const credentialOptions = vault.resources.credentialOptions;
+  const rawEndpoints = vault.resources.endpoints;
+  const [review, setReview] = useState(0);
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
   const [launchLocked, setLaunchLocked] = useState(false);
@@ -220,8 +273,9 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
     currentSelectionKey.current = selectionScope;
     currentStudioPicks.current = { draft, judgeBackend: judge.judgeBackend, judgeModel: judge.judgeModel };
   }, [draft, judge.judgeBackend, judge.judgeModel, selectionScope]);
+  const judgeAlias = !script && judge.judgeBackend && judge.judgeModel ? judge.judgeModel : undefined;
   const selectedAliases = useMemo(() => {
-    if (offer) return [];
+    if (script) return [];
     const seatAliases = Object.values(draft.tasks).flatMap((choices) =>
       Object.values(choices.seats ?? {}).flatMap((pick) =>
         "harness" in pick && pick.gateway === "litellm" && !pick.credentialId && pick.providerModelId
@@ -229,8 +283,8 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
           : [],
       ),
     );
-    return judge.judgeBackend && judge.judgeModel ? [...seatAliases, judge.judgeModel] : seatAliases;
-  }, [draft.tasks, judge.judgeBackend, judge.judgeModel, offer]);
+    return judgeAlias ? [...seatAliases, judgeAlias] : seatAliases;
+  }, [draft.tasks, judgeAlias, script]);
   const studioAliasHandoff = useStudioAliasHandoff(rawEndpoints ?? [], selectedAliases, selectionScope);
   const endpoints = rawEndpoints ? studioAliasHandoff.endpoints : undefined;
   const studioBindings = useStudioModelBindings(endpoints, selectedAliases, selectionScope);
@@ -251,20 +305,12 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
   // The preview names each seat's key, which a saved key, its default or a model list can change.
   useLiveSubjects([liveSubject.credentials(user), liveSubject.listings(user)], ["team-plans", user]);
   const [refusals, setRefusals] = useState<Refusals>({});
-  const query = (body: TeamRequest) => ({
-    queryKey: ["team-plans", user, body],
-    queryFn: ({ signal }: { signal: AbortSignal }) => preview(body, signal),
-    retry: false, staleTime: Infinity, gcTime: 0,
-  });
-  const initial = useQuery(query(original));
-  const result = useQuery(query(submitted));
   // A start.sh run shows and sends the draft as it can take it, so switching the option back loses nothing.
-  const shown = useMemo(() => offer ? { ...draft, tasks: Object.fromEntries(Object.entries(draft.tasks).map(([id, seats]) =>
-    [id, startShChoices(seats, initial.data?.tasks[id]?.members ?? [], offer, credentials)])) } : draft,
-  [credentials, draft, initial.data, offer]);
-  // The draft's picks judge rows and preview alike: a preview shows only a plan that matches the draft.
-  // A start.sh agent with no login picked runs on its package's own, which this page cannot judge.
-  const picks = useMemo(() => harnessPicks(shown).filter((pick) => !offer || pick.credentialId), [offer, shown]);
+  const shown = { ...draft, tasks: Object.fromEntries(Object.entries(draft.tasks).map(([id, seats]) => {
+    const setup = setups.get(id);
+    return [id, setup ? startShChoices(seats, initial.data?.tasks[id]?.members ?? [], setup.offer, credentials) : seats];
+  })) };
+  const picks = harnessPicks(shown).filter((pick) => !script || pick.credentialId);
   const modelActions = useMemo(() => ({
     setSampling: vault.actions?.["endpoints.setSampling"],
     load: vault.actions?.["endpoints.load"],
@@ -353,7 +399,7 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
 
   /** Save mounted Studio editors and verify alias refreshes before launching the selected teams. */
   async function verifyTeamLaunch(tasksToLaunch: readonly { id: string; title: string }[]) {
-    if (offer) return true;
+    if (script) return true;
     const groups = tasksToLaunch.map((task) =>
       Object.values(draft.tasks[task.id]?.seats ?? {}).filter(
         (pick): pick is RunTargetSelection => "harness" in pick,
@@ -391,14 +437,16 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
     {/* A start.sh run needs none of this read, so its names stay when it fails. Review finding (show
         them while it loads too) declined, PR 4762: the panel fills some of these names, so their
         rows would show and then vanish, and a start before that would carry no picks. */}
-    {initial.isError && <StartShKept user={user} startSh={startSh} />}
+    {initial.isError && (job ? <Standalone version={version} user={user} job={job} />
+      : <StartShKept user={user} startSh={manual} />)}
   </>;
   const plans = initial.data.tasks;
   const teams = versions.filter(({ id }) => plans[id]);
-  if (!teams.length) return <Ordinary user={user} startSh={startSh}>{children}</Ordinary>;
+  if (!teams.length && job) return <Standalone version={version} user={user} job={job}>{children}</Standalone>;
+  if (!teams.length) return <Ordinary user={user} startSh={manual}>{children}</Ordinary>;
   const id = plans[active] ? active : teams[0].id;
   const members = plans[id]!.members;
-  const choices = shown.tasks[id];
+  const choices = native ? draft.tasks[id] : shown.tasks[id];
   const compatible = teams.filter((task) => JSON.stringify(plans[task.id]?.members) === JSON.stringify(members));
   const modelEntries = collectTeamModelSettings({
     teams,
@@ -408,27 +456,26 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
     endpoints,
     studioBindings,
     actions: modelActions,
-    disabled: Boolean(startSh),
+    disabled: script,
   });
   const activeStudioLoads = new Set<string>();
   for (const entry of modelEntries) {
     if (!activeStudioLoadKeys.has(entry.key)) continue;
     for (const alias of entry.aliases) activeStudioLoads.add(alias);
   }
-  const judgeAlias = !offer && judge.judgeBackend && judge.judgeModel ? judge.judgeModel : undefined;
   const pendingTargets = judgeAlias ? [...picks, { harness: "", providerModelId: judgeAlias }] : picks;
   const judgeReloadRefusal = judgeAlias && activeStudioLoads.has(judgeAlias) ? STUDIO_RELOAD_REFUSAL : null;
   // Review finding declined (PR 4891): studioLoadRefusal covers seat picks only (same as
   // benchmark-run-launcher.tsx:474 and run-setup.tsx:743). When endpoints is undefined,
   // collectTeamModelSettings returns [] so no judge edit or pending save exists; Code rule 14
   // bars adding a new launch refusal gate for judge endpoint state.
-  const launchRefusal = offer
+  const launchRefusal = script
     ? null
     : studioStatus.refusal
       ?? judgeReloadRefusal
       ?? samplingPendingRefusal(pendingTargets, pendingSampling);
   let loadNotices: readonly string[] = [];
-  if (!offer) {
+  if (!script) {
     if (picks.length > 0) {
       loadNotices = studioStatus.notices;
     } else if (judgeAlias) {
@@ -442,21 +489,48 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
     ...(env && { judge: { env, credential_id: judge.judgeCredentialId || undefined } }),
   };
   const current = valid && !refusal && JSON.stringify(submitted) === JSON.stringify(body);
-  const confirmed = !startSh && current && !result.isError ? result.data : undefined;
-  // What holds Start: the first agent with a login that still needs a model, or an effort it can run at. Its other lines
-  // may come from a model list this page read late or not at all, and the launch reads that list itself.
-  const waits = offer && members.flatMap((seat) => {
-    const pick = pickOnLogin(choices, seat.name);
-    if (!pick) return [];
-    const { text } = seatLine(refusals, pick, null, seat);
-    const needs = pick.providerModelId ? text?.match(/.*reasoning.effort.*/)?.[0] : text ?? NO_MODEL_REFUSAL;
-    return needs ? [`${seat.name}: ${needs}`] : [];
-  })[0];
+  const confirmed = !script && current && !result.isError ? result.data : undefined;
+  const startSh = setups.get(id);
+  const offer = startSh?.offer;
+  const rows = teams.flatMap((task) => {
+    const setup = setups.get(task.id);
+    const mode = modes.get(task.id);
+    if (!setup || !mode) return [];
+    const choices = shown.tasks[task.id];
+    const members = plans[task.id]!.members;
+    const wait = members.flatMap((seat) => {
+      const held = pickOf(draft.tasks[task.id], seat.name);
+      const projected = pickOf(choices, seat.name);
+      if (native && held && (!projected || held.credentialId !== projected.credentialId ||
+        (held.credentialId && credentials && !credentials.some((item) => item.id === held.credentialId && item.usable)))) {
+        return [`${seat.name}: This selection is unavailable for start.sh. Choose another or use the task default.`];
+      }
+      const pick = pickOnLogin(choices, seat.name);
+      if (!pick) return [];
+      const { text } = seatLine(refusals, pick, null, seat);
+      const needs = pick.providerModelId ? text?.match(/.*reasoning.effort.*/)?.[0] : text ?? NO_MODEL_REFUSAL;
+      return needs ? [`${seat.name}: ${needs}`] : [];
+    })[0];
+    const panel = { ...judgePanel(judge, mode), seats: choices.seats, refusal: refusal ?? wait ?? null };
+    const site = mode.siteGrades && Boolean(env || !mode.offer.verifier_required_names?.length);
+    const missing = setup.unavailable(panel);
+    return [{ ...task, choices, members, panel, site, missing, setup, wait }];
+  });
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const panel = byId.get(id)?.panel;
+  const conflicts = native ? [
+    enabled.length !== selection && "Select package launches together, separately from ordinary tasks.",
+    new Set(rows.map((row) => row.site)).size > 1 && "Choose the same grading location for every package.",
+    new Set(rows.map((row) => lineupKey(row.choices))).size > 1 && "Use the same named member edits for every package.",
+    ...rows.map((row) => (row.wait || row.missing) && `${row.title} · ${row.wait ?? `Saved login unavailable for ${row.missing}.`}`),
+  ].filter(Boolean).join(" ") : "";
+  const pending = enabled.some(({ id }) => !reads[id].setup || reads[id].result.isFetching || reads[id].result.isError);
+  const packages = native ? Object.fromEntries(rows.map((row) => [row.id, row.setup.request(row.panel)])) : undefined;
 
   /** Copy only across identical workflow seats, retaining task-specific rules. */
   function update(next: Choices, ids = [id]) {
     const tasks = { ...draft.tasks };
-    for (const key of ids) tasks[key] = offer ? editedChoices(draft.tasks[key], shown.tasks[key], next) : next;
+    for (const key of ids) tasks[key] = manual ? editedChoices(draft.tasks[key], shown.tasks[key], next) : next;
     setDraft({ ...draft, tasks });
   }
 
@@ -467,15 +541,17 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
       <fieldset disabled={launchLocked} className="contents">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-semibold text-text">Team lineup</h3>
-        {!destination && !startSh && <Chip tone="accent">Preview only</Chip>}
+        {!destination && !script && <Chip tone="accent">Preview only</Chip>}
         {confirmed && <span className="ml-auto font-mono text-ok" aria-live="polite">
           {`${confirmed.trials} trial${confirmed.trials === "1" ? "" : "s"}`}
         </span>}
       </div>
-      {selection !== teams.length && <p className="mt-2 text-warn">Only the {teams.length} team tasks are included. Select ordinary tasks separately to run them.</p>}
+      {!native && selection !== teams.length && <p className="mt-2 text-warn">Only the {teams.length} team tasks are included. Select ordinary tasks separately to run them.</p>}
       <div className="my-3 grid gap-1">
         {teams.map((task) => {
           const plan = confirmed?.tasks[task.id];
+          const read = reads[task.id]?.result;
+          const row = byId.get(task.id);
           return (
             <div key={task.id} className="flex min-w-0 flex-wrap items-center gap-2">
               <button type="button" aria-pressed={task.id === id} className="min-w-0 flex-1 truncate rounded border border-border px-2 py-1.5 text-left text-muted aria-pressed:border-accent aria-pressed:bg-accent-dim aria-pressed:text-accent"
@@ -485,17 +561,31 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
                 <a download={`team-${task.id}.toml`} className={buttonVariants({ size: "sm" })}
                   href={`data:text/plain;charset=utf-8,${encodeURIComponent(plan.experiment)}`}>Download TOML</a>
               </>}
+              {read && <div className="grid gap-1">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={setups.has(task.id)} onChange={() => toggle(task.id)} />
+                  Run the package&apos;s start.sh
+                </label>
+                {!setups.has(task.id) ? <p className="text-model">Ordinary team launch without start.sh</p>
+                  : read.isError ? <p role="alert" className="text-err">
+                    {read.error.message} <Button type="button" size="sm" onClick={() => void read.refetch()}>Retry</Button>
+                  </p> : read.isFetching ? <p role="status" className="text-accent">Reading package setup…</p>
+                  : !row ? <p role="alert" className="text-err">Package unavailable. Only the contributor of this version can run start.sh.</p>
+                  : <p className="text-model">{row.setup.exact ? "Exact arguments" : <>start.sh --yes --job-name &lt;job id&gt;{row.site && " --disable-verification"}</>}
+                    {row.site ? " · The site grades the run." : " · The script grades the run."}</p>}
+              </div>}
             </div>
           );
         })}
       </div>
+      <fieldset className="contents" disabled={setups.has(id) && !startSh}>
       <Grading judge={judge} refusal={refusal} taskDefault={Boolean(startShMode && !startShMode.siteGrades)}
-        judgeTaskDefault={startShMode ? startShUnsetTaskDefault(startShMode.offer, startShMode.siteGrades) : false} />
+        judgeTaskDefault={shared.some((mode) => startShUnsetTaskDefault(mode.offer, mode.siteGrades))} />
       {picks.length > 0 && (
         <SeatRefusalRead
           user={user}
           picks={picks}
-          startSh={offer && { choices, members }}
+          startSh={script ? rows : undefined}
           endpoints={endpoints}
           endpointsError={vault.endpointsError ?? null}
           activeStudioLoads={activeStudioLoads}
@@ -518,19 +608,19 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
       />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
-      {startSh && startShMode ? <div className="mt-3 border-t border-border">{startSh.form({
-        ...judgePanel(judge, startShMode), seats: choices.seats, refusal: refusal ?? waits ?? null,
-      })}</div> : <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
+      </fieldset>
+      {startSh && <div className="mt-3 border-t border-border">{startSh.form(panel)}</div>}
+      {!manual && (!job || !native) && <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
         {!job && <>
         <label className="grid gap-1">Rounds<input className={input + " w-24"} type="number" min={1} value={rounds} onChange={(event) => setRounds(event.target.value)} /></label>
         <label className="grid gap-1">Max concurrent trials<input className={input + " w-32"} type="number" min={1} value={parallel} onChange={(event) => setParallel(event.target.value)} /></label>
         </>}
-        <Button type="button" disabled={!valid || !!refusal || (current && result.isFetching)}
+        {!native && <Button type="button" disabled={!valid || !!refusal || (current && result.isFetching)}
           onClick={() => {
             setReview((n) => n + 1);
             if (current && result.isError) void result.refetch();
             else setSubmitted(body);
-          }}>{current && result.isFetching ? "Loading details…" : "Show details"}</Button>
+          }}>{current && result.isFetching ? "Loading details…" : "Show details"}</Button>}
         {!destination && <span className="text-muted">Team launches are unavailable here. Preview and download the plan without using credits.</span>}
       </div>}
       {review > 0 && confirmed && (
@@ -591,15 +681,21 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
           })}
         </section>
       )}
-      {!startSh && !valid && <p role="alert" className="mt-2 text-err">Enter positive whole numbers for rounds and concurrency.</p>}
-      {!startSh && current && result.error && <p role="alert" className="mt-2 text-err">{result.error.message}</p>}
+      {!manual && !valid && <p role="alert" className="mt-2 text-err">Enter positive whole numbers for rounds and concurrency.</p>}
+      {!script && current && result.error && <p role="alert" className="mt-2 text-err">{result.error.message}</p>}
       </fieldset>
-      {!startSh && destination && <TeamLaunch destination={destination} user={user} tasks={teams} request={body}
-        valid={valid && !refusal} onLockChange={setLaunchLocked} onLaunchingChange={onLaunchingChange}
-        launchRefusal={launchRefusal} loadNotices={loadNotices}
+      {!manual && destination && <TeamLaunch packages={packages} taskSelection={taskSelection} destination={destination} user={user} tasks={teams} request={body}
+        valid={valid && !refusal && !pending} onLockChange={setLaunchLocked} onLaunchingChange={onLaunchingChange}
+        launchRefusal={conflicts || launchRefusal} loadNotices={loadNotices}
         beforeLaunch={verifyTeamLaunch} />}
     </section>
   );
+}
+
+/** Compare sparse wire values independently of seat and option insertion order. */
+function lineupKey(choices: Choices) {
+  return JSON.stringify(wireLineup(choices.seats ?? {}), (_, value) => value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])) : value);
 }
 
 /** Move the review into view even when the unchanged plan came from cache. */
@@ -660,7 +756,7 @@ function pickOnLogin(choices: Choices, name: string): RunTargetSelection | undef
 
 /** What a refusal is kept under: its pick, and in a start.sh run its seat, whose package decides too. */
 function refusalKey(pick: SeatPick, seat?: Seat): string {
-  return JSON.stringify(seat ? [seat.name, pick] : pick);
+  return JSON.stringify(seat ? [seat, pick] : pick);
 }
 
 /** One roster read judges every picked seat, mounted only while a seat has a harness pick.
@@ -668,7 +764,7 @@ function refusalKey(pick: SeatPick, seat?: Seat): string {
 function SeatRefusalRead({
   user, picks, startSh, endpoints, endpointsError, activeStudioLoads, judgeAlias, onRead, onStudioStatus,
 }: {
-  user: string; picks: RunTargetSelection[]; startSh?: { choices: Choices; members: Seat[] };
+  user: string; picks: RunTargetSelection[]; startSh?: { choices: Choices; members: Seat[] }[];
   endpoints?: readonly ModelEndpoint[]; endpointsError: Error | null;
   activeStudioLoads: ReadonlySet<string>; judgeAlias?: string;
   onRead: (refusals: Refusals) => void;
@@ -680,11 +776,11 @@ function SeatRefusalRead({
   // message went out of date. The launch reads the key's list itself and refuses a model it lacks.
   const { roster, refusalFor } = useTargetPick(user, picks, NO_KEY_LISTS, vault.resources.credentials);
   // Handed up as text, so the effect runs when a message changes, not when the roster's objects do.
-  const read = JSON.stringify(Object.fromEntries(startSh ? startSh.members.flatMap((seat) => {
-    const pick = pickOnLogin(startSh.choices, seat.name);
+  const read = JSON.stringify(Object.fromEntries(startSh ? startSh.flatMap(({ members, choices }) => members.flatMap((seat) => {
+    const pick = pickOnLogin(choices, seat.name);
     const refusal = pick && startShRefusal(cardRow(roster, pick), pick, seat, refusalFor);
     return refusal ? [[refusalKey(pick, seat), refusal]] : [];
-  }) : picks.flatMap((pick) => {
+  })) : picks.flatMap((pick) => {
     const pickRefusal = refusalFor([pick]);
     const row = cardRow(roster, pick);
     const route = row && ownKeyRoute(row, pick);

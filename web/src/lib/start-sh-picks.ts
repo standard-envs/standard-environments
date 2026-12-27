@@ -159,8 +159,9 @@ export function startShSiteGrades(
   exactArgs: boolean,
   filledNames: ReadonlySet<string>,
   suppliedJudgeNames?: ReadonlySet<string>,
+  benchmark = false,
 ): boolean {
-  if (!offer.site_grades || !siteCanGrade(modes) || exactArgs) return false;
+  if (!offer.site_grades || (!benchmark && !siteCanGrade(modes)) || exactArgs) return false;
   const inPlace = new Set(offer.verifier_in_place_names ?? []);
   const prefix = offer.judge_env_prefix ?? "";
   for (const name of filledNames) {

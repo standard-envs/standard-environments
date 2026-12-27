@@ -1028,12 +1028,17 @@ alongside them. A preview saves no run group and starts no trial. The judge sele
 one version's seat choices and the shared judge when selected.
 The preview counts self-hosted seats as unpriced and shows no rate for
 a self-hosted judge, including when the model ID has a provider prefix.
-After a confirmed preview, a ready lane that advertises team support can submit
+For ordinary teams, Launch on a lane with team support and readiness or automatic preparation submits
 one run group per selected team task. Each request keeps that task's seat choices
 and a key reused when retrying its failure; successful groups remain linked.
 A lane advertises it when the release carries the team package
-([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)). A standalone workbench keeps
-preview and download without submission.
+([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)). The task workbench launches one trial.
+
+For team packages the planner defaults to each version's `start.sh` with no added flags.
+It sends a single Batch group for the complete selection, preserving all or subset mode.
+Each package has its own bindings and argument list. Untouched rosters may differ.
+Explicit member edits must match by name across versions. Package and ordinary choices
+or differing grading locations cannot share that request. See [ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md).
 
 Runs using private Task QA skill revisions retain owner-only groups and execution
 evidence. The ordinary admin override does not expose those revisions through

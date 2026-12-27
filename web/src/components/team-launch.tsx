@@ -17,14 +17,16 @@ export type TeamJob = {
   start: (request: RunLaunchRequest) => Promise<void>;
   disabled: boolean;
   refusal: string | null;
+  onRouteChange?: (ordinary: boolean) => void;
 };
 
 /** Share lane selection and preparation across single jobs and benchmark groups. */
 export function TeamLaunch({
-  destination, user, tasks, request, valid, onLockChange, onLaunchingChange,
+  destination, user, tasks, request, packages, taskSelection, valid, onLockChange, onLaunchingChange,
   launchRefusal = null, loadNotices = [], beforeLaunch,
 }: {
   destination: BenchmarkSource | TeamJob; user: string; tasks: readonly Task[]; request: TeamRequest; valid: boolean;
+  packages?: Record<string, RunLaunchRequest>; taskSelection?: SubmitRunGroupInput["selection"];
   onLockChange: (locked: boolean) => void; onLaunchingChange?: (launching: boolean) => void;
   launchRefusal?: string | null; loadNotices?: readonly string[];
   beforeLaunch?: (tasks: readonly Task[]) => Promise<boolean>;
@@ -44,12 +46,16 @@ export function TeamLaunch({
     return () => { mounted.current = false; onLaunchingChange?.(false); };
   }, [onLaunchingChange]);
   const lanes = readiness.data?.lanes;
-  const selected = provider
+  const packageJob = packages?.[tasks[0].id];
+  const units = packages ? [{ id: "group", title: "Run group" }] : tasks;
+  const needsTeam = !packages || Boolean(packageJob?.teamSeats);
+  const batchLane = lanes?.find((lane) => lane.provider === "gcpbatch");
+  const selected = packages ? batchLane : provider
     ? lanes?.find((lane) => lane.provider === provider)
     : lanes?.find((lane) => lane.supportsTeamHarness && (lane.ready || lane.canPrepare)) ?? lanes?.[0];
   const job = "start" in destination ? destination : undefined;
   const failures = Object.values(results).some((result) => result.error);
-  const available = Boolean((selected?.ready || selected?.canPrepare) && selected.supportsTeamHarness);
+  const available = Boolean((selected?.ready || selected?.canPrepare) && (!needsTeam || selected.supportsTeamHarness));
 
   const disabled = busy || !available || !valid || Boolean(launchRefusal || job?.disabled);
 
@@ -65,13 +71,15 @@ export function TeamLaunch({
     const options = {
       sandbox: selected.provider,
       ...(selected.takesProvisioningModel && provisioning && { sandboxProvisioningModel: provisioning }),
-      ...(request.judge && { env: request.judge.env, judgeCredentialId: request.judge.credential_id }),
+      ...(packages ? { env: packageJob?.env, judgeCredentialId: packageJob?.judgeCredentialId }
+        : request.judge && { env: request.judge.env, judgeCredentialId: request.judge.credential_id }),
     };
     try {
       if (newBatch && beforeLaunch && (!await beforeLaunch(tasks) || !mounted.current)) return;
       if ("start" in destination) {
         // The workbench already displays the job submission error beside its run.
-        await destination.start({ selection: [], teamSeats: request.tasks[tasks[0].id].seats ?? {}, ...options })
+        await destination.start(packageJob ? { ...packageJob, ...options }
+          : { selection: [], teamSeats: request.tasks[tasks[0].id].seats ?? {}, ...options })
           .catch(() => undefined);
         return;
       }
@@ -92,12 +100,15 @@ export function TeamLaunch({
   async function submitGroups(source: BenchmarkSource, options: Pick<SubmitRunGroupInput["run"], "sandbox" | "sandboxProvisioningModel" | "env" | "judgeCredentialId">) {
     const next = batch.current ? { ...results } : {};
     if (!batch.current) {
-      batch.current = Object.fromEntries(tasks.map((task) => {
-        const seats = request.tasks[task.id]?.seats ?? {};
+      batch.current = Object.fromEntries(units.map((task) => {
+        const seats = packages ? packageJob?.teamSeats : request.tasks[task.id]?.seats ?? {};
         const input: SubmitRunGroupInput = {
-          source, selection: { mode: "subset", taskIds: [task.id] }, idempotencyKey: crypto.randomUUID(),
+          source, idempotencyKey: crypto.randomUUID(),
+          selection: packages ? taskSelection ?? { mode: "subset", taskIds: tasks.map(({ id }) => id) }
+            : { mode: "subset", taskIds: [task.id] },
           run: {
-            ...options, teamLineup: wireLineup(seats),
+            ...options, ...(seats && { teamLineup: wireLineup(seats) }),
+            ...(packages && { agents: ["team-harness"], packages }),
             nAttempts: request.rounds, maxConcurrency: request.concurrency,
             automaticRetryMaxRetries: retry ? 1 : 0,
           },
@@ -105,7 +116,7 @@ export function TeamLaunch({
         return [task.id, input];
       }));
     }
-    for (const task of tasks) {
+    for (const task of units) {
       if (next[task.id]?.groupId) continue;
       try {
         const group = await submitRunGroup(batch.current[task.id]);
@@ -123,7 +134,7 @@ export function TeamLaunch({
     <div className="flex flex-wrap items-end gap-3">
       <label className="grid gap-1">Execution lane
         <select aria-label="Execution lane" className="rounded border border-border bg-elev px-2 py-1"
-          value={selected?.provider ?? ""} disabled={busy || failures || !readiness.data}
+          value={selected?.provider ?? ""} disabled={busy || failures || !readiness.data || Boolean(packages)}
           onChange={(event) => setProvider(event.target.value)}>
           {!selected && <option value="">Select a lane</option>}
           {readiness.data?.lanes.map((lane) => <option key={lane.provider} value={lane.provider}>{lane.label}</option>)}
@@ -150,11 +161,12 @@ export function TeamLaunch({
     {launchRefusal && <p role="status" className="text-warn">{launchRefusal}</p>}
     {batchError && <p role="alert" className="text-err">{batchError}</p>}
     {readiness.error && <p role="alert" className="text-err">Could not load execution lanes. <Button type="button" size="sm" onClick={() => void readiness.refetch()}>Retry lanes</Button></p>}
-    {selected && !selected.supportsTeamHarness && <p role="status" className="text-warn">This lane does not support team launches yet.</p>}
-    {selected && selected.supportsTeamHarness && !selected.ready && <p role="status" className="text-warn">
+    {packages && readiness.data && !batchLane && <p role="status" className="text-warn">start.sh requires GCP Batch.</p>}
+    {selected && needsTeam && !selected.supportsTeamHarness && <p role="status" className="text-warn">This lane does not support team launches yet.</p>}
+    {selected && (!needsTeam || selected.supportsTeamHarness) && !selected.ready && <p role="status" className="text-warn">
       {selected.canPrepare ? `${selected.label} prepares automatically` : selected.reason ?? "This lane is not ready."}
     </p>}
-    {"kind" in destination && tasks.map((task) => results[task.id] && <p key={task.id}>
+    {"kind" in destination && units.map((task) => results[task.id] && <p key={task.id}>
       {task.title}: {results[task.id].groupId
         ? <a className="text-accent underline" href={`${sourceHref(destination)}?view=runs&group=${results[task.id].groupId}`}>{results[task.id].groupId}</a>
         : <span role="alert" className="text-err">{results[task.id].error}</span>}

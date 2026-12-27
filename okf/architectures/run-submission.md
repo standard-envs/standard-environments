@@ -6036,10 +6036,13 @@ launch. A single-lineup dry run calls the hosted preview; a profile or grid dry
 run counts against a local task file and cannot estimate compute or prices. A
 dry run refuses an empty experiment when `authored` is false and no other lineup
 was selected, or when profile credentials and seat selections are combined. The
-web planner makes one group per selected team task, keeping its reviewed choices
+web planner makes one group per selected ordinary team task, keeping its current choices
 and a separate key for retrying that task. It disables launch unless the chosen
 lane supports teams and is ready or has `can_prepare` true, when it shows "prepares
-automatically". Standalone task workbenches stay preview-only.
+automatically". The workbench submits one trial through `POST /jobs`.
+With **Run the package's start.sh** selected, the planner uses Batch and sends
+one invocation per selected version in a single group. It omits `team_lineup`
+for untouched packages. A supplied lineup requires team support on the lane.
 Both may name the Batch VM's `sandbox.provisioning_model`: the CLI with
 `--provisioning-model`, the planner with a VM provisioning select, shown when the lane row's
 `takes_provisioning_model` is true. The sandbox validator reads the same field. Left out, the
@@ -6241,7 +6244,9 @@ writes the judge's names into `start_sh.env`, and its login's names only for a l
 that grades. `GET /tasks/{id}/start-env` (`read_start_env`) runs `resolve_sandbox(...,
 start_sh=True, image_publisher=None)` and the same `_verifier_rules` helper, failing closed
 to `site_grades: false` on transient errors, and returns `site_grades`,
-`verifier_in_place_names`, `verifier_required_names` and `judge_env_prefix`. The task page
+`verifier_in_place_names`, `verifier_required_names` and `judge_env_prefix`.
+Benchmark setup takes static eligibility from `site_grades` and applies the same
+argument, name and judge checks to each version. The task page
 sends the judge in `env` and `judge_credential_id` when `site_grades` is true, the task has
 a separate verifier and no `[[steps]]` (`siteCanGrade`), **Pass exact arguments** is off,
 no filled `.env` name outside the picked judge triggers `verifier_in_place_names` or

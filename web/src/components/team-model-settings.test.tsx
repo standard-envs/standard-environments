@@ -544,6 +544,7 @@ function createServer(initialEndpoints: WireEndpoint[], opts: { includeThird?: b
           taskId,
           {
             members,
+            has_start_sh: false,
             trials: "1",
             lineups: "1",
             experiment: "authored = true",

@@ -84,7 +84,7 @@ function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: Q
   seatKeys: Record<string, object> = {}) {
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const fetch = vi.fn<(path: string, opts: RequestInit) => Promise<Response>>(async () => {
-    const entry = { members: team, lineups: "1", trials: "1", experiment: "authored = true",
+    const entry = { has_start_sh: false, members: team, lineups: "1", trials: "1", experiment: "authored = true",
       compute: { machine_type: "e2-standard-16", vcpus: 16, memory_mib: 65536, peak_vms: 2, peak_vcpus: 32, peak_memory_mib: 131072 },
       pricing: { priced_seats: 1, unpriced_seats: 2, seats: [
         { name: "lead", model: "gpt", input_usd_per_million: "2", output_usd_per_million: "8" },
@@ -298,7 +298,7 @@ it("keeps a team prompt comparison preview-only in a selection run", async () =>
   const submit = vi.spyOn(runGroups, "submitRunGroup");
   const onLaunched = vi.fn();
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({
-    tasks: { [teamTask.id]: { members, lineups: "1", trials: "1", experiment: "" } }, trials: "1",
+    tasks: { [teamTask.id]: { has_start_sh: false, members, lineups: "1", trials: "1", experiment: "" } }, trials: "1",
   })));
   render(<QueryClientProvider client={new QueryClient()}>
     <SelectionRun devUserId="owner" tasks={[teamTask]} onClear={() => {}} canCreate locked={false}
@@ -318,7 +318,7 @@ it("still launches a normal team selection on a supported lane", async () => {
   vi.spyOn(customBenchmarks, "findExactBenchmark").mockResolvedValue(customBenchmark());
   const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "team-group" } as runGroups.RunGroup);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({
-    tasks: { [teamTask.id]: { members, lineups: "1", trials: "1", experiment: "" } }, trials: "1",
+    tasks: { [teamTask.id]: { has_start_sh: false, members, lineups: "1", trials: "1", experiment: "" } }, trials: "1",
   })));
   render(<QueryClientProvider client={new QueryClient()}>
     <SelectionRun devUserId="owner" tasks={[teamTask]} onClear={() => {}} canCreate locked={false} />
@@ -333,7 +333,7 @@ it("still launches a normal team selection on a supported lane", async () => {
 it("blocks a team launch when the selected lane lacks team support", async () => {
   lanes.supported = false;
   const submit = vi.spyOn(runGroups, "submitRunGroup");
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: { first: { members, lineups: "1", trials: "1", experiment: "" } }, trials: "1" })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: { first: { has_start_sh: false, members, lineups: "1", trials: "1", experiment: "" } }, trials: "1" })));
   render(<QueryClientProvider client={new QueryClient()}>
     <TeamSetup tasks={[task]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
   </QueryClientProvider>);
@@ -379,8 +379,8 @@ it("submits each team's frozen choices and retries only failed tasks", async () 
     .mockRejectedValueOnce(new Error("lane refused"))
     .mockResolvedValueOnce({ groupId: "second-group" } as runGroups.RunGroup);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: {
-    first: { members, lineups: "1", trials: "1", experiment: "" },
-    second: { members, lineups: "1", trials: "1", experiment: "" },
+    first: { has_start_sh: false, members, lineups: "1", trials: "1", experiment: "" },
+    second: { has_start_sh: false, members, lineups: "1", trials: "1", experiment: "" },
   }, trials: "2" })));
   render(<QueryClientProvider client={new QueryClient()}>
     <TeamSetup tasks={[task, second]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
@@ -406,7 +406,7 @@ it("launches the edited seat, judge, rounds and concurrency directly", async () 
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "first-group" } as runGroups.RunGroup);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: {
-    first: { members, lineups: "1", trials: "3", experiment: "" },
+    first: { has_start_sh: false, members, lineups: "1", trials: "3", experiment: "" },
   }, trials: "3" })));
   render(<QueryClientProvider client={new QueryClient()}>
     <TeamSetup tasks={[task]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
@@ -433,7 +433,7 @@ it("sends the picked VM provisioning only on a lane that takes one", async () =>
   lanes.supported = true;
   const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "first-group" } as runGroups.RunGroup);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: {
-    first: { members, lineups: "1", trials: "1", experiment: "" },
+    first: { has_start_sh: false, members, lineups: "1", trials: "1", experiment: "" },
   }, trials: "1" })));
   render(<QueryClientProvider client={new QueryClient()}>
     <TeamSetup tasks={[task]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
@@ -506,7 +506,7 @@ it("copies to matching teams and resets one seat independently", async () => {
 it("keeps a task's edited plan when benchmark rows move", async () => {
   const client = new QueryClient();
   vi.stubGlobal("fetch", vi.fn(async () => {
-    const entry = { members, lineups: "1", trials: "1", experiment: "rounds = 1" };
+    const entry = { has_start_sh: false, members, lineups: "1", trials: "1", experiment: "rounds = 1" };
     return Response.json({ tasks: { first: entry, second: entry }, trials: "2" });
   }));
   const view = (tasks: typeof task[]) => (
@@ -828,7 +828,7 @@ it("opens the resolved member without a pick and sends only the changed credenti
 });
 
 it("uses each task's initial key for the same member name after a sibling edit", async () => {
-  const plan = { members, lineups: "1", trials: "1", experiment: "", compute: null, pricing: null };
+  const plan = { has_start_sh: false, members, lineups: "1", trials: "1", experiment: "", compute: null, pricing: null };
   const work = { ...home, id: key, label: "Work", effort: "low" };
   vault.credentials = [home, work].map(({ id, label, provider }) => ({ id, label, provider, kind: "api_key", usable: true }));
   const fetch = vi.fn(async () => Response.json({ trials: "2", tasks: {
@@ -957,4 +957,200 @@ it("names a picked seat's saved key, and the launch's choice for a pick that nam
   const worker = screen.getByLabelText("Configure worker");
   expect(worker).toHaveTextContent("home · Anthropic ›");
   expect(worker).not.toHaveTextContent("Harness default");
+});
+
+const alpha = { ...task, id: "11111111-1111-4111-8111-111111111111" };
+const beta = { ...second, id: "22222222-2222-4222-8222-222222222222" };
+const gamma = { ...task, id: "44444444-4444-4444-8444-444444444444", title: "Gamma" };
+const source = { kind: "custom", id: "55555555-5555-4555-8555-555555555555" } as const;
+const group = "33333333-3333-4333-8333-333333333333";
+const route = "Run the package's start.sh";
+
+/** Intercept discovery and submission while leaving the group serializer and retry logic intact. */
+function packages(tasks = [alpha, beta], sameRoster = false, required: string[] = []) {
+  lanes.supported = false;
+  vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
+  const posts: string[] = [];
+  vi.stubGlobal("fetch", async (path: string, opts: RequestInit) => {
+    if (path.endsWith("/tasks/team-plans")) {
+      const ids = Object.keys(JSON.parse(String(opts.body)).tasks);
+      return Response.json({ tasks: Object.fromEntries(ids.map((id) => [id, {
+        members: sameRoster || id === alpha.id ? members : id === gamma.id ? [...members].reverse() : [{ ...member, name: "reviewer" }],
+        has_start_sh: true, trials: "1", lineups: "1", experiment: "", compute: null, pricing: null, seat_keys: {},
+      }])), trials: String(ids.length) });
+    }
+    if (path.endsWith("/start-env")) return Response.json({
+      names: [{ name: "FLAG", optional: false }], logins: [{ credential_id: key, label: "Lab key", part: "key" }],
+      agent_logins: [{ credential_id: key, clis: ["cli-one"] }], judge_logins: [], site_grades: true,
+      verifier_in_place_names: ["FLAG"], verifier_required_names: required, judge_env_prefix: "JUDGE_ENV_",
+    });
+    if (!path.endsWith("/run-groups")) throw new Error(path);
+    posts.push(String(opts.body));
+    if (posts.length === 1) return Response.json({ detail: "Batch is full" }, { status: 409 });
+    const body = JSON.parse(posts[posts.length - 1]);
+    const count = body.selection.task_ids.length;
+    const trials = count * body.run.n_attempts;
+    return Response.json({
+      group_id: group, dataset_id: null, custom_benchmark_id: source.id, dataset_manifest_digest: "sha256:manifest",
+      task_set_digest: "sha256:tasks", comparison_fingerprint: null, selected_task_count: count, total_task_count: tasks.length,
+      target_count: 1, n_attempts: body.run.n_attempts, planned_trial_count: trials, submitted_by: "owner", created_at: "2026-12-20T12:00:00Z",
+      environment: body.run.sandbox.provider, root_error: null, targets: [], children: [], elapsed_seconds: null, cost_usd: null,
+      progress: { queued_count: trials, running_count: 0, terminal_count: 0, succeeded_count: 0, failed_count: 0, cancelled_count: 0 },
+      attempts: { complete_count: 0, scored_count: 0, void_count: 0, unscored_count: 0, total_count: trials }, harbor_aggregates: [],
+    }, { status: 202 });
+  });
+  const client = new QueryClient();
+  const form = (selected: typeof tasks, user = "owner") => <QueryClientProvider client={client}>
+    <TeamSetup tasks={selected} devUserId={user} source={source}>Ordinary</TeamSetup>
+  </QueryClientProvider>;
+  const view = render(form(tasks));
+  return { posts, client, select: (selected: typeof tasks, user?: string) => view.rerender(form(selected, user)) };
+}
+
+it("launches different untouched rosters as one package group and retries the same frozen body", async () => {
+  const { posts } = packages([alpha, beta, gamma]);
+  await screen.findByLabelText("Configure lead");
+  expect(screen.getAllByLabelText(route).filter((box) => (box as HTMLInputElement).checked)).toHaveLength(3);
+  expect(await screen.findByLabelText("Pass exact arguments")).toBeChecked();
+  fireEvent.click(screen.getByText("Beta · v2"));
+  expect(screen.getByLabelText("Configure reviewer")).toBeVisible();
+  expect(screen.queryByLabelText("Configure lead")).toBeNull();
+  fireEvent.click(screen.getByText("Gamma · v2"));
+  expect(screen.getAllByLabelText(/^Configure /).map((button) => button.getAttribute("aria-label")))
+    .toEqual(["Configure worker", "Configure lead"]);
+  const launch = screen.getByRole("button", { name: "Launch" });
+  await waitFor(() => expect(launch).toBeEnabled());
+  fireEvent.click(launch);
+  fireEvent.click(launch);
+  await screen.findByText(/Batch is full/);
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(posts[0])).toEqual({
+    custom_benchmark_id: source.id, selection: { mode: "subset", task_ids: [alpha.id, beta.id, gamma.id] },
+    idempotency_key: expect.any(String), run: {
+      agents: ["team-harness"], sandbox: { provider: "gcpbatch" }, n_attempts: 1, max_concurrency: 1,
+      automatic_retry: { max_retries: 1 }, start_sh: {
+        [alpha.id]: { env: {}, args: [], literal_args: true }, [beta.id]: { env: {}, args: [], literal_args: true },
+        [gamma.id]: { env: {}, args: [], literal_args: true },
+      },
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /Retry failed/ }));
+  expect(await screen.findByRole("link", { name: group })).toHaveAttribute("href", expect.stringContaining("view=runs&group=" + group));
+  expect(posts).toEqual([posts[0], posts[0]]);
+});
+
+it("binds names and literal tokens to their own immutable versions", async () => {
+  const { posts } = packages();
+  fireEvent.change(await screen.findByLabelText("FLAG login"), { target: { value: key + ":key" } });
+  fireEvent.click(screen.getByText("Add argument"));
+  fireEvent.change(screen.getByLabelText("Argument 1"), { target: { value: " one\ntwo " } });
+  fireEvent.click(screen.getByText("Add argument"));
+  fireEvent.click(screen.getByText("Beta · v2"));
+  fireEvent.change(await screen.findByLabelText("FLAG value"), { target: { value: "beta" } });
+  fireEvent.click(screen.getByText("Launch"));
+  await screen.findByText(/Batch is full/);
+  expect(JSON.parse(posts[0]).run.start_sh).toEqual({
+    [alpha.id]: { env: { FLAG: { credential: key, part: "key" } }, args: [" one\ntwo ", ""] },
+    [beta.id]: { env: { FLAG: { value: "beta" } }, args: [], literal_args: true },
+  });
+});
+
+it("uses the benchmark offer for site eligibility and keeps the chosen site judge outside the package", async () => {
+  const { posts } = packages([alpha], false, ["REWARDKIT_JUDGE"]);
+  fireEvent.click(await screen.findByLabelText("Pass exact arguments"));
+  expect(screen.getByText(/--yes --job-name/)).toHaveTextContent(/script grades/i);
+  fireEvent.change(screen.getByLabelText("judge"), { target: { value: "codex" } });
+  fireEvent.change(screen.getByLabelText(/^judge model/), { target: { value: "gpt-5.4" } });
+  expect(screen.getByText(/--disable-verification/)).toHaveTextContent(/site grades/i);
+  fireEvent.click(screen.getByText("Launch"));
+  await screen.findByText(/Batch is full/);
+  expect(JSON.parse(posts[0]).run).toMatchObject({
+    env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.4" }, judge_credential_id: key,
+    start_sh: { [alpha.id]: { env: {} } },
+  });
+});
+
+it("retains explicit ordinary across membership changes, refuses mixed groups and resets by user", async () => {
+  const { posts, select } = packages([alpha]);
+  lanes.supported = true;
+  fireEvent.click(await screen.findByLabelText(route));
+  select([beta, alpha]);
+  await screen.findByLabelText("Pass exact arguments");
+  expect(screen.getAllByLabelText(route)[1]).not.toBeChecked();
+  expect(screen.getByText("Launch")).toBeDisabled();
+  expect(posts).toHaveLength(0);
+  fireEvent.click(screen.getAllByLabelText(route)[0]);
+  fireEvent.click(screen.getByText("Launch"));
+  await screen.findByText(/Batch is full/);
+  expect(posts.map((post) => JSON.parse(post).run.start_sh)).toEqual([undefined, undefined]);
+  select([alpha], "other");
+  expect(await screen.findByLabelText(route)).toBeChecked();
+});
+
+it("requires matching sparse overrides, checks the team lane, and sends just the chosen credential", async () => {
+  const { posts } = packages([alpha, beta], true);
+  await screen.findByLabelText("Pass exact arguments");
+  fireEvent.click(screen.getByLabelText("Configure lead"));
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  expect(screen.getByText(/same named member edits/)).toBeVisible();
+  expect(screen.getByText("Launch")).toBeDisabled();
+  fireEvent.click(screen.getByText("Apply to 2 matching teams"));
+  expect(screen.queryByText(/same named member edits/)).toBeNull();
+  expect(screen.getByText("Launch")).toBeDisabled();
+  expect(screen.getByText(/does not support team/)).toBeVisible();
+  lanes.supported = true;
+  fireEvent.click(screen.getByText("Beta · v2"));
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Lab key");
+  fireEvent.click(screen.getByText("Launch"));
+  await screen.findByText(/Batch is full/);
+  expect(JSON.parse(posts[0]).run.team_lineup).toEqual({ seats: { lead: { credential_id: key } } });
+  fireEvent.click(screen.getByText("Edit setup"));
+  fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "2" } });
+  fireEvent.click(screen.getByText("Launch"));
+  await screen.findByRole("link", { name: group });
+  expect(JSON.parse(posts[1]).idempotency_key).not.toBe(JSON.parse(posts[0]).idempotency_key);
+  expect(JSON.parse(posts[1]).run.n_attempts).toBe(2);
+});
+
+it("shows incompatible placement and mixed membership without dropping ordinary tasks", async () => {
+  const { posts } = packages([alpha, beta, { ...task, tags: [] }]);
+  fireEvent.click(await screen.findByLabelText("Pass exact arguments"));
+  expect(screen.getByText(/same grading location/)).toHaveTextContent(/separately from ordinary tasks/);
+  fireEvent.change(screen.getByLabelText("FLAG value"), { target: { value: "in-place" } });
+  expect(screen.queryByText(/same grading location/)).toBeNull();
+  expect(screen.getByText(/separately from ordinary tasks/)).toBeVisible();
+  expect(screen.getByText("Launch")).toBeDisabled();
+  expect(posts).toHaveLength(0);
+});
+
+it("does not replace a selected agent credential with a package default after a refreshed offer withdraws it", async () => {
+  const { client, posts } = packages([alpha]);
+  lanes.supported = true;
+  await screen.findByLabelText("Pass exact arguments");
+  fireEvent.click(screen.getByLabelText("Configure lead"));
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  expect(screen.getByText("Launch")).toBeEnabled();
+  await act(async () => {
+    client.setQueryData(["start-env", "owner", alpha.id], { names: [], logins: [], agent_logins: [], judge_logins: [] });
+  });
+  await waitFor(() => expect(screen.getByLabelText("Credential")).toHaveDisplayValue("Credential unavailable"));
+  expect(screen.getByText("Launch")).toBeDisabled();
+  expect(posts).toHaveLength(0);
+  fireEvent.click(screen.getByText("Use task default"));
+  expect(screen.getByText("Launch")).toBeEnabled();
+});
+
+it("keeps package inputs for retained versions and forgets them after removal", async () => {
+  const { select } = packages([alpha]);
+  fireEvent.change(await screen.findByLabelText("FLAG value"), { target: { value: "first" } });
+  fireEvent.click(screen.getByText("Add argument"));
+  fireEvent.change(screen.getByLabelText("Argument 1"), { target: { value: "--local" } });
+  select([alpha, beta]);
+  expect(await screen.findByLabelText("FLAG value")).toHaveValue("first");
+  expect(screen.getByLabelText("Argument 1")).toHaveValue("--local");
+  select([beta]);
+  expect(await screen.findByLabelText("FLAG value")).toHaveValue("");
+  select([alpha]);
+  expect(await screen.findByLabelText("FLAG value")).toHaveValue("");
+  expect(screen.queryByLabelText("Argument 1")).toBeNull();
 });

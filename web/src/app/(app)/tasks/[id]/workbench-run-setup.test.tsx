@@ -152,13 +152,14 @@ describe("workbench run actions", () => {
   });
 
   /** Return the stored roster shared by the job and package launchers. */
-  function stubTeam() {
+  function stubTeam(hasStartSh: boolean | null = false) {
     vi.spyOn(teamPlansApi, "preview").mockImplementation(async ({ tasks }) => ({
       trials: "1",
       tasks: Object.fromEntries(Object.keys(tasks).map((id) => [id, {
         members: [{ name: "lead", role: "lead", start: null, cli: "aider", model: "vendor/model", reasoning: null,
           model_in_command: true, reasoning_in_command: true }],
         trials: "1", lineups: "1", experiment: "", compute: null, pricing: null,
+        ...(hasStartSh !== null && { has_start_sh: hasStartSh }),
       }])),
     }));
   }
@@ -183,19 +184,116 @@ describe("workbench run actions", () => {
     expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Test key");
   });
 
+  it("waits for package setup and launches the exact version with zero literal arguments", async () => {
+    stubTeam(true);
+    const launch = api.startRun;
+    const { taskId, posted } = openPackage(["team-harness"]);
+    posted.mockImplementation(launch);
+    const setup = Promise.withResolvers<startEnvApi.StartEnvOptions>();
+    vi.mocked(startEnvApi.fetchStartEnv).mockReturnValue(setup.promise);
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/jobs") && init?.method === "POST") {
+        bodies.push(JSON.parse(String(init.body)));
+        return Response.json({ detail: "Batch is full" }, { status: 409 });
+      }
+      return Response.json({ task_id: taskId });
+    });
+    await waitFor(() => expect(startEnvApi.fetchStartEnv).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Launch" })?.matches(":enabled")).toBeFalsy();
+    await act(async () => setup.resolve({ names: [], logins: [], judge_logins: [], agent_logins: [] }));
+    expect(await screen.findByRole("checkbox", { name: "Pass exact arguments" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Run the package's start.sh" })).toBeChecked();
+    expect(screen.getByText(/script grades the run/i)).toBeVisible();
+    const button = screen.getByRole("button", { name: "Launch" });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(await screen.findByText(/Batch is full/)).toBeVisible();
+    expect(bodies).toEqual([{
+      task_id: taskId, agents: ["team-harness"], sandbox: { provider: "gcpbatch" },
+      start_sh: { env: {}, args: [], literal_args: true },
+    }]);
+  });
+
   it("starts a team package's start.sh with the login picked for one agent in the team panel", async () => {
-    stubTeam();
-    const { posted, credentialId } = openPackage(["team-harness"]);
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
+    stubTeam(true);
+    vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness).mockResolvedValue({ lanes: [
+      { ...LANES[1], label: "GCP Batch", acceptsDrafts: true, reason: null, supportsTeamHarness: true },
+    ] });
+    const { taskId, posted, credentialId } = openPackage(["team-harness"]);
+    await screen.findByLabelText("Pass exact arguments");
     await userEvent.click(await screen.findByLabelText("Configure lead"));
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
-    const run = screen.getByRole("button", { name: "▸ Run start.sh" });
+    const run = screen.getByRole("button", { name: "Launch" });
     await waitFor(() => expect(run).toBeEnabled());
     await userEvent.click(run);
 
-    expect(posted.mock.calls[0]?.[0]).toMatchObject({ startEnv: {}, teamSeats: { lead: { credentialId } } });
+    expect(posted.mock.calls[0]?.[0]).toEqual({
+      taskId, agent: "team-harness", sandbox: "gcpbatch", startEnv: {}, startArgs: [], teamSeats: { lead: { credentialId } },
+    });
     expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();
     expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Test key");
+  });
+
+  it.each([true, null])("requires deliberate ordinary selection after an unavailable offer (discovery %s)", async (hint) => {
+    stubTeam(hint);
+    vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness).mockResolvedValue({ lanes: [
+      { ...LANES[1], label: "GCP Batch", acceptsDrafts: true, reason: null, supportsTeamHarness: true },
+    ] });
+    const { posted, taskId } = openPackage(["team-harness"]);
+    vi.mocked(startEnvApi.fetchStartEnv).mockResolvedValue(null);
+    await screen.findByLabelText("Configure lead");
+    const button = screen.getByRole("button", { name: "Launch" });
+    expect(button).toBeDisabled();
+    expect(await screen.findByText(/Package unavailable/)).toBeVisible();
+    fireEvent.click(screen.getByLabelText("Run the package's start.sh"));
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await screen.findByText(/Batch is full/);
+    expect(posted.mock.calls.map(([input]) => input)).toEqual([{
+      taskId, targets: [], sandbox: "gcpbatch", teamSeats: {},
+    }]);
+  });
+
+  it("keeps an ordinary choice across a late retry and restores package settings on demand", async () => {
+    stubTeam(true);
+    const { posted } = openPackage(["team-harness"]);
+    const retry = Promise.withResolvers<startEnvApi.StartEnvOptions>();
+    vi.mocked(startEnvApi.fetchStartEnv).mockRejectedValueOnce(new Error("Setup unavailable")).mockReturnValue(retry.promise);
+    expect(await screen.findByText(/Setup unavailable/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Launch" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    const route = screen.getByLabelText("Run the package's start.sh");
+    fireEvent.click(route);
+    await act(async () => retry.resolve({ names: [], logins: [], judge_logins: [], agent_logins: [] }));
+    await waitFor(() => expect(startEnvApi.fetchStartEnv).toHaveBeenCalledTimes(2));
+    expect(route).not.toBeChecked();
+    expect(screen.queryByLabelText("Pass exact arguments")).toBeNull();
+    fireEvent.click(route);
+    expect(await screen.findByLabelText("Pass exact arguments")).toBeChecked();
+    expect(posted).not.toHaveBeenCalled();
+  });
+
+  it("shows default flags and the effective grader when a verifier input changes", async () => {
+    stubTeam(true);
+    const { posted, taskId } = openPackage(["team-harness"], undefined, { verifierModes: { task: "separate", steps: [] } });
+    vi.mocked(startEnvApi.fetchStartEnv).mockResolvedValue({
+      names: [{ name: "GRADER_FLAG", optional: false }], logins: [], judge_logins: [], agent_logins: [],
+      site_grades: true, verifier_in_place_names: ["GRADER_FLAG"], verifier_required_names: [], judge_env_prefix: "JUDGE_ENV_",
+    });
+    fireEvent.click(await screen.findByLabelText("Pass exact arguments"));
+    expect(screen.getByText(/--disable-verification/)).toHaveTextContent(/site grades/i);
+    fireEvent.change(screen.getByLabelText("GRADER_FLAG value"), { target: { value: "custom" } });
+    expect(screen.queryByText(/--disable-verification/)).toBeNull();
+    expect(screen.getByText(/--yes --job-name/)).toHaveTextContent(/script grades/i);
+    fireEvent.change(screen.getByLabelText("GRADER_FLAG value"), { target: { value: "" } });
+    expect(screen.getByText(/--disable-verification/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Launch" }));
+    await screen.findByText(/Batch is full/);
+    expect(posted.mock.calls.map(([input]) => input)).toEqual([{
+      taskId, agent: "team-harness", sandbox: "gcpbatch", startEnv: {},
+    }]);
   });
 
   it("serializes default, zero-argument and literal exact-argument shapes through startRun", async () => {

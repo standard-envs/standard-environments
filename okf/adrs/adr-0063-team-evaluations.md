@@ -106,9 +106,10 @@ seat on any lane says the key does not offer the model. A team launch still refu
 an unlisted model. The planner re-reads those rows when the viewer's model lists
 change.
 [STA-1704](https://linear.app/standard-environments/issue/STA-1704) makes Launch submit the current choices
-directly. Show details remains optional. Benchmarks submit one run group per task. The standalone workbench
+directly. For ordinary teams Show details remains optional and benchmarks submit one group per task. The standalone workbench
 submits one lineup through `POST /jobs`. The lane must advertise team support and be ready or able to
-prepare its runner image. A contributor can still choose the package's own `start.sh`.
+prepare its runner image. A team package defaults to its own `start.sh` on Batch. Its contributor
+can launch several packages as one group or clear the option for ordinary execution.
 The planner's seats then go to that script, its judge to our grader when the site
 grades the run, and it asks for no preview, so a seat
 with no credential picked shows Task default ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)).

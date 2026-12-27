@@ -94,21 +94,21 @@ Full-height layout frames use `overflow-clip`, never `overflow-hidden`. They are
 The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual authoring environment for Harbor evaluation tasks:
 - **Run discovery**: published-task and draft workbenches re-read the active job when one of the viewer's runs appears, finishes or goes (a `user_runs:` live event, `okf/architectures/live-events.md`), and the shown job when it changes (`job:`). The web lookup asks `GET /jobs/active` with `empty_if_idle=true`, so no active run answers 204 and the page shows Set up a run; a request without it still answers 404 with the no-active-job detail, and the page reads that the same way (2026-12-12, STA-875). Launching from the page refreshes discovery immediately; a run started elsewhere appears as soon as its job is written. An exact-run page skips discovery and stops listening to its job once terminal. On a run someone else started, an account that is not an admin gets New run and no Cancel (2026-12-08, STA-598).
 - Recheck readiness in Set up a run refreshes the lane picker on both task and draft workbenches.
-- **Run the package's start.sh (`/tasks/{id}`, STA-1585)**: `StartShSetup` (`components/start-sh-setup.tsx`) sits over
-  Set up a run and the team lineup. It asks `GET /tasks/{id}/start-env` only when the viewer added the version, and
-  shows its checkbox, off by default, only when that answers; a 404 leaves the page as it was. Turned on, it shows a
-  form with one row per `.env` name (a saved login or a typed value, the commented names folded, and an added name), and
-  the header's Run is disabled so it cannot start an agent beside it. A task with a team keeps its one team panel
-  (`TeamSetup`) over the form, which takes the place of the team lane and Launch controls.
-  Show details, the trial count and Download TOML go too. A task with no team shows the form in place of the agent and lane
-  pickers, under the judge picker when the site grades (`StartShAlone`). The form's Run sends `team-harness` on
-  `gcpbatch` with `start_sh.env`, leaving out empty names, and the agents changed as `team_lineup`. Pass exact arguments
-  (STA-1669) is off by default, omitting `args` and `literal_args`; turning it on sends one literal one-row textarea per
+- **Run the package's start.sh (STA-1736)**. On the task page and in My Benchmarks, Team lineup reads
+  `GET /tasks/{id}/start-env` for each team with a stored wrapper or an unknown discovery flag.
+  A missing offer holds Launch. A failed read offers Retry. Clearing the checkbox selects ordinary
+  execution for that version. The workbench holds its header Run during discovery and package setup.
+  Without a team the contributor still opts in manually through `StartShSetup` and uses Run start.sh.
+  Team packages start with the checkbox selected. Launch uses GCP Batch and sends the version's
+  nonempty bindings in `start_sh.env`. The form lists declared names, folds commented names and
+  lets the contributor add names, choose saved logins or enter plain values. Show details and
+  Download TOML belong to ordinary team setup. Pass exact arguments starts on for team packages
+  and off for the manual form. When off it omits `args` and `literal_args`. When on it sends one literal
   token with no trimming or splitting (including embedded LF), sends `args: []` with `literal_args: true` for zero
   arguments, keeps drafts across toggles within one `user:task` mount, includes arguments in the plaintext visibility
   warning, and notes that `start.sh` grades the run. Where the site grades (`startShSiteGrades`:
   `GET /tasks/{id}/start-env` returns `site_grades: true`, `siteCanGrade` sees a separate
-  verifier and no `[[steps]]`, Pass exact arguments is off, no filled `.env` name outside the
+  verifier and no `[[steps]]` on the task page, Pass exact arguments is off, no filled `.env` name outside the
   picked judge matches `verifier_in_place_names` or `judge_env_prefix`, and any complete picked
   judge satisfies `verifier_required_names`; STA-1597, 2026-12-25), the judge picker is the
   ordinary one: `"none — judge-graded runs finish unscored"` when `verifier_required_names` is
@@ -125,8 +125,8 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   team; clearing exact arguments or the verifier `.env` input restores ordinary mode without
   sending hidden judge names. Either way the judge picker fills its own names (`judgeNames`),
   so the form does not ask for them, and its value wins over the same name added by hand. A refused start keeps the form and what was filled
-  in. Switching the option loses nothing picked or typed. An edit made in the panel while it is on changes that agent
-  alone (`editedChoices`), so another agent keeps a pick start.sh cannot take for an ordinary run. When the team cannot
+  in. A member selection that loses its login remains visible until replaced or cleared.
+  A missing saved binding keeps Launch disabled. When the team cannot
   be read, the form stays under Retry team setup, without the panel's agents, and with the judge picker when the site
   grades. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the API runs a
   stored version's launcher only.
@@ -664,7 +664,10 @@ visible. An empty list of usable keys links to Settings. A replacement opens one
 AgentSelector card with the viewer's catalog, model routes and launch options.
 Use task default removes just that seat's override. Scripts stay fixed.
 The page plans one trial per team version per round. Grids remain CLI-only.
-Grading uses the standard judge picker once for the selection. Show details
+Package groups use one judge picker and each version's own login mapping. Benchmark members
+lack workspace verifier modes, so `site_grades` supplies static eligibility. The dynamic checks
+above apply to every version. The row shows who grades it and which flags the platform adds.
+Ordinary teams use one standard judge picker for the selection. Show details
 opens a review of the judge, rounds, concurrency and rosters even when the plan
 has not changed. Each task shows its estimated per-trial machine and per-task peak
 concurrent footprint when available, or an unavailable-shape notice otherwise.
@@ -674,7 +677,9 @@ metadata or a machine family that cannot fit the request leave no estimate.
 Available seat and judge token rates are shown per million input and output
 tokens; unavailable seats are counted as unpriced. In a custom benchmark or a
 normal selection prepared as a custom benchmark, Team lineup offers a lane and an
-automatic retry toggle. Launch creates one run group per team task
+automatic retry toggle. Package Launch creates one group for the full selection and one Runs link.
+Launch waits for compatible grading, matching named edits and a package choice on every version.
+Retry failed tasks reuses the request and its key. Ordinary Launch creates one run group per team task
 with the current seat choices, judge, rounds and concurrency. A lane must
 advertise team support and be ready or able to prepare its runner image, which the
 form shows as "prepares automatically". GCP Batch and local Docker advertise team support

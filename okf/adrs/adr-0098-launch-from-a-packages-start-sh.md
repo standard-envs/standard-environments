@@ -56,6 +56,13 @@ Each team plan reports whether the stored manifest lists a file at
 `team/launcher/start.sh`. The task version determines this independently of
 the roster. The existing contributor check still governs script execution.
 
+Team lineup defaults to the stored script and zero literal arguments. Launch sends
+`start_sh` for the selected version or a map of versions on a benchmark. Clearing
+**Pass exact arguments** requests the platform flags. Clearing **Run the package's
+start.sh** explicitly selects ordinary execution for that version. A missing or
+unreadable offer cannot silently select the ordinary route. The manual task option
+for packages without a team remains off by default.
+
 After contributor and sandbox admission, `resolve_start_sh_launch` resolves any
 named lineup picks and the final grading placement before the job is written.
 
@@ -155,7 +162,7 @@ launcher, which gets the proxy's own key.
 [ADR-0040](adr-0040-cli-api-proxy.md#the-key-of-a-startsh-run-and-geminis-own-path-2026-12-24-sta-1585)
 says what the platform checks on each call.
 
-The person picks this run's agents and judge in the task page's team panel, as for any
+The person picks this run's agents and judge in the shared team panel, as for any
 team run. Submit takes `team_lineup` beside `start_sh` and turns each agent's pick into
 what a launcher already reads. The [ordinary team API's named override](adr-0063-team-evaluations.md#implementation-boundary)
 is outside this contract. A request with both `start_sh` and `seats.<name>.override`
@@ -192,7 +199,7 @@ The launcher receives changes through the ordinary member path described above.
 
 When `GET /tasks/{id}/start-env` reports `site_grades: true` (from `resolve_sandbox` with
 `image_publisher=None` and `_verifier_rules` on `task.toml`, failing closed on transient
-errors), `task.toml` has a separate verifier and no `[[steps]]` (`siteCanGrade`), **Pass exact
+errors), `task.toml` has a separate verifier and no `[[steps]]` (`siteCanGrade` on the task page, server eligibility on benchmarks), **Pass exact
 arguments** is off, no filled `.env` name outside the picked judge's supplied names matches
 `verifier_in_place_names` or starts with `judge_env_prefix`, and any complete picked judge
 satisfies `verifier_required_names`, the page uses the ordinary judge picker and sends the
