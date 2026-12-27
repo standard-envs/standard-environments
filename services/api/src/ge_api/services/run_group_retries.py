@@ -3584,7 +3584,7 @@ async def _create_run_group_attempt_replacement(
             if source.task_id is not None
             else None
         )
-        if refusal := start_sh_retry_refusal(source, task, principal):
+        if refusal := await start_sh_retry_refusal(session, source, task, principal):
             raise RunGroupRefused(refusal)
     copies_team = False
     if regrade is not None and regrade_trial_id is not None:

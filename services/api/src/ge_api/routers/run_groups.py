@@ -739,7 +739,7 @@ async def submit_group(
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
     require_team_lane(body.run)
-    require_package_selection(principal, body.run, prepared.tasks)
+    await require_package_selection(session, principal, body.run, prepared.tasks)
     # Filed under the organization read, so a switch mid-request cannot move the bill.
     organization_id = await admit_launch(
         session, user_id=principal.user_id, organization_id=organization_id

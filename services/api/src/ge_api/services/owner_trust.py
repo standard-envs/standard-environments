@@ -525,6 +525,38 @@ async def start_sh_refusal_for_subject(
     return None
 
 
+async def start_sh_refusals_for_subjects(
+    session: AsyncSession, subjects: Sequence[Any], user_id: str | None
+) -> list[str | None]:
+    """Batched `start_sh_refusal_for_subject` across *subjects* in O(1) queries."""
+    results: list[str | None] = [None] * len(subjects)
+    need_indices: list[int] = []
+    need_subjects: list[LineageSubject] = []
+    for idx, subject in enumerate(subjects):
+        contributor_id = getattr(subject, "contributor_id", None)
+        if user_id is None or contributor_id != user_id:
+            results[idx] = START_SH_OWNER_REFUSAL
+            continue
+        need_indices.append(idx)
+        need_subjects.append(
+            LineageSubject(
+                contributor_id=contributor_id,
+                state=getattr(subject, "state", None),
+                visibility=getattr(subject, "visibility", None),
+                forked_from_digest=getattr(subject, "forked_from_digest", None),
+                base_task_id=getattr(subject, "base_task_id", None),
+            )
+        )
+    if need_subjects:
+        trusted = await contributor_authored_lineages(
+            session, need_subjects, user_id=user_id
+        )
+        for idx, ok in zip(need_indices, trusted, strict=True):
+            if not ok:
+                results[idx] = START_SH_LINEAGE_REFUSAL
+    return results
+
+
 async def start_sh_refusal_for_job(
     session: AsyncSession,
     *,

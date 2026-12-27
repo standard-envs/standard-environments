@@ -513,6 +513,7 @@ async def test_retry_agent_job_refuses_start_sh_on_unreviewed_foreign_fork(
     source.failure_retryable = True
     source.retry_of_trial_id = None
     source.task_id = UUID(int=3)
+    source.environment = "gcpbatch"
     source.model_route = None
     source.gateway_route = None
     source.credentials = []
@@ -596,6 +597,7 @@ async def test_retry_agent_job_resolves_draft_start_sh_lineage(
     source.failure_retryable = True
     source.retry_of_trial_id = None
     source.task_id = None
+    source.environment = "gcpbatch"
     source.model_route = None
     source.gateway_route = None
     source.credentials = []
@@ -680,3 +682,102 @@ async def test_retry_agent_job_resolves_draft_start_sh_lineage(
                 principal=Principal(user_id="alice", role=Role.CONTRIBUTOR),
                 may_spend_owner_keys=False,
             )
+
+
+async def test_require_package_selection_batches_and_enforces_fork_lineage() -> None:
+    """Package run-group admission enforces fork lineage in one batched CTE query."""
+    from ge_api.schemas import RunGroupLaunchRequest
+    from ge_api.services.run_groups import (
+        RunGroupRefused,
+        SelectedTask,
+        require_package_selection,
+    )
+
+    accepted_parent = "sha256:" + "a" * 64
+    attacker_parent = "sha256:" + "b" * 64
+    t1 = SimpleNamespace(
+        task_id=uuid4(),
+        org="o",
+        name="good-fork",
+        contributor_id="victim",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=accepted_parent,
+    )
+    t2 = SimpleNamespace(
+        task_id=uuid4(),
+        org="o",
+        name="bad-fork",
+        contributor_id="victim",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=attacker_parent,
+    )
+    run = RunGroupLaunchRequest.model_validate(
+        {
+            "sandbox": {"provider": "gcpbatch"},
+            "start_sh": {str(t1.task_id): {}, str(t2.task_id): {}},
+        }
+    )
+    tasks = [SelectedTask(ordinal=0, task=t1), SelectedTask(ordinal=1, task=t2)]
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(
+        all=lambda: [
+            SimpleNamespace(
+                digest=accepted_parent,
+                contributor_id="author",
+                state=ReviewState.ACCEPTED.value,
+                visibility=TaskVisibility.PUBLIC_FORK.value,
+                parent_digest=None,
+            ),
+            SimpleNamespace(
+                digest=attacker_parent,
+                contributor_id="attacker",
+                state=ReviewState.DRAFT.value,
+                visibility=TaskVisibility.PUBLIC_FORK.value,
+                parent_digest=None,
+            ),
+        ]
+    )
+
+    with pytest.raises(
+        RunGroupRefused, match="unreviewed task from another contributor"
+    ):
+        await require_package_selection(
+            session,
+            Principal(user_id="victim", role=Role.CONTRIBUTOR),
+            run,
+            tasks,
+        )
+    assert session.execute.await_count == 1
+
+
+async def test_start_sh_retry_refusal_enforces_fork_lineage() -> None:
+    """Package retries refuse unreviewed foreign fork ancestry on tasks and drafts."""
+    source = SimpleNamespace(submitted_by="victim", environment="gcpbatch")
+    task = SimpleNamespace(
+        contributor_id="victim",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest="sha256:" + "c" * 64,
+    )
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(
+        all=lambda: [
+            SimpleNamespace(
+                digest="sha256:" + "c" * 64,
+                contributor_id="attacker",
+                state=ReviewState.DRAFT.value,
+                visibility=TaskVisibility.PUBLIC_FORK.value,
+                parent_digest=None,
+            )
+        ]
+    )
+
+    refusal = await jobs_service.start_sh_retry_refusal(
+        session,
+        source,
+        task,
+        Principal(user_id="victim", role=Role.CONTRIBUTOR),
+    )
+    assert refusal is not None and "unreviewed task from another contributor" in refusal

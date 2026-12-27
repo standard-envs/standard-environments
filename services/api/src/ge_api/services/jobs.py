@@ -141,7 +141,6 @@ from ge_api.services.owner_trust import (
     LineageSubject,
     raw_judge_credential_admitted_for_subject,
     raw_judge_credentials_admitted_for_subjects,
-    start_sh_refusal,
     start_sh_refusal_for_subject,
 )
 from ge_api.services.regrade import (
@@ -213,7 +212,7 @@ from ge_core.bundle import (
 from ge_core.config import get_settings, retired_lane_refusal
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.gcp_batch.shape import phase_seconds, trial_waves
-from ge_core.gcp_batch.start_sh import START_SH_KEY, start_sh_args
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import TaskContinuation
@@ -2226,19 +2225,22 @@ async def _regrade_source_judge_route(
     )
 
 
-def start_sh_retry_refusal(
-    source: JobSubmission, task: Task | None, principal: Principal
+async def start_sh_retry_refusal(
+    session: AsyncSession,
+    source: JobSubmission,
+    subject: Task | TaskDraft | None,
+    principal: Principal,
 ) -> str | None:
-    """Check the original submitter, task version and lane for a package agent retry."""
+    """Check submitter, subject lineage and lane for a package agent retry."""
     from ge_api.services.run_group_lanes import start_sh_lane_refusal
 
     if source.submitted_by != principal.user_id:
         return "only the package run's original submitter may retry its agents"
-    if task is None:
+    if subject is None:
         return "the original package task version is unavailable"
-    return start_sh_lane_refusal(source.environment) or start_sh_refusal(
-        task.contributor_id, principal
-    )
+    return start_sh_lane_refusal(
+        source.environment
+    ) or await start_sh_refusal_for_subject(session, subject, principal.user_id)
 
 
 async def retry_agent_job(
@@ -2345,17 +2347,10 @@ async def retry_agent_job(
             raise JobSubmissionRefused(f"no job {source_job_id}")
     else:
         raise JobSubmissionRefused("the original attempt has no run scope")
-    if start_sh_args(source.harbor_job_config) is not None:
+    if START_SH_KEY in source.harbor_job_config:
         subject: Task | TaskDraft | None = draft if draft is not None else task
-        if refusal := await start_sh_refusal_for_subject(
-            session, subject, submitted_by
-        ):
+        if refusal := await start_sh_retry_refusal(session, source, subject, principal):
             raise JobSubmissionRefused(refusal)
-
-    if START_SH_KEY in source.harbor_job_config and (
-        refusal := start_sh_retry_refusal(source, task, principal)
-    ):
-        raise JobSubmissionRefused(refusal)
 
     agents, models = config_agents(source.harbor_job_config)
     if not agents:

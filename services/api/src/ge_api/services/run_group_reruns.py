@@ -227,7 +227,9 @@ async def rerun_request(
                     session, principal, request, for_share=False
                 )
                 if request.run.start_sh is not None:
-                    require_package_selection(principal, request.run, selected.tasks)
+                    await require_package_selection(
+                        session, principal, request.run, selected.tasks
+                    )
         except (RunGroupNotFound, RunGroupRefused):
             if await session.scalar(replay_query) is not None:
                 return False

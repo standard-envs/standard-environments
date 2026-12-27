@@ -235,10 +235,14 @@ the shared runner identity (TM-27 in the
 [threat model](../architectures/security-threat-model.md)). So only the person who
 added the exact version may launch it, and only when every unreviewed,
 non-benchmark ancestor in its fork lineage is owned by that same person
-(`contributor_authored_lineage` and `start_sh_refusal_for_subject` in
+(`contributor_authored_lineage`, `start_sh_refusal_for_subject`, and batched
+`start_sh_refusals_for_subjects` in
 `services/api/src/ge_api/services/owner_trust.py`; missing or cyclic ancestors
-fail closed; an admin gets no exception). `POST /jobs` and `retry_agent_job`
-answer 409 on refusal, `GET /tasks/{task_id}/start-env` (`start_env.read_start_env`)
+fail closed; an admin gets no exception). `POST /jobs`, package run-group
+admission (`run_groups.require_package_selection`), and package retries
+(`jobs.start_sh_retry_refusal` from `retry_agent_job` and
+`run_group_retries._create_run_group_attempt_replacement`) refuse on violation,
+`GET /tasks/{task_id}/start-env` (`start_env.read_start_env`)
 answers 404, and the worker repeats the check via `start_sh_refusal_for_job`
 before `_require_job_compose` and `_task_secrets` (failing unstarted with
 `failure_reason="environment_configuration"`). A retry is open to the job's

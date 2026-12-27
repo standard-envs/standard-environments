@@ -6230,7 +6230,8 @@ a stored task and `agents: ["team-harness"]`, and may add only `sandbox`,
 the launcher sees no other choice (422 otherwise). An
 agent in that lineup may name no `gateway`, `compaction` or launch option but effort; the
 same 422 names the agent. Submit answers 409 when the caller is not the version's
-`contributor_id`, admins included (`owner_trust.start_sh_refusal`), when the sandbox is
+`contributor_id` or its fork lineage includes an unreviewed foreign task, admins included
+(`owner_trust.start_sh_refusal_for_subject`), when the sandbox is
 not `gcpbatch`, and when the stored files hold no `team/launcher/start.sh`.
 `resolve_sandbox` then refuses nothing for the Compose policy or the images. It asks what an
 ordinary launch would (STA-1597): when that is admitted it freezes the same images for our
@@ -6274,8 +6275,8 @@ when the request includes a `team_lineup`, then passes the resulting launch to
 `start_sh_grading` before the job stores the launch and sandbox.
 
 For `POST /run-groups`, `run.start_sh` maps every selected task version to its
-individual launcher request. The group checks exact membership, original
-contributors, saved bindings, Batch sandbox and effective grading placement
+individual launcher request. The group checks exact membership, contributor-authored
+fork lineage (`owner_trust.start_sh_refusals_for_subjects`), saved bindings, Batch sandbox and effective grading placement
 before fan-out. Package sandbox resolution charges each task's image analysis
 work, candidate bytes and collected references to the existing group ledger.
 An ordinary grader check still counts if the package ends up grading in place.
