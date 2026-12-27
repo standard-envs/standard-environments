@@ -313,16 +313,26 @@ class FakeSecrets:
         accessor: str | None,
         labels: dict[str, str],
         allow_version_add: bool = False,
+        existing_version: str | None = None,
     ) -> str:
         """Adopt exact payloads while recording only requested per-secret rights."""
         self.ensure_calls += 1
+        if existing_version is not None:
+            version, stored = await self.resolve_secret_version(existing_version)
+            if version != existing_version or not hmac.compare_digest(stored, payload):
+                raise ValueError("held secret version or payload conflict")
+            self.accessors[secret_id] = accessor
+            return version
         if allow_version_add:
             self.version_adders[secret_id] = accessor
         if secret_id in self.payloads:
             if not hmac.compare_digest(self.payloads[secret_id], payload):
                 raise ValueError("secret payload conflict")
             self.accessors[secret_id] = accessor
-            return f"projects/{PROJECT}/secrets/{secret_id}/versions/latest"
+            version, _ = await self.resolve_secret_version(
+                f"projects/{PROJECT}/secrets/{secret_id}/versions/latest"
+            )
+            return version
         self.payloads[secret_id] = payload
         self.versions[secret_id] = [payload]
         self.accessors[secret_id] = accessor

@@ -109,10 +109,9 @@ A new harness or provider row needs no team edit.
 | `byok` | A key of a provider the gateway serves, when the harness has a gateway channel | The platform gateway |
 | `direct` | An OpenRouter key, when no route above fits and the harness runs OpenRouter models on its own | OpenRouter |
 
-`offers_proxy` only decides which proxies a picker shows. An ordinary launch
-accepts the others, so a seat does too: Claude Code on an OpenAI proxy, for
-example. Nothing at launch proves that such a proxy serves that CLI. If it does
-not, the run fails, as an ordinary run would.
+`launch_proxy_supported` serves the launch picker and team admission. A compatible
+Claude Code seat can use a DeepSeek CLI proxy. The proxy must serve the API the
+harness calls. `offers_proxy` supplies the narrower plugin and refinement choices.
 
 On `direct` the CLI holds the key itself, because it takes no other address.
 Junie is the one harness on it today. The rule names no harness: it asks
@@ -137,8 +136,9 @@ A seat is refused when no route exists. Fourteen harnesses have none, because an
 ordinary run takes no saved credential for them either.
 `test_a_team_seat_refuses_nothing_an_ordinary_run_takes` compares the two rules
 for every harness row, so a harness that gains an ordinary route needs a team one.
-A team takes seven pairs more: `antigravity-cli` on a Google key, or through the
-gateway on a key of another provider, which the ordinary gateway plan refuses.
+Antigravity uses its native model catalog on both its sign-in and its own CLI proxy.
+Its Google API key route takes supported Gemini models. Team and group seats exclude
+foreign proxy and platform gateway routes for this harness.
 
 Match a fresh catalog without a reported failure to the selected provider
 and credential ID. When several logins share a stored listing, the API

@@ -349,6 +349,60 @@ async def test_a_model_picked_with_no_login_stays_on_the_packages_own(
     }
 
 
+@pytest.mark.parametrize(
+    "old, prefix, patch",
+    [
+        ("deepseek-flash", "", {"in-command": {"model": "deepseek/deepseek-flash"}}),
+        ("deepseek/deepseek-flash", "", {}),
+        ("deepseek-flash", "deepseek/", {}),
+    ],
+)
+async def test_gateway_credential_only_uses_the_served_model(
+    old: str,
+    prefix: str,
+    patch: dict[str, Any],
+    launch: Launch,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gateway's model reaches the command even with a credential-only choice."""
+    launch.task.contributor_id = "alice"
+    start = _submitting(monkeypatch, launch)
+    launch.services.gateway_route_lifecycle = object()
+    launch.services.settings.cheaperinference_byok_enabled = True
+    launch.services.settings.meter = SimpleNamespace(
+        runtime_base_url_for=lambda lane: "https://inference.example",
+        cloud_unreachable_host=lambda lane: None,
+    )
+    fixture = LEVELS.replace(b"gpt-6.1-terra", old.encode(), 1).replace(
+        b"-m {model}", f"-m {prefix}{{model}}".encode(), 1
+    )
+    read = AsyncMock(
+        return_value={
+            "task.toml": fixture,
+            ".env.example": (
+                b"TEAM_SEAT_IN_COMMAND_URL=\nTEAM_SEAT_IN_COMMAND_KEY=\n"
+                b"TEAM_SEAT_IN_COMMAND_AUTH=\n"
+            ),
+        }
+    )
+    monkeypatch.setattr(team_submission, "read_bundle_files", read)
+    binding = {"route": "byok", "model": "deepseek/deepseek-flash", "harness": "codex"}
+    monkeypatch.setattr(
+        team_submission, "_login_binding", AsyncMock(return_value=binding)
+    )
+    chosen = await start(
+        _body(
+            {"in-command": {"credential_id": str(PROXY_KEY)}},
+            env=FORM | {"TEAM_SEAT_IN_COMMAND_KEY": {"value": "unused"}},
+        )
+    )
+    assert chosen["env"] == FORM
+    assert chosen["gateway_seats"] == {
+        "in-command": {"credential_id": str(PROXY_KEY), "binding": binding},
+    }
+    assert chosen.get("members", {}) == patch
+
+
 @pytest.mark.parametrize("seats", [None, {}])
 async def test_nothing_picked_keeps_what_the_form_sent(
     started: Any, seats: dict[str, Any] | None
@@ -572,8 +626,7 @@ def test_a_picked_agent_starts_the_way_its_package_starts_it(
             "provider",
         ),
         ("codex", "openai", PROXY, None, "bearer"),
-        # Neither has an address to write, so the worker refuses it by this name.
-        ("claude", "openrouter", API_KEY, None, "provider"),
+        # The native key has no address for this launcher to write.
         ("cursor-agent", "cursor", API_KEY, None, "provider"),
     ],
 )
@@ -591,6 +644,14 @@ def test_a_login_is_written_with_its_address_and_how_it_is_sent(
         "TEAM_SEAT_AGENT_1_B_KEY": part | {"part": "key"},
         "TEAM_SEAT_AGENT_1_B_AUTH": {"value": sent},
     }
+
+
+def test_a_gateway_key_cannot_be_materialized_as_a_raw_launcher_login() -> None:
+    """A named gateway route must deliver its run key through worker activation."""
+    with pytest.raises(ValueError, match="run-scoped login"):
+        agent_login_env(
+            "lead", "claude", uuid4(), CredentialProvider.OPENROUTER, API_KEY
+        )
 
 
 def test_package_keeps_its_profile_and_script_rules() -> None:

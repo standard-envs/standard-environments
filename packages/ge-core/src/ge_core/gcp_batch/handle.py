@@ -193,8 +193,8 @@ class GcpBatchHandle(BaseModel):
     grader_secret_id: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
-    #: Concrete promoted version name on `secret_id` for GRADER; ignored by pre-split
-    #: workers (which fall back to `secret_id/versions/latest`).
+    #: Exact grader version, pinned on the held resource when launcher keys need a
+    #: separate secret. After handoff it belongs to `secret_id`.
     grader_secret_version: str | None = Field(
         default=None, exclude_if=lambda value: value is None
     )

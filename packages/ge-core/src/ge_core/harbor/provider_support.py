@@ -300,6 +300,8 @@ def proxy_protocol(provider: CredentialProvider) -> GatewayProtocol:
 def offers_proxy(harness: str, provider: CredentialProvider) -> bool:
     """Pair native CLIs with their own proxies and keep generic clients available."""
     cli = provider_for_harness(harness)
+    if cli and cli.native_models_only:
+        return cli.credential_provider is provider
     if cli is None or cli.credential_provider not in PROXY_PROVIDERS:
         return True
     if cli.credential_provider == provider:
@@ -321,6 +323,28 @@ def supports_proxy(harness: str) -> bool:
     return (
         channel.harbor_provider in {"openai", "anthropic"}
         and channel.agent_kwargs.get("llm_type") != "litellm"
+    )
+
+
+def launch_proxy_supported(harness: str, provider: CredentialProvider) -> bool:
+    """Match a launch's explicit proxy choices to its reach and native catalog."""
+    cli = provider_for_harness(harness)
+    return (
+        provider in PROXY_PROVIDERS
+        and supports_proxy(harness)
+        and (
+            not cli or not cli.native_models_only or cli.credential_provider is provider
+        )
+    )
+
+
+def harness_admits_model(harness: str, model: str) -> bool:
+    """Check the model family where the harness runs only its native catalog."""
+    cli = provider_for_harness(harness)
+    return (
+        not cli
+        or not cli.native_models_only
+        or cli.admits_model(model.rpartition("/")[2])
     )
 
 
@@ -371,11 +395,7 @@ def _harness_route(
     """The route an ordinary run of *harness* gives this credential, or None."""
     wire = _team_wire(harness)
     if kind is CredentialKind.API_PROXY:
-        if (
-            wire is None
-            or provider not in PROXY_PROVIDERS
-            or not supports_proxy(harness)
-        ):
+        if wire is None or not launch_proxy_supported(harness, provider):
             return None
         row = MODEL_PROVIDERS[PROXY_PROVIDERS[provider][0]]
         return TeamCliRoute(harness, "proxy", row, wire)
@@ -393,6 +413,8 @@ def _harness_route(
         if kind is CredentialKind.OAUTH_SUBSCRIPTION:
             return TeamCliRoute(harness, "login", own, own.login_protocol)
         return TeamCliRoute(harness, "native", own, wire or own.login_protocol)
+    if (cli := provider_for_harness(harness)) is not None and cli.native_models_only:
+        return None
     if kind is CredentialKind.API_KEY and key_row is not None and wire is not None:
         return TeamCliRoute(harness, "byok", key_row, wire)
     # OpenRouter's direct route (`routes_openrouter_model`): the CLI holds the key.
@@ -438,7 +460,8 @@ def team_owner_route(cli: str, model: str) -> TeamCliRoute:
     model's name gives the provider, a self-hosted one's included."""
     harness = next(iter(seat_harnesses(cli, model)), None)
     wire = _team_wire(harness) if harness else None
-    if harness is None or wire is None:
+    native = provider_for_harness(harness) if harness else None
+    if harness is None or wire is None or (native and native.native_models_only):
         raise ValueError(f"{cli} has no team route on the platform gateway")
     provider = (
         SELF_HOSTED_MODEL_PREFIX
@@ -639,6 +662,8 @@ def _team_cli_choice(
     item, effort = _team_catalog_model(
         funding, provider, version, model, effort, route.harness, authored=authored
     )
+    if not harness_admits_model(route.harness, item.provider_model_id):
+        raise ValueError("model does not match the harness's native catalog")
     mediated = route.mode in ("proxy", "byok")
     channel = gateway_channel_for(route.harness) if mediated else None
     # OpenRouter's rule reads the whole name (`openrouter/vendor/model`), others the ID.

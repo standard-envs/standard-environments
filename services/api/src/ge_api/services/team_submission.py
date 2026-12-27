@@ -92,7 +92,11 @@ from ge_api.services.owner_key_spend import (
 from ge_api.services.plugin_runs import SeatGateway
 from ge_api.services.run_groups import PreparedRunGroup, RunGroupRefused, SelectedTask
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.start_env import agent_login_env
+from ge_api.services.start_env import (
+    agent_login_env,
+    declared_gateway_seats,
+    launcher_gateway_origin,
+)
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.settings import ApiSettings
 from ge_cli_core.models.job_env import judge_provider_for_selector
@@ -121,6 +125,7 @@ from ge_cli_core.team import TeamJudge as JudgeSelection
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import LegacyTarballBundle, read_bundle_files
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.launch_options import EFFORT_OPTION
@@ -129,6 +134,7 @@ from ge_core.harbor.provider_support import (
     TeamCatalogUnread,
     TeamCliRoute,
     TeamCredential,
+    harness_admits_model,
     native_credential_provider,
     resolve_team_judge,
     resolve_team_seat,
@@ -144,6 +150,7 @@ from ge_core.models.credential import (
     CredentialRole,
 )
 from ge_core.models.load_settings import configuration_settings
+from ge_core.models.start_env import ENV_EXAMPLES, launcher_gateway_env_names
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import enforce_ceiling
@@ -531,7 +538,12 @@ class TeamLaunch:
                 for role, key in selected.items()
                 if role is CredentialRole.AGENT
             }
-        if seat.gateway or credential_requirements_for_agents([seat.cli]) == [None]:
+        if (
+            seat.gateway
+            or isinstance(launch, JobSubmitRequest)
+            and launch.start_sh is not None
+            or credential_requirements_for_agents([seat.cli]) == [None]
+        ):
             key = await assert_usable_for_run(
                 self.session, credential_id=seat.credential_id, user_id=user_id
             )
@@ -1033,6 +1045,18 @@ async def add_team_rows(
         for (job_id, name), (key, binding) in grants.items()
     ]
     session.add_all(credentials)
+    await freeze_seat_gateways(session, credentials, gateway, refusal=refusal)
+    await session.flush()
+
+
+async def freeze_seat_gateways(
+    session: AsyncSession,
+    credentials: Sequence[JobSeatCredential],
+    gateway: SeatGateway,
+    *,
+    refusal: type[Exception] = JobSubmissionRefused,
+) -> None:
+    """Add role-scoped routes for the supplied seat bindings."""
     for seat in credentials:
         try:
             route = await gateway.freeze(session, seat)
@@ -1040,7 +1064,53 @@ async def add_team_rows(
             raise refusal(f"seat {seat.seat_name!r}: {exc}") from exc
         if route is not None:
             session.add(route)
-    await session.flush()
+
+
+def launcher_seat_grants(job: JobSubmission) -> list[JobSeatCredential]:
+    """Read launcher gateway grants without inserting hosted team seat rows."""
+    launch = job.harbor_job_config.get(START_SH_KEY) or {}
+    return [
+        JobSeatCredential(
+            job_id=job.job_id,
+            seat_name=name,
+            credential_id=UUID(grant["credential_id"]),
+            binding=grant["binding"],
+        )
+        for name, grant in launch.get("gateway_seats", {}).items()
+    ]
+
+
+async def freeze_launcher_seats(
+    session: AsyncSession,
+    job: JobSubmission,
+    *,
+    lifecycle: GatewayRouteLifecycle | None,
+    catalogs: ModelCatalogService | None,
+    admission: ModelAdmission | None,
+    own_keys: bool,
+    retry: bool = False,
+) -> None:
+    """Hold the selected keys through the insert of a new launch or retry."""
+    grants = launcher_seat_grants(job)
+    if retry:
+        assert job.submitted_by is not None
+        await require_seat_keys(
+            session,
+            {
+                seat.seat_name: seat.credential_id
+                for seat in grants
+                if seat.credential_id is not None
+            },
+            user_id=job.submitted_by,
+            refusal=JobSubmissionRefused,
+        )
+    await hold_seat_keys(
+        session,
+        ((seat.seat_name, (seat.credential_id, seat.binding)) for seat in grants),
+    )
+    await freeze_seat_gateways(
+        session, grants, SeatGateway(lifecycle, catalogs, admission, own_keys)
+    )
 
 
 async def _write_team_jobs(
@@ -1369,6 +1439,12 @@ def _keeps_cli(stored: Mapping[str, Any], cli: str) -> bool:
     return cli == stored["cli"] or cli in own
 
 
+def _command_model_prefix(member: Mapping[str, Any]) -> str:
+    """Read the model namespace already written before a command's placeholder."""
+    named = re.search(r"([^\s\"'=]+/)\{model\}", member.get("command") or "")
+    return named[1] if named else ""
+
+
 def _launcher_member(
     stored: Mapping[str, Any],
     picked: Mapping[str, Any],
@@ -1396,8 +1472,7 @@ def _launcher_member(
     else:
         member["reasoning"] = member["reasoning"] or effort
     # A command that names the provider before the model would name it twice.
-    if named := re.search(r"([^\s\"'=]+/)\{model\}", stored.get("command") or ""):
-        member["model"] = member["model"].removeprefix(named[1])
+    member["model"] = member["model"].removeprefix(_command_model_prefix(stored))
     return member
 
 
@@ -1450,7 +1525,9 @@ async def _login_binding(
         if effort is not None:
             seat = replace(seat, reasoning=effort, options={EFFORT_OPTION: effort})
             named |= {"provider_model_id": seat.model, "options": seat.options}
-            choice = SeatTarget(harness=seat.cli, **named)
+            choice = SeatTarget(
+                harness=seat.cli, gateway="litellm" if seat.gateway else None, **named
+            )
         lineup = LineupChoices(seats={seat.seat_name: choice})
         [admitted] = await context.admit(
             launch.model_copy(update={"team_lineup": lineup}),
@@ -1469,16 +1546,26 @@ async def start_sh_picks(
     authored = launch.model_copy(update={"team_lineup": LineupChoices()})
     _, [stored] = await _read_lineups(*source, authored, context.versions)
     [target], [team] = await _read_lineups(*source, launch, context.versions)
-    chosen, members = launch.start_sh.model_dump(), {}
+    chosen, members, grants = launch.start_sh.model_dump(), {}, {}
+    gateway_seats: list[str] | None = None
     for seat, old, new in zip(
         target.seats, stored["members"], team["members"], strict=True
     ):
+        label = f"seat {seat.seat_name!r}"
         # An agent with no login picked runs on the launcher's own: none is chosen here.
         binding = (
             await _login_binding(context, launch, target, seat, old, new)
             if seat.credential_id
             else None
         )
+        if (
+            seat.is_override
+            and seat.model
+            and not harness_admits_model(seat.cli, seat.model)
+        ):
+            raise RunGroupRefused(
+                f"{label}: model does not match the harness's native catalog"
+            )
         if seat.is_override:
             changed = _launcher_member(old, new, binding)
             members[seat.seat_name] = {
@@ -1487,6 +1574,43 @@ async def start_sh_picks(
                 if changed.get(name) != old.get(name)
             }
         if binding is not None and seat.credential_id is not None:
+            if binding["route"] == "byok":
+                if gateway_seats is None:
+                    gateway_seats = []
+                    if (
+                        context.services.gateway_route_lifecycle is not None
+                        and launcher_gateway_origin(context.services.settings)
+                    ):
+                        with task_storage_reachable(context.services.storage):
+                            files = await read_bundle_files(
+                                context.services.storage,
+                                task.archive_digest or "",
+                                ("task.toml", *ENV_EXAMPLES),
+                            )
+                        gateway_seats = declared_gateway_seats(files)
+                if seat.seat_name not in gateway_seats:
+                    raise RunGroupRefused(
+                        f"{label}: the launcher has no usable gateway input"
+                    )
+                served = binding["model"]
+                if _keeps_cli(old, seat.cli) and old.get("command"):
+                    prefix = _command_model_prefix(old)
+                    if (prefix and not served.startswith(prefix)) or (
+                        not command_inputs(old)[0] and served != old.get("model")
+                    ):
+                        raise RunGroupRefused(
+                            f"{label}: its command cannot pass the gateway model"
+                        )
+                    served = served.removeprefix(prefix)
+                if served != old.get("model") or "model" in members.get(
+                    seat.seat_name, {}
+                ):
+                    members.setdefault(seat.seat_name, {})["model"] = served
+                grants[seat.seat_name] = {
+                    "credential_id": str(seat.credential_id),
+                    "binding": binding,
+                }
+                continue
             # Review finding (a login with no route is a 500) shown invalid: the binding
             # comes from `team_cli_route`, and its refusal is a 409 by agent.
             chosen["env"] |= agent_login_env(
@@ -1496,6 +1620,14 @@ async def start_sh_picks(
                 CredentialProvider(binding["provider"]),
                 CredentialKind(binding["kind"]),
             )
+    if grants:
+        chosen["gateway_seats"] = grants
+        gateway_names = launcher_gateway_env_names(chosen)
+        chosen["env"] = {
+            name: value
+            for name, value in chosen["env"].items()
+            if name not in gateway_names
+        }
     return chosen | ({"members": members} if members else {})
 
 

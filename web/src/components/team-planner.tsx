@@ -260,7 +260,7 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
   const result = useQuery(query(submitted));
   // A start.sh run shows and sends the draft as it can take it, so switching the option back loses nothing.
   const shown = useMemo(() => offer ? { ...draft, tasks: Object.fromEntries(Object.entries(draft.tasks).map(([id, seats]) =>
-    [id, startShChoices(seats, initial.data?.tasks[id]?.members ?? [], offer.agent_logins, credentials)])) } : draft,
+    [id, startShChoices(seats, initial.data?.tasks[id]?.members ?? [], offer, credentials)])) } : draft,
   [credentials, draft, initial.data, offer]);
   // The draft's picks judge rows and preview alike: a preview shows only a plan that matches the draft.
   // A start.sh agent with no login picked runs on its package's own, which this page cannot judge.
@@ -505,7 +505,7 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
         />
       )}
       <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals}
-        keys={confirmed?.tasks[id]?.seat_keys} logins={offer?.agent_logins}
+        keys={confirmed?.tasks[id]?.seat_keys} offer={offer}
         credentials={credentials} credentialOptions={credentialOptions} endpoints={endpoints}
         vaultError={Boolean(vault.error)} vaultLoading={vault.isLoading} />
       <TeamModelSettingsPanel
@@ -715,11 +715,11 @@ function SeatRefusal({ text }: { text?: string | null }) {
 }
 
 /** Keep the whole roster visible while editing just one member. */
-function Editor({ user, members, value, change, refusals, keys, logins, credentials, credentialOptions, endpoints, vaultError, vaultLoading }: {
+function Editor({ user, members, value, change, refusals, keys, offer, credentials, credentialOptions, endpoints, vaultError, vaultLoading }: {
   user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
   refusals: Refusals; keys?: Record<string, SeatKey>;
   /** Set for a start.sh run, whose agents keep their package's login and effort until one is picked. */
-  logins?: StartSh["offer"]["agent_logins"];
+  offer?: StartSh["offer"];
   credentials?: readonly Credential[]; credentialOptions?: readonly CredentialOption[]; endpoints?: readonly ModelEndpoint[];
   vaultError: boolean; vaultLoading: boolean;
 }) {
@@ -752,8 +752,8 @@ function Editor({ user, members, value, change, refusals, keys, logins, credenti
           const refusalId = `${labelId}-refusal`;
           const unavailable = pick?.credentialId && !credential?.usable;
           const chosen = keys?.[member.name];
-          const line = seatLine(refusals, pick, chosen?.refusal, logins && member);
-          const unnamed = pick && !logins ? "Harness default" : "Task default";
+          const line = seatLine(refusals, pick, chosen?.refusal, offer && member);
+          const unnamed = pick && !offer ? "Harness default" : "Task default";
           const runsOn = serverName(pick, endpoints) ?? unnamed;
           return <button type="button" key={member.name} disabled={fixed}
             className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 p-3 text-left enabled:cursor-pointer enabled:hover:bg-elev aria-pressed:bg-accent-dim"
@@ -764,7 +764,7 @@ function Editor({ user, members, value, change, refusals, keys, logins, credenti
             <span className="min-w-0 flex-1 break-words">
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
-              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, chosen, endpoints, line.asksLevel || Boolean(logins))}</span>
+              <span className="mt-1 block break-all font-mono text-xs text-model">{description(member, pick, chosen, endpoints, line.asksLevel || Boolean(offer))}</span>
               <span id={refusalId}><SeatRefusal text={line.text} /></span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
@@ -789,7 +789,7 @@ function Editor({ user, members, value, change, refusals, keys, logins, credenti
           credentialOptions={credentialOptions}
           endpoints={endpoints} vaultError={vaultError}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
-          startSh={logins && { seat: active, logins }}
+          startSh={offer && { seat: active, offer }}
           change={(pick) => edit(active.name, pick)} />
       </div>}
     </div>

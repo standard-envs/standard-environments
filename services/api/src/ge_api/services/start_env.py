@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import tomllib
+from collections import Counter
 from collections.abc import Callable, Mapping
 from fnmatch import fnmatchcase
 from typing import Any
@@ -44,6 +44,11 @@ from ge_cli_core.models.job_env import (
 )
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelSurface
 from ge_cli_core.repo_manifest import LAUNCHER
+from ge_cli_core.team import workflow
+from ge_core.adapters.litellm_proxy import (
+    LiteLlmProxyContractError,
+    validated_runtime_base_url,
+)
 from ge_core.bundle import (
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -75,6 +80,7 @@ from ge_core.models.start_env import (
     ENV_EXAMPLES,
     JUDGE_ENV_PREFIX,
     declared_names,
+    seat_login_names,
 )
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.ports.identity import Principal
@@ -107,27 +113,33 @@ def agent_login_env(
     """The names that give *agent*, on *cli*, a saved login: its address, key and how it
     is sent. The worker refuses by name a login with no address to write."""
     mode = team_cli_route(cli, provider, kind).mode
+    if mode == "byok":
+        raise ValueError("gateway seats use a run-scoped login")
     saved = {"credential": str(credential_id)}
-    address = None if mode in ("proxy", "byok") else provider_address(provider)
+    address = None if mode == "proxy" else provider_address(provider)
     sent = {"proxy": "bearer", "login": "oauth"}.get(mode, "provider")
     # Review findings answered in PR 4762, neither with a new refusal (Code rule 14):
     # two agents whose names end up as one get one login, as the guide says, and a key
     # with no address, which the page never offers, stops the run by name.
-    prefix = "TEAM_SEAT_" + re.sub("[^A-Z0-9]", "_", agent.upper())
+    url, key, auth = seat_login_names(agent)
     return {
-        f"{prefix}_URL": {"value": address} if address else saved | {"part": "address"},
-        f"{prefix}_KEY": saved | {"part": "key"},
-        f"{prefix}_AUTH": {"value": sent},
+        url: {"value": address} if address else saved | {"part": "address"},
+        key: saved | {"part": "key"},
+        auth: {"value": sent},
     }
 
 
-def agent_clis(key: UserCredential) -> list[str]:
-    """The harnesses and programs whose agent can take *key*, by `agent_login_env`."""
+def agent_clis(key: UserCredential, *, gateway: bool = False) -> list[str]:
+    """The harnesses and programs that can use the selected transport."""
     parts = login_parts(key)
     rows = PINNED_HARNESS_PROVIDER_SUPPORT.values()
     clis = []
     for cli in sorted({n for row in rows for n in (row.harness, *row.programs)}):
         try:
+            if gateway:
+                if team_cli_route(cli, key.provider, key.kind).mode == "byok":
+                    clis.append(cli)
+                continue
             names = agent_login_env(
                 "", cli, key.credential_id, key.provider, key.kind
             ).values()
@@ -136,6 +148,44 @@ def agent_clis(key: UserCredential) -> list[str]:
         if all("value" in entry or entry["part"] in parts for entry in names):
             clis.append(cli)
     return clis
+
+
+def launcher_gateway_origin(settings: Settings | None) -> str | None:
+    """Use the explicitly configured, VM-reachable inference origin for a launcher."""
+    if settings is None or not settings.cheaperinference_byok_enabled:
+        return None
+    origin = settings.meter.runtime_base_url_for(GCPBATCH)
+    if not origin or settings.meter.cloud_unreachable_host(GCPBATCH):
+        return None
+    try:
+        origin = validated_runtime_base_url(origin)
+    except LiteLlmProxyContractError:
+        return None
+    return origin if origin.startswith("https://") else None
+
+
+def declared_gateway_seats(files: Mapping[str, bytes]) -> list[str]:
+    """Find explicitly declared per-seat login tuples with distinct names."""
+    try:
+        members = workflow(files.get(_TASK, b"")).get("members", [])
+    except (UnicodeError, ValueError):
+        return []
+    if not isinstance(members, list):
+        return []
+    seats = [
+        m["name"]
+        for m in members
+        if isinstance(m, dict) and isinstance(m.get("name"), str)
+    ]
+    distinct = Counter(seat_login_names(name) for name in seats)
+    example = b"\n".join(files[path] for path in ENV_EXAMPLES if path in files)
+    names = {n.name for n in declared_names(example.decode("utf-8", "replace"))}
+    return [
+        name
+        for name in seats
+        if distinct[seat_login_names(name)] == 1
+        and names.issuperset(seat_login_names(name))
+    ]
 
 
 def judge_login_env(key: UserCredential) -> dict[str, Any] | None:
@@ -314,6 +364,7 @@ async def read_start_env(
     *,
     settings: Settings | None = None,
     image_liveness: ImageLiveness | None = None,
+    gateway_available: bool = False,
 ) -> TaskStartEnvRead:
     """What *principal* can fill in for this version's launcher; `TaskTreeNotFound` when
     it has none or another person added it, `TaskTreeUnavailable` when unreadable."""
@@ -352,6 +403,11 @@ async def read_start_env(
         raise TaskTreeNotFound(f"no start.sh to run for task {task_id}")
     example = b"\n".join(files[path] for path in ENV_EXAMPLES if path in files)
     raw_toml = files.get(_TASK, b"")
+    gateway_seats = (
+        declared_gateway_seats(files)
+        if gateway_available and launcher_gateway_origin(settings)
+        else []
+    )
     in_place_names, required = _verifier_rules(raw_toml.decode("utf-8", "replace"))
     site_grades = await _can_site_grade(
         session,
@@ -374,10 +430,19 @@ async def read_start_env(
             for part in login_parts(key)
         ],
         agent_logins=[
-            StartEnvAgentLoginRead(credential_id=key.credential_id, clis=clis)
+            StartEnvAgentLoginRead(
+                credential_id=key.credential_id, clis=clis, gateway_clis=gateway_clis
+            )
             for key in keys
-            if (clis := agent_clis(key))
+            for clis in [agent_clis(key)]
+            for gateway_clis in [
+                agent_clis(key, gateway=True)
+                if gateway_seats and key.kind is CredentialKind.API_KEY
+                else []
+            ]
+            if clis or gateway_clis
         ],
+        gateway_seats=gateway_seats,
         # Off the event loop: its first call imports Harbor's task models.
         judge_logins=await asyncio.to_thread(_judge_logins, keys, raw_toml),
         site_grades=site_grades,

@@ -659,29 +659,17 @@ def test_provider_listing_needs_model_provider(
         _seat(cli, slug, version, replace(key, catalog=missing))
 
 
-def test_explicit_agy_gateway_uses_the_openai_channel():
-    """The gateway choice has a separate provider and channel from a Gemini key."""
-    key = _funding("openai", KEY, "byok", "gpt-5.6-sol")
-    target = SeatTarget(
-        harness="antigravity-cli",
-        credential_id=SEAT,
-        provider_model_id="openai/gpt-5.6-sol",
-        gateway="litellm",
-    )
-    choice = support.resolve_team_seat(
-        {"cli": "agy"}, target, version="1.4.2", credential=key
-    )
+def test_native_agy_proxy_keeps_its_fixed_tier_and_channel():
+    """A native proxy takes the listed model ID and the matching fixed effort."""
+    model = "gemini-3.8-flash-low"
+    key = _funding("antigravity", PROXY, "proxy", model, ("low",))
+    choice = _pick("antigravity-cli", model, "1.4.2", key, "low")
     assert choice is not None and choice.channel is not None
-    assert choice.model == "openai/gpt-5.6-sol"
+    assert choice.model == model
     assert choice.channel.extra_env == {"AGY_LLM_GATEWAY_WIRE_PROTOCOL": "openai"}
-    assert choice.effort is None
-    with pytest.raises(ValueError, match="gateway"):
-        support.resolve_team_seat(
-            {"cli": "agy"},
-            target.model_copy(update={"gateway": None}),
-            version="1.4.2",
-            credential=key,
-        )
+    assert choice.effort == "low"
+    with pytest.raises(ValueError, match="no team route"):
+        support.team_owner_route("agy", "openai/gpt-5.6-sol")
 
 
 ANTHROPIC, OPENAI, XAI = (
@@ -709,7 +697,6 @@ ANTIGRAVITY, DEEPSEEK = CredentialProvider.ANTIGRAVITY, CredentialProvider.DEEPS
         ),
         (("agy", "antigravity-cli"), ANTIGRAVITY, LOGIN, "login antigravity agy"),
         (("agy", "antigravity-cli"), ANTIGRAVITY, PROXY, "proxy openai agy"),
-        (("agy", "antigravity-cli"), OPENAI, KEY, "byok openai openai"),
         (("grok", "cursor-agent", "grok-build"), XAI, LOGIN, "login responses grok"),
         (
             ("grok", "cursor-agent", "grok-build"),
@@ -722,11 +709,29 @@ ANTIGRAVITY, DEEPSEEK = CredentialProvider.ANTIGRAVITY, CredentialProvider.DEEPS
     ],
 )
 def test_the_first_five_harnesses_keep_their_routes(names, provider, kind, route):
-    """The 14 routes of the table this registry replaced, under every name it took."""
+    """The supported routes under each name of the original harnesses."""
     for name in names:
         found = support.team_cli_route(name, provider, kind)
         assert found.harness == names[-1]
         assert f"{found.mode} {found.protocol} {found.catalog_provider.id}" == route
+
+
+@pytest.mark.parametrize("kind", [PROXY, KEY])
+def test_antigravity_does_not_run_a_foreign_models_route(kind):
+    """An OpenAI-compatible wire does not add another maker's catalog to AGY."""
+    with pytest.raises(ValueError, match="no team route"):
+        support.team_cli_route("agy", DEEPSEEK, kind)
+
+
+def test_an_antigravity_proxy_only_runs_native_catalog_models():
+    """A proxy listing a foreign ID does not make it a native AGY model."""
+    with pytest.raises(ValueError, match="model does not match"):
+        _pick(
+            "antigravity-cli",
+            "deepseek-flash",
+            None,
+            _funding("antigravity", PROXY, "proxy", "deepseek-flash"),
+        )
 
 
 @pytest.mark.parametrize(

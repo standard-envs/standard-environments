@@ -1601,7 +1601,12 @@ makes the agent phase run the task package's `start.sh` in place of Harbor.
   worker-only until a newer worker reconciles. Every terminal path deletes `secret_id` and any
   held `grader_secret_id`, and `reconcile` matches only exact canonical `ge-job-<uuid>` and
   `ge-job-<uuid>-grader` names (`_secret_job_id`), preserving any unrelated suffix on a known
-  inactive UUID. With no judge login both phases read one secret. Either way `_build_spec`
+  inactive UUID. For a two-phase launcher with saved gateway seats, `submit` instead writes
+  a separate worker-only grader version without the launcher gateway inputs. Once the agent
+  phase ends, `_advance_to_grader` grants the recorded runner account access to that exact
+  existing version and deletes the agent secret, including its earlier versions. An interrupted
+  handoff reuses the held version. With neither gateway seats nor a judge login both phases
+  read one secret. `_build_spec`
   leaves the grader only the `task_secrets` that `TASK_SECRET_ENV_NAMES` lists, not the
   launcher's logins.
 - **What is skipped.** The launcher's phase approves, pulls and tags no image for the task,
