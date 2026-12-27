@@ -1113,12 +1113,11 @@ def _source_build_pull_plan(
     stores: dict[str, _BuilderStoreState] = {}
     for log_path in log_paths:
         text = _read_host_owned_evidence_text(log_path, root=evidence_root)
-        if text is None:
-            continue
-        file_corrupt_seen = False
+        unknown_builder = f"unknown:{log_path.name}"
+        file_corrupt_seen = text is None
         active_builders: dict[str, str] = {}
         file_builders: set[str] = set()
-        for raw_line in text.splitlines():
+        for raw_line in (text or "").splitlines():
             if not raw_line.strip():
                 continue
             try:
@@ -1156,7 +1155,7 @@ def _source_build_pull_plan(
             builder_conflict = builder is None or (
                 expected is not None and builder != expected
             )
-            store_key = builder or expected or f"unknown:{log_path.name}"
+            store_key = builder or expected or unknown_builder
             state = stores.setdefault(store_key, _BuilderStoreState())
             file_builders.add(store_key)
             if file_corrupt_seen:
@@ -1277,6 +1276,9 @@ def _source_build_pull_plan(
                     state.withheld.discard(digest)
                 else:
                     state.withheld.add(digest)
+        if file_corrupt_seen and not file_builders:
+            state = stores.setdefault(unknown_builder, _BuilderStoreState())
+            state.other_incomplete = True
     out: list[SourceBuildStoreEvidence] = []
     for builder, state in stores.items():
         incomplete = state.other_incomplete or bool(state.withheld)
@@ -2059,7 +2061,9 @@ async def run_phase(
         # The operator pull and a start.sh launcher's own pulls bypass staging.
         if observe_registry is not None and launch is None:
             try:
-                used = _lock_ar_refs(job_dir, job_id=job_id)
+                used: set[tuple[str, str | None]] = {
+                    (ref, None) for ref in _lock_ar_refs(job_dir, job_id=job_id)
+                }
                 child_env, service_env = _compose_interpolation_layers(
                     manifest,
                     secret,
@@ -2069,7 +2073,7 @@ async def run_phase(
                 )
                 verifier = spec.harbor_job_config.get("verifier")
                 for root in task_roots:
-                    used |= _task_direct_ar_refs(
+                    used |= _task_direct_ar_targets(
                         root,
                         phase=phase,
                         verifier_disabled=isinstance(verifier, Mapping)
@@ -2077,11 +2081,20 @@ async def run_phase(
                         env=child_env,
                         service_env=service_env,
                     )
+                observed = {
+                    (pull.reference, platform)
+                    for pull in staged_pulls or ()
+                    if pull is not None
+                    for platform in (None, pull.platform)
+                }
                 by_region = await _registry_pull_bytes(
                     observe_registry,
                     staged_pulls,
                     _source_build_pull_plan(job_dir, approved_refs, job_id=job_id),
-                    unobserved=bool(used - {*staged_images, *staged_images.values()}),
+                    unobserved=any(
+                        (staged_images.get(ref, ref), platform) not in observed
+                        for ref, platform in used
+                    ),
                 )
             except Exception:  # noqa: BLE001 -- unknown, never a failed phase
                 logger.warning("registry pull bytes not collected", exc_info=True)

@@ -104,3 +104,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for stage_images, docker pull, docker info, usage.json, transfer counters and registry observations. Checked the operator staging and launcher image ownership passages. Execution stays the same. Other sections were not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-27T03:38:22.308585Z"
+  kind: reread
+  status: pass
+  method: "Compared the STA-988 paragraph with runner.py 765\u2013823, 1105\u20131168, 1279\u20131314, 1317\u20131337, 1540\u20131555 and 2062\u20132108. Other sections were not reverified."
+  details: "The runner matches discovered platforms to staged pulls after alias resolution. With an approved AR pin, a rejected build log leaves builder evidence incomplete even without a builder name."

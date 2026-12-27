@@ -427,10 +427,14 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    per store with available evidence, grouping staging pulls separately from each
    `_source_build_pull_plan` builder. Withheld pulls or layer IDs, incomplete
    builders and unavailable store evidence leave both registry fields `None`,
-   even beside confirmed bytes (STA-988 ruling of 2026-12-21). The same applies
-   to any AR reference that `_lock_ar_refs` or `_task_direct_ar_refs` finds outside
-   the staged names and targets. Otherwise the runner writes the per-region bytes
-   and their sum. `main` supplies the resolver with `google.auth.default()`
+   even beside confirmed bytes (STA-988 ruling of 2026-12-21). With an approved
+   AR pin, a discovered build log that the host reader rejects or a malformed
+   JSON row leaves builder evidence incomplete even without a builder name.
+   Each AR reference from `_lock_ar_refs` or `_task_direct_ar_targets` must match
+   a staging pull after resolving local aliases. A platform returned by
+   `_task_direct_ar_targets` must also match that pull's platform. A missing
+   match leaves both fields unknown. Otherwise the runner writes the per-region
+   bytes and their sum. `main` supplies the resolver with `google.auth.default()`
    credentials. A registry collection exception leaves both fields unknown
    without failing the phase.
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its

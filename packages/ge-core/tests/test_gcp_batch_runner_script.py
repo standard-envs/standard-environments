@@ -3297,7 +3297,14 @@ def test_cas_read_bytes_counts_each_adapter_once() -> None:
 
 
 async def _run_transfer_phase(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, observe, net, lock_ref=None
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    observe,
+    net,
+    lock_ref=None,
+    compose: str | None = None,
+    layers: Iterable[str] = (_LAYER_B,),
 ):
     """One agent phase staging `_REMOTE`, sampled, with *observe* and *net* readings;
     returns its usage.json, done.json and the two CAS adapters."""
@@ -3305,6 +3312,14 @@ async def _run_transfer_phase(
 
     harbor = _fake_harbor(tmp_path)
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    if compose is not None:
+        task = tmp_path / "task"
+        (task / "environment" / "docker-compose.yaml").write_text(compose)
+        stored = await task_cas.put_dir_layered(task)
+        manifest.task_archive_digests = [stored.digest]
+        manifest.harbor_job_config["tasks"] = [
+            {"path": TASK_PATH_SCHEME + stored.digest}
+        ]
     manifest = manifest.model_copy(update={"images": {"sidecar:1": _REMOTE}})
     await named.write(
         manifest_object(manifest.job_id, BatchPhase.AGENT),
@@ -3324,7 +3339,7 @@ async def _run_transfer_phase(
         secret=None,
         harbor_bin=str(harbor),
         poll_seconds=0.05,
-        stage=lambda _images: [_staged_pull()],
+        stage=lambda _images: [_staged_pull(layers)],
         observe_registry=observe,
         net_dev=lambda: next(readings),
         collect_image_digests=lambda _dir, _refs, **_kw: {},
@@ -3395,6 +3410,74 @@ async def test_an_unstaged_harbor_ar_pull_leaves_registry_bytes_unknown(
     assert usage.registry_pull_bytes is None
     assert usage.registry_pull_bytes_by_region is None
     assert usage.net_rx_bytes is None and usage.net_tx_bytes is None
+
+
+@pytest.mark.parametrize(
+    ("platforms", "expected"),
+    [
+        (("linux/x86_64",), (0, {})),
+        (("linux/arm64",), (None, None)),
+        (("linux/amd64", "linux/arm64"), (None, None)),
+    ],
+)
+async def test_cached_staging_must_cover_each_compose_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, platforms, expected
+) -> None:
+    """A cached AMD64 pin cannot establish a zero for an ARM64 service."""
+
+    async def observe(_evidence):
+        """The staged image was cached."""
+        return _observed({})
+
+    compose = "services:\n" + "".join(
+        f"  app{i}:\n    image: {_REMOTE}\n    platform: {platform}\n"
+        for i, platform in enumerate(platforms)
+    )
+    usage, done, _, _ = await _run_transfer_phase(
+        tmp_path,
+        monkeypatch,
+        observe=observe,
+        net=[None, None],
+        compose=compose,
+        layers=(),
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    assert (usage.registry_pull_bytes, usage.registry_pull_bytes_by_region) == expected
+
+
+@pytest.mark.parametrize("failure", ["oversized", "invalid-utf8", "truncated-json"])
+async def test_rejected_source_build_log_withholds_cached_total(
+    tmp_path: Path, failure: str
+) -> None:
+    """A rejected trial log cannot prove that the builder pulled nothing."""
+    from ge_core.gcp_batch.runner import (
+        MAX_INGEST_JSON_BYTES,
+        _registry_pull_bytes,
+        _source_build_pull_plan,
+    )
+
+    job_id = uuid4()
+    trial = tmp_path / LOCAL_JOBS_SUBDIR / str(job_id) / "trial-1"
+    trial.mkdir(parents=True)
+    log = trial / "image-build-environment.jsonl"
+    if failure == "oversized":
+        with log.open("wb") as stream:
+            stream.truncate(MAX_INGEST_JSON_BYTES + 1)
+    elif failure == "invalid-utf8":
+        log.write_bytes(b"\xff")
+    else:
+        log.write_bytes(b'{"role":"environment","command":["buildx","build"')
+
+    async def observe(_evidence):
+        """Staging saw only cached layers."""
+        return _observed({})
+
+    builders = _source_build_pull_plan(tmp_path, {_REMOTE}, job_id=job_id)
+    total = await _registry_pull_bytes(
+        observe, [_staged_pull(())], builders, unobserved=False
+    )
+    assert total is None
+    assert any(builder.incomplete and builder.pulls is None for builder in builders)
 
 
 async def test_a_failing_registry_collection_still_finishes_the_phase(
