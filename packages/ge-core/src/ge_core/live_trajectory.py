@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -14,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from ge_cli_core.live_models import (
     LiveStepBatch,
@@ -27,6 +28,8 @@ LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 _MAX_META_BYTES = 64 * 1024
 _MAX_CURSOR_BYTES = 8 * 1024
+#: Existing Harbor trial configuration budget.
+MAX_CONFIG_BYTES = 128 * 1024
 # Every publish re-reads the stream file: 99 ms and 2.2 GiB peak RSS at 64 MiB
 # (2026-10-14, 20 KB steps). No step is cut; the view pauses when the file is full.
 _MAX_TRAJECTORY_BYTES = 64 * 1024 * 1024
@@ -143,6 +146,84 @@ def read_tail_cursor(trial_dir: Path) -> LiveTailCursor | None:
         payload = _read_control(trial_dir, "native-cursor.json", _MAX_CURSOR_BYTES)
         return LiveTailCursor.model_validate_json(payload)
     except (FileNotFoundError, OSError, ValueError, TypeError):
+        return None
+
+
+class LiveStepState(BaseModel):
+    """Local recoverable index of multi-step live cursors through `steps_offset`."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    stream_ref: str
+    steps_device: int = 0
+    steps_inode: int = 0
+    steps_offset: int = Field(default=0, ge=0)
+    steps_checkpoint_sha256: str = ""
+    cursors_by_source: dict[str, LiveTailCursor] = Field(default_factory=dict)
+    cursors_by_inode: dict[str, LiveTailCursor] = Field(default_factory=dict)
+    step_has_output: list[str] = Field(default_factory=list)
+    inodes_with_output: list[str] = Field(default_factory=list)
+    announced_verifiers: list[str] = Field(default_factory=list)
+    step_agent_kind: dict[str, str] = Field(default_factory=dict)
+    completed_prefix: int = Field(default=0, ge=0)
+    last_archived_source: str | None = None
+    held_verifiers: dict[str, int] = Field(default_factory=dict)
+
+
+_STEP_STATE_NAME = "step-state.json"
+CHECKPOINT_BYTES = 64
+
+
+def write_step_state(trial_dir: Path, state: LiveStepState) -> None:
+    """Persist the local multi-step cursor index atomically under `.ge-live/`."""
+    payload = state.model_dump_json().encode()
+    if len(payload) <= _MAX_TRAJECTORY_BYTES:
+        _atomic_write_control(trial_dir, _STEP_STATE_NAME, payload)
+
+
+def read_step_state(trial_dir: Path, *, stream_ref: str) -> LiveStepState | None:
+    """Read the local multi-step cursor index for *stream_ref*, else None."""
+    try:
+        payload = _read_control(trial_dir, _STEP_STATE_NAME, _MAX_TRAJECTORY_BYTES)
+        state = LiveStepState.model_validate_json(payload)
+        if parse_stream_ref(state.stream_ref) != parse_stream_ref(stream_ref):
+            return None
+        return state
+    except (FileNotFoundError, OSError, ValueError, TypeError, RecursionError):
+        return None
+
+
+def remove_step_state(trial_dir: Path) -> None:
+    """Remove the local multi-step cursor index if present."""
+    try:
+        dir_fd = _open_live_directory(trial_dir, create=False)
+    except (FileNotFoundError, NotADirectoryError):
+        return
+    try:
+        with suppress(FileNotFoundError):
+            os.unlink(_STEP_STATE_NAME, dir_fd=dir_fd)
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+
+
+def read_steps_checkpoint(
+    trial_dir: Path, *, offset: int
+) -> tuple[int, int, int, str] | None:
+    """Return `(dev, ino, size, suffix_sha256)` of `steps.jsonl` at *offset*."""
+    try:
+        with _control_reader(trial_dir, "steps.jsonl", _MAX_TRAJECTORY_BYTES, True) as (
+            fd,
+            before,
+        ):
+            point = min(max(0, offset), before.st_size)
+            length = min(point, CHECKPOINT_BYTES)
+            suffix = os.pread(fd, length, point - length) if length else b""
+            if len(suffix) != length:
+                return None
+            digest = f"sha256:{hashlib.sha256(suffix).hexdigest()}"
+            return before.st_dev, before.st_ino, before.st_size, digest
+    except (OSError, ValueError):
         return None
 
 
@@ -294,18 +375,17 @@ def read_step_records(trial_dir: Path, *, after_offset: int) -> tuple[list[bytes
     A file shorter than the offset was rewritten: reading restarts at zero.
     """
     try:
-        payload = _read_control(
-            trial_dir, "steps.jsonl", _MAX_TRAJECTORY_BYTES, shared_lock=True
-        )
-    except (FileNotFoundError, OSError, ValueError):
+        with _control_reader(trial_dir, "steps.jsonl", _MAX_TRAJECTORY_BYTES, True) as (
+            fd,
+            before,
+        ):
+            start = after_offset if 0 <= after_offset <= before.st_size else 0
+            chunk = _read_range(fd, start, before.st_size)
+    except (OSError, ValueError):
         return [], after_offset
-    if after_offset > len(payload):
-        after_offset = 0
-    chunk = payload[after_offset:]
     lines = chunk.split(b"\n")
     tail = lines.pop()
-    records = [line + b"\n" for line in lines if line]
-    return records, after_offset + len(chunk) - len(tail)
+    return [line + b"\n" for line in lines if line], start + len(chunk) - len(tail)
 
 
 def read_latest_step_batch(trial_dir: Path) -> LiveStepBatch | None:
@@ -642,6 +722,7 @@ def _open_live_directory(trial_dir: Path, *, create: bool) -> int:
 
 
 def _open_control_file(directory_fd: int, name: str, flags: int) -> int:
+    """Open and validate a private control file beneath the live directory."""
     descriptor = None
     for attempt in range(3):
         try:
@@ -660,16 +741,23 @@ def _open_control_file(directory_fd: int, name: str, flags: int) -> int:
             # directory itself still exists before retrying the idempotent open.
             os.fstat(directory_fd)
     assert descriptor is not None
-    file_stat = os.fstat(descriptor)
+    try:
+        _validate_control_file(os.fstat(descriptor))
+    except BaseException:
+        os.close(descriptor)
+        raise
+    return descriptor
+
+
+def _validate_control_file(file_stat: os.stat_result) -> None:
+    """Check the live control file's type, owner, link count and permissions."""
     if (
         not stat.S_ISREG(file_stat.st_mode)
         or file_stat.st_uid != os.geteuid()
         or file_stat.st_nlink != 1
         or stat.S_IMODE(file_stat.st_mode) != 0o600
     ):
-        os.close(descriptor)
         raise ValueError("unsafe live trajectory control file")
-    return descriptor
 
 
 def _verify_live_directory_identity(trial_dir: Path, expected_fd: int) -> None:
@@ -683,6 +771,62 @@ def _verify_live_directory_identity(trial_dir: Path, expected_fd: int) -> None:
         os.close(current_fd)
 
 
+def _control_snapshot(value: os.stat_result) -> tuple[int, ...]:
+    """Identify a control file and its permissions across one read."""
+    return (
+        value.st_dev,
+        value.st_ino,
+        value.st_uid,
+        value.st_mode,
+        value.st_nlink,
+        value.st_size,
+        value.st_mtime_ns,
+        value.st_ctime_ns,
+    )
+
+
+@contextmanager
+def _control_reader(
+    trial_dir: Path, name: str, maximum: int, shared_lock: bool
+) -> Iterator[tuple[int, os.stat_result]]:
+    """Keep the size check, read and validation under the same optional lock."""
+    directory_fd = _open_live_directory(trial_dir, create=False)
+    try:
+        flags = os.O_RDWR if shared_lock else os.O_RDONLY
+        descriptor = _open_control_file(directory_fd, name, flags)
+        try:
+            if shared_lock:
+                fcntl.flock(descriptor, fcntl.LOCK_SH)
+            before = os.fstat(descriptor)
+            _validate_control_file(before)
+            if before.st_size > maximum:
+                raise ValueError("live trajectory control file exceeds size limit")
+            yield descriptor, before
+            if _control_snapshot(os.fstat(descriptor)) != _control_snapshot(before):
+                raise ValueError("live trajectory control file changed while read")
+            if shared_lock:
+                os.fsync(descriptor)
+                os.fsync(directory_fd)
+        finally:
+            os.close(descriptor)
+    finally:
+        os.close(directory_fd)
+
+
+def _read_range(descriptor: int, start: int, end: int) -> bytes:
+    """Read exactly the requested bytes from a newly opened control file."""
+    if start:
+        os.lseek(descriptor, start, os.SEEK_SET)
+    size = end - start
+    payload = bytearray()
+    while len(payload) < size:
+        chunk = os.read(descriptor, min(1024 * 1024, size - len(payload)))
+        if not chunk:
+            raise ValueError("live trajectory control file changed while read")
+        payload.extend(chunk)
+    return bytes(payload)
+
+
 def _read_control(
     trial_dir: Path,
     name: str,
@@ -691,58 +835,10 @@ def _read_control(
     shared_lock: bool = False,
     last: int | None = None,
 ) -> bytes:
-    """A control file's bytes, or its *last* ones, checked for changes while read."""
-    directory_fd = _open_live_directory(trial_dir, create=False)
-    try:
-        flags = os.O_RDWR if shared_lock else os.O_RDONLY
-        descriptor = _open_control_file(directory_fd, name, flags)
-        try:
-            if shared_lock:
-                fcntl.flock(descriptor, fcntl.LOCK_SH)
-            file_stat = os.fstat(descriptor)
-            if file_stat.st_size > maximum:
-                raise ValueError("live trajectory control file exceeds size limit")
-            size = file_stat.st_size
-            if last is not None and last < size:
-                os.lseek(descriptor, size - last, os.SEEK_SET)
-                size = last
-            payload = bytearray()
-            while len(payload) < size:
-                chunk = os.read(descriptor, min(1024 * 1024, size - len(payload)))
-                if not chunk:
-                    break
-                payload.extend(chunk)
-            verified = os.fstat(descriptor)
-            if (
-                len(payload) != size
-                or not stat.S_ISREG(verified.st_mode)
-                or verified.st_uid != os.geteuid()
-                or verified.st_nlink != 1
-                or stat.S_IMODE(verified.st_mode) != 0o600
-                or (
-                    verified.st_dev,
-                    verified.st_ino,
-                    verified.st_size,
-                    verified.st_mtime_ns,
-                    verified.st_ctime_ns,
-                )
-                != (
-                    file_stat.st_dev,
-                    file_stat.st_ino,
-                    file_stat.st_size,
-                    file_stat.st_mtime_ns,
-                    file_stat.st_ctime_ns,
-                )
-            ):
-                raise ValueError("live trajectory control file changed while read")
-            if shared_lock:
-                os.fsync(descriptor)
-                os.fsync(directory_fd)
-            return bytes(payload)
-        finally:
-            os.close(descriptor)
-    finally:
-        os.close(directory_fd)
+    """Read a control file or its last bytes."""
+    with _control_reader(trial_dir, name, maximum, shared_lock) as (fd, before):
+        start = max(0, before.st_size - last) if last is not None else 0
+        return _read_range(fd, start, before.st_size)
 
 
 def _stream_payload(trial_dir: Path, *, last: int | None = None) -> bytes:
