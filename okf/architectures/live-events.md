@@ -122,6 +122,7 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/local_runner.py"
   - "packages/ge-core/src/ge_core/adapters/local_runner_waiters.py"
   - "scripts/bake_batch_boot_image.py"
+  - "infra/gcpbatch/bake_events.tf"
   - "scripts/watch_pr.py"
   - "scripts/watch_pr_hook.py"
   - ".codex/hooks.json"
@@ -1864,8 +1865,14 @@ authorization and durable evidence rules.
   `packages/ge-core/src/ge_core/harbor/source_network.py` checks proxy ports every
   100 ms for at most 10 s. These dependency and startup checks remain tracked under
   rule 10; their separate owner does not exempt them from conversion.
-- The GCE image bake in `scripts/bake_batch_boot_image.py` reads VM status every 20 s
-  before checking its completion attribute. `packages/ge-core/src/ge_core/runner_bootstrap.py`
+- Before creating a VM, `scripts/bake_batch_boot_image.py` creates a pull subscription
+  on `ge-batch-bake-events` for that bake. The Logging sink in `infra/gcpbatch/bake_events.tf`
+  routes guest shutdowns and completed stop calls for `ge-bake-` instances. The script
+  waits up to an hour for an event matching the instance ID and zone. Separate subscriptions
+  let each bake acknowledge unrelated messages without consuming another bake's event.
+  A timeout or broken stream leaves the VM for inspection. The script attempts to delete
+  the subscription even on failure or with `--keep-vm`.
+- `packages/ge-core/src/ge_core/runner_bootstrap.py`
   installs checksum-pinned wheels and has no recurring wait loop.
 - `mise run main-vm:logs` runs `scripts/prod_logs.py`. It reads history at startup, then
   waits on both pipes of `gcloud alpha logging tail`. After the first batch commits,

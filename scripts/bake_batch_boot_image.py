@@ -14,11 +14,13 @@ import re
 import shlex
 import subprocess
 import sys
-import time
+import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+
+import release_report_wait
 
 SOURCE_IMAGE_FAMILY = "batch-debian-12-official"
 SOURCE_IMAGE_PROJECT = "batch-custom-image"
@@ -299,6 +301,79 @@ def _resolve_recipe(p: argparse.ArgumentParser, a: argparse.Namespace) -> BakeRe
     )
 
 
+def _shutdown_event(text: str, instance_id: str, zone: str) -> bool:
+    """Match a guest shutdown or completed stop for this particular VM."""
+    try:
+        event = json.loads(text)
+        resource = event["resource"]
+        labels = resource["labels"]
+        method = event["protoPayload"]["methodName"]
+        return (
+            resource["type"] == "gce_instance"
+            and labels["instance_id"] == instance_id
+            and labels["zone"] == zone
+            and (
+                method == "compute.instances.guestTerminate"
+                or (
+                    method
+                    in (
+                        "v1.compute.instances.stop",
+                        "beta.compute.instances.stop",
+                        "alpha.compute.instances.stop",
+                    )
+                    and event["operation"]["last"] is True
+                )
+            )
+        )
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return False
+
+
+def _run_bake(
+    g: list[str], create_vm: list[str], script: str, project: str, zone: str, vm: str
+) -> None:
+    """Queue shutdown events before boot and confirm the disk is at rest on delivery."""
+    # The waiter acks even unrelated messages, so concurrent bakes need separate queues.
+    sub = f"ge-bake-{uuid.uuid4().hex}"
+    subscriptions = g + ["pubsub", "subscriptions"]
+    run(subscriptions + ["create", sub, "--topic=ge-batch-bake-events"])
+    try:
+        instance_id = run(create_vm, input=script).stdout.strip()
+        token = run(g + ["auth", "print-access-token"]).stdout.strip()
+        report, _ = release_report_wait.wait_for_report(
+            release_report_wait._subscribe(token),
+            f"projects/{project}/subscriptions/{sub}",
+            lambda text, _: _shutdown_event(text, instance_id, zone),
+            3600,
+        )
+        if report is None:
+            sys.exit(f"no shutdown event within an hour; inspect serial log of VM {vm}")
+        result = run(
+            g
+            + [
+                "compute",
+                "instances",
+                "describe",
+                vm,
+                f"--zone={zone}",
+                "--format=json",
+            ]
+        )
+        instance = json.loads(result.stdout)
+        if instance["id"] != instance_id or instance["status"] != "TERMINATED":
+            sys.exit(f"could not confirm shutdown of VM {vm}; VM kept")
+    except release_report_wait.StreamEnded as exc:
+        sys.exit(f"shutdown event stream ended for VM {vm}: {exc}; VM kept")
+    finally:
+        try:
+            run(subscriptions + ["delete", sub])
+        except subprocess.CalledProcessError as exc:
+            print(
+                f"warning: failed to delete subscription {sub}: {exc.stderr}",
+                file=sys.stderr,
+            )
+
+
 def main() -> int:
     """Parse bake CLI options, run the bake VM, and snapshot its boot image."""
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -387,53 +462,31 @@ def main() -> int:
         if isinstance(source_name, str) and source_name
         else f"--image-family={SOURCE_IMAGE_FAMILY}"
     )
+    create_vm = g + [
+        "compute",
+        "instances",
+        "create",
+        vm,
+        f"--zone={a.zone}",
+        f"--machine-type={a.machine_type}",
+        f"--subnet={a.subnetwork}",
+        "--no-address",
+        "--format=value(id)",
+        f"--service-account={a.service_account}",
+        "--scopes=cloud-platform",
+        image_flag,
+        f"--image-project={SOURCE_IMAGE_PROJECT}",
+        f"--boot-disk-size={disk_gb}GB",
+        "--boot-disk-type=pd-balanced",
+        "--shielded-secure-boot",
+        "--shielded-vtpm",
+        "--shielded-integrity-monitoring",
+        "--labels=ge-managed=true,ge-role=bake",
+        "--metadata=enable-guest-attributes=TRUE",
+        "--metadata-from-file=startup-script=/dev/stdin",
+    ]
     print(f"creating bake VM {vm} from {resolved_source}", flush=True)
-    run(
-        g
-        + [
-            "compute",
-            "instances",
-            "create",
-            vm,
-            f"--zone={a.zone}",
-            f"--machine-type={a.machine_type}",
-            f"--subnet={a.subnetwork}",
-            "--no-address",
-            f"--service-account={a.service_account}",
-            "--scopes=cloud-platform",
-            image_flag,
-            f"--image-project={SOURCE_IMAGE_PROJECT}",
-            f"--boot-disk-size={disk_gb}GB",
-            "--boot-disk-type=pd-balanced",
-            "--shielded-secure-boot",
-            "--shielded-vtpm",
-            "--shielded-integrity-monitoring",
-            "--labels=ge-managed=true,ge-role=bake",
-            "--metadata=enable-guest-attributes=TRUE",
-            "--metadata-from-file=startup-script=/dev/stdin",
-        ],
-        input=script,
-    )
-    deadline = time.time() + 3600
-    while True:
-        out = run(
-            g
-            + [
-                "compute",
-                "instances",
-                "describe",
-                vm,
-                f"--zone={a.zone}",
-                "--format=json",
-            ]
-        ).stdout
-        state = json.loads(out)["status"]
-        print(f"  {vm}: {state}", flush=True)
-        if state == "TERMINATED":
-            break
-        if time.time() > deadline:
-            sys.exit("bake VM did not shut down within an hour; inspect serial log")
-        time.sleep(20)
+    _run_bake(g, create_vm, script, a.project, a.zone, vm)
     status = subprocess.run(
         g
         + [

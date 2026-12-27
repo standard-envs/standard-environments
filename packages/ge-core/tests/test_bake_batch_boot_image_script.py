@@ -7,7 +7,10 @@ import json
 import re
 import subprocess
 import sys
+from concurrent.futures import Future
 from pathlib import Path
+from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -17,14 +20,40 @@ REF = "us-east1-docker.pkg.dev/p/r/env@sha256:" + "a" * 64
 
 def _load(monkeypatch):
     """Import the script as a module, registered only for the calling test."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import release_report_wait
+
+    monkeypatch.setattr(release_report_wait, "_subscribe", lambda token: _shutdown)
     spec = importlib.util.spec_from_file_location(
         "bake_batch_boot_image", SCRIPTS / "bake_batch_boot_image.py"
     )
+    assert spec and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
     return module
+
+
+def _shutdown(subscription, receive):
+    """Deliver a queued GCE shutdown before the stream closes."""
+    event = {
+        "resource": {
+            "type": "gce_instance",
+            "labels": {"instance_id": "123", "zone": "us-east1-b"},
+        },
+        "protoPayload": {"methodName": "compute.instances.guestTerminate"},
+    }
+    receive(Mock(data=json.dumps(event).encode(), attributes={}))
+    stream: Future[None] = Future()
+    stream.set_result(None)
+    return stream
+
+
+def _vm_result(args):
+    """Return the ID on creation and the stopped resource on describe."""
+    if "instances" in args and "create" in args:
+        return subprocess.CompletedProcess(args, 0, "123\n")
+    return subprocess.CompletedProcess(args, 0, '{"id":"123","status":"TERMINATED"}')
 
 
 def _startup_script(monkeypatch, extra: list[str]) -> str:
@@ -36,9 +65,7 @@ def _startup_script(monkeypatch, extra: list[str]) -> str:
         """Record the startup script of the instance create; report the VM stopped."""
         if kwargs.get("input"):
             seen.append(kwargs["input"])
-        return subprocess.CompletedProcess(
-            args, 0, json.dumps({"status": "TERMINATED"})
-        )
+        return _vm_result(args)
 
     monkeypatch.setattr(module, "run", run)
     monkeypatch.setattr(
@@ -187,9 +214,7 @@ def test_kernel_6_12_flag_installs_backports_kernel_and_allows_zero_refs(monkeyp
         """Record the startup script of the kernel bake; report the VM stopped."""
         if kwargs.get("input"):
             seen.append(kwargs["input"])
-        return subprocess.CompletedProcess(
-            args, 0, json.dumps({"status": "TERMINATED"})
-        )
+        return _vm_result(args)
 
     monkeypatch.setattr(module, "run", run)
     monkeypatch.setattr(
@@ -305,9 +330,7 @@ def test_kernel_6_12_failed_install_exits_nonzero_without_image(
             )
             logged = calls.read_text()
             guest_status = "ok" if "-d ok " in logged else "failed"
-        return subprocess.CompletedProcess(
-            args, 0, json.dumps({"status": "TERMINATED"})
-        )
+        return _vm_result(args)
 
     def get_guest_attribute(args, **_kwargs):
         """Return the guest-attribute status written by the executed startup script."""
@@ -368,9 +391,7 @@ def test_bake_records_recipe_in_image_description_and_rebake_reuses_it(monkeypat
             desc_arg = next(a for a in args if a.startswith("--description="))
             stored_description["value"] = desc_arg.removeprefix("--description=")
             return subprocess.CompletedProcess(args, 0, "")
-        return subprocess.CompletedProcess(
-            args, 0, json.dumps({"status": "TERMINATED"})
-        )
+        return _vm_result(args)
 
     monkeypatch.setattr(module, "run", run)
     monkeypatch.setattr(
@@ -739,9 +760,7 @@ def test_bake_warns_and_omits_description_when_recipe_exceeds_gce_cap(
                 0,
                 json.dumps({"name": "batch-debian-12-official-20261130-00-p01"}),
             )
-        return subprocess.CompletedProcess(
-            args, 0, json.dumps({"status": "TERMINATED"})
-        )
+        return _vm_result(args)
 
     monkeypatch.setattr(module, "run", run)
     monkeypatch.setattr(
@@ -807,9 +826,7 @@ def test_rebake_kernel_only_and_missing_family_error(monkeypatch):
                 else {"name": "ge-batch-kernel-6-12-old", "description": kernel_desc}
             )
             return subprocess.CompletedProcess(args, 0, json.dumps(payload))
-        return subprocess.CompletedProcess(
-            args, 0, json.dumps({"status": "TERMINATED"})
-        )
+        return _vm_result(args)
 
     monkeypatch.setattr(module, "run", run_ok)
     monkeypatch.setattr(
@@ -863,9 +880,7 @@ def test_published_image_is_reported_before_vm_delete_failure(monkeypatch, capsy
             )
         if "instances" in args and "delete" in args:
             raise subprocess.CalledProcessError(1, args, stderr="delete denied")
-        return subprocess.CompletedProcess(
-            args, 0, json.dumps({"status": "TERMINATED"})
-        )
+        return _vm_result(args)
 
     monkeypatch.setattr(module, "run", run)
     monkeypatch.setattr(
@@ -918,9 +933,7 @@ def test_image_name_fits_gce_63_chars_and_the_family_flag_stays_whole(
             )
         if "images" in args and "create" in args:
             created.append(args)
-        return subprocess.CompletedProcess(
-            args, 0, json.dumps({"status": "TERMINATED"})
-        )
+        return _vm_result(args)
 
     monkeypatch.setattr(module, "run", run)
     monkeypatch.setattr(
@@ -976,3 +989,183 @@ def test_failed_docker_pull_cleans_up_registry_credentials_before_shutdown(
     assert logout_idx < shutdown_idx
     assert rm_idx < shutdown_idx
     assert "-d failed " in logged
+
+
+def _bake_args(monkeypatch, *extra):
+    """Set up a normal bake under the operator's active project."""
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "bake",
+            "--project",
+            "p",
+            "--zone",
+            "us-east1-b",
+            "--subnetwork",
+            "s",
+            "--service-account",
+            "sa",
+            "--family",
+            "ge-batch-x",
+            *extra,
+            REF,
+        ],
+    )
+
+
+def test_bake_subscribes_before_creation_and_waits_for_its_vm(monkeypatch):
+    """A fast shutdown must queue before the pull starts, even with concurrent bakes."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    import release_report_wait
+
+    module = _load(monkeypatch)
+    calls = []
+
+    def gcloud(args, **kwargs):
+        """Return a newly created VM and its final status, recording the order."""
+        cmd = args[4:]
+        calls.append(cmd)
+        output = {
+            ("instances", "create"): "123\n",
+            ("instances", "describe"): '{"id":"123","status":"TERMINATED"}',
+            ("instances", "get-guest-attributes"): "ok\n",
+            ("auth", "print-access-token"): "test-token\n",
+        }.get(tuple(cmd[1:3] if cmd[0] == "compute" else cmd[:2]), "{}")
+        return subprocess.CompletedProcess(args, 0, output)
+
+    def wait(subscribe, subscription, answers, timeout):
+        """Offer malformed, foreign and matching shutdown records in delivery order."""
+        calls.append(["pull", subscription])
+        assert timeout == 3600
+        event: dict[str, Any] = {
+            "resource": {
+                "type": "gce_instance",
+                "labels": {"instance_id": "456", "zone": "us-east1-b"},
+            },
+            "protoPayload": {"methodName": "compute.instances.guestTerminate"},
+        }
+        assert not answers("broken", {})
+        assert not answers('{"resource":null}', {})
+        assert not answers(json.dumps(event), {})
+        event["resource"]["labels"]["instance_id"] = "123"
+        event["resource"]["labels"]["zone"] = "us-west1-a"
+        assert not answers(json.dumps(event), {})
+        event["resource"]["labels"]["zone"] = "us-east1-b"
+        assert answers(json.dumps(event), {})
+        event["protoPayload"]["methodName"] = "v1.compute.instances.start"
+        event["operation"] = {"last": True}
+        assert not answers(json.dumps(event), {})
+        event["protoPayload"]["methodName"] = "beta.compute.instances.stop"
+        event["operation"] = {"first": True}
+        assert not answers(json.dumps(event), {})
+        event["operation"] = {"last": True}
+        assert answers(json.dumps(event), {})
+        return json.dumps(event), ""
+
+    monkeypatch.setattr(module.subprocess, "run", gcloud)
+    monkeypatch.setattr(release_report_wait, "_subscribe", lambda token: None)
+    monkeypatch.setattr(release_report_wait, "wait_for_report", wait)
+    _bake_args(monkeypatch)
+    assert module.main() == 0
+    actions = [cmd for cmd in calls if cmd[0] != "auth"]
+    assert actions[1][:3] == ["pubsub", "subscriptions", "create"]
+    assert "--topic=ge-batch-bake-events" in actions[1]
+    subscription = actions[1][3]
+    assert actions[2][:3] == ["compute", "instances", "create"]
+    assert "--format=value(id)" in actions[2]
+    assert actions[3] == ["pull", f"projects/p/subscriptions/{subscription}"]
+    assert [cmd[:3] for cmd in actions[4:] if cmd[0] == "compute"] == [
+        ["compute", "instances", "describe"],
+        ["compute", "instances", "get-guest-attributes"],
+        ["compute", "images", "create"],
+        ["compute", "instances", "delete"],
+    ]
+    assert [cmd for cmd in actions[4:] if cmd[0] == "pubsub"] == [
+        ["pubsub", "subscriptions", "delete", subscription]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("failure", "message", "describes"),
+    [
+        ("vm-create", "instances", 0),
+        ("refused", "denied", 0),
+        ("timeout", "within an hour", 0),
+        ("running", "shutdown", 1),
+        ("replaced", "shutdown", 1),
+        ("failed", "did not report ok", 1),
+        ("missing", "did not report ok", 1),
+    ],
+)
+def test_failed_bake_releases_subscription_and_keeps_disk(
+    monkeypatch, failure, message, describes
+):
+    """A missed event, unconfirmed stop or failed guest cannot publish or delete."""
+    module = _load(monkeypatch)
+    _bake_args(monkeypatch)
+    calls = []
+
+    def gcloud(args, **kwargs):
+        """Vary the VM lifecycle while leaving the subscriber cleanup observable."""
+        cmd = args[4:]
+        calls.append(cmd)
+        if cmd[:3] == ["compute", "instances", "create"] and failure == "vm-create":
+            raise subprocess.CalledProcessError(1, args)
+        if "describe-from-family" in cmd:
+            return subprocess.CompletedProcess(args, 0, "{}")
+        if "describe" in cmd:
+            vm = {
+                "id": "456" if failure == "replaced" else "123",
+                "status": "RUNNING" if failure == "running" else "TERMINATED",
+            }
+            return subprocess.CompletedProcess(args, 0, json.dumps(vm))
+        if "get-guest-attributes" in cmd:
+            status = {"missing": "", "failed": "failed"}.get(failure, "ok")
+            return subprocess.CompletedProcess(args, 0, status)
+        return _vm_result(args)
+
+    monkeypatch.setattr(module.subprocess, "run", gcloud)
+    waiter = module.release_report_wait
+    if failure == "refused":
+        stream: Future[None] = Future()
+        stream.set_exception(PermissionError("denied"))
+        monkeypatch.setattr(waiter, "_subscribe", lambda _: lambda sub, cb: stream)
+    if failure == "timeout":
+        monkeypatch.setattr(waiter, "wait_for_report", lambda *args: (None, ""))
+    with pytest.raises((SystemExit, subprocess.CalledProcessError), match=message):
+        module.main()
+    assert sum("describe" in cmd for cmd in calls) == describes
+    assert not any("images" in cmd and "create" in cmd for cmd in calls)
+    assert not any("instances" in cmd and "delete" in cmd for cmd in calls)
+    created, deleted = [cmd for cmd in calls if cmd[0] == "pubsub"]
+    assert deleted == ["pubsub", "subscriptions", "delete", created[3]]
+
+
+def test_keep_vm_still_cleans_each_subscription_and_warns_on_failure(
+    monkeypatch, capsys
+):
+    """A subscription delete failure names the orphan and preserves publication."""
+    module = _load(monkeypatch)
+    _bake_args(monkeypatch, "--keep-vm")
+    deleted = []
+
+    def gcloud(args, **kwargs):
+        """Fail cleanup of each distinct queue after a successful bake."""
+        if "delete" in args:
+            assert "subscriptions" in args
+            deleted.append(args[-1])
+            raise subprocess.CalledProcessError(1, args, stderr="delete denied")
+        if "get-guest-attributes" in args:
+            return subprocess.CompletedProcess(args, 0, "ok")
+        return _vm_result(args)
+
+    monkeypatch.setattr(module.subprocess, "run", gcloud)
+    assert module.main() == 0
+    assert module.main() == 0
+    assert len(set(deleted)) == 2
+    out, err = capsys.readouterr()
+    assert out.count("boot image: projects/p/global/images/") == 2
+    for name in deleted:
+        assert name in err
+    assert "delete denied" in err
