@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -45,14 +46,15 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import task_reference
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, PhaseManifest
-from ge_core.gcp_batch.start_sh import START_SH_KEY, _write_members
+from ge_core.gcp_batch.start_sh import START_SH_KEY, _restore, _write_members
 from ge_core.harbor.batch_evidence import tree_digest
 from ge_core.harbor.evidence import LOCAL_EVIDENCE_SUBDIR, LOCAL_JOBS_SUBDIR
+from ge_core.harbor.launcher_inputs import FrozenLauncherInputs
 from ge_core.harbor.regrade_policy import (
     SOURCE_AGENT_OUTCOME_UNAVAILABLE,
     SOURCE_AGENT_OUTCOME_UNKNOWN,
 )
-from ge_core.layer_manifest import put_run_tree
+from ge_core.layer_manifest import digest_bytes, put_run_tree
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import RunStatus
 
@@ -322,6 +324,182 @@ async def test_restored_package_digest_matches_disk_restore_and_harbor_packager(
     rebuilt = await expected_source_task_digest(prepared.digest, spec, storage)
     assert rebuilt == vm_digest
     assert rebuilt != prepared.digest
+
+
+@pytest.mark.parametrize(
+    "suffix, ignored", [("json", False), ("toml", False), ("toml", True)]
+)
+async def test_regrade_replays_native_environment_mirrors(
+    tmp_path: Path, suffix: str, ignored: bool
+) -> None:
+    """Replay the frozen native values and the independent ordinary member edits."""
+    if suffix == "json":
+        native = '{"pool":{"a":{"model":"old"},"peer":{"model":"old"}}}'
+        location, name_key = ["pool"], None
+    else:
+        native = (
+            '[[pool]]\nid = "a"\nmodel = "old"\n'
+            '[[pool]]\nid = "peer"\nmodel = "old"\n'
+            '[[pool]]\nid = "review"\nmodel = "old"\n'
+        )
+        location, name_key = ["pool"], "id"
+    filename = f"crew[1].{suffix}"
+    source = f"team/launcher/{filename}"
+    mirror_dir = "tests" if ignored else "environment"
+    mirror = f"team/launcher/task/{mirror_dir}/{filename}"
+    decoy = f"team/launcher/crew1.{suffix}"
+    storage = LocalFileStorage(tmp_path / "cas")
+    files = {source: native, mirror: native, decoy: "decoy"}
+    if ignored:
+        files["team/launcher/task/tests/.harborignore"] = f"crew*.{suffix}\n"
+    prepared = await _store_package(storage, tmp_path, extra_files=files)
+    archive_digest = prepared.stored.digest
+    bundle = tmp_path / "materialized"
+    await storage.materialise_dir(archive_digest, bundle)
+    read = AsyncMock(wraps=storage.get_prefix)
+    storage.get_prefix = read
+    task_id = uuid4()
+    ordinary = {"lead": {"reasoning": None}}
+    config = {
+        "tasks": [{"path": task_reference(archive_digest)}],
+        START_SH_KEY: {"members": ordinary},
+    }
+    rebuilt: dict[str, str] = {}
+    for label in ("omitted", "explicit"):
+        frozen = {
+            "declaration": {
+                "task_id": str(task_id),
+                "archive_digest": archive_digest,
+                "inputs": [
+                    {
+                        "path": source,
+                        "mirrors": [mirror],
+                        "rosters": [
+                            {
+                                "location": location,
+                                "name_key": name_key,
+                                "members": {
+                                    "agent1": {"name": "a", "fields": ["model"]}
+                                },
+                            }
+                        ],
+                    }
+                ],
+            },
+            "members": {"agent1": {"model": "picked"}},
+        }
+        if label == "explicit":
+            config[START_SH_KEY]["launcher_inputs"] = frozen
+        package = _restore(
+            bundle,
+            tmp_path / f"private-{label}",
+            tmp_path / f"jobs-{label}",
+            archive_digest=archive_digest,
+            launcher_inputs=(
+                FrozenLauncherInputs.model_validate(frozen)
+                if label == "explicit"
+                else None
+            ),
+        )
+        _write_members(package, ordinary)
+        reader = json.loads if suffix == "json" else tomllib.loads
+        expected = reader(native)
+        if label == "explicit":
+            target = expected["pool"]["a"] if suffix == "json" else expected["pool"][0]
+            target["model"] = "picked"
+        actual = (package / filename).read_bytes()
+        assert reader(actual.decode()) == expected
+        assert (package / "task" / mirror_dir / filename).read_bytes() == actual
+        assert (package / f"crew1.{suffix}").read_text() == "decoy"
+        spec = source_package_copy(
+            prepared.digest, archive_digest, config, task_id=task_id
+        )
+        digest = await expected_source_task_digest(prepared.digest, spec, storage)
+        assert digest is not None
+        assert digest == "sha256:" + Packager.compute_content_hash(package / "task")[0]
+        rebuilt[label] = digest
+    assert (rebuilt["explicit"] == rebuilt["omitted"]) is ignored
+    reads = [call.args[0] for call in read.await_args_list]
+    assert digest_bytes(native.encode()) in reads
+    assert digest_bytes(b"decoy") not in reads
+    assert (
+        (bundle / source).read_bytes()
+        == (bundle / mirror).read_bytes()
+        == native.encode()
+    )
+
+
+def _native_config(task_id: UUID, archive: str) -> dict[str, Any]:
+    """A frozen native model on an otherwise unedited package launch."""
+    return {
+        "tasks": [{"path": task_reference(archive)}],
+        START_SH_KEY: {
+            "launcher_inputs": {
+                "declaration": {
+                    "task_id": str(task_id),
+                    "archive_digest": archive,
+                    "inputs": [
+                        {
+                            "path": "team/launcher/crew.json",
+                            "rosters": [
+                                {
+                                    "members": {
+                                        "agent1": {"name": "a", "fields": ["model"]}
+                                    }
+                                }
+                            ],
+                        }
+                    ],
+                },
+                "members": {"agent1": {"model": "picked"}},
+            }
+        },
+    }
+
+
+@pytest.mark.parametrize("stale", ["task_id", "archive_digest"])
+async def test_stale_native_binding_does_not_reconstruct_the_source(
+    monkeypatch: pytest.MonkeyPatch, stale: str
+) -> None:
+    """A stale version or archive leaves the source unverified."""
+    task_id = uuid4()
+    archive = "sha256:" + "a" * 64
+    digest = "sha256:" + "b" * 64
+    config = _native_config(task_id, archive)
+    declaration = config[START_SH_KEY]["launcher_inputs"]["declaration"]
+    declaration[stale] = str(uuid4()) if stale == "task_id" else digest
+    spec = source_package_copy(digest, archive, config, task_id=task_id)
+    reconstruct = AsyncMock(return_value=digest)
+    monkeypatch.setattr(regrade, "restored_package_digest", reconstruct)
+    assert await expected_source_task_digest(digest, spec, AsyncMock()) is None
+    reconstruct.assert_not_awaited()
+
+
+async def test_changing_only_a_frozen_native_value_changes_the_ingest_snapshot() -> (
+    None
+):
+    """The locked source comparison sees a new model on the same archive and version."""
+    task_id, job_id = uuid4(), uuid4()
+    archive = "sha256:" + "a" * 64
+    row = SimpleNamespace(
+        task_id=task_id,
+        digest="sha256:" + "b" * 64,
+        archive_digest=archive,
+        harbor_job_config=_native_config(task_id, archive),
+    )
+    session = cast(
+        AsyncSession,
+        SimpleNamespace(
+            execute=AsyncMock(return_value=SimpleNamespace(one_or_none=lambda: row))
+        ),
+    )
+    frozen = await results._read_source_task_identity(session, job_id)
+    row.harbor_job_config[START_SH_KEY]["launcher_inputs"]["members"]["agent1"][
+        "model"
+    ] = "other"
+    current = await results._read_source_task_identity(session, job_id)
+    assert frozen is not None and current is not None
+    assert frozen != current
 
 
 async def test_newly_inserted_member_keys_preserve_order_through_phase_manifest(

@@ -108,7 +108,11 @@ from ge_core.gcp_batch.shape import (
 )
 from ge_core.gcp_batch.start_sh import _write_members
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
-from ge_core.harbor.launcher_inputs import LauncherInputDeclaration
+from ge_core.harbor.launcher_inputs import (
+    FrozenLauncherInputs,
+    LauncherInputDeclaration,
+    render_launcher_inputs,
+)
 from ge_core.harbor.source_approval import approved_team_images
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.layer_manifest import (
@@ -929,39 +933,62 @@ async def restored_package_digest(
     *,
     expected_stored_digest: str,
     members: Mapping[str, Mapping[str, Any]] | None = None,
+    launcher_inputs: FrozenLauncherInputs | None = None,
 ) -> str | None:
-    """Harbor's lock digest for a `start_sh` package's restored copy with *members*,
-    or None when the stored archive fails version or layout checks."""
+    """Rebuild a package copy's lock digest with its ordinary and native selections."""
     overrides = f"{LAUNCHER}/task/"
     held = (f"{overrides}{name}" for name in DIGEST_FILES)
     patterns = ("task.toml", "**/.harborignore", *DIGEST_FILES, *held)
-    async with open_bundle(storage, archive_digest, patterns) as opened:
+    paths = (
+        {
+            path
+            for source in launcher_inputs.declaration.inputs
+            for path in (source.path, *source.mirrors)
+        }
+        if launcher_inputs is not None and any(launcher_inputs.members.values())
+        else set()
+    )
+    async with open_bundle(
+        storage, archive_digest, patterns, expand=(lambda _: paths) if paths else None
+    ) as opened:
         return await asyncio.to_thread(
             _restored_package_digest,
-            opened.entries,
-            opened.files,
+            opened,
+            archive_digest,
             expected_stored_digest,
             members or {},
+            launcher_inputs,
         )
 
 
 def _restored_package_digest(
-    entries: tuple[LayerEntry, ...],
-    files: Mapping[str, bytes],
+    opened: OpenedBundle,
+    archive_digest: str,
     expected_stored_digest: str,
     members: Mapping[str, Mapping[str, Any]],
+    launcher_inputs: FrozenLauncherInputs | None,
 ) -> str | None:
     """Compute the expected VM task digest from a stored package's manifest entries."""
-    stored_tree = ManifestTree(entries, files)
-    if harbor_content_digest(stored_tree.root) != expected_stored_digest:
+    if harbor_content_digest(opened.root) != expected_stored_digest:
         return None
-    if not (stored_tree.root / LAUNCHER / "start.sh").is_file():
+    if not (opened.root / LAUNCHER / "start.sh").is_file():
         return None
-    if "task.toml" not in files:
+    if "task.toml" not in opened.files:
         return None
     restored_entries, restored_files = _remap_package_entries(
-        entries, files, strict=True
+        opened.entries, opened.files, strict=True
     )
+    edits: dict[str, bytes] = {}
+    if launcher_inputs is not None:
+        native = render_launcher_inputs(
+            opened.root,
+            launcher_inputs.declaration,
+            task_id=launcher_inputs.declaration.task_id,
+            archive_digest=archive_digest,
+            members=launcher_inputs.member_values(),
+        )
+        if native:
+            _, edits = _remap_package_entries(opened.entries, native, strict=True)
     task = authored_package_task(restored_files["task.toml"])
     if members:
         roster_tree = ManifestTree(
@@ -973,9 +1000,8 @@ def _restored_package_digest(
         )
         _write_members(cast(Path, roster_tree.root), members)
         task = roster_tree.edits.get("task/task.toml", task)
-    tree = _without_hidden(
-        ManifestTree(restored_entries, restored_files, {"task.toml": task})
-    )
+    edits["task.toml"] = task
+    tree = _without_hidden(ManifestTree(restored_entries, restored_files, edits))
     return _outer_digest(tree.root, _manifest_file_digest(tree), ROOT_FILES)
 
 
@@ -1003,7 +1029,12 @@ def _without_hidden(tree: ManifestTree) -> ManifestTree:
     # task made to be slow, and this runs off the event loop.
     ignores = HarborIgnore(tree.root)
     kept = (e for e in tree.entries if not ignores.excludes(tree.root / e.path))
-    return replace(tree, entries=tuple(kept))
+    edits = {
+        path: data
+        for path, data in tree.edits.items()
+        if not ignores.excludes(tree.root / path)
+    }
+    return replace(tree, entries=tuple(kept), edits=edits)
 
 
 def _folder_checksum(tree: ManifestTree) -> str:

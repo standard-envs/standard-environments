@@ -65,3 +65,7 @@ The helper places the completed copy at `private/content` for restoration. An em
 selection leaves the copied files untouched. The Batch agent VM uses the helper before
 restoration for native declarations and named model and reasoning in `start_sh.launcher_inputs`.
 Actual consumption requires evidence from the package's launcher.
+
+Regrade verifies the frozen declaration against the source version and archive. It renders
+the prefetched native files, remaps the edits into the restored task and uses Harbor's
+file selection to reconstruct the source lock digest.

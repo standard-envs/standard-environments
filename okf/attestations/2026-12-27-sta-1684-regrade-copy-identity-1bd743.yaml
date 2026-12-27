@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0104-read-declared-launcher-inputs.md"
+  by: "codex/sta-1684-integrated-copy-identity"
+  at: "2026-12-27T09:39:06.023595Z"
+  kind: reread
+  status: pass
+  method: "Read the native regrade paragraphs against source_package_copy, expected_source_task_digest, restored_package_digest, _without_hidden and the ingest source snapshot. Other sections were outside this reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1684-integrated-copy-identity"
+  at: "2026-12-27T09:39:06.023595Z"
+  kind: reread
+  status: pass
+  method: "Read the native regrade paragraphs against source_package_copy, expected_source_task_digest, restored_package_digest, _without_hidden and the ingest source snapshot. Other sections were outside this reread."
