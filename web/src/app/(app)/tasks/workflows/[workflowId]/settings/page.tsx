@@ -1,5 +1,6 @@
 import { Failure } from "@/components/workflow-refinement";
 
+import { canonicalUuid } from "../../workflow-addresses";
 import { resolveSettingsLane } from "../../workflow-lane-name";
 import { WorkflowSettingsView } from "./workflow-settings";
 
@@ -19,5 +20,5 @@ export default async function WorkflowSettingsPage({ params, searchParams }: {
       </div>
     );
   }
-  return <WorkflowSettingsView workflowId={workflowId} lane={resolved.lane} />;
+  return <WorkflowSettingsView workflowId={canonicalUuid(workflowId)} lane={resolved.lane} />;
 }

@@ -6,9 +6,10 @@ import * as analysesApi from "@/data/analyses-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
-import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 
 import { keepDraft, restoreDraft, untouched } from "./refine-draft";
+import RefinePage from "./page";
 import { RefineFormView } from "./refine-form";
 
 const push = vi.hoisted(() => vi.fn());
@@ -36,11 +37,12 @@ type Reply = { status: number; body: object } | Error | DOMException;
 function renderForm(answers: Reply[] = [], {
   links = { repository: null, lane_repositories: { mac: MAC_REPO } } as Links,
   runs = [run("mac")],
+  page = <RefineFormView workflowId={WF} draftWorkflowId={WF} />,
 } = {}) {
   const sent: Record<string, unknown>[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), "http://fixture").pathname;
-    if (path.endsWith(`/trace-folders/${WF}`)) {
+    if (path.toLowerCase().endsWith(`/trace-folders/${WF}`)) {
       const refinement = identityStore.getSnapshot().userId === USER
         ? links
         : { repository: null, lane_repositories: { mac: { ...MAC_REPO, source_id: null } } };
@@ -54,10 +56,10 @@ function renderForm(answers: Reply[] = [], {
     if (next instanceof Error || next instanceof DOMException) throw next;
     return Response.json(next.body, { status: next.status });
   }));
-  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs);
+  const readRuns = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs);
   const { client, Wrapper } = liveWrapper();
-  render(<RefineFormView workflowId={WF} />, { wrapper: Wrapper });
-  return { client, sent };
+  render(page, { wrapper: Wrapper });
+  return { client, readRuns, sent };
 }
 
 /** Choose the exact lane's finished run in the real form. */
@@ -81,6 +83,29 @@ afterEach(() => {
   window.sessionStorage.clear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("refreshes the picker on an uppercase workflow link and keeps its existing draft", async () => {
+  const workflowId = WF.toUpperCase();
+  const kept = keepDraft(USER, workflowId, { ...untouched(), goal: "Prior draft" });
+  const page = await RefinePage({ params: Promise.resolve({ workflowId }) });
+  const { client, readRuns } = renderForm([], { page });
+  expect(await screen.findByLabelText("Goal")).toHaveValue("Prior draft");
+  await screen.findByRole("option", { name: /nightly/ });
+  await act(async () => markReady(["gateway_calls:" + USER, "trace_folder:" + WF]));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+
+  const before = readRuns.mock.calls.length;
+  const next = { ...run("mac"), folder: "Named%2FRun", name: "New run" };
+  readRuns.mockResolvedValue([next]);
+  await act(async () => emitChange(["trace_folder:f0000000-0000-4000-8000-000000000099"]));
+  expect(readRuns).toHaveBeenCalledTimes(before);
+  await act(async () => emitChange(["trace_folder:" + WF]));
+  expect(readRuns).toHaveBeenCalledTimes(before + 1);
+  expect(readRuns).toHaveBeenLastCalledWith(WF, undefined, expect.any(AbortSignal));
+  expect(await screen.findByRole("option", { name: /New run/ })).toHaveValue(JSON.stringify(["mac", next.folder]));
+  type("Goal", "Edited draft");
+  expect(restoreDraft(USER, workflowId)).toMatchObject({ id: kept.id, goal: "Edited draft" });
 });
 
 it("keeps Start off until there is a run, and a goal or what went wrong", async () => {

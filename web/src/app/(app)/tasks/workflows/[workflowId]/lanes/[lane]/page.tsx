@@ -1,5 +1,6 @@
 import { Failure } from "@/components/workflow-refinement";
 
+import { canonicalUuid } from "../../../workflow-addresses";
 import { resolvePathLane } from "../../../workflow-lane-name";
 import { WorkflowLaneView } from "./lane-page";
 
@@ -23,5 +24,5 @@ export default async function WorkflowLanePage({
       </div>
     );
   }
-  return <WorkflowLaneView workflowId={workflowId} lane={canonical} />;
+  return <WorkflowLaneView workflowId={canonicalUuid(workflowId)} lane={canonical} />;
 }

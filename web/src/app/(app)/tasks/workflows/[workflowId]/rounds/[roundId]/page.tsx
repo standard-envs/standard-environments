@@ -1,4 +1,4 @@
-import { REFINEMENTS_PLAN_SOURCE } from "../../../workflow-addresses";
+import { canonicalUuid, REFINEMENTS_PLAN_SOURCE } from "../../../workflow-addresses";
 import { PlanPageView } from "./plan-page";
 
 /** The page of one refinement round's plan. */
@@ -10,5 +10,5 @@ export default async function PlanPage({
   searchParams: Promise<{ from?: string | string[] }>;
 }) {
   const [{ workflowId, roundId }, { from }] = await Promise.all([params, searchParams]);
-  return <PlanPageView workflowId={workflowId} roundId={roundId} fromRefinements={from === REFINEMENTS_PLAN_SOURCE} />;
+  return <PlanPageView workflowId={canonicalUuid(workflowId)} roundId={roundId} fromRefinements={from === REFINEMENTS_PLAN_SOURCE} />;
 }

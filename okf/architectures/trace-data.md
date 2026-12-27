@@ -63,6 +63,14 @@ sources:
   - resource: "web/src/components/agent-traces.tsx"
   - resource: "web/src/components/workflow-lane-row.tsx"
   - resource: "web/src/components/workflow-proxy-line.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/workflow-addresses.ts"
+  - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/page.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/settings/page.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/runs/[runId]/page.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/rounds/[roundId]/page.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/refine/page.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/rounds/[roundId]/eval/page.tsx"
+  - resource: "web/src/app/(app)/tasks/refinement-sessions/[workflowId]/runs/[runId]/page.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-agent.tsx"
   - resource: "web/src/components/workflow-manage.tsx"
@@ -77,6 +85,7 @@ sources:
   - resource: "services/worker/src/ge_worker/workflows/trace_conversion.py"
 covers:
   - "web/src/components/workflow-lane-row.test.tsx"
+  - "web/src/app/(app)/tasks/workflows/workflow-route-ids.test.tsx"
   - "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.test.tsx"
   - "web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.test.tsx"
   - "packages/ge-core/tests/test_trace_convert.py"
@@ -948,11 +957,12 @@ omitted or `group`-only, with no extra settings requests (STA-1699). Level 2 lis
 and keeping an off lane visible under `HideOffLanes` whenever `has_open_run` is true so an older
 open run is never hidden behind an ended newest run),
 any service-only lane when refinement is set, and uploaded `TraceGroupRow`s at the foot (still
-rendered while lanes load or fail). `WorkflowPageView` canonicalizes uppercase workflow UUID
-route params via `canonicalUuid` (`workflow-lane-order.ts`, keeping non-UUID identifiers and
-lane names exact) for `WorkflowFolder` and derives child workflow IDs from `folder.folder_id`
-so cache keys, links, live subjects, and `recordsOf` stay aligned without altering `WorkflowFolder`
-or `recordsOf` for other routes. When workflow detail supplies `ordering` on lanes (STA-1707),
+rendered while lanes load or fail). The workflow overview, lane, settings, plan, custom refine, eval and
+both run pages use `canonicalUuid` (`workflow-addresses.ts`) on the workflow route UUID before building cache
+keys and live subjects (STA-1728). Both run pages also apply it to the run UUID. The helper preserves
+non-UUID strings. Lane names, round IDs, session selections and the two forms' draft slots keep their
+existing inputs. The overview derives the workflows of its children from `folder.folder_id`.
+When workflow detail supplies `ordering` on lanes (STA-1707),
 `orderWorkflowLanes` (`workflow-lane-order.ts`) applies hosted `activityMs` only to an exact
 workflow (UUID-case-normalized via `canonicalUuid`), lane, newest ended run folder,
 `canonicalUuid`-matched `run_id`, and normalized exact save instant match (preserving

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
-import { installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import WorkflowSettingsPage from "./page";
 
@@ -187,24 +187,24 @@ function installFolder(
   owner = OWNER,
   refinement: tracesApi.TraceFolderDetail["refinement"] = { repository: null },
 ) {
-  return vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async (folderId) => ({
-    folder_id: folderId,
+  return vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
+    folder_id: WF,
     owner_id: owner,
     name: "Refactors",
     created_at: "2026-12-04T10:00:00Z",
     groups: [],
     refinement,
-  }));
+  });
 }
 
 /** Render the standalone async page component inside the live stream wrapper. */
-async function renderRoute(searchParams: { lane?: string | string[] }) {
-  const { Wrapper } = liveWrapper();
+async function renderRoute(searchParams: { lane?: string | string[] }, workflowId = WF) {
+  const { client, Wrapper } = liveWrapper();
   const element = await WorkflowSettingsPage({
-    params: Promise.resolve({ workflowId: WF }),
+    params: Promise.resolve({ workflowId }),
     searchParams: Promise.resolve(searchParams),
   });
-  return render(element, { wrapper: Wrapper });
+  return { ...render(element, { wrapper: Wrapper }), client };
 }
 
 beforeEach(() => {
@@ -269,6 +269,27 @@ it("loads and saves the canonical lane for a single padded valid name", async ()
   );
   await waitFor(() => expect(box).toHaveValue("4"));
   expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+});
+
+it("updates the shared settings page at an uppercase workflow link after ready", async () => {
+  const readFolder = installFolder(READER);
+  const made = installService({ owned: false });
+  const lane = "Ops%2FMac";
+  const subject = "trace_folder:" + WF;
+  const { client } = await renderRoute({ lane }, WF.toUpperCase());
+  const card = await screen.findByRole("region", { name: "Loop settings for " + lane });
+  expect(await within(card).findByText("Synthetic workflow note.")).toBeInTheDocument();
+  await act(async () => markReady([subject, "refinement:" + WF]));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+
+  const before = readFolder.mock.calls.length;
+  await act(async () => emitChange(["trace_folder:f0000000-0000-4000-8000-000000000099"]));
+  expect(readFolder).toHaveBeenCalledTimes(before);
+  await act(async () => emitChange([subject]));
+  expect(readFolder).toHaveBeenCalledTimes(before + 1);
+  expect(readFolder).toHaveBeenLastCalledWith(WF, expect.any(AbortSignal));
+  expect(made.reads).toContain(SAVE + "?lane=Ops%252FMac");
+  expect(within(card).queryByRole("textbox")).toBeNull();
 });
 
 it("keeps a shared reader read-only on a padded valid lane", async () => {

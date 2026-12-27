@@ -94,7 +94,12 @@ function restore(slot: string): Kept {
 }
 
 /** The page that starts an eval of one round, for its workflow's owner. */
-export function EvalFormView({ workflowId, roundId }: { workflowId: string; roundId: string }) {
+export function EvalFormView({ workflowId, draftWorkflowId, roundId }: {
+  workflowId: string;
+  /** The workflow ID as written in the link that opened the draft. */
+  draftWorkflowId: string;
+  roundId: string;
+}) {
   return (
     <WorkflowFolder workflowId={workflowId}>
       {(folder, userId, failed) => (
@@ -102,7 +107,14 @@ export function EvalFormView({ workflowId, roundId }: { workflowId: string; roun
           {failed}
           {folder.owner_id === userId ? (
             <SwitchedOn plugin="eval-creator">
-              <EvalLoad key={`${userId} ${roundId}`} userId={userId} workflowId={workflowId} roundId={roundId} workflowName={folder.name} />
+              <EvalLoad
+                key={`${userId} ${draftWorkflowId} ${roundId}`}
+                userId={userId}
+                workflowId={workflowId}
+                draftWorkflowId={draftWorkflowId}
+                roundId={roundId}
+                workflowName={folder.name}
+              />
             </SwitchedOn>
           ) : (
             <div className="p-4">
@@ -118,13 +130,14 @@ export function EvalFormView({ workflowId, roundId }: { workflowId: string; roun
 interface Place {
   readonly userId: string;
   readonly workflowId: string;
+  readonly draftWorkflowId: string;
   readonly roundId: string;
   readonly workflowName: string;
 }
 
 /** The form once what it starts from is read, or why it can't be shown. */
 function EvalLoad(place: Place) {
-  const { userId, workflowId, roundId, workflowName } = place;
+  const { userId, workflowId, draftWorkflowId, roundId, workflowName } = place;
   const formKey = refinementKeys.evalForm(userId, workflowId, roundId);
   const form = useQuery({ queryKey: formKey, queryFn: ({ signal }) => fetchEvalForm(workflowId, roundId, signal) });
   // The round says which lane it is of, whose settings and saved sign-ins the form starts from.
@@ -169,6 +182,7 @@ function EvalLoad(place: Place) {
     <Form
       userId={userId}
       workflowId={workflowId}
+      draftWorkflowId={draftWorkflowId}
       roundId={roundId}
       workflowName={workflowName}
       lane={lane}
@@ -233,14 +247,14 @@ function listed(items: readonly string[]): string {
 }
 
 /** The form: what is picked and typed, what is still missing, and the start. */
-function Form({ userId, workflowId, roundId, workflowName, lane, form, agentSetting, credentials }: Place & {
+function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane, form, agentSetting, credentials }: Place & {
   lane: string;
   form: EvalForm;
   /** The workflow's agent setting, at the round's level. */
   agentSetting: RefinementSetting | undefined;
   credentials: RefinementCredentials;
 }) {
-  const slot = `ge.eval-form.v1:${userId}:${workflowId}:${roundId}`;
+  const slot = `ge.eval-form.v1:${userId}:${draftWorkflowId}:${roundId}`;
   const [kept, setKept] = useState(() => restore(slot));
   // Review note: React may run this updater twice, and `restore` as an initializer. The updater writes the
   // same text to the same key again, and a second `restore` reads what the first one stored.

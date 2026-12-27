@@ -1,0 +1,28 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1728"
+  at: "2026-12-27T07:03:06.892335Z"
+  kind: reread
+  status: pass
+  method: "Read the Tasks Agent traces subsections against tasks.json and the affected route pages."
+  details: "The guide explains how letter case in workflow and run UUIDs affects saved links and live updates."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1728"
+  at: "2026-12-27T07:03:08.624550Z"
+  kind: reread
+  status: pass
+  method: "Read workflow navigation and live reads against the seven route pages, workflow-addresses, workflow-lane-order, the round parser and draft slot code."
+  details: "Route UUIDs are canonicalized before cache keys and live subscriptions are built. Lane names, form draft slots, round IDs and session selectors keep their existing inputs."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1728"
+  at: "2026-12-27T07:03:10.577833Z"
+  kind: reread
+  status: pass
+  method: "Read the workflow subject kinds and ready-frame description against live_changes.readable_subjects, LiveEvents subject matching and the route consumers."
+  details: "Direct workflow routes now subscribe using the canonical UUID form already emitted by the live stream."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1728"
+  at: "2026-12-27T07:08:35.207762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched its live-events source reference and read its Live subjects section. Did not reread the persistence, media or document API sections against code."
+  details: "The upstream live-events note changes workflow UUID matching. Its docs and docs_drafts subjects are outside the route change."

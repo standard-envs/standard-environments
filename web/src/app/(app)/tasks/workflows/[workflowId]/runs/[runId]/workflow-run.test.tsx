@@ -22,11 +22,15 @@ import {
   emitChange,
   installFakeEventSource,
   liveWrapper,
+  markReady,
   streamSubjects,
 } from "@/lib/live-events.test-support";
 import type { ModuleHostProps } from "@/modules/host";
 import { formatViewerTimestamp } from "@/lib/utils";
 
+import CollectedRunPage from "../../../../refinement-sessions/[workflowId]/runs/[runId]/page";
+
+import WorkflowRunPage from "./page";
 import {
   pickDefaultSessionId,
   sessionRows,
@@ -135,6 +139,56 @@ it("keeps orphan subagents at top level and tolerates cycles iteratively", () =>
     LEAD_SESSION_ID,
     OTHER_SESSION_ID,
   ]);
+});
+
+it.each([
+  { source: "workflow", route: WorkflowRunPage, collected: false },
+  { source: "collected", route: CollectedRunPage, collected: true },
+])("refreshes a direct $source run link after ready with its literal session selection", async ({ route, collected }) => {
+  const workflowId = "abc00000-0000-4000-8000-000000000001";
+  const runId = "def00000-0000-4000-8000-000000000002";
+  const runSubject = "trace_run:" + runId;
+  const sessionPath = "/workflows/" + workflowId + "/sessions/" + SUB_SESSION_ID + "/stream";
+  const runPath = "/workflows/" + workflowId + "/runs/" + runId;
+  const sse = openableSse();
+  const fixture = makeRun({
+    run_id: runId,
+    workflow_id: workflowId,
+    sessions: [makeSession({ run_id: runId }), makeSession({ run_id: runId, session_id: SUB_SESSION_ID })],
+  });
+  let name = "Original run";
+  const fetch = vi.fn(async (url: string) => {
+    const path = new URL(url, "http://fixture").pathname.replace(/^\/api\/ge/, "");
+    if (path.toLowerCase() === runPath) return Response.json({ ...fixture, name });
+    if (path.toLowerCase() === sessionPath) return sse.response;
+    if (path.toLowerCase() === "/trace-folders/" + workflowId) {
+      return Response.json({ folder_id: workflowId, name: "Workflow", owner_id: "another-user", groups: [], refinement: null, created_at: fixture.started_at });
+    }
+    throw new Error("Unexpected fixture request: " + path);
+  });
+  vi.stubGlobal("fetch", fetch);
+  const page = await route({
+    params: Promise.resolve({ workflowId: workflowId.toUpperCase(), runId: runId.toUpperCase() }),
+    searchParams: Promise.resolve({ session: SUB_SESSION_ID }),
+  });
+  const { client, Wrapper } = liveWrapper();
+  render(page, { wrapper: Wrapper });
+  expect(await screen.findByRole("heading", { name: name })).toBeInTheDocument();
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.toLowerCase().endsWith(sessionPath))).toBe(true));
+  await act(async () => markReady([runSubject]));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+
+  const before = fetch.mock.calls.length;
+  name = "Updated run";
+  await act(async () => emitChange(["trace_run:00000000-0000-4000-8000-000000000099"]));
+  expect(fetch).toHaveBeenCalledTimes(before);
+  await act(async () => emitChange([runSubject]));
+  expect(fetch).toHaveBeenCalledTimes(before + 1);
+  expect(fetch.mock.lastCall?.[0]).toMatch(new RegExp(runPath + "$"));
+  expect(await screen.findByRole("heading", { name })).toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith(sessionPath))).toHaveLength(1);
+  expect(fetch.mock.calls.some(([url]) => url.endsWith("/trace-folders/" + workflowId))).toBe(!collected);
+  expect(screen.queryByRole("button", { name: "End run" })).toBeNull();
 });
 
 it("renders running state, source_url link, structured steps, and updates URL", async () => {

@@ -7,8 +7,9 @@ import * as analysesApi from "@/data/analyses-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
-import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
+import PlanPage from "./page";
 import { PlanPageView } from "./plan-page";
 
 // The page pushes an address after a send; `plan-actions.test.tsx` watches which.
@@ -113,7 +114,7 @@ function app(first: Answer = { body: roundDoc() }) {
     const { pathname } = new URL(String(input), "http://localhost");
     const base = `/refinement/workflows/${WF}/rounds/${ROUND}`;
     let answer: Answer;
-    if (pathname.endsWith(base) && (init?.method ?? "GET") === "GET") {
+    if (pathname.toLowerCase().endsWith(base) && (init?.method ?? "GET") === "GET") {
       made.reads += 1;
       answer = await made.read;
     } else if (pathname.endsWith(`${base}/comments`) && init?.method === "POST") {
@@ -182,6 +183,29 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+});
+
+it("refreshes the shared round at an uppercase workflow link on its named notice", async () => {
+  const made = app({ body: roundDoc({ texts: [planText("Original plan.")] }) });
+  folder({ owner: "someone else" });
+  const page = await PlanPage({
+    params: Promise.resolve({ workflowId: WF.toUpperCase(), roundId: ROUND }),
+    searchParams: Promise.resolve({ from: "refinements" }),
+  });
+  const { client, Wrapper } = liveWrapper();
+  render(page, { wrapper: Wrapper });
+  expect(await screen.findByText("Original plan.")).toBeInTheDocument();
+  await act(async () => markReady(["trace_folder:" + WF, NOTICE]));
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+
+  const before = made.reads;
+  made.read = { body: roundDoc({ texts: [planText("Updated plan.")] }) };
+  await act(async () => emitChange([NOTICE.replace(WF, "f0000000-0000-4000-8000-000000000099")]));
+  expect(made.reads).toBe(before);
+  await act(async () => emitChange([NOTICE]));
+  expect(made.reads).toBe(before + 1);
+  expect(await screen.findByText("Updated plan.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Comment/ })).toBeNull();
 });
 
 // Break: a box fed from the server's data, or rows rebuilt for a new version.
