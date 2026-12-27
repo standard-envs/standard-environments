@@ -120,7 +120,7 @@ it.each([
   ];
   const row = mount(doc);
   expect(within(row).getByText(label)).toBeVisible();
-  expect(row).not.toHaveTextContent(/private error|Opening the PR/);
+  expect(row).not.toHaveTextContent(/private error|Opening the PR|PR status unconfirmed/);
   expect(Array.from(row.querySelectorAll("time"), (el) => el.dateTime)).toEqual(time ? [saved, time] : [saved]);
   if (time) expect(row).toHaveTextContent(`${verb} ${formatViewerTimestamp(time)}`);
 });
@@ -133,7 +133,8 @@ it.each([false, true])("keeps a completed build time with a pending PR and lane 
   round.stages[2].status = "running";
   const row = mount(doc, lane, linked);
   expect(row).toHaveTextContent(`Build ended ${formatViewerTimestamp(buildEnd)}`);
-  expect(Boolean(within(row).queryByText("Opening the PR"))).toBe(linked);
+  expect(Boolean(within(row).queryByText("PR status unconfirmed"))).toBe(linked);
+  expect(row).not.toHaveTextContent(/Opening the PR|Pull request running/);
 });
 
 it("shows the service-only selection across offsets and prefers an import to the old round", () => {

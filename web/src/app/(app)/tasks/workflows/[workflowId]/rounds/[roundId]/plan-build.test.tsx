@@ -335,3 +335,12 @@ it("gives someone who only reads the card and no button", async () => {
   expect(within(build).queryByRole("button")).toBeNull();
   expect(made.offers).toBe(0);
 });
+
+// Break: Pull request running implies an active GitHub operation when no PR result is recorded.
+it("labels a running pull request step unconfirmed on Build", async () => {
+  const made = app({ status: "pr_opening", steps: ["done", "done", "running"], pull: null });
+  made.doc.rounds[0].stages[2].started_at = null;
+  const build = await card();
+  expect(within(build).getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
+  expect(build).not.toHaveTextContent(/Opening the PR|Pull request running/);
+});

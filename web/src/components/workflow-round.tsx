@@ -13,7 +13,7 @@ const ROUND_WORDS: Readonly<Record<string, string>> = {
   plan_in_master: "Plan done · in the master plan",
   build_queued: "Build queued",
   building: "Building",
-  pr_opening: "Opening the PR",
+  pr_opening: "PR status unconfirmed",
   pr_opened: "PR opened",
   built: "Built",
   not_published: "Not published",
@@ -38,9 +38,11 @@ export function RoundChip({ status }: { status: string }) {
 const STAGE_NAMES: Readonly<Record<string, string>> = { plan: "Plan", build: "Build", pull_request: "Pull request" };
 const STAGE_COLORS: Readonly<Record<string, string>> = { done: "text-ok", running: "text-accent", failed: "text-err" };
 
-/** One step in words: its state, and since when it runs or when it ended. */
+/** One step in words: its state (unconfirmed for running pull requests), and its time if recorded. */
 function stageWords({ label, status, startedAt, endedAt }: RefinementStage): string {
-  const words = `${STAGE_NAMES[label] ?? label} ${status}`;
+  const words = label === "pull_request" && status === "running"
+    ? "Pull request status unconfirmed"
+    : `${STAGE_NAMES[label] ?? label} ${status}`;
   if (status === "running") return startedAt ? `${words}, started ${formatRelative(startedAt)}` : words;
   return endedAt ? `${words} ${formatRelative(endedAt)}` : words;
 }

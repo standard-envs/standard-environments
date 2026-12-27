@@ -640,3 +640,28 @@ it("restores the unstarted empty message when a live refresh clears picked plans
   expect(within(await card()).queryByRole("status")).toBeNull();
   expect(await card()).toHaveTextContent("Group 3, gathering. Nothing is in yet. It takes each lane's next run.");
 });
+
+it("shows unconfirmed PR wording on a master while keeping recorded PR labels", async () => {
+  show({
+    rounds: [
+      master("m1", 1, [], {
+        created_at: ago(60),
+        status: "pr_opened",
+        stages: [stage("plan", 1, "done", ago(55)), stage("build", 2, "done", ago(50)), stage("pull_request", 3, "done", ago(45))],
+      }),
+      master("m2", 2, [], {
+        created_at: ago(10),
+        status: "pr_opening",
+        stages: [stage("plan", 1, "done", ago(8)), stage("build", 2, "done", ago(5)), stage("pull_request", 3, "running")],
+      }),
+    ],
+  });
+  const shown = await card();
+  expect(within(shown).getByText("PR status unconfirmed")).toHaveClass("text-accent");
+  expect(within(shown).getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
+  expect(shown).not.toHaveTextContent(/Opening the PR|Pull request running/);
+  await userEvent.click(within(shown).getByText("1 earlier master"));
+  expect(within(shown).getByText("PR opened")).toHaveClass("text-ok");
+  await userEvent.click(within(shown).getByRole("button", { name: "Plan the master again…" }));
+  expect(shown).toHaveTextContent("It already has a pull request");
+});

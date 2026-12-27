@@ -882,7 +882,7 @@ it.each([
   ["plan_in_master", "Plan done · in the master plan", "text-ok"],
   ["build_queued", "Build queued", "text-accent"],
   ["building", "Building", "text-accent"],
-  ["pr_opening", "Opening the PR", "text-accent"],
+  ["pr_opening", "PR status unconfirmed", "text-accent"],
   ["pr_opened", "PR opened", "text-ok"],
   ["built", "Built", "text-ok"],
   ["plan_failed", "Plan failed", "text-err"],
@@ -894,6 +894,21 @@ it.each([
   setup({ setUp: true });
   const chip = await within(await screen.findByRole("listitem", { name: "nightly" })).findByText(words);
   expect(chip).toHaveClass(tone);
+});
+
+it("labels pr_opening and running pull_request unconfirmed on a lane run", async () => {
+  service(doc({
+    runs: [record("nightly", { refined: true, refined_by: "loop", rounds: ["r1"], round: "r1" })],
+    rounds: [round("r1", {
+      status: "pr_opening",
+      stages: [stage("plan", 1, "done", undefined, ago(10)), stage("build", 2, "done", undefined, ago(5)), stage("pull_request", 3, "running")],
+    })],
+  }));
+  setup({ setUp: true });
+  const row = await screen.findByRole("listitem", { name: "nightly" });
+  expect(await within(row).findByText("PR status unconfirmed")).toHaveClass("text-accent");
+  expect(within(row).getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
+  expect(row).not.toHaveTextContent(/Opening the PR|Pull request running/);
 });
 
 it("shows why a round failed, folds earlier rounds, renders board errors, shows all-zero grade tables, and hides absent reads", async () => {

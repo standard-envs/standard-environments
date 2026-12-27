@@ -987,7 +987,11 @@ app time intact. An unknown round status adds no chip or step time.
 A waiting or skipped build leaves the plan as the step. Running, done and failed steps use
 the end time or, if absent, the start time. The row shows valid times in the viewer’s time
 zone and omits times for queued steps.
-The row keeps `Built` and `Not published` and hides `Opening the PR` on unlinked lanes.
+The row keeps `Built` and `Not published` and hides `PR status unconfirmed` on unlinked lanes.
+In `workflow-round.tsx`, `pr_opening` reads `PR status unconfirmed` and a `running`
+`pull_request` step reads `Pull request status unconfirmed` (keeping `accent` styling and any
+recorded `started_at` time), because the build finished with no recorded pull request result
+(STA-1730).
 
 The Workflows overview shows the signed-in viewer's **CLI proxy / API keys** line even
 when every workflow is shared with them (STA-1646). On a workflow's lane list and each
