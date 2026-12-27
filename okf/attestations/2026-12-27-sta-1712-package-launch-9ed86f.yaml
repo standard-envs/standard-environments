@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1712-package-launch"
+  at: "2026-12-27T04:42:51.776125Z"
+  kind: reread
+  status: pass
+  method: "Checked the two edited grading passages against _build_frozen_grading_replacement, both routes, add_judge_to_run_group and retry_grading_job. Other sections were outside this check."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1712-package-launch"
+  at: "2026-12-27T04:42:54.142690Z"
+  kind: reread
+  status: pass
+  method: "Read the Add a judge access and balance passages against can_see_run_group at the call site, the organization loop, checked_organizations and the two payer tests. Other sections were outside this check."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1712-package-launch"
+  at: "2026-12-27T04:42:55.952504Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Add a judge, additional gradings, _build_frozen_grading_replacement, version_admission and start_sh. No matching passage. The rest of each note was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1712-package-launch"
+  at: "2026-12-27T04:42:55.952504Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Add a judge, additional gradings, _build_frozen_grading_replacement, version_admission and start_sh. No matching passage. The rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1712-package-launch"
+  at: "2026-12-27T04:42:55.952504Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Add a judge, additional gradings, _build_frozen_grading_replacement, version_admission and start_sh. No matching passage. The rest of each note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1712-package-launch"
+  at: "2026-12-27T04:42:55.952504Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Add a judge, additional gradings, _build_frozen_grading_replacement, version_admission and start_sh. No matching passage. The rest of each note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1712-package-launch"
+  at: "2026-12-27T04:42:55.952504Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Add a judge, additional gradings, _build_frozen_grading_replacement, version_admission and start_sh. No matching passage. The rest of each note was not read."

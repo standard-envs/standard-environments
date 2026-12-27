@@ -1414,7 +1414,10 @@ since in production they were mostly quotas that reset hours later.
   dataset's or a comparison's group, the root's own version (`_regrade_versions`). That
   rule covers slots that kept a trial: a GCP Batch slot whose job failed at grading and
   kept its output but no trial regrades on the slot's own version in every group
-  (`_build_frozen_grading_replacement` on the slot's `task_id`). The group row's Regrade
+  (`_build_frozen_grading_replacement` on the slot's `task_id`). This replacement
+  keeps the source agent job ID and the retained output path. It drops `start_sh`,
+  `agents` and `n_attempts` from its copy of the job config.
+  The group row's Regrade
   line says "on the newest version" only when the retry state's `regrade_on_newest` is
   true (`_grades_newest_members`): each slot Regrade offers grades the same version
   as the newest member of its `org/name` in the group's benchmark, whoever may run that
@@ -2000,6 +2003,10 @@ another request`). Anyone who can read the group adds a judge (`can_see_run_grou
 submitter, an admin, a benchmark share or a member of its shared organization, the rule
 `read_run_group` applies); a caller who
 cannot read it gets 404.
+
+Add a judge passes the trial's `task_id` and the same `sandbox.version_admission`
+callback as group Regrade to `retry_grading_job`. A `JobSubmissionRefused` from
+admission counts against that trial. A dry run or a replay queues no new grading.
 
 On the Runs tab (`RunGroupsTable`, both the dataset and custom-benchmark pages) the viewer
 ticks groups (select-all takes every group on the page), presses `Add a judge to N

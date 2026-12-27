@@ -172,6 +172,7 @@ from ge_api.services.trial_policy import (
 from ge_api.services.visibility import campaign_readable, runnable_to, visible_to
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import retired_lane_refusal
+from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.attempt_outcome import GATEWAY_USAGE_KEY, AttemptFailure
 from ge_core.harbor.batch_evidence import attested_handle_key
 from ge_core.harbor.lane_reservation import strip_lane_reservation
@@ -2822,6 +2823,7 @@ def _build_frozen_grading_replacement(
     if source.retained_output_ref is None:
         raise RunGroupRefused("retry source has no retained output to regrade")
     config = strip_lane_reservation(deepcopy(source.harbor_job_config))
+    config.pop(START_SH_KEY, None)
     config.pop("agents", None)
     config.pop("n_attempts", None)
     # Whole tree, no trial name: a slot's source backs one slot (`_is_grader_regrade`),

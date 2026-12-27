@@ -27,6 +27,7 @@ from ge_api.services.sandbox import (
 )
 from ge_core.config import Settings
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
+from ge_core.ports.storage import ObjectStorage
 
 TASK_TOML = (
     Path(__file__).resolve().parents[3]
@@ -100,7 +101,7 @@ async def _single(
     environment, kwargs = await resolve_sandbox(
         SELECTION,
         settings=_settings(),
-        storage=object(),
+        storage=AsyncMock(spec=ObjectStorage),
         task=task,
         session=AsyncMock(),
     )
@@ -162,6 +163,7 @@ async def test_a_step_verifier_image_is_staged_for_the_one_phase(
     or built from its `tests/Dockerfile`, is mapped like the root roles' images."""
     kwargs = await _single(TASK_TOML.read_text() + steps, monkeypatch, tmp_path, files)
     assert kwargs[GRADED_IN_PLACE] is True
+    assert isinstance(kwargs["images"], dict)
     assert kwargs["images"]["step-grader:1"].startswith(
         "registry.example/step-grader:1@"
     )
@@ -337,3 +339,99 @@ def test_a_grading_failure_in_place_reruns_the_whole_job(in_place: bool) -> None
     )
 
     assert _is_grader_regrade(source) is not in_place
+
+
+@pytest.mark.parametrize("package", [True, False])
+def test_a_grader_replacement_keeps_the_output_without_the_launcher(
+    package: bool,
+) -> None:
+    """A failed grader retries the retained output without resolving agent logins."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import RunGroupAttemptSlot
+    from ge_api.services.run_group_retries import (
+        HARBOR_RUN_KIND,
+        _build_frozen_grading_replacement,
+        _is_grader_regrade,
+    )
+    from ge_core.bundle import task_reference
+    from ge_core.models.credential import CredentialRole
+
+    slot = RunGroupAttemptSlot(task_id=uuid4(), target_ordinal=0)
+    path = task_reference("sha256:" + "a" * 64)
+    job_id = uuid4()
+    output = f"cas:sha256:{'b' * 64}:{job_id}"
+    source = JobSubmission(
+        job_id=job_id,
+        task_id=slot.task_id,
+        kind=HARBOR_RUN_KIND,
+        submitted_by="dev-contributor",
+        environment="gcpbatch",
+        sandbox_graded_in_place=False,
+        failure_stage="grader",
+        retained_output_ref=output,
+        harbor_job_config={
+            "tasks": [{"path": path}],
+            "agents": [{"name": "team-harness" if package else "nop"}],
+            "n_attempts": 1,
+        },
+    )
+    if package:
+        source.harbor_job_config["start_sh"] = {
+            "args": [],
+            "env": {"AGENT_TOKEN": {"credential": str(uuid4())}},
+        }
+    judge = uuid4()
+    credentials = [(CredentialRole.JUDGE, judge)]
+    assert _is_grader_regrade(source)
+    grading = _build_frozen_grading_replacement(source, slot, credentials)
+    assert _is_grader_regrade(grading)
+    again = _build_frozen_grading_replacement(grading, slot, credentials)
+
+    for job in (grading, again):
+        assert job.harbor_job_config == {
+            "tasks": [{"path": path}],
+            "source_jobs": [{"action": "regrade", "type": "cas", "path": output}],
+        }
+        assert job.task_id == slot.task_id
+        assert job.source_agent_job_id == source.job_id
+        assert job.credential_for(CredentialRole.JUDGE) == judge
+    assert ("start_sh" in source.harbor_job_config) is package
+
+
+@pytest.mark.parametrize("args", [[], ["--label", "two words"]])
+def test_an_agent_retry_keeps_exact_package_arguments(args: list[str]) -> None:
+    """An agent retry preserves exact arguments, including an empty list."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import RunGroupAttemptSlot
+    from ge_api.schemas import StartShLaunchRequest
+    from ge_api.services.run_group_retries import (
+        HARBOR_RUN_KIND,
+        _build_frozen_replacement,
+    )
+    from ge_core.gcp_batch.start_sh import literal_start_sh_args
+
+    slot = RunGroupAttemptSlot(task_id=uuid4(), target_ordinal=0)
+    source = JobSubmission(
+        job_id=uuid4(),
+        task_id=slot.task_id,
+        kind=HARBOR_RUN_KIND,
+        submitted_by="dev-contributor",
+        environment="gcpbatch",
+        sandbox_graded_in_place=True,
+        harbor_job_config={
+            "agents": [{"name": "team-harness"}],
+            "n_attempts": 1,
+            "start_sh": StartShLaunchRequest(
+                args=args, literal_args=not args
+            ).model_dump(),
+        },
+    )
+
+    retry = _build_frozen_replacement(source, slot, 0, None)
+
+    assert retry.job_id != source.job_id
+    assert retry.task_id == slot.task_id
+    assert literal_start_sh_args(retry.harbor_job_config["start_sh"]) == args
+    assert retry.sandbox_graded_in_place is True

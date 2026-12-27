@@ -284,6 +284,7 @@ async def add_judge_to_run_group(
                     env=env,
                     # The version the slot ran: another judge grades the same task.
                     task_id=trial.task_id,
+                    admit_version=regrade.admit_version,
                     gateway_route_lifecycle=gateway_route_lifecycle,
                     estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,
                     blended_usd_per_million_tokens=(
