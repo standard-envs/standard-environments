@@ -32,7 +32,7 @@ from ge_api.services.credentials import (
     login_parts,
     read_credential,
 )
-from ge_api.services.owner_trust import start_sh_refusal
+from ge_api.services.owner_trust import start_sh_refusal_for_subject
 from ge_api.services.regrade import stored_task_toml
 from ge_api.services.sandbox import GCPBATCH, ImageLiveness, resolve_sandbox
 from ge_api.services.task_storage import task_storage_reachable
@@ -374,7 +374,7 @@ async def read_start_env(
     if (
         task is None
         or task.archive_digest is None
-        or start_sh_refusal(task.contributor_id, principal)
+        or await start_sh_refusal_for_subject(session, task, principal.user_id)
     ):
         raise TaskTreeNotFound(f"no start.sh to run for task {task_id}")
     digest = task.archive_digest

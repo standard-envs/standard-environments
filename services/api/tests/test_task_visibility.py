@@ -285,13 +285,50 @@ async def test_published_fork_keeps_author_scoped_source_build_and_readiness() -
 
 async def test_owner_trust_admits_published_fork_visibility() -> None:
     """Owner trust passes the visibility check on a published fork."""
+    from types import SimpleNamespace
+
     from ge_api.services.owner_trust import TrustRefused, trust_task
 
     task = _version(TaskVisibility.PUBLIC_FORK)
+    parent = SimpleNamespace(
+        digest=task.forked_from_digest,
+        contributor_id=AUTHOR,
+        state=ReviewState.DRAFT.value,
+        visibility=TaskVisibility.PRIVATE.value,
+        parent_digest=None,
+    )
     session = AsyncMock(spec=AsyncSession)
     session.scalar.return_value = None
     session.get.return_value = None
+    session.execute.return_value = SimpleNamespace(all=lambda: [parent])
     with pytest.raises(TrustRefused, match="failed the server's schema check"):
+        await trust_task(
+            session,
+            AsyncMock(),
+            task,
+            _principal(AUTHOR),
+            {"nop_reward": 0.0, "oracle_reward": 1.0},
+        )
+
+
+async def test_trust_task_refuses_unreviewed_foreign_fork_lineage() -> None:
+    """Owner trust refuses a fork descended from an unreviewed foreign task."""
+    from types import SimpleNamespace
+
+    from ge_api.services.owner_trust import TrustRefused, trust_task
+
+    task = _version(TaskVisibility.PRIVATE, parent=DIGEST_B)
+    attacker_parent = SimpleNamespace(
+        digest=DIGEST_B,
+        contributor_id=STRANGER,
+        state=ReviewState.DRAFT.value,
+        visibility=TaskVisibility.PUBLIC_FORK.value,
+        parent_digest=None,
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = None
+    session.execute.return_value = SimpleNamespace(all=lambda: [attacker_parent])
+    with pytest.raises(TrustRefused, match="unreviewed task from another contributor"):
         await trust_task(
             session,
             AsyncMock(),

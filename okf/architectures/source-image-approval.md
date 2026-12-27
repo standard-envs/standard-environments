@@ -71,7 +71,10 @@ any wider visibility. Anyone authorized to run the version (`runnable_to`) may r
 isolated builder. A
 trust receipt (`POST /tasks/{task_id}/trust`, `se push --trust`) records the author's local
 gate scores (nop 0.0, oracle 1.0). Docker and GCP Batch use that receipt to authorize the
-exact version's privileged separate verifier. If the task store is unreachable while
+exact version's privileged separate verifier (`privileged_verifier_approved` in `owner_trust.py`).
+Both `trust_task` and `privileged_verifier_approved` require `contributor_authored_lineage`, so
+a fork descended from an unreviewed task by another contributor cannot mint or use a
+`TaskOwnerTrust` receipt until accepted in review. If the task store is unreachable while
 the route reads the version, it returns 503 "Can't reach task storage right now; retry in
 a moment." before saving the receipt. An admin benchmark import both publishes and accepts: `benchmark_reference`
 imports land accepted with no per-task review (principal decision, 2026-09-28).

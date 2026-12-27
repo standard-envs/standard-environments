@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from unittest.mock import AsyncMock, MagicMock, Mock
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -15,6 +15,7 @@ from test_gcpbatch_graded_in_place import TASK_TOML as SEPARATE_TOML
 
 from ge_api.routers import jobs as jobs_router
 from ge_api.schemas import JobSubmitRequest, SandboxSelection
+from ge_api.services import jobs as jobs_service
 from ge_api.services import team_submission
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -26,7 +27,10 @@ from ge_api.services.sandbox import resolve_sandbox
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
 
 START_SH = {"team/launcher/start.sh": "#!/bin/sh\n"}
 #: An image an ordinary gcpbatch launch refuses: a build from an unapproved source.
@@ -376,3 +380,177 @@ def test_only_a_lineup_of_ours_makes_a_team_run() -> None:
     assert runs_team(ours)
     assert not runs_team(ours | {"start_sh": {"args": []}})
     assert not runs_team(ours | {"start_sh": {"args": [], "literal_args": True}})
+
+
+@pytest.mark.parametrize(
+    ("chain_rows", "allowed"),
+    [
+        # 1-hop fork of an attacker's unreviewed public_fork -> refused.
+        (
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="attacker",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PUBLIC_FORK.value,
+                    parent_digest=None,
+                )
+            ],
+            False,
+        ),
+        # 2-hop fork (victim -> victim -> attacker unreviewed public_fork) -> refused.
+        (
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="victim",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PRIVATE.value,
+                    parent_digest="sha256:" + "c" * 64,
+                ),
+                SimpleNamespace(
+                    digest="sha256:" + "c" * 64,
+                    contributor_id="attacker",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PUBLIC_FORK.value,
+                    parent_digest=None,
+                ),
+            ],
+            False,
+        ),
+        # Missing parent row -> fail closed.
+        ([], False),
+        # Fork of an accepted ancestor -> allowed for the fork owner.
+        (
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="author",
+                    state=ReviewState.ACCEPTED.value,
+                    visibility=TaskVisibility.PUBLIC_FORK.value,
+                    parent_digest=None,
+                )
+            ],
+            True,
+        ),
+        # Fork of the owner's own un-forked task -> allowed.
+        (
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="victim",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PRIVATE.value,
+                    parent_digest=None,
+                )
+            ],
+            True,
+        ),
+    ],
+)
+async def test_start_sh_launch_enforces_contributor_authored_fork_lineage(
+    monkeypatch: pytest.MonkeyPatch,
+    chain_rows: list[SimpleNamespace],
+    allowed: bool,
+) -> None:
+    """POST /jobs with start_sh refuses unreviewed foreign fork ancestry."""
+    subject = SimpleNamespace(
+        task_id=uuid4(),
+        archive_digest="sha256:a",
+        contributor_id="victim",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest="sha256:" + "b" * 64,
+    )
+    reached = AsyncMock(side_effect=JobSubmissionRefused("reached the sandbox"))
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(all=lambda: chain_rows)
+    monkeypatch.setattr(
+        jobs_router, "_submitted_subject", AsyncMock(return_value=subject)
+    )
+    monkeypatch.setattr(jobs_router, "refresh_missing_picks", AsyncMock())
+    monkeypatch.setattr(jobs_router, "ModelAdmission", Mock(return_value=AsyncMock()))
+    monkeypatch.setattr(jobs_router, "launch_overlay_record", AsyncMock())
+    monkeypatch.setattr(
+        jobs_router, "CredentialPreflight", Mock(return_value=AsyncMock())
+    )
+    monkeypatch.setattr(jobs_router, "freeze_launch_versions", AsyncMock())
+    monkeypatch.setattr(jobs_router, "resolve_sandbox", reached)
+    with pytest.raises(HTTPException) as refused:
+        await jobs_router.create_job(
+            principal=Principal(user_id="victim", role=Role.CONTRIBUTOR),
+            session=session,
+            services=Mock(),
+            settings=Mock(),
+            catalogs=Mock(),
+            harness_registry=Mock(),
+            body=_body(),
+            image_publisher=Mock(),
+            image_liveness=Mock(),
+        )
+    assert refused.value.status_code == 409
+    if allowed:
+        assert refused.value.detail == "reached the sandbox"
+        assert reached.await_args.kwargs["start_sh"] is True
+    else:
+        assert "unreviewed task from another contributor" in refused.value.detail
+        reached.assert_not_awaited()
+
+
+async def test_retry_agent_job_refuses_start_sh_on_unreviewed_foreign_fork(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Retrying a failed start.sh job re-checks contributor-authored fork lineage."""
+    parent_digest = "sha256:" + "b" * 64
+    source = MagicMock()
+    source.job_id = UUID(int=2)
+    source.kind = jobs_service.HARBOR_RUN_KIND
+    source.submitted_by = "victim"
+    source.organization_id = UUID(int=1)
+    source.purged_at = None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_retryable = True
+    source.retry_of_trial_id = None
+    source.task_id = UUID(int=3)
+    source.model_route = None
+    source.gateway_route = None
+    source.credentials = []
+    source.env = []
+    source.sandbox_gpus = []
+    source.sandbox_graded_in_place = False
+    source.harbor_job_config = {
+        "agents": [{"name": "team-harness"}],
+        "start_sh": {"args": []},
+    }
+    forked_task = SimpleNamespace(
+        task_id=source.task_id,
+        contributor_id="victim",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=parent_digest,
+    )
+    attacker_parent = SimpleNamespace(
+        digest=parent_digest,
+        contributor_id="attacker",
+        state=ReviewState.DRAFT.value,
+        visibility=TaskVisibility.PUBLIC_FORK.value,
+        parent_digest=None,
+    )
+    session = MagicMock()
+    session.get = AsyncMock(return_value=None)
+    session.scalar = AsyncMock(side_effect=[False, source, None, forked_task])
+    session.execute = AsyncMock(
+        return_value=SimpleNamespace(all=lambda: [attacker_parent])
+    )
+    monkeypatch.setattr(jobs_service, "runnable_to", lambda _principal: True)
+    with pytest.raises(
+        JobSubmissionRefused, match="unreviewed task from another contributor"
+    ):
+        await jobs_service.retry_agent_job(
+            session,
+            source.job_id,
+            meter=MagicMock(),
+            principal=Principal(user_id="victim", role=Role.CONTRIBUTOR),
+            may_spend_owner_keys=False,
+        )

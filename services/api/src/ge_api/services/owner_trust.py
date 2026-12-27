@@ -51,6 +51,15 @@ class TrustRefused(ValueError):
     """The version cannot be trusted; the message says which condition failed."""
 
 
+START_SH_OWNER_REFUSAL = (
+    "only the person who added this task version may launch its start.sh"
+)
+START_SH_LINEAGE_REFUSAL = (
+    "a fork of an unreviewed task from another contributor cannot launch "
+    "start.sh until accepted in review"
+)
+
+
 def _gate_evidence(evidence: Mapping[str, Any]) -> list[str]:
     """Why a local gate document does not show nop 0.0 and oracle 1.0 as floats.
 
@@ -91,6 +100,18 @@ async def trust_task(
         )
     if task.state is ReviewState.ACCEPTED:
         raise TrustRefused("an accepted version already builds its images on demand")
+    if not await contributor_authored_lineage(
+        session,
+        user_id=principal.user_id,
+        contributor_id=task.contributor_id,
+        state=task.state,
+        visibility=task.visibility,
+        forked_from_digest=getattr(task, "forked_from_digest", None),
+    ):
+        raise TrustRefused(
+            "a fork of an unreviewed task from another contributor cannot be "
+            "owner-trusted until accepted in review"
+        )
     generated = await session.scalar(
         sa.select(Task.generated_origin).where(Task.task_id == task.task_id)
     )
@@ -180,15 +201,24 @@ async def privileged_verifier_approved(
         TaskOwnerTrust.digest == Task.digest,
         TaskOwnerTrust.trusted_by == Task.contributor_id,
     )
-    return (
-        await session.scalar(
-            sa.select(Task.task_id).where(
-                Task.task_id == task_id,
-                Task.archive_digest == archive_digest,
-                sa.or_(Task.state == ReviewState.ACCEPTED, owner_trusted),
-            )
+    task = await session.scalar(
+        sa.select(Task).where(
+            Task.task_id == task_id,
+            Task.archive_digest == archive_digest,
+            sa.or_(Task.state == ReviewState.ACCEPTED, owner_trusted),
         )
-        is not None
+    )
+    if task is None:
+        return False
+    if task.state is ReviewState.ACCEPTED:
+        return True
+    return await contributor_authored_lineage(
+        session,
+        user_id=task.contributor_id,
+        contributor_id=task.contributor_id,
+        state=task.state,
+        visibility=task.visibility,
+        forked_from_digest=task.forked_from_digest,
     )
 
 
@@ -271,6 +301,45 @@ async def _fork_lineage_trusted(
     return True
 
 
+async def contributor_authored_lineage(
+    session: AsyncSession,
+    *,
+    user_id: str | None,
+    contributor_id: str | None,
+    state: ReviewState | None,
+    visibility: TaskVisibility | None,
+    forked_from_digest: str | None = None,
+    base_task_id: UUID | None = None,
+) -> bool:
+    """Whether *user_id* owns *subject* and every unreviewed, non-benchmark ancestor
+    in its fork/draft lineage; missing, cyclic or unreviewed foreign parents refuse."""
+    if user_id is None or contributor_id != user_id:
+        return False
+    if state is ReviewState.ACCEPTED or visibility is TaskVisibility.BENCHMARK:
+        return True
+    parent_digests: list[str] = []
+    if base_task_id is not None:
+        base = await session.get(Task, base_task_id)
+        if base is None:
+            return False
+        if (
+            base.state is not ReviewState.ACCEPTED
+            and base.visibility is not TaskVisibility.BENCHMARK
+        ):
+            if base.contributor_id != user_id:
+                return False
+            if base.forked_from_digest is not None:
+                parent_digests.append(base.forked_from_digest)
+    if forked_from_digest is not None and forked_from_digest not in parent_digests:
+        parent_digests.append(forked_from_digest)
+    for parent_digest in parent_digests:
+        if not await _fork_lineage_trusted(
+            session, submitted_by=user_id, parent_digest=parent_digest
+        ):
+            return False
+    return True
+
+
 async def raw_judge_credential_admitted_for_subject(
     session: AsyncSession,
     *,
@@ -285,31 +354,14 @@ async def raw_judge_credential_admitted_for_subject(
     so forking an unreviewed foreign task cannot launder its verifier bytes."""
     if state is ReviewState.ACCEPTED or visibility is TaskVisibility.BENCHMARK:
         return True
-    if not raw_judge_credential_admitted(
-        submitted_by=submitted_by,
+    return await contributor_authored_lineage(
+        session,
+        user_id=submitted_by,
         contributor_id=contributor_id,
         state=state,
         visibility=visibility,
-    ):
-        return False
-    assert submitted_by is not None
-    parent_digest = forked_from_digest
-    if base_task_id is not None:
-        base = await session.get(Task, base_task_id)
-        if base is None:
-            return False
-        if (
-            base.state is ReviewState.ACCEPTED
-            or base.visibility is TaskVisibility.BENCHMARK
-        ):
-            return True
-        if base.contributor_id != submitted_by:
-            return False
-        parent_digest = base.forked_from_digest
-    if parent_digest is None:
-        return True
-    return await _fork_lineage_trusted(
-        session, submitted_by=submitted_by, parent_digest=parent_digest
+        forked_from_digest=forked_from_digest,
+        base_task_id=base_task_id,
     )
 
 
@@ -318,7 +370,49 @@ def start_sh_refusal(contributor_id: str | None, principal: Principal) -> str | 
     machine's Docker, so only the person who added the version may, no admin bypass."""
     if contributor_id == principal.user_id:
         return None
-    return "only the person who added this task version may launch its start.sh"
+    return START_SH_OWNER_REFUSAL
+
+
+async def start_sh_refusal_for_subject(
+    session: AsyncSession, subject: Any, user_id: str | None
+) -> str | None:
+    """Why *user_id* may not launch *subject*'s `start.sh`: requires authorship and
+    contributor-authored or reviewed fork lineage, with no admin bypass."""
+    contributor_id = getattr(subject, "contributor_id", None)
+    if user_id is None or contributor_id != user_id:
+        return START_SH_OWNER_REFUSAL
+    if not await contributor_authored_lineage(
+        session,
+        user_id=user_id,
+        contributor_id=contributor_id,
+        state=getattr(subject, "state", None),
+        visibility=getattr(subject, "visibility", None),
+        forked_from_digest=getattr(subject, "forked_from_digest", None),
+        base_task_id=getattr(subject, "base_task_id", None),
+    ):
+        return START_SH_LINEAGE_REFUSAL
+    return None
+
+
+async def start_sh_refusal_for_job(
+    session: AsyncSession,
+    *,
+    submitted_by: str | None,
+    task_id: UUID | None,
+    job_id: UUID | None = None,
+) -> str | None:
+    """Defense-in-depth start.sh check at worker launch: requires a stored task owned
+    by *submitted_by* with contributor-authored or reviewed fork lineage."""
+    if submitted_by is None:
+        return START_SH_OWNER_REFUSAL
+    if job_id is not None and await session.get(DraftRevisionRun, job_id) is not None:
+        return START_SH_OWNER_REFUSAL
+    if task_id is None:
+        return START_SH_OWNER_REFUSAL
+    task = await session.get(Task, task_id)
+    if task is None:
+        return START_SH_OWNER_REFUSAL
+    return await start_sh_refusal_for_subject(session, task, submitted_by)
 
 
 async def raw_judge_credential_admitted_for_job(

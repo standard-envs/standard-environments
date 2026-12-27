@@ -137,8 +137,10 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL, spends_owner_keys
 from ge_api.services.owner_trust import (
+    START_SH_OWNER_REFUSAL,
     raw_judge_credential_admitted_for_subject,
     start_sh_refusal,
+    start_sh_refusal_for_subject,
 )
 from ge_api.services.regrade import (
     latest_regrade_choice,
@@ -209,7 +211,7 @@ from ge_core.bundle import (
 from ge_core.config import get_settings, retired_lane_refusal
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.gcp_batch.shape import phase_seconds, trial_waves
-from ge_core.gcp_batch.start_sh import START_SH_KEY
+from ge_core.gcp_batch.start_sh import START_SH_KEY, start_sh_args
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import TaskContinuation
@@ -2310,6 +2312,11 @@ async def retry_agent_job(
             raise JobSubmissionRefused(f"no job {source_job_id}")
     else:
         raise JobSubmissionRefused("the original attempt has no run scope")
+    if start_sh_args(source.harbor_job_config) is not None:
+        if task is None:
+            raise JobSubmissionRefused(START_SH_OWNER_REFUSAL)
+        if refusal := await start_sh_refusal_for_subject(session, task, submitted_by):
+            raise JobSubmissionRefused(refusal)
 
     if START_SH_KEY in source.harbor_job_config and (
         refusal := start_sh_retry_refusal(source, task, principal)

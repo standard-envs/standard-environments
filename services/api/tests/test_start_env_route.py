@@ -16,6 +16,8 @@ from ge_api.routers.tasks import get_task_start_env
 from ge_core.config import Settings
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 OPENAI = CredentialProvider.OPENAI
@@ -317,3 +319,52 @@ async def test_a_version_stored_as_one_tarball_shows_no_option(
         await _ask(PageSession(task), bundle_storage)
 
     assert refused.value.status_code == 404
+
+
+@pytest.mark.anyio
+async def test_start_env_refuses_unreviewed_foreign_fork_and_allows_reviewed_ancestor(
+    bundle_storage: Any,
+) -> None:
+    """GET /tasks/{id}/start-env hides start.sh on an unreviewed foreign fork."""
+    parent_digest = "sha256:" + "b" * 64
+    task = await _version(bundle_storage, {START: b"#!/bin/sh\n"})
+    task.state = ReviewState.DRAFT
+    task.visibility = TaskVisibility.PRIVATE
+    task.forked_from_digest = parent_digest
+
+    class LineagePageSession(PageSession):
+        """PageSession that also answers the fork-lineage recursive CTE."""
+
+        def __init__(self, rows: list[Any], *creds: Any) -> None:
+            """Store CTE *rows* alongside the task and vault credentials."""
+            super().__init__(task, *creds)
+            self._rows = rows
+
+        async def execute(self, *_args: Any, **_kwargs: Any) -> Any:
+            """Return the mock lineage CTE rows."""
+            return SimpleNamespace(all=lambda: self._rows)
+
+    unreviewed_foreign = SimpleNamespace(
+        digest=parent_digest,
+        contributor_id="attacker",
+        state=ReviewState.DRAFT.value,
+        visibility=TaskVisibility.PUBLIC_FORK.value,
+        parent_digest=None,
+    )
+    with pytest.raises(HTTPException) as refused:
+        await _ask(LineagePageSession([unreviewed_foreign]), bundle_storage, OWNER)
+    assert refused.value.status_code == 404
+
+    accepted_foreign = SimpleNamespace(
+        digest=parent_digest,
+        contributor_id="attacker",
+        state=ReviewState.ACCEPTED.value,
+        visibility=TaskVisibility.PUBLIC_FORK.value,
+        parent_digest=None,
+    )
+    answer = await _ask(
+        LineagePageSession([accepted_foreign], stored_key(secret_ref="vault-key")),
+        bundle_storage,
+        OWNER,
+    )
+    assert len(answer["logins"]) == 1

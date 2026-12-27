@@ -60,8 +60,9 @@ tasks closes all four channels without reversing the 2026-10-27 public
 ## Enforcement
 
 - **API admission:** `raw_judge_credential_admitted_for_subject` (`owner_trust.py`,
-  which calls `_fork_lineage_trusted` over `tasks.forked_from_digest` for owned
-  unreviewed forks and drafts) and
+  which delegates owned unreviewed forks and drafts to the shared
+  `contributor_authored_lineage` predicate and `_fork_lineage_trusted` CTE over
+  `tasks.forked_from_digest` and `base_task_id`) and
   `is_raw_judge_credential` / `raw_judge_credential_refusal` (`credentials.py`)
   are enforced across every `CredentialRole.JUDGE` submission path on every
   lane (`docker`, `gke`, `gcpbatch`): `jobs.submit_task_job` (also covering run

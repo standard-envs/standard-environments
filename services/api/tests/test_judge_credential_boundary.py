@@ -1075,3 +1075,40 @@ async def test_raw_judge_credential_refuses_fork_draft_from_public_fork() -> Non
         )
         is False
     )
+
+
+async def test_contributor_authored_lineage_checks_both_base_task_and_fork_digest() -> (
+    None
+):
+    """When both base_task_id and forked_from_digest are present, both are checked."""
+    base_task_id = uuid4()
+    foreign_digest = "sha256:" + "d" * 64
+    accepted_base = _task(
+        contributor_id="runner",
+        state=ReviewState.ACCEPTED,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    accepted_base.task_id = base_task_id
+    attacker_row = SimpleNamespace(
+        digest=foreign_digest,
+        contributor_id="attacker",
+        state=ReviewState.DRAFT.value,
+        visibility=TaskVisibility.PUBLIC_FORK.value,
+        parent_digest=None,
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=accepted_base),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [attacker_row])),
+    )
+    assert (
+        await owner_trust.contributor_authored_lineage(
+            session,  # type: ignore[arg-type]
+            user_id="runner",
+            contributor_id="runner",
+            state=ReviewState.DRAFT,
+            visibility=TaskVisibility.PRIVATE,
+            base_task_id=base_task_id,
+            forked_from_digest=foreign_digest,
+        )
+        is False
+    )
