@@ -1,10 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, ModelEndpoint, RunTargetSelection } from "@/contracts";
-import type { SeatPick } from "@/data/team-plans-client";
+import { wireLineup, type SeatPick } from "@/data/team-plans-client";
 
 import { CREDENTIAL_ID, model, openRouterAgent, selectorRoster } from "./agent-selector.test-support";
 import { TeamSeatPicker } from "./team-seat-picker";
@@ -39,8 +39,23 @@ const hosted: AgentRosterEntry = {
       provider: "self_hosted", efforts: index ? [] : ["high"], harborModelName: `openai/${served!.gatewayAlias}` })) },
 };
 
+const AGY_PROXY_ID = "agy-proxy";
+const agyFlashBase = { ...model("gemini-3.8-flash", { free: true }), harborModelName: "antigravity/gemini-3.8-flash", efforts: ["high", "medium", "low"] };
+const agyFlashLow = { ...model("gemini-3.8-flash-low", { free: true }), harborModelName: "antigravity/gemini-3.8-flash-low", efforts: ["low"] };
+const agyRoster: AgentRosterEntry = {
+  ...keyed("antigravity-cli", []),
+  credentialProvider: "antigravity",
+  credentialKinds: ["api_proxy"],
+  satisfyingCredentialId: AGY_PROXY_ID,
+  satisfyingCredentialSource: "byo_api_key",
+  routing: { classification: "subscription-cli", acceptedProviders: ["antigravity"], credentialChannel: "harbor_env", evidenceFreshness: "fresh" },
+  modelCatalog: { state: "credential_derived", choices: [agyFlashBase.providerModelId, agyFlashLow.providerModelId], freshness: "fresh", models: [agyFlashBase, agyFlashLow] },
+  modelRoutes: [],
+  launchOptions: [{ name: "reasoning_effort", kind: "enum", source: "cli_flag", catalogField: "efforts", choices: ["high", "low", "medium"], required: true }],
+};
+
 // `cut` has a roster page that ends before the key's second model.
-const roster = selectorRoster([keyed("goose"), keyed("codex"), keyed("cut", ["aion-labs/aion-2.0"], true), hosted]);
+const roster = selectorRoster([keyed("goose"), keyed("codex"), keyed("cut", ["aion-labs/aion-2.0"], true), hosted, agyRoster]);
 vi.mock("@/data/hooks", () => ({
   usePickerRoster: () => ({ ...roster, verdicts: roster.agents, loadAgentModels: roster.onLoadAgentModels,
     rowErrors: new Map(), unreadable: [], isPending: false, isError: false }),
@@ -117,6 +132,94 @@ it("does not mark a model the key lists past the roster's cut page", async () =>
   show("cut", "z-ai/glm");
 
   expect(await listed("cut", "z-ai/glm")).toHaveTextContent("✓ Selected model");
+});
+
+it("derives fixed AGY effort for team wire, hides the second prompt, and clears it on switch-away", async () => {
+  const change = vi.fn<(pick?: SeatPick) => void>();
+  const first: RunTargetSelection = {
+    harness: "antigravity-cli",
+    providerModelId: agyFlashBase.providerModelId,
+    credentialId: AGY_PROXY_ID,
+    credentialSource: "byo_api_key",
+    options: { reasoning_effort: "high" },
+  };
+  /** The planner keeps the seat's pick between changes. */
+  function Seat() {
+    const [pick, setPick] = useState<SeatPick | undefined>(first);
+    return <TeamSeatPicker user="dev" credentials={[]} endpoints={SERVERS} vaultError={false} pick={pick}
+      change={(next) => { change(next); setPick(next); }} />;
+  }
+  render(<Seat />);
+  const modelSelect = await screen.findByRole("combobox", { name: "antigravity-cli model" });
+  await userEvent.selectOptions(modelSelect, agyFlashLow.providerModelId);
+
+  const fixedPick = change.mock.lastCall?.[0];
+  expect(fixedPick).toMatchObject({
+    harness: "antigravity-cli",
+    providerModelId: "gemini-3.8-flash-low",
+    options: { reasoning_effort: "low" },
+  });
+  expect(wireLineup({ lead: fixedPick! })).toEqual({
+    seats: {
+      lead: {
+        harness: "antigravity-cli",
+        provider_model_id: "gemini-3.8-flash-low",
+        credential_id: AGY_PROXY_ID,
+        gateway: undefined,
+        options: { reasoning_effort: "low" },
+        compaction: undefined,
+      },
+    },
+  });
+  expect(screen.queryByRole("combobox", { name: "antigravity-cli reasoning effort" })).toBeNull();
+
+  await userEvent.selectOptions(modelSelect, agyFlashBase.providerModelId);
+  expect(change.mock.lastCall?.[0]).not.toHaveProperty("options");
+  const effortSelect = screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" });
+  expect(within(effortSelect).getByRole("option", { name: "select reasoning effort" })).toBeDisabled();
+});
+
+it("derives fixed AGY effort once when a late fresh catalog arrives for a team seat", async () => {
+  const originalRows = roster.rows;
+  const emptyAgy: AgentRosterEntry = {
+    ...agyRoster,
+    modelCatalog: { ...agyRoster.modelCatalog, models: [], choices: [] },
+  };
+  roster.rows = new Map([...originalRows, ["antigravity-cli", emptyAgy]]);
+  const change = vi.fn<(pick?: SeatPick) => void>();
+  const first: RunTargetSelection = {
+    harness: "antigravity-cli",
+    providerModelId: agyFlashLow.providerModelId,
+    credentialId: AGY_PROXY_ID,
+    credentialSource: "byo_api_key",
+  };
+  /** The planner keeps the seat's pick between changes. */
+  function Seat() {
+    const [pick, setPick] = useState<SeatPick | undefined>(first);
+    return <TeamSeatPicker user="dev" credentials={[]} endpoints={SERVERS} vaultError={false} pick={pick}
+      change={(next) => { change(next); setPick(next); }} />;
+  }
+  try {
+    const { rerender } = render(<Seat />);
+    expect(change).not.toHaveBeenCalled();
+
+    roster.rows = new Map(originalRows);
+    rerender(<Seat />);
+    await waitFor(() => expect(change).toHaveBeenCalledTimes(1));
+    const derived = change.mock.lastCall?.[0];
+    expect(derived).toMatchObject({
+      harness: "antigravity-cli",
+      providerModelId: "gemini-3.8-flash-low",
+      options: { reasoning_effort: "low" },
+    });
+    expect(wireLineup({ lead: derived! }).seats.lead).toMatchObject({
+      provider_model_id: "gemini-3.8-flash-low",
+      options: { reasoning_effort: "low" },
+    });
+    expect(screen.queryByRole("combobox", { name: "antigravity-cli reasoning effort" })).toBeNull();
+  } finally {
+    roster.rows = originalRows;
+  }
 });
 
 it("still marks a model the key's list lacks", async () => {

@@ -3862,6 +3862,205 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
   });
 });
 
+describe("AgentSelector fixed single effort encoded by model ID", () => {
+  const effort = {
+    name: "reasoning_effort",
+    kind: "enum" as const,
+    choices: ["high", "low", "medium"],
+    source: "cli_flag" as const,
+    catalogField: "efforts",
+    required: true,
+  };
+  const flashBase = {
+    ...model("gemini-3.8-flash"),
+    harborModelName: "antigravity/gemini-3.8-flash",
+    efforts: ["high", "medium", "low"],
+  };
+  const flashLow = {
+    ...model("gemini-3.8-flash-low"),
+    harborModelName: "antigravity/gemini-3.8-flash-low",
+    efforts: ["low"],
+  };
+  const agy = (models: (typeof flashLow)[]): AgentRosterEntry => ({
+    ...openRouterAgent("antigravity-cli", []),
+    credentialProvider: "antigravity",
+    credentialKinds: ["api_proxy"],
+    satisfyingCredentialId: CREDENTIAL_ID,
+    satisfyingCredentialSource: "byo_api_key",
+    routing: {
+      classification: "subscription-cli",
+      acceptedProviders: ["antigravity"],
+      credentialChannel: "harbor_env",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: {
+      state: "credential_derived",
+      freshness: "fresh",
+      models,
+      choices: models.map((item) => item.providerModelId),
+    },
+    launchOptions: [effort],
+  });
+
+  it("derives fixed low on model switch, hides the second Low prompt, and clears on switch-away", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    const roster = selectorRoster([agy([flashBase, flashLow])]);
+    const initial: RunTargetSelection = {
+      harness: "antigravity-cli",
+      providerModelId: flashBase.providerModelId,
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+      options: { reasoning_effort: "high" },
+    };
+    const { rerender } = render(
+      <AgentSelector {...roster} targets={[initial]} onTargetsChange={handleChange} />,
+    );
+    /** Keep the controlled targets updated across both model switches. */
+    function handleChange(next: readonly RunTargetSelection[]) {
+      onTargetsChange(next);
+      rerender(<AgentSelector {...roster} targets={next} onTargetsChange={handleChange} />);
+    }
+    const modelSelect = await screen.findByRole("combobox", { name: "antigravity-cli model" });
+    await user.selectOptions(modelSelect, flashLow.providerModelId);
+
+    const switched = onTargetsChange.mock.lastCall?.[0] as RunTargetSelection[];
+    expect(switched[0]).toMatchObject({
+      harness: "antigravity-cli",
+      providerModelId: "gemini-3.8-flash-low",
+      options: { reasoning_effort: "low" },
+    });
+    expect(screen.queryByRole("combobox", { name: "antigravity-cli reasoning effort" })).toBeNull();
+
+    await user.selectOptions(modelSelect, flashBase.providerModelId);
+    const back = onTargetsChange.mock.lastCall?.[0] as RunTargetSelection[];
+    expect(back[0]).not.toHaveProperty("options");
+    const effortSelect = screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" });
+    expect(within(effortSelect).getByRole("option", { name: "select reasoning effort" })).toBeDisabled();
+  });
+
+  it("derives fixed low on initial selection through targetFor", async () => {
+    const user = userEvent.setup();
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        {...selectorRoster([agy([flashLow, flashBase])])}
+        targets={[]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "antigravity-cli");
+    const initial = onTargetsChange.mock.lastCall?.[0] as RunTargetSelection[];
+    expect(initial[0]?.options).toEqual({ reasoning_effort: "low" });
+  });
+
+  it("derives fixed low once when a late fresh catalog arrives for a selected model, with no repeat", async () => {
+    const target: RunTargetSelection = {
+      harness: "antigravity-cli",
+      providerModelId: flashLow.providerModelId,
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    const onTargetsChange = vi.fn();
+    const emptyRoster = selectorRoster([agy([])]);
+    const loadedRoster = selectorRoster([agy([flashLow])]);
+    /** Update controlled targets on emit so a second emit would show in the call count. */
+    function handleChange(next: readonly RunTargetSelection[]) {
+      onTargetsChange(next);
+      rerender(<AgentSelector {...loadedRoster} targets={next} onTargetsChange={handleChange} />);
+    }
+    const { rerender } = render(
+      <AgentSelector {...emptyRoster} targets={[target]} onTargetsChange={handleChange} />,
+    );
+    expect(onTargetsChange).not.toHaveBeenCalled();
+
+    rerender(<AgentSelector {...loadedRoster} targets={[target]} onTargetsChange={handleChange} />);
+    await waitFor(() => expect(onTargetsChange).toHaveBeenCalledTimes(1));
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        harness: "antigravity-cli",
+        providerModelId: "gemini-3.8-flash-low",
+        options: { reasoning_effort: "low" },
+      }),
+    ]);
+    expect(screen.queryByRole("combobox", { name: "antigravity-cli reasoning effort" })).toBeNull();
+  });
+
+  it("derives fixed low for a fallback model from a late fresh user-listed catalog, with no repeat", async () => {
+    const target: RunTargetSelection = {
+      harness: "antigravity-cli",
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    const userListedRow: AgentRosterEntry = {
+      ...agy([flashLow]),
+      modelCatalog: {
+        state: "credential_derived",
+        freshness: "fresh",
+        userListed: true,
+        models: [flashLow],
+        choices: [flashLow.providerModelId],
+      },
+    };
+    const onTargetsChange = vi.fn();
+    const loadedRoster = selectorRoster([userListedRow]);
+    /** Update controlled targets on emit so a repeat emit would increment the spy. */
+    function handleChange(next: readonly RunTargetSelection[]) {
+      onTargetsChange(next);
+      rerender(<AgentSelector {...loadedRoster} targets={next} onTargetsChange={handleChange} />);
+    }
+    const { rerender } = render(
+      <AgentSelector {...selectorRoster([agy([])])} targets={[target]} onTargetsChange={handleChange} />,
+    );
+    rerender(<AgentSelector {...loadedRoster} targets={[target]} onTargetsChange={handleChange} />);
+    await waitFor(() => expect(onTargetsChange).toHaveBeenCalledTimes(1));
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        providerModelId: "gemini-3.8-flash-low",
+        options: { reasoning_effort: "low" },
+      }),
+    ]);
+    expect(screen.queryByRole("combobox", { name: "antigravity-cli reasoning effort" })).toBeNull();
+  });
+
+  it("skips late fixed-effort derivation when locked, stale, explicit, or keepsDefaultEffort", () => {
+    const base: RunTargetSelection = {
+      harness: "antigravity-cli",
+      providerModelId: flashLow.providerModelId,
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    const loadedRoster = selectorRoster([agy([flashLow])]);
+    const staleRow: AgentRosterEntry = {
+      ...agy([flashLow]),
+      modelCatalog: { ...agy([flashLow]).modelCatalog, freshness: "stale" },
+    };
+    const onTargetsChange = vi.fn();
+
+    const { rerender } = render(
+      <AgentSelector {...loadedRoster} targets={[base]} onTargetsChange={onTargetsChange} targetLocked />,
+    );
+    rerender(
+      <AgentSelector {...selectorRoster([staleRow])} targets={[base]} onTargetsChange={onTargetsChange} />,
+    );
+    rerender(
+      <AgentSelector
+        {...loadedRoster}
+        targets={[{ ...base, options: { reasoning_effort: "high" } }]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    rerender(
+      <AgentSelector
+        {...loadedRoster}
+        targets={[{ ...base, keepsDefaultEffort: true }]}
+        onTargetsChange={onTargetsChange}
+      />,
+    );
+    expect(onTargetsChange).not.toHaveBeenCalled();
+  });
+});
+
 describe("AgentSelector launch options (layer 3)", () => {
   const astra: AgentCatalogModel = {
     ...model("gpt-6-astra"),

@@ -19,7 +19,11 @@ import {
 } from "@/lib/harness-routing";
 import { isSelfHostedAlias } from "@/lib/self-hosted";
 import { cardRow, cardRowKey } from "@/lib/harness-versions";
-import { carryLaunchOptions } from "@/lib/launch-options";
+import {
+  carryLaunchOptions,
+  freshPickedModel,
+  withFixedLaunchOptions,
+} from "@/lib/launch-options";
 
 // A card moves onto another sign-in or own key only from its row read naming it (#1784).
 
@@ -159,13 +163,17 @@ export function targetForByokRoute(
       : route.catalog.models
         ? route.catalog.models.find((model) => model.available)?.providerModelId
         : route.catalog.choices[0]);
-  return {
+  const built: RunTargetSelection = {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
     gateway: "litellm",
     ...(route.credentialId ? { credentialId: route.credentialId } : {}),
     credentialSource: "byo_api_key",
   };
+  const picked = fresh
+    ? fresh.find((model) => model.harborModelName === providerModelId)
+    : freshPickedModel(agent, built);
+  return withFixedLaunchOptions(agent, built, picked);
 }
 
 /** A BYO gateway route with nothing selectable stays listed, disabled with the

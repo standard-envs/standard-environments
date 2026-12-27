@@ -45,6 +45,37 @@ export function launchOptionRequired(
   return option.required === true && launchOptionChoices(option, model).length > 0;
 }
 
+/** The sole required effort a model's own ID already encodes, leaving no second choice to ask for. */
+export function fixedLaunchOptionValue(
+  option: LaunchOption,
+  model?: AgentCatalogModel,
+): string | undefined {
+  if (option.name !== EFFORT_OPTION || !launchOptionRequired(option, model)) {
+    return undefined;
+  }
+  const choices = launchOptionChoices(option, model);
+  return choices.length === 1 && model?.providerModelId.endsWith(`-${choices[0]}`)
+    ? choices[0]
+    : undefined;
+}
+
+/** Fill unset required effort options whose single legal level is encoded by the model ID. */
+export function withFixedLaunchOptions(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+  model?: AgentCatalogModel,
+): RunTargetSelection {
+  if (target.keepsDefaultEffort) return target;
+  let next = target;
+  for (const option of offeredLaunchOptions(agent, target, model)) {
+    const fixed = fixedLaunchOptionValue(option, model);
+    if (fixed !== undefined && next.options?.[option.name] === undefined) {
+      next = withLaunchOption(next, option.name, fixed);
+    }
+  }
+  return next;
+}
+
 /** Use the model default for catalog-bound native options. */
 export function launchOptionDefault(
   option: LaunchOption,
@@ -131,6 +162,27 @@ export function withCompaction(
   return on ? { ...next, compaction: true } : next;
 }
 
+/** Keep fixed effort derived once on fresh transitions, without refilling a level dropped on refresh. */
+function carryWithFixed(
+  agent: AgentRosterEntry,
+  previous: RunTargetSelection,
+  next: RunTargetSelection,
+): RunTargetSelection {
+  if (next.keepsDefaultEffort) return next;
+  const sameIdentity =
+    previous.gateway === next.gateway &&
+    previous.providerModelId === next.providerModelId &&
+    previous.credentialId === next.credentialId;
+  if (
+    sameIdentity &&
+    previous.options?.[EFFORT_OPTION] !== undefined &&
+    next.options?.[EFFORT_OPTION] === undefined
+  ) {
+    return next;
+  }
+  return withFixedLaunchOptions(agent, next, freshPickedModel(agent, next));
+}
+
 /** A rebuilt target keeps the previous options and a switched-on compaction;
  *  model-bound options reset when either the model or route changes. */
 export function carryLaunchOptions(
@@ -139,9 +191,13 @@ export function carryLaunchOptions(
   rebuilt: RunTargetSelection,
 ): RunTargetSelection {
   const next = previous.compaction === true ? withCompaction(rebuilt, true) : rebuilt;
-  if (!previous.options || previous.gateway !== next.gateway) return next;
+  if (!previous.options || previous.gateway !== next.gateway) {
+    return carryWithFixed(agent, previous, next);
+  }
   if (next.gateway) {
-    if (previous.providerModelId !== next.providerModelId || previous.credentialId !== next.credentialId) return next;
+    if (previous.providerModelId !== next.providerModelId || previous.credentialId !== next.credentialId) {
+      return carryWithFixed(agent, previous, next);
+    }
     // Keep a removed level visible until the user replaces it or clears it.
     if (endpointPick(next)) return withLaunchOption(next, EFFORT_OPTION, previous.options[EFFORT_OPTION]);
     const carried = next.gatewayCatalogModel ?? previous.gatewayCatalogModel;
@@ -154,7 +210,11 @@ export function carryLaunchOptions(
       ),
     );
     const selection = carried ? { ...next, gatewayCatalogModel: carried } : next;
-    return Object.keys(kept).length ? { ...selection, options: kept } : selection;
+    return carryWithFixed(
+      agent,
+      previous,
+      Object.keys(kept).length ? { ...selection, options: kept } : selection,
+    );
   }
   const sameModel = previous.providerModelId === next.providerModelId;
   const bound = new Set(
@@ -167,7 +227,11 @@ export function carryLaunchOptions(
       ([name]) => sameModel || !bound.has(name),
     ),
   );
-  return Object.keys(kept).length > 0 ? { ...next, options: kept } : next;
+  return carryWithFixed(
+    agent,
+    previous,
+    Object.keys(kept).length > 0 ? { ...next, options: kept } : next,
+  );
 }
 
 /** An endpoint pick reads its current alias. Other picks can carry a live search row. */
@@ -198,6 +262,34 @@ export function pickedCatalogModel(
     ? ownKeyCatalogModel(route, target.providerModelId)
     : find(route?.catalog.models);
   return own ?? find(agent.gatewayModels?.models);
+}
+
+/** The picked model when its own catalog source is fresh enough to derive a fixed effort. */
+export function freshPickedModel(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+): AgentCatalogModel | undefined {
+  if (!target.providerModelId) return undefined;
+  if (!target.gateway) {
+    return agent.modelCatalog.freshness === "fresh"
+      ? pickedCatalogModel(agent, target, false)
+      : undefined;
+  }
+  if (endpointPick(target)) return undefined;
+  if (target.gatewayCatalogModel) {
+    return target.modelFreshness === "fresh" ? target.gatewayCatalogModel : undefined;
+  }
+  if (target.credentialId) {
+    const route = agent.modelRoutes?.find(
+      (candidate) => isByokRoute(candidate) && candidate.credentialId === target.credentialId,
+    );
+    return route?.catalog.freshness === "fresh"
+      ? ownKeyCatalogModel(route, target.providerModelId)
+      : undefined;
+  }
+  return agent.gatewayModels?.freshness === "fresh"
+    ? pickedCatalogModel(agent, target, true)
+    : undefined;
 }
 
 /** A refusal's words for an unset required option; the team planner matches them to spot a missing level. */
