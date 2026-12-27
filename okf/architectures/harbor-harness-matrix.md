@@ -34,6 +34,7 @@ related:
   - "okf/architectures/muse-code-harness.md"
   - "okf/schemas/agent-roster.md"
   - "packages/ge-core/src/ge_core/harbor/launch_options.py"
+  - "packages/ge-core/src/ge_core/harbor/launch_option_types.py"
   - "okf/research/acceptance-trials.md"
 depends_on:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
@@ -894,6 +895,9 @@ and degrades to the stored OpenRouter catalog or the retained smoke model; it
 does not make the roster endpoint unavailable.
 
 ## Launch options projected from Harbor declarations — 2026-09-14 (layer 1)
+
+The Batch renderer imports `LaunchOption` from `ge_core.harbor.launch_option_types`
+so the runner image recipe can read the types without loading custom agents.
 
 Each pinned Harbor agent declares its tunables as `CLI_FLAGS` / `ENV_VARS`
 descriptors (`kwarg`, `type` in str/int/bool/enum, `choices`, `default`).

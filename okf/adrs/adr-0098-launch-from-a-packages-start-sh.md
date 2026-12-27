@@ -63,6 +63,10 @@ exit code and shipping stay as they are. The package's `jobs` folder
 is the phase's job folder. Everything else in the package stays on the machine and
 is deleted when the launcher ends.
 
+If the worker has an admitted selection for a second roster, it sends the
+selection with the agent phase. The VM applies it in the private copy before
+restoring the package layout ([ADR-0104](adr-0104-read-declared-launcher-inputs.md)).
+
 Omitted or empty `args` with `literal_args` unset or `false` (including legacy
 saved empty `args: []` rows) become `--yes --job-name <job id>`. Nonempty `args`,
 or an empty list `[]` with `literal_args: true`, are passed word for word without

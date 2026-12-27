@@ -11,6 +11,7 @@ sources:
   - "packages/ge-cli-core/src/ge_cli_core/harbor/safe_read.py"
   - "packages/ge-cli-core/src/ge_cli_core/team.py"
   - "packages/ge-core/src/ge_core/harbor/launch_options.py"
+  - "packages/ge-core/src/ge_core/harbor/launch_option_types.py"
 covers:
   - "packages/ge-core/tests/test_launcher_inputs.py"
   - "packages/ge-core/tests/test_launcher_input_writer.py"
@@ -20,6 +21,7 @@ related:
 links:
   - "https://linear.app/standard-environments/issue/STA-1691"
   - "https://linear.app/standard-environments/issue/STA-1700"
+  - "https://linear.app/standard-environments/issue/STA-1684"
 ---
 
 # ADR-0104: Read declared launcher inputs by member name
@@ -62,6 +64,11 @@ spellings. TOML edits preserve unrelated text. A launcher with a generated mirro
 can stage it from the updated source.
 
 The helper places the completed copy at `private/content` for restoration. An empty
-selection leaves the copied files untouched. Registration, preview and launch
-integration remain separate. Actual consumption requires evidence from the package's
-launcher.
+selection leaves the copied files untouched.
+
+For Batch package launches, the agent phase can carry the selected task UUID,
+the declaration for native files, member values and their registered option types.
+The runner checks the declaration against that UUID and the phase archive digest
+when it resolves the selected fields. The existing member writer handles changes
+to `task.toml` separately. The caller still supplies the admitted selection.
+Confirm that the package reads the changed files before offering a setting.

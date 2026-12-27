@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+import tomllib
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -11,7 +13,9 @@ from uuid import uuid4
 
 import pytest
 
+from ge_cli_core.repo_manifest import package_version
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.bundle import bundle_path
 from ge_core.gcp_batch.client import (
     FAILED,
     RUNNING,
@@ -42,6 +46,7 @@ from ge_core.gcp_batch.start_sh import (
 )
 from ge_core.gcp_batch.testing import Harness
 from ge_core.gcp_batch.usage import PhaseUsage
+from ge_core.harbor.launcher_inputs import LauncherInputError
 from ge_core.live import vm
 from ge_core.live_relay import LiveRelayReader
 from ge_core.models.credential import CredentialMaterial, CredentialSource
@@ -98,6 +103,9 @@ async def _phase(
     secret: SecretPayload | None = None,
     task_toml: str = 'schema_version = "1.4"\n',
     members: dict[str, dict[str, str | None]] | None = None,
+    launcher_inputs: dict[str, Any] | None = None,
+    launcher_files: dict[str, str] | None = None,
+    replay: bool = False,
     verifier: dict[str, bool] | None = None,
     gateway_seats: dict[str, Any] | None = None,
 ) -> tuple[PhaseManifest, PhaseDone, list[str]]:
@@ -113,7 +121,7 @@ async def _phase(
             "team/launcher/start.sh": "#!/bin/sh\n",
             "team/launcher/task/.env.example": "SECRET=\n",
         }
-    for name, text in files.items():
+    for name, text in (files | (launcher_files or {})).items():
         (view / name).parent.mkdir(parents=True, exist_ok=True)
         (view / name).write_text(text)
         (view / name).chmod(0o644)
@@ -140,6 +148,35 @@ async def _phase(
         tree_cas=location,
         images={"unapproved:1": "registry.example/unapproved@sha256:" + "b" * 64},
     )
+    if launcher_files:
+        runner = Harness(tmp_path).runner
+        config = manifest.harbor_job_config
+        if launcher_inputs:
+            declaration = launcher_inputs["declaration"]
+            launcher_inputs = (
+                {"task_id": declaration["task_id"]}
+                | launcher_inputs
+                | {"declaration": {"archive_digest": digest} | declaration}
+            )
+            config["start_sh"]["launcher_inputs"] = launcher_inputs
+        spec = JobSpec(
+            job_id=manifest.job_id, harbor_job_config=config, environment="gcpbatch"
+        )
+        if replay:
+            spec = JobSpec.model_validate_json(spec.model_dump_json())
+        agent = runner._agent_config(spec, [digest])
+        manifest = runner._phase_manifest(spec, phase, agent, [digest], {})
+        grader = runner._phase_manifest(
+            spec, BatchPhase.GRADER, runner._grader_config(agent), [digest], {}
+        )
+        assert "launcher_inputs" not in grader.model_dump_json()
+        assert "start_sh" not in grader.harbor_job_config
+        if launcher_inputs:
+            assert (
+                spec.harbor_job_config["start_sh"]["launcher_inputs"] == launcher_inputs
+            )
+        else:
+            assert "launcher_inputs" not in manifest.model_dump_json()
     await named.write(
         manifest_object(manifest.job_id, phase), manifest.model_dump_json().encode()
     )
@@ -309,6 +346,236 @@ async def test_a_picked_agent_changes_only_its_own_lines_of_the_runs_task_toml(
         expected = expected.replace(old, new)
     assert seen.read_bytes() == expected.encode()
     assert (tmp_path / "view/task.toml").read_text() == ROSTER
+
+
+SCRIPT_ROSTER = """schema_version = "1.4"  # authored
+
+[metadata.team]
+name = "language-team"
+
+[[metadata.team.members]]
+name = "translate"
+cli = "script"
+model = "chosen"
+
+[[metadata.team.members]]
+name = "check"
+cli = "script"
+model = "native"
+
+[[metadata.team.members]]
+name = "review"
+cli = "script"
+model = "native"
+"""
+
+NATIVE_LIST = """[[pipeline.roles]]
+role = "translator"
+model = "native"
+reasoning = "low"
+
+[[pipeline.roles]]
+role = "checker"
+model = "native"
+
+[[pipeline.roles]]
+role = "reviewer"
+model = "native"
+"""
+
+NATIVE_PATH = "team/launcher/inputs/roles.toml"
+MIRROR_PATH = "team/launcher/task/environment/roles.toml"
+
+
+def _native_list_inputs() -> dict[str, Any]:
+    """An admitted model equal to the ordinary value, with an exact archive mirror."""
+    return {
+        "declaration": {
+            "task_id": str(uuid4()),
+            "inputs": [
+                {
+                    "path": NATIVE_PATH,
+                    "mirrors": [MIRROR_PATH],
+                    "rosters": [
+                        {
+                            "location": ["pipeline", "roles"],
+                            "name_key": "role",
+                            "members": {
+                                "translate": {"name": "translator", "fields": ["model"]}
+                            },
+                        }
+                    ],
+                }
+            ],
+        },
+        "members": {"translate": {"values": {"model": "chosen"}}},
+    }
+
+
+@pytest.mark.parametrize("picked", [True, False], ids=["explicit", "omitted"])
+async def test_frozen_model_reaches_the_native_list_and_its_restored_mirror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, picked: bool
+) -> None:
+    """The named script role changes even with the same ordinary model."""
+    received = tmp_path / "received"
+    received.mkdir()
+    _docker(
+        tmp_path,
+        monkeypatch,
+        folder="any",
+        then=(
+            f'cp -p inputs/roles.toml "{received}/native.toml" && '
+            f'cp -p task/environment/roles.toml "{received}/mirror.toml" && '
+            f'cp -p task/task.toml "{received}/task.toml"'
+        ),
+    )
+    stamped = package_version(SCRIPT_ROSTER.encode(), []).decode()
+    manifest, done, _paths = await _phase(
+        tmp_path,
+        args=[],
+        task_toml=stamped,
+        launcher_inputs=_native_list_inputs() if picked else None,
+        launcher_files={NATIVE_PATH: NATIVE_LIST, MIRROR_PATH: NATIVE_LIST},
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    actual = received / "native.toml"
+    expected = tomllib.loads(NATIVE_LIST)
+    if picked:
+        expected["pipeline"]["roles"][0]["model"] = "chosen"
+    else:
+        assert actual.read_bytes() == NATIVE_LIST.encode()
+    assert tomllib.loads(actual.read_text()) == expected
+    assert (received / "mirror.toml").read_bytes() == actual.read_bytes()
+    assert (received / "task.toml").read_bytes() == SCRIPT_ROSTER.encode()
+    for file in received.iterdir():
+        assert file.stat().st_mode & 0o777 == 0o644
+    bundle = bundle_path(
+        tmp_path / "work" / "bundles", manifest.task_archive_digests[0]
+    )
+    for name in (NATIVE_PATH, MIRROR_PATH):
+        assert (bundle / name).read_bytes() == NATIVE_LIST.encode()
+    assert (bundle / "task.toml").read_bytes() == stamped.encode()
+
+
+@pytest.mark.parametrize("replay", [False, True], ids=["first", "replay"])
+async def test_native_map_replays_beside_legacy_member_edits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replay: bool
+) -> None:
+    """Replay the same native map edit alongside an ordinary patch."""
+    task_id = str(uuid4())
+    native = '{"seats":{"leader":{"model":"alpha","reasoning":"low"},'
+    native += '"builder":{"model":"alpha","reasoning":"low"}}}'
+    frozen: dict[str, Any] = {
+        "declaration": {
+            "task_id": task_id,
+            "inputs": [
+                {
+                    "path": "team/launcher/crew.json",
+                    "mirrors": [],
+                    "rosters": [
+                        {
+                            "location": ["seats"],
+                            "name_key": None,
+                            "members": {
+                                "lead": {
+                                    "name": "leader",
+                                    "fields": [
+                                        "reasoning",
+                                        "cli",
+                                        "num_retries",
+                                        "disable_tool_calls",
+                                    ],
+                                }
+                            },
+                        }
+                    ],
+                }
+            ],
+        },
+        "members": {
+            "lead": {
+                "harness": "openhands",
+                "values": {
+                    "cli": "openhands",
+                    "reasoning": None,
+                    "num_retries": 0,
+                    "disable_tool_calls": False,
+                },
+            }
+        },
+        "option_kinds": {
+            "openhands": {"num_retries": "int", "disable_tool_calls": "bool"}
+        },
+    }
+    expected = json.loads(native)
+    expected["seats"]["leader"] = {
+        "model": "alpha",
+        "cli": "openhands",
+        "num_retries": 0,
+        "disable_tool_calls": False,
+    }
+    ordinary = ROSTER.replace('command = "codex --model {model}"\n', "")
+    _docker(
+        tmp_path,
+        monkeypatch,
+        folder="any",
+        then="cp crew.json jobs/any/seen.json && cp task/task.toml jobs/any/task.toml",
+    )
+    manifest, done, _paths = await _phase(
+        tmp_path,
+        args=["--preflight"],
+        task_toml=ROSTER,
+        members={"build": {"command": None}},
+        launcher_inputs=frozen,
+        replay=replay,
+        launcher_files={"team/launcher/crew.json": native},
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    received = tmp_path / "shipped" / "jobs" / str(manifest.job_id)
+    assert json.loads((received / "seen.json").read_text()) == expected
+    assert (received / "task.toml").read_bytes() == ordinary.encode()
+    assert "launcher_inputs" not in manifest.harbor_job_config["start_sh"]
+    saved = manifest.model_dump(mode="json")["launcher_inputs"]
+    assert saved["members"]["lead"]["values"]["disable_tool_calls"] is False
+    assert type(saved["members"]["lead"]["values"]["num_retries"]) is int
+    assert saved == frozen | {
+        "task_id": task_id,
+        "declaration": frozen["declaration"]
+        | {"archive_digest": manifest.task_archive_digests[0]},
+    }
+
+
+@pytest.mark.parametrize(
+    ("failure", "error"),
+    [
+        ("digest", "different task version or archive"),
+        ("version", "different task version or archive"),
+        ("mirror", "mirror differs"),
+    ],
+)
+async def test_failed_frozen_inputs_are_cleaned_up_before_container_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, error: str
+) -> None:
+    """A mismatched manifest binding or mirror cannot leave a launch copy behind."""
+    state = _docker(tmp_path, monkeypatch, folder="any", then="exit 0")
+    inputs = _native_list_inputs()
+    files = {NATIVE_PATH: NATIVE_LIST, MIRROR_PATH: NATIVE_LIST}
+    if failure == "digest":
+        inputs["declaration"]["archive_digest"] = "sha256:" + "f" * 64
+    elif failure == "version":
+        inputs["task_id"] = str(uuid4())
+    else:
+        files[MIRROR_PATH] += "\n"
+    with pytest.raises(LauncherInputError, match=error):
+        await _phase(
+            tmp_path,
+            args=[],
+            task_toml=SCRIPT_ROSTER,
+            launcher_inputs=inputs,
+            launcher_files=files,
+        )
+    assert (state / "calls").read_text().splitlines() == ["ps", "ps"]
+    assert not list((tmp_path / "work").glob(".operator-*"))
 
 
 async def test_a_launch_without_arguments_starts_a_live_run_under_the_jobs_id(

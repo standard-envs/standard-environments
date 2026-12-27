@@ -19,6 +19,8 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
+    StrictInt,
     StringConstraints,
     model_validator,
 )
@@ -26,7 +28,7 @@ from pydantic import (
 from ge_cli_core.harbor.safe_read import read_confined_bytes
 from ge_cli_core.repo_manifest import relative_repo_path
 from ge_cli_core.team import workflow
-from ge_core.harbor.launch_options import LaunchOption, LaunchOptionKind, Scalar
+from ge_core.harbor.launch_option_types import LaunchOption, LaunchOptionKind, Scalar
 from ge_core.models.common import Digest
 from ge_core.task_tree import LazyFiles, ManifestPath, NotFetched
 
@@ -178,8 +180,33 @@ class MemberValues:
     """One named member's admitted values and its selected registry harness.
     A None value clears reasoning."""
 
-    values: Mapping[str, Scalar | None]
+    values: Mapping[str, str | StrictInt | StrictBool | None]
     harness: str | None = None
+
+
+class FrozenLauncherInputs(_DeclarationModel):
+    """The selected version and admitted native roster edits for one package job."""
+
+    task_id: UUID
+    declaration: LauncherInputDeclaration
+    members: dict[_Name, MemberValues]
+    option_kinds: dict[_Name, dict[_Name, LaunchOptionKind]] = Field(
+        default_factory=dict
+    )
+
+    @model_validator(mode="after")
+    def _native_sources(self) -> Self:
+        """Leave task.toml to the ordinary member writer."""
+        if any(source.path == _TASK_FILE for source in self.declaration.inputs):
+            raise ValueError("frozen launcher inputs require native roster sources")
+        return self
+
+    def registry_options(self) -> dict[str, tuple[LaunchOption, ...]]:
+        """Rebuild the selected harness option types for the shared renderer."""
+        return {
+            harness: tuple(LaunchOption(name, kind) for name, kind in options.items())
+            for harness, options in self.option_kinds.items()
+        }
 
 
 @dataclass(frozen=True, slots=True)

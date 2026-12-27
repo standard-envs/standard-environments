@@ -14,6 +14,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ge_core.harbor.launcher_inputs import FrozenLauncherInputs
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES, CredentialMaterial
 from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.ports.runner import (
@@ -90,6 +91,9 @@ class PhaseManifest(BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
     team_execution: TeamExecutionDescriptor | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    launcher_inputs: FrozenLauncherInputs | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     source_build_protocol: Literal[1, 2, 3] = 3
