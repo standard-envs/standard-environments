@@ -1,0 +1,61 @@
+- note: "okf/architectures/run-submission.md"
+  by: "antigravity/sta-1705-fixed-effort"
+  at: "2026-12-27T00:58:41.246751Z"
+  kind: reread
+  status: pass
+  method: "Updated Launch options paragraph (lines 1131-1135) against launch-options.ts, launch-option-controls.tsx, agent-selector.tsx (targetsOnListedModels/targetFor/freshPickedModel), and credential-switch.ts (targetForByokRoute). Other sections not reread."
+  details: "Documented fixed single required effort encoded by model ID."
+- note: "okf/architectures/campaigns.md"
+  by: "antigravity/sta-1705-fixed-effort"
+  at: "2026-12-27T00:58:45.645372Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for fixedLaunchOptionValue, withFixedLaunchOptions, targetsOnListedModels, carryLaunchOptions, targetFor, targetForByokRoute, LaunchOptionControls, and select reasoning effort: 0 matches. Not reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "antigravity/sta-1705-fixed-effort"
+  at: "2026-12-27T00:58:45.645372Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for fixedLaunchOptionValue, withFixedLaunchOptions, targetsOnListedModels, carryLaunchOptions, targetFor, targetForByokRoute, LaunchOptionControls, and select reasoning effort: 0 matches. Not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-1705-fixed-effort"
+  at: "2026-12-27T00:58:45.645372Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for fixedLaunchOptionValue, withFixedLaunchOptions, targetsOnListedModels, carryLaunchOptions, targetFor, targetForByokRoute, LaunchOptionControls, and select reasoning effort: 0 matches. Not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "antigravity/sta-1705-fixed-effort"
+  at: "2026-12-27T00:58:45.645372Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for fixedLaunchOptionValue, withFixedLaunchOptions, targetsOnListedModels, carryLaunchOptions, targetFor, targetForByokRoute, LaunchOptionControls, and select reasoning effort: 0 matches. Not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "antigravity/sta-1705-fixed-effort"
+  at: "2026-12-27T00:58:45.645372Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for fixedLaunchOptionValue, withFixedLaunchOptions, targetsOnListedModels, carryLaunchOptions, targetFor, targetForByokRoute, LaunchOptionControls, and select reasoning effort: 0 matches. Not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1705-fixed-effort"
+  at: "2026-12-27T00:58:45.645372Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for fixedLaunchOptionValue, withFixedLaunchOptions, targetsOnListedModels, carryLaunchOptions, targetFor, targetForByokRoute, LaunchOptionControls, and select reasoning effort: 0 matches. Not reread."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "antigravity/sta-1705-fixed-effort"
+  at: "2026-12-27T00:58:45.645372Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for fixedLaunchOptionValue, withFixedLaunchOptions, targetsOnListedModels, carryLaunchOptions, targetFor, targetForByokRoute, LaunchOptionControls, and select reasoning effort: 0 matches. Not reread."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "antigravity/sta-1705-fixed-effort"
+  at: "2026-12-27T00:58:45.645372Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 8 notes for fixedLaunchOptionValue, withFixedLaunchOptions, targetsOnListedModels, carryLaunchOptions, targetFor, targetForByokRoute, LaunchOptionControls, and select reasoning effort: 0 matches. Not reread."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "antigravity/sta-1705-fixed-effort"
+  at: "2026-12-27T00:58:48.140186Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for fixedLaunchOptionValue, withFixedLaunchOptions, targetsOnListedModels, carryLaunchOptions, targetFor, targetForByokRoute, LaunchOptionControls, and select reasoning effort: 1 match at line 395 (targetForByokRoute listedOnly). Read lines 385-410; listedOnly model selection is unchanged. Rest of note not reread."

@@ -1129,7 +1129,8 @@ send it only while the lane it was typed for is picked
 
 Layer 3 (web): `LaunchOptionControls` renders one control per roster
 `launch_options` row for a target (`RunTargetSelection.options`): enum and
-bool as a select with the default first (a `required` option shows a disabled `select <name>` prompt instead),
+bool as a select with the default first (a `required` option shows a disabled `select <name>` prompt instead, except when `reasoning_effort` has one offered level that the model ID ends with as `-<level>` and the editable target already holds that derived value).
+`withFixedLaunchOptions` (`web/src/lib/launch-options.ts`) fills that unset fixed effort during `carryLaunchOptions` (not refilling a same-identity refresh drop), `targetFor` and `targetForByokRoute` (when the source catalog is fresh), and `targetsOnListedModels` (when the source catalog is fresh and the target is unlocked), leaving explicit/stale, folded unrelated single-choice, optional, and `keepsDefaultEffort` targets unchanged.
 int as a number input, str as text. On a gateway route, only options whose
 `gateway_providers` includes the model's provider are shown, with the intersection
 of the harness's choices and the model's efforts. An unsupported harness displays

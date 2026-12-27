@@ -11,6 +11,7 @@ import {
   CATALOG_CONTEXT_WINDOWS,
   EFFORT_OPTION,
   endpointPick,
+  fixedLaunchOptionValue,
   formatContextWindow,
   launchOptionChoices,
   launchOptionDefault,
@@ -110,6 +111,8 @@ function LaunchOptionControl({
   const label = option.name.replaceAll("_", " ");
   const ariaLabel = `${target.harness} ${label}`;
   const value = target.options?.[option.name];
+  const fixed = fixedLaunchOptionValue(option, model);
+  if (fixed !== undefined && value === fixed) return null;
   const fallback = launchOptionDefault(option, model);
   const fallbackLabel =
     option.catalogField === CATALOG_CONTEXT_WINDOWS && typeof fallback === "number"

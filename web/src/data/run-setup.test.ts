@@ -429,3 +429,67 @@ it("launches a listed Muse model by the meta/ name admission checks, not its bar
   const request = configuredRunRequest({ roster: [muse], selectedTargets: [picked], judgeSources: [], judgeBackend: "", judgeModel: "", judgeEffort: "", judgeCredentialId: "", sandboxProvider: "docker" });
   expect(request).toMatchObject({ selection: "muse-code", model: "meta/muse-spark-1.3", credentialId: "meta-sign-in" });
 });
+
+it("sends a single-suffixed AGY model and its derived required effort once on ordinary launch", () => {
+  const flashLow = {
+    providerModelId: "gemini-3.8-flash-low",
+    harborModelName: "antigravity/gemini-3.8-flash-low",
+    displayName: "gemini-3.8-flash-low",
+    contextLength: null,
+    inputModalities: ["text"],
+    outputModalities: ["text"],
+    supportedParameters: [],
+    price: null,
+    efforts: ["low"],
+    isFree: false,
+    available: true,
+  };
+  const agy: AgentRosterEntry = {
+    name: "antigravity-cli",
+    state: "available",
+    credentialKinds: ["api_proxy"],
+    credentialProvider: "antigravity",
+    routing: {
+      classification: "subscription-cli",
+      acceptedProviders: ["antigravity"],
+      credentialChannel: "harbor_env",
+      evidenceFreshness: "fresh",
+    },
+    modelCatalog: {
+      state: "credential_derived",
+      choices: [flashLow.providerModelId],
+      freshness: "fresh",
+      models: [flashLow],
+    },
+    launchOptions: [{
+      name: "reasoning_effort",
+      kind: "enum",
+      choices: ["high", "low", "medium"],
+      source: "cli_flag",
+      catalogField: "efforts",
+      required: true,
+    }],
+  };
+  const picked: RunTargetSelection = {
+    harness: "antigravity-cli",
+    providerModelId: flashLow.providerModelId,
+    credentialId: "agy-proxy",
+    options: { reasoning_effort: "low" },
+  };
+  const request = configuredRunRequest({
+    roster: [agy],
+    selectedTargets: [picked],
+    judgeSources: [],
+    judgeBackend: "",
+    judgeModel: "",
+    judgeEffort: "",
+    judgeCredentialId: "",
+    sandboxProvider: "docker",
+  });
+  expect(request).toMatchObject({
+    selection: "antigravity-cli",
+    model: "antigravity/gemini-3.8-flash-low",
+    agentOptions: { reasoning_effort: "low" },
+    credentialId: "agy-proxy",
+  });
+});

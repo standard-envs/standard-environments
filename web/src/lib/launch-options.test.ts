@@ -9,6 +9,7 @@ import type {
 
 import {
   carryLaunchOptions,
+  fixedLaunchOptionValue,
   launchOptionChoices,
   launchOptionDefault,
   launchOptionRefusal,
@@ -17,6 +18,7 @@ import {
   offersCompaction,
   pickedCatalogModel,
   withCompaction,
+  withFixedLaunchOptions,
   withLaunchOption,
 } from "./launch-options";
 
@@ -738,5 +740,143 @@ describe("a gateway model that lists no levels", () => {
     expect(launchOptionRefusal(opencode, high, model)).not.toBeNull();
     const bound = { ...plugin, launchOptions: [{ ...own, catalogField: "efforts" }] };
     expect(offeredLaunchOptions(bound, pick, model)).toEqual([]);
+  });
+});
+
+/** A required single effort encoded by the model ID is derived once without changing other models. */
+describe("fixed single effort encoded by the model ID", () => {
+  const agyEffort: LaunchOption = {
+    name: "reasoning_effort",
+    kind: "enum",
+    choices: ["high", "low", "medium"],
+    source: "cli_flag",
+    catalogField: "efforts",
+    required: true,
+  };
+  const flashLow: AgentCatalogModel = {
+    ...catalogModel("gemini-3.8-flash-low", ["low"]),
+    harborModelName: "antigravity/gemini-3.8-flash-low",
+    defaultEffort: undefined,
+  };
+  const flashBase: AgentCatalogModel = {
+    ...catalogModel("gemini-3.8-flash", ["high", "medium", "low"]),
+    harborModelName: "antigravity/gemini-3.8-flash",
+    defaultEffort: undefined,
+  };
+  const gptOssFolded: AgentCatalogModel = {
+    ...catalogModel("gpt-oss-120b", ["medium"]),
+    harborModelName: "antigravity/gpt-oss-120b",
+    defaultEffort: undefined,
+  };
+  const codexMax: AgentCatalogModel = {
+    ...catalogModel("gpt-codex-max", ["low", "medium", "high", "xhigh"]),
+    defaultEffort: undefined,
+  };
+  const agy: AgentRosterEntry = {
+    ...codex,
+    name: "antigravity-cli",
+    credentialProvider: "antigravity",
+    modelCatalog: {
+      state: "credential_derived",
+      choices: [flashLow.providerModelId, flashBase.providerModelId, gptOssFolded.providerModelId],
+      freshness: "fresh",
+      models: [flashLow, flashBase, gptOssFolded],
+    },
+    launchOptions: [agyEffort],
+  };
+  const basePick: RunTargetSelection = {
+    harness: "antigravity-cli",
+    providerModelId: flashLow.providerModelId,
+    credentialId: "cred-agy",
+  };
+
+  it("derives only a required single effort whose exact level is already the model ID suffix", () => {
+    expect(fixedLaunchOptionValue(agyEffort, flashLow)).toBe("low");
+    expect(fixedLaunchOptionValue(agyEffort, gptOssFolded)).toBeUndefined();
+    expect(fixedLaunchOptionValue(agyEffort, flashBase)).toBeUndefined();
+    expect(fixedLaunchOptionValue(agyEffort, codexMax)).toBeUndefined();
+    expect(fixedLaunchOptionValue(agyEffort, astra)).toBeUndefined();
+    expect(fixedLaunchOptionValue({ ...agyEffort, required: false }, flashLow)).toBeUndefined();
+    expect(fixedLaunchOptionValue(agyEffort, { ...flashLow, providerModelId: "gemini-3.8-flash-low-preview" })).toBeUndefined();
+  });
+
+  it("fills fixed effort on transitions, clears it on switch-away, and preserves stale and keepsDefaultEffort", () => {
+    expect(withFixedLaunchOptions(agy, basePick, flashLow)).toEqual({
+      ...basePick,
+      options: { reasoning_effort: "low" },
+    });
+    expect(
+      withFixedLaunchOptions(agy, { ...basePick, keepsDefaultEffort: true }, flashLow),
+    ).toEqual({ ...basePick, keepsDefaultEffort: true });
+    expect(
+      withFixedLaunchOptions(agy, { ...basePick, options: { reasoning_effort: "high" } }, flashLow),
+    ).toEqual({ ...basePick, options: { reasoning_effort: "high" } });
+
+    const fromBase = carryLaunchOptions(
+      agy,
+      { ...basePick, providerModelId: flashBase.providerModelId, options: { reasoning_effort: "high" } },
+      basePick,
+    );
+    expect(fromBase).toEqual({ ...basePick, options: { reasoning_effort: "low" } });
+
+    const toBase = carryLaunchOptions(
+      agy,
+      fromBase,
+      { ...basePick, providerModelId: flashBase.providerModelId },
+    );
+    expect(toBase.options).toBeUndefined();
+
+    const toFolded = carryLaunchOptions(
+      agy,
+      fromBase,
+      { ...basePick, providerModelId: gptOssFolded.providerModelId },
+    );
+    expect(toFolded.options).toBeUndefined();
+
+    const stale = carryLaunchOptions(
+      agy,
+      { ...basePick, options: { reasoning_effort: "high" } },
+      basePick,
+    );
+    expect(stale.options).toEqual({ reasoning_effort: "high" });
+    expect(launchOptionRefusal(agy, stale, flashLow)).toBe(
+      "reasoning_effort high is not offered for gemini-3.8-flash-low.",
+    );
+    expect(launchOptionRefusal(agy, basePick, flashLow)).toBe(
+      "gemini-3.8-flash-low needs a reasoning effort; pick one of its tiers.",
+    );
+    expect(launchOptionRefusal(agy, fromBase, flashLow)).toBeNull();
+  });
+
+  it("derives fixed effort on a gateway switch without refilling a same-identity refresh drop", () => {
+    const gwModel: AgentCatalogModel = {
+      ...flashLow,
+      provider: "openrouter",
+      harborModelName: "openrouter/google/gemini-3.8-flash-low",
+    };
+    const gwAgent: AgentRosterEntry = {
+      ...agy,
+      launchOptions: [{ ...agyEffort, gatewayProviders: ["openrouter"] }],
+    };
+    const previous: RunTargetSelection = {
+      harness: "antigravity-cli",
+      providerModelId: "openrouter/google/gemini-3.8-flash",
+      gateway: "litellm",
+      options: { reasoning_effort: "high" },
+    };
+    const switched = carryLaunchOptions(gwAgent, previous, {
+      harness: "antigravity-cli",
+      providerModelId: gwModel.providerModelId,
+      gateway: "litellm",
+      gatewayCatalogModel: gwModel,
+    });
+    expect(switched.options).toEqual({ reasoning_effort: "low" });
+
+    const droppedOnRefresh = carryLaunchOptions(
+      gwAgent,
+      { ...switched, options: { reasoning_effort: "high" } },
+      { ...switched, options: undefined },
+    );
+    expect(droppedOnRefresh.options).toBeUndefined();
   });
 });

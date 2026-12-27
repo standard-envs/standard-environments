@@ -39,6 +39,7 @@ import {
   isByokRoute,
   keysBesideSignIn,
   nativeListIsFresh,
+  ownKeyCatalogModel,
   OWNER_KEYS_PROVIDER,
   ownerKeysProviderLabel,
   ownerKeysRouteLabel,
@@ -102,6 +103,7 @@ import {
   offersCompaction,
   pickedCatalogModel,
   withCompaction,
+  withFixedLaunchOptions,
 } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-search";
@@ -179,8 +181,36 @@ function defaultRoute(
   return id ? { providerModelId: id, gateway: "litellm", credentialId: route.credentialId } : undefined;
 }
 
-/** A card with no model takes a fresh stored list's default, another release's included (PR 2688 r4);
- *  a pick the list lacks is kept for runTargetRefusal to name (T14b). */
+/** The picked model when its own catalog source is fresh enough to derive a fixed effort. */
+function freshPickedModel(
+  agent: AgentRosterEntry,
+  target: RunTargetSelection,
+): AgentCatalogModel | undefined {
+  if (!target.providerModelId) return undefined;
+  if (!target.gateway) {
+    return agent.modelCatalog.freshness === "fresh"
+      ? pickedCatalogModel(agent, target, false)
+      : undefined;
+  }
+  if (endpointPick(target)) return undefined;
+  if (target.gatewayCatalogModel) {
+    return target.modelFreshness === "fresh" ? target.gatewayCatalogModel : undefined;
+  }
+  if (target.credentialId) {
+    const route = agent.modelRoutes?.find(
+      (candidate) => isByokRoute(candidate) && candidate.credentialId === target.credentialId,
+    );
+    return route?.catalog.freshness === "fresh"
+      ? ownKeyCatalogModel(route, target.providerModelId)
+      : undefined;
+  }
+  return agent.gatewayModels?.freshness === "fresh"
+    ? pickedCatalogModel(agent, target, true)
+    : undefined;
+}
+
+/** A card with no model takes a fresh stored list's default (PR 2688 r4), keeping absent picks
+ *  for refusal (T14b); fresh rows also fill an unset sole required effort encoded by the ID. */
 function targetsOnListedModels(
   targets: readonly RunTargetSelection[],
   rows: ReadonlyMap<string, AgentRosterEntry>,
@@ -188,15 +218,24 @@ function targetsOnListedModels(
   let changed = false;
   const next = targets.map((target) => {
     const row = rows.get(cardRowKey(target));
+    if (!row) return target;
+    const gatewayRouted = Boolean(target.gateway);
+    const agent = agentForCredential(row, gatewayRouted ? undefined : target.credentialId);
+    let candidate = target;
     // Review finding declined: a held pick that another release's list lacks is neither swapped nor
     // refused, because that list proves no absence at this release (ticket 169 §2, PR 2688 r1).
-    if (!row || target.gateway || target.providerModelId) return target;
-    const agent = agentForCredential(row, target.credentialId);
-    if (!nativeListIsFresh(agent)) return target;
-    const fallback = firstSelectableNativeModel(agent);
-    if (!fallback) return target;
-    changed = true;
-    return { ...target, providerModelId: fallback };
+    if (!gatewayRouted && !target.providerModelId) {
+      if (!nativeListIsFresh(agent)) return target;
+      const fallback = firstSelectableNativeModel(agent);
+      if (!fallback) return target;
+      candidate = { ...target, providerModelId: fallback };
+    }
+    const resolved = withFixedLaunchOptions(agent, candidate, freshPickedModel(agent, candidate));
+    if (resolved !== target) {
+      changed = true;
+      return resolved;
+    }
+    return target;
   });
   return changed ? next : targets;
 }
@@ -228,7 +267,7 @@ function targetFor(
     gateway,
     credentialId,
   );
-  return {
+  const built: RunTargetSelection = {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
     ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
@@ -243,6 +282,8 @@ function targetFor(
       ? { credentialSource: agent.satisfyingCredentialSource }
       : {}),
   };
+  const modelAgent = agentForCredential(agent, gatewayRouted ? undefined : built.credentialId);
+  return withFixedLaunchOptions(modelAgent, built, freshPickedModel(modelAgent, built));
 }
 
 /** The card with no login named. */
