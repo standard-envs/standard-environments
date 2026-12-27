@@ -1556,6 +1556,7 @@ async def start_sh_picks(
     _, [stored] = await _read_lineups(*source, authored, context.versions)
     [target], [team] = await _read_lineups(*source, launch, context.versions)
     chosen, members, grants = launch.start_sh.model_dump(), {}, {}
+    choices = launch.team_lineup.seats if launch.team_lineup else {}
     gateway_seats: list[str] | None = None
     for seat, old, new in zip(
         target.seats, stored["members"], team["members"], strict=True
@@ -1611,6 +1612,23 @@ async def start_sh_picks(
                             f"{label}: its command cannot pass the gateway model"
                         )
                     served = served.removeprefix(prefix)
+                    pick = choices.get(seat.seat_name)
+                    effort = (
+                        pick.options.get(EFFORT_OPTION)
+                        if isinstance(pick, SeatTarget)
+                        else None
+                    )
+                    if (
+                        effort is not None
+                        and used_reasoning(
+                            {**old, **members.get(seat.seat_name, {}), "model": served}
+                        )
+                        != effort
+                    ):
+                        raise RunGroupRefused(
+                            f"{label}: the command cannot pass the selected reasoning"
+                            " effort"
+                        )
                 if served != old.get("model") or "model" in members.get(
                     seat.seat_name, {}
                 ):

@@ -6236,6 +6236,9 @@ Kimi CLI today), without the old command, image and Dockerfile. Each agent picke
 login that does not serve its model is a 409 before a machine starts. Native logins and CLI
 proxies use `agent_login_env` in `start_sh.env`. A saved gateway key uses the named
 binding in `start_sh.gateway_seats`, per-role gateway rows and the exact served model.
+With a saved gateway key, a retained package command must pass any explicit
+catalog-picked effort after the served name is substituted. A mismatch is a 409
+naming the seat (`start_sh_picks`, `used_reasoning`).
 Admission keeps the explicit pick even during effort fallback. When it
 refuses that for want of an effort (`EffortUnnamed`), an agent on its own CLI is asked for
 again (`_login_binding`): without an effort when the model lists no levels, which a CLI with

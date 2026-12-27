@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: Read the Muse credential, catalog, effort and gateway passages against model_providers.py:93-99,471-476,688-721 and provider_support.py:317-338,2814-2834 at 413789258. Compared the model registry diff with d301d1621. Provider API behavior and installation were not re-verified."
   details: "The registry restricts Antigravity model choices. Muse retains its Meta key and sign-in, account model listing and gateway blocker."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T13:33:16.823083Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the decision for proxy refresh, rotation, and retry. Compared the credentials.py diff with 178ab873e and read select_credentials_for_job at 1638\u20131677. Historical provider behavior and other sections were not re-verified."
+  details: "The PR changes ordinary API_PROXY admission by harness and provider. The OAuth rotation and retry re-resolution functions have no diff."
