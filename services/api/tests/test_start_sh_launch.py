@@ -554,3 +554,129 @@ async def test_retry_agent_job_refuses_start_sh_on_unreviewed_foreign_fork(
             principal=Principal(user_id="victim", role=Role.CONTRIBUTOR),
             may_spend_owner_keys=False,
         )
+
+
+@pytest.mark.parametrize(
+    ("forked_from_digest", "chain_rows", "allowed"),
+    [
+        (None, [], True),
+        (
+            "sha256:" + "b" * 64,
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="attacker",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PUBLIC_FORK.value,
+                    parent_digest=None,
+                )
+            ],
+            False,
+        ),
+    ],
+    ids=["owned-draft", "foreign-fork-draft"],
+)
+async def test_retry_agent_job_resolves_draft_start_sh_lineage(
+    monkeypatch: pytest.MonkeyPatch,
+    forked_from_digest: str | None,
+    chain_rows: list[SimpleNamespace],
+    allowed: bool,
+) -> None:
+    """Draft start.sh retries allow owned drafts and refuse foreign forks."""
+    revision_id = UUID(int=10)
+    draft_id = UUID(int=11)
+    source = MagicMock()
+    source.job_id = UUID(int=12)
+    source.kind = jobs_service.HARBOR_RUN_KIND
+    source.submitted_by = "alice"
+    source.organization_id = UUID(int=1)
+    source.purged_at = None
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_retryable = True
+    source.retry_of_trial_id = None
+    source.task_id = None
+    source.model_route = None
+    source.gateway_route = None
+    source.credentials = []
+    source.env = []
+    source.sandbox_gpus = []
+    source.sandbox_graded_in_place = False
+    source.harbor_job_config = {
+        "agents": [{"name": "team-harness"}],
+        "start_sh": {"args": []},
+    }
+    draft_run = SimpleNamespace(
+        job_id=source.job_id, revision_id=revision_id, digest="sha256:" + "a" * 64
+    )
+    revision = SimpleNamespace(revision_id=revision_id, draft_id=draft_id)
+    draft = SimpleNamespace(
+        draft_id=draft_id,
+        contributor_id="alice",
+        current_revision_id=revision_id,
+        forked_from_digest=forked_from_digest,
+        base_task_id=None,
+    )
+
+    async def _get(model: type, key: UUID) -> object:
+        """Return stored draft revision run, revision, and draft rows."""
+        if model.__name__ == "DraftRevisionRun" and key == source.job_id:
+            return draft_run
+        if model.__name__ == "DraftRevision" and key == revision_id:
+            return revision
+        if model.__name__ == "TaskDraft" and key == draft_id:
+            return draft
+        return None
+
+    session = MagicMock()
+    session.get = AsyncMock(side_effect=_get)
+    session.scalar = AsyncMock(side_effect=[False, source, None, draft, UUID(int=1)])
+    session.execute = AsyncMock(return_value=SimpleNamespace(all=lambda: chain_rows))
+    session.flush = AsyncMock()
+    constructor = MagicMock(return_value=SimpleNamespace(job_id=UUID(int=13)))
+
+    async def images(*_args: object) -> tuple[list[object], dict[str, object]]:
+        """Replace JobSubmission constructor after SELECT queries complete."""
+        monkeypatch.setattr(jobs_service, "JobSubmission", constructor)
+        return [], {}
+
+    monkeypatch.setattr(
+        jobs_service, "select_credentials_for_job", AsyncMock(return_value={})
+    )
+    monkeypatch.setattr(
+        jobs_service, "validate_models_for_selected_credential", AsyncMock()
+    )
+    monkeypatch.setattr(
+        jobs_service, "_lock_retry_scope_and_refuse_active", AsyncMock()
+    )
+    monkeypatch.setattr(jobs_service, "enforce_ceiling", AsyncMock())
+    monkeypatch.setattr(
+        jobs_service, "_retry_gateway_route", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(jobs_service, "replacement_images", images)
+    monkeypatch.setattr(
+        jobs_service, "admit_launch", AsyncMock(return_value=UUID(int=1))
+    )
+
+    if allowed:
+        await jobs_service.retry_agent_job(
+            session,
+            source.job_id,
+            meter=MagicMock(),
+            principal=Principal(user_id="alice", role=Role.CONTRIBUTOR),
+            may_spend_owner_keys=False,
+        )
+        assert constructor.call_args.kwargs["harbor_job_config"]["start_sh"] == {
+            "args": []
+        }
+    else:
+        with pytest.raises(
+            JobSubmissionRefused, match="unreviewed task from another contributor"
+        ):
+            await jobs_service.retry_agent_job(
+                session,
+                source.job_id,
+                meter=MagicMock(),
+                principal=Principal(user_id="alice", role=Role.CONTRIBUTOR),
+                may_spend_owner_keys=False,
+            )

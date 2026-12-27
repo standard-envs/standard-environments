@@ -137,7 +137,6 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL, spends_owner_keys
 from ge_api.services.owner_trust import (
-    START_SH_OWNER_REFUSAL,
     raw_judge_credential_admitted_for_subject,
     start_sh_refusal,
     start_sh_refusal_for_subject,
@@ -2313,9 +2312,10 @@ async def retry_agent_job(
     else:
         raise JobSubmissionRefused("the original attempt has no run scope")
     if start_sh_args(source.harbor_job_config) is not None:
-        if task is None:
-            raise JobSubmissionRefused(START_SH_OWNER_REFUSAL)
-        if refusal := await start_sh_refusal_for_subject(session, task, submitted_by):
+        subject: Task | TaskDraft | None = draft if draft is not None else task
+        if refusal := await start_sh_refusal_for_subject(
+            session, subject, submitted_by
+        ):
             raise JobSubmissionRefused(refusal)
 
     if START_SH_KEY in source.harbor_job_config and (

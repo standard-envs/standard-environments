@@ -401,12 +401,22 @@ async def start_sh_refusal_for_job(
     task_id: UUID | None,
     job_id: UUID | None = None,
 ) -> str | None:
-    """Defense-in-depth start.sh check at worker launch: requires a stored task owned
-    by *submitted_by* with contributor-authored or reviewed fork lineage."""
+    """Defense-in-depth start.sh check at worker launch: resolves draft or task
+    storage and requires submitter ownership with contributor-authored lineage."""
     if submitted_by is None:
         return START_SH_OWNER_REFUSAL
-    if job_id is not None and await session.get(DraftRevisionRun, job_id) is not None:
-        return START_SH_OWNER_REFUSAL
+    if job_id is not None:
+        draft_run = await session.get(DraftRevisionRun, job_id)
+        if draft_run is not None:
+            revision = await session.get(DraftRevision, draft_run.revision_id)
+            draft = (
+                await session.get(TaskDraft, revision.draft_id)
+                if revision is not None
+                else None
+            )
+            if draft is None:
+                return START_SH_OWNER_REFUSAL
+            return await start_sh_refusal_for_subject(session, draft, submitted_by)
     if task_id is None:
         return START_SH_OWNER_REFUSAL
     task = await session.get(Task, task_id)
