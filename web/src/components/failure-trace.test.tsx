@@ -695,3 +695,47 @@ it("still explains a failed execution that stored no error text", () => {
     screen.queryByRole("button", { name: "Download verifier log" }),
   ).toBeNull();
 });
+
+/** Live agent_no_model_calls rows explain the missing call without a verifier log. */
+it("explains an agent_no_model_calls failure without claiming a cause", () => {
+  const { rerender } = render(
+    <FailureTrace
+      taskLabel="roll-call"
+      stage="agent"
+      reason="agent_no_model_calls"
+      message={null}
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  expect(
+    screen.getByText("roll-call · agent failed · agent_no_model_calls"),
+  ).toBeVisible();
+  expect(
+    screen.getByText("No successful model call was recorded."),
+  ).toBeVisible();
+  expect(screen.queryByText(/unrecognized reason/)).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: "Download verifier log" }),
+  ).toBeNull();
+
+  rerender(
+    <FailureTrace
+      taskLabel="roll-call"
+      stage="agent"
+      reason="agent_no_model_calls"
+      message="429 Too Many Requests"
+      trialId={TRIAL}
+      devUserId="dev-contributor"
+      canReadRunFolder
+    />,
+  );
+
+  expect(
+    screen.getByText("No successful model call was recorded."),
+  ).toBeVisible();
+  expect(screen.getByText("429 Too Many Requests")).toBeVisible();
+  expect(screen.queryByText(/rate-limited/)).toBeNull();
+});

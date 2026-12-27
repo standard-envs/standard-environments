@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   failureReasonSentence,
+  knownFailureSentence,
   referenceFailureMeaning,
   REFERENCE_FAILURE_MEANING,
 } from "./failure-reasons";
@@ -26,6 +27,27 @@ it("names a team run whose repository could not be checked out before grading", 
     expect(failureReasonSentence("verify_checkout_failed")).toBe(
       "The team repository could not be checked out before grading, so the verifier could not score the team's work.",
     );
+  });
+
+  /** Without its registry row, agent_no_model_calls would read as unrecognized or null. */
+it("explains agent_no_model_calls without claiming why or changing rate_limit", () => {
+    expect(failureReasonSentence("agent_no_model_calls")).toBe(
+      "No successful model call was recorded.",
+    );
+    expect(knownFailureSentence("agent_no_model_calls")).toBe(
+      "No successful model call was recorded.",
+    );
+    expect(
+      referenceFailureMeaning(
+        "429 Too Many Requests",
+        "agent",
+        "agent_no_model_calls",
+      ),
+    ).toBeNull();
+    expect(failureReasonSentence("rate_limit")).toBe(
+      "The model provider rate-limited the run.",
+    );
+    expect(knownFailureSentence("a_new_code")).toBeNull();
   });
 
   /** An unknown reason still says the run failed. */
