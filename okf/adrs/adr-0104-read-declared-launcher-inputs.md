@@ -62,6 +62,6 @@ spellings. TOML edits preserve unrelated text. A launcher with a generated mirro
 can stage it from the updated source.
 
 The helper places the completed copy at `private/content` for restoration. An empty
-selection leaves the copied files untouched. Registration, preview and launch
-integration remain separate. Actual consumption requires evidence from the package's
-launcher.
+selection leaves the copied files untouched. The Batch agent VM uses the helper before
+restoration for native declarations and named model and reasoning in `start_sh.launcher_inputs`.
+Actual consumption requires evidence from the package's launcher.

@@ -10,7 +10,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Annotated, Any, Self, cast
+from typing import Annotated, Any, Self, TypedDict, cast
 from uuid import UUID
 
 import tomlkit
@@ -21,6 +21,7 @@ from pydantic import (
     Field,
     StringConstraints,
     model_validator,
+    with_config,
 )
 
 from ge_cli_core.harbor.safe_read import read_confined_bytes
@@ -180,6 +181,35 @@ class MemberValues:
 
     values: Mapping[str, Scalar | None]
     harness: str | None = None
+
+
+@with_config(ConfigDict(extra="forbid", strict=True))
+class _FrozenMemberValues(TypedDict, total=False):
+    """The model and reasoning values admitted for a native launcher row."""
+
+    model: str
+    reasoning: str | None
+
+
+class FrozenLauncherInputs(_DeclarationModel):
+    """Native launcher inputs and named selections kept in an admitted job config."""
+
+    declaration: LauncherInputDeclaration
+    members: dict[_Name, _FrozenMemberValues]
+
+    @model_validator(mode="after")
+    def _native_sources(self) -> Self:
+        """Keep the ordinary task.toml source with the existing member writer."""
+        if any(source.path == _TASK_FILE for source in self.declaration.inputs):
+            raise ValueError("frozen launcher inputs require native roster sources")
+        return self
+
+    def member_values(self) -> dict[str, MemberValues]:
+        """Give the shared renderer the admitted fields, including null reasoning."""
+        return {
+            name: MemberValues(cast(Mapping[str, Scalar | None], values))
+            for name, values in self.members.items()
+        }
 
 
 @dataclass(frozen=True, slots=True)

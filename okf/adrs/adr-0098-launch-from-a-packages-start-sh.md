@@ -117,9 +117,8 @@ the pick is the harness that its CLI and model mean, and a harness that shares i
 name with another is written by its own name. So Cursor picked for a Grok agent that the
 package calls `cursor-agent` arrives as `cursor-cli`, with no command. A native login or
 CLI proxy becomes entries of `start_sh.env`. The machine sets the fields in the run's
-own copy of `task/task.toml` before `start.sh` starts. With no `members` it does not open
-that file, and the stored version never changes. An agent nobody changed keeps the
-package's CLI, model, effort and login.
+own copy of `task/task.toml` before `start.sh` starts. With no `members` the ordinary
+writer returns immediately. Untouched agents keep their CLI, model, effort and login.
 An effort fallback keeps the explicit model, credential route and other options.
 
 For a saved API key on the [BYOK route](adr-0082-team-credentials.md), the owner can
@@ -134,8 +133,7 @@ seat material and retires the full agent secret before launching the grader with
 own pinned secret version. Drain these separated launches before rolling back to a
 worker that predates this handoff.
 This route delivers the named environment tuple to the existing package reader and
-applies the model to `task/task.toml`. Separate roster readers need the declared-input
-integration in ADR-0104 before they can apply the same model.
+applies the ordinary model change to `task/task.toml`.
 
 [ADR-0104](adr-0104-read-declared-launcher-inputs.md) defines how to read declared
 JSON or TOML roster files and prepare a private copy before package restoration.
@@ -144,7 +142,8 @@ freezes explicitly selected native model and reasoning inputs separately from
 `start_sh.members`. The ordinary writer retains `task.toml`. Its declared mirrors
 are outside this handoff. A native gateway model field must consume the full served
 identifier directly. The ordinary command's prefix applies to its own model alone.
-Saving this binding does not establish that the launcher uses the field.
+The Batch VM applies the frozen values to the declared native files before restoring its
+private copy. Each package's launcher determines how it uses those files.
 
 When `GET /tasks/{id}/start-env` reports `site_grades: true` (from `resolve_sandbox` with
 `image_publisher=None` and `_verifier_rules` on `task.toml`, failing closed on transient

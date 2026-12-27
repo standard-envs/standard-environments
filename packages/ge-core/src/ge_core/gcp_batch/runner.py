@@ -112,6 +112,7 @@ from ge_core.gcp_batch.usage import (
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_build import cleanup_image_builds
+from ge_core.harbor.launcher_inputs import FrozenLauncherInputs
 from ge_core.harbor.local_image_staging import validate_digest_aliases
 from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
@@ -1576,6 +1577,7 @@ async def run_phase(
                 name: {"value": saved[name]}
                 for name in sorted(launcher_gateway_env_names(chosen))
             }
+            frozen_inputs = chosen.get("launcher_inputs")
             launch = await resources.enter_async_context(
                 start_sh_container(
                     work,
@@ -1587,6 +1589,12 @@ async def run_phase(
                     chosen.get("members"),
                     grades=not (spec.harbor_job_config.get("verifier") or {}).get(
                         "disable"
+                    ),
+                    archive_digest=manifest.task_archive_digests[0],
+                    launcher_inputs=(
+                        FrozenLauncherInputs.model_validate(frozen_inputs)
+                        if frozen_inputs is not None
+                        else None
                     ),
                 )
             )
