@@ -154,12 +154,19 @@ contract, validation bounds, metadata caveat and `retain_team_private_asset_read
 
 ## Boot image with pre-pulled platform images
 
+Before baking, apply this Terraform root to provision the Cloud Logging sink and
+`ge-batch-bake-events` topic in the Batch project. The operator's active gcloud
+account needs `pubsub.topics.attachSubscription` on the topic,
+`pubsub.subscriptions.create` in the project and `pubsub.subscriptions.consume`
+and `pubsub.subscriptions.delete` on the temporary `ge-bake-` subscriptions.
+The sink's writer publishes the shutdown events.
+
 Every Batch phase boots a fresh VM, so a stock image re-pulls every task image
 from Artifact Registry (apex env is 5.57 GB: ~5.5 min per phase). Bake once:
 
     make bake-batch-boot-image GE_BATCH_PROJECT=<project> GE_BATCH_ZONE=us-east1-b \
       GE_BATCH_RUNNER_SA=ge-batch-runner@<project>.iam.gserviceaccount.com \
-      IMAGES="<runner@sha256:…> <env@sha256:…> <grader@sha256:…>"
+      IMAGES="--family ge-batch-<dataset> <runner@sha256:…> <env@sha256:…> <grader@sha256:…>"
 
 **One boot image family per dataset** (principal, 2026-08-28): platform images differ
 per dataset and a single family would grow without bound, so bake `--family

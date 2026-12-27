@@ -1,0 +1,24 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/bake-wait-event"
+  at: "2026-12-27T02:57:12.565362Z"
+  kind: reread
+  status: pass
+  method: "Compared the bake sections with scripts/bake_batch_boot_image.py, release_report_wait.py, infra/gcpbatch/bake_events.tf and the Batch README. Scope covers shutdown delivery, instance and guest checks and subscription cleanup. Other sections and live GCP were not verified."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/bake-wait-event"
+  at: "2026-12-27T02:57:12.565362Z"
+  kind: reread
+  status: pass
+  method: "Compared the bake sections with scripts/bake_batch_boot_image.py, release_report_wait.py, infra/gcpbatch/bake_events.tf and the Batch README. Scope covers shutdown delivery, instance and guest checks and subscription cleanup. Other sections and live GCP were not verified."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "codex/bake-wait-event"
+  at: "2026-12-27T02:57:12.565362Z"
+  kind: reread
+  status: pass
+  method: "Compared the bake sections with scripts/bake_batch_boot_image.py, release_report_wait.py, infra/gcpbatch/bake_events.tf and the Batch README. Scope covers shutdown delivery, instance and guest checks and subscription cleanup. Other sections and live GCP were not verified."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/bake-wait-event"
+  at: "2026-12-27T02:58:39.240001Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, bake, boot image, Pub/Sub, ge-bake and guestTerminate. The live-events source link at line 9 matched. The rest of the guide architecture was not read."

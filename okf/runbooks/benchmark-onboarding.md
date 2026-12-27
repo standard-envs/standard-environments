@@ -82,6 +82,8 @@ uv run python scripts/push_task_image.py record <dataset>-env:<version> $R/<data
 Both subcommands write one `environment_images` row per image, which submit-time preflight reads.
 
 ## Step 4: Bake GCP Resident Boot Disk Image
+Check the [shutdown topic and operator permissions](../../infra/gcpbatch/README.md#boot-image-with-pre-pulled-platform-images) before a bake or rebake.
+
 The principal bakes Docker layers into the GCP Batch VM boot image family so the runner's digest pull is a manifest check, not a download. The Makefile target has no family variable, so `--family` travels in `IMAGES`, ahead of the digest-pinned refs:
 
 ```bash
