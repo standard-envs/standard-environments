@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -7,6 +7,7 @@ import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as plugins from "@/data/plugin-settings-client";
+import { refinementKeys } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
@@ -136,6 +137,7 @@ function service(answer: Answer = doc()) {
     calls: [] as string[],
     sent: [] as [string, unknown][],
     press: null as Answer | Promise<Answer> | null,
+    settings: { body: { format: 1, settings: [], setting_texts: [], setting_defaults: [] } } as Answer,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
@@ -148,7 +150,7 @@ function service(answer: Answer = doc()) {
     }
     made.calls.push(path);
     if (path.includes("/settings")) {
-      return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }), { status: 200 });
+      return Response.json(made.settings.body, { status: made.settings.status ?? 200 });
     }
     if (path.endsWith("/database")) {
       return new Response(JSON.stringify({ is_set: false, connections: null }), { status: 200 });
@@ -194,9 +196,9 @@ function setup({
     } : null,
   });
   const fetchRuns = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs);
-  const { Wrapper } = liveWrapper();
+  const { Wrapper, client } = liveWrapper();
   const rendered = render(<WorkflowLaneView workflowId={WF} lane={lane} />, { wrapper: Wrapper });
-  return { fetchRuns, rendered };
+  return { fetchRuns, rendered, client };
 }
 
 beforeEach(() => {
@@ -448,6 +450,337 @@ it("sends refine and mark actions and offers plan links and build retries on lev
     [`/refinement/workflows/${WF}/refine`, { lane: "control-plane", run: "f-nightly", seen: "r1" }],
     [`/refinement/workflows/${WF}/rounds/r2/build/retry`, undefined],
   ]);
+});
+
+/** The optional input on a known run, alongside the independent mark. */
+function agentButtons(label = "Refine this run", why: string | null = null) {
+  return [
+    action("refine", label, {
+      enabled: !why, why_not: why, input: [{ name: "agent", type: "agent", required: false, choices: null }],
+    }),
+    action("mark_refined", "Refined", { input: [{ name: "refined", type: "boolean", required: true, choices: null }] }),
+  ];
+}
+
+/** Owner settings with a future CLI and a removable model, in service order. */
+function catalog(state: "full" | "removed" | "missing" | "legacy" = "full"): Answer {
+  const first = { value: "z-first", efforts: ["high", "low"] };
+  const custom = { value: "a-added", efforts: ["low", "max"], added: true };
+  const choices = [
+    { value: "codex", label: "Codex", models: [{ value: "shared", efforts: ["low"] }] },
+    ...(state === "missing" ? [] : [{
+      value: "future", label: "Another CLI", models: [first, ...(state === "removed" ? [] : [custom]), { value: "shared", efforts: ["low", "high"] }],
+    }]),
+  ];
+  const settings = [null, "control-plane"].flatMap((lane): object[] => {
+    const base = { workflow: WF, lane, help: "", placeholder: null, set: !lane, inherited_from: "workflow", withheld: null };
+    const value = { cli: "codex", model: "shared", effort: "low" };
+    if (state === "legacy") return [{ ...base, name: "agent", type: "agent", label: "Agent", value, choices }];
+    return [
+      { ...base, name: "stop_at", type: "choice", label: "Stop at", value: "plan", choices: [
+        { value: "plan", label: "The plan" }, { value: "pr", label: "A pull request" },
+      ] },
+      { ...base, name: "cli", type: "choice", label: "Round CLI", value: value.cli, choices },
+      { ...base, name: "model", type: "model", label: "Round model", value: value.model, choices: null },
+      { ...base, name: "effort", type: "effort", label: "Round effort", value: value.effort, choices: null },
+    ];
+  });
+  return { body: { format: 1, settings, setting_texts: [], setting_defaults: [] } };
+}
+
+/** Ask the mounted settings scope to read a new catalog using its live notice. */
+async function refreshCatalog(made: ReturnType<typeof service>, settings: Answer) {
+  made.settings = settings;
+  const subject = `refinement_models:${USER}`;
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+  await act(async () => emitChange([subject]));
+}
+
+it("shares one lane catalog across run picks and sends only the chosen row's override", async () => {
+  const made = service(doc({ runs: [
+    record("nightly", { actions: agentButtons("Refine again"), refined: true, refined_by: "loop", rounds: ["r1"], round: "r1" }),
+    record("other", { actions: agentButtons() }),
+  ], rounds: [round("r1", { status: "pr_opened", stages: [stage("plan", 1, "done")] })] }));
+  made.settings = catalog();
+  setup({ setUp: true, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "other")] });
+  const nightly = within(await screen.findByRole("listitem", { name: "nightly" }));
+  const other = within(screen.getByRole("listitem", { name: "other" }));
+  const cli = await nightly.findByRole("combobox", { name: "Round CLI" });
+  expect(within(cli).getAllByRole("option").map((option) => option.textContent)).toEqual(["", "Codex", "Another CLI"]);
+  expect(other.getByRole("combobox", { name: "Round CLI" })).toHaveValue("");
+  const path = `/refinement/workflows/${WF}`;
+  const read = `${path}/settings?lane=control-plane`;
+  expect(made.calls.filter((url) => url.includes("/settings"))).toEqual([read]);
+  fireEvent.change(cli, { target: { value: "future" } });
+  const model = nightly.getByRole("combobox", { name: "Round model" });
+  const effort = nightly.getByRole("combobox", { name: "Round effort" });
+  expect(model).toHaveValue("z-first");
+  expect(within(effort).getAllByRole("option").map((option) => option.textContent)).toEqual(["", "high", "low"]);
+  fireEvent.change(model, { target: { value: "a-added" } });
+  fireEvent.change(effort, { target: { value: "low" } });
+  await refreshCatalog(made, catalog("removed"));
+  await waitFor(() => expect(model).toHaveValue("z-first"));
+  expect(effort).toHaveValue("low");
+  expect(made.calls.filter((url) => url.includes("/settings"))).toEqual([read, read]);
+  await userEvent.click(other.getByRole("button", { name: "Refine this run" }));
+  await userEvent.click(nightly.getByRole("button", { name: "Refine again" }));
+  expect(made.sent).toEqual([
+    [`${path}/refine`, { lane: "control-plane", run: "f-other", seen: null }],
+    [`${path}/refine`, { lane: "control-plane", run: "f-nightly", seen: "r1", agent: { cli: "future", model: "z-first", effort: "low" } }],
+  ]);
+  expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
+});
+
+it("submits once for two immediate Refine clicks and accepts another press after refusal", async () => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  fireEvent.change(await row.findByRole("combobox", { name: "Round CLI" }), { target: { value: "future" } });
+  const refine = row.getByRole("button", { name: "Refine this run" });
+  made.press = { status: 409, body: { detail: "a newer round was started" } };
+  act(() => {
+    refine.click();
+    refine.click();
+  });
+  expect(await row.findByRole("alert")).toHaveTextContent("A newer round was started");
+  expect(made.sent).toHaveLength(1);
+  made.press = null;
+  await userEvent.click(refine);
+  const request = [`/refinement/workflows/${WF}/refine`, {
+    lane: "control-plane", run: "f-nightly", seen: null, agent: { cli: "future", model: "z-first", effort: "" },
+  }];
+  expect(made.sent).toEqual([request, request]);
+});
+
+it("sends one Mark for immediate and pending clicks and allows a retry after refusal", async () => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  fireEvent.change(await row.findByRole("combobox", { name: "Round CLI" }), { target: { value: "future" } });
+  const mark = row.getByRole("button", { name: "Mark as refined" });
+  let finish!: (response: Answer) => void;
+  made.press = new Promise<Answer>((resolve) => { finish = resolve; });
+  act(() => {
+    mark.click();
+    mark.click();
+  });
+  expect(await row.findByRole("button", { name: "Sending…" })).toBeDisabled();
+  expect(row.getByRole("button", { name: "Refine this run" })).toBeEnabled();
+  await userEvent.click(mark);
+  const request = [`/refinement/workflows/${WF}/mark`, { lane: "control-plane", run: "f-nightly", refined: true }];
+  expect(made.sent).toEqual([request]);
+  finish({ status: 409, body: { detail: "cannot mark this run" } });
+  expect(await row.findByRole("alert")).toHaveTextContent("Cannot mark this run");
+  made.press = null;
+  made.answer = doc({ runs: [record("nightly", { refined: true, refined_by: "user", actions: agentButtons("Refine again") })] });
+  await userEvent.click(mark);
+  expect(await row.findByRole("button", { name: "Mark as not refined" })).toBeEnabled();
+  expect(row.queryByRole("alert")).toBeNull();
+  expect(made.sent).toEqual([request, request]);
+});
+
+it.each([
+  ["Mark as refined", "Refine this run", "mark", "refine"],
+  ["Refine this run", "Mark as refined", "refine", "mark"],
+])("keeps the %s retry pending when the other action starts before redraw", async (first, second, path, otherPath) => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  const retry = await row.findByRole("button", { name: first });
+  const other = row.getByRole("button", { name: second });
+  made.press = { status: 409, body: { detail: "run changed" } };
+  await userEvent.click(retry);
+  expect(await row.findByRole("alert")).toHaveTextContent("Run changed");
+
+  let finish!: (response: Answer) => void;
+  made.press = new Promise<Answer>((resolve) => { finish = resolve; });
+  act(() => {
+    retry.click();
+    other.click();
+  });
+  await waitFor(() => expect(other).toBeDisabled());
+  expect(retry).toBeDisabled();
+  expect(row.queryByRole("alert")).toBeNull();
+  finish({ body: {} });
+  await waitFor(() => expect(other).toBeEnabled());
+  expect(await row.findByRole("button", { name: first })).toBeEnabled();
+  made.press = null;
+  await userEvent.click(retry);
+  expect(made.sent.map(([url]) => url.split("/").at(-1))).toEqual([path, path, otherPath, path]);
+});
+
+it("clears a missing CLI permanently and keeps the pending press through catalog changes", async () => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  const cli = await row.findByRole("combobox", { name: "Round CLI" });
+  fireEvent.change(cli, { target: { value: "future" } });
+  let finish!: (response: Answer) => void;
+  made.press = new Promise<Answer>((resolve) => { finish = resolve; });
+  await userEvent.click(row.getByRole("button", { name: "Refine this run" }));
+  await refreshCatalog(made, catalog("missing"));
+  await waitFor(() => expect(cli).toHaveValue(""));
+  expect(row.getByRole("button", { name: "Sending…" })).toBeDisabled();
+  expect(row.getAllByRole("combobox")).toHaveLength(1);
+  finish({ status: 422, body: { detail: "no such model" } });
+  expect(await row.findByRole("alert")).toHaveTextContent("No such model");
+  await refreshCatalog(made, catalog());
+  await within(cli).findByRole("option", { name: "Another CLI" });
+  expect(cli).toHaveValue("");
+  made.press = null;
+  await userEvent.click(row.getByRole("button", { name: "Refine this run" }));
+  const base = { lane: "control-plane", run: "f-nightly", seen: null };
+  expect(made.sent.map(([, body]) => body)).toEqual([
+    { ...base, agent: { cli: "future", model: "z-first", effort: "" } }, base,
+  ]);
+});
+
+it("hides a refused lane catalog through a 503 and keeps the stored run usable", async () => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog("legacy");
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  fireEvent.change(await row.findByRole("combobox", { name: "Agent" }), { target: { value: "future" } });
+  expect(row.getByRole("combobox", { name: "Model" })).toHaveValue("z-first");
+  await refreshCatalog(made, { status: 403, body: { detail: "denied" } });
+  await screen.findByText("You don't have access to these settings.");
+  expect(row.queryByRole("combobox")).toBeNull();
+  await refreshCatalog(made, { status: 503, body: { detail: "unavailable" } });
+  await waitFor(() => expect(made.calls.filter((url) => url.includes("/settings"))).toHaveLength(3));
+  await userEvent.click(row.getByRole("button", { name: "Refine this run" }));
+  expect(row.queryByRole("combobox")).toBeNull();
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/refine`, { lane: "control-plane", run: "f-nightly", seen: null }]]);
+  await refreshCatalog(made, catalog("legacy"));
+  expect(await row.findByRole("combobox", { name: "Agent" })).toHaveValue("");
+});
+
+it("keeps a settings write refusal through two remounts, outages and manual cache updates", async () => {
+  const lane = "control-plane";
+  const key = [...refinementKeys.settings(USER, WF), lane];
+  const path = `/refinement/workflows/${WF}`;
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  const { rendered, client } = setup({ setUp: true, lane });
+  const row = () => within(screen.getByLabelText("nightly"));
+  const card = () => within(screen.getByLabelText("Loop settings for control-plane"));
+  await screen.findByLabelText("nightly");
+  fireEvent.change(await row().findByRole("combobox", { name: "Round CLI" }), { target: { value: "future" } });
+  const cached = client.getQueryData(key);
+  expect(cached).toBeDefined();
+  made.press = { status: 403, body: { detail: "Denied" } };
+  fireEvent.change(card().getByLabelText("Stop at", { selector: "select" }), { target: { value: "pr" } });
+  await card().findByText("You don't have access to these settings.");
+  expect(row().queryByRole("combobox")).toBeNull();
+  expect(made.sent).toEqual([[`${path}/settings/stop_at`, { value: "pr", lane }]]);
+
+  made.press = null;
+  made.settings = { status: 503, body: {} };
+  for (const attempt of [1, 2]) {
+    rendered.rerender(<div />);
+    expect(client.getQueryCache().find({ queryKey: key })?.getObserversCount()).toBe(0);
+    if (attempt === 2) {
+      client.removeQueries({ queryKey: key, exact: true });
+      expect(client.getQueryState(key)).toBeUndefined();
+      client.setQueryData(key, cached);
+    }
+    rendered.rerender(<WorkflowLaneView workflowId={WF} lane={lane} />);
+    await screen.findByText("Refine this run");
+    await waitFor(() => expect(client.getQueryState(key)?.error).toMatchObject({ status: 503 }));
+    expect(made.calls.filter((url) => url.includes("/settings"))).toHaveLength(attempt + 1);
+    expect(card().queryByLabelText("Stop at", { selector: "select" })).toBeNull();
+    expect(row().queryByRole("combobox")).toBeNull();
+    act(() => { client.setQueryData(key, cached); });
+    rendered.rerender(<WorkflowLaneView workflowId={WF} lane={lane} />);
+    expect(card().queryByLabelText("Stop at", { selector: "select" })).toBeNull();
+    expect(row().queryByRole("combobox")).toBeNull();
+  }
+  const run = { lane, run: "f-nightly" };
+  fireEvent.click(row().getByRole("button", { name: "Mark as refined" }));
+  fireEvent.click(await row().findByRole("button", { name: "Refine this run" }));
+  await waitFor(() => expect(made.sent).toHaveLength(3));
+  expect(made.sent.slice(1)).toEqual([[`${path}/mark`, { ...run, refined: true }], [`${path}/refine`, { ...run, seen: null }]]);
+  expect(row().queryByRole("combobox")).toBeNull();
+  await refreshCatalog(made, catalog());
+  const cli = await row().findByRole("combobox", { name: "Round CLI" });
+  expect(cli).toHaveValue("");
+  fireEvent.change(cli, { target: { value: "future" } });
+  fireEvent.click(row().getByRole("button", { name: "Refine this run" }));
+  await waitFor(() => expect(made.sent).toHaveLength(4));
+  expect(made.sent.at(-1)).toEqual([`${path}/refine`, { ...run, seen: null, agent: { cli: "future", model: "z-first", effort: "" } }]);
+});
+
+it.each([422, 503])("keeps the chosen agent after a settings write returns %i", async (status) => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  const cli = await row.findByRole("combobox", { name: "Round CLI" });
+  fireEvent.change(cli, { target: { value: "future" } });
+  made.press = { status, body: { detail: "Invalid choice" } };
+  fireEvent.change(screen.getByRole("combobox", { name: "Stop at" }), { target: { value: "pr" } });
+  await screen.findByText(/Not saved:/);
+  expect(cli).toHaveValue("future");
+  expect(row.getByRole("combobox", { name: "Round model" })).toHaveValue("z-first");
+  expect(screen.getByRole("combobox", { name: "Stop at" })).toBeEnabled();
+});
+
+it("keeps compatible picks through Mark, checks the newest history and clears back to the lane", async () => {
+  const history = { rounds: ["r1", "r2"] };
+  const rounds = ["r1", "r2"].map((id) => round(id, { status: "plan_ready", stages: [stage("plan", 1, "done")] }));
+  const made = service(doc({ rounds, runs: [
+    record("nightly", { ...history, round: "r2", refined: true, refined_by: "loop", actions: agentButtons("Refine again") }),
+  ] }));
+  made.settings = catalog();
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  const cli = await row.findByRole("combobox", { name: "Round CLI" });
+  fireEvent.change(cli, { target: { value: "codex" } });
+  const effort = row.getByRole("combobox", { name: "Round effort" });
+  fireEvent.change(effort, { target: { value: "low" } });
+  fireEvent.change(cli, { target: { value: "future" } });
+  expect(row.getByRole("combobox", { name: "Round model" })).toHaveValue("shared");
+  expect(effort).toHaveValue("low");
+  fireEvent.change(effort, { target: { value: "high" } });
+  fireEvent.change(cli, { target: { value: "codex" } });
+  expect(effort).toHaveValue("");
+  made.answer = doc({ rounds, runs: [record("nightly", { ...history, actions: agentButtons() })] });
+  await userEvent.click(row.getByRole("button", { name: "Mark as not refined" }));
+  await userEvent.click(await row.findByRole("button", { name: "Refine this run" }));
+  fireEvent.change(cli, { target: { value: "" } });
+  expect(row.getAllByRole("combobox")).toHaveLength(1);
+  await userEvent.click(await row.findByRole("button", { name: "Refine this run" }));
+  const path = `/refinement/workflows/${WF}`;
+  const run = { lane: "control-plane", run: "f-nightly" };
+  expect(made.sent).toEqual([
+    [`${path}/mark`, { ...run, refined: false }],
+    [`${path}/refine`, { ...run, seen: "r2", agent: { cli: "codex", model: "shared", effort: "" } }],
+    [`${path}/refine`, { ...run, seen: "r2" }],
+  ]);
+});
+
+it("limits the picker to the service offer and disables it with Refine while keeping Mark enabled", async () => {
+  const why = "This run's round is still being planned";
+  const made = service(doc({ runs: [
+    record("nightly", { actions: agentButtons("Refine again", why) }),
+    record("legacy", { actions: buttons() }),
+  ] }));
+  made.settings = catalog();
+  setup({ setUp: true, runs: ["nightly", "legacy", "unknown"].map((name) => makeLaneRun(name, name)) });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  expect(await row.findByRole("combobox", { name: "Round CLI" })).toBeDisabled();
+  expect(row.getByRole("button", { name: "Refine again" })).toBeDisabled();
+  expect(row.getByText(why)).toBeVisible();
+  expect(row.getByRole("button", { name: "Mark as refined" })).toBeEnabled();
+  for (const name of ["legacy", "unknown"]) {
+    const other = within(screen.getByRole("listitem", { name }));
+    expect(other.queryByRole("combobox")).toBeNull();
+    expect(other.getByRole("button", { name: "Refine this run" })).toBeEnabled();
+  }
+  expect(made.sent).toEqual([]);
 });
 
 it("draws nothing that starts a job when Settings Plugins refuses workflow-refinement", async () => {

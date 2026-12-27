@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { repoImportKeys } from "@/components/repo-imports";
-import { agentSettingOf, parseRefinementSettings } from "@/data/refinement-client";
+import { agentSettingOf, parseRefinementSettings, refinementKeys } from "@/data/refinement-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import type { TraceFolderDetail } from "@/data/traces-client";
 import { IdentityProvider } from "@/lib/identity";
@@ -12,6 +12,7 @@ import * as identityStore from "@/lib/identity-store";
 import { LiveEventsProvider } from "@/lib/live-events";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import { ViewerQueryClient } from "@/lib/viewer-cache";
+import { keyRefusal } from "@/lib/zero-revocation-gate";
 
 import { LoopSettingsCard } from "./loop-settings";
 
@@ -3992,6 +3993,94 @@ it("hides cached private rows and drops delayed writes on 403/404 access loss, s
   expect(await screen.findByRole("alert")).toHaveTextContent("You don't have access to sign-in or key overrides.");
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.queryByText(/Work Claude/)).toBeNull();
+});
+
+/** The workflow choice used to drive a single settings POST. */
+function stopSettings() {
+  const doc = serviceDoc();
+  return { ...doc, settings: doc.settings.filter((field) => field.name === "stop_at") };
+}
+
+it("cancels a read started before a settings write refusal and requires a fresh read of that key", async () => {
+  const made = stubService(stopSettings());
+  const { client } = renderCard();
+  const stop = await screen.findByLabelText("Stop at", { selector: "select" });
+  const key = [...refinementKeys.settings(USER, WF), ""];
+  let release!: (response: Response) => void;
+  made.refresh = new Promise((resolve) => { release = resolve; });
+  const reading = client.refetchQueries({ queryKey: key, exact: true });
+  expect(client.getQueryState(key)?.fetchStatus).toBe("fetching");
+  made.refusals.stop_at = { status: 401, detail: "Denied" };
+  fireEvent.change(stop, { target: { value: "pr" } });
+  await screen.findByText("You don't have access to these settings.");
+  await act(async () => {
+    release(Response.json(made.doc));
+    await reading;
+  });
+  expect(client.getQueryState(key)).toMatchObject({ data: undefined, dataUpdatedAt: 0, status: "error", error: { status: 401 } });
+  expect(keyRefusal(client, key)).toMatchObject({ status: 401 });
+  const sibling = [...refinementKeys.settings(USER, WF), "mac"];
+  await client.fetchQuery({ queryKey: sibling, queryFn: () => parseRefinementSettings(serviceDoc({ lane: "mac" }), "mac") });
+  expect(keyRefusal(client, key)).toMatchObject({ status: 401 });
+  made.refresh = null;
+  delete made.refusals.stop_at;
+  await act(async () => { await client.refetchQueries({ queryKey: key, exact: true }); });
+  fireEvent.change(await screen.findByLabelText("Stop at", { selector: "select" }), { target: { value: "pr" } });
+  await screen.findByText("Saved.");
+  expect(made.saves).toHaveLength(2);
+});
+
+it.each(["away", "back"])("records a late settings write refusal while the owner is %s", async (where) => {
+  const made = stubService(stopSettings());
+  const view = renderCard();
+  const key = [...refinementKeys.settings(USER, WF), ""];
+  let release!: () => void;
+  made.held = new Promise((resolve) => { release = resolve; });
+  made.refusals.stop_at = { status: 404, detail: "Missing" };
+  fireEvent.change(await screen.findByLabelText("Stop at", { selector: "select" }), { target: { value: "pr" } });
+  await waitFor(() => expect(made.saves).toHaveLength(1));
+  view.rerender(<div />);
+  const card = <LoopSettingsCard folder={folder()} userId={USER} />;
+  if (where === "back") {
+    view.rerender(card);
+    const next = await screen.findByLabelText("Stop at", { selector: "select" });
+    await waitFor(() => expect(view.client.getQueryState(key)?.fetchStatus).toBe("idle"));
+    fireEvent.change(next, { target: { value: "pr" } });
+  }
+  await act(async () => { release(); });
+  expect(keyRefusal(view.client, key)).toMatchObject({ status: 404 });
+  if (where === "away") {
+    made.down = true;
+    view.rerender(card);
+    await waitFor(() => expect(view.client.getQueryState(key)?.error).toMatchObject({ status: 503 }));
+  }
+  await screen.findByText("Loop settings were not found.");
+  expect(made.saves).toHaveLength(1);
+  expect(screen.queryByLabelText("Stop at", { selector: "select" })).toBeNull();
+});
+
+it("delivers a retired client's settings write refusal to the same owner on a replacement client", async () => {
+  const made = stubService(stopSettings());
+  let release!: () => void;
+  made.held = new Promise((resolve) => { release = resolve; });
+  made.refusals.stop_at = { status: 403, detail: "Denied" };
+  /** Replace the query client by changing this viewer's role. */
+  const tree = (role: "admin" | "contributor") => (
+    <IdentityProvider initialIdentity={{ userId: USER, displayName: "Owner", role, canReview: role === "admin" }}>
+      <ViewerQueryClient>
+        <LiveEventsProvider><LoopSettingsCard folder={folder()} userId={USER} /></LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+  const view = render(tree("contributor"));
+  const first = await screen.findByLabelText("Stop at", { selector: "select" });
+  fireEvent.change(first, { target: { value: "pr" } });
+  await waitFor(() => expect(made.saves).toHaveLength(1));
+  view.rerender(tree("admin"));
+  expect(await screen.findByLabelText("Stop at", { selector: "select" })).not.toBe(first);
+  await act(async () => { release(); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("You don't have access to these settings.");
+  expect(screen.queryByLabelText("Stop at", { selector: "select" })).toBeNull();
 });
 
 it.each([401, 403, 404] as const)("hides stale fields and drops pending edits when a save returns %i while GET stays cached", async (writeStatus) => {

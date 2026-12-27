@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { LoopSettingsAlerts } from "@/components/loop-settings-alert";
 import { WorkflowAgentRows } from "@/components/workflow-credential-field";
@@ -20,7 +20,7 @@ import {
 } from "@/components/workflow-setting-field";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { DEFAULT_LOOP_SETTINGS } from "@/data/loop-settings-defaults";
-import { fetchRefinementSettings, refinementKeys, saveRefinementSetting, type AgentPick } from "@/data/refinement-client";
+import { agentSettingOf, fetchRefinementSettings, refinementKeys, saveRefinementSetting, type AgentPick, type SettingChoice } from "@/data/refinement-client";
 import { repositoryForLane, traceKeys, type LinkedRepository, type TraceFolderDetail } from "@/data/traces-client";
 import { onAccountChange } from "@/lib/early-mint";
 import { useIdentity } from "@/lib/identity";
@@ -28,7 +28,7 @@ import * as identityStore from "@/lib/identity-store";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { SITE_NAME } from "@/lib/site";
 import { isViewerClientRetired } from "@/lib/viewer-cache";
-import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { keyRefusal, recordWriteRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 /** Per-scope save coordinator shared across remounts of the same viewer, workflow and lane. */
 interface ScopeCoordinator {
@@ -54,7 +54,7 @@ interface PendingAgentBatch {
 interface LateBatchOutcome {
   readonly committed: boolean;
   readonly interrupted: boolean;
-  readonly refusal: readonly [string, string] | null;
+  readonly refusal: { field: string; message: string; accessError?: DatasetRequestError } | null;
 }
 
 /** Minimal non-secret save lifecycle shared across QueryClient replacements for one viewer scope. */
@@ -156,11 +156,20 @@ const NOOP_SAVER: SettingSaver = {
   markDirty: () => {},
 };
 
+/** Share the owner's lane choices with the runs below the card, without saved values or a settings writer. */
+export const LaneAgentCatalog = createContext<{
+  cli: string;
+  model: string;
+  effort: string;
+  choices: readonly SettingChoice[];
+} | null>(null);
+
 /** Reusable collapsible Loop settings card for a workflow or one of its lanes. */
-export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit" }: {
+export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit", children }: {
   folder: TraceFolderDetail;
   userId: string;
   lane?: string;
+  children?: ReactNode;
   /** `"summary"` on mounted workflow/lane pages; `"edit"` (default) on standalone `/settings`. */
   credentialMode?: "edit" | "summary";
 }) {
@@ -186,18 +195,21 @@ export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit"
       serviceOn={serviceOn}
       credentialMode={credentialMode}
       canKeepWriting={canKeepWriting}
-    />
+    >
+      {children}
+    </LoopSettingsScope>
   );
 }
 
 /** One workflow-or-lane scope of the Loop settings card, holding its own debounced save queue. */
-function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, canKeepWriting }: {
+function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, canKeepWriting, children }: {
   folder: TraceFolderDetail;
   userId: string;
   lane?: string;
   serviceOn: boolean;
   credentialMode: "edit" | "summary";
   canKeepWriting: (expectedUserId: string) => boolean;
+  children?: ReactNode;
 }) {
   const workflowId = folder.folder_id;
   const owned = folder.owner_id === userId;
@@ -205,7 +217,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   const client = useQueryClient();
   const scopeKey = `${userId}\n${workflowId}\n${lane ?? ""}`;
   const key = refinementKeys.settings(userId, workflowId);
-  const settingsKey = [...key, lane ?? ""];
+  const settingsKey = useMemo(() => [...refinementKeys.settings(userId, workflowId), lane ?? ""], [userId, workflowId, lane]);
   const settingsRefused = serviceOn ? keyRefusal(client, settingsKey) : undefined;
   const settings = useQuery({
     queryKey: settingsKey,
@@ -220,15 +232,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
     key,
   );
 
-  const [writeAccessLost, setWriteAccessLost] = useState<{ status: 401 | 403 | 404; at: number } | null>(null);
-  const settingsUpdatedAtRef = useRef(settings.dataUpdatedAt);
-  useLayoutEffect(() => {
-    settingsUpdatedAtRef.current = settings.dataUpdatedAt;
-  }, [settings.dataUpdatedAt]);
-  const activeWriteErr =
-    writeAccessLost && settings.dataUpdatedAt <= writeAccessLost.at ? writeAccessLost.status : null;
-  const settingsAccessErr =
-    (serviceOn ? (accessErrorStatus(settings.error) ?? accessErrorStatus(settingsRefused)) : null) ?? activeWriteErr;
+  const settingsAccessErr = serviceOn ? accessErrorStatus(settings.error) ?? accessErrorStatus(settingsRefused) : null;
   const accessLost = settingsAccessErr !== null;
   const accessLostRef = useRef(accessLost);
   const openingRepairHandled = useRef(false);
@@ -272,11 +276,19 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
     if (accessLost) dropPendingTimers();
   }, [accessLost, dropPendingTimers]);
 
+  /** Stop pending saves now and keep the refusal across remounts of this scope. */
+  const refuseSettings = useCallback((error: DatasetRequestError) => {
+    accessLostRef.current = true;
+    dropPendingTimers();
+    recordWriteRefusal(client, settingsKey, error);
+  }, [client, dropPendingTimers, settingsKey]);
+
   /** Whether this scope's viewer still owns an enabled, accessible workflow on a live query client. */
   const viewerStillActive = useCallback(() => {
     if (
       !serviceOn ||
       accessLostRef.current ||
+      keyRefusal(client, settingsKey) ||
       !canKeepWriting(userId) ||
       isViewerClientRetired(client) ||
       accountChangedRef.current
@@ -291,7 +303,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
       return false;
     }
     return true;
-  }, [canKeepWriting, client, isDevelopment, serviceOn, userId, workflowId]);
+  }, [canKeepWriting, client, isDevelopment, serviceOn, settingsKey, userId, workflowId]);
 
   /** Recompute the in-card status line, optimistic agent pick and outer interruption banner. */
   const refreshStatus = useCallback((savedNow: boolean) => {
@@ -314,14 +326,16 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
       if (!viewerStillActive()) return;
       if (outcome.refusal) {
         const activeScope = coordinatorFor(client, scopeKey);
-        activeScope.failed[outcome.refusal[0]] = outcome.refusal[1];
+        activeScope.failed[outcome.refusal.field] = outcome.refusal.message;
         notifyScope(activeScope, false);
       }
       if (outcome.interrupted) {
         setInterrupted(true);
         setOpen(true);
       }
-      if (outcome.committed) {
+      if (outcome.refusal?.accessError) {
+        refuseSettings(outcome.refusal.accessError);
+      } else if (outcome.committed) {
         // Cancel even a cold initial GET (`data === undefined`) before invalidating so a pre-commit GET cannot win.
         void client
           .cancelQueries({ queryKey: refinementKeys.settings(userId, workflowId) }, { silent: true })
@@ -349,14 +363,14 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
       }
       pruneCoordinator(client, scopeKey, scope);
     };
-  }, [client, refreshStatus, scopeKey, userId, viewerStillActive, workflowId]);
+  }, [client, refreshStatus, refuseSettings, scopeKey, userId, viewerStillActive, workflowId]);
 
   /** Post one field value and update refusal/dirty state; caller handles queue serialization and reread. */
   const postField = useCallback(async (
     scope: ScopeCoordinator,
     field: string,
     value: string | AgentPick,
-  ): Promise<boolean> => {
+  ): Promise<LateBatchOutcome["refusal"]> => {
     const version = (scope.versions[field] ?? 0) + 1;
     scope.versions[field] = version;
     try {
@@ -368,21 +382,18 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
         void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId), refetchType });
         void client.invalidateQueries({ queryKey: refinementKeys.list(userId), refetchType });
       }
-      return true;
+      return null;
     } catch (error) {
       const lost = accessErrorStatus(error);
-      if (lost !== null) {
-        accessLostRef.current = true;
-        dropPendingTimers();
-        if (mountedRef.current) setWriteAccessLost({ status: lost, at: settingsUpdatedAtRef.current });
-        scope.failed[field] =
-          lost === 404 ? "Loop settings were not found." : "You don't have access to these settings.";
-      } else {
-        scope.failed[field] = refusalOf(error);
+      if (lost !== null && error instanceof DatasetRequestError) {
+        refuseSettings(error);
+        scope.failed[field] = lost === 404 ? "Loop settings were not found." : "You don't have access to these settings.";
+        return { field, message: scope.failed[field], accessError: error };
       }
-      return false;
+      scope.failed[field] = refusalOf(error);
+      return { field, message: scope.failed[field] };
     }
-  }, [client, dropPendingTimers, lane, userId, viewerStillActive, workflowId]);
+  }, [client, lane, refuseSettings, userId, viewerStillActive, workflowId]);
 
   /** Serialize one field or agent batch on *queueKey*, enforcing parent dependencies for agent writes. */
   const enqueue = useCallback((
@@ -432,7 +443,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
       .then(async () => {
         let ok = true;
         let anySucceeded = false;
-        let refused: readonly [string, string] | null = null;
+        let refused: LateBatchOutcome["refusal"] = null;
         let viewerSwitched = false;
         try {
           if (!viewerStillActive()) {
@@ -462,12 +473,12 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
               if (batch) batch.interrupted = true;
               break;
             }
-            if (await postField(scope, field, value)) {
+            refused = await postField(scope, field, value);
+            if (!refused) {
               anySucceeded = true;
               batch?.uncompleted.delete(field);
             } else {
               ok = false;
-              refused = [field, scope.failed[field]];
               break;
             }
           }
@@ -577,6 +588,14 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   const cliRecord = rows.find((each) => each.name === "cli");
   const modelRecord = rows.find((each) => each.name === "model");
   const effortRecord = rows.find((each) => each.name === "effort");
+  const catalog = useMemo(() => {
+    if (!owned || !serviceOn || !lane) return null;
+    const agent = agentSettingOf(source?.lane);
+    const choices = agent?.choices.filter((choice) => choice.models);
+    if (!agent || !choices?.length) return null;
+    // Legacy combined Agent records have no separate field labels.
+    return { cli: agent.label, model: modelRecord?.label ?? "Model", effort: effortRecord?.label ?? "Effort", choices };
+  }, [owned, serviceOn, lane, source, modelRecord, effortRecord]);
   const wfCli = lane ? workflowRows.find((each) => each.name === "cli") : undefined;
   const wfModel = lane ? workflowRows.find((each) => each.name === "model") : undefined;
   const wfEffort = lane ? workflowRows.find((each) => each.name === "effort") : undefined;
@@ -641,7 +660,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   }
   if (!accessLost && !databasePlaced) flatRows.push(databaseRow);
 
-  return (
+  const card = (
     <div className="space-y-2">
       <section aria-label={heading} className="surface-card">
         <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -657,8 +676,8 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
                 ? `Empty fields use settings from ${folder.name}, except Target.`
                 : `Lanes inherit these settings except Target.${owned ? " You can override them on each lane's page." : ""}`}
             </p>
-            {serviceOn && !settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
-            {serviceOn && settings.data && !settings.isError && visibleRows.length === 0 ? (
+            {serviceOn && !accessLost && !settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
+            {serviceOn && source && !settings.isError && visibleRows.length === 0 ? (
               <p role="status" className="py-2 font-mono text-[11px] text-faint">No settings returned for this scope.</p>
             ) : null}
             <LoopSettingsAlerts.Provider value={open ? null : outlet}>
@@ -708,4 +727,10 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
       ) : null}
     </div>
   );
+  return children ? (
+    <>
+      {card}
+      <LaneAgentCatalog.Provider value={catalog}>{children}</LaneAgentCatalog.Provider>
+    </>
+  ) : card;
 }

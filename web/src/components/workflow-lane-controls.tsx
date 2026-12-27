@@ -15,6 +15,7 @@ import {
   type WorkflowRecords,
 } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
+import { recordWriteRefusal } from "@/lib/zero-revocation-gate";
 
 import { counted, refusalOf, useSwitchedOn } from "./workflow-refinement";
 import { reasonText } from "./workflow-round";
@@ -101,6 +102,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   });
   const group = useMutation({
     mutationFn: (value: string) => saveRefinementSetting(workflowId, "group", value, name),
+    onError: (error) => recordWriteRefusal(client, [...refinementKeys.settings(userId, workflowId), name], error),
     /** Stays "Saving…" until the workflow is read again. */
     onSuccess: () => client.invalidateQueries({ queryKey: key }),
   });
@@ -178,6 +180,7 @@ export function HideOffLanes({ workflowId, userId, hideOff }: { workflowId: stri
   const client = useQueryClient();
   const save = useMutation({
     mutationFn: (hide: boolean) => saveRefinementSetting(workflowId, "hide_off", hide ? "on" : "off"),
+    onError: (error) => recordWriteRefusal(client, [...refinementKeys.settings(userId, workflowId), ""], error),
     /** Stays "Saving…" until the workflow is read again. */
     onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
   });

@@ -189,6 +189,17 @@ export function observeQueryCacheRefusals(client: QueryClient): void {
   answersOf(client);
 }
 
+/** Apply a denied write to its exact read, after cancellation restores any pre-fetch snapshot. */
+export function recordWriteRefusal(client: QueryClient, queryKey: QueryKey, error: Error): void {
+  if (!accessFailure(error)) return;
+  const filters = { queryKey, exact: true };
+  const cached = client.getQueryCache().find(filters);
+  if (!cached) return;
+  observeQueryCacheRefusals(client);
+  void client.cancelQueries(filters);
+  cached.setState({ data: undefined, dataUpdatedAt: 0, status: "error", error });
+}
+
 /** Record the active QueryClient's refusals once a reader of them mounts. */
 export function useObserveQueryRefusals(): void {
   const queryClient = useQueryClient();

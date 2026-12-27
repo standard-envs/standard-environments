@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
+import { refinementKeys } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
@@ -106,8 +107,9 @@ function app(form = formDoc(), settings: object[] = []) {
     /** What the sign-ins read answers, and what it waits for first. */
     keys: KEYS as object,
     unanswered: undefined as Promise<void> | undefined,
-    /** A read that answers 503, by the end of its path. */
+    /** A read that fails, by the end of its path. */
     down: "",
+    downStatus: 503,
     /** What a start waits for before it is answered. */
     hold: undefined as Promise<void> | undefined,
   };
@@ -115,7 +117,7 @@ function app(form = formDoc(), settings: object[] = []) {
     const { pathname } = new URL(String(input), "http://localhost");
     const workflow = `/refinement/workflows/${WF}`;
     let answer: Answer;
-    if (made.down && pathname.endsWith(made.down)) answer = { status: 503, body: {} };
+    if (made.down && pathname.endsWith(made.down)) answer = { status: made.downStatus, body: {} };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/eval-form`)) answer = { body: form };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}`)) {
       answer = { body: { format: 1, rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-1", group: null, sources: [], status: "done", stages: [], failure: null, actions: [] }], plans: [], plan_texts: [], comments: [], comment_texts: [], pull_requests: [] } };
@@ -534,6 +536,31 @@ it("shows no form until the sign-ins are read, so the solver is never sent witho
   await userEvent.click(await startButton());
   await waitFor(() => expect(made.sent).toHaveLength(1));
   expect(made.sent[0].roles).toMatchObject({ solver: { credential_id: "codex-other" } });
+});
+
+it("keeps the eval form hidden after a settings refusal and manual patch until its lane read succeeds", async () => {
+  const made = app(formDoc(), [AGENT]);
+  const { client, rerender } = renderForm();
+  await startButton();
+  const queryKey = [...refinementKeys.settings(USER, WF), "web"];
+  const cached = client.getQueryData(queryKey);
+  expect(cached).toBeDefined();
+  made.down = "settings";
+  made.downStatus = 403;
+  await act(async () => { await client.refetchQueries({ queryKey, exact: true }); });
+  expect(client.getQueryState(queryKey)?.error).toMatchObject({ status: 403 });
+  act(() => { client.setQueryData(queryKey, cached); });
+  rerender(<EvalFormView workflowId={WF} roundId={ROUND} />);
+  expect(screen.queryByRole("button", { name: "Start eval" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Builder" })).toBeNull();
+  made.downStatus = 503;
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(client.getQueryState(queryKey)?.error).toMatchObject({ status: 503 }));
+  expect(screen.queryByRole("button", { name: "Start eval" })).toBeNull();
+  made.down = "";
+  await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await startButton()).toBeVisible();
+  expect(made.sent).toEqual([]);
 });
 
 it.each([`rounds/${ROUND}`, "settings", "credentials"])("shows no form while the %s read fails, as it would start from other defaults", async (down) => {

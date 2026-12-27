@@ -4,11 +4,13 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
 import * as plugins from "@/data/plugin-settings-client";
+import { refinementKeys } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { keyRefusal } from "@/lib/zero-revocation-gate";
 
 import { WorkflowPageView } from "@/app/(app)/tasks/workflows/[workflowId]/workflow-page";
 
@@ -167,8 +169,8 @@ function renderSection() {
 
 /** Mount level 2 inside the tab's live stream (where lane controls live). */
 function renderWorkflow(id = FIRST) {
-  const { Wrapper } = liveWrapper();
-  return render(<WorkflowPageView workflowId={id} />, { wrapper: Wrapper });
+  const { Wrapper, client } = liveWrapper();
+  return { ...render(<WorkflowPageView workflowId={id} />, { wrapper: Wrapper }), client };
 }
 
 /** The lane's row on level 2, once shown. */
@@ -425,6 +427,35 @@ it("offers Hide while a lane is off, one it would keep listed too, and not where
   renderWorkflow(SECOND);
   await screen.findByRole("listitem", { name: "web lane" });
   expect(screen.queryByRole("checkbox", { name: "Hide the lanes that are off" })).not.toBeInTheDocument();
+});
+
+it.each(["group", "hide_off"])("limits a refused %s settings write to its viewer, workflow and lane", async (field) => {
+  folders([FIRST], { runs: [run("mac", "nightly")] });
+  answering({ lanes: [lane("mac")] }, { post: () => ({ status: 403, body: { detail: "Denied" } }) });
+  const { client } = renderWorkflow();
+  const mac = await laneSection("mac");
+  const scopeLane = field === "group" ? "mac" : "";
+  const key = [...refinementKeys.settings(USER, FIRST), scopeLane];
+  const others = [
+    [...refinementKeys.settings(USER, FIRST), scopeLane ? "" : "mac"],
+    [...refinementKeys.settings(USER, SECOND), scopeLane],
+    [...refinementKeys.settings("other", FIRST), scopeLane],
+  ];
+  const settings = { workflow: [], lane: [] };
+  act(() => { for (const scope of [key, ...others]) client.setQueryData(scope, settings); });
+  if (field === "group") {
+    await userEvent.selectOptions(within(mac).getByRole("combobox", { name: "Grouping" }), "Group");
+  } else {
+    await userEvent.click(screen.getByRole("checkbox", { name: "Hide the lanes that are off" }));
+  }
+  await screen.findByText("Refinement is unavailable. Try again later.");
+  expect(client.getQueryData(key)).toBeUndefined();
+  expect(keyRefusal(client, key)).toMatchObject({ status: 403 });
+  for (const other of others) {
+    expect(client.getQueryData(other)).toEqual(settings);
+    expect(keyRefusal(client, other)).toBeUndefined();
+  }
+  expect(within(mac).getByRole("checkbox", { name: "On" })).toBeEnabled();
 });
 
 it("saves the hide tick for the workflow and hides once the workflow is read again", async () => {

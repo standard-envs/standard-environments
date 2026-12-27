@@ -63,6 +63,7 @@ sources:
   - resource: "web/src/components/agent-traces.tsx"
   - resource: "web/src/components/workflow-proxy-line.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-agent.tsx"
   - resource: "web/src/components/workflow-manage.tsx"
   - resource: "web/src/components/workflow-download.tsx"
   - resource: "web/src/components/trace-drop-zone.tsx"
@@ -75,6 +76,7 @@ sources:
   - resource: "services/worker/src/ge_worker/workflows/trace_conversion.py"
 covers:
   - "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.test.tsx"
+  - "web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.test.tsx"
   - "packages/ge-core/tests/test_trace_convert.py"
   - "cli/tests/test_trace_discovery.py"
   - "cli/tests/test_traces_push.py"
@@ -859,6 +861,17 @@ oldest-first history for that run's lane and folder. Mark can clear the displaye
 while history still holds earlier rounds. With empty history the click uses the
 displayed round, or null if there is none or the service has no record of the run.
 
+On every lane, an owner's finished run with an optional agent input on Refine
+uses the lane's Loop settings read (STA-1693). The row lists CLI choices with
+model lists in service order. A disabled or pending Refine disables the picker.
+Each row keeps its choice across redraws within the current viewer, workflow and
+lane. A missing model selects the first remaining model. Effort stays selected
+if that model supports it. Clearing or losing the CLI removes the override.
+Missing settings or lost settings access hide the picker and leave the run
+actions in place. Mark sends no agent, and picking an agent saves no settings.
+Refine and Mark work independently. Each ignores repeat clicks on the same row
+while its request and the following workflow refresh are pending.
+
 Two press for a group of lanes (STA-1402): `POST /refinement/workflows/{id}/master` with the
 number `n` of the group the page showed, and `.../replan` with `n` and the ticked round ids.
 The workflow's page draws its **Master plan** card where the workflow's record has a `group`:
@@ -1060,6 +1073,11 @@ Plugins pick/link while `WorkflowCredentialSummary` appears inline only when an 
 workflow or lane override exists for the active CLI (both split and legacy agent rows, including
 mixed lane-own and workflow-inherited scopes with direct `workflowSettingsHref` edit/clear links;
 `401`/`403`/outage errors route through `SettingFailure`).
+
+A 401, 403 or 404 on a settings save cancels the matching read and clears its cached
+data for that viewer and workflow or lane. This includes Grouping on each lane and
+Hide the lanes that are off on the workflow. The card, run picker and eval form hide
+those settings across remounts and manual cache updates until that REST read succeeds.
 
 On level 3 (`workflow-page-run.tsx`), an ended run (`run.ended_at !== null`) displays
 `formatViewerTimestamp(run.ended_at)` in a `<time dateTime={run.ended_at}>` element with no
