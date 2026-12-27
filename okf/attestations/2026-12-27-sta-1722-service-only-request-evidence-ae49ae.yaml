@@ -5,3 +5,17 @@
   status: pass
   method: "Read the Refinement service section against the owner-schema and job-grant predicates in infra/refinement/check_roles.sql and infra/refinement/grant_refinement.sql and the writer contract in infra/refinement/README.md. The other sections were not re-read."
   details: "The job role exception now covers a standalone owner_request_evidence table under the same conditions as owner_setting_evidence."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1722-service-only-request-evidence"
+  at: "2026-12-27T05:04:55.368263Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched capacity-model.md for refinement, both evidence table names and the grant and check script names. The refinement passage covers connections. The rest of the note was not read."
+  details: "Impact follows the gcp-control-plane.md dependency. The role exception changes table grants."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1722-service-only-request-evidence"
+  at: "2026-12-27T05:04:57.234319Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched compute-usage-metering.md for refinement, both evidence table names and the grant and check script names. The matching passages cover job and machine usage. The rest of the note was not read."
+  details: "Impact follows the gcp-control-plane.md dependency. The role exception changes table grants."
