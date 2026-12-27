@@ -191,6 +191,10 @@ locals {
         "compute.disks.use",
         "compute.instances.create",
         "compute.instances.delete",
+        # The rollout binds OS Admin Login on the new gateway VM. A project grant
+        # would also cover the main VM when both use the same project.
+        "compute.instances.getIamPolicy",
+        "compute.instances.setIamPolicy",
         "compute.instances.setLabels",
         "compute.instances.setMetadata",
         "compute.instances.setServiceAccount",
@@ -280,20 +284,8 @@ resource "google_service_account_iam_member" "deployer_acts_as_gateway" {
   member             = local.deployer_member
 }
 
-resource "google_project_iam_member" "deployer_gateway_oslogin" {
-  for_each = local.gateway_toggle
-  project  = var.sandbox_project_id
-  role     = "roles/compute.osAdminLogin"
-  member   = local.deployer_member
-  condition {
-    title      = "se-gateway-oslogin-only"
-    expression = "resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-gateway-\")"
-  }
-}
-
-# IAP does not support resource.name (cloud.google.com/iam/docs/conditions-attribute-reference);
-# restrict to TunnelInstance port 22. admin-ssh-to-gateway limits port 22 to tag
-# sandbox-gateway, and deployer_gateway_oslogin limits OS Login to se-gateway- names.
+# IAP does not support resource.name. The admin-ssh-to-gateway firewall rule
+# admits IAP SSH only to the sandbox-gateway tag on this network.
 resource "google_project_iam_member" "deployer_gateway_iap" {
   for_each = local.gateway_toggle
   project  = var.sandbox_project_id

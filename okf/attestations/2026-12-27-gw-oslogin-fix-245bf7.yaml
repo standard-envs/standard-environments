@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/gw-oslogin-fix"
+  at: "2026-12-27T06:27:00.938216Z"
+  kind: reread
+  status: pass
+  method: "Reread main-vm.md lines 1965\u20131990 against the sandbox gateway step in deploy.yml, deploy_sandbox_gateway.py and infra/sandboxes/{accounts,gateway,firewall}.tf. No live rollout verified."
+  details: "Deploy passes the deployer account to the rollout script, which grants OS Admin Login on the new gateway VM before the first SSH probe."
