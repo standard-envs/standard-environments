@@ -1161,6 +1161,11 @@ guarded changes during frame batching, identity retry and stream retirement. Aft
 scope notice or a recovered gap, the page withholds card responses from reads begun
 before that revision. It displays cards from the current workflow list after both reads succeed.
 
+The Workflows list (STA-1729) listens for `refinement:<workflow>` while a folder loads
+or awaits Retry. A change since the batch started refreshes that row once its folder
+allows refinement and the batch has answered. The detail key then handles later
+changes. A failed batch joins heartbeat recovery through its list key.
+
 The workflow pages listen for `trace_folder:<workflow>` and the plan page also
 listens for `refinement:<workflow>:<round>` (STA-1653). A 401, 403 or 404 hides
 the workflow or plan under that viewer's query key until a successful read of

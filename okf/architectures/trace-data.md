@@ -1704,8 +1704,11 @@ actions decode unchanged without granting `acceptsAgent`, and `withoutStarts` or
 `actions` leave `refine` null. `refineRun` accepts an optional `AgentPick` separately from
 `PressedRun`, omits the `agent` property when it is `undefined` or `null`, and sends
 `{lane, run, seen}` (plus `agent: {cli, model, effort}` when supplied) while leaving
-`seen` and `markRun` unchanged. The list is read once for
-the page; each row then re-reads its own workflow on its `refinement:<id>` subject. Only
+`seen` and `markRun` unchanged. On the list and workflow page, owners and shared
+readers see the supplied lane total, waiting count for enabled lanes, active phases
+and plans awaiting review (STA-1729).
+An omitted count stays absent. The list reads one batch for the mounted folders, even
+with hidden lanes. Each row follows its own [live changes](live-events.md). Only
 the owner gets controls. "Hide the lanes that are off" keeps a lane with a run still
 going, a round still working or a plan waiting for review, and hides nothing before the
 rounds are read. While the service does not answer, no lane reads off and the runs stay.

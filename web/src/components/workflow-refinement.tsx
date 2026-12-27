@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { fetchAnalysisLaunchOptions, pluginLaunchOptionsKey } from "@/data/analyses-client";
@@ -18,8 +18,10 @@ import {
 import { DatasetRequestError } from "@/data/dataset-client";
 import { accessFailure } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+
+import { RoundChip } from "./workflow-round";
 
 export const UNAVAILABLE = "Refinement is unavailable. Try again later.";
 const STALE = "Could not refresh refinement results.";
@@ -76,13 +78,78 @@ export interface WorkflowRefinement {
   readonly retry: () => void;
 }
 
-/** Every workflow's records, asked for once however many rows ask, and only once one is set up. */
-function useRefinementList(userId: string, enabled: boolean) {
+/** One mounted row, including the time its folder is still loading. */
+class ListVisit {
+  notices = 0;
+  waitingAtStart = false;
+
+  /** The signed detail key shared with this workflow's page. */
+  constructor(readonly key: ReturnType<typeof refinementKeys.workflow>) {}
+}
+
+/** Capture the rows present when this batch starts, before any response can overtake it. */
+function useRefinementList(userId: string, enabled: boolean, visit?: ListVisit) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: refinementKeys.list(userId),
-    queryFn: ({ signal }) => fetchRefinementList(signal),
-    enabled,
+    meta: { visit, enabled },
+    queryFn: async ({ queryKey, signal }) => {
+      // The first enabled observer can start the read before its siblings subscribe.
+      await Promise.resolve();
+      signal.throwIfAborted();
+      const rows = new Map<ListVisit, BatchStart>();
+      const query = client.getQueryCache().find({ queryKey });
+      for (const observer of query?.observers ?? []) {
+        const row = observer.options.meta?.visit;
+        if (row instanceof ListVisit) {
+          row.waitingAtStart = !observer.options.meta?.enabled;
+          rows.set(row, { notices: row.notices, updates: client.getQueryState(row.key)?.dataUpdateCount ?? 0 });
+        }
+      }
+      return { rows, documents: await fetchRefinementList(signal) };
+    },
+    // A folder that finished later joins the failed batch's Retry or heartbeat.
+    enabled: (query) => enabled && !(visit?.waitingAtStart && query.state.status === "error"),
+    staleTime: (query) => visit && query.state.data?.rows.has(visit) ? Infinity : 0,
   });
+}
+
+type BatchStart = { notices: number; updates: number };
+
+/** Hear changes before the folder and batch finish, then let the detail key own refreshes and heartbeat retries. */
+function useListNotices(visit: ListVisit, listening: boolean, start: BatchStart | undefined) {
+  const live = useLiveEvents();
+  const client = useQueryClient();
+  useEffect(() => {
+    if (!live || !listening) return;
+    const subject = liveSubject.refinement(visit.key[2]);
+    if (!subject) return;
+    const subjects = [subject];
+    let stopped = false;
+    let stopKey: (() => void) | undefined;
+    /** A keyed subscription replays missed frames. A gap or readmission can have no frame to replay. */
+    function handoff() {
+      if (!live || stopped || stopKey || !start) return;
+      stopCold();
+      stopKey = live.add(subjects, visit.key);
+      if (visit.notices !== start.notices && client.getQueryState(visit.key)?.fetchStatus === "idle") {
+        void client.invalidateQueries({ queryKey: visit.key });
+      }
+    }
+    const stopCold = live.add(subjects, () => {
+      visit.notices++;
+      queueMicrotask(handoff);
+    }, undefined, false);
+    // Avoid a second read on first admission. A changed row need not wait for ready.
+    const cancel = start && live.whenSubjectsSettle(subjects, handoff);
+    if (start && visit.notices !== start.notices) handoff();
+    return () => {
+      stopped = true;
+      cancel?.();
+      stopCold();
+      stopKey?.();
+    };
+  }, [client, live, visit, listening, start]);
 }
 
 /** One workflow's own read, in the shape both the list card and the workflow's page cache. */
@@ -104,7 +171,8 @@ function useWorkflowDetail(
     queryKey: key,
     queryFn: ({ signal }) => readWorkflow(key[2], signal),
     select: starts ? undefined : withoutStarts,
-    notifyOnChangeProps: refused ? "all" : undefined,
+    // A refresh can equal the cached detail yet replace a different list seed.
+    notifyOnChangeProps: refused || options.initialData ? "all" : undefined,
   });
   const refusal = accessFailure(one.error) ? one.error : refused;
   const failed = refusal !== undefined || one.isError;
@@ -116,21 +184,30 @@ function useWorkflowDetail(
 }
 
 /** The records of one workflow, seeded from the list and re-read on its own notices; null until there are some. */
-export function useWorkflowRefinement(workflowId: string, userId: string, setUp: boolean): WorkflowRefinement | null {
-  const list = useRefinementList(userId, setUp);
-  const seed = list.data && recordsOf(list.data, workflowId);
-  const key = refinementKeys.workflow(userId, workflowId);
+export function useWorkflowRefinement(workflowId: string, userId: string, setUp: boolean, pending = false): WorkflowRefinement | null {
+  const visit = useMemo(() => new ListVisit(refinementKeys.workflow(userId, workflowId)), [userId, workflowId]);
+  const client = useQueryClient();
+  const list = useRefinementList(userId, setUp, visit);
+  const start = list.data?.rows.get(visit);
+  const { isSuccess, isFetching, refetch } = list;
+  useEffect(() => {
+    // A new folder can join a batch that began before this row mounted.
+    if (setUp && isSuccess && !start && !isFetching) void refetch({ cancelRefetch: false });
+  }, [setUp, isSuccess, start, isFetching, refetch]);
+  const seed = start && list.data && recordsOf(list.data.documents, workflowId);
   const starts = useSwitchedOn("workflow-refinement", setUp);
-  const one = useWorkflowDetail(key, starts, {
-    enabled: setUp && seed !== undefined,
+  const one = useWorkflowDetail(visit.key, starts, {
+    enabled: setUp && !!seed,
     initialData: seed,
     initialDataUpdatedAt: list.dataUpdatedAt,
-    // The list answers no rounds, and with hidden lanes the rounds decide what stays, so then they are read at once.
-    staleTime: (query) => (query.state.data?.workflow?.hideOff && query.state.data.rounds === null ? 0 : Infinity),
+    staleTime: Infinity,
   });
-  useLiveSubjects([setUp && liveSubject.refinement(workflowId)], key);
+  useListNotices(visit, setUp || pending, setUp ? start : undefined);
   if (!setUp || !one.data) return null;
-  return { records: one.data, stale: one.isError, retry: () => void one.refetch() };
+  // A remount can find an earlier visit's detail. A detail received during the batch wins over it.
+  const useSeed = seed && client.getQueryState(visit.key)?.dataUpdateCount === start?.updates;
+  const records = useSeed ? (starts ? seed : withoutStarts(seed)) : one.data;
+  return { records, stale: one.isError, retry: () => void one.refetch() };
 }
 
 /** The records of one workflow for its own page, which reads no list, re-read on the workflow's notices. */
@@ -150,6 +227,11 @@ export function useWorkflowRecords(workflowId: string, userId: string) {
 /** Said once for the whole card when the service does not answer the list; each row then shows its runs alone. */
 export function RefinementNotice({ userId }: { userId: string }) {
   const list = useRefinementList(userId, false);
+  const live = useLiveEvents();
+  useEffect(() => {
+    // A failed batch needs heartbeat recovery, without subscribing the whole list to each row's changes.
+    if (list.isError) return live?.add([], refinementKeys.list(userId));
+  }, [list.isError, live, userId]);
   if (!list.isError) return null;
   return (
     <p role="alert" className="flex flex-wrap items-center gap-2 px-4 py-3 font-mono text-[11.5px] text-err">
@@ -190,9 +272,25 @@ export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRef
           <span className="font-mono text-[10.5px] text-faint">
             {counted(workflow.lanesOn, "lane")} on · {counted(workflow.runs, "run")}
           </span>
+          {workflow.lanes !== null ? <span className="text-faint text-[10.5px]">{counted(workflow.lanes, "lane")} total</span> : null}
+          {workflow.open !== null ? <span className="text-muted text-[11px]">{workflow.open} waiting for a round</span> : null}
         </p>
       ) : lanes.length === 0 ? (
         <p className="font-mono text-[11px] text-faint">No refinement records yet.</p>
+      ) : null}
+      {workflow?.active?.length === 0 ? <p className="text-[11px] text-muted">Nothing running</p> : null}
+      {workflow?.active?.map(({ kind, lane, phase }, index) => (
+        <p key={index} className="flex items-center gap-2 text-[11px]">
+          {lane ?? kind}
+          {phase === "master_due" || phase === "importing" ? (
+            <Chip tone="accent">{phase === "master_due" ? "Starts at the next wake" : "Importing"}</Chip>
+          ) : <RoundChip status={phase} />}
+        </p>
+      ))}
+      {workflow?.review?.length ? (
+        <p className="text-[11px] text-warn">
+          {counted(workflow.review.length, "plan")} waiting for review: {workflow.review.map(({ kind, lane }) => lane ?? kind).join(", ")}
+        </p>
       ) : null}
       {workflow?.problem ? <p className="text-[11.5px] text-err">{workflow.problem}</p> : null}
       {refinement.stale ? (
