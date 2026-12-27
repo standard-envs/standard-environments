@@ -1154,3 +1154,23 @@ it("keeps package inputs for retained versions and forgets them after removal", 
   expect(await screen.findByLabelText("FLAG value")).toHaveValue("");
   expect(screen.queryByLabelText("Argument 1")).toBeNull();
 });
+
+it("retains a package member's credential only while that version stays selected", async () => {
+  const { select, posts } = packages([alpha]);
+  lanes.supported = true;
+  await screen.findByLabelText("Pass exact arguments");
+  fireEvent.click(screen.getByLabelText("Configure lead"));
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  select([alpha, beta]);
+  await screen.findByLabelText("Pass exact arguments");
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Lab key");
+  expect(screen.getByText("Launch")).toBeDisabled();
+  select([alpha]);
+  fireEvent.click(await screen.findByText("Launch"));
+  await screen.findByText(/Batch is full/);
+  expect(JSON.parse(posts[0]).run.team_lineup).toEqual({ seats: { lead: { credential_id: key } } });
+  select([beta]);
+  await screen.findByLabelText("Configure reviewer");
+  select([alpha]);
+  expect(await screen.findByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
+});

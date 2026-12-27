@@ -44,7 +44,8 @@ function loginId({ credential_id, part }: StartEnvOptions["logins"][number]) {
   return `${credential_id}:${part}`;
 }
 
-type Draft = { names: Names; args: ArgsState };
+/** Null choices record an explicit ordinary launch for this version. */
+type Draft = { names?: Names; args?: ArgsState; choices?: Choices | null };
 type PackageVersion = { id: string; verifierModes?: VerifierModes | null };
 
 /** Keep only visible, filled names. A missing saved login must not reveal a previous plain value. */
@@ -69,7 +70,13 @@ export function usePackageDrafts(scope: string, versions: readonly PackageVersio
   const ids = new Set(versions.map(({ id }) => id));
   const drafts = held.scope === scope ? Object.fromEntries(Object.entries(held.drafts).filter(([id]) => ids.has(id))) : {};
   if (scope !== held.scope || Object.keys(held.drafts).length !== Object.keys(drafts).length) setHeld({ scope, drafts });
-  return { drafts, edit: (id: string, draft: Draft) => setHeld({ scope, drafts: { ...drafts, [id]: draft } }) };
+  /** Update the selected fields and keep each version’s other inputs. */
+  function edit(changes: Record<string, Draft>) {
+    const next = { ...drafts };
+    for (const [id, patch] of Object.entries(changes)) next[id] = { ...drafts[id], ...patch };
+    setHeld({ scope, drafts: next });
+  }
+  return { drafts, edit };
 }
 
 /** Read each version's own offer and retain its edits across tabs and live credential changes. */
@@ -86,9 +93,8 @@ export function usePackageSetups(user: string, versions: readonly PackageVersion
   return Object.fromEntries<{ result: typeof results[number]; setup?: StartSh }>(versions.map(({ id, verifierModes }, i) => {
     const result = results[i];
     const offer = result.data;
-    const { names, args } = drafts[id] ?? {
-      names: { picks: {}, added: [], draft: "" }, args: { exact: !standalone, items: [], nextId: 0 },
-    };
+    const names = drafts[id]?.names ?? { picks: {}, added: [], draft: "" };
+    const args = drafts[id]?.args ?? { exact: !standalone, items: [], nextId: 0 };
     if (!offer) return [id, { result, setup: undefined }] as const;
     const setup: StartSh = {
       offer, exact: args.exact,
@@ -102,8 +108,8 @@ export function usePackageSetups(user: string, versions: readonly PackageVersion
         ...panel?.judge, ...(panel?.seats && { teamSeats: panel.seats }),
       }),
       form: (panel) => <StartEnvForm key={id} offer={offer} names={names} args={args} panel={panel}
-        onNames={(next) => edit(id, { names: next, args })}
-        onArgs={(next) => edit(id, { names, args: next })}
+        onNames={(next) => edit({ [id]: { names: next } })}
+        onArgs={(next) => edit({ [id]: { args: next } })}
         launch={standalone} request={setup.request} />,
     };
     return [id, { result, setup }] as const;

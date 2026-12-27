@@ -69,15 +69,11 @@ export function TeamSetup({ tasks, devUserId, children, source, job, onLaunching
   const teams = tasks.filter((task) => task.tags?.includes("team-harness"));
   const scope = JSON.stringify([devUserId, source]);
   const packageDrafts = usePackageDrafts(scope, teams);
-  const [routes, setRoutes] = useState({ scope, ordinary: [] as string[] });
-  const ordinary = routes.scope === scope ? routes.ordinary.filter((id) => teams.some((team) => team.id === id)) : [];
-  if (routes.scope !== scope || routes.ordinary.length !== ordinary.length) setRoutes({ scope, ordinary });
   if (!teams.length && job) return <Standalone key={scope + tasks[0].id} version={tasks[0]} user={devUserId} job={job}>{children}</Standalone>;
   if (!teams.length) return <Ordinary user={devUserId} startSh={startSh}>{children}</Ordinary>;
   return <Planner key={JSON.stringify([scope, taskSelection?.mode, tasks.map((task) => task.id).sort(), teams.map((task) => task.id).sort()])}
     versions={teams} user={devUserId} selection={selectedCount ?? tasks.length} taskSelection={taskSelection}
-    packageDrafts={packageDrafts} ordinary={ordinary} toggle={(id) => setRoutes({ scope, ordinary: ordinary.includes(id)
-      ? ordinary.filter((other) => id !== other) : [...ordinary, id] })} source={source} job={job} onLaunchingChange={onLaunchingChange}
+    packageDrafts={packageDrafts} source={source} job={job} onLaunchingChange={onLaunchingChange}
     startSh={startSh}>{children}</Planner>;
 }
 
@@ -195,9 +191,9 @@ function Standalone({ user, version, job, children }: {
 }
 
 /** Launch the current edits. Only estimates and downloads depend on the last plan read. */
-function Planner({ versions, user, children, selection, source, job, onLaunchingChange, startSh: manual, taskSelection, packageDrafts, ordinary, toggle }: {
+function Planner({ versions, user, children, selection, source, job, onLaunchingChange, startSh: manual, taskSelection, packageDrafts }: {
   packageDrafts: ReturnType<typeof usePackageDrafts>;
-  taskSelection?: SubmitRunGroupInput["selection"]; ordinary: string[]; toggle: (id: string) => void;
+  taskSelection?: SubmitRunGroupInput["selection"];
   versions: Version[]; user: string; children: ReactNode; selection: number; source?: BenchmarkSource; job?: TeamJob;
   onLaunchingChange?: (launching: boolean) => void; startSh?: StartSh;
 }) {
@@ -205,7 +201,9 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
   const [original] = useState<TeamRequest>(() => ({
     tasks: Object.fromEntries(versions.map(({ id }) => [id, {}])), rounds: 1, concurrency: 1,
   }));
-  const [draft, setDraft] = useState(original);
+  const [draft, setDraft] = useState<TeamRequest>(() => ({
+    ...original, tasks: Object.fromEntries(versions.map(({ id }) => [id, packageDrafts.drafts[id]?.choices ?? {}])),
+  }));
   const [submitted, setSubmitted] = useState(original);
   const [active, setActive] = useState(versions[0].id);
   const query = (body: TeamRequest) => ({
@@ -222,7 +220,7 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
     return workflow && workflow.has_start_sh !== false;
   }) : [];
   const reads = usePackageSetups(user, discovered, packageDrafts, undefined, Boolean(source));
-  const enabled = discovered.filter(({ id }) => !ordinary.includes(id));
+  const enabled = discovered.filter(({ id }) => packageDrafts.drafts[id]?.choices !== null);
   const native = enabled.length > 0;
   const setups = new Map(enabled.map(({ id }) => [id, reads[id].setup]));
   if (manual) setups.set(version.id, manual);
@@ -531,6 +529,7 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
   function update(next: Choices, ids = [id]) {
     const tasks = { ...draft.tasks };
     for (const key of ids) tasks[key] = manual ? editedChoices(draft.tasks[key], shown.tasks[key], next) : next;
+    if (native) packageDrafts.edit(Object.fromEntries(enabled.map(({ id }) => [id, { choices: tasks[id] }])));
     setDraft({ ...draft, tasks });
   }
 
@@ -563,7 +562,8 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
               </>}
               {read && <div className="grid gap-1">
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" checked={setups.has(task.id)} onChange={() => toggle(task.id)} />
+                  <input type="checkbox" checked={setups.has(task.id)} onChange={() =>
+                    packageDrafts.edit({ [task.id]: { choices: setups.has(task.id) ? null : draft.tasks[task.id] } })} />
                   Run the package&apos;s start.sh
                 </label>
                 {!setups.has(task.id) ? <p className="text-model">Ordinary team launch without start.sh</p>
