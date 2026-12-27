@@ -47,9 +47,11 @@ unreadable inputs, unequal mirrors and unbound or ill-typed fields fail the sele
 Archive or version mismatch fails before file reads. A request with no selected fields
 returns an empty result. A selection without a declaration returns no native binding.
 
-The preparation helper takes the verified archive and the caller's private directory.
-It resolves the selection in one copy in archive layout. The caller supplies admitted
-values and registry descriptors for the selected harness. The writer checks the
+A shared renderer accepts a verified archive directory or prefetched manifest
+view and returns changed bytes by archive-relative file name, including mirrors.
+The preparation helper renders one copy in archive layout in the caller's private
+directory. The caller supplies admitted values and registry descriptors for the
+selected harness. The renderer checks the
 types of selected values and applies them at the resolved locations. The authored
 command and omitted fields keep their values. An admitted null for `reasoning`
 removes that key wherever it is present, including a JSON key with a null value.

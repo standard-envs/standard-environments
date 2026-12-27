@@ -18,6 +18,8 @@ from ge_core.harbor.launcher_inputs import (
     LauncherInputDeclaration,
     LauncherInputError,
 )
+from ge_core.layer_manifest import tree_entries
+from ge_core.task_tree import ManifestTree
 
 _TASK = UUID(int=17)
 _ARCHIVE = "sha256:" + "a" * 64
@@ -194,6 +196,78 @@ def test_prepares_one_named_row_and_its_mirror_before_restore(tmp_path: Path) ->
     }
     assert stat.S_IMODE(mirror.stat().st_mode) == 0o600
     assert (package / "start.sh").read_bytes() == b"#!/bin/sh\nexit 23\n"
+    assert _snapshot(bundle) == before
+
+
+def test_renders_archive_paths_and_bytes_on_disk_and_manifest(tmp_path: Path) -> None:
+    """Both roots render literal bytes for a source and its environment mirror."""
+    mirror = "team/launcher/task/environment/crew.json"
+    raw = (
+        b'{"workers":[{"slot":"slot-a","model":"openai/shared","budget":1e+20},'
+        b'{"slot":"slot-b","model":"openai/shared"}]}'
+    )
+    updated = (
+        b'{"workers": [{"slot": "slot-a", "model": "openai/picked", "budget": 1e+20}, '
+        b'{"slot": "slot-b", "model": "openai/shared"}]}\n'
+    )
+    bundle = _archive(tmp_path / "bundle", **{_MIRROR: raw, mirror: raw})
+    before = _snapshot(bundle)
+    files = {path: data for path, (data, _) in before.items()}
+    manifest = ManifestTree(tuple(tree_entries(bundle)), files)
+    declaration = _declaration(
+        LauncherInput(path=_MIRROR, mirrors=(mirror,), rosters=_json_input().rosters)
+    )
+    members = {"blue": launcher_inputs.MemberValues({"model": "openai/picked"})}
+    expected = {
+        "task.toml": _ORDINARY.replace(
+            b'model = "openai/shared" # same model as green',
+            b'model = "openai/picked" # same model as green',
+            1,
+        ),
+        _MIRROR: updated,
+        mirror: updated,
+    }
+    for root in (bundle, manifest.root):
+        assert (
+            launcher_inputs.render_launcher_inputs(
+                root,
+                declaration,
+                task_id=_TASK,
+                archive_digest=_ARCHIVE,
+                members=members,
+            )
+            == expected
+        )
+        assert (
+            launcher_inputs.render_launcher_inputs(
+                root,
+                declaration,
+                task_id=_TASK,
+                archive_digest=_ARCHIVE,
+                members={
+                    "blue": launcher_inputs.MemberValues({"model": "openai/shared"})
+                },
+            )
+            == {}
+        )
+    assert manifest.edits == {}
+    assert {path: (manifest.root / path).read_bytes() for path in files} == {
+        path: data for path, (data, _) in before.items()
+    }
+
+    private = tmp_path / "private"
+    private.mkdir()
+    content = launcher_inputs.prepare_launcher_inputs(
+        bundle,
+        private,
+        declaration,
+        task_id=_TASK,
+        archive_digest=_ARCHIVE,
+        members=members,
+    )
+    assert {path: (content / path).read_bytes() for path in expected} == expected
+    package = restore_package(content)
+    assert (package / "task/environment/crew.json").read_bytes() == updated
     assert _snapshot(bundle) == before
 
 

@@ -413,7 +413,9 @@ def _render_json(value: object) -> str:
 
 
 def _updated_input(
-    root: Path, relative: str, changes: list[tuple[ResolvedField, Scalar | None]]
+    root: Path | ManifestPath,
+    relative: str,
+    changes: list[tuple[ResolvedField, Scalar | None]],
 ) -> bytes:
     """Render selected fields at their resolved locations in one source."""
     raw = _read(root, relative)
@@ -441,6 +443,62 @@ def _updated_input(
     return text.encode("utf-8")
 
 
+def render_launcher_inputs(
+    root: Path | ManifestPath,
+    declaration: LauncherInputDeclaration,
+    *,
+    task_id: UUID,
+    archive_digest: str,
+    members: Mapping[str, MemberValues],
+    registry_options: Mapping[str, tuple[LaunchOption, ...]] | None = None,
+) -> dict[str, bytes]:
+    """Render admitted values as changed archive-relative files and their mirrors.
+    Read from a verified archive directory or prefetched manifest without writing."""
+    picks = {
+        name: MemberPick(frozenset(member.values), member.harness)
+        for name, member in members.items()
+        if member.values
+    }
+    registry = registry_options or {}
+    resolved = resolve_launcher_inputs(
+        root,
+        declaration,
+        task_id=task_id,
+        archive_digest=archive_digest,
+        picks=picks,
+        registry_options=registry,
+    )
+    if resolved is None:
+        raise LauncherInputError("selected members require an input declaration")
+    for name, pick in picks.items():
+        if "command" in pick.fields:
+            raise LauncherInputError(f"member {name!r}: cannot select command")
+        kinds = _field_types(name, pick, registry)
+        for option, value in members[name].values.items():
+            if option == "reasoning" and value is None:
+                continue
+            if type(value) is not kinds[option]:
+                raise LauncherInputError(
+                    f"member {name!r}: invalid selected field {option!r}"
+                )
+    changes: dict[str, list[tuple[ResolvedField, Scalar | None]]] = defaultdict(list)
+    for field in resolved:
+        value = members[field.member].values[field.field]
+        if (
+            field.present != (value is not None)
+            or type(value) is not type(field.value)
+            or value != field.value
+        ):
+            changes[field.path].append((field, value))
+
+    rendered = {}
+    for relative, fields in changes.items():
+        updated = _updated_input(root, relative, fields)
+        for path in (relative, *fields[0][0].mirrors):
+            rendered[path] = updated
+    return rendered
+
+
 def prepare_launcher_inputs(
     bundle: Path,
     private: Path,
@@ -461,56 +519,23 @@ def prepare_launcher_inputs(
     if content.exists() or content.is_symlink():
         raise FileExistsError(content)
 
-    picks = {
-        name: MemberPick(frozenset(member.values), member.harness)
-        for name, member in members.items()
-        if member.values
-    }
-    registry = registry_options or {}
     with TemporaryDirectory(dir=private) as directory:
         staging = Path(directory)
         copy = staging / "content"
         shutil.copytree(bundle, copy, symlinks=True)
-        resolved = resolve_launcher_inputs(
+        rendered = render_launcher_inputs(
             copy,
             declaration,
             task_id=task_id,
             archive_digest=archive_digest,
-            picks=picks,
-            registry_options=registry,
+            members=members,
+            registry_options=registry_options,
         )
-        if resolved is None:
-            raise LauncherInputError("selected members require an input declaration")
-        for name, pick in picks.items():
-            if "command" in pick.fields:
-                raise LauncherInputError(f"member {name!r}: cannot select command")
-            kinds = _field_types(name, pick, registry)
-            for option, value in members[name].values.items():
-                if option == "reasoning" and value is None:
-                    continue
-                if type(value) is not kinds[option]:
-                    raise LauncherInputError(
-                        f"member {name!r}: invalid selected field {option!r}"
-                    )
-        changes: dict[str, list[tuple[ResolvedField, Scalar | None]]] = defaultdict(
-            list
-        )
-        for field in resolved:
-            value = members[field.member].values[field.field]
-            if (
-                field.present != (value is not None)
-                or type(value) is not type(field.value)
-                or value != field.value
-            ):
-                changes[field.path].append((field, value))
-
         temporary = staging / "roster"
-        for relative, fields in changes.items():
-            updated = _updated_input(copy, relative, fields)
-            for path in (relative, *fields[0][0].mirrors):
-                target = copy / path
-                temporary.write_bytes(updated)
-                temporary.chmod(stat.S_IMODE(target.stat().st_mode))
-                temporary.replace(target)
+        for path, updated in rendered.items():
+            target = copy / path
+            temporary.write_bytes(updated)
+            temporary.chmod(stat.S_IMODE(target.stat().st_mode))
+            temporary.replace(target)
         copy.rename(content)
     return content
