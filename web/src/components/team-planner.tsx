@@ -181,7 +181,8 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
   const queryClient = useQueryClient();
   const modelSettings = useModelSettings();
   const rawJudge = useJudgeSetup(user);
-  const startShMode = startSh ? { offer: startSh.offer, siteGrades: resolvedSiteGrades(startSh, rawJudge) } : undefined;
+  const siteGrades = startSh ? resolvedSiteGrades(startSh, rawJudge) : false;
+  const startShMode = useMemo(() => (offer ? { offer, siteGrades } : undefined), [offer, siteGrades]);
   const judge = startShJudge(rawJudge, startShMode);
   const vault = useVault(user, { credentialOptions: true });
   const credentials = vault.resources.credentials;
