@@ -1174,3 +1174,64 @@ it("retains a package member's credential only while that version stays selected
   select([alpha]);
   expect(await screen.findByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
 });
+
+it("clears superseded text when removing a saved login", async () => {
+  const { posts } = packages([alpha]);
+  fireEvent.change(await screen.findByLabelText("FLAG value"), { target: { value: "old-plain" } });
+  fireEvent.change(screen.getByLabelText("FLAG login"), { target: { value: key + ":key" } });
+  fireEvent.change(screen.getByLabelText("FLAG login"), { target: { value: "" } });
+  fireEvent.click(screen.getByText("Launch"));
+  await screen.findByText(/Batch is full/);
+  expect(JSON.parse(posts[0]).run.start_sh[alpha.id].env).toEqual({});
+});
+
+it("restores the displayed ordinary judge only on returning to ordinary mode", async () => {
+  const { posts } = packages([alpha]);
+  lanes.supported = true;
+  await screen.findByLabelText("Pass exact arguments");
+  fireEvent.click(screen.getByLabelText(route));
+  fireEvent.change(screen.getByLabelText("judge"), { target: { value: "codex" } });
+  fireEvent.change(screen.getByLabelText(/^judge model/), { target: { value: "gpt-5.4" } });
+  expect(screen.getByText(/judge credential: Lab key/)).toBeVisible();
+  fireEvent.click(screen.getByLabelText(route));
+  expect(screen.queryByText(/judge credential: Lab key/)).toBeNull();
+  expect(screen.queryByText(/judge login.*unavailable/i)).toBeVisible();
+  fireEvent.click(screen.getByText("Launch"));
+  await screen.findByText(/Batch is full/);
+  fireEvent.click(screen.getByText("Edit setup"));
+  fireEvent.click(screen.getByLabelText(route));
+  expect(screen.getByText(/judge credential: Lab key/)).toBeVisible();
+  fireEvent.click(screen.getByText("Launch"));
+  await screen.findByRole("link", { name: group });
+  expect(posts.map((body) => JSON.parse(body).run.judge_credential_id)).toEqual([undefined, key]);
+});
+
+it("identifies an in-place judge login that cannot serve both versions", async () => {
+  const { client, posts } = packages();
+  await screen.findByLabelText("Pass exact arguments");
+  const read = ["start-env", "owner", alpha.id];
+  await act(async () => { client.setQueryData(read, {
+    ...client.getQueryData<object>(read),
+    judge_logins: [{ credential_id: key, env: { JUDGE_ENV_OPENAI_API_KEY: { credential: key, part: "key" } } }],
+  }); });
+  fireEvent.click(screen.getAllByLabelText(route)[1]);
+  fireEvent.change(screen.getByLabelText("judge"), { target: { value: "codex" } });
+  fireEvent.change(screen.getByLabelText(/^judge model/), { target: { value: "gpt-5.4" } });
+  fireEvent.change(screen.getByLabelText("judge credential"), { target: { value: key } });
+  expect(screen.getByLabelText("judge credential")).toHaveValue(key);
+  fireEvent.click(screen.getAllByLabelText(route)[1]);
+  fireEvent.click(screen.getByText("Launch"));
+  await screen.findByText(/Batch is full/);
+  const run = JSON.parse(posts[0]).run;
+  expect(run).not.toHaveProperty("judge_credential_id");
+  for (const id of [alpha.id, beta.id]) {
+    expect(run.start_sh[id].env).toEqual({
+      REWARDKIT_JUDGE: { value: "codex" }, REWARDKIT_MODEL: { value: "gpt-5.4" }, CODEX_MODEL_EFFORT: { value: "medium" },
+    });
+  }
+  expect(screen.queryByText(/judge login.*unavailable/i)).toBeVisible();
+  fireEvent.click(screen.getByText("Edit setup"));
+  fireEvent.click(screen.getAllByLabelText(route)[1]);
+  expect(screen.getByLabelText("judge credential")).toHaveValue(key);
+  expect(screen.queryByText(/judge login.*unavailable/i)).toBeNull();
+});

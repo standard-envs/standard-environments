@@ -226,9 +226,8 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
   if (manual) setups.set(version.id, manual);
   const onRouteChange = job?.onRouteChange;
   useLayoutEffect(() => {
-    if (plan) onRouteChange?.(!native);
-    else if (!initial.data && !initial.isError) onRouteChange?.(false);
-  }, [plan, native, initial.data, initial.isError, onRouteChange]);
+    if (plan || (!initial.data && !initial.isError)) onRouteChange?.(false);
+  }, [plan, initial.data, initial.isError, onRouteChange]);
   const queryClient = useQueryClient();
   const modelSettings = useModelSettings();
   const rawJudge = useJudgeSetup(user);
@@ -581,6 +580,9 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
       <fieldset className="contents" disabled={setups.has(id) && !startSh}>
       <Grading judge={judge} refusal={refusal} taskDefault={Boolean(startShMode && !startShMode.siteGrades)}
         judgeTaskDefault={shared.some((mode) => startShUnsetTaskDefault(mode.offer, mode.siteGrades))} />
+      {rawJudge.judgeCredentialId && !judge.judgeCredentialId && <p role="status" className="text-warn">
+        The selected judge login is unavailable for this selection and will be omitted.
+      </p>}
       {picks.length > 0 && (
         <SeatRefusalRead
           user={user}

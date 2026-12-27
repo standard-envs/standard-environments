@@ -97,7 +97,9 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
 - **Run the package's start.sh (STA-1736)**. On the task page and in My Benchmarks, Team lineup reads
   `GET /tasks/{id}/start-env` for each team with a stored wrapper or an unknown discovery flag.
   A missing offer holds Launch. A failed read offers Retry. Clearing the checkbox selects ordinary
-  execution for that version. The workbench holds its header Run during discovery and package setup.
+  execution for that version. The workbench holds its header Run during discovery and while Team lineup is open.
+  Picking a saved login replaces typed text. The manual form warns when it omits a removed login.
+  Team lineup flags a judge login it cannot send to the selected packages.
   Without a team the contributor still opts in manually through `StartShSetup` and uses Run start.sh.
   Team packages start with the checkbox selected. Launch uses GCP Batch and sends the version's
   nonempty bindings in `start_sh.env`. The form lists declared names, folds commented names and

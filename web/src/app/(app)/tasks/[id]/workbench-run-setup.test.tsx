@@ -119,9 +119,67 @@ describe("workbench run actions", () => {
     });
     const posted = vi.spyOn(api, "startRun").mockRejectedValue(new Error("Batch is full"));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<LiveQueryProvider client={client}><Workbench taskId={taskId} /></LiveQueryProvider>);
-    return { taskId, posted, credentialId };
+    const view = render(<LiveQueryProvider client={client}><Workbench taskId={taskId} /></LiveQueryProvider>);
+    return { taskId, posted, credentialId, client, view, task };
   }
+
+  /** Exercise the real job serializer against an intercepted API. */
+  function captureJobs(tags: readonly string[] = []) {
+    const launch = api.startRun;
+    const state = openPackage(tags);
+    state.posted.mockImplementation(launch);
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/jobs") && init?.method === "POST") {
+        bodies.push(JSON.parse(String(init.body)));
+        return Response.json({ detail: "Batch is full" }, { status: 409 });
+      }
+      return Response.json({ task_id: url.split("/").at(-1) });
+    });
+    return { ...state, bodies };
+  }
+
+  it("names the omitted field when a standalone login becomes unavailable", async () => {
+    const { client, taskId, credentialId, bodies } = captureJobs();
+    const offer = { names: [{ name: "FLAG", optional: false }], logins: [], agent_logins: [], judge_logins: [] };
+    vi.mocked(startEnvApi.fetchStartEnv).mockResolvedValue({
+      ...offer, logins: [{ credential_id: credentialId, label: "Test", part: "key" }],
+    });
+    const route = await screen.findByLabelText("Run the package's start.sh");
+    expect(route).not.toBeChecked();
+    fireEvent.click(route);
+    expect(screen.getByLabelText("Pass exact arguments")).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText("FLAG login"), { target: { value: credentialId + ":key" } });
+    await act(async () => { client.setQueryData(["start-env", "dev-contributor", taskId], offer); });
+    await screen.findByText("Login unavailable");
+    expect(screen.queryByText(/FLAG.*omitted/)).toBeVisible();
+    fireEvent.click(screen.getByText("▸ Run start.sh"));
+    await screen.findByText(/Batch is full/);
+    expect(bodies).toEqual([{ task_id: taskId, agents: ["team-harness"], sandbox: { provider: "gcpbatch" }, start_sh: { env: {} } }]);
+  });
+
+  it("keeps a previous single-agent target out of team launch after opt-out", async () => {
+    vi.mocked(runGroupsApi.fetchRunGroupLaneReadiness).mockResolvedValue({ lanes: [
+      { ...LANES[1], label: "GCP Batch", acceptsDrafts: true, reason: null, supportsTeamHarness: true },
+    ] });
+    const { client, view, task, bodies } = captureJobs();
+    stubTeam(true);
+    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "aider");
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "▸ Run" })[0]).toBeEnabled());
+    const next = { ...task, id: "22222222-2222-4222-8222-222222222222", tags: ["team-harness"] };
+    vi.mocked(authoringApi.loadTaskPreviewWorkspace).mockResolvedValue({ task: next, criteria: { aggregation: "weighted_mean", criteria: [] } });
+    vi.mocked(api.resolveLaunchTaskId).mockResolvedValue(next.id);
+    view.rerender(<LiveQueryProvider client={client}><Workbench taskId={next.id} /></LiveQueryProvider>);
+    await screen.findByLabelText("Pass exact arguments");
+    fireEvent.click(screen.getByLabelText("Run the package's start.sh"));
+    const header = screen.getByRole("button", { name: "▸ Run" });
+    expect(screen.getByText("Team lineup")).toBeVisible();
+    expect(header).toBeDisabled();
+    fireEvent.click(header);
+    fireEvent.click(screen.getByText("Launch"));
+    await screen.findByText(/Batch is full/);
+    expect(bodies).toEqual([{ task_id: next.id, sandbox: { provider: "gcpbatch" }, team_lineup: { seats: {} } }]);
+  });
 
   it("starts the package's start.sh from the setup and holds the header's Run meanwhile", async () => {
     const { taskId, posted } = openPackage([]);
@@ -186,19 +244,9 @@ describe("workbench run actions", () => {
 
   it("waits for package setup and launches the exact version with zero literal arguments", async () => {
     stubTeam(true);
-    const launch = api.startRun;
-    const { taskId, posted } = openPackage(["team-harness"]);
-    posted.mockImplementation(launch);
+    const { taskId, bodies } = captureJobs(["team-harness"]);
     const setup = Promise.withResolvers<startEnvApi.StartEnvOptions>();
     vi.mocked(startEnvApi.fetchStartEnv).mockReturnValue(setup.promise);
-    const bodies: unknown[] = [];
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
-      if (url.endsWith("/jobs") && init?.method === "POST") {
-        bodies.push(JSON.parse(String(init.body)));
-        return Response.json({ detail: "Batch is full" }, { status: 409 });
-      }
-      return Response.json({ task_id: taskId });
-    });
     await waitFor(() => expect(startEnvApi.fetchStartEnv).toHaveBeenCalled());
     expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Launch" })?.matches(":enabled")).toBeFalsy();

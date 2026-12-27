@@ -180,7 +180,7 @@ function StartEnvForm({ offer, names, onNames, args, onArgs, panel, launch, requ
       <span className="break-all font-mono text-[11px] text-muted">{name}</span>
       <div className="flex min-w-0 flex-wrap gap-2">
         <select aria-label={`${name} login`} className="input min-w-0 flex-1" value={picks[name]?.login ?? ""}
-          onChange={(event) => edit(name, { ...picks[name], login: event.target.value })}>
+          onChange={(event) => edit(name, { login: event.target.value })}>
           <option value="">No saved login</option>
           {picks[name]?.login && !login && <option value={picks[name].login} disabled>Login unavailable</option>}
           {offer.logins.map((one) => <option key={loginId(one)} value={loginId(one)}>{one.label} · {one.part}</option>)}
@@ -229,6 +229,7 @@ function StartEnvForm({ offer, names, onNames, args, onArgs, panel, launch, requ
           </div>
         </div>}
       </div>
+      {launch && missing.length > 0 && <p role="status" className="text-warn">Saved login unavailable. {missing.join(", ")} will be omitted.</p>}
       {refusal && <p role="status" className="text-warn">{refusal}</p>}
       {launch && <Button type="button" variant="primary" disabled={launch.disabled || Boolean(refusal)}
         onClick={() => void launch.start(request(panel)).catch(() => undefined)}>▸ Run start.sh</Button>}
