@@ -16,7 +16,7 @@ from typer.core import TyperGroup
 from typer.main import get_command
 from typer.testing import CliRunner
 
-from ge_cli import _push, _sandbox_ssh
+from ge_cli import _push, _sandbox, _sandbox_ssh
 from ge_cli._sandbox import find
 from ge_cli.main import app
 
@@ -3898,6 +3898,64 @@ def test_run_path_creates_then_opens_the_shell_unless_detached(
     assert "--detach" in res.stderr
 
 
+def test_carry_in_symlink_is_refused_before_any_call(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A symlink is refused, so a link to another file is never read."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    secret = tmp_path / "secret"
+    secret.write_bytes(b"do-not-upload")
+    link = tmp_path / "carry.link"
+    link.symlink_to(secret)
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(link)]
+    )
+    assert res.exit_code == 2, res.output
+    assert "not a regular file" in res.stderr
+    assert server.paths == []
+    assert "do-not-upload" not in res.output
+
+
+def test_carry_in_file_is_closed_before_the_start_is_followed(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The carry-in descriptor is closed once the upload returns, before the wait."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    carry = tmp_path / "carry.sql"
+    carry.write_bytes(b"data")
+    real_open = os.open
+
+    def _open(file: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        """Remember the carry-in descriptor and open every other path normally."""
+        fd = real_open(file, flags, *args, **kwargs)
+        if Path(file) == carry:
+            opened.append(fd)
+        return fd
+
+    opened: list[int] = []
+    monkeypatch.setattr(os, "open", _open)
+
+    def _still_open(request: httpx.Request) -> httpx.Response:
+        """Fail when the upload's descriptor is still held during the live wait."""
+        if request.url.path == "/live/stream":
+            assert opened
+            try:
+                os.fstat(opened[-1])
+            except OSError:
+                return server(request)
+            raise AssertionError("carry-in descriptor still open during the wait")
+        return server(request)
+
+    _mock_http(monkeypatch, _still_open)
+    res = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(carry)]
+    )
+    assert res.exit_code == 0, res.output
+    assert opened
+    with pytest.raises(OSError):
+        os.fstat(opened[-1])
+
+
 def test_carry_in_fifo_is_refused_before_any_call(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -4115,21 +4173,11 @@ def test_carry_in_read_error_during_upload_names_the_sandbox(
     carry = tmp_path / "carry.sql"
     carry.write_bytes(b"data")
 
-    real_open = Path.open
-    handle = real_open(carry, "rb")
-
-    def _open(self: Path, mode: str = "r", **kwargs: Any) -> Any:
-        """Hand back a reader that fails, and open every other path normally."""
-        if self == carry and "b" in mode:
-            return handle
-        return real_open(self, mode, **kwargs)
-
-    def _fail(size: int = -1) -> bytes:
+    def _fail(handle: Any, size: int = _sandbox._CARRY_IN_CHUNK) -> bytes:
         """Break the stream once the upload starts reading."""
         raise OSError("disk went away")
 
-    handle.read = _fail  # type: ignore[method-assign]
-    monkeypatch.setattr(Path, "open", _open)
+    monkeypatch.setattr(_sandbox, "_read_chunk", _fail)
     res = CliRunner().invoke(
         app, ["sandbox", "create", "--json", str(folder), "--carry-in", str(carry)]
     )
@@ -4174,30 +4222,20 @@ def test_carry_in_streams_a_file_with_no_newline_in_chunks(
     payload = b"x" * 200_000
     carry.write_bytes(payload)
     seen: list[int] = []
-    real_open = Path.open
+    real = _sandbox._read_chunk
 
-    def _open(self: Path, mode: str = "r", **kwargs: Any) -> Any:
-        """Wrap the carry-in file's read and open every other path normally."""
-        handle = real_open(self, mode, **kwargs)
-        if self != carry or "b" not in mode:
-            return handle
-        original = handle.read
+    def _spy(handle: Any, size: int = _sandbox._CARRY_IN_CHUNK) -> bytes:
+        """Record the size each read asks for."""
+        seen.append(size)
+        return real(handle, size)
 
-        def _read(size: int = -1) -> bytes:
-            """Record how much each read asks for."""
-            seen.append(size)
-            return original(size)
-
-        handle.read = _read  # type: ignore[method-assign]
-        return handle
-
-    monkeypatch.setattr(Path, "open", _open)
+    monkeypatch.setattr(_sandbox, "_read_chunk", _spy)
     res = CliRunner().invoke(
         app, ["sandbox", "create", str(folder), "--carry-in", str(carry)]
     )
     assert res.exit_code == 0, res.output
     assert server.carry_in_calls == [(payload, "application/octet-stream")]
-    assert seen and max(seen) <= 65_536
+    assert seen and max(seen) <= _sandbox._CARRY_IN_CHUNK
 
 
 def test_carry_in_opens_file_before_launch_and_sends_unlinked_handle(

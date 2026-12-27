@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import getpass
 import json
+import os
 import re
 import stat
 import subprocess
@@ -520,14 +521,16 @@ def _open_carry_in(path: Path | None) -> Iterator[IO[bytes] | None]:
     if path is None:
         yield None
         return
-    # A FIFO with no writer blocks `open` forever, so the kind is checked first.
+    # No follow and no block: a symlink is refused, and a FIFO cannot hang this.
     try:
-        info = path.stat()
-    except OSError:
-        info = None
-    if info is None or not stat.S_ISREG(info.st_mode):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        raise _push.PushRefused(f"{path} is not a regular file") from exc
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
         raise _push.PushRefused(f"{path} is not a regular file")
-    with path.open("rb") as handle:
+    os.set_blocking(fd, True)
+    with os.fdopen(fd, "rb") as handle:
         yield handle
 
 
@@ -539,6 +542,17 @@ def _carry_in_note(sandbox_id: str) -> str:
         f"if it did, it starts and costs money. Look with `{COMMAND} sandbox ls`, "
         f"end it with `{COMMAND} sandbox rm {sandbox_id}`."
     )
+
+
+#: How much of a carry-in file one read takes. httpx's own file reads are one
+#: line each (`IteratorByteStream` in `httpx/_content.py`), so a file with no
+#: newline would be one read of the whole file.
+_CARRY_IN_CHUNK = 65_536
+
+
+def _read_chunk(handle: IO[bytes], size: int = _CARRY_IN_CHUNK) -> bytes:
+    """One read of a carry-in file, *size* bytes at a time."""
+    return handle.read(size)
 
 
 def _upload_carry_in(
@@ -554,7 +568,7 @@ def _upload_carry_in(
     # none, so the post goes out directly and shares only the status mapping.
     def _chunks() -> Iterator[bytes]:
         """Read the file in fixed pieces, so one long line is not one read."""
-        while piece := handle.read(65_536):
+        while piece := _read_chunk(handle):
             yield piece
 
     response = client.post(
@@ -638,7 +652,12 @@ def _create(
                 note = _carry_in_note(sandbox_id)
                 _print_summary(row, err=as_json)
                 try:
-                    _upload_carry_in(sandbox_id, carry_in, login=login, client=http)
+                    try:
+                        _upload_carry_in(sandbox_id, carry_in, login=login, client=http)
+                    finally:
+                        # The wait that follows can run a long time, so the file
+                        # is let go the moment the upload returns.
+                        carry_in.close()
                 except CreditRefused as exc:
                     if as_json:
                         _emit_row(row)
