@@ -324,6 +324,8 @@ async def _submitted_subject(
             digest=revision.harbor_digest,
             org=draft.org,
             contributor_id=draft.contributor_id,
+            forked_from_digest=draft.forked_from_digest,
+            base_task_id=draft.base_task_id,
         )
     return subject
 

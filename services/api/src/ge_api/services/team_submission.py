@@ -1227,7 +1227,9 @@ async def _team_judge(
         task_default_judge=names_no_judge_selector(env),
     )
     for task in tasks:
-        require_judge_key(task, user_id, judge, keys.get(CredentialRole.JUDGE))
+        await require_judge_key(
+            context.session, task, user_id, judge, keys.get(CredentialRole.JUDGE)
+        )
     await require_team_judge(
         context.session, context.catalogs, env, keys.get(CredentialRole.JUDGE)
     )

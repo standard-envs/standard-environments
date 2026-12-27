@@ -905,3 +905,173 @@ async def test_raw_judge_credential_admitted_for_job_checks_draft_before_task() 
         )
         is True
     )
+
+
+@pytest.mark.parametrize(
+    ("chain_rows", "expected"),
+    [
+        # 1-hop fork of an attacker's unreviewed public_fork -> refused.
+        (
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="attacker",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PUBLIC_FORK.value,
+                    parent_digest="sha256:" + "c" * 64,
+                )
+            ],
+            False,
+        ),
+        # 2-hop fork (victim -> victim -> attacker public_fork) -> refused.
+        (
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="runner",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PRIVATE.value,
+                    parent_digest="sha256:" + "c" * 64,
+                ),
+                SimpleNamespace(
+                    digest="sha256:" + "c" * 64,
+                    contributor_id="attacker",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PUBLIC_FORK.value,
+                    parent_digest=None,
+                ),
+            ],
+            False,
+        ),
+        # Missing parent row (e.g. deleted) -> fail closed.
+        ([], False),
+        # Cycle among unreviewed owned rows with no trusted root -> fail closed.
+        (
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="runner",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PRIVATE.value,
+                    parent_digest="sha256:" + "b" * 64,
+                )
+            ],
+            False,
+        ),
+        # Fork of a curated BENCHMARK (or ACCEPTED) ancestor -> admitted.
+        (
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="author",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.BENCHMARK.value,
+                    parent_digest=None,
+                )
+            ],
+            True,
+        ),
+        (
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="runner",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PRIVATE.value,
+                    parent_digest="sha256:" + "c" * 64,
+                ),
+                SimpleNamespace(
+                    digest="sha256:" + "c" * 64,
+                    contributor_id="author",
+                    state=ReviewState.ACCEPTED.value,
+                    visibility=TaskVisibility.PUBLIC_FORK.value,
+                    parent_digest=None,
+                ),
+            ],
+            True,
+        ),
+        # Fork of the submitter's own un-forked task -> admitted.
+        (
+            [
+                SimpleNamespace(
+                    digest="sha256:" + "b" * 64,
+                    contributor_id="runner",
+                    state=ReviewState.DRAFT.value,
+                    visibility=TaskVisibility.PRIVATE.value,
+                    parent_digest=None,
+                )
+            ],
+            True,
+        ),
+    ],
+)
+async def test_raw_judge_credential_refuses_unreviewed_foreign_fork_lineage(
+    chain_rows: list[SimpleNamespace], expected: bool
+) -> None:
+    """Forking an unreviewed foreign task cannot launder raw judge admission."""
+    forked_task = _task(
+        contributor_id="runner",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    forked_task.forked_from_digest = "sha256:" + "b" * 64
+    session = SimpleNamespace(
+        get=AsyncMock(return_value=forked_task),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: chain_rows)),
+    )
+
+    assert (
+        await owner_trust.raw_judge_credential_admitted_for_job(
+            session,  # type: ignore[arg-type]
+            submitted_by="runner",
+            kind=jobs_svc.HARBOR_RUN_KIND,
+            task_id=forked_task.task_id,
+        )
+        is expected
+    )
+
+
+async def test_raw_judge_credential_refuses_fork_draft_from_public_fork() -> None:
+    """A fork draft of an unreviewed foreign public_fork refuses raw judges."""
+    job_id = uuid4()
+    revision_id = uuid4()
+    draft_id = uuid4()
+    parent_digest = "sha256:" + "b" * 64
+    draft_run = SimpleNamespace(job_id=job_id, revision_id=revision_id)
+    revision = DraftRevision(revision_id=revision_id, draft_id=draft_id)
+    fork_draft = TaskDraft(
+        draft_id=draft_id,
+        contributor_id="runner",
+        forked_from_digest=parent_digest,
+    )
+
+    async def _get(model: type, key: UUID) -> object:
+        if model is DraftRevision and key == revision_id:
+            return revision
+        if model is TaskDraft and key == draft_id:
+            return fork_draft
+        if model.__name__ == "DraftRevisionRun" and key == job_id:
+            return draft_run
+        return None
+
+    attacker_row = SimpleNamespace(
+        digest=parent_digest,
+        contributor_id="attacker",
+        state=ReviewState.DRAFT.value,
+        visibility=TaskVisibility.PUBLIC_FORK.value,
+        parent_digest=None,
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(side_effect=_get),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [attacker_row])),
+    )
+
+    assert (
+        await owner_trust.raw_judge_credential_admitted_for_job(
+            session,  # type: ignore[arg-type]
+            submitted_by="runner",
+            kind=jobs_svc.HARBOR_RUN_KIND,
+            job_id=job_id,
+        )
+        is False
+    )

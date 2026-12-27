@@ -165,7 +165,7 @@ class Launch:
         self.ceiling: Any = AsyncMock()
         for name, value in {
             "read_bundle_files": AsyncMock(return_value={"task.toml": TEAM}),
-            "require_judge_key": MagicMock(),
+            "require_judge_key": AsyncMock(),
             "assert_usable_for_run": AsyncMock(
                 side_effect=lambda *_, credential_id, **__: SAVED[credential_id]
             ),
@@ -888,7 +888,7 @@ def _retried(
             return_value={CredentialRole.JUDGE: SAVED[JUDGE_KEY]}
         ),
         "raw_judge_credential_refusal": lambda *_, **__: None,
-        "_subject_admits_raw_judge": lambda *_: True,
+        "_subject_admits_raw_judge": AsyncMock(return_value=True),
         "_lock_retry_scope_and_refuse_active": AsyncMock(),
         "retry_organization": AsyncMock(return_value=None),
         "admit_launch": AsyncMock(return_value=ORGANIZATION),
@@ -2139,7 +2139,7 @@ def _single_agent(launch: Launch, monkeypatch: pytest.MonkeyPatch) -> None:
     for name, value in {
         "enforce_ceiling": AsyncMock(),
         "admit_launch": AsyncMock(return_value=ORGANIZATION),
-        "require_judge_key": MagicMock(),
+        "require_judge_key": AsyncMock(),
         # Neither agent takes an effort level; loading the roster to ask is slow.
         "_effort_option": lambda *_, **__: None,
     }.items():

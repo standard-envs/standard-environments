@@ -199,11 +199,118 @@ def raw_judge_credential_admitted(
     state: ReviewState | None,
     visibility: TaskVisibility | None,
 ) -> bool:
-    """Whether a raw non-proxied judge credential may reach this subject's verifier.
+    """Whether a raw non-proxied judge credential may reach this row on its own.
     Only owned, review-accepted, or curated benchmark tasks qualify; no admin bypass."""
     if submitted_by is not None and contributor_id == submitted_by:
         return True
     return state is ReviewState.ACCEPTED or visibility is TaskVisibility.BENCHMARK
+
+
+async def _fork_lineage_trusted(
+    session: AsyncSession, *, submitted_by: str, parent_digest: str
+) -> bool:
+    """Whether *parent_digest* reaches an accepted/benchmark ancestor or stays wholly
+    owned by *submitted_by*; missing, cyclic or unreviewed foreign parents refuse."""
+    lineage = sa.text(
+        """
+        WITH RECURSIVE chain(
+            digest, contributor_id, state, visibility, parent_digest, visited
+        ) AS (
+            SELECT
+                t.digest,
+                t.contributor_id,
+                t.state::text,
+                t.visibility::text,
+                t.forked_from_digest,
+                ARRAY[t.digest]
+            FROM tasks t
+            WHERE t.digest = :start_digest
+            UNION ALL
+            SELECT
+                p.digest,
+                p.contributor_id,
+                p.state::text,
+                p.visibility::text,
+                p.forked_from_digest,
+                c.visited || p.digest
+            FROM chain c
+            JOIN tasks p ON p.digest = c.parent_digest
+            WHERE c.parent_digest IS NOT NULL
+              AND NOT (p.digest = ANY(c.visited))
+              AND c.state <> 'accepted'
+              AND c.visibility <> 'benchmark'
+              AND c.contributor_id = :submitted_by
+        )
+        SELECT digest, contributor_id, state, visibility, parent_digest
+        FROM chain
+        """
+    )
+    rows = (
+        await session.execute(
+            lineage, {"start_digest": parent_digest, "submitted_by": submitted_by}
+        )
+    ).all()
+    by_digest = {row.digest: row for row in rows}
+    cur: str | None = parent_digest
+    visited: set[str] = set()
+    while cur is not None:
+        if cur in visited:
+            return False
+        visited.add(cur)
+        row = by_digest.get(cur)
+        if row is None:
+            return False
+        if (
+            row.state == ReviewState.ACCEPTED.value
+            or row.visibility == TaskVisibility.BENCHMARK.value
+        ):
+            return True
+        if row.contributor_id != submitted_by:
+            return False
+        cur = row.parent_digest
+    return True
+
+
+async def raw_judge_credential_admitted_for_subject(
+    session: AsyncSession,
+    *,
+    submitted_by: str | None,
+    contributor_id: str | None,
+    state: ReviewState | None,
+    visibility: TaskVisibility | None,
+    forked_from_digest: str | None = None,
+    base_task_id: UUID | None = None,
+) -> bool:
+    """Whether raw judge credentials may reach *subject*, preserving fork origin trust
+    so forking an unreviewed foreign task cannot launder its verifier bytes."""
+    if state is ReviewState.ACCEPTED or visibility is TaskVisibility.BENCHMARK:
+        return True
+    if not raw_judge_credential_admitted(
+        submitted_by=submitted_by,
+        contributor_id=contributor_id,
+        state=state,
+        visibility=visibility,
+    ):
+        return False
+    assert submitted_by is not None
+    parent_digest = forked_from_digest
+    if base_task_id is not None:
+        base = await session.get(Task, base_task_id)
+        if base is None:
+            return False
+        if (
+            base.state is ReviewState.ACCEPTED
+            or base.visibility is TaskVisibility.BENCHMARK
+        ):
+            return True
+        if base.contributor_id != submitted_by:
+            return False
+        parent_digest = base.forked_from_digest
+    if parent_digest is None:
+        return True
+    return await _fork_lineage_trusted(
+        session, submitted_by=submitted_by, parent_digest=parent_digest
+    )
 
 
 def start_sh_refusal(contributor_id: str | None, principal: Principal) -> str | None:
@@ -244,20 +351,25 @@ async def raw_judge_credential_admitted_for_job(
         )
         if draft is None:
             return False
-        return raw_judge_credential_admitted(
+        return await raw_judge_credential_admitted_for_subject(
+            session,
             submitted_by=submitted_by,
             contributor_id=draft.contributor_id,
             state=ReviewState.DRAFT,
             visibility=TaskVisibility.PRIVATE,
+            forked_from_digest=draft.forked_from_digest,
+            base_task_id=draft.base_task_id,
         )
     if task_id is None:
         return False
     task = await session.get(Task, task_id)
     if task is None:
         return False
-    return raw_judge_credential_admitted(
+    return await raw_judge_credential_admitted_for_subject(
+        session,
         submitted_by=submitted_by,
         contributor_id=task.contributor_id,
         state=task.state,
         visibility=task.visibility,
+        forked_from_digest=task.forked_from_digest,
     )

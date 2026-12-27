@@ -341,6 +341,7 @@ async def run_task_harbor_checks(
         contributor_id=task.contributor_id,
         state=task.state,
         visibility=task.visibility,
+        forked_from_digest=task.forked_from_digest,
     )
     await _enqueue(
         session,
@@ -441,6 +442,8 @@ async def run_draft_harbor_checks(
         digest=subject.digest,
         org=subject.org,
         contributor_id=subject.contributor_id,
+        forked_from_digest=subject.forked_from_digest,
+        base_task_id=subject.base_task_id,
     )
     await _enqueue(
         session,

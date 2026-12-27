@@ -44,3 +44,10 @@
   status: pass
   method: "Read okf/adrs/adr-0098-launch-from-a-packages-start-sh.md (lines 1-169, full) against services/api/src/ge_api/services/owner_trust.py (lines 1-258, full). Only TRUSTABLE_VISIBILITY and trust_task changed to include TaskVisibility.PUBLIC_FORK; start_sh_refusal is unchanged."
   details: "Verified ADR-0098 start.sh launch boundary is unaffected by adding TaskVisibility.PUBLIC_FORK to owner_trust.TRUSTABLE_VISIBILITY."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "antigravity/fork-e-publish"
+  at: "2026-12-27T01:19:56.293748Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0082-team-credentials.md (lines 1-419, full) against services/api/src/ge_api/services/team_submission.py (lines 1100-1145) and services/api/tests/test_team_jobs.py. team_submission._team_judge now awaits async require_judge_key(context.session, ...) so ADR-0066 fork-lineage raw-judge checks run on team launches; ADR-0082 already delegates raw judge credentials to ADR-0066 (lines 199-203)."
+  details: "Verified ADR-0082 remains accurate after making require_judge_key async for ADR-0066 fork-lineage enforcement."

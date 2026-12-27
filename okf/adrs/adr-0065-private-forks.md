@@ -93,6 +93,9 @@ The task list and workspace clients both decode `public_fork` using
 and updates the [stored read keys](../architectures/zero-display-sync.md).
 Publishing a fork preserves author-scoped on-demand source-build and owner-trust
 admission (`owner_trust.TRUSTABLE_VISIBILITY`) for execution-authorized users.
+Forking an unreviewed foreign task (including a `public_fork`) does not grant
+raw non-proxied judge credentials until the copy is accepted in review
+([ADR-0066](adr-0066-grader-credential-boundary.md)).
 
 These rules apply across Docker, GKE and GCP Batch. The grant creates
 no benchmark membership or public-site listing and exposes no run results.

@@ -5,7 +5,7 @@ description: "Isolate raw judge credentials at the verifier boundary while keepi
 resource: "services/api/src/ge_api/services/owner_trust.py"
 tags: [adr, security, credentials, judge, verifier]
 status: stable
-timestamp: "2026-12-22"
+timestamp: "2026-12-27"
 sources:
   - "services/api/src/ge_api/services/owner_trust.py"
   - "services/api/src/ge_api/services/credentials.py"
@@ -34,10 +34,11 @@ transparent, and isolate reusable judge credentials at the verifier boundary:
 
 1. **Raw non-proxied judge credentials** (`OAUTH_SUBSCRIPTION`, non-gateway
    `API_KEY`, and public `API_PROXY` without a private Tailscale `tailnet_id`)
-   are admitted only when the submitter owns the task or draft
-   (`contributor_id == submitted_by`), the task is review-accepted
-   (`ReviewState.ACCEPTED`), or the task is a curated benchmark
-   (`TaskVisibility.BENCHMARK`). There is no admin bypass.
+   are admitted only when the task is review-accepted (`ReviewState.ACCEPTED`),
+   is a curated benchmark (`TaskVisibility.BENCHMARK`), or is owned by the
+   submitter (`contributor_id == submitted_by`) with no unreviewed foreign
+   ancestor along its fork lineage (`forked_from_digest` / `base_task_id`;
+   missing or cyclic ancestors fail closed). There is no admin bypass.
 2. **Gateway-routed BYOK API judges** (`own_key_judge_row` or task-default
    `API_KEY` routed through LiteLLM) and **private signed `API_PROXY`**
    credentials (`tailnet_id` set, routed through `/api/cli-proxy/{id}`) remain
@@ -58,7 +59,9 @@ tasks closes all four channels without reversing the 2026-10-27 public
 
 ## Enforcement
 
-- **API admission:** `raw_judge_credential_admitted` (`owner_trust.py`) and
+- **API admission:** `raw_judge_credential_admitted_for_subject` (`owner_trust.py`,
+  which calls `_fork_lineage_trusted` over `tasks.forked_from_digest` for owned
+  unreviewed forks and drafts) and
   `is_raw_judge_credential` / `raw_judge_credential_refusal` (`credentials.py`)
   are enforced across every `CredentialRole.JUDGE` submission path on every
   lane (`docker`, `gke`, `gcpbatch`): `jobs.submit_task_job` (also covering run
