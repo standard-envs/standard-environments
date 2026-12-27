@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import shlex
 import subprocess
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -3578,24 +3579,75 @@ async def test_a_cancelled_followup_kills_the_script_group(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Cancelling the activity kills the script and the child it spawned."""
-    child = tmp_path / "child"
+    ready = tmp_path / "ready"
+    os.mkfifo(ready)
     script = tmp_path / "scripts" / "cli-run-followup.sh"
     script.parent.mkdir()
-    script.write_text(f"#!/bin/sh\n( sleep 30 & echo $! > {child} )\nsleep 30\n")
+    script.write_text(
+        f"#!/bin/sh\nexec 3> {shlex.quote(str(ready))}\n"
+        "sleep 30 >&3 2>/dev/null &\nprintf 'ready\\n' >&3\nexec 3>&-\nwait\n"
+    )
     script.chmod(0o755)
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
     )
+    spawned = asyncio.Event()
+    real_create_subprocess_exec = asyncio.create_subprocess_exec
+
+    async def _track_subprocess(
+        *args: object, **kwargs: object
+    ) -> asyncio.subprocess.Process:
+        """Signal once create_subprocess_exec hands the process to the activity."""
+        process = await real_create_subprocess_exec(*args, **kwargs)  # type: ignore[arg-type]
+        spawned.set()
+        return process
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _track_subprocess)
+    loop = asyncio.get_running_loop()
+    child_ready: asyncio.Future[None] = loop.create_future()
+    child_exited: asyncio.Future[None] = loop.create_future()
+    buf = bytearray()
+    read_fd = os.open(ready, os.O_RDONLY | os.O_NONBLOCK)
+    write_fd: int | None = os.open(ready, os.O_WRONLY | os.O_NONBLOCK)
+
+    def _on_readable() -> None:
+        """Track child readiness and process-group exit via FIFO EOF."""
+        try:
+            chunk = os.read(read_fd, 64)
+        except BlockingIOError:
+            return
+        if chunk:
+            buf.extend(chunk)
+            if b"\n" in buf and not child_ready.done():
+                child_ready.set_result(None)
+        elif not child_exited.done():
+            loop.remove_reader(read_fd)
+            child_exited.set_result(None)
+
+    loop.add_reader(read_fd, _on_readable)
     environment = ActivityEnvironment()
     task = asyncio.create_task(
         environment.run(DatasetActivities(ApiSettings()).cli_run_followup, "run-1")
     )
-    async with asyncio.timeout(5):
-        while not child.exists():
-            await asyncio.sleep(0.01)
-    environment.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
-    pid = int(child.read_text().strip())
-    with pytest.raises(ProcessLookupError):
-        os.kill(pid, 0)
+    try:
+        async with asyncio.timeout(5):
+            await asyncio.gather(spawned.wait(), child_ready)
+        if write_fd is not None:
+            os.close(write_fd)
+            write_fd = None
+        assert not child_exited.done()
+        environment.cancel()
+        async with asyncio.timeout(5):
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            await child_exited
+    except BaseException:
+        if not task.done():
+            environment.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        raise
+    finally:
+        loop.remove_reader(read_fd)
+        os.close(read_fd)
+        if write_fd is not None:
+            os.close(write_fd)
