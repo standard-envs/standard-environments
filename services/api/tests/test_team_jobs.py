@@ -165,7 +165,7 @@ class Launch:
         self.ceiling: Any = AsyncMock()
         for name, value in {
             "read_bundle_files": AsyncMock(return_value={"task.toml": TEAM}),
-            "require_judge_key": AsyncMock(),
+            "require_judge_keys": AsyncMock(),
             "assert_usable_for_run": AsyncMock(
                 side_effect=lambda *_, credential_id, **__: SAVED[credential_id]
             ),
@@ -1835,7 +1835,7 @@ async def test_a_raw_judge_key_on_anothers_unreviewed_task_is_refused_for_an_adm
         TaskVisibility.PRIVATE,
     )
     monkeypatch.setattr(
-        team_submission, "require_judge_key", jobs_service.require_judge_key
+        team_submission, "require_judge_keys", jobs_service.require_judge_keys
     )
     monkeypatch.setattr(
         sys.modules[__name__], "ALICE", Principal(user_id="alice", role=Role.ADMIN)

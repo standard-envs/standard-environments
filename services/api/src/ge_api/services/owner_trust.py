@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -236,11 +237,25 @@ def raw_judge_credential_admitted(
     return state is ReviewState.ACCEPTED or visibility is TaskVisibility.BENCHMARK
 
 
-async def _fork_lineage_trusted(
-    session: AsyncSession, *, submitted_by: str, parent_digest: str
-) -> bool:
-    """Whether *parent_digest* reaches an accepted/benchmark ancestor or stays wholly
-    owned by *submitted_by*; missing, cyclic or unreviewed foreign parents refuse."""
+@dataclass(frozen=True, slots=True)
+class LineageSubject:
+    """Task or draft lineage fields used for batched contributor-trust checks."""
+
+    contributor_id: str | None
+    state: ReviewState | None
+    visibility: TaskVisibility | None
+    forked_from_digest: str | None = None
+    base_task_id: UUID | None = None
+
+
+async def _fork_lineages_trusted(
+    session: AsyncSession, *, submitted_by: str, parent_digests: Sequence[str]
+) -> dict[str, bool]:
+    """Whether each digest in *parent_digests* reaches an accepted/benchmark ancestor
+    or stays wholly owned by *submitted_by*; missing, cyclic or foreign rows refuse."""
+    unique_digests = list(dict.fromkeys(parent_digests))
+    if not unique_digests:
+        return {}
     lineage = sa.text(
         """
         WITH RECURSIVE chain(
@@ -254,7 +269,7 @@ async def _fork_lineage_trusted(
                 t.forked_from_digest,
                 ARRAY[t.digest]
             FROM tasks t
-            WHERE t.digest = :start_digest
+            WHERE t.digest = ANY(:start_digests)
             UNION ALL
             SELECT
                 p.digest,
@@ -271,34 +286,45 @@ async def _fork_lineage_trusted(
               AND c.visibility <> 'benchmark'
               AND c.contributor_id = :submitted_by
         )
-        SELECT digest, contributor_id, state, visibility, parent_digest
+        SELECT DISTINCT digest, contributor_id, state, visibility, parent_digest
         FROM chain
         """
-    )
+    ).bindparams(sa.bindparam("start_digests", type_=sa.ARRAY(sa.Text)))
     rows = (
         await session.execute(
-            lineage, {"start_digest": parent_digest, "submitted_by": submitted_by}
+            lineage, {"start_digests": unique_digests, "submitted_by": submitted_by}
         )
     ).all()
     by_digest = {row.digest: row for row in rows}
-    cur: str | None = parent_digest
-    visited: set[str] = set()
-    while cur is not None:
-        if cur in visited:
-            return False
-        visited.add(cur)
-        row = by_digest.get(cur)
-        if row is None:
-            return False
-        if (
-            row.state == ReviewState.ACCEPTED.value
-            or row.visibility == TaskVisibility.BENCHMARK.value
-        ):
-            return True
-        if row.contributor_id != submitted_by:
-            return False
-        cur = row.parent_digest
-    return True
+    results: dict[str, bool] = {}
+    for start in unique_digests:
+        cur: str | None = start
+        visited: set[str] = set()
+        trusted = True
+        while cur is not None:
+            if cur in results:
+                trusted = results[cur]
+                break
+            if cur in visited:
+                trusted = False
+                break
+            visited.add(cur)
+            row = by_digest.get(cur)
+            if row is None:
+                trusted = False
+                break
+            if (
+                row.state == ReviewState.ACCEPTED.value
+                or row.visibility == TaskVisibility.BENCHMARK.value
+            ):
+                trusted = True
+                break
+            if row.contributor_id != submitted_by:
+                trusted = False
+                break
+            cur = row.parent_digest
+        results[start] = trusted
+    return results
 
 
 async def contributor_authored_lineage(
@@ -332,12 +358,112 @@ async def contributor_authored_lineage(
                 parent_digests.append(base.forked_from_digest)
     if forked_from_digest is not None and forked_from_digest not in parent_digests:
         parent_digests.append(forked_from_digest)
-    for parent_digest in parent_digests:
-        if not await _fork_lineage_trusted(
-            session, submitted_by=user_id, parent_digest=parent_digest
+    if not parent_digests:
+        return True
+    trusted = await _fork_lineages_trusted(
+        session, submitted_by=user_id, parent_digests=parent_digests
+    )
+    return all(trusted.get(digest, False) for digest in parent_digests)
+
+
+async def contributor_authored_lineages(
+    session: AsyncSession,
+    subjects: Sequence[LineageSubject],
+    *,
+    user_id: str | None,
+) -> list[bool]:
+    """Batched `contributor_authored_lineage` across *subjects* in O(1) queries:
+    at most one base-task query and one recursive fork-lineage CTE."""
+    results: list[bool | None] = [None] * len(subjects)
+    pending: list[int] = []
+    base_ids: list[UUID] = []
+    for idx, subject in enumerate(subjects):
+        if user_id is None or subject.contributor_id != user_id:
+            results[idx] = False
+        elif (
+            subject.state is ReviewState.ACCEPTED
+            or subject.visibility is TaskVisibility.BENCHMARK
+            or (subject.base_task_id is None and subject.forked_from_digest is None)
         ):
-            return False
-    return True
+            results[idx] = True
+        else:
+            pending.append(idx)
+            if subject.base_task_id is not None:
+                base_ids.append(subject.base_task_id)
+    if not pending:
+        return [bool(result) for result in results]
+    assert user_id is not None
+    base_by_id: dict[UUID, Task] = {}
+    unique_base_ids = list(dict.fromkeys(base_ids))
+    if unique_base_ids:
+        rows = await session.scalars(
+            sa.select(Task).where(Task.task_id == sa.any_(uuid_array(unique_base_ids)))
+        )
+        base_by_id = {row.task_id: row for row in rows}
+    required_digests: dict[int, list[str]] = {}
+    all_parent_digests: list[str] = []
+    for idx in pending:
+        subject = subjects[idx]
+        parent_digests: list[str] = []
+        if subject.base_task_id is not None:
+            base = base_by_id.get(subject.base_task_id)
+            if base is None:
+                results[idx] = False
+                continue
+            if (
+                base.state is not ReviewState.ACCEPTED
+                and base.visibility is not TaskVisibility.BENCHMARK
+            ):
+                if base.contributor_id != user_id:
+                    results[idx] = False
+                    continue
+                if base.forked_from_digest is not None:
+                    parent_digests.append(base.forked_from_digest)
+        if (
+            subject.forked_from_digest is not None
+            and subject.forked_from_digest not in parent_digests
+        ):
+            parent_digests.append(subject.forked_from_digest)
+        if not parent_digests:
+            results[idx] = True
+        else:
+            required_digests[idx] = parent_digests
+            all_parent_digests.extend(parent_digests)
+    if all_parent_digests:
+        trusted = await _fork_lineages_trusted(
+            session, submitted_by=user_id, parent_digests=all_parent_digests
+        )
+        for idx, parent_digests in required_digests.items():
+            results[idx] = all(trusted.get(digest, False) for digest in parent_digests)
+    return [bool(result) for result in results]
+
+
+async def raw_judge_credentials_admitted_for_subjects(
+    session: AsyncSession,
+    subjects: Sequence[LineageSubject],
+    *,
+    submitted_by: str | None,
+) -> list[bool]:
+    """Batched `raw_judge_credential_admitted_for_subject` in O(1) queries."""
+    results: list[bool | None] = [None] * len(subjects)
+    need_lineage_indices: list[int] = []
+    need_lineage_subjects: list[LineageSubject] = []
+    for idx, subject in enumerate(subjects):
+        if (
+            subject.state is ReviewState.ACCEPTED
+            or subject.visibility is TaskVisibility.BENCHMARK
+        ):
+            results[idx] = True
+        else:
+            need_lineage_indices.append(idx)
+            need_lineage_subjects.append(subject)
+    if need_lineage_subjects:
+        lineage_results = await contributor_authored_lineages(
+            session, need_lineage_subjects, user_id=submitted_by
+        )
+        for idx, admitted in zip(need_lineage_indices, lineage_results, strict=True):
+            results[idx] = admitted
+    return [bool(result) for result in results]
 
 
 async def raw_judge_credential_admitted_for_subject(

@@ -102,6 +102,7 @@ from ge_api.services.credentials import (
     assert_usable_for_run,
     credential_health,
     credential_requirements_for_agents,
+    is_raw_judge_credential,
     list_credentials,
     lock_credential_admission_scope,
     raw_judge_credential_refusal,
@@ -137,7 +138,9 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL, spends_owner_keys
 from ge_api.services.owner_trust import (
+    LineageSubject,
     raw_judge_credential_admitted_for_subject,
+    raw_judge_credentials_admitted_for_subjects,
     start_sh_refusal,
     start_sh_refusal_for_subject,
 )
@@ -1747,6 +1750,37 @@ class DraftRunSubject:
     base_task_id: UUID | None = None
 
 
+def _lineage_subject(subject: Task | DraftRunSubject) -> LineageSubject:
+    """Extract contributor and fork-lineage fields for raw judge admission."""
+    if isinstance(subject, DraftRunSubject):
+        return LineageSubject(
+            contributor_id=subject.contributor_id,
+            state=ReviewState.DRAFT,
+            visibility=TaskVisibility.PRIVATE,
+            forked_from_digest=subject.forked_from_digest,
+            base_task_id=subject.base_task_id,
+        )
+    return LineageSubject(
+        contributor_id=getattr(subject, "contributor_id", None),
+        state=getattr(subject, "state", None),
+        visibility=getattr(subject, "visibility", None),
+        forked_from_digest=getattr(subject, "forked_from_digest", None),
+    )
+
+
+async def subjects_admit_raw_judge(
+    session: AsyncSession,
+    subjects: Sequence[Task | DraftRunSubject],
+    submitted_by: str | None,
+) -> list[bool]:
+    """Whether each subject in *subjects* qualifies for raw judge credentials."""
+    return await raw_judge_credentials_admitted_for_subjects(
+        session,
+        [_lineage_subject(subject) for subject in subjects],
+        submitted_by=submitted_by,
+    )
+
+
 async def _subject_admits_raw_judge(
     session: AsyncSession, subject: Task | DraftRunSubject, submitted_by: str | None
 ) -> bool:
@@ -2422,28 +2456,29 @@ async def retry_agent_job(
             except CredentialUnusable as exc:
                 raise JobSubmissionRefused(str(exc)) from exc
     if (judge_cred := selected_credentials.get(CredentialRole.JUDGE)) is not None:
-        admitted = (
-            await _subject_admits_raw_judge(session, task, submitted_by)
-            if task is not None
-            else await raw_judge_credential_admitted_for_subject(
-                session,
-                submitted_by=submitted_by,
-                contributor_id=draft.contributor_id if draft is not None else None,
-                state=ReviewState.DRAFT,
-                visibility=TaskVisibility.PRIVATE,
-                forked_from_digest=draft.forked_from_digest
-                if draft is not None
-                else None,
-                base_task_id=draft.base_task_id if draft is not None else None,
-            )
-        )
         source_judge_selector = next(
             (row.value for row in source.env if row.name == "REWARDKIT_JUDGE"), None
         )
-        if refusal := raw_judge_credential_refusal(
-            judge_cred, source_judge_selector, admitted=admitted
-        ):
-            raise JobSubmissionRefused(refusal)
+        if is_raw_judge_credential(judge_cred, source_judge_selector):
+            admitted = (
+                await _subject_admits_raw_judge(session, task, submitted_by)
+                if task is not None
+                else await raw_judge_credential_admitted_for_subject(
+                    session,
+                    submitted_by=submitted_by,
+                    contributor_id=draft.contributor_id if draft is not None else None,
+                    state=ReviewState.DRAFT,
+                    visibility=TaskVisibility.PRIVATE,
+                    forked_from_digest=draft.forked_from_digest
+                    if draft is not None
+                    else None,
+                    base_task_id=draft.base_task_id if draft is not None else None,
+                )
+            )
+            if refusal := raw_judge_credential_refusal(
+                judge_cred, source_judge_selector, admitted=admitted
+            ):
+                raise JobSubmissionRefused(refusal)
     for binding in source.credentials:
         selected = selected_credentials.get(binding.role)
         if selected is None:
@@ -3087,10 +3122,12 @@ async def retry_grading_job(
         pairing = _judge_credential_refusal(judge_selector, selected)
         if pairing is not None:
             raise JobSubmissionRefused(pairing)
-        if refusal := raw_judge_credential_refusal(
-            selected,
-            judge_selector,
-            admitted=await _subject_admits_raw_judge(session, task, submitted_by),
+        if is_raw_judge_credential(selected, judge_selector) and (
+            refusal := raw_judge_credential_refusal(
+                selected,
+                judge_selector,
+                admitted=await _subject_admits_raw_judge(session, task, submitted_by),
+            )
         ):
             raise JobSubmissionRefused(refusal)
         credentials.append(
@@ -5169,22 +5206,57 @@ def launch_judge_env(
     return env
 
 
+async def require_judge_keys(
+    session: AsyncSession,
+    subjects: Sequence[Task | DraftRunSubject],
+    submitted_by: str,
+    judge_selector: str | None,
+    judge_key: UserCredential | None,
+) -> None:
+    """Refuse a judge key any subject may not expose or that cannot serve its judge."""
+    if (
+        subjects
+        and judge_key is not None
+        and is_raw_judge_credential(judge_key, judge_selector)
+    ):
+        admitted = await subjects_admit_raw_judge(session, subjects, submitted_by)
+        if not all(admitted) and (
+            refusal := raw_judge_credential_refusal(
+                judge_key, judge_selector, admitted=False
+            )
+        ):
+            raise JobSubmissionRefused(refusal)
+    if own_key_judge_row(judge_selector or ""):
+        # Refused here, so a wrong key does not wait for the launch to fail.
+        refusal = (
+            f"REWARDKIT_JUDGE={judge_selector} needs a judge credential"
+            if judge_key is None
+            else _judge_credential_refusal(judge_selector, judge_key)
+        )
+        if refusal is not None:
+            raise JobSubmissionRefused(refusal)
+
+
 async def require_judge_key(
     session: AsyncSession,
     subject: Task | DraftRunSubject,
     submitted_by: str,
     judge_selector: str | None,
     judge_key: UserCredential | None,
+    *,
+    raw_judge_admitted: Callable[[], Awaitable[bool]] | None = None,
 ) -> None:
     """Refuse a judge key this subject may not expose or that cannot serve its judge."""
-    if judge_key is not None and (
-        refusal := raw_judge_credential_refusal(
-            judge_key,
-            judge_selector,
-            admitted=await _subject_admits_raw_judge(session, subject, submitted_by),
+    if judge_key is not None and is_raw_judge_credential(judge_key, judge_selector):
+        admitted = (
+            await raw_judge_admitted()
+            if raw_judge_admitted is not None
+            else await _subject_admits_raw_judge(session, subject, submitted_by)
         )
-    ):
-        raise JobSubmissionRefused(refusal)
+        if refusal := raw_judge_credential_refusal(
+            judge_key, judge_selector, admitted=admitted
+        ):
+            raise JobSubmissionRefused(refusal)
     if own_key_judge_row(judge_selector or ""):
         # Refused here, so a wrong key does not wait for the launch to fail.
         refusal = (
@@ -5288,6 +5360,8 @@ async def submit_task_job(
     flush: bool = True,
     # True when its group already ran the prepaid gate once for every child.
     balance_checked: bool = False,
+    # Optional lazy batch lookup when a group validates many tasks together.
+    raw_judge_admitted: Callable[[], Awaitable[bool]] | None = None,
 ) -> JobSubmission:
     """Queue one Harbor run against one stored task version.
 
@@ -5659,6 +5733,7 @@ async def submit_task_job(
             submitted_by,
             judge_selector,
             selected.get(CredentialRole.JUDGE),
+            raw_judge_admitted=raw_judge_admitted,
         )
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).

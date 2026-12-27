@@ -59,16 +59,18 @@ tasks closes all four channels without reversing the 2026-10-27 public
 
 ## Enforcement
 
-- **API admission:** `raw_judge_credential_admitted_for_subject` (`owner_trust.py`,
-  which delegates owned unreviewed forks and drafts to the shared
-  `contributor_authored_lineage` predicate and `_fork_lineage_trusted` CTE over
-  `tasks.forked_from_digest` and `base_task_id`) and
+- **API admission:** `raw_judge_credential_admitted_for_subject` and batched
+  `raw_judge_credentials_admitted_for_subjects` (`owner_trust.py`, delegating
+  owned unreviewed forks and drafts to `contributor_authored_lineage` /
+  `contributor_authored_lineages` and the batched `_fork_lineages_trusted` CTE
+  over `tasks.forked_from_digest` and `base_task_id`) and
   `is_raw_judge_credential` / `raw_judge_credential_refusal` (`credentials.py`)
   are enforced across every `CredentialRole.JUDGE` submission path on every
   lane (`docker`, `gke`, `gcpbatch`): `jobs.submit_task_job` (also covering run
-  groups, reruns, round completions, and campaigns),
-  `team_submission.submit_team_jobs` and `submit_team_job` (through the same
-  `require_judge_key`), `jobs.retry_agent_job`,
+  groups via lazy batched `subjects_admit_raw_judge` in
+  `routers/run_groups.py._fan_out_group`, reruns, round completions, and
+  campaigns), `team_submission.submit_team_jobs` and `submit_team_job` (through
+  batched `require_judge_keys` in `_team_judge`), `jobs.retry_agent_job`,
   `jobs.retry_grading_job` (also covering additional gradings and run-group
   trial regrades), `run_group_retries._create_run_group_attempt_replacement`,
   `gate.enqueue_gate_run_idempotent`, and `harbor_checks.enqueue_harbor_checks`.

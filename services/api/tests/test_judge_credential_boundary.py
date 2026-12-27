@@ -1112,3 +1112,379 @@ async def test_contributor_authored_lineage_checks_both_base_task_and_fork_diges
         )
         is False
     )
+
+
+async def test_team_judge_batches_fork_lineage_queries_for_multiple_unreviewed_forks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_team_judge batches fork-lineage queries into one CTE across the lineup."""
+    from ge_api.services import team_submission
+
+    parent_digests = [f"sha256:{i:064x}" for i in range(1, 6)]
+    tasks = []
+    for idx, parent_digest in enumerate(parent_digests):
+        task = _task(
+            contributor_id="runner",
+            state=ReviewState.DRAFT,
+            visibility=TaskVisibility.PRIVATE,
+        )
+        task.digest = f"sha256:{idx + 100:064x}"
+        task.forked_from_digest = parent_digest
+        tasks.append(task)
+
+    trusted_rows = [
+        SimpleNamespace(
+            digest=digest,
+            contributor_id="runner",
+            state=ReviewState.DRAFT.value,
+            visibility=TaskVisibility.PRIVATE.value,
+            parent_digest=None,
+        )
+        for digest in parent_digests
+    ]
+    judge_cred = _cred(
+        user_id="runner",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+    )
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: trusted_rows)),
+    )
+    context = SimpleNamespace(
+        session=session,
+        principal=Principal(user_id="runner", role=Role.CONTRIBUTOR),
+        services=SimpleNamespace(
+            settings=SimpleNamespace(cheaperinference_byok_enabled=True)
+        ),
+        admission=SimpleNamespace(
+            select=AsyncMock(return_value={CredentialRole.JUDGE: judge_cred})
+        ),
+        catalogs=MagicMock(),
+    )
+    launch = SimpleNamespace(
+        env=SimpleNamespace(as_mapping=lambda: {}),
+        judge_credential_id=judge_cred.credential_id,
+    )
+    monkeypatch.setattr(team_submission, "require_team_judge", AsyncMock())
+
+    result = await team_submission._team_judge(
+        context,  # type: ignore[arg-type]
+        launch,  # type: ignore[arg-type]
+        tasks,
+    )
+    assert result.keys == {CredentialRole.JUDGE: judge_cred}
+    assert session.execute.await_count == 1
+
+    # One foreign unreviewed ancestor refuses the whole lineup in still one query.
+    mixed_rows = [
+        *trusted_rows[:-1],
+        SimpleNamespace(
+            digest=parent_digests[-1],
+            contributor_id="attacker",
+            state=ReviewState.DRAFT.value,
+            visibility=TaskVisibility.PUBLIC_FORK.value,
+            parent_digest=None,
+        ),
+    ]
+    session.execute = AsyncMock(return_value=SimpleNamespace(all=lambda: mixed_rows))
+    with pytest.raises(
+        JobSubmissionRefused, match=credentials_svc.RAW_JUDGE_CREDENTIAL_REFUSAL
+    ):
+        await team_submission._team_judge(
+            context,  # type: ignore[arg-type]
+            launch,  # type: ignore[arg-type]
+            tasks,
+        )
+    assert session.execute.await_count == 1
+
+
+async def test_require_judge_key_skips_lineage_query_for_non_raw_credential() -> None:
+    """Private Tailscale proxies skip fork-lineage DB lookups completely."""
+    fork_task = _task(
+        contributor_id="runner",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    fork_task.forked_from_digest = "sha256:" + "e" * 64
+    private_proxy = _cred(
+        user_id="runner",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_PROXY,
+        tailnet_id=uuid4(),
+    )
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: []))
+    )
+
+    await jobs_svc.require_judge_key(
+        session,  # type: ignore[arg-type]
+        fork_task,
+        "runner",
+        None,
+        private_proxy,
+    )
+    assert session.execute.await_count == 0
+
+
+async def test_batched_raw_judge_admission_mixed_forks_and_drafts() -> None:
+    """Batched admission uses <=1 base-task query and <=1 recursive CTE query."""
+    d_owned = "sha256:" + "1" * 64
+    d_accepted = "sha256:" + "2" * 64
+    d_foreign = "sha256:" + "3" * 64
+    d_base_parent = "sha256:" + "4" * 64
+    d_cycle_a = "sha256:" + "5" * 64
+    d_cycle_b = "sha256:" + "6" * 64
+    owned_base_id = uuid4()
+    accepted_base_id = uuid4()
+    missing_base_id = uuid4()
+
+    owned_base = _task(
+        contributor_id="runner",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    owned_base.task_id = owned_base_id
+    owned_base.forked_from_digest = d_base_parent
+
+    accepted_base = _task(
+        contributor_id="someone-else",
+        state=ReviewState.ACCEPTED,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    accepted_base.task_id = accepted_base_id
+
+    lineage_rows = [
+        SimpleNamespace(
+            digest=d_owned,
+            contributor_id="runner",
+            state=ReviewState.DRAFT.value,
+            visibility=TaskVisibility.PRIVATE.value,
+            parent_digest=None,
+        ),
+        SimpleNamespace(
+            digest=d_accepted,
+            contributor_id="other",
+            state=ReviewState.ACCEPTED.value,
+            visibility=TaskVisibility.PRIVATE.value,
+            parent_digest=None,
+        ),
+        SimpleNamespace(
+            digest=d_foreign,
+            contributor_id="attacker",
+            state=ReviewState.DRAFT.value,
+            visibility=TaskVisibility.PUBLIC_FORK.value,
+            parent_digest=None,
+        ),
+        SimpleNamespace(
+            digest=d_base_parent,
+            contributor_id="runner",
+            state=ReviewState.DRAFT.value,
+            visibility=TaskVisibility.PRIVATE.value,
+            parent_digest=None,
+        ),
+        SimpleNamespace(
+            digest=d_cycle_a,
+            contributor_id="runner",
+            state=ReviewState.DRAFT.value,
+            visibility=TaskVisibility.PRIVATE.value,
+            parent_digest=d_cycle_b,
+        ),
+        SimpleNamespace(
+            digest=d_cycle_b,
+            contributor_id="runner",
+            state=ReviewState.DRAFT.value,
+            visibility=TaskVisibility.PRIVATE.value,
+            parent_digest=d_cycle_a,
+        ),
+    ]
+    session = SimpleNamespace(
+        scalars=AsyncMock(return_value=[owned_base, accepted_base]),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: lineage_rows)),
+    )
+    subjects = [
+        owner_trust.LineageSubject(
+            "other", ReviewState.ACCEPTED, TaskVisibility.PRIVATE
+        ),
+        owner_trust.LineageSubject("runner", ReviewState.DRAFT, TaskVisibility.PRIVATE),
+        owner_trust.LineageSubject("other", ReviewState.DRAFT, TaskVisibility.SHARED),
+        owner_trust.LineageSubject(
+            "runner",
+            ReviewState.DRAFT,
+            TaskVisibility.PRIVATE,
+            forked_from_digest=d_owned,
+        ),
+        owner_trust.LineageSubject(
+            "runner",
+            ReviewState.DRAFT,
+            TaskVisibility.PRIVATE,
+            forked_from_digest=d_accepted,
+        ),
+        owner_trust.LineageSubject(
+            "runner",
+            ReviewState.DRAFT,
+            TaskVisibility.PRIVATE,
+            forked_from_digest=d_foreign,
+        ),
+        owner_trust.LineageSubject(
+            "runner",
+            ReviewState.DRAFT,
+            TaskVisibility.PRIVATE,
+            base_task_id=owned_base_id,
+        ),
+        owner_trust.LineageSubject(
+            "runner",
+            ReviewState.DRAFT,
+            TaskVisibility.PRIVATE,
+            base_task_id=missing_base_id,
+        ),
+        owner_trust.LineageSubject(
+            "runner",
+            ReviewState.DRAFT,
+            TaskVisibility.PRIVATE,
+            base_task_id=accepted_base_id,
+            forked_from_digest=d_foreign,
+        ),
+        owner_trust.LineageSubject(
+            "runner",
+            ReviewState.DRAFT,
+            TaskVisibility.PRIVATE,
+            forked_from_digest=d_cycle_a,
+        ),
+    ]
+
+    admitted = await owner_trust.raw_judge_credentials_admitted_for_subjects(
+        session,  # type: ignore[arg-type]
+        subjects,
+        submitted_by="runner",
+    )
+    assert admitted == [
+        True,
+        True,
+        False,
+        True,
+        True,
+        False,
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert session.scalars.await_count == 1
+    assert session.execute.await_count == 1
+
+
+async def test_non_team_run_group_fan_out_batches_raw_judge_lineage_queries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-team run group fan-out runs one batched CTE across all child forks."""
+    from ge_api.routers import run_groups as group_router
+
+    parent_digests = [f"sha256:{i:064x}" for i in range(11, 15)]
+    selected_tasks = []
+    for idx, parent_digest in enumerate(parent_digests):
+        task = _task(
+            contributor_id="runner",
+            state=ReviewState.DRAFT,
+            visibility=TaskVisibility.PRIVATE,
+        )
+        task.digest = f"sha256:{idx + 200:064x}"
+        task.archive_digest = f"sha256:{idx + 300:064x}"
+        task.forked_from_digest = parent_digest
+        selected_tasks.append(SimpleNamespace(task=task, ran=task, ordinal=idx))
+
+    lineage_rows = [
+        SimpleNamespace(
+            digest=digest,
+            contributor_id="runner",
+            state=ReviewState.DRAFT.value,
+            visibility=TaskVisibility.PRIVATE.value,
+            parent_digest=None,
+        )
+        for digest in parent_digests
+    ]
+    judge_cred = _cred(
+        user_id="runner",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+    )
+
+    lineage_execute_calls = 0
+
+    async def _execute(stmt: object, params: object = None) -> object:
+        nonlocal lineage_execute_calls
+        if "WITH RECURSIVE chain" in str(stmt):
+            lineage_execute_calls += 1
+            return SimpleNamespace(all=lambda: lineage_rows)
+        return SimpleNamespace(all=lambda: [], scalars=lambda: [])
+
+    session = MagicMock()
+    session.get = AsyncMock(return_value=judge_cred)
+    session.execute = AsyncMock(side_effect=_execute)
+    session.flush = AsyncMock()
+    session.add = MagicMock()
+
+    admission = AsyncMock(return_value={})
+    admission.select = AsyncMock(return_value={CredentialRole.JUDGE: judge_cred})
+    launch = SimpleNamespace(
+        team_lineup=None,
+        skill_overlay_id=None,
+        credential_id=None,
+        judge_credential_id=judge_cred.credential_id,
+        agents=["nop"],
+        models=None,
+        targets=None,
+        gateway="native",
+        env=SimpleNamespace(as_mapping=lambda: {}),
+        model_effort=None,
+        keeps_default_effort=False,
+        agent_options=None,
+        n_attempts=1,
+        estimated_usd=1.0,
+        compaction=None,
+    )
+    prepared = SimpleNamespace(tasks=selected_tasks, group_id=uuid4())
+    services = SimpleNamespace(
+        meter=NoopCostMeter(MeterSettings(default_max_job_usd=100.0)),
+        model_gateway=None,
+        gateway_route_lifecycle=None,
+        settings=SimpleNamespace(
+            meter=MeterSettings(default_max_job_usd=100.0),
+            cheaperinference_byok_enabled=True,
+        ),
+    )
+    settings = SimpleNamespace(
+        credential_model_catalogs=[],
+        job_estimated_tokens_per_trial=1_000_000,
+        job_blended_usd_per_million_tokens=2.0,
+    )
+    monkeypatch.setattr(
+        group_router, "launch_overlay_record", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(
+        group_router, "finalize_run_group", AsyncMock(return_value=MagicMock())
+    )
+    monkeypatch.setattr(group_router, "may_spend_owner_keys", lambda *_: False)
+    monkeypatch.setattr(group_router, "gateway_when_reachable", lambda *_: None)
+    monkeypatch.setattr(jobs_svc, "enforce_ceiling", AsyncMock())
+    monkeypatch.setattr(jobs_svc, "_active_subject_job", AsyncMock(return_value=None))
+    monkeypatch.setattr(jobs_svc, "_lock_submission_scope", AsyncMock())
+
+    _, jobs = await group_router._fan_out_group(
+        session=session,
+        principal=Principal(user_id="runner", role=Role.CONTRIBUTOR),
+        services=services,  # type: ignore[arg-type]
+        settings=settings,  # type: ignore[arg-type]
+        catalogs=None,
+        harness_registry=None,
+        body=SimpleNamespace(run=launch),  # type: ignore[arg-type]
+        prepared=prepared,  # type: ignore[arg-type]
+        frozen_versions={},
+        comparison_id=None,
+        resolved_sandboxes=[("docker", {}) for _ in selected_tasks],
+        credential_preflight=AsyncMock(),  # type: ignore[arg-type]
+        continuations={s.ran.archive_digest: None for s in selected_tasks},  # type: ignore[dict-item]
+        model_admission=admission,  # type: ignore[arg-type]
+        organization_id=uuid4(),
+    )
+    assert len(jobs) == 4
+    assert lineage_execute_calls == 1

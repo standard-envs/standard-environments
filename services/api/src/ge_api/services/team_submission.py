@@ -71,7 +71,7 @@ from ge_api.services.jobs import (
     gateway_option_models,
     launch_judge_env,
     launch_option_kwargs,
-    require_judge_key,
+    require_judge_keys,
     sandbox_columns,
     source_build_environment,
     submission_hold,
@@ -1226,10 +1226,9 @@ async def _team_judge(
         judge_credential_id=launch.judge_credential_id,
         task_default_judge=names_no_judge_selector(env),
     )
-    for task in tasks:
-        await require_judge_key(
-            context.session, task, user_id, judge, keys.get(CredentialRole.JUDGE)
-        )
+    await require_judge_keys(
+        context.session, tasks, user_id, judge, keys.get(CredentialRole.JUDGE)
+    )
     await require_team_judge(
         context.session, context.catalogs, env, keys.get(CredentialRole.JUDGE)
     )
