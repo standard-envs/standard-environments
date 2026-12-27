@@ -1175,18 +1175,19 @@ it("hides Back to the list when refinement is not configured on the workflow", a
   expect(made.reads).toBe(0);
 });
 
-it("shows unconfirmed PR wording on an unapproved round plan", async () => {
-  app({
-    body: roundDoc({
-      status: "pr_opening",
-      approved: null,
-      stages: [
-        { label: "plan", position: 1, status: "done", started_at: AT, ended_at: AT },
-        { label: "build", position: 2, status: "done", started_at: AT, ended_at: AT },
-        { label: "pull_request", position: 3, status: "running", started_at: null, ended_at: null },
-      ],
-    }),
+it("shows unconfirmed PR wording on an approved round plan awaiting a pull request result", async () => {
+  const body = roundDoc({
+    status: "pr_opening",
+    approved: 1,
+    actions: [commentAction(false)],
+    stages: [
+      { label: "plan", position: 1, status: "done", started_at: AT, ended_at: AT },
+      { label: "build", position: 2, status: "done", started_at: AT, ended_at: AT },
+      { label: "pull_request", position: 3, status: "running", started_at: null, ended_at: null },
+    ],
   });
+  body.plans[0].versions[0].source = "approved";
+  app({ body });
   renderPlan();
   expect(await screen.findByText("PR status unconfirmed")).toHaveClass("text-accent");
   expect(screen.getByText("Pull request status unconfirmed")).toHaveClass("text-accent");

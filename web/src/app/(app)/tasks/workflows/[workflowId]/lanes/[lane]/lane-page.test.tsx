@@ -896,19 +896,18 @@ it.each([
   expect(chip).toHaveClass(tone);
 });
 
-it("labels pr_opening and running pull_request unconfirmed on a lane run while keeping started times", async () => {
-  const started = ago(4);
+it("labels pr_opening and running pull_request unconfirmed on a lane run", async () => {
   service(doc({
     runs: [record("nightly", { refined: true, refined_by: "loop", rounds: ["r1"], round: "r1" })],
     rounds: [round("r1", {
       status: "pr_opening",
-      stages: [stage("plan", 1, "done", undefined, ago(10)), stage("build", 2, "done", undefined, ago(5)), stage("pull_request", 3, "running", started)],
+      stages: [stage("plan", 1, "done", undefined, ago(10)), stage("build", 2, "done", undefined, ago(5)), stage("pull_request", 3, "running")],
     })],
   }));
   setup({ setUp: true });
   const row = await screen.findByRole("listitem", { name: "nightly" });
   expect(await within(row).findByText("PR status unconfirmed")).toHaveClass("text-accent");
-  expect(within(row).getByText("Pull request status unconfirmed, started 4m ago")).toHaveClass("text-accent");
+  expect(within(row).getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
   expect(row).not.toHaveTextContent(/Opening the PR|Pull request running/);
 });
 

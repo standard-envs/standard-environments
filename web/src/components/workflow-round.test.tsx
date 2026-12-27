@@ -40,73 +40,94 @@ it.each([
   expect(container).not.toHaveTextContent("Opening the PR");
 });
 
-it("labels a running pull request step as unconfirmed while keeping recorded times and other labels", () => {
+it("labels a running pull request step as unconfirmed across valid stage sequences", () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-25T14:25:00Z"));
   const fiveMinAgo = "2026-12-25T14:20:00Z";
   const tenMinAgo = "2026-12-25T14:15:00Z";
-
-  const { rerender, container } = render(
-    <RoundSteps
-      stages={[
+  const cases: readonly {
+    stages: readonly { label: string; status: string; startedAt: string | null; endedAt: string | null }[];
+    expected: readonly string[];
+  }[] = [
+    {
+      stages: [
+        { label: "plan", status: "done", startedAt: null, endedAt: tenMinAgo },
+        { label: "build", status: "done", startedAt: null, endedAt: fiveMinAgo },
+        { label: "pull_request", status: "running", startedAt: null, endedAt: null },
+      ],
+      expected: ["Plan done 10m ago", "Build done 5m ago", "Pull request status unconfirmed"],
+    },
+    {
+      stages: [
         { label: "plan", status: "done", startedAt: null, endedAt: tenMinAgo },
         { label: "build", status: "running", startedAt: fiveMinAgo, endedAt: null },
-        { label: "pull_request", status: "running", startedAt: null, endedAt: null },
-      ]}
-    />,
-  );
-  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-    "Plan done 10m ago",
-    "Build running, started 5m ago",
-    "Pull request status unconfirmed",
-  ]);
+        { label: "pull_request", status: "waiting", startedAt: null, endedAt: null },
+      ],
+      expected: ["Plan done 10m ago", "Build running, started 5m ago", "Pull request waiting"],
+    },
+    {
+      stages: [
+        { label: "plan", status: "running", startedAt: tenMinAgo, endedAt: null },
+        { label: "build", status: "waiting", startedAt: null, endedAt: null },
+        { label: "pull_request", status: "waiting", startedAt: null, endedAt: null },
+      ],
+      expected: ["Plan running, started 10m ago", "Build waiting", "Pull request waiting"],
+    },
+    {
+      stages: [
+        { label: "plan", status: "done", startedAt: null, endedAt: tenMinAgo },
+        { label: "build", status: "failed", startedAt: null, endedAt: fiveMinAgo },
+        { label: "pull_request", status: "waiting", startedAt: null, endedAt: null },
+      ],
+      expected: ["Plan done 10m ago", "Build failed 5m ago", "Pull request waiting"],
+    },
+    {
+      stages: [
+        { label: "plan", status: "done", startedAt: null, endedAt: tenMinAgo },
+        { label: "build", status: "done", startedAt: null, endedAt: fiveMinAgo },
+        { label: "pull_request", status: "done", startedAt: null, endedAt: fiveMinAgo },
+      ],
+      expected: ["Plan done 10m ago", "Build done 5m ago", "Pull request done 5m ago"],
+    },
+    {
+      stages: [
+        { label: "plan", status: "done", startedAt: null, endedAt: tenMinAgo },
+        { label: "build", status: "skipped", startedAt: null, endedAt: null },
+        { label: "pull_request", status: "skipped", startedAt: null, endedAt: null },
+      ],
+      expected: ["Plan done 10m ago", "Build skipped", "Pull request skipped"],
+    },
+    {
+      stages: [
+        { label: "plan", status: "failed", startedAt: null, endedAt: tenMinAgo },
+        { label: "build", status: "waiting", startedAt: null, endedAt: null },
+        { label: "pull_request", status: "waiting", startedAt: null, endedAt: null },
+      ],
+      expected: ["Plan failed 10m ago", "Build waiting", "Pull request waiting"],
+    },
+  ];
+
+  const { rerender, container } = render(<RoundSteps stages={cases[0].stages} />);
+  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(cases[0].expected);
   expect(screen.getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
   expect(container).not.toHaveTextContent("Pull request running");
 
-  rerender(
-    <RoundSteps
-      stages={[
-        { label: "plan", status: "waiting", startedAt: null, endedAt: null },
-        { label: "build", status: "skipped", startedAt: null, endedAt: null },
-        { label: "pull_request", status: "running", startedAt: fiveMinAgo, endedAt: null },
-      ]}
-    />,
-  );
-  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-    "Plan waiting",
-    "Build skipped",
-    "Pull request status unconfirmed, started 5m ago",
-  ]);
-  expect(screen.getByText("Pull request status unconfirmed, started 5m ago")).toHaveClass("text-accent");
+  for (const { stages, expected } of cases.slice(1)) {
+    rerender(<RoundSteps stages={stages} />);
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(expected);
+  }
+});
 
-  rerender(
+it("keeps a recorded start time on a synthetic running pull request step", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-25T14:25:00Z"));
+  const { container } = render(
     <RoundSteps
-      stages={[
-        { label: "plan", status: "running", startedAt: tenMinAgo, endedAt: null },
-        { label: "build", status: "failed", startedAt: null, endedAt: fiveMinAgo },
-        { label: "pull_request", status: "done", startedAt: null, endedAt: fiveMinAgo },
-      ]}
+      stages={[{ label: "pull_request", status: "running", startedAt: "2026-12-25T14:20:00Z", endedAt: null }]}
     />,
   );
-  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-    "Plan running, started 10m ago",
-    "Build failed 5m ago",
-    "Pull request done 5m ago",
-  ]);
-  rerender(
-    <RoundSteps
-      stages={[
-        { label: "pull_request", status: "waiting", startedAt: null, endedAt: null },
-        { label: "build", status: "skipped", startedAt: null, endedAt: null },
-        { label: "plan", status: "failed", startedAt: null, endedAt: tenMinAgo },
-      ]}
-    />,
-  );
-  expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-    "Pull request waiting",
-    "Build skipped",
-    "Plan failed 10m ago",
-  ]);
+  expect(screen.getByText("Pull request status unconfirmed, started 5m ago")).toHaveClass("text-accent");
+  expect(container).not.toHaveTextContent("Pull request running");
 });
 
 it("uses unconfirmed wording in WorkflowRound with status", () => {
