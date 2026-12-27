@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import pytest
+from credential_vault_support import stored_key
 from harbor.agents import agent_auth_resolution
 from harbor.agents.factory import AgentFactory
 from harbor.agents.installed import opencode
@@ -17,9 +19,14 @@ from ge_api.adapters.harbor_roster import (
     credential_requirement_for_agent,
     routes_openrouter_model,
 )
+from ge_api.services import credentials
 from ge_api.services.plugin_runs import owner_seat_route
 from ge_cli_core.models.credential import GATEWAY_KINDS
-from ge_cli_core.models.model_providers import PROXY_PROVIDERS, litellm_byok_provider
+from ge_cli_core.models.model_providers import (
+    PROXY_PROVIDERS,
+    litellm_byok_provider,
+    provider_for_harness,
+)
 from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_cli_core.team import SeatCredential
 from ge_core.cli_listing import listing_provider_id, listing_row
@@ -416,7 +423,8 @@ def _team_refusal(
 
 @pytest.mark.usefixtures("_litellm_loaded")
 @pytest.mark.parametrize("harness", PINNED_HARNESS_PROVIDER_SUPPORT)
-def test_a_team_seat_refuses_nothing_an_ordinary_run_takes(
+async def test_a_team_seat_refuses_nothing_an_ordinary_run_takes(
+    monkeypatch: pytest.MonkeyPatch,
     harness: str,
     registry_view: HarnessRegistryView,
     native_definition: Callable[[str], NativeAgentDefinition],
@@ -428,7 +436,37 @@ def test_a_team_seat_refuses_nothing_an_ordinary_run_takes(
     own = credential_requirement_for_agent(harness, definitions={harness: definition})
     takes = {(own[0], kind) for kind in own[1]} if own else set()
     if supports_proxy(harness):
-        takes |= {(provider, CredentialKind.API_PROXY) for provider in PROXY_PROVIDERS}
+        named_key = AsyncMock()
+        session = AsyncMock()
+        monkeypatch.setattr(credentials, "assert_usable_for_run", named_key)
+        monkeypatch.setattr(
+            credentials, "credential_requirements_for_agents", lambda _: [own]
+        )
+        accepted: set[CredentialProvider] = set()
+        for provider in PROXY_PROVIDERS:
+            key = stored_key(provider, CredentialKind.API_PROXY, secret_ref="test")
+            named_key.return_value = key
+            try:
+                selected = await credentials.select_credentials_for_job(
+                    session,
+                    user_id=key.user_id,
+                    agents=[harness],
+                    agent_credential_id=key.credential_id,
+                )
+            except credentials.CredentialUnusable:
+                continue
+            assert selected[CredentialRole.AGENT] is key
+            accepted.add(provider)
+        row = provider_for_harness(harness)
+        expected = {
+            provider
+            for provider in PROXY_PROVIDERS
+            if row is None
+            or not row.native_models_only
+            or provider is row.credential_provider
+        }
+        assert accepted == expected
+        takes |= {(provider, CredentialKind.API_PROXY) for provider in accepted}
     for provider in CredentialProvider:
         if (row := litellm_byok_provider(provider)) is None:
             continue
