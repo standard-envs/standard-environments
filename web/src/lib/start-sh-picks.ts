@@ -3,7 +3,7 @@ import type { JudgeSourceCatalog } from "@/data/client";
 import type { StartEnvOptions } from "@/data/start-env-client";
 import type { Choices, Seat, SeatPick } from "@/data/team-plans-client";
 import { agentForCredential } from "@/lib/harness-routing";
-import { EFFORT_OPTION, launchOptionRefusal, normalizedSelectedFields, pickedCatalogModel } from "@/lib/launch-options";
+import { EFFORT_OPTION, fixedLaunchOptionValue, freshPickedModel, launchOptionRefusal, normalizedSelectedFields, pickedCatalogModel } from "@/lib/launch-options";
 import { isSelfHostedAlias } from "@/lib/self-hosted";
 
 type AgentLogins = StartEnvOptions["agent_logins"];
@@ -78,7 +78,15 @@ export function startShRow(row: AgentRosterEntry, pick?: RunTargetSelection, sea
   const unset = startShRun(unpicked, seat, model) !== unpicked
     ? kept ? `Task default (${kept})` : "Task default"
     : pick.credentialId ? undefined : "Harness default";
-  return unset ? { ...shown, launchOptions: shown.launchOptions?.map((option) => ({ ...option, required: false, unset })) } : shown;
+  if (!unset) return shown;
+  const freshModel = freshPickedModel(agentForCredential(shown, pick.gateway ? undefined : pick.credentialId), pick);
+  return {
+    ...shown,
+    launchOptions: shown.launchOptions?.map((option) =>
+      freshModel?.available && fixedLaunchOptionValue(option, freshModel) !== undefined
+        ? option
+        : { ...option, required: false, unset }),
+  };
 }
 
 /** Why the site would refuse an agent's pick, asked as it asks: the pick as it stands, and where that is refused, as its

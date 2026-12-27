@@ -135,7 +135,8 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   Task default until a login is picked, also when several fit and an ordinary card would ask for one, and names an effort
   only once one is picked. Its effort list says what leaving it alone means (`startShRow`): Task default, with the
   package's effort, on the agent's own CLI, Harness default on another CLI until a login is picked, and otherwise it
-  asks for one. With a login picked the list holds the levels that both the CLI and the model have, as the launch takes
+  asks for one, except that a fresh, available fixed-effort model (`fixedLaunchOptionValue`) keeps its required option
+  so no second effort dropdown appears. With a login picked the list holds the levels that both the CLI and the model have, as the launch takes
   no other, and is not shown for a proxy's model that lists none. On a key or a sign-in such a model leaves the CLI its
   own levels, where it does not take them from the model.
   `startShRefusal` asks what the launch asks, the pick as it stands and then as its agent runs it. The form's Run waits

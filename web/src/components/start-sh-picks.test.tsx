@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AgentRosterEntry, Credential, VerifierModes } from "@/contracts";
 import type { StartEnvOptions } from "@/data/start-env-client";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { startShRow } from "@/lib/start-sh-picks";
 
 import { model, openRouterAgent, selectorRoster } from "./agent-selector.test-support";
 import { StartShSetup } from "./start-sh-setup";
@@ -860,4 +861,70 @@ it.each([
   expect(cleared).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: {} });
   expect(cleared).not.toHaveProperty("env");
   expect(cleared).not.toHaveProperty("judgeCredentialId");
+});
+
+/** Build an AGY roster row matching the registry shape (`agent_option`, `catalogField: "efforts"`, `oauth_subscription`/`api_proxy`). */
+function agyRow(models = [{ ...model("gemini-3.8-flash-low"), harborModelName: "antigravity/gemini-3.8-flash-low", provider: "antigravity", price: null, efforts: ["low"] }], freshness: "fresh" | "stale" = "fresh", required = true): AgentRosterEntry {
+  const catalog = { state: "credential_derived" as const, freshness, userListed: false, choices: models.map((item) => item.providerModelId), models };
+  return {
+    ...openRouterAgent("antigravity-cli", []),
+    credentialProvider: "antigravity", credentialKinds: ["oauth_subscription", "api_proxy"],
+    satisfyingCredentialId: TOKEN, satisfyingCredentialSource: "byo_api_key",
+    routing: { classification: "subscription-cli", acceptedProviders: ["antigravity"], credentialChannel: "harbor_env", evidenceFreshness: "fresh" },
+    modelRoutes: [], modelCatalog: catalog,
+    credentialChoices: [{ credentialId: TOKEN, label: "agy proxy", kind: "api_proxy", source: "byo_api_key", preferred: true, modelCatalog: catalog }],
+    launchOptions: [{ name: "reasoning_effort", kind: "enum", source: "agent_option", catalogField: "efforts", choices: ["low", "medium", "high"], required }],
+  };
+}
+
+it("hides the second Low dropdown on AGY Task default initially and after returning from an explicit proxy", async () => {
+  const agyPlan = { ...PLAN, members: [{ ...PLAN.members[0]!, cli: "agy", harnesses: ["antigravity-cli"], model: "gemini-helium-high", reasoning: "high" }] };
+  const agyOffer = { ...OFFER, agent_logins: [{ credential_id: TOKEN, clis: ["antigravity-cli"] }] };
+  roster = selectorRoster([agyRow()]);
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(
+    String(url).endsWith("/start-env") ? agyOffer : { tasks: { [TASK]: agyPlan }, trials: "1" },
+  ));
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "antigravity-cli");
+  const route = await screen.findByRole("combobox", { name: "antigravity-cli route" });
+  expect(route).toHaveDisplayValue("Task default");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "antigravity-cli model" }), "gemini-3.8-flash-low");
+  await waitFor(() => expect(screen.queryByRole("combobox", { name: "antigravity-cli reasoning effort" })).toBeNull());
+  const initial = await run();
+  expect(initial.teamSeats).toEqual({
+    lead: { harness: "antigravity-cli", providerModelId: "gemini-3.8-flash-low", options: { reasoning_effort: "low" }, selectedFields: ["model"] },
+  });
+
+  await userEvent.selectOptions(route, TOKEN);
+  await waitFor(() => expect(route).toHaveValue(TOKEN));
+  expect(screen.queryByRole("combobox", { name: "antigravity-cli reasoning effort" })).toBeNull();
+  expect((await run()).teamSeats).toEqual({
+    lead: { harness: "antigravity-cli", providerModelId: "gemini-3.8-flash-low", credentialId: TOKEN, options: { reasoning_effort: "low" }, selectedFields: ["model"] },
+  });
+
+  await userEvent.selectOptions(route, "unpicked");
+  await waitFor(() => expect(route).toHaveValue("unpicked"));
+  expect(screen.queryByRole("combobox", { name: "antigravity-cli reasoning effort" })).toBeNull();
+  expect((await run()).teamSeats).toEqual({
+    lead: { harness: "antigravity-cli", providerModelId: "gemini-3.8-flash-low", options: { reasoning_effort: "low" }, selectedFields: ["model"] },
+  });
+});
+
+it("keeps optional, multi-effort, stale, and unavailable options relaxed in startShRow", () => {
+  const seat = { ...PLAN.members[0]!, cli: "agy", harnesses: ["antigravity-cli"], model: "gemini-helium", reasoning: "high" };
+  const fixedPick = { harness: "antigravity-cli", providerModelId: "gemini-3.8-flash-low" };
+  const multi = [{ ...model("gemini-3.8-flash"), harborModelName: "antigravity/gemini-3.8-flash", provider: "antigravity", price: null, efforts: ["low", "medium", "high"] }];
+  const unavailable = [{ ...model("gemini-3.8-flash-low", { available: false }), harborModelName: "antigravity/gemini-3.8-flash-low", provider: "antigravity", price: null, efforts: ["low"] }];
+
+  expect(startShRow(agyRow(undefined, "fresh", false), fixedPick, seat).launchOptions?.[0]).toMatchObject({ required: false, unset: "Task default (high)" });
+  expect(startShRow(agyRow(multi, "fresh", true), { ...fixedPick, providerModelId: "gemini-3.8-flash" }, seat).launchOptions?.[0]).toMatchObject({ required: false, unset: "Task default (high)" });
+  expect(startShRow(agyRow(undefined, "stale", true), fixedPick, seat).launchOptions?.[0]).toMatchObject({ required: false, unset: "Task default (high)" });
+  expect(startShRow(agyRow(unavailable, "fresh", true), fixedPick, seat).launchOptions?.[0]).toMatchObject({ required: false, unset: "Task default (high)" });
+
+  // Explicit login whose package model does not encode `-high` still keeps required fixed effort.
+  const kept = startShRow(agyRow(), { ...fixedPick, credentialId: TOKEN }, seat).launchOptions?.[0];
+  expect(kept?.required).toBe(true);
+  expect(kept?.unset).toBeUndefined();
 });
