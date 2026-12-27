@@ -187,6 +187,13 @@ async def test_a_version_with_no_stored_copy_is_read_from_its_bundle(
     assert name == expected
 
 
+async def test_deeply_nested_task_toml_recursion_error_returns_none(monkeypatch):
+    """A task.toml deep enough to hit RecursionError names no log instead of 500."""
+    deeply_nested = "a = " + "[" * 2000 + "]" * 2000
+    name, _, _ = await _named(monkeypatch, copy=deeply_nested)
+    assert name is None
+
+
 async def test_a_bundle_that_cannot_be_read_leaves_the_other_traces_listed(
     monkeypatch, caplog
 ):

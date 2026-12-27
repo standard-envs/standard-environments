@@ -880,7 +880,7 @@ async def trial_task_log(
             return None
     try:
         return task_live_log(tomllib.loads(text or ""))
-    except tomllib.TOMLDecodeError:
+    except (tomllib.TOMLDecodeError, RecursionError):
         return None
 
 
