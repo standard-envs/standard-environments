@@ -1,0 +1,28 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1729"
+  at: "2026-12-27T20:53:01.976463Z"
+  kind: reread
+  status: pass
+  method: "Compared the workflow list, activity fields, notice delivery and guide sections with TraceFolderRow, workflow-refinement, workflow-page, LiveEvents and the Tasks guide."
+  details: "Workflow activity includes waiting counts and review lanes. Pending folders subscribe before setup completes."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1729"
+  at: "2026-12-27T20:53:01.976463Z"
+  kind: reread
+  status: pass
+  method: "Compared the workflow list, activity fields, notice delivery and guide sections with TraceFolderRow, workflow-refinement, workflow-page, LiveEvents and the Tasks guide."
+  details: "Workflow activity includes waiting counts and review lanes. Pending folders subscribe before setup completes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1729"
+  at: "2026-12-27T20:53:01.976463Z"
+  kind: reread
+  status: pass
+  method: "Compared the workflow list, activity fields, notice delivery and guide sections with TraceFolderRow, workflow-refinement, workflow-page, LiveEvents and the Tasks guide."
+  details: "Workflow activity includes waiting counts and review lanes. Pending folders subscribe before setup completes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1729"
+  at: "2026-12-27T20:53:46.834358Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the live-events dependency and read Live subjects. Did not check document persistence or the publishing API."
+  details: "The workflow refinement notice change leaves docs and docs_drafts subscriptions unchanged."

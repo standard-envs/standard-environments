@@ -1,20 +1,23 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
 import * as plugins from "@/data/plugin-settings-client";
+import { DatasetRequestError } from "@/data/dataset-client";
 import { refinementKeys } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
-import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { keyRefusal } from "@/lib/zero-revocation-gate";
 
 import { WorkflowPageView } from "@/app/(app)/tasks/workflows/[workflowId]/workflow-page";
 
 import { AgentTraces } from "./agent-traces";
+import { useWorkflowRecords } from "./workflow-refinement";
 import { hideable } from "./workflow-lane-controls";
 
 const USER = identityStore.PRESETS.contributor.userId;
@@ -72,7 +75,7 @@ type Answer = { status?: number; body: unknown } | "no answer";
 
 /** What the app's routes under /refinement answer, and each call made to them. */
 interface Service {
-  list: Answer;
+  list: Answer | Promise<Answer>;
   /** A promise holds a read back until the test answers it. */
   one: Record<string, Answer | Promise<Answer>>;
   post: (path: string, body: unknown) => Answer | Promise<Answer>;
@@ -161,8 +164,20 @@ function folders(ids: string[] = [FIRST], { owner = USER, runs = [] as WorkflowR
   vi.spyOn(runsApi, "fetchWorkflowRuns").mockImplementation(async (id) => (id === FIRST ? runs : []));
 }
 
+/** Admit each stream as soon as the tab asks, including replacements after a folder change. */
+function admitStreams() {
+  vi.stubGlobal("EventSource", class extends FakeSource {
+    /** Simulate the server answering after the client installs its listeners. */
+    constructor(url: string) {
+      super(url);
+      queueMicrotask(() => { if (!this.closed) this.emit("ready"); });
+    }
+  });
+}
+
 /** Mount level 1 inside the tab's live stream (for delete and list-card checks). */
 function renderSection() {
+  admitStreams();
   const { Wrapper } = liveWrapper();
   return render(<AgentTraces />, { wrapper: Wrapper });
 }
@@ -249,6 +264,408 @@ it("never calls the service where refinement is not set up", async () => {
   await laneSection("mac");
   expect(made.calls).toEqual([]);
 });
+
+it("reads the initial batch after the stream covers a change before admission", async () => {
+  folders();
+  const made = answering({ workflows: [workflow({ runs: 7 })] });
+  const { Wrapper } = liveWrapper();
+  render(<AgentTraces />, { wrapper: Wrapper });
+  await screen.findByText("No runs yet.");
+  made.list = { body: [{ format: 1, workflows: [workflow({ runs: 9 })], lanes: [] }] };
+  await act(async () => markReady());
+  expect(await screen.findByText(/9 runs/, {}, { timeout: 400 })).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows"]);
+}, 950);
+
+it.each(["before", "after"])("catches up when admission comes %s the deadline-released batch answers", async (when) => {
+  folders();
+  const batch = Promise.withResolvers<Answer>();
+  const made = service({ list: batch.promise, one: { [FIRST]: detailCount(9) } });
+  const { Wrapper } = liveWrapper();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    render(<AgentTraces />, { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    expect(streamSubjects()).toContain(`refinement:${FIRST}`);
+    expect(made.calls).toHaveLength(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows"]);
+    if (when === "before") act(() => markReady());
+    await act(async () => {
+      batch.resolve({ body: [{ format: 1, workflows: [workflow({ runs: 7 })], lanes: [] }] });
+      await vi.advanceTimersByTimeAsync(10);
+    });
+    if (when === "after") {
+      expect(screen.getByText(/7 runs/)).toBeVisible();
+      act(() => markReady());
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(screen.getByText(/9 runs/)).toBeVisible();
+    expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows", `/refinement/workflows/${FIRST}`]);
+  } finally {
+    vi.useRealTimers();
+  }
+}, 950);
+
+it("does not replay a notice covered by the first batch", async () => {
+  folders();
+  const pending = Promise.withResolvers<void>();
+  const fetchFolder = vi.mocked(tracesApi.fetchTraceFolder);
+  const read = fetchFolder.getMockImplementation()!;
+  fetchFolder.mockImplementation(async (id, signal) => {
+    await pending.promise;
+    return read(id, signal);
+  });
+  const made = answering({ workflows: [workflow({ runs: 9 })] });
+  renderSection();
+  await waitFor(() => expect(streamSubjects()).toContain(`refinement:${FIRST}`), { timeout: 400 });
+  act(() => emitChange([`refinement:${FIRST}`]));
+  expect(made.calls).toHaveLength(0);
+  await act(async () => pending.resolve());
+  expect(await screen.findByText(/9 runs/)).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows"]);
+}, 950);
+
+it("recovers a failed batch on heartbeat after the initiating folder leaves", async () => {
+  folders([FIRST, SECOND]);
+  const all = await tracesApi.fetchTraceFolders();
+  const pending = Promise.withResolvers<void>();
+  const fetchFolder = vi.mocked(tracesApi.fetchTraceFolder);
+  const read = fetchFolder.getMockImplementation()!;
+  fetchFolder.mockImplementation(async (id, signal) => {
+    if (id === SECOND) await pending.promise;
+    return read(id, signal);
+  });
+  const made = service({ list: { status: 503, body: {} } });
+  const { Wrapper, client } = liveWrapper();
+  admitStreams();
+  render(<AgentTraces />, { wrapper: Wrapper });
+  await screen.findByText("Refinement is unavailable. Try again later.");
+  vi.mocked(tracesApi.fetchTraceFolders).mockResolvedValue(all.slice(1));
+  await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folders(USER) }); });
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "Refactors" })).toBeNull());
+  await act(async () => pending.resolve());
+  await screen.findByText("No runs yet.");
+  made.list = { body: [{ format: 1, workflows: [workflow({ id: SECOND, runs: 9 })], lanes: [] }] };
+  act(() => FakeSource.instances.at(-1)!.emit("heartbeat"));
+  expect(await screen.findByText(/9 runs/, {}, { timeout: 400 })).toBeVisible();
+}, 950);
+
+it.each([401, 403, 404])("stops listening to a folder after a %i refusal", async (status) => {
+  folders();
+  const pending = Promise.withResolvers<tracesApi.TraceFolderDetail>();
+  vi.mocked(tracesApi.fetchTraceFolder).mockReturnValue(pending.promise);
+  renderSection();
+  const subject = `refinement:${FIRST}`;
+  await waitFor(() => expect(streamSubjects()).toContain(subject), { timeout: 400 });
+  await act(async () => pending.reject(new DatasetRequestError("Denied", status)));
+  await waitFor(() => expect(streamSubjects()).not.toContain(subject), { timeout: 400 });
+}, 950);
+
+it.each(["delayed", "retried"])("catches a change while the second folder is %s", async (mode) => {
+  folders([FIRST, SECOND]);
+  const pending = Promise.withResolvers<void>();
+  const fetchFolder = vi.mocked(tracesApi.fetchTraceFolder);
+  const read = fetchFolder.getMockImplementation()!;
+  let released = false;
+  fetchFolder.mockImplementation(async (id, signal) => {
+    if (id === SECOND && !released) {
+      if (mode === "retried") throw new Error("Folder unavailable");
+      await pending.promise;
+    }
+    return read(id, signal);
+  });
+  const second = workflow({ id: SECOND, name: "Tests", runs: 7 });
+  const made = answering({ workflows: [workflow(), second] });
+  made.one[SECOND] = { body: { format: 1, workflows: [{ ...second, runs: 9 }], lanes: [], rounds: [], runs: [] } };
+
+  renderSection();
+  await screen.findByText(/12 runs/);
+  const row = within(screen.getByRole("listitem", { name: "Tests" }));
+  const subject = `refinement:${SECOND}`;
+  // The stream delivers a change only to a row that subscribed in time.
+  expect(streamSubjects()).toContain(subject);
+  act(() => emitChange([subject]));
+  released = true;
+  if (mode === "retried") await userEvent.click(await row.findByRole("button", { name: "Retry" }));
+  else await act(async () => pending.resolve());
+
+  expect(await row.findByText(/9 runs/, {}, { timeout: 400 })).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows", `/refinement/workflows/${SECOND}`]);
+}, 950);
+
+/** A detail answer for a workflow whose run count changed. */
+function detailCount(runs: number): Answer {
+  return { body: { format: 1, workflows: [workflow({ runs })], lanes: [], rounds: [], runs: [] } };
+}
+
+it.each([USER, "other"])("shows current activity for owner %s without loading rounds or traces", async (owner) => {
+  folders([FIRST, SECOND], { owner });
+  const made = answering({ workflows: [
+    workflow({
+      own: owner === USER, hide_off: true, status: "working", lanes: 4, lanes_on: 2, open: 3,
+      active: [
+        { kind: "lane", lane: "east", phase: "pr_opening" },
+        { kind: "master", lane: null, phase: "master_due" },
+        { kind: "lane", lane: "west", phase: "importing" },
+        { kind: "custom", lane: "build", phase: "new_phase" },
+      ],
+      review: [{ kind: "lane", lane: "mac" }, { kind: "master", lane: null }],
+    }),
+    workflow({ id: SECOND, name: "Tests", own: owner === USER, lanes: undefined, open: undefined, active: [], review: [] }),
+  ] });
+  renderSection();
+  await screen.findByText("3 waiting for a round");
+  await act(async () => markReady());
+  const row = screen.getByRole("listitem", { name: "Refactors" });
+  expect(row).toHaveTextContent("4 lanes total");
+  expect(row).toHaveTextContent(/east\s*PR status unconfirmed.*master\s*Starts at the next wake.*west\s*Importing.*build\s*new_phase/);
+  expect(row).toHaveTextContent("2 plans waiting for review: mac, master");
+  expect(screen.getByRole("listitem", { name: "Tests" })).toHaveTextContent("Nothing running");
+  expect(screen.getByRole("listitem", { name: "Tests" })).not.toHaveTextContent(/waiting for a round|lanes total/);
+  expect(within(row).queryByRole("button", { name: "Setup" }) !== null).toBe(owner === USER);
+  expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows"]);
+  expect(runsApi.fetchWorkflowRuns).not.toHaveBeenCalled();
+}, 950);
+
+it("accepts a change before the batch answers and another during the first detail read", async () => {
+  folders();
+  const batch = Promise.withResolvers<Answer>();
+  const late = Promise.withResolvers<Answer>();
+  const made = service({ list: batch.promise, one: { [FIRST]: late.promise } });
+  renderSection();
+  await waitFor(() => expect(made.calls).toHaveLength(1));
+  await act(async () => {
+    markReady();
+    emitChange([`refinement:${FIRST}`]);
+    batch.resolve({ body: [{ format: 1, workflows: [workflow({ runs: 7 })], lanes: [] }] });
+  });
+  await waitFor(() => expect(made.calls).toHaveLength(2));
+  made.one[FIRST] = detailCount(9);
+  await act(async () => {
+    emitChange([`refinement:${FIRST}`]);
+    late.resolve(detailCount(8));
+  });
+  expect(await screen.findByText(/9 runs/, {}, { timeout: 400 })).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual([
+    "/refinement/workflows", `/refinement/workflows/${FIRST}`, `/refinement/workflows/${FIRST}`,
+  ]);
+}, 950);
+
+it("refreshes on readmission, a later change and reconnect, then recovers on heartbeat", async () => {
+  folders();
+  const made = answering({});
+  renderSection();
+  await screen.findByText("0 waiting for a round");
+  const subject = `refinement:${FIRST}`;
+  await act(async () => markReady());
+  expect(made.calls).toHaveLength(1);
+  made.one[FIRST] = detailCount(9);
+  await act(async () => {
+    markReady(streamSubjects().filter((name) => name !== subject));
+    markReady();
+  });
+  await screen.findByText(/9 runs/, {}, { timeout: 400 });
+  made.one[FIRST] = detailCount(10);
+  act(() => emitChange([subject]));
+  await screen.findByText(/10 runs/);
+  made.one[FIRST] = { status: 503, body: {} };
+  act(() => {
+    FakeSource.instances.at(-1)!.onerror!();
+    markReady();
+  });
+  await screen.findByText("Could not refresh refinement results.");
+  expect(screen.getByText(/10 runs/)).toBeVisible();
+  made.one[FIRST] = detailCount(11);
+  act(() => FakeSource.instances.at(-1)!.emit("heartbeat"));
+  expect(await screen.findByText(/11 runs/)).toBeVisible();
+}, 950);
+
+it.each([401, 403, 404])("keeps a %i hidden through a remount and 503 until an authorized detail", async (status) => {
+  folders();
+  const made = answering({});
+  const { Wrapper, client } = liveWrapper();
+  admitStreams();
+  const view = render(<AgentTraces />, { wrapper: Wrapper });
+  await screen.findByText(/12 runs/);
+  made.one[FIRST] = { status, body: {} };
+  /** Notify the same workflow across visits. */
+  const change = () => emitChange([`refinement:${FIRST}`]);
+  act(change);
+  await waitFor(() => expect(screen.queryByText(/12 runs/)).toBeNull(), { timeout: 400 });
+  view.rerender(<></>);
+  made.list = { body: [{ format: 1, workflows: [workflow({ runs: 7 })], lanes: [] }] };
+  made.one[FIRST] = { status: 503, body: {} };
+  view.rerender(<AgentTraces />);
+  await waitFor(() => expect(made.calls.filter((c) => c.path === "/refinement/workflows")).toHaveLength(2));
+  act(change);
+  await waitFor(() => expect(client.getQueryState(refinementKeys.workflow(USER, FIRST))?.error).toMatchObject({ status: 503 }));
+  expect(screen.queryByText(/(7|12) runs/)).toBeNull();
+  made.one[FIRST] = detailCount(9);
+  act(change);
+  expect(await screen.findByText(/9 runs/, {}, { timeout: 400 })).toBeVisible();
+}, 950);
+
+it.each([true, false])("uses the new batch on return when the detail matches a prior visit (starts %s)", async (starts) => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+    plugin: "", version: "", targets: [], refusal: starts ? null : "admins_only",
+  });
+  folders();
+  const made = answering({});
+  const { Wrapper } = liveWrapper();
+  admitStreams();
+  const view = render(<AgentTraces />, { wrapper: Wrapper });
+  await screen.findByText(/12 runs/);
+  made.one[FIRST] = detailCount(9);
+  act(() => emitChange([`refinement:${FIRST}`]));
+  await screen.findByText(/9 runs/, {}, { timeout: 400 });
+  await act(async () => view.rerender(<></>));
+  made.list = { body: [{ format: 1, workflows: [workflow({ runs: 7 })], lanes: [] }] };
+  view.rerender(<AgentTraces />);
+  await screen.findByText(/7 runs/);
+  act(() => emitChange([`refinement:${FIRST}`]));
+  expect(await screen.findByText(/9 runs/, {}, { timeout: 400 })).toBeVisible();
+}, 950);
+
+it("keeps the concurrent detail when an older batch arrives last", async () => {
+  folders([FIRST, SECOND]);
+  const batch = Promise.withResolvers<Answer>();
+  const made = service({ list: batch.promise, one: { [FIRST]: detailCount(9) } });
+  /** Mount another reader on the workflow's signed key. */
+  function Detail() {
+    const one = useWorkflowRecords(FIRST, USER);
+    return <output>{one.data?.workflow?.runs}</output>;
+  }
+  const { Wrapper } = liveWrapper();
+  admitStreams();
+  const view = render(<AgentTraces />, { wrapper: Wrapper });
+  await waitFor(() => expect(made.calls).toHaveLength(1));
+  view.rerender(<><AgentTraces /><Detail /></>);
+  await screen.findByText("9");
+  await act(async () => batch.resolve({ body: [{
+    format: 1, workflows: [workflow({ runs: 7 }), workflow({ id: SECOND, name: "Tests", runs: 14 })], lanes: [],
+  }] }));
+  // The sibling appears when the late batch has rendered.
+  await screen.findByText(/14 runs/);
+  const row = within(screen.getByRole("listitem", { name: "Refactors" }));
+  expect(row.getByText(/9 runs/)).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows", `/refinement/workflows/${FIRST}`]);
+}, 950);
+
+it("recovers a failed initial batch on heartbeat without reading every detail", async () => {
+  folders([FIRST, SECOND]);
+  const made = service({ list: { status: 503, body: {} } });
+  renderSection();
+  await screen.findByText("Refinement is unavailable. Try again later.");
+  expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows"]);
+  made.list = { body: [{ format: 1, workflows: [workflow({ runs: 9 })], lanes: [] }] };
+  act(() => FakeSource.instances.at(-1)!.emit("heartbeat"));
+  expect(await screen.findByText(/9 runs/, {}, { timeout: 400 })).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows", "/refinement/workflows"]);
+}, 950);
+
+it("refreshes a folder mounted after the first batch started", async () => {
+  folders([FIRST, SECOND]);
+  const all = await tracesApi.fetchTraceFolders();
+  vi.mocked(tracesApi.fetchTraceFolders).mockResolvedValue(all.slice(0, 1));
+  const batch = Promise.withResolvers<Answer>();
+  const made = service({ list: batch.promise });
+  const { Wrapper, client } = liveWrapper();
+  admitStreams();
+  render(<AgentTraces />, { wrapper: Wrapper });
+  await waitFor(() => expect(made.calls).toHaveLength(1));
+  vi.mocked(tracesApi.fetchTraceFolders).mockResolvedValue(all);
+  await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folders(USER) }); });
+  await screen.findByRole("listitem", { name: "Tests" });
+  await waitFor(() => expect(tracesApi.fetchTraceFolder).toHaveBeenCalledWith(SECOND, expect.any(AbortSignal)));
+  made.list = { body: [{ format: 1, workflows: [workflow(), workflow({ id: SECOND, runs: 9 })], lanes: [] }] };
+  await act(async () => batch.resolve({ body: [{ format: 1, workflows: [workflow()], lanes: [] }] }));
+  expect(await screen.findByText(/9 runs/, {}, { timeout: 400 })).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows", "/refinement/workflows"]);
+}, 950);
+
+it("does not replay a handled change when a new folder refreshes the batch", async () => {
+  folders([FIRST, SECOND]);
+  const all = await tracesApi.fetchTraceFolders();
+  vi.mocked(tracesApi.fetchTraceFolders).mockResolvedValue(all.slice(0, 1));
+  const made = answering({});
+  const { Wrapper, client } = liveWrapper();
+  admitStreams();
+  render(<AgentTraces />, { wrapper: Wrapper });
+  await screen.findByText(/12 runs/);
+  made.one[FIRST] = detailCount(9);
+  act(() => emitChange([`refinement:${FIRST}`]));
+  await screen.findByText(/9 runs/);
+
+  made.list = { body: [{ format: 1, workflows: [workflow({ runs: 9 }), workflow({ id: SECOND, runs: 14 })], lanes: [] }] };
+  vi.mocked(tracesApi.fetchTraceFolders).mockResolvedValue(all);
+  await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folders(USER) }); });
+  await screen.findByText(/14 runs/);
+  expect(screen.getByText(/9 runs/)).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual([
+    "/refinement/workflows", `/refinement/workflows/${FIRST}`, "/refinement/workflows",
+  ]);
+  made.one[FIRST] = detailCount(11);
+  act(() => emitChange([`refinement:${FIRST}`]));
+  expect(await screen.findByText(/11 runs/)).toBeVisible();
+}, 950);
+
+it("does not replay a prior notice when the list remounts on a retained stream", async () => {
+  folders();
+  const made = answering({});
+  const { Wrapper } = liveWrapper();
+  admitStreams();
+  const view = render(<AgentTraces key="before" />, { wrapper: Wrapper });
+  await screen.findByText(/12 runs/);
+  made.one[FIRST] = detailCount(9);
+  act(() => emitChange([`refinement:${FIRST}`]));
+  await screen.findByText(/9 runs/);
+  made.list = { body: [{ format: 1, workflows: [workflow({ runs: 10 })], lanes: [] }] };
+  view.rerender(<AgentTraces key="after" />);
+  await screen.findByText(/10 runs/, {}, { timeout: 400 });
+  expect(made.calls.map(({ path }) => path)).toEqual([
+    "/refinement/workflows", `/refinement/workflows/${FIRST}`, "/refinement/workflows",
+  ]);
+}, 950);
+
+it.each(["detail", "batch"])("keeps a newer batch and refreshes older records when the workflow opens (%s first)", async (first) => {
+  folders([FIRST, SECOND]);
+  const all = await tracesApi.fetchTraceFolders();
+  vi.mocked(tracesApi.fetchTraceFolders).mockResolvedValue(all.slice(0, 1));
+  const batch = Promise.withResolvers<Answer>();
+  const detail = Promise.withResolvers<Answer>();
+  const made = answering({}, { one: { [FIRST]: detail.promise } });
+  const { Wrapper, client } = liveWrapper();
+  admitStreams();
+  const view = render(<AgentTraces />, { wrapper: Wrapper });
+  await screen.findByText(/12 runs/);
+  act(() => emitChange([`refinement:${FIRST}`]));
+  await waitFor(() => expect(made.calls).toHaveLength(2));
+  made.list = batch.promise;
+  vi.mocked(tracesApi.fetchTraceFolders).mockResolvedValue(all);
+  await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folders(USER) }); });
+  await waitFor(() => expect(made.calls).toHaveLength(3));
+  const answer = { body: [{ format: 1, workflows: [workflow({ runs: 14 }), workflow({ id: SECOND, runs: 8 })], lanes: [] }] };
+  if (first === "detail") {
+    await act(async () => detail.resolve(detailCount(13)));
+    await screen.findByText(/13 runs/);
+  }
+  await act(async () => batch.resolve(answer));
+  await screen.findByText(/8 runs/);
+  if (first === "batch") {
+    await act(async () => detail.resolve(detailCount(13)));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+  }
+  expect(screen.getByText(/14 runs/)).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual([
+    "/refinement/workflows", `/refinement/workflows/${FIRST}`, "/refinement/workflows",
+  ]);
+
+  made.one[FIRST] = detailCount(15);
+  view.rerender(<StrictMode><WorkflowPageView workflowId={FIRST} /></StrictMode>);
+  expect(await screen.findByText(/15 runs/, {}, { timeout: 400 })).toBeVisible();
+  expect(made.calls.filter(({ path }) => path === `/refinement/workflows/${FIRST}`)).toHaveLength(2);
+}, 950);
 
 it("leaves out a workflow's refinement and stops hearing its changes while a delete runs, and brings both back on a refusal", async () => {
   folders();
@@ -617,7 +1034,7 @@ it("lists a lane the service has a record of and no loaded run", async () => {
 
 it("counts runs not refined yet on each lane only", async () => {
   folders([FIRST], { runs: [run("mac", "nightly")] });
-  // The service's figure for the workflow covers the lanes that are on only, so the workflow's line has none.
+  // The service's waiting count covers enabled lanes. Each lane has its own unrefined count.
   answering({ workflows: [workflow({ lanes_on: 1, runs: 12, open: 2 })], lanes: [lane("mac", { open: 3 })] });
 
   renderWorkflow();
@@ -625,6 +1042,7 @@ it("counts runs not refined yet on each lane only", async () => {
   const mac = await laneSection("mac");
   expect(await within(mac).findByText("12 runs · 3 not refined yet")).toBeInTheDocument();
   expect(screen.getByText("1 lane on · 12 runs")).toBeInTheDocument();
+  expect(screen.getByText("2 waiting for a round")).toBeVisible();
 });
 
 it("drops an earlier refusal when another change to the lane is pressed", async () => {

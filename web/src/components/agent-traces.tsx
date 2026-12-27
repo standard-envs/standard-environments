@@ -321,7 +321,11 @@ function TraceFolderRow({
   });
   useLiveSubjects([liveSubject.traceFolder(deletion.deleting ? null : folder.folder_id)], key);
   const data = refused ? undefined : detail.data;
-  const refinement = useWorkflowRefinement(folder.folder_id, userId, !deletion.deleting && Boolean(data?.refinement));
+  // keyRefusal excludes 401/403/404, including a hidden 404 row. Keep listening through a retryable folder error.
+  const pending = !data && !refused && !detail.isSuccess;
+  const refinement = useWorkflowRefinement(
+    folder.folder_id, userId, !deletion.deleting && Boolean(data?.refinement), !deletion.deleting && pending,
+  );
   const accessStatus = accessErrorStatus(detail.error) ?? accessErrorStatus(refused);
   // A deleted or unshared workflow answers 404 before the list's re-read drops its row.
   if (!deletion.deleting && accessStatus === 404) return null;
