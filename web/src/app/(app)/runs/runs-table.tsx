@@ -414,6 +414,9 @@ function RunRow({
   // Review note: a run with votes holds one trial; `prepare_run_group` refuses a reviewed
   // launch with more than one attempt per model, and production held none on 2026-11-03.
   const voteTrialId = soleTrialId(run.trialIds);
+  const missingReward = run.status === "succeeded" && run.hasDimensionScores
+    ? <span className="text-accent">Dimension scores available</span>
+    : "not graded";
   const own = isOwnRun(run, devUserId);
   const { capabilities } = useIdentity();
   // Agent retries copy the submitter, task and private-evidence config; public list access alone cannot open a job.
@@ -513,7 +516,7 @@ function RunRow({
             : (
               <PreferenceOrReward preference={run.humanPreference} trialId={voteTrialId} reward={run.reward}
                 votes={{ shown: votesShown, onToggle: () => setVotesShown((shown) => !shown) }}>
-                {run.imported ? importedPoints(run.imported) : run.reward === null ? "not graded" : run.reward.toFixed(2)}
+                {run.imported ? importedPoints(run.imported) : run.reward === null ? missingReward : run.reward.toFixed(2)}
               </PreferenceOrReward>
             )}
           <ImportedLabel imported={run.imported} />

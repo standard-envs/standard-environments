@@ -4655,6 +4655,7 @@ and a part is stored once per key, so each of its share parts is two rows with o
 (production held 11,877 runs keyed by its one published benchmark that day).
 A `live:<job>` key is unlocked by a reader that runs `shared_job(viewer, job)`. The
 trial-derived run fields (`DERIVED_RUN_FIELDS` in `services/runs.py`: `best_reward`, `solved`,
+`has_dimension_scores` (the [Runs label](run-outcome-classification.md)),
 `evaluation_configurations`, `evaluation_configuration_unresolved_count`,
 `evaluation_configuration_unrecorded`, `reasoning_efforts`, `retained_metrics`, and the
 `retained_cost_usd` fallback on `cost_usd`) follow the same trial visibility rule across every

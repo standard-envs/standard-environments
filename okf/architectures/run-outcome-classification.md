@@ -1988,9 +1988,16 @@ A read-only check on 2026-09-07 found 164 imported task attempts (158 succeeded,
 6 failed) and 164 attached analyses. The revised predicate admits all 158
 successful task imports, versus zero before the change, with no data rewrite.
 
-The dedicated Runs views keep their all-status activity and diagnostics. Their reward cells explicitly say `not graded` for missing grades and `error`
-for failed runs, including historical failures carrying a numeric reward. The
-new filter defaults off, and no launch, retry, ingest, or stored result behavior
+The dedicated Runs views keep their all-status activity and diagnostics.
+On every execution lane the individual Runs table shows `error` for failed runs,
+including historical failures carrying a numeric reward. Where no preference label or
+imported points take precedence, a successful run without an overall reward shows
+`Dimension scores available` when a visible authoritative `team-harness` trial has
+`grade_status=complete`, at least one dimension, no `reward` entry and every dimension
+named and scored with a non-null value, including zero. Otherwise a missing reward
+reads `not graded`.
+
+The new filter defaults off, and no launch, retry, ingest, or stored result behavior
 changes. Python integration tests exercise the shared predicate and counts;
 web tests exercise individual rows, zero grades, links, and paging.
 
@@ -2874,8 +2881,8 @@ void, scored, then unscored, with `no_answer` kept as its own flag. `score_rewar
 task's score dimension when scored (the reward map's `score`, `reward` by default);
 `solved` is its pass dimension reaching 1 (the pass@k measure, `reward >= 1` by default);
 the runs table shows `display_reward`. For `team-harness` it shows the rubric's
-`reward`, leaving an absent or errored aggregate empty even if an individual dimension
-scored. The leaderboard and pass verdict use the same aggregate. The team
+`reward`. An absent or errored aggregate leaves the scalar empty even when the
+table reports available dimension scores. The leaderboard and pass verdict use the same aggregate. The team
 detail reads the verdict from the same reward rows as the displayed score,
 even while saved outcomes await projection. A missing
 aggregate moves a ranked team trial to ungraded. The dataset's sentinel still

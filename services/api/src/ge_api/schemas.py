@@ -5765,6 +5765,8 @@ class RunRead(BaseModel):
     #: The best grade any of this run's trials scored, read through the task's reward
     #: map row and stored in `job_outcomes`: a display and sort value, not pass@k (D11).
     best_reward: float | None = None
+    #: A visible team trial has complete dimension scores and no overall reward.
+    has_dimension_scores: bool = False
     #: Whether any trial `best_reward` is drawn from is solved by its pass measure.
     solved: bool | None = None
     #: The launch's declared result role and saved preference counts across this

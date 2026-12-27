@@ -232,6 +232,7 @@ const runWireSchema = z.object({
     .nullable()
     .default(null),
   best_reward: z.number().nullable().default(null),
+  has_dimension_scores: z.boolean().default(false),
   solved: z.boolean().nullable().default(null),
   human_preference: humanPreferenceWireSchema.nullable().default(null),
   n_input_tokens: z.number().nullable().default(null),
@@ -355,8 +356,9 @@ export interface Run {
   /** What a live or pre-flight-held job is doing right now (427, 422). */
   readonly stage?: SandboxStage | null;
   readonly cancelRequestedAt: string | null;
-  /** Null is an ungraded run. Display it as not graded, never as a failing 0.00. */
+  /** A null overall reward can coexist with scored team dimensions. */
   readonly reward: number | null;
+  readonly hasDimensionScores?: boolean;
   /** Whether any trial `reward` is drawn from is solved by its task's pass measure (RunRead.solved). */
   readonly solved?: boolean | null;
   /** The launch's declared result role and saved preference counts; null when no run group launched it. */
@@ -645,6 +647,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     stage: wire.stage ?? null,
     cancelRequestedAt: wire.cancel_requested_at,
     reward: wire.best_reward,
+    hasDimensionScores: wire.has_dimension_scores,
     solved: wire.solved,
     humanPreference: humanPreferenceFromWire(wire.human_preference),
     retainedMetrics: wire.retained_metrics,

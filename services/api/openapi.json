@@ -29451,6 +29451,11 @@
             ],
             "title": "Finished At"
           },
+          "has_dimension_scores": {
+            "default": false,
+            "title": "Has Dimension Scores",
+            "type": "boolean"
+          },
           "human_preference": {
             "anyOf": [
               {

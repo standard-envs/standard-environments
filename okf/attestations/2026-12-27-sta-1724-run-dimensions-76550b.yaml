@@ -1,0 +1,49 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1724-run-dimensions"
+  at: "2026-12-27T06:13:54.809305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these seven notes for has_dimension_scores, hasDimensionScores, RunRead, dimension scores, not graded, trial_grade_summaries, DERIVED_RUN_FIELDS and runs.json. No matches. Did not read the rest of these notes."
+  details: "The Runs guide and architecture notes describe the dimension score label."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1724-run-dimensions"
+  at: "2026-12-27T06:13:54.809305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these seven notes for has_dimension_scores, hasDimensionScores, RunRead, dimension scores, not graded, trial_grade_summaries, DERIVED_RUN_FIELDS and runs.json. No matches. Did not read the rest of these notes."
+  details: "The Runs guide and architecture notes describe the dimension score label."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1724-run-dimensions"
+  at: "2026-12-27T06:13:54.809305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these seven notes for has_dimension_scores, hasDimensionScores, RunRead, dimension scores, not graded, trial_grade_summaries, DERIVED_RUN_FIELDS and runs.json. No matches. Did not read the rest of these notes."
+  details: "The Runs guide and architecture notes describe the dimension score label."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1724-run-dimensions"
+  at: "2026-12-27T06:13:54.809305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these seven notes for has_dimension_scores, hasDimensionScores, RunRead, dimension scores, not graded, trial_grade_summaries, DERIVED_RUN_FIELDS and runs.json. No matches. Did not read the rest of these notes."
+  details: "The Runs guide and architecture notes describe the dimension score label."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1724-run-dimensions"
+  at: "2026-12-27T06:13:54.809305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these seven notes for has_dimension_scores, hasDimensionScores, RunRead, dimension scores, not graded, trial_grade_summaries, DERIVED_RUN_FIELDS and runs.json. No matches. Did not read the rest of these notes."
+  details: "The Runs guide and architecture notes describe the dimension score label."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "codex/sta-1724-run-dimensions"
+  at: "2026-12-27T06:13:54.809305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these seven notes for has_dimension_scores, hasDimensionScores, RunRead, dimension scores, not graded, trial_grade_summaries, DERIVED_RUN_FIELDS and runs.json. No matches. Did not read the rest of these notes."
+  details: "The Runs guide and architecture notes describe the dimension score label."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1724-run-dimensions"
+  at: "2026-12-27T06:13:54.809305Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these seven notes for has_dimension_scores, hasDimensionScores, RunRead, dimension scores, not graded, trial_grade_summaries, DERIVED_RUN_FIELDS and runs.json. No matches. Did not read the rest of these notes."
+  details: "The Runs guide and architecture notes describe the dimension score label."

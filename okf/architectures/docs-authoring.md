@@ -500,6 +500,7 @@ an unused Google Cloud reservation has been released and where to find the quota
 The Runs and Read a trial guides explain why workbench actions depend on current task
 access, what a still-visible action does after a share ends, and how to read retained trials.
 The Runs guide covers the individual table and In progress, submitter logs and task-only retries.
+Its `runs-list-dimensions` paragraph explains the [dimension score label](run-outcome-classification.md) and points readers to the trial verifier.
 It also says how to cancel one job from an expanded group, what that job ends as, and that Cancel group leaves running agents to finish.
 Its Execution logs paragraph (`runs-list-live-log`, 2026-12-25) says a run's log on the task page gains lines as they are written on GCP Batch, and only when the run's state changes on the Docker lane.
 It also says the text and the reader's place stay when the run ends, while the finished log is read.
