@@ -60,6 +60,7 @@ from ge_core.layer_manifest import digest_bytes, put_run_tree
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+from ge_core.storage_stream import SMALL_OBJECT_BYTES
 
 PACKAGE_TASK_TOML = """schema_version = "1.4"
 
@@ -380,7 +381,7 @@ async def _ingest_copy(
     return identity.package_copy
 
 
-@pytest.mark.parametrize("layout", ["source", "mirror", "ignored", "launcher"])
+@pytest.mark.parametrize("layout", ["source", "mirror", "ignored", "launcher", "large"])
 async def test_native_copy_matches_disk_on_regrade(
     tmp_path: Path, layout: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -395,9 +396,11 @@ async def test_native_copy_matches_disk_on_regrade(
     directory = "tests" if layout == "ignored" else "environment"
     mirror = f"team/launcher/task/{directory}/crew.json"
     native = '{"a":{"model":"old","num_retries":3},"peer":{"model":"old"}}'
+    if layout == "large":
+        native = json.dumps({**json.loads(native), "context": "x" * SMALL_OBJECT_BYTES})
     files = {source: native, "team/launcher/crew1.json": "decoy"}
     files["team/launcher/unselected.json"] = '{"a":{"reasoning":"high"}}'
-    if layout in ("mirror", "ignored"):
+    if layout in ("mirror", "ignored", "large"):
         files[mirror] = native
     if layout == "ignored":
         files["team/launcher/task/tests/.harborignore"] = "crew.json\n"
@@ -461,7 +464,7 @@ async def test_native_copy_matches_disk_on_regrade(
     assert digest_bytes(native.encode()) in reads
     assert digest_bytes(files["team/launcher/unselected.json"].encode()) not in reads
     assert digest_bytes(b"decoy") not in reads
-    if layout == "mirror":
+    if layout in ("mirror", "large"):
         job_id, trial_id = uuid4(), uuid4()
         handle, ref, _ = await _stage_agent_phase(
             storage, tmp_path, job_id, trial_id, digests[1]

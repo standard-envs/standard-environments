@@ -157,3 +157,10 @@
   status: pass
   method: "Read the package retry passages against source_package_copy, expected_source_task_digest, restored_package_digest, the three source job reads and render_launcher_inputs. Unrelated sections not checked."
   details: "Rebuild the saved native edits before restoring package paths for an agent lock comparison."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1684-replay"
+  at: "2026-12-27T20:09:37.022447Z"
+  kind: reread
+  status: pass
+  method: "Checked the retry view against restored_package_digest, open_bundle, load_manifest_tree, _fetch, read_entry, expected_source_task_digest and retained_agent_provenance. Other sections not reviewed."
+  details: "Selected files and exact mirrors count toward the expanded view budget."

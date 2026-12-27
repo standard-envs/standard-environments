@@ -167,6 +167,7 @@ async def open_bundle(
     patterns: Iterable[str],
     *,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
+    extra_caps: Mapping[str, int] | None = None,
     held_bytes: int = 0,
     skip_over_cap: bool = False,
 ) -> AsyncIterator[OpenedBundle]:
@@ -179,7 +180,7 @@ async def open_bundle(
             storage,
             archive_digest,
             patterns,
-            caps=_STEP_COMPOSE_CAPS,
+            caps={**(extra_caps or {}), **_STEP_COMPOSE_CAPS},
             expand=expand,
             held_bytes=held_bytes,
             skip_over_cap=skip_over_cap,

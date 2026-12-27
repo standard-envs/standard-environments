@@ -53,6 +53,7 @@ import re
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
+from glob import escape
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
 from uuid import UUID
@@ -129,7 +130,12 @@ from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import TeamExecutionDescriptor
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.task_tree import ManifestPath, ManifestTree, TaskPath
+from ge_core.task_tree import (
+    MAX_EXPANDED_VIEW_BYTES,
+    ManifestPath,
+    ManifestTree,
+    TaskPath,
+)
 
 #: Our additive profile table in `task.toml`. SPEC 3.2 still writes it `[ng]`;
 #: ruling R30 settles it as `ge`, which `ge_core.models.task` and the `ge` CLI
@@ -948,7 +954,11 @@ async def restored_package_digest(
     patterns = ("task.toml", "**/.harborignore", *DIGEST_FILES, *held)
     paths = launcher_inputs.selected_paths() if launcher_inputs else set()
     async with open_bundle(
-        storage, archive_digest, patterns, expand=(lambda _: paths) if paths else None
+        storage,
+        archive_digest,
+        patterns,
+        expand=(lambda _: paths) if paths else None,
+        extra_caps={escape(path): MAX_EXPANDED_VIEW_BYTES for path in paths},
     ) as opened:
         return await asyncio.to_thread(
             _restored_package_digest,
