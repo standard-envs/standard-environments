@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1718-lane-activity"
+  at: "2026-12-27T05:49:56.446294Z"
+  kind: reread
+  status: pass
+  method: "Read the lane activity and workflow guide passages against workflow-lane-row.tsx, workflow-lane-order.ts, workflow-page.tsx, workflow-round.tsx, recordsOf and tasks.json. Other sections were not reread."
+  details: "Document the selected save and step times on enabled lanes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1718-lane-activity"
+  at: "2026-12-27T05:49:56.446294Z"
+  kind: reread
+  status: pass
+  method: "Read the lane activity and workflow guide passages against workflow-lane-row.tsx, workflow-lane-order.ts, workflow-page.tsx, workflow-round.tsx, recordsOf and tasks.json. Other sections were not reread."
+  details: "Document the selected save and step times on enabled lanes."

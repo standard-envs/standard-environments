@@ -318,7 +318,8 @@ open, reopened, app-only and unmatched runs, and `Hide the lanes that are off`
 (which still shows an off lane while `has_open_run` is true), uploaded trace groups kept visible
 while lanes load or fail, each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
 `Show more` and `End run` for open owned runs, each run's status, steps and grade counts, and
-breadcrumbs back from `/tasks/workflows/<workflowId>/runs/<runId>`. Its actions paragraph
+breadcrumbs back from `/tasks/workflows/<workflowId>/runs/<runId>`. It describes lane save and step times
+and when the lane can show `Opening the PR` (STA-1718). Its actions paragraph
 (`tasks-agent-traces-workflow-page-actions-p`, STA-1440) covers the owner's buttons on a
 finished run and on a failed or unstarted build, what a pressed run reads until its round shows
 or while a new sign-in's models are being read, what the page says when a press gets no answer,

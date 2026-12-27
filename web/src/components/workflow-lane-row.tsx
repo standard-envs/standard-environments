@@ -2,21 +2,90 @@
 
 import Link from "next/link";
 
+import { matchesLaneOrdering, parseExactInstant, sameInstant } from "@/app/(app)/tasks/workflows/[workflowId]/workflow-lane-order";
 import {
   workflowLaneHref,
   workflowSettingsHref,
 } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { Chip } from "@/components/ui/chip";
-import type { RefinementLaneOverride, WorkflowRecords } from "@/data/refinement-client";
+import {
+  isOver,
+  isWorking,
+  type RefinementLane,
+  type RefinementLaneOverride,
+  type RefinementRound,
+  type WorkflowRecords,
+} from "@/data/refinement-client";
 import type { WorkflowLane } from "@/data/workflow-runs-client";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { isOn, LaneHeading } from "./workflow-lane-controls";
 import { counted } from "./workflow-refinement";
+import { RoundChip } from "./workflow-round";
 
 /** Format one explicit lane setting override with its label and safe value, omitting withheld null. */
 function formatLaneOverride(entry: RefinementLaneOverride): string {
   return entry.value === null ? entry.label : `${entry.label}: ${entry.value}`;
+}
+
+/** Show a recorded build time, or a plan time when the build is a placeholder. */
+function stepTime(round: RefinementRound) {
+  const build = round.stages.find((stage) => stage.label === "build");
+  const step = build?.status === "waiting" || build?.status === "skipped"
+    ? round.stages.find((stage) => stage.label === "plan")
+    : build;
+  if (!step || !["running", "done", "failed"].includes(step.status)) return null;
+  const at = step.endedAt ?? step.startedAt;
+  if (!at || !parseExactInstant(at)) return null;
+  return (
+    <span>
+      {step.label === "build" ? "Build" : "Plan"} {step.endedAt ? "ended" : "started"}{" "}
+      <time dateTime={at}>{formatViewerTimestamp(at)}</time>
+    </span>
+  );
+}
+
+/** Resolve the selected save and its current lane round within the workflow's authorized detail. */
+function runActivity(
+  workflowId: string,
+  lane: WorkflowLane | undefined,
+  record: RefinementLane,
+  records: WorkflowRecords,
+  linked: boolean,
+) {
+  const { ordering, name } = record;
+  if (!record.on || !ordering?.run || !ordering.runId || !ordering.savedAt) return null;
+  if (lane && (lane.name !== name || !matchesLaneOrdering(workflowId, lane, ordering))) return null;
+  const run = records.runs?.find((item) => item.lane === name && item.folder === ordering.run);
+  if (!run?.savedAt || !sameInstant(run.savedAt, ordering.savedAt)) return null;
+
+  const saved = <time dateTime={run.savedAt}>{formatViewerTimestamp(run.savedAt)}</time>;
+  if (run.importingSince !== null) {
+    const since = run.importingSince;
+    return {
+      saved,
+      detail: parseExactInstant(since) ? (
+        <span>Import started <time dateTime={since}>{formatViewerTimestamp(since)}</time></span>
+      ) : null,
+    };
+  }
+  if (run.round === null) return { saved, detail: null };
+  if (!run.rounds.includes(run.round)) return null;
+  const round = records.rounds?.find((item) =>
+    item.id === run.round && item.kind === "lane" && item.lane === name && item.run === run.folder
+  );
+  if (!round) return null;
+  const { status } = round;
+  if (!isWorking(status) && !isOver(status) && status !== "plan_ready") return { saved, detail: null };
+  return {
+    saved,
+    detail: (
+      <>
+        {status !== "pr_opening" || linked ? <RoundChip status={status} /> : null}
+        {stepTime(round)}
+      </>
+    ),
+  };
 }
 
 /** One lane row on level 2 linking to level 3; uses service records when present and app counts otherwise. */
@@ -46,6 +115,7 @@ export function WorkflowLaneRow({
   const runningLabel = newestRunning ? "newest running" : undefined;
   const off = records !== null && !isOn(records, name);
   const record = records?.lanes.find((each) => each.name === name);
+  const activity = records && record ? runActivity(workflowId, lane, record, records, linked) : null;
   // LaneHeading always shows Grouping when record exists, so keep that as the single Grouping display.
   const overrides = (record?.overrides ?? []).filter((entry) => entry.name !== "group");
   const title = (
@@ -88,9 +158,13 @@ export function WorkflowLaneRow({
               {overrides.map(formatLaneOverride).join(" · ")}
             </p>
           ) : null}
-          {lane ? (
-            <p className="mt-1 font-mono text-[10.5px] text-faint">
-              Stored: {counted(lane.runs, "run")} · newest {formatViewerTimestamp(lane.newest.ended_at ?? lane.newest.started_at)}
+          {lane || activity ? (
+            <p className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-faint">
+              <span>
+                {lane ? `Stored: ${counted(lane.runs, "run")} · newest ` : null}
+                {activity ? <>run saved {activity.saved}</> : lane && formatViewerTimestamp(lane.newest.ended_at ?? lane.newest.started_at)}
+              </span>
+              {activity?.detail}
             </p>
           ) : null}
         </>
