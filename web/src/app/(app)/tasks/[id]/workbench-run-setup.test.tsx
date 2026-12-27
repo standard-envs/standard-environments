@@ -10,6 +10,7 @@ import type { AgentRosterEntry, Task } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as agentCatalogApi from "@/data/agent-catalog-client";
 import * as api from "@/data/client";
+import { corpusTasksKey } from "@/data/corpus-task-hooks";
 import { queryKeys } from "@/data/hooks";
 import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-support";
 import * as datasetApi from "@/data/dataset-client";
@@ -626,6 +627,38 @@ describe("editing a private fork", () => {
     );
     expect(request).toHaveBeenCalledWith(expect.stringContaining(`/tasks/${task.id}/visibility`),
       expect.objectContaining({ method: "PATCH", body: JSON.stringify({ visibility: "private" }) }));
+  });
+
+  it("invalidates only the viewer's corpus-tasks cache when publishing or unpublishing a fork", /** Keep signed-in corpus catalog membership fresh without touching other users. */ async () => {
+    const task = forkTask({ isFork: true });
+    const client = renderTask(task);
+    const viewerCorpusKey = corpusTasksKey("dev-contributor", { offset: 0, limit: 50 });
+    const otherCorpusKey = corpusTasksKey("another-user", { offset: 0, limit: 50 });
+    const emptyPage = { items: [], total: 0, limit: 50, offset: 0 };
+    client.setQueryData(viewerCorpusKey, emptyPage);
+    client.setQueryData(otherCorpusKey, emptyPage);
+    await screen.findByRole("button", { name: "Publish fork" });
+    vi.spyOn(authoringApi, "setForkPublication").mockResolvedValue(undefined);
+    vi.mocked(authoringApi.loadTaskPreviewWorkspace).mockResolvedValueOnce({
+      task: { ...task, visibility: "public_fork" },
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Publish fork" }));
+    expect(await screen.findByText("Published to signed-in users")).toBeInTheDocument();
+    expect(client.getQueryState(viewerCorpusKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(otherCorpusKey)?.isInvalidated).toBe(false);
+
+    client.setQueryData(viewerCorpusKey, emptyPage);
+    expect(client.getQueryState(viewerCorpusKey)?.isInvalidated).toBe(false);
+    const unpublish = screen.getByRole("button", { name: "Unpublish fork" });
+    await waitFor(/** Wait for the first refresh. */ () => expect(unpublish).toBeEnabled());
+    await userEvent.click(unpublish);
+    await waitFor(/** Wait for the unpublish refresh to complete. */ () =>
+      expect(screen.getByRole("button", { name: "Publish fork" })).toBeEnabled(),
+    );
+    expect(client.getQueryState(viewerCorpusKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(otherCorpusKey)?.isInvalidated).toBe(false);
   });
 
   it("keeps a refused fork private and shows the reason", /** Leave the status unchanged after a 403. */ async () => {

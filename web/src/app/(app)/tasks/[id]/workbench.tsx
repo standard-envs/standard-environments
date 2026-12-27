@@ -86,6 +86,7 @@ function ForkPublication({ taskId, published }: { taskId: string; published: boo
         client.invalidateQueries({ queryKey: queryKeys.previewWorkspace(taskId, identity.userId) }),
         client.invalidateQueries({ queryKey: queryKeys.task(taskId) }),
         client.invalidateQueries({ queryKey: ["tasks", identity.userId] }),
+        client.invalidateQueries({ queryKey: ["corpus-tasks", identity.userId] }),
       ]);
     },
   });

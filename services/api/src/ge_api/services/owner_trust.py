@@ -37,6 +37,11 @@ from ge_core.models.task import RUNG_TARGETS, TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
+# Review (PR 4886), shown invalid: `author_scoped_tasks` gates only unprivileged
+# on-demand source builds for already `runnable_to` callers, secured by digest-pinned
+# `approved_source_images` and the isolated builder. Privileged verifiers, `start.sh`
+# and raw judge keys enforce `contributor_authored_lineage` separately.
+
 #: The rungs an author picked, which run unreviewed; every wider audience needs review.
 TRUSTABLE_VISIBILITY = frozenset(
     {
