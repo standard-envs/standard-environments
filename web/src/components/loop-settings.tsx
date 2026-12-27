@@ -6,6 +6,7 @@ import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef
 import { LoopSettingsAlerts } from "@/components/loop-settings-alert";
 import { WorkflowAgentRows } from "@/components/workflow-credential-field";
 import { WorkflowDatabase } from "@/components/workflow-database";
+import { useModelScopeHandoff } from "@/components/workflow-models-row";
 import { Failure, refusalOf, UNAVAILABLE } from "@/components/workflow-refinement";
 import { WorkflowRepository } from "@/components/workflow-repository";
 import {
@@ -228,7 +229,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   const key = refinementKeys.settings(userId, workflowId);
   const settingsKey = useMemo(() => [...refinementKeys.settings(userId, workflowId), lane ?? ""], [userId, workflowId, lane]);
   const folderKey = useMemo(() => traceKeys.folder(userId, workflowId), [userId, workflowId]);
-  const settingsRefused = serviceOn ? keyRefusal(client, settingsKey) : undefined;
+  const settingsRefused = useKeyRefusal(settingsKey, serviceOn);
   const folderRefused = useKeyRefusal(folderKey, serviceOn);
   const settings = useQuery({
     queryKey: settingsKey,
@@ -303,6 +304,8 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
       folderViewerActive()
     );
   }, [canKeepWriting, client, folderViewerActive, serviceOn, settingsKey, userId]);
+
+  useModelScopeHandoff(serviceOn && owned && !lane, userId, workflowId, settingsKey, refuseSettings, viewerStillActive);
 
   /** Recompute the in-card status line, optimistic agent pick and outer interruption banner. */
   const refreshStatus = useCallback((savedNow: boolean) => {
@@ -659,8 +662,9 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
           place={place}
           saver={saver}
           claimOpeningRepair={claimOpeningRepair}
-          onAccessLost={markWriteAccessLost}
+          onAccessLost={refuseSettings}
           canKeepWriting={viewerStillActive}
+          scopeManaged
         />,
       );
       continue;

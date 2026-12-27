@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent5/sta-1633-your-models-control"
+  at: "2026-12-27T21:01:59.848865Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/trace-data.md lines 1085-1125 against loop-settings.tsx, workflow-setting-field.tsx, workflow-models-row.tsx and refinement-client.ts; lines outside 1085-1125 were not reread."
+  details: "Updated YourModelsRow integration with STA-1639-UI refuseSettings, useKeyRefusal, WeakRef MODEL_SCOPES serialization, useModelScopeHandoff, and account-change drop (STA-1633)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent5/sta-1633-your-models-control"
+  at: "2026-12-27T21:02:02.410326Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md lines 355-395 against services/api/src/ge_api/docs_seed/tasks.json:137; remainder of the file was not reread."
+  details: "Verified tasks-agent-traces-loop-settings-models-p description (STA-1633)."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent5/sta-1633-your-models-control"
+  at: "2026-12-27T21:02:05.691399Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/rest-inventory.md lines 155-175 against web/rest-inventory.json:264 and web/src/data/refinement-client.ts; remainder of the file was not reread."
+  details: "Recorded saveRefinementModel caller for POST /refinement/workflows/{workflow_id}/models (STA-1633)."

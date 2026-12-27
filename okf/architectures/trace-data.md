@@ -1097,11 +1097,18 @@ scopes (`owned && !lane`), `AgentSettingsRows` renders `YourModelsRow`
 `parseRefinementSettings` (`setting_efforts`, preserving `[]`; when omitted by an older
 service, `effortChoicesOf` orders built-in efforts before added-only efforts). It calls
 `saveRefinementModel` (`POST /refinement/workflows/{workflow_id}/models` with no `lane`),
-invalidates `refinementKeys.settings(userId, workflowId)` rather than writing workflow-only
-replies into lane caches, routes `401`/`403`/`404` refusals to `markWriteAccessLost`, checks
-`viewerStillActive` and `isViewerClientRetired`, shows other refusals via `SettingFailure`,
-resets draft text, checked efforts and mutation errors on `cli` change, and renders read-only
-with zero requests when `serviceOn` is false.
+serializing writes per `(userId, workflowId)` through `WeakRef`-backed `MODEL_SCOPES` queues
+so retired viewer clients are neither retained nor cancelled. On `200`, it preserves any draft
+edited while the save was pending, cancels pre-commit settings reads, and invalidates
+`refinementKeys.settings(userId, workflowId)` rather than writing workflow-only replies into
+lane caches. On `401`/`403`/`404`, it preserves the `DatasetRequestError` through
+`refuseSettings` and `recordWriteRefusal(..., { persistWhenAbsent: true })` (observed via
+`useKeyRefusal(settingsKey, serviceOn)` in `LoopSettingsScope`), delivering or buffering
+retired-client commits and refusals to `useModelScopeHandoff` (mounted on owned workflow
+`LoopSettingsScope` so buffered refusals latch even when remount `GET /settings` returns `503`)
+while dropping stale outcomes on `onAccountChange` or dev identity switches. Ordinary refusals
+stay inline via `SettingFailure` (portaled when folded), switching `cli` resets draft text,
+checked efforts and errors, and `serviceOn === false` renders read-only with zero requests.
 
 Standalone direct-link handling lives in `settings/page.tsx` (`resolveSettingsLane`) and level 3
 lane path handling in `lanes/[lane]/page.tsx` (`resolvePathLane`), sharing `trimLane` in

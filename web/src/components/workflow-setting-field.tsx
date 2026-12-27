@@ -356,7 +356,7 @@ function effortsOf(cliRecord: RefinementSetting, cli: string, model: string): re
 }
 
 /** Three plain lists (`Agent CLI`, `Model`, `Effort`), workflow `Your models`, and the owner's credentials row. */
-export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli, wfModel, wfEffort, serviceEfforts, place, saver, claimOpeningRepair, onAccessLost, canKeepWriting }: {
+export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli, wfModel, wfEffort, serviceEfforts, place, saver, claimOpeningRepair, onAccessLost, canKeepWriting, scopeManaged }: {
   cliRecord: RefinementSetting;
   modelRecord: RefinementSetting;
   effortRecord: RefinementSetting;
@@ -367,8 +367,9 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   place: SettingPlace;
   saver: SettingSaver;
   claimOpeningRepair: () => boolean;
-  onAccessLost?: (status: 401 | 403 | 404) => void;
+  onAccessLost?: (error: DatasetRequestError) => void;
   canKeepWriting?: () => boolean;
+  scopeManaged?: boolean;
 }) {
   const { workflowId, userId, workflowName, lane, owned } = place;
   const serviceOn = place.serviceOn ?? true;
@@ -608,6 +609,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
           serviceOn={serviceOn}
           onAccessLost={onAccessLost}
           canKeepWriting={canKeepWriting}
+          scopeManaged={scopeManaged}
         />
       ) : null}
 

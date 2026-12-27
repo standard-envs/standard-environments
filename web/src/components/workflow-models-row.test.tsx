@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { LoopSettingsCard } from "@/components/loop-settings";
 import { LoopSettingsAlerts } from "@/components/loop-settings-alert";
+import { DatasetRequestError } from "@/data/dataset-client";
 import {
   parseRefinementSettings,
   refinementKeys,
@@ -13,8 +14,10 @@ import {
   type SettingModel,
 } from "@/data/refinement-client";
 import type { TraceFolderDetail } from "@/data/traces-client";
+import { announceAccountChange } from "@/lib/early-mint";
 import { IdentityProvider } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
+import { LiveEventsProvider } from "@/lib/live-events";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import { ViewerQueryClient } from "@/lib/viewer-cache";
 
@@ -514,7 +517,8 @@ it("forwards 401/403/404 to onAccessLost and suppresses writes and invalidations
     const view = renderRow({ onAccessLost });
     await user.type(screen.getByRole("textbox", { name: "Custom model name" }), "m1");
     await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
-    await waitFor(() => expect(onAccessLost).toHaveBeenCalledWith(status));
+    await waitFor(() => expect(onAccessLost).toHaveBeenCalledWith(expect.any(DatasetRequestError)));
+    expect((onAccessLost.mock.calls[0]?.[0] as DatasetRequestError).status).toBe(status);
     expect(screen.queryByRole("alert")).toBeNull();
     view.unmount();
   }
@@ -867,7 +871,7 @@ it("handles MODEL-REPLAY Case B cross-CLI removal without writes while mounted a
   );
 });
 
-it("latches 403 from POST /models through markWriteAccessLost, drops queued debounced saves, and renders pre-switch-on read-only", async () => {
+it("latches 403 from POST /models through refuseSettings, drops queued debounced saves, and renders pre-switch-on read-only", async () => {
   const user = userEvent.setup();
   const service = stubCardService(
     () => cardDoc(),
@@ -993,4 +997,426 @@ it("resets Your models draft and error on Agent CLI switch and refreshes workflo
   await wf.findByRole("button", { name: "Take remote-added off Claude Code's list" });
   expect(notes).toHaveValue("draft kept across notice");
   expect(reads.filter((lane) => lane === "inherit-lane").length).toBeGreaterThanOrEqual(2);
+});
+
+it("persists a retired-client 403 from POST /models across an unmount-to-remount gap and repeated 503s until a real 200", async () => {
+  const user = userEvent.setup();
+  let releaseModel!: (response: Response) => void;
+  let settingsStatus = 200;
+  let settings503Count = 0;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = url.pathname.replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === MODELS_PATH && init?.method === "POST") {
+        return new Promise<Response>((resolve) => {
+          releaseModel = resolve;
+        });
+      }
+      if (path === SETTINGS_PATH && (!init?.method || init.method === "GET")) {
+        if (settingsStatus !== 200) {
+          settings503Count += 1;
+          return Response.json({ detail: "Unavailable" }, { status: settingsStatus });
+        }
+        return Response.json(cardDoc());
+      }
+      if (url.pathname.endsWith("/database")) return Response.json({ is_set: false, connections: [] });
+      if (url.pathname.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+      throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url.pathname}`);
+    }),
+  );
+
+  /** Disable retry delay for settings GET in this test while preserving refusal persistence semantics. */
+  function ZeroSettingsRetry() {
+    const client = useQueryClient();
+    client.setQueryDefaults(refinementKeys.settings(USER, WF), { retry: false });
+    return null;
+  }
+
+  const tree = (role: "contributor" | "admin", mounted: boolean) => (
+    <IdentityProvider initialIdentity={{ userId: USER, displayName: "Owner", role, canReview: role === "admin" }}>
+      <ViewerQueryClient>
+        <ZeroSettingsRetry />
+        <LiveEventsProvider>
+          {mounted ? <LoopSettingsCard folder={cardFolder()} userId={USER} /> : <div data-testid="away" />}
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree("contributor", true));
+  const input = await screen.findByRole("textbox", { name: "Custom model name" });
+  await user.type(input, "custom-blocked");
+  await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
+  await waitFor(() => expect(releaseModel).toBeDefined());
+
+  // Retire client1 (same-user role switch -> new ViewerQueryClient) while leaving view unmounted during the 403 reply.
+  view.rerender(tree("admin", false));
+  await act(async () => {
+    releaseModel(Response.json({ detail: "Forbidden." }, { status: 403 }));
+    await Promise.resolve();
+  });
+
+  // Remount 1 on client2 while GET /settings returns 503 MUST latch the buffered 403 even before YourModelsRow mounts.
+  settingsStatus = 503;
+  view.rerender(tree("admin", true));
+  expect(await screen.findByText("You don't have access to these settings.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+
+  // Remount 2 on the same client2 while GET /settings still returns 503 MUST stay refused via zero-revocation-gate.
+  view.rerender(tree("admin", false));
+  view.rerender(tree("admin", true));
+  await waitFor(() => expect(settings503Count).toBeGreaterThanOrEqual(1));
+  expect(screen.getByText("You don't have access to these settings.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+
+  // Real 200 GET /settings lifts the refusal and restores Your models.
+  settingsStatus = 200;
+  view.rerender(tree("admin", false));
+  view.rerender(tree("admin", true));
+  expect(await screen.findByRole("group", { name: "Your models" })).toBeInTheDocument();
+});
+
+it("cancels an in-flight pre-refusal GET /settings on same-client POST /models 403 and keeps refusal across remount + 503 until 200", async () => {
+  const user = userEvent.setup();
+  let settingsStatus = 200;
+  let holdSecondRead = false;
+  let abortedPreRefusal = false;
+  let releaseSecondRead: ((response: Response) => void) | undefined;
+  let readCount = 0;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = url.pathname.replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === MODELS_PATH && init?.method === "POST") {
+        return Response.json({ detail: "Forbidden." }, { status: 403 });
+      }
+      if (path === SETTINGS_PATH && (!init?.method || init.method === "GET")) {
+        readCount += 1;
+        if (holdSecondRead && readCount === 2) {
+          return new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              abortedPreRefusal = true;
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+            releaseSecondRead = resolve;
+          });
+        }
+        if (settingsStatus !== 200) return Response.json({ detail: "Unavailable" }, { status: settingsStatus });
+        return Response.json(cardDoc());
+      }
+      if (url.pathname.endsWith("/database")) return Response.json({ is_set: false, connections: [] });
+      if (url.pathname.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+      throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url.pathname}`);
+    }),
+  );
+
+  const client = freshClient();
+  const { Wrapper } = liveWrapper(client);
+  const view = render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
+  const input = await screen.findByRole("textbox", { name: "Custom model name" });
+
+  // Start a pre-refusal GET /settings that stays in flight while POST /models returns 403.
+  holdSecondRead = true;
+  void client.invalidateQueries({ queryKey: refinementKeys.settings(USER, WF) });
+  await waitFor(() => expect(releaseSecondRead).toBeDefined());
+
+  await user.type(input, "blocked-same-client");
+  await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
+
+  expect(await screen.findByText("You don't have access to these settings.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  await waitFor(() => expect(abortedPreRefusal).toBe(true));
+
+  // Remount on same client while GET /settings returns 503 stays refused.
+  holdSecondRead = false;
+  settingsStatus = 503;
+  view.unmount();
+  const remount1 = render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
+  expect(await screen.findByText("You don't have access to these settings.")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  remount1.unmount();
+
+  // Real 200 GET /settings lifts the refusal.
+  settingsStatus = 200;
+  render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
+  expect(await screen.findByRole("group", { name: "Your models" })).toBeInTheDocument();
+});
+
+it("skips retired-client cancelQueries on 200 commit and reconciles replacement client, while dropping stale outcomes on account change", async () => {
+  const user = userEvent.setup();
+  let releaseModel!: (response: Response) => void;
+  let added = false;
+  let retiredCancelCalls = 0;
+  const capturedClients: QueryClient[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = url.pathname.replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === MODELS_PATH && init?.method === "POST") {
+        return new Promise<Response>((resolve) => {
+          releaseModel = resolve;
+        });
+      }
+      if (path === SETTINGS_PATH && (!init?.method || init.method === "GET")) {
+        return Response.json(
+          cardDoc({
+            claudeModels: added
+              ? [...BUILTIN_CLAUDE_MODELS, { value: "handed-over-model", efforts: ["high"], added: true }]
+              : BUILTIN_CLAUDE_MODELS,
+          }),
+        );
+      }
+      if (url.pathname.endsWith("/database")) return Response.json({ is_set: false, connections: [] });
+      if (url.pathname.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+      throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url.pathname}`);
+    }),
+  );
+
+  /** Spy on client1 cancelQueries without strongly retaining retired clients outside this test array. */
+  function SpyClient() {
+    const client = useQueryClient();
+    if (!capturedClients.includes(client)) {
+      client.setQueryDefaults(refinementKeys.settings(USER, WF), { retry: false });
+      if (capturedClients.length === 0) {
+        const origCancel = client.cancelQueries.bind(client);
+        client.cancelQueries = (...args) => {
+          retiredCancelCalls += 1;
+          return origCancel(...args);
+        };
+      }
+      capturedClients.push(client);
+    }
+    return null;
+  }
+
+  const tree = (role: "contributor" | "admin", mounted: boolean) => (
+    <IdentityProvider initialIdentity={{ userId: USER, displayName: "Owner", role, canReview: role === "admin" }}>
+      <ViewerQueryClient>
+        <SpyClient />
+        <LiveEventsProvider>
+          {mounted ? <LoopSettingsCard folder={cardFolder()} userId={USER} /> : <div data-testid="away" />}
+        </LiveEventsProvider>
+      </ViewerQueryClient>
+    </IdentityProvider>
+  );
+
+  const view = render(tree("contributor", true));
+  const input = await screen.findByRole("textbox", { name: "Custom model name" });
+  await user.type(input, "handed-over-model");
+  await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
+  await waitFor(() => expect(releaseModel).toBeDefined());
+
+  // Switch role (retires client1, mounts client2 with pre-commit settings) before POST settles.
+  view.rerender(tree("admin", true));
+  await screen.findByRole("textbox", { name: "Custom model name" });
+  retiredCancelCalls = 0;
+
+  added = true;
+  await act(async () => {
+    releaseModel(Response.json(cardDoc({ claudeModels: [...BUILTIN_CLAUDE_MODELS, { value: "handed-over-model", efforts: ["high"], added: true }] })));
+    await Promise.resolve();
+  });
+
+  expect(retiredCancelCalls).toBe(0);
+  expect(await screen.findByRole("button", { name: "Take handed-over-model off Claude Code's list" })).toBeInTheDocument();
+
+  // Now verify announceAccountChange clears a buffered 403 across unmount-to-remount gap.
+  releaseModel = undefined as unknown as (response: Response) => void;
+  await user.click(screen.getByRole("button", { name: "Take handed-over-model off Claude Code's list" }));
+  await waitFor(() => expect(releaseModel).toBeDefined());
+  view.rerender(tree("contributor", false));
+  await act(async () => {
+    releaseModel(Response.json({ detail: "Forbidden." }, { status: 403 }));
+    await Promise.resolve();
+  });
+  // Account change fires before remount -> buffered 403 must be dropped!
+  await act(async () => {
+    announceAccountChange("other-scope");
+  });
+  view.rerender(tree("contributor", true));
+  expect(await screen.findByRole("group", { name: "Your models" })).toBeInTheDocument();
+  expect(screen.queryByText("You don't have access to these settings.")).toBeNull();
+});
+
+it("serializes overlapping POST /models writes across mounted controls, clears saving state, and reconciles earlier commits on later 422", async () => {
+  const user = userEvent.setup();
+  const resolvers: Array<(response: Response) => void> = [];
+  const posts: Record<string, unknown>[] = [];
+  let addedA = false;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = url.pathname.replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === MODELS_PATH && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        posts.push(body);
+        return new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+      if (path === SETTINGS_PATH && (!init?.method || init.method === "GET")) {
+        return Response.json(
+          cardDoc({
+            claudeModels: addedA
+              ? [...BUILTIN_CLAUDE_MODELS, { value: "model-a", efforts: ["low"], added: true }]
+              : BUILTIN_CLAUDE_MODELS,
+          }),
+        );
+      }
+      if (url.pathname.endsWith("/database")) return Response.json({ is_set: false, connections: [] });
+      if (url.pathname.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+      throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url.pathname}`);
+    }),
+  );
+
+  const client = freshClient();
+  const { Wrapper } = liveWrapper(client);
+  render(
+    <>
+      <div data-testid="card-a"><LoopSettingsCard folder={cardFolder()} userId={USER} /></div>
+      <div data-testid="card-b"><LoopSettingsCard folder={cardFolder()} userId={USER} /></div>
+    </>,
+    { wrapper: Wrapper },
+  );
+
+  const cardA = within(screen.getByTestId("card-a"));
+  const cardB = within(screen.getByTestId("card-b"));
+  await user.type(await cardA.findByRole("textbox", { name: "Custom model name" }), "model-a");
+  await user.click(cardA.getByRole("button", { name: "Add to Claude Code" }));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  expect(cardA.getByRole("button", { name: "Add to Claude Code" })).toBeDisabled();
+
+  await user.type(cardB.getByRole("textbox", { name: "Custom model name" }), "bad-model!");
+  await user.click(cardB.getByRole("button", { name: "Add to Claude Code" }));
+  expect(cardB.getByRole("button", { name: "Add to Claude Code" })).toBeDisabled();
+  // Queued second POST does not fire until the first settles.
+  expect(posts).toHaveLength(1);
+
+  addedA = true;
+  await act(async () => {
+    resolvers.shift()?.(Response.json(cardDoc({ claudeModels: [...BUILTIN_CLAUDE_MODELS, { value: "model-a", efforts: ["low"], added: true }] })));
+  });
+  await waitFor(() => expect(posts).toHaveLength(2));
+  // First control's saving state clears even while second write is still pending.
+  await waitFor(() => expect(cardA.getByRole("button", { name: "Add to Claude Code" })).toBeEnabled());
+
+  // Second write fails with 422 -> shows inline error on B AND still reconciles A's committed model!
+  await act(async () => {
+    resolvers.shift()?.(Response.json({ detail: "Name the model as its CLI takes it." }, { status: 422 }));
+  });
+  expect(await cardB.findByRole("alert")).toHaveTextContent("Name the model as its CLI takes it.");
+  expect(await cardA.findByRole("button", { name: "Take model-a off Claude Code's list" })).toBeInTheDocument();
+
+  // Earlier 403 prevents queued second POST /models from firing at all.
+  const postsBefore403 = posts.length;
+  await user.click(cardA.getByRole("button", { name: "Take model-a off Claude Code's list" }));
+  await waitFor(() => expect(posts).toHaveLength(postsBefore403 + 1));
+  await user.click(cardB.getByRole("button", { name: "Take model-a off Claude Code's list" }));
+  await act(async () => {
+    resolvers.shift()?.(Response.json({ detail: "Forbidden." }, { status: 403 }));
+  });
+  await waitFor(() => expect(cardA.getByText("You don't have access to these settings.")).toBeInTheDocument());
+  expect(posts).toHaveLength(postsBefore403 + 1);
+});
+
+it("keeps stored model and replacement effort options on refused Case B opening repair without auto-retry and allows explicit recovery", async () => {
+  const user = userEvent.setup();
+  const codexShared = { value: "shared-model", efforts: ["low"], added: true };
+  let refuseFirstRepair = true;
+  let savedModel = "shared-model";
+  const settingPosts: { field: string; body: Record<string, unknown> }[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const path = url.pathname.replace(/^.*?(\/refinement\/)/, "$1");
+      if (path === SETTINGS_PATH && (!init?.method || init.method === "GET")) {
+        return Response.json(
+          cardDoc({
+            claudeModels: [
+              { value: "claude-opus-5-5", efforts: ["high", "max"] },
+              { value: "claude-sonnet-5-5", efforts: ["low", "medium"] },
+            ],
+            codexModels: [...BUILTIN_CODEX_MODELS, codexShared],
+            wfModel: savedModel,
+            wfInstead: savedModel === "shared-model" ? "claude-opus-5-5" : null,
+            wfEffort: "medium",
+          }),
+        );
+      }
+      if (path.startsWith(`${SETTINGS_PATH}/`) && init?.method === "POST") {
+        const field = path.slice(SETTINGS_PATH.length + 1);
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        settingPosts.push({ field, body });
+        if (field === "model" && refuseFirstRepair) {
+          refuseFirstRepair = false;
+          return Response.json({ detail: "Model repair refused." }, { status: 422 });
+        }
+        if (field === "model") savedModel = String(body.value);
+        return Response.json(
+          cardDoc({
+            claudeModels: [
+              { value: "claude-opus-5-5", efforts: ["high", "max"] },
+              { value: "claude-sonnet-5-5", efforts: ["low", "medium"] },
+            ],
+            codexModels: [...BUILTIN_CODEX_MODELS, codexShared],
+            wfModel: savedModel,
+            wfInstead: null,
+            wfEffort: "medium",
+          }),
+        );
+      }
+      if (url.pathname.endsWith("/database")) return Response.json({ is_set: false, connections: [] });
+      if (url.pathname.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+      throw new Error(`unexpected fetch ${init?.method ?? "GET"} ${url.pathname}`);
+    }),
+  );
+
+  const client = freshClient();
+  const { Wrapper } = liveWrapper(client);
+  const view = render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
+
+  // Opening repair attempts model=claude-opus-5-5, receives 422, stops without posting effort or auto-retrying.
+  await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not saved: Model repair refused."));
+  expect(settingPosts).toEqual([{ field: "model", body: { value: "claude-opus-5-5" } }]);
+
+  // Displayed stored model stays shared-model while Effort options reflect effective replacement (instead = claude-opus-5-5: high, max) plus kept saved medium.
+  const modelSelect = screen.getByRole("combobox", { name: "Model" });
+  const effortSelect = screen.getByRole("combobox", { name: "Effort" });
+  expect(modelSelect).toHaveValue("shared-model");
+  expect([...effortSelect.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual([
+    "medium",
+    "",
+    "high",
+    "max",
+  ]);
+
+  // Remount does not start an automatic retry loop while repair is suppressed.
+  view.unmount();
+  render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
+  await screen.findByRole("combobox", { name: "Model" });
+  expect(settingPosts).toHaveLength(1);
+
+  // Explicit user selection recovers cleanly (saving model and clearing incompatible effort).
+  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "claude-opus-5-5");
+  await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+  expect(settingPosts).toEqual([
+    { field: "model", body: { value: "claude-opus-5-5" } },
+    { field: "model", body: { value: "claude-opus-5-5" } },
+    { field: "effort", body: { value: "" } },
+  ]);
 });
