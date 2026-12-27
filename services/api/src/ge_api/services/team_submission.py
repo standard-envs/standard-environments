@@ -128,7 +128,7 @@ from ge_core.bundle import LegacyTarballBundle, open_bundle, read_bundle_files
 from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
-from ge_core.harbor.launch_options import EFFORT_OPTION
+from ge_core.harbor.launch_options import EFFORT_OPTION, provider_row_for_harness
 from ge_core.harbor.launcher_inputs import (
     LauncherInputDeclaration,
     MemberPick,
@@ -1554,31 +1554,49 @@ async def _login_binding(
 def _fixed_model_tier(
     stored: Mapping[str, Any],
     choice: SeatTarget,
-    binding: Mapping[str, Any],
+    binding: Mapping[str, Any] | None,
     lists: Mapping[tuple[Any, ...], ModelCatalog],
     model: str,
-) -> str | None:
-    """Match the selected ID and effort to the sole tier of the exact admitted model."""
-    harness = binding["harness"]
+) -> tuple[str, str] | None:
+    """Match a fixed tier on the same harness, using admission for saved logins."""
+    harnesses = seat_harnesses(choice.harness)
+    if len(harnesses) != 1 or seat_harnesses(stored["cli"]) != harnesses:
+        return None
+    [harness] = harnesses
+    if model != choice.provider_model_id or not harness_admits_model(harness, model):
+        return None
     tier = slug_tier(harness, model)
+    if not tier:
+        return None
+    base = model.removesuffix(f"-{tier}")
+    if not base or base == model:
+        return None
+    effort = choice.options.get(EFFORT_OPTION)
+    if choice.credential_id is None:
+        row = provider_row_for_harness(harness)
+        if (
+            row is not None
+            and row.effort_required
+            and row.admits_model(base)
+            and slug_tier(harness, base) is None
+            and tier in row.efforts_for_slug(base)
+            and effort in (None, tier)
+        ):
+            return harness, tier
+        return None
     if (
-        not tier
-        or not model.endswith(f"-{tier}")
-        or not model.removesuffix(f"-{tier}")
-        or model != choice.provider_model_id
+        not binding
+        or harness != binding["harness"]
         or model != binding["model"]
-        or tier != choice.options.get(EFFORT_OPTION)
+        or tier != effort
         or tier != binding["effort"]
-        or seat_harnesses(stored["cli"]) != (harness,)
-        or seat_harnesses(choice.harness) != (harness,)
-        or not harness_admits_model(harness, model)
         or len(lists) != 1
     ):
         return None
     [catalog] = lists.values()
     for item in catalog.models:
         if item.provider_model_id == model and item.efforts == (tier,):
-            return tier
+            return harness, tier
     return None
 
 
@@ -1698,10 +1716,10 @@ async def start_sh_picks(
                     if new.get(key) and isinstance(value, str):
                         selected.setdefault(seat.seat_name, {})[key] = value
                 model = selected.get(seat.seat_name, {}).get("model")
-                if model and binding and lists:
+                if model and not seat.gateway:
                     tier = _fixed_model_tier(old, choice, binding, lists, model)
                     if tier:
-                        fixed[seat.seat_name] = binding["harness"], tier
+                        fixed[seat.seat_name] = tier
             members[seat.seat_name] = {
                 name: changed.get(name)
                 for name in old.keys() | changed.keys()

@@ -978,7 +978,7 @@ async def test_harness_change_does_not_clear_native_effort(
     [
         "fixed",
         "both",
-        "no-login",
+        "no-binding",
         "several",
         "swap",
         "independent",
@@ -1024,12 +1024,16 @@ async def test_only_a_proven_model_template_freezes_a_tier(
     if case == "undeclared":
         decl["inputs"][1]["rosters"][0]["members"]["blue"]["fields"] = ["model"]
     fields = ["model", "reasoning"] if case == "both" else ["model"]
+    if case == "no-binding":
+        monkeypatch.setattr(
+            team_submission, "_login_binding", AsyncMock(return_value=None)
+        )
     request = _marked(
         fields,
         harness=harness,
         provider_model_id=model,
         options={"reasoning_effort": "low"},
-        credential_id=None if case == "no-login" else str(key.credential_id),
+        credential_id=str(key.credential_id),
     )
     kept = await _submitting(monkeypatch, launch)(request)
     frozen = kept["launcher_inputs"]
@@ -1040,3 +1044,58 @@ async def test_only_a_proven_model_template_freezes_a_tier(
         assert frozen.get("model_tiers") == {"blue": {"x/one.toml": "low"}}
     else:
         assert "model_tiers" not in frozen
+
+
+@pytest.mark.parametrize(
+    "model, effort, cli, tier",
+    [
+        ("gemini-3.8-flash-low", "low", "agy", "low"),
+        ("gemini-3.8-flash-low", None, "agy", "low"),
+        ("gpt-oss-120b-medium", None, "antigravity-cli", "medium"),
+        ("gemini-3.8-flash-low", "high", "agy", None),
+        ("gemini-3.8-flash", None, "agy", None),
+        ("claude-opus-low", None, "agy", None),
+        ("claude-opus-low-low", None, "agy", None),
+        ("gemini-low", None, "agy", None),
+        ("gemini-3.8-flash-low", "low", "cursor-agent", None),
+        ("unrelated-low", None, "agy", None),
+    ],
+)
+async def test_task_default_model_template(
+    package: Any,
+    started: Any,
+    model: str,
+    effort: str | None,
+    cli: str,
+    tier: str | None,
+) -> None:
+    """A task login keeps the native model slot only for a registry-backed tier."""
+    raw = _LIST + f'cli="{cli}"\n'.encode()
+    raw += b'model="gemini-helium-{reasoning}"\nreasoning="high"\n'
+    raw += b'command="agy -m {model}"\n'
+    await package(raw, task=LEVELS.replace(b"in-name", b"blue"))
+    request = _marked(
+        ["model"],
+        harness="antigravity-cli",
+        provider_model_id=model,
+        options={"reasoning_effort": effort} if effort else {},
+    )
+    if model == "unrelated-low":
+        with pytest.raises(HTTPException) as refused:
+            await started(request)
+        assert refused.value.status_code == 409
+        assert "native catalog" in refused.value.detail
+        return
+    kept = await started(request)
+    expected: dict[str, str | None] = (
+        {"model": model + "-high"}
+        if effort == "high"
+        else {"model": model, "reasoning": effort}
+    )
+    assert kept["members"] == {"blue": expected}
+    assert kept["env"] == FORM
+    frozen = kept["launcher_inputs"]
+    assert frozen["members"] == {"blue": {"model": expected["model"]}}
+    assert frozen.get("model_tiers") == (
+        {"blue": {"x/one.toml": tier}} if tier else None
+    )

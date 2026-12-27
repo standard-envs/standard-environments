@@ -1,0 +1,30 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T10:30:51.954592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md with 85656fc0c. Searched these notes for start.sh, start_sh, launcher inputs, team_lineup, model_tiers, launcher_inputs, selected_fields, start_sh_picks, native roster, fixed model tier and Task default. The match in campaigns.md line 65 concerns judge identity. Did not read the full notes or verify unrelated code."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T10:30:51.954592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md with 85656fc0c. Searched these notes for start.sh, start_sh, launcher inputs, team_lineup, model_tiers, launcher_inputs, selected_fields, start_sh_picks, native roster, fixed model tier and Task default. The match in campaigns.md line 65 concerns judge identity. Did not read the full notes or verify unrelated code."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T10:30:51.954592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md with 85656fc0c. Searched these notes for start.sh, start_sh, launcher inputs, team_lineup, model_tiers, launcher_inputs, selected_fields, start_sh_picks, native roster, fixed model tier and Task default. The match in campaigns.md line 65 concerns judge identity. Did not read the full notes or verify unrelated code."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T10:30:51.954592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md with 85656fc0c. Searched these notes for start.sh, start_sh, launcher inputs, team_lineup, model_tiers, launcher_inputs, selected_fields, start_sh_picks, native roster, fixed model tier and Task default. The match in campaigns.md line 65 concerns judge identity. Did not read the full notes or verify unrelated code."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T10:30:51.954592Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md with 85656fc0c. Searched these notes for start.sh, start_sh, launcher inputs, team_lineup, model_tiers, launcher_inputs, selected_fields, start_sh_picks, native roster, fixed model tier and Task default. The match in campaigns.md line 65 concerns judge identity. Did not read the full notes or verify unrelated code."

@@ -6287,7 +6287,16 @@ harness and declared template row's CLI must unambiguously name the admitted
 harness to preserve a model template. The supplied, admitted and selected IDs
 must match. The harness must accept the model family and recognize the suffix as
 a fixed tier. The supplied effort, admitted effort and exact catalog entry's sole
-effort must equal that tier. Admission reuses the seat's catalog read. It saves
+effort must equal that tier. Admission reuses the seat's catalog read.
+
+On Task default (no credential or gateway), the same harness, model family and
+fixed suffix checks apply. The marked ID must survive normalization unchanged.
+The provider must require effort, accept the base ID without another fixed tier
+and allow the suffix's tier on that base. A supplied effort must match.
+This checks how to write the ID without checking access through the task's login.
+A saved login with incomplete evidence cannot use this rule.
+
+On either path submission saves
 `launcher_inputs.model_tiers` by member and source for matching ADR-0104 rows
 only. Without proof the existing field writes still apply and may replace the
 template. Deploy readers that accept this optional key before enabling its writer.

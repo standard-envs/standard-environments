@@ -701,7 +701,7 @@ what it shows without the optional ones. A change to what `parse_team_evidence` 
 `test_docs_seed_content.py` runs its example files through that reader. The `start_sh` request of
 `POST /jobs` has its own heading: who may send it, where it runs, what `args` and `env`
 hold, how to mark deliberate roster picks with `selected_fields`, when a fixed model
-keeps a reasoning slot, what may stand beside it,
+keeps a reasoning slot with a saved login or Task default, what may stand beside it,
 and that a regrade of a run its script graded checks the task's images first and what its 409
 names (`approved_source_images`, STA-1597). A change to that check, `start_sh_grading`, `read_start_env`, `login_parts`,
 `start_env_text`, `StartShLaunchRequest`, the checks beside it, `_start_sh_machine`,

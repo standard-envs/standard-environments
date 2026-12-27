@@ -66,7 +66,8 @@ A model can encode its fixed tier in the same row's declared, nonempty reasoning
 string. For a single terminal `-{reasoning}` slot after a literal base and a command
 with one `{model}` slot and no `{reasoning}`, use the tier frozen by
 [submission](../architectures/run-submission.md#a-launch-from-the-packages-own-startsh-2026-12-24)
-for that member and source. Replace the admitted ID's final tier with the slot
+for that member and source. Submission checks the saved login's catalog or, on
+Task default, the harness's model and effort rules. Replace the selected ID's final tier with the slot
 and set the adjacent reasoning to the tier. An explicitly selected effort must agree.
 Direct rows keep the full model. A pair of selected fields alone also occurs in
 old jobs, so without this record the renderer continues to write the selected values.
