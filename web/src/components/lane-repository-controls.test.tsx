@@ -968,7 +968,7 @@ it("handles overlapping subfolder choices, independent clearing, PARITY-TARGET v
   clearView.unmount();
 
   // 5. RefineFormView shows None linked for cleared lane-own, full path for lane-same-base, and disables Start without link.
-  const formView = render(<RefineFormView workflowId={WORKFLOW} />, { wrapper: liveWrapper().Wrapper });
+  const formView = render(<RefineFormView workflowId={WORKFLOW} draftWorkflowId={WORKFLOW} />, { wrapper: liveWrapper().Wrapper });
   const runSelect = await screen.findByLabelText("Run");
   await screen.findByRole("option", { name: /lane-own · run-a/ });
   await user.selectOptions(runSelect, JSON.stringify(["lane-own", "run-a"]));
@@ -989,7 +989,7 @@ it("handles overlapping subfolder choices, independent clearing, PARITY-TARGET v
   expect(within(sharedCard).queryByRole("button", { name: /Link|Change|Unlink/ })).toBeNull();
   sharedLane.unmount();
 
-  const sharedForm = render(<RefineFormView workflowId={WORKFLOW} />, { wrapper: liveWrapper().Wrapper });
+  const sharedForm = render(<RefineFormView workflowId={WORKFLOW} draftWorkflowId={WORKFLOW} />, { wrapper: liveWrapper().Wrapper });
   expect(await screen.findByText("Only the workflow's owner can start a refinement.")).toBeInTheDocument();
   expect(screen.queryByLabelText("Run")).toBeNull();
   sharedForm.unmount();

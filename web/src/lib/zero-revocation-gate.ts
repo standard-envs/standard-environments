@@ -1,6 +1,6 @@
 "use client";
 
-import { hashKey, partialMatchKey, type Query, type QueryCacheNotifyEvent, type QueryClient, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, notifyManager, partialMatchKey, type Query, type QueryCacheNotifyEvent, type QueryClient, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { accessFailure } from "./benchmark-query";
@@ -171,7 +171,7 @@ function answersOf(client: QueryClient): Answers {
     const { error } = event.query.state;
     if (accessFailure(error)) {
       recordAnswer(answers, event.query, error);
-      notifyRefusalListeners(client, event.query.queryHash);
+      notifyManager.schedule(() => notifyRefusalListeners(client, event.query.queryHash));
     } else if (isRestSuccess(event)) {
       // Preserve the Zero fallback marker if a pre-Zero REST request finishes while Zero is authoritative.
       if (!hasActiveZeroReader(client, event.query.queryHash)) {

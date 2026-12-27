@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -1169,6 +1169,53 @@ it("persists an opt-in absent write refusal without creating a QueryCache entry 
   });
   expect(keyRefusal(client, queryKey)).toBeUndefined();
   expect(screen.getByTestId("refusal")).toHaveTextContent("ok");
+});
+
+it("batches QueryCache refusal delivery with parent useQuery so child useKeyRefusal does not tear ahead of unmount", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryKey = ["trace-folder", "alice", "wf-batch"];
+  let deny = false;
+  let childRenderedRefusal = false;
+
+  /** Child subscribing with `useKeyRefusal` inside a parent guarded by `useQuery`. */
+  function Child() {
+    const refused = useKeyRefusal(queryKey);
+    if (refused) {
+      childRenderedRefusal = true;
+      return <p data-testid="child-refused">You don&apos;t have access to this workflow.</p>;
+    }
+    return <span data-testid="child-ok">mounted</span>;
+  }
+
+  /** Parent mirroring `WorkflowFolder`: gates child on `useQuery` error or `keyRefusal`. */
+  function Parent() {
+    const refused = keyRefusal(client, queryKey);
+    const query = useQuery({
+      queryKey,
+      queryFn: async () => {
+        if (deny) throw new datasetApi.DatasetRequestError("Forbidden", 403);
+        return { folder_id: "wf-batch" };
+      },
+    });
+    if (query.error || refused) {
+      return <p data-testid="parent-refused">You don&apos;t have access to this workflow.</p>;
+    }
+    return query.data ? <Child /> : <span>loading</span>;
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <Parent />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByTestId("child-ok")).toBeInTheDocument();
+
+  deny = true;
+  void client.refetchQueries({ queryKey, exact: true });
+  const notice = await screen.findByText("You don't have access to this workflow.");
+  expect(notice).toBeInTheDocument();
+  expect(notice).toHaveAttribute("data-testid", "parent-refused");
+  expect(childRenderedRefusal).toBe(false);
 });
 
 it("keeps a refused read and its scope refused through a cache write, until a read is answered", async () => {
