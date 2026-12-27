@@ -163,50 +163,52 @@ export function withCompaction(
   return on ? { ...next, compaction: true } : next;
 }
 
+const PACKAGE_SELECTED_FIELDS: readonly PackageSelectedField[] = ["model", "reasoning"];
+
+/** Filter explicit markers to fields that carry a value on the pick. */
+export function normalizedSelectedFields(
+  fields: readonly PackageSelectedField[] | undefined,
+  hasModel: boolean,
+  hasEffort: boolean,
+): PackageSelectedField[] | undefined {
+  const kept = fields?.length
+    ? PACKAGE_SELECTED_FIELDS.filter((name) => fields.includes(name) && (name === "model" ? hasModel : hasEffort))
+    : [];
+  return kept.length ? kept : undefined;
+}
+
+/** Drop package-only selection markers for ordinary query keys, identity, and payloads. */
+export function withoutSelectedFields<T extends RunTargetSelection | { credentialId: string }>(target: T): T {
+  if (!("selectedFields" in target) || target.selectedFields === undefined) return target;
+  const stripped: { -readonly [K in keyof RunTargetSelection]: RunTargetSelection[K] } = { ...target };
+  delete stripped.selectedFields;
+  return stripped as T;
+}
+
+/** Set or clear one explicit package-selection field, omitting `selectedFields` when empty. */
+export function withSelectedField(target: RunTargetSelection, field: PackageSelectedField, on: boolean): RunTargetSelection {
+  const current = target.selectedFields ?? [];
+  if (on === current.includes(field)) return target;
+  const next = PACKAGE_SELECTED_FIELDS.filter((name) => (name === field ? on : current.includes(name)));
+  return next.length > 0 ? { ...target, selectedFields: next } : withoutSelectedFields(target);
+}
+
 /** Keep fixed effort derived once on fresh transitions, without refilling a level dropped on refresh. */
 function carryWithFixed(
   agent: AgentRosterEntry,
   previous: RunTargetSelection,
   next: RunTargetSelection,
 ): RunTargetSelection {
-  if (next.keepsDefaultEffort) return next;
+  const clean = next.options?.[EFFORT_OPTION] !== undefined ? next : withSelectedField(next, "reasoning", false);
+  if (clean.keepsDefaultEffort) return clean;
   const sameIdentity =
-    previous.gateway === next.gateway &&
-    previous.providerModelId === next.providerModelId &&
-    previous.credentialId === next.credentialId;
-  if (
-    sameIdentity &&
-    previous.options?.[EFFORT_OPTION] !== undefined &&
-    next.options?.[EFFORT_OPTION] === undefined
-  ) {
-    return next;
+    previous.gateway === clean.gateway &&
+    previous.providerModelId === clean.providerModelId &&
+    previous.credentialId === clean.credentialId;
+  if (sameIdentity && previous.options?.[EFFORT_OPTION] !== undefined && clean.options?.[EFFORT_OPTION] === undefined) {
+    return clean;
   }
-  return withFixedLaunchOptions(agent, next, freshPickedModel(agent, next));
-}
-
-const PACKAGE_SELECTED_FIELDS: readonly PackageSelectedField[] = ["model", "reasoning"];
-
-/** Set or clear one explicit package-selection field, omitting `selectedFields` when empty. */
-export function withSelectedField(
-  target: RunTargetSelection,
-  field: PackageSelectedField,
-  on: boolean,
-): RunTargetSelection {
-  const current = target.selectedFields ?? [];
-  if (on === current.includes(field)) return target;
-  const next = PACKAGE_SELECTED_FIELDS.filter((name) => (name === field ? on : current.includes(name)));
-  if (next.length > 0) return { ...target, selectedFields: next };
-  const stripped: { -readonly [K in keyof RunTargetSelection]: RunTargetSelection[K] } = { ...target };
-  delete stripped.selectedFields;
-  return stripped;
-}
-
-/** Drop all explicit package-selection markers from *target*. */
-export function clearSelectedFields(target: RunTargetSelection): RunTargetSelection {
-  if (!target.selectedFields) return target;
-  const stripped: { -readonly [K in keyof RunTargetSelection]: RunTargetSelection[K] } = { ...target };
-  delete stripped.selectedFields;
-  return stripped;
+  return withFixedLaunchOptions(agent, clean, freshPickedModel(agent, clean));
 }
 
 /** A rebuilt target keeps the previous options and a switched-on compaction;
@@ -218,18 +220,16 @@ export function carryLaunchOptions(
 ): RunTargetSelection {
   const next = previous.compaction === true ? withCompaction(rebuilt, true) : rebuilt;
   if (!previous.options || previous.gateway !== next.gateway) {
-    return carryWithFixed(agent, previous, withSelectedField(next, "reasoning", false));
+    return carryWithFixed(agent, previous, next);
   }
   if (next.gateway) {
     if (previous.providerModelId !== next.providerModelId || previous.credentialId !== next.credentialId) {
-      return carryWithFixed(agent, previous, withSelectedField(next, "reasoning", false));
+      return carryWithFixed(agent, previous, next);
     }
     // Keep a removed level visible until the user replaces it or clears it.
     if (endpointPick(next)) {
-      const kept = withLaunchOption(next, EFFORT_OPTION, previous.options[EFFORT_OPTION]);
-      return previous.options[EFFORT_OPTION] !== undefined
-        ? kept
-        : withSelectedField(kept, "reasoning", false);
+      const level = previous.options[EFFORT_OPTION];
+      return withLaunchOption(level !== undefined ? next : withSelectedField(next, "reasoning", false), EFFORT_OPTION, level);
     }
     const carried = next.gatewayCatalogModel ?? previous.gatewayCatalogModel;
     const model = carried ?? (next.credentialId ? pickedCatalogModel(agent, next, true) : undefined);
@@ -241,11 +241,10 @@ export function carryLaunchOptions(
       ),
     );
     const selection = carried ? { ...next, gatewayCatalogModel: carried } : next;
-    const withKept = Object.keys(kept).length ? { ...selection, options: kept } : selection;
     return carryWithFixed(
       agent,
       previous,
-      kept[EFFORT_OPTION] !== undefined ? withKept : withSelectedField(withKept, "reasoning", false),
+      Object.keys(kept).length ? { ...selection, options: kept } : selection,
     );
   }
   const sameModel = previous.providerModelId === next.providerModelId;
@@ -259,11 +258,10 @@ export function carryLaunchOptions(
       ([name]) => sameModel || !bound.has(name),
     ),
   );
-  const withKept = Object.keys(kept).length > 0 ? { ...next, options: kept } : next;
   return carryWithFixed(
     agent,
     previous,
-    kept[EFFORT_OPTION] !== undefined ? withKept : withSelectedField(withKept, "reasoning", false),
+    Object.keys(kept).length > 0 ? { ...next, options: kept } : next,
   );
 }
 

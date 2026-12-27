@@ -29,7 +29,7 @@ import {
   studioLoadRefusal,
   withSamplingPending,
 } from "@/lib/harness-routing";
-import { EFFORT_OPTION, unsetOptionWords } from "@/lib/launch-options";
+import { EFFORT_OPTION, unsetOptionWords, withoutSelectedFields } from "@/lib/launch-options";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
 import { editedChoices, judgeNames, startShChoices, startShJudge, startShRefusal, startShUnsetTaskDefault } from "@/lib/start-sh-picks";
@@ -438,7 +438,7 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
   const { env, refusal } = judgeRequest(judge, startShMode);
   const valid = [rounds, parallel].every((value) => Number.isSafeInteger(Number(value)) && Number(value) > 0);
   const body: TeamRequest = {
-    ...draft, rounds: Number(rounds), concurrency: Number(parallel),
+    ...draft, tasks: ordinaryTasks(draft.tasks), rounds: Number(rounds), concurrency: Number(parallel),
     ...(env && { judge: { env, credential_id: judge.judgeCredentialId || undefined } }),
   };
   const current = valid && !refusal && JSON.stringify(submitted) === JSON.stringify(body);
@@ -636,10 +636,27 @@ function keyName({ label, provider }: { label: string; provider: CredentialProvi
   return `${label} · ${providerLabel(provider)}`;
 }
 
+/** Strip package-only markers from preview query keys, identity, and ordinary requests. */
+function ordinaryTasks(tasks: TeamRequest["tasks"]): TeamRequest["tasks"] {
+  let changed = false;
+  const entries = Object.entries(tasks).map(([id, choices]) => {
+    if (!choices.seats) return [id, choices] as const;
+    const seats = Object.entries(choices.seats).map(([name, pick]) => [name, withoutSelectedFields(pick)] as const);
+    if (seats.every(([name, bare]) => bare === choices.seats![name])) return [id, choices] as const;
+    changed = true;
+    return [id, { ...choices, seats: Object.fromEntries(seats) }] as const;
+  });
+  return changed ? Object.fromEntries(entries) : tasks;
+}
+
 /** Each different harness pick across the versions' seats, once. */
 function harnessPicks({ tasks }: TeamRequest): RunTargetSelection[] {
   const picks = Object.values(tasks).flatMap(({ seats }) => Object.values(seats ?? {}));
-  return [...new Map(picks.flatMap((pick) => "harness" in pick ? [[JSON.stringify(pick), pick] as const] : [])).values()];
+  return [...new Map(picks.flatMap((pick) => {
+    if (!("harness" in pick)) return [];
+    const bare = withoutSelectedFields(pick);
+    return [[JSON.stringify(bare), bare] as const];
+  })).values()];
 }
 
 /** The pick of one seat, if it has one. */
@@ -655,7 +672,8 @@ function pickOnLogin(choices: Choices, name: string): RunTargetSelection | undef
 
 /** What a refusal is kept under: its pick, and in a start.sh run its seat, whose package decides too. */
 function refusalKey(pick: SeatPick, seat?: Seat): string {
-  return JSON.stringify(seat ? [seat.name, pick] : pick);
+  const bare = withoutSelectedFields(pick);
+  return JSON.stringify(seat ? [seat.name, bare] : bare);
 }
 
 /** One roster read judges every picked seat, mounted only while a seat has a harness pick.
@@ -790,6 +808,7 @@ function Editor({ user, members, value, change, refusals, keys, offer, credentia
           endpoints={endpoints} vaultError={vaultError}
           pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
           startSh={offer && { seat: active, offer }}
+          trackSelectionIntent
           change={(pick) => edit(active.name, pick)} />
       </div>}
     </div>

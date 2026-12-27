@@ -178,12 +178,14 @@ it("keeps a picked agent on the package's login until one is picked for it", asy
   await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveTextContent("work key"));
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex model" }), "gpt-6");
   expect((await run()).teamSeats.lead).toMatchObject({
-    providerModelId: "gpt-6", credentialId: KEY, selectedFields: ["model"],
+    providerModelId: "gpt-6", credentialId: KEY, selectedFields: ["model", "reasoning"],
   });
 
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex route" }), "Task default");
   expect((await run()).teamSeats.lead).not.toHaveProperty("credentialId");
-  expect((await run()).teamSeats.lead).not.toHaveProperty("selectedFields");
+  expect((await run()).teamSeats.lead).toMatchObject({
+    providerModelId: "gpt-6", selectedFields: ["model", "reasoning"],
+  });
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Task default");
 });
 

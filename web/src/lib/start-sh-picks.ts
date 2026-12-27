@@ -1,16 +1,9 @@
-import type {
-  AgentCatalogModel,
-  AgentRosterEntry,
-  Credential,
-  PackageSelectedField,
-  RunTargetSelection,
-  VerifierModes,
-} from "@/contracts";
+import type { AgentCatalogModel, AgentRosterEntry, Credential, PackageSelectedField, RunTargetSelection, VerifierModes } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
 import type { StartEnvOptions } from "@/data/start-env-client";
 import type { Choices, Seat, SeatPick } from "@/data/team-plans-client";
 import { agentForCredential } from "@/lib/harness-routing";
-import { EFFORT_OPTION, launchOptionRefusal, pickedCatalogModel } from "@/lib/launch-options";
+import { EFFORT_OPTION, launchOptionRefusal, normalizedSelectedFields, pickedCatalogModel } from "@/lib/launch-options";
 import { isSelfHostedAlias } from "@/lib/self-hosted";
 
 type AgentLogins = StartEnvOptions["agent_logins"];
@@ -102,31 +95,13 @@ export function startShRefusal(
   return refusal && run !== pick ? ask(run) : refusal;
 }
 
-/** Filter explicit markers to fields that actually carry a value on the pick. */
-function normalizedSelectedFields(
-  fields: readonly PackageSelectedField[] | undefined,
-  hasModel: boolean,
-  hasEffort: boolean,
-): PackageSelectedField[] | undefined {
-  if (!fields?.length) return undefined;
-  const kept: PackageSelectedField[] = [];
-  if (hasModel && fields.includes("model")) kept.push("model");
-  if (hasEffort && fields.includes("reasoning")) kept.push("reasoning");
-  return kept.length ? kept : undefined;
-}
-
 /** Package-only explicit model/reasoning map for `start_sh.selected_fields`, omitting empty seats. */
-export function startShSelectedFields(
-  seats?: Choices["seats"],
-): Record<string, PackageSelectedField[]> | undefined {
+export function startShSelectedFields(seats?: Choices["seats"]): Record<string, PackageSelectedField[]> | undefined {
   if (!seats) return undefined;
   const entries = Object.entries(seats).flatMap(([name, pick]) => {
-    if (!("harness" in pick)) return [];
-    const fields = normalizedSelectedFields(
-      pick.selectedFields,
-      Boolean(pick.providerModelId),
-      pick.options?.[EFFORT_OPTION] !== undefined,
-    );
+    const fields = "harness" in pick
+      ? normalizedSelectedFields(pick.selectedFields, Boolean(pick.providerModelId), pick.options?.[EFFORT_OPTION] !== undefined)
+      : undefined;
     return fields ? [[name, fields] as const] : [];
   });
   return entries.length ? Object.fromEntries(entries) : undefined;
@@ -144,11 +119,7 @@ function startShPick(pick: SeatPick, seat: Seat, offer: StartEnvOptions, vault?:
   const holdsGateway = gateway || (stale && offer.gateway_seats?.includes(seat.name));
   if (isSelfHostedAlias(pick.providerModelId ?? "") || (pick.gateway && !holdsGateway)) return undefined;
   const effort = pick.options?.[EFFORT_OPTION];
-  const selectedFields = normalizedSelectedFields(
-    pick.selectedFields,
-    Boolean(pick.providerModelId),
-    effort !== undefined,
-  );
+  const selectedFields = normalizedSelectedFields(pick.selectedFields, Boolean(pick.providerModelId), effort !== undefined);
   return {
     harness: pick.harness,
     ...(pick.providerModelId && { providerModelId: pick.providerModelId }),

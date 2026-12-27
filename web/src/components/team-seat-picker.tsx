@@ -17,9 +17,11 @@ import { cardRowKey } from "@/lib/harness-versions";
 import { gatewayLoginGoesTo, loginGoesTo, startShRow } from "@/lib/start-sh-picks";
 
 /** Offer one ordinary harness card or a credential for the authored command. */
-export function TeamSeatPicker({ user, credentials: saved, credentialOptions, endpoints, vaultError, pick, change, startSh }: {
+export function TeamSeatPicker({ user, credentials: saved, credentialOptions, endpoints, vaultError, pick, change, startSh, trackSelectionIntent = false }: {
   /** A start.sh run: this agent as its package starts it, and the agents each login can go to. */
   startSh?: { seat: Seat; offer: StartEnvOptions };
+  /** Keep deliberate model/reasoning markers in the shared team draft before `start.sh` is enabled. */
+  trackSelectionIntent?: boolean;
   credentials?: readonly Credential[]; credentialOptions?: readonly CredentialOption[];
   endpoints?: readonly ModelEndpoint[]; vaultError: boolean;
   user: string; pick?: SeatPick; change: (next?: SeatPick) => void;
@@ -88,7 +90,7 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
           unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => chooseTarget(next[0])}
           isLoading={agents.isPending} devUserId={user} credentials={credentials} endpoints={endpoints}
           maxTargets={1} offerCompaction={false} unpickedLogin={strips ? "Task default" : undefined}
-          trackSelectionIntent={strips}
+          trackSelectionIntent={strips || trackSelectionIntent}
           onLoadAgentModels={strips ? load : agents.loadAgentModels}
           heldAgentModels={strips ? held : agents.heldAgentModels} />
         {!pick && <Button type="button" size="sm" className="justify-self-start"

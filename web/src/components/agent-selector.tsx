@@ -98,7 +98,6 @@ import {
 } from "@/lib/harness-versions";
 import {
   carryLaunchOptions,
-  clearSelectedFields,
   endpointPick,
   freshPickedModel,
   offersCompaction,
@@ -1858,7 +1857,7 @@ export function AgentSelector({
           /** Moves the card, or every gateway card, onto the route `value` names. */
           const pickRoute = (value: string) => {
             if (value === "unpicked") {
-              changeTarget(clearSelectedFields(withoutLogin(target)));
+              changeTarget(withoutLogin(target));
               return;
             }
             if (value.startsWith("byok:")) {

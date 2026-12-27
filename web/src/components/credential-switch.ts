@@ -21,7 +21,9 @@ import { isSelfHostedAlias } from "@/lib/self-hosted";
 import { cardRow, cardRowKey } from "@/lib/harness-versions";
 import {
   carryLaunchOptions,
+  EFFORT_OPTION,
   freshPickedModel,
+  normalizedSelectedFields,
   withFixedLaunchOptions,
 } from "@/lib/launch-options";
 
@@ -126,6 +128,7 @@ export function targetForCredential(
         ? target.providerModelId
         : defaultNativeModel(agent)
       : undefined;
+  const retainedFields = normalizedSelectedFields(target.selectedFields, keepCurrentModel && Boolean(providerModelId), !fromStudio && target.options?.[EFFORT_OPTION] !== undefined);
   const next: RunTargetSelection = {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
@@ -134,6 +137,7 @@ export function targetForCredential(
     ...(keepCurrentModel && target.modelFreshness
       ? { modelFreshness: target.modelFreshness }
       : {}),
+    ...(retainedFields ? { selectedFields: retainedFields } : {}),
   };
   return fromStudio ? next : carryLaunchOptions(agent, target, next);
 }
@@ -156,19 +160,22 @@ export function targetForByokRoute(
       (fresh
         ? fresh.some((model) => model.harborModelName === id && model.available)
         : agentOffersByokModel(agent, id, route.credentialId, { listedOnly: true })));
-  const providerModelId = offered(target.providerModelId)
+  const keptModel = offered(target.providerModelId);
+  const providerModelId = keptModel
     ? target.providerModelId
     : (fresh
       ? fresh.find((model) => model.available)?.harborModelName
       : route.catalog.models
         ? route.catalog.models.find((model) => model.available)?.providerModelId
         : route.catalog.choices[0]);
+  const retainedFields = normalizedSelectedFields(target.selectedFields, keptModel && Boolean(providerModelId), false);
   const built: RunTargetSelection = {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),
     gateway: "litellm",
     ...(route.credentialId ? { credentialId: route.credentialId } : {}),
     credentialSource: "byo_api_key",
+    ...(retainedFields ? { selectedFields: retainedFields } : {}),
   };
   const picked = fresh
     ? fresh.find((model) => model.harborModelName === providerModelId)

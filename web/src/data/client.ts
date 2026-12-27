@@ -888,12 +888,7 @@ function startShBody(
   env: StartEnv | undefined,
   args: readonly string[] | undefined,
   teamSeats?: Choices["seats"],
-): {
-  env?: StartEnv;
-  args?: string[];
-  literal_args?: true;
-  selected_fields?: Record<string, PackageSelectedField[]>;
-} | undefined {
+): { env?: StartEnv; args?: string[]; literal_args?: true; selected_fields?: Record<string, PackageSelectedField[]> } | undefined {
   if (!env && args === undefined) return undefined;
   const selectedFields = startShSelectedFields(teamSeats);
   return {
