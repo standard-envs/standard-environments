@@ -15,6 +15,7 @@ const actionInputSchema = z.object({
   type: z.unknown().optional(),
   choices: z.array(z.string()).nullable(),
   required: z.unknown().optional(),
+  round_ids: z.unknown().optional(),
 });
 const actionSchema = z.object({
   id: z.string(),
@@ -521,6 +522,12 @@ export interface RefineAction extends RefinementAction {
   readonly acceptsAgent: boolean;
 }
 
+/** A workflow's replan action with its tracker offers, or null IDs on older responses. */
+export interface ReplanAction extends RefinementAction {
+  readonly roundIds: readonly string[] | null;
+}
+
+/** The page's record for one refinement workflow. */
 export interface RefinementWorkflow {
   readonly status: string;
   readonly problem: string | null;
@@ -533,7 +540,7 @@ export interface RefinementWorkflow {
   readonly group: RefinementGroup | null;
   /** Null to someone who may not act. */
   readonly masterNow: RefinementAction | null;
-  readonly replan: RefinementAction | null;
+  readonly replan: ReplanAction | null;
 }
 
 export type RefinementMember = z.infer<typeof memberSchema>;
@@ -763,6 +770,15 @@ function refineActionOf(actions: z.infer<typeof actionSchema>[]): RefineAction |
   };
 }
 
+/** Project the tracker offers from replan's named rounds input when supplied. */
+function replanActionOf(actions: z.infer<typeof actionSchema>[]): ReplanAction | null {
+  const found = actions.find((action) => action.id === "replan");
+  if (!found) return null;
+  const ids = found.input.find((entry) => entry.name === "runs" && entry.type === "rounds")?.round_ids;
+  const roundIds = ids === undefined ? null : (z.array(z.string()).safeParse(ids).data ?? []);
+  return { ...toAction(found), roundIds };
+}
+
 /** A note as the page keeps it. */
 function reasonOf(note: z.infer<typeof noteSchema>): Reason | null {
   return note && { summary: note.summary, code: note.code };
@@ -856,7 +872,7 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
           masterDue: workflow.master_due,
           group: groupOf(workflow.group),
           masterNow: actionOf(workflow.actions, "master_now"),
-          replan: actionOf(workflow.actions, "replan"),
+          replan: replanActionOf(workflow.actions),
         }
       : null,
     lanes: lanes.map((lane) => ({

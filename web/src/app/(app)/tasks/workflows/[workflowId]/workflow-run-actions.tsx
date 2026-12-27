@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQueryClient, type MutationKey } from "@tanstack/react-query";
 
 import { MachineCost } from "@/components/machine-cost";
 import { refusalOf, useSwitchedOn } from "@/components/workflow-refinement";
@@ -9,6 +9,7 @@ import {
   markRun,
   refineRun,
   refinementKeys,
+  replanMaster,
   retryBuild,
   retryPullRequest,
   type RefinementAction,
@@ -33,10 +34,16 @@ export function pressFailure(error: unknown, on: "run" | "round" | "eval" | "wor
 }
 
 /** One button's press: what it was pressed on is read again however it is answered, and nothing is pressed again. */
-export function usePress<Sent>(userId: string, workflowId: string, send: (sent: Sent) => Promise<void>, roundId?: string) {
+export function usePress<Sent>(
+  userId: string,
+  workflowId: string,
+  send: (sent: Sent) => Promise<void>,
+  { roundId, mutationKey }: { roundId?: string; mutationKey?: MutationKey } = {},
+) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: send,
+    mutationKey,
     /** Stays "Sending…" until the workflow is read again, and the round where one was pressed on. */
     onSettled: () => Promise.all([
       client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
@@ -44,6 +51,25 @@ export function usePress<Sent>(userId: string, workflowId: string, send: (sent: 
       ...(roundId ? [client.invalidateQueries({ queryKey: refinementKeys.round(userId, workflowId, roundId) })] : []),
     ]),
   });
+}
+
+/** The replan press shared by both picker layouts for one viewer and workflow. */
+export function useReplanPress(userId: string, workflowId: string) {
+  const client = useQueryClient();
+  const mutationKey = ["replan-master", userId, workflowId] as const;
+  const filters = { mutationKey, exact: true };
+  const press = usePress(
+    userId, workflowId, ({ n, rounds }: { n: number; rounds: readonly string[] }) => replanMaster(workflowId, n, rounds),
+    { mutationKey },
+  );
+  const isPending = useIsMutating(filters) > 0;
+
+  /** Send the selection once, including clicks before React renders the pending state. */
+  function submit(n: number, rounds: readonly string[], onSuccess: () => void) {
+    if (client.isMutating(filters) === 0) press.mutate({ n, rounds }, { onSuccess });
+  }
+
+  return { submit, isPending, isError: press.isError, error: press.error, reset: press.reset };
 }
 
 /** Why a press got no yes. */
@@ -132,7 +158,7 @@ function Retry({ userId, workflowId, roundId, offer, send, what, model }: {
   what: string;
   model?: boolean;
 }) {
-  const retry = usePress<void>(userId, workflowId, () => send(workflowId, roundId), roundId);
+  const retry = usePress<void>(userId, workflowId, () => send(workflowId, roundId), { roundId });
   // The service also offers it switched off while a build runs; the page draws it only when it can be pressed.
   const shown = retry.isPending || offer?.enabled === true;
   if (!shown && !retry.isError) return null;

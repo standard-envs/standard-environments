@@ -420,6 +420,47 @@ it("preserves unknown optional fields and future enum values without rejecting t
   expect(resolvedTrackerOf(records)?.[0]?.entry.phase).toBe("verify");
 });
 
+it.each([
+  { name: "supplied", ids: ["run-6", "round.7"], expected: ["run-6", "round.7"] },
+  { name: "empty", ids: [], expected: [] },
+  { name: "omitted", ids: undefined, expected: null },
+  { name: "malformed", ids: [4], expected: [] },
+])("reads $name IDs only from replan's runs input", async ({ ids, expected }) => {
+  const choices = { name: "mode", type: "choice", required: false, choices: ["fast"], round_ids: ["wrong-input"] };
+  mockFetch(200, {
+    format: 1,
+    workflows: [workflow({
+      actions: [
+        { ...action("master_now", "Plan the master now"), input: [choices] },
+        {
+          ...action("replan", "Plan the master again from the ticked plans"),
+          enabled: false,
+          why_not: "A master is already asked for",
+          note: { summary: "Use the saved plans." },
+          input: [
+            choices,
+            { name: "runs", type: "rounds", required: true, choices: null, round_ids: ids },
+          ],
+        },
+      ],
+    })],
+    lanes: [],
+    runs: [],
+    rounds: [],
+  });
+  const records = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+  expect(records.workflow?.replan).toEqual({
+    label: "Plan the master again from the ticked plans",
+    note: "Use the saved plans.",
+    enabled: false,
+    whyNot: "A master is already asked for",
+    choices: ["fast"],
+    roundIds: expected,
+  });
+  expect(records.workflow?.masterNow).not.toHaveProperty("roundIds");
+  expect(withoutStarts(records).workflow?.replan).toBeNull();
+});
+
 it("preserves tracker and savedAt for shared read-only viewers and plugin-off withoutStarts", async () => {
   mockFetch(200, {
     format: 1,

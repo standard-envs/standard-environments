@@ -18,6 +18,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1651"
   - "https://linear.app/standard-environments/issue/STA-1653"
   - "https://linear.app/standard-environments/issue/STA-1652"
+  - "https://linear.app/standard-environments/issue/STA-1657"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -103,6 +104,11 @@ on the workflow's Runs view from the service's tracker selection in the signed d
 The app groups the supplied rows by viewer-local date and keeps their service order.
 It reads lanes separately and refreshes the tracker through the existing refinement
 notice (decisions 2–3). Live traces still load on the run page.
+
+[STA-1657](https://linear.app/standard-environments/issue/STA-1657) puts the owner's
+replan checkboxes on the tracker rows named by the signed action. The app sends the
+displayed group number and the IDs in the owner's tick order. Older actions that omit
+the IDs keep the round-history picker (decisions 2–3).
 
 ## Context
 

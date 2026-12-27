@@ -366,7 +366,10 @@ The direct links paragraph (`tasks-agent-traces-loop-settings-links-p`, STA-1650
 empty, repeated, whitespace-only and padded `?lane=` links and encoding examples for spaces, `+` and `%2F`.
 The Saved rounds subsection (`tasks-agent-traces-saved-rounds`, STA-1652) explains
 the workflow's local date groups, saved-run times, plan and pull request links, and
-what shared access, an empty selection, or a failed refresh shows.
+what shared access, an empty selection, or a failed refresh shows. Its replan
+paragraph (`tasks-agent-traces-saved-rounds-replan-p`, STA-1657) explains the owner's
+checkboxes, the displayed group and how ticks behave after a press or a refresh.
+The Master plan subsection covers the older picker.
 Its subsection "A workflow's event log" (`tasks-agent-traces-event-log`, STA-1421) shows only
 where the refinement service is turned on. It covers the Runs and Event log views, which calls
 write an event and which do not, each line a row can show, the search by run, outcome and days,
