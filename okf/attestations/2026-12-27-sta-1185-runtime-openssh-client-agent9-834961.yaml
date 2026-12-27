@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent9/sta-1185-runtime-openssh-client"
+  at: "2026-12-27T18:21:43.968724Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sentences in main-vm.md (EC2 tombstone list and Runtime image paragraph) against scripts/build_hosted_image.py:790-797, images/runtime/Dockerfile:10-13 and scripts/hosted_image_apt.sh:19-39. Other sections were not re-read."
+  details: "Runtime apt_packages now includes openssh-client; main-vm.md records that runtime installs and hashes it."

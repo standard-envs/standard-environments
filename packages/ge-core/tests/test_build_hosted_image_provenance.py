@@ -7,6 +7,7 @@ import os
 import subprocess
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 from hosted_image_test_support import (
@@ -282,6 +283,62 @@ def test_the_plugin_run_build_installs_jq() -> None:
     )
     packages = next(arg for arg in command if arg.startswith("GE_APT_PACKAGES="))
     assert "jq" in packages.split("=", 1)[1].split()
+
+
+def test_the_runtime_build_installs_openssh_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shared runtime image installs openssh-client and hashes it in its tag."""
+    mod = _load()
+    runtime = mod.IMAGES["runtime"]
+    assert "openssh-client" in runtime.apt_packages
+
+    apt_digest = "a" * 64
+    command = mod.build_command(
+        runtime,
+        "r/ge/runtime:sha-abc",
+        "abc",
+        tmp_path,
+        push=True,
+        apt_digest=apt_digest,
+    )
+    packages = next(arg for arg in command if arg.startswith("GE_APT_PACKAGES="))
+    assert "openssh-client" in packages.split("=", 1)[1].split()
+    assert f"GE_APT_PLAN_SHA256={apt_digest}" in command
+
+    probed: list[tuple[str, ...]] = []
+
+    def fake_fingerprint(image: Any, _base: str | None, _program: bytes) -> str:
+        """Capture the requested apt packages and return a fixed plan digest."""
+        probed.append(tuple(image.apt_packages))
+        return apt_digest
+
+    monkeypatch.setattr(mod, "apt_fingerprint", fake_fingerprint)
+    monkeypatch.setattr(mod, "_stage_image", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        mod, "control_plane_context", lambda _ctx, _src: ("ctx-hash", "contract-hash")
+    )
+
+    with_ssh, digest, _, _ = mod.prepare_debian_content(
+        runtime, tmp_path, "0" * 40, {}, None, b"#!/bin/sh\n"
+    )
+    without_ssh, _, _, _ = mod.prepare_debian_content(
+        replace(
+            runtime,
+            apt_packages=tuple(
+                p for p in runtime.apt_packages if p != "openssh-client"
+            ),
+        ),
+        tmp_path,
+        "0" * 40,
+        {},
+        None,
+        b"#!/bin/sh\n",
+    )
+    assert digest == apt_digest
+    assert "openssh-client" in probed[0]
+    assert with_ssh is not None and with_ssh.startswith("content-")
+    assert with_ssh != without_ssh
 
 
 @pytest.mark.parametrize("record_state", ["missing", "expired", "mismatched", "deploy"])

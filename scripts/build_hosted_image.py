@@ -792,7 +792,7 @@ IMAGES: dict[str, HostedImage] = {
         "runtime",
         REPO_ROOT / "images" / "runtime" / "Dockerfile",
         _stage_runtime,
-        apt_packages=("ca-certificates", "curl"),
+        apt_packages=("ca-certificates", "curl", "openssh-client"),
     ),
     "control-plane": HostedImage(
         "control-plane",
