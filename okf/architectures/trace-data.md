@@ -975,7 +975,10 @@ a failed refresh with a cached list. Each setting draws from its record's type, 
 placeholder and choices, so a new setting of a known type needs no change here; shared readers
 get no control and make zero writes. Target uses app-owned repository links at the requested scope only. Workflows embed
 `WorkflowRepository` for owner edits. Lanes show `repositoryForLane` read-only when linked and stay
-unlinked otherwise, with no workflow fallback. `extras` (`folders`, "Skills and plugins to bundle") takes multiline
+unlinked otherwise, with no workflow fallback. `linkWorkflowRepository` and `unlinkWorkflowRepository`
+(`web/src/data/workflow-runs-client.ts`) accept an optional `lane`, trim it with `trimLane`, refuse blank
+values locally before calling `fetch`, and percent-encode non-blank values as `?lane=` while leaving
+server `clean_lane` validation to the API. `extras` (`folders`, "Skills and plugins to bundle") takes multiline
 repository-root-relative folders independently of Target's link scope with withheld/Replace
 and own-scope reset handling, refusal draft preservation and clear-to-reset. `WorkflowRepository` (`key="target"`)
 and `WorkflowDatabase` (`key="database"`, after `linear` or at the foot) render as direct keyed
