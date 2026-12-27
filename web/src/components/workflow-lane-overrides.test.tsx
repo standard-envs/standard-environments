@@ -478,3 +478,140 @@ it("renders no overrides summary when WorkflowLaneRow has null records", () => {
   expect(row.querySelectorAll("p")).toHaveLength(0);
   expect(within(row).getByText(/^2 runs · newest /)).toBeInTheDocument();
 });
+
+it.each([
+  ["owner", OWNER, ownerActions(), true],
+  ["shared viewer", SHARED, [], false],
+])(
+  "hides overrides and tracker on detail 403 -> 503 while keeping stored runs and restores on 200 for %s",
+  async (_role, ownerId, actions, isOwner) => {
+    mockWorkflows({ [SHOP]: { name: "shop", owner: ownerId, lanes: [laneSummary(SHOP, "web", 3)] } });
+    const at = "2026-11-01T08:30:00Z";
+    const replanActions = isOwner
+      ? [
+          { id: "master_now", label: "Plan the master now", enabled: false, why_not: "No lane's plan is done yet", input: [] },
+          {
+            id: "replan",
+            label: "Plan the master again from the ticked plans",
+            enabled: true,
+            why_not: null,
+            input: [{ name: "runs", type: "rounds", choices: null, required: true, round_ids: ["lane-round"] }],
+          },
+        ]
+      : [];
+    const okDetail = {
+      format: 1,
+      workflows: [
+        workflowDoc(SHOP, "shop", {
+          own: isOwner,
+          group: {
+            number: 3, done: [], review: [], waiting: [], failed: [], missing: [], picked: [],
+            asked: false, waits_for_button: true, note: null, last: null,
+          },
+          actions: replanActions,
+        }),
+      ],
+      lanes: [laneDoc(SHOP, "web", { grouping: "review", actions, overrides: SIGNED_SHOP_WEB_OVERRIDES })],
+      runs: [
+        {
+          workflow: SHOP, lane: "web", name: "saved-run", started_at: "2026-11-01T06:00:00Z",
+          saved_at: "2026-11-01T06:59:00Z", finished: true, trace_files: 1, refined: true,
+          refined_by: "loop", refined_at: at, importing_since: null, waiting: null,
+          outcomes: null, board: null, rounds: ["lane-round"], round: "lane-round", actions: [],
+        },
+      ],
+      rounds: [
+        {
+          id: "lane-round", kind: "lane", workflow: SHOP, lane: "web", run: "saved-run",
+          created_at: at, status: "plan_ready", retry_of: null, group: null, sources: [],
+          agent: { cli: "claude", model: "synthetic-model", effort: "high" },
+          stages: [{ label: "plan", position: 1, status: "done", started_at: at, ended_at: at }],
+          failure: null, actions: [],
+        },
+      ],
+      tracker: [{ round: "lane-round", role: "newest", phase: "plan", at, queued_at: at, pr_url: null }],
+    };
+
+    let detailStatus: 200 | 403 | 503 = 200;
+    const detailLog: number[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+        if (path.endsWith("/refinements")) {
+          return new Response(
+            JSON.stringify({ format: 1, refinements: [], refinement_texts: [], rounds: [], pull_requests: [], earlier: 0 }),
+            { status: 200 },
+          );
+        }
+        if (path.includes("/settings")) {
+          return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }), { status: 200 });
+        }
+        if (path.endsWith("/database")) {
+          return new Response(JSON.stringify({ is_set: false, connections: null }), { status: 200 });
+        }
+        if (path.includes("/credentials")) {
+          return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }), { status: 200 });
+        }
+        if (path === `/refinement/workflows/${SHOP}`) {
+          detailLog.push(detailStatus);
+          if (detailStatus === 403) return Response.json({ detail: "Forbidden" }, { status: 403 });
+          if (detailStatus === 503) return Response.json({ detail: "Unavailable" }, { status: 503 });
+          return Response.json(okDetail, { status: 200 });
+        }
+        throw new Error(`unexpected fetch ${String(input)}`);
+      }),
+    );
+
+    const { Wrapper } = liveWrapper();
+    render(<WorkflowPageView workflowId={SHOP} />, { wrapper: Wrapper });
+
+    const expectedOverrides = "Compact at: 75 · Planner helpers: 0 · Helper builders: 2 · Notes · Rules for this repo";
+    const refusalText = "You don't have access to these refinement results.";
+
+    // 1. Initial 200: overrides, Stored: counts, Saved rounds tracker, and owner-only replan picker render.
+    const web200 = within(await screen.findByRole("listitem", { name: "web lane" }));
+    expect(await web200.findByText(expectedOverrides)).toBeInTheDocument();
+    expect(web200.getByText(/^Stored: 3 runs · newest /)).toBeInTheDocument();
+    const tracker200 = await screen.findByRole("region", { name: "Saved rounds" });
+    if (isOwner) {
+      expect(within(tracker200).getByRole("button", { name: "Plan the master again from the ticked plans" })).toBeInTheDocument();
+    } else {
+      expect(within(tracker200).queryByRole("button")).toBeNull();
+    }
+    expect(detailLog).toEqual([200]);
+    await waitFor(() => expect(streamSubjects()).toContain(`refinement:${SHOP}`));
+
+    // 2. Detail 403 via live notice: overrides and Saved rounds disappear while stored runs stay visible.
+    detailStatus = 403;
+    act(() => emitChange([`refinement:${SHOP}`]));
+    const alert403 = (await screen.findByText(refusalText)).closest('[role="alert"]') as HTMLElement;
+    expect(alert403).toBeInTheDocument();
+    expect(detailLog).toEqual([200, 403]);
+    const web403 = within(screen.getByRole("listitem", { name: "web lane" }));
+    expect(web403.queryByText(expectedOverrides)).toBeNull();
+    expect(web403.getByText(/^3 runs · newest /)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Saved rounds" })).toBeNull();
+
+    // 3. Detail 503 via the detail refusal alert's Retry button: overrides and Saved rounds stay masked.
+    detailStatus = 503;
+    await userEvent.click(within(alert403).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(detailLog).toEqual([200, 403, 503]));
+    const alert503 = screen.getByText(refusalText).closest('[role="alert"]') as HTMLElement;
+    expect(alert503).toBeInTheDocument();
+    const web503 = within(screen.getByRole("listitem", { name: "web lane" }));
+    expect(web503.queryByText(expectedOverrides)).toBeNull();
+    expect(web503.getByText(/^3 runs · newest /)).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Saved rounds" })).toBeNull();
+
+    // 4. Detail 200 recovery via Retry: overrides, Stored:, and Saved rounds restore cleanly.
+    detailStatus = 200;
+    await userEvent.click(within(alert503).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(detailLog).toEqual([200, 403, 503, 200]));
+    const webRecovered = within(screen.getByRole("listitem", { name: "web lane" }));
+    expect(await webRecovered.findByText(expectedOverrides)).toBeInTheDocument();
+    expect(webRecovered.getByText(/^Stored: 3 runs · newest /)).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Saved rounds" })).toBeInTheDocument();
+    expect(screen.queryByText(refusalText)).toBeNull();
+  },
+);
