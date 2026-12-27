@@ -1,14 +1,14 @@
 - note: "okf/architectures/trace-data.md"
   by: "agent5/sta-1726-refinements-card-counts"
-  at: "2026-12-27T05:39:50.296007Z"
+  at: "2026-12-27T05:47:06.985914Z"
   kind: reread
   status: pass
-  method: "Read the modified Refinements sentences in trace-data.md (764-780) and docs-authoring.md (250-255) against web/src/components/refinements.tsx (59-145), web/src/components/workflow-refinement.tsx (177-180), and services/api/src/ge_api/docs_seed/tasks.json (36-39). Unrelated sections were not re-read."
-  details: "Document visible refinement list count, per-card plan count, and Goal: label on present text (STA-1726)."
+  method: "Read the modified Refinements sentences in trace-data.md (764-780) and docs-authoring.md (250-255) against web/src/components/refinements.tsx (58-153), web/src/components/workflow-refinement.tsx (177-180), and revised services/api/src/ge_api/docs_seed/tasks.json (36-39). Unrelated sections were not re-read."
+  details: "Document visible refinement list count, per-card plan count, and Goal label on present text in concise user wording (STA-1726)."
 - note: "okf/architectures/docs-authoring.md"
   by: "agent5/sta-1726-refinements-card-counts"
-  at: "2026-12-27T05:39:50.296007Z"
+  at: "2026-12-27T05:47:06.985914Z"
   kind: reread
   status: pass
-  method: "Read the modified Refinements sentences in trace-data.md (764-780) and docs-authoring.md (250-255) against web/src/components/refinements.tsx (59-145), web/src/components/workflow-refinement.tsx (177-180), and services/api/src/ge_api/docs_seed/tasks.json (36-39). Unrelated sections were not re-read."
-  details: "Document visible refinement list count, per-card plan count, and Goal: label on present text (STA-1726)."
+  method: "Read the modified Refinements sentences in trace-data.md (764-780) and docs-authoring.md (250-255) against web/src/components/refinements.tsx (58-153), web/src/components/workflow-refinement.tsx (177-180), and revised services/api/src/ge_api/docs_seed/tasks.json (36-39). Unrelated sections were not re-read."
+  details: "Document visible refinement list count, per-card plan count, and Goal label on present text in concise user wording (STA-1726)."
