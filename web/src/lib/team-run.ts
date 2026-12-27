@@ -67,38 +67,3 @@ export function readRunEnding(payload: unknown): RunEnding {
   const seatErrors = Object.fromEntries([...errors].map(([seat, found]) => [seat, [...found].join(", ")]));
   return { teamEnded, message, seatErrors };
 }
-
-/** One message the team's hub saved. */
-export interface TeamMessage {
-  readonly n: number | null;
-  readonly utc: string;
-  readonly from: string;
-  readonly to: string;
-  readonly text: string;
-}
-
-/** The hub's `messages.json` files in step order: a numbered message once, one with no number as ingest counts it. */
-export function readTeamMessages(files: readonly string[]): TeamMessage[] {
-  const messages = new Map<number | string, TeamMessage>();
-  for (const [index, file] of files.entries()) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(file);
-    } catch {
-      continue;
-    }
-    const items = Array.isArray(parsed) ? parsed : asRecord(parsed).messages;
-    for (const [position, item] of (Array.isArray(items) ? items : []).entries()) {
-      const { n, utc, from, to, text } = asRecord(item);
-      if (typeof text !== "string") continue;
-      const number = typeof n === "number" ? n : null;
-      // The hub saves a message to everyone with a null `to`.
-      const recipients = Array.isArray(to) ? to.filter((name) => typeof name === "string").join(", ") : to === null ? "all" : "";
-      messages.set(number ?? `${index}.${position}`, { n: number, utc: asText(utc) ?? "", from: asText(from) ?? "", to: recipients, text });
-    }
-  }
-  // Review finding shown invalid: the hub that writes these files numbers every message from an
-  // autoincrement key, so its order is `n` order; only the reader tolerates a row without one.
-  const last = Number.MAX_SAFE_INTEGER;
-  return [...messages.values()].sort((a, b) => (a.n ?? last) - (b.n ?? last));
-}

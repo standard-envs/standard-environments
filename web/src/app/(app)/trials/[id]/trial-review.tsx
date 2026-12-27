@@ -29,6 +29,8 @@ import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import { AnalyzeControl } from "@/components/analyze-control";
+import { DownloadTrace } from "@/components/download-trace";
+import { TeamTranscripts } from "@/components/team-transcripts";
 import { TraceBody } from "@/components/trace-body";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
 import { TrialGradingRetryControl } from "@/components/trial-grading-retry-control";
@@ -52,18 +54,15 @@ import {
 import { trialReviewLayout } from "@/data/layouts";
 import {
   AGENT_MESSAGE_KINDS,
-  fetchTrialTraceDownload,
   fetchTrialTraces,
   tracesQueryKey,
   type TrialTrace,
 } from "@/data/trial-stream";
-import { saveBlob } from "@/lib/download";
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { retainedCostLabel } from "@/lib/retained-metrics";
 import { seatOfTrace } from "@/lib/team-run";
-import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { PaneResizer, usePaneShare } from "@/components/pane-resizer";
 
@@ -222,6 +221,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
   if (isLoading || (apiTrial && association.isPending)) {
     return <p className="p-4 font-mono text-[11.5px] text-faint">loading trial…</p>;
   }
+  const hasSeats = traces.data?.some((row) => seatOfTrace(row.name)) ?? false;
   /** A verifier refusal that blames the task's own reference solution says what that means. */
   const referenceMeaning = referenceFailureMeaning(
     verifierData?.attemptFailure?.message,
@@ -375,14 +375,27 @@ export function TrialReview({ trialId }: { trialId: string }) {
                    where the seats and the hub wrote (`trial_artifacts.agent_phase_source`). */
                 phase={transcript?.agentPhaseFolder ? "agent" : undefined}
               />
+              {hasSeats ? (
+                <section aria-label="Transcripts" className="border-t border-border">
+                  <h3 className="section-label px-3 py-2.5">transcripts</h3>
+                  <TeamTranscripts
+                    trialId={trialId}
+                    devUserId={identity.userId}
+                    runStatus={transcript?.status}
+                    capabilities={capabilities}
+                  />
+                </section>
+              ) : null}
               <Traces
                 trialId={trialId}
                 devUserId={identity.userId}
                 rows={traces.data?.filter(
                   (row) =>
-                    row.kind !== "output-archive" && row.kind !== "output-file",
+                    row.kind !== "output-archive" && row.kind !== "output-file" &&
+                    !seatOfTrace(row.name),
                 )}
-                missingSeats={traces.isSuccess
+                shownAbove={hasSeats}
+                missingSeats={traces.data
                   ? Object.keys(detail.data?.imported?.seats ?? {}).filter(
                       (seat) => !traces.data.some((row) => seatOfTrace(row.name)?.seat === seat),
                     )
@@ -506,45 +519,6 @@ export function TrialIdentity({ trialId, taskName }: { trialId: string; taskName
   );
 }
 
-/** Download a recorded artifact and show a retryable error on failure. */
-function DownloadTrace({
-  trialId,
-  name,
-  label,
-  title,
-}: {
-  trialId: string;
-  name: string;
-  label: string;
-  title?: string;
-}) {
-  const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
-
-  return (
-    <button
-      type="button"
-      title={title}
-      disabled={state === "busy"}
-      onClick={async () => {
-        setState("busy");
-        try {
-          const file = await fetchTrialTraceDownload(trialId, name);
-          saveBlob(file.filename, file.blob);
-          setState("idle");
-        } catch {
-          setState("failed");
-        }
-      }}
-      className={cn(
-        "shrink-0 text-xs font-semibold",
-        state === "failed" ? "text-err" : "text-faint hover:text-muted",
-      )}
-    >
-      {state === "busy" ? "downloading…" : state === "failed" ? "download failed" : label}
-    </button>
-  );
-}
-
 function Absent({ title, detail }: { title: string; detail: string }) {
   return (
     <div className="m-3 rounded-[var(--radius)] border border-border-soft bg-panel p-3.5">
@@ -585,6 +559,7 @@ export function Traces({
   devUserId,
   rows,
   missingSeats = [],
+  shownAbove = false,
   isPending,
   error,
   onRetry,
@@ -596,6 +571,8 @@ export function Traces({
   rows: readonly TrialTrace[] | undefined;
   /** Seats the import recorded whose `agent/<seat>/trajectory.json` is absent. */
   missingSeats?: readonly string[];
+  /** The page shows the run's agents' transcripts above, so an empty list says nothing. */
+  shownAbove?: boolean;
   isPending: boolean;
   /** Why the list could not be read, when no earlier read of it is shown. */
   error?: Error | null;
@@ -604,6 +581,11 @@ export function Traces({
   capabilities: ModuleCapabilities;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  const none = (!rows || rows.length === 0) && missingSeats.length === 0;
+  // Review finding (this hides a failed read), shown invalid: `error` is set only with nothing
+  // read, when no seat transcript is known, so `shownAbove` is false. A failed re-read keeps
+  // everything the page had read, here as in every section.
+  if (shownAbove && none) return null;
 
   return (
     <section className="border-t border-border">
@@ -618,7 +600,7 @@ export function Traces({
           Failed to load traces: {error.message}{" "}
           <button type="button" className="text-accent underline" onClick={onRetry}>Retry</button>
         </p>
-      ) : (!rows || rows.length === 0) && missingSeats.length === 0 ? (
+      ) : none ? (
         <p className="px-3 pb-3 text-[12px] text-faint">
           This run left no readable files, or they have been cleaned up.
         </p>

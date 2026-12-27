@@ -18,6 +18,7 @@ import { transcriptViewerConfigSchema } from "@/modules/transcript-viewer/manife
 import { appears } from "@/test/events";
 import { loads, loadsSent, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
+import * as downloadLib from "@/lib/download";
 import * as trialStream from "@/data/trial-stream";
 import type { TranscriptReadState } from "@/lib/transcript-read";
 
@@ -493,7 +494,7 @@ it("names every recorded seat missing when the trial's files are gone", async ()
   expect(screen.getByText("agent/reviewer/trajectory.json")).toBeInTheDocument();
 });
 
-it("names a recorded seat whose trajectory file is absent, and lists traces when no roster was recorded", async () => {
+it("names a recorded seat whose trajectory file is absent, and offers a transcript when no roster was recorded", async () => {
   const { unmount } = renderPage(TRIAL, undefined, { imported: imported() }, null, [
     "agent/trajectory.json",
   ]);
@@ -506,7 +507,7 @@ it("names a recorded seat whose trajectory file is absent, and lists traces when
   renderPage(TRIAL, undefined, { imported: imported({ seats: {} }) }, null, [
     "agent/lead/trajectory.json",
   ]);
-  expect(await screen.findByText("agent/lead/trajectory.json")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "lead" })).toBeInTheDocument();
   expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
 });
 
@@ -519,7 +520,7 @@ it("counts a seat's trace in any step, and still names a seat with none", async 
     null,
     ["steps/two/agent/lead/trajectory.json"],
   );
-  expect(await screen.findByText("steps/two/agent/lead/trajectory.json")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "two · lead" })).toBeInTheDocument();
   expect(screen.getAllByText("trace missing")).toHaveLength(1);
   expect(screen.getByText("agent/reviewer/trajectory.json")).toBeInTheDocument();
 });
@@ -529,6 +530,20 @@ it("names no missing trace when the traces read fails", async () => {
   expect(await screen.findByText("3 / 5")).toBeInTheDocument();
   await waitFor(() => expect(page.queries.getQueryState(["trial", TRIAL, "traces", "dev-contributor"])?.status).toBe("error"));
   expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
+});
+
+it("keeps the missing trace and the transcripts it had shown when the traces are read again and fail", async () => {
+  const { lead } = imported().seats;
+  const page = renderPage(
+    TRIAL, undefined, { imported: imported({ seats: { lead, reviewer: { ...lead, role: "reviewer" } } }) }, null, ["agent/lead/trajectory.json"],
+  );
+  expect(await screen.findByText("trace missing")).toBeInTheDocument();
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("{}", { status: 500 })));
+  const key = trialStream.tracesQueryKey(TRIAL, "dev-contributor", false);
+  await act(() => page.queries.invalidateQueries({ queryKey: key }));
+  await waitFor(() => expect(page.queries.getQueryState(key)?.status).toBe("error"));
+  expect(screen.getByText("trace missing")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "lead" })).toBeInTheDocument();
 });
 
 const NO_FILES = "This run left no readable files, or they have been cleaned up.";
@@ -584,6 +599,66 @@ it("says a run left no readable files when the list read answers empty", async (
   renderPage(TRIAL, undefined, {}, null, []);
   expect(await screen.findByText(NO_FILES)).toBeInTheDocument();
   expect(screen.queryByText(/^Failed to load traces/)).toBeNull();
+});
+
+/** One agent's transcript row of a team run. */
+const seatRow = (seat: string) => ({ ...TRACE_ROW, name: `agent/${seat}/trajectory.json` });
+
+/** Answer the traces list with *rows*; *asked* keeps every address read. */
+function teamReads(rows: readonly object[], asked: string[] = []) {
+  return /** Serve *input* from *rows*. */ (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://test");
+    asked.push(url.pathname.replace(/^.*\/trials\/[^/]+/, "") + url.search);
+    if (url.pathname.endsWith("/artifacts")) return Promise.resolve(Response.json(url.searchParams.get("outputs") === "false" ? rows : []));
+    return Promise.resolve(new Response("{}", { status: 404 }));
+  };
+}
+
+it("shows an ended team run a button for each agent with download, in place of trace rows", async () => {
+  const asked: string[] = [];
+  renderPage(TRIAL, undefined, { team_members: SEATS }, null, teamReads([seatRow("agent1"), seatRow("orchestrator")], asked));
+
+  const transcripts = await screen.findByRole("region", { name: "Transcripts" });
+  const seats = within(transcripts).getByRole("group", { name: "Show the transcript of" });
+  expect(within(seats).getAllByRole("button").map((button) => button.textContent)).toEqual(["orchestrator", "agent1"]);
+  expect(asked).toContain("/artifacts?outputs=false");
+  const download = vi.spyOn(trialStream, "fetchTrialTraceDownload")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ filename: "orchestrator-trajectory.json", blob: new Blob(["{}"]) });
+  const saved = vi.spyOn(downloadLib, "saveBlob").mockImplementation(() => {});
+  await userEvent.click(within(transcripts).getByRole("button", { name: "download" }));
+  expect(download).toHaveBeenCalledWith(TRIAL, "agent/orchestrator/trajectory.json");
+  const retryBtn = await within(transcripts).findByRole("button", { name: "download failed" });
+  await userEvent.click(retryBtn);
+  await waitFor(() => expect(saved).toHaveBeenCalledWith("orchestrator-trajectory.json", expect.any(Blob)));
+  expect(within(transcripts).getByRole("button", { name: "download" })).toBeInTheDocument();
+  // Team, then the transcripts; nothing is left for Traces to list.
+  const order = [screen.getByRole("region", { name: "Team" }), seats];
+  expect(order[0]!.compareDocumentPosition(order[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(screen.queryByRole("heading", { name: "traces" })).toBeNull();
+  expect(screen.queryByText(NO_FILES)).toBeNull();
+});
+
+it("shows no transcripts and keeps the Traces 403 error when a team's traces read is refused", async () => {
+  renderPage(TRIAL, undefined, { team_members: SEATS }, null, 403);
+  expect(await screen.findByText(/Failed to load traces.*403/)).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Transcripts" })).toBeNull();
+});
+
+it("keeps a team's other traces as rows beside its agents' buttons", async () => {
+  const details = { name: "verifier/reward-details.json", kind: "reward-details", media_type: "application/json", size_bytes: 9 };
+  renderPage(TRIAL, undefined, {}, null, teamReads([seatRow("agent1"), details]));
+
+  expect(await screen.findByRole("button", { name: "agent1" })).toBeInTheDocument();
+  expect(screen.getByText("verifier/reward-details.json")).toBeInTheDocument();
+  expect(screen.queryByText("agent/agent1/trajectory.json")).toBeNull();
+});
+
+it("keeps an ordinary one-agent trial on its trace row with no team transcripts section", async () => {
+  renderPage(TRIAL, undefined, {}, null, teamReads([TRACE_ROW]));
+
+  expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Transcripts" })).toBeNull();
 });
 
 it("keeps the listed files when a later read of the list fails", async () => {
