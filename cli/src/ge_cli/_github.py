@@ -189,11 +189,14 @@ def docker(
     """Run a local Linux container with delegated Git access. Put -- before IMAGE."""
     if len(command) < 2 or command[0].startswith("-"):
         raise typer.BadParameter("Supply -- IMAGE COMMAND...")
+    cache = Path.home() / ".cache" / "general-environments" / "tmp"
+    with _errors():
+        cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (
         _errors(),
         ExitStack() as children,
         _grant(repo, secret, push) as (site, token),
-        tempfile.TemporaryDirectory(prefix="se-github-") as directory,
+        tempfile.TemporaryDirectory(prefix="se-github-", dir=cache) as directory,
     ):
         folder = Path(directory)
         folder.chmod(0o700)

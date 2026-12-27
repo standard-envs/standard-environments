@@ -5,7 +5,6 @@ import json
 import os
 import signal
 import subprocess
-import tempfile
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -40,9 +39,10 @@ ID = "4f836ef8-f701-41be-81bc-0fd787240a40"
 
 
 @pytest.fixture
-def calls(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+def calls(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[httpx.Request]:
     """Record calls across client lifetimes without opening a network connection."""
     requests: list[httpx.Request] = []
+    monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("SE_GITHUB_GRANT_FILE", raising=False)
     monkeypatch.setattr(
         _push, "load_login", lambda: _push.Login(SITE + "/api/ge", "host-key")
@@ -94,7 +94,7 @@ def test_docker(
     if flags:
         folder = tmp_path / "scratch,space"
         folder.mkdir()
-        monkeypatch.setattr(tempfile, "tempdir", str(folder))
+        monkeypatch.setenv("HOME", str(folder))
     mounts: list[Path] = []
     popen = subprocess.Popen
 
@@ -110,6 +110,9 @@ def test_docker(
         assert fields[2:] == ["dst=/run/se-github", "readonly"]
         directory = Path(fields[1].removeprefix("src="))
         mounts.append(directory)
+        assert (
+            directory.parent == Path.home() / ".cache" / "general-environments" / "tmp"
+        )
         assert directory.stat().st_mode & 0o777 == 0o700
         token = directory / "grant"
         assert token.stat().st_mode & 0o777 == 0o600
