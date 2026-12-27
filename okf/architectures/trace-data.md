@@ -61,6 +61,7 @@ sources:
   - resource: "services/api/src/ge_api/services/upload_sessions.py"
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
   - resource: "web/src/components/agent-traces.tsx"
+  - resource: "web/src/components/workflow-lane-row.tsx"
   - resource: "web/src/components/workflow-proxy-line.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-agent.tsx"
@@ -75,6 +76,7 @@ sources:
   - resource: "services/worker/src/ge_worker/trace_conversions.py"
   - resource: "services/worker/src/ge_worker/workflows/trace_conversion.py"
 covers:
+  - "web/src/components/workflow-lane-row.test.tsx"
   - "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.test.tsx"
   - "web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.test.tsx"
   - "packages/ge-core/tests/test_trace_convert.py"
@@ -967,6 +969,17 @@ press may be under way (unless the app says it sent nothing), and presses nothin
 `/tasks/workflows/{id}/runs/{runId}`, is the only level that opens `trace_run:<runId>` and the
 live session SSE stream; its header shows breadcrumbs to `Workflows`, the workflow and the lane
 while collected runs keep their back link to `Workflow refinement`.
+
+On level 2, owners and shared readers see the selected run’s save time on enabled lanes
+(STA-1718). The detail must identify the run by folder and ID and agree with the run’s lane,
+folder and exact save instant. App lanes also require the ordering match above. An import
+start takes precedence over a round. Otherwise a current round must be in that run’s history
+and match its ID, kind (`lane`), lane and folder. Missing or mismatched records leave the
+app time intact. An unknown round status adds no chip or step time.
+A waiting or skipped build leaves the plan as the step. Running, done and failed steps use
+the end time or, if absent, the start time. The row shows valid times in the viewer’s time
+zone and omits times for queued steps.
+The row keeps `Built` and `Not published` and hides `Opening the PR` on unlinked lanes.
 
 The Workflows overview shows the signed-in viewer's **CLI proxy / API keys** line even
 when every workflow is shared with them (STA-1646). On a workflow's lane list and each
