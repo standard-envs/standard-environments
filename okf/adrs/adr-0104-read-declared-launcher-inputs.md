@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0104: Read declared launcher inputs by member name"
-description: "Resolve selected fields from an exact task version's archived JSON and TOML."
+description: "Resolve selected fields and prepare private JSON and TOML copies for an exact task version."
 resource: "packages/ge-core/src/ge_core/harbor/launcher_inputs.py"
 tags: [adr, harbor, evaluations, teams]
 status: stable
@@ -13,11 +13,13 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/launch_options.py"
 covers:
   - "packages/ge-core/tests/test_launcher_inputs.py"
+  - "packages/ge-core/tests/test_launcher_input_writer.py"
 related:
   - "okf/adrs/adr-0073-committed-team-packages.md"
   - "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1691"
+  - "https://linear.app/standard-environments/issue/STA-1700"
 ---
 
 # ADR-0104: Read declared launcher inputs by member name
@@ -45,7 +47,19 @@ unreadable inputs, unequal mirrors and unbound or ill-typed fields fail the sele
 Archive or version mismatch fails before file reads. A request with no selected fields
 returns an empty result. A selection without a declaration returns no native binding.
 
-The API and VM can call the same reader on their archive views. Registration, preview
-and delivery into the disposable copy require separate integration. A successful lookup
-establishes the declared paths and stored values. Actual consumption requires evidence
-from the package's launcher.
+The preparation helper takes the verified archive and the caller's private directory.
+It resolves the selection in one copy in archive layout. The caller supplies admitted
+values and registry descriptors for the selected harness. The writer checks the
+types of selected values and applies them at the resolved locations. The authored
+command and omitted fields keep their values. An admitted null for `reasoning`
+removes that key wherever it is present, including a JSON key with a null value.
+An absent key stays absent. Other selected fields require values of their declared
+types. Selected false and zero keep their types. Each declared mirror gets the same
+bytes as its source and keeps its own mode. JSON rewrites preserve existing number
+spellings. TOML edits preserve unrelated text. A launcher with a generated mirror
+can stage it from the updated source.
+
+The helper places the completed copy at `private/content` for restoration. An empty
+selection leaves the copied files untouched. Registration, preview and launch
+integration remain separate. Actual consumption requires evidence from the package's
+launcher.

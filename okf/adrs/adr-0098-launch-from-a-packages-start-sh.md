@@ -119,9 +119,9 @@ that file, and the stored version never changes. The page writes the judge to
 `start_sh.env`, so a launch from it that names a judge is graded in place. An agent nobody changed keeps the package's CLI, model, effort and
 login.
 
-[ADR-0104](adr-0104-read-declared-launcher-inputs.md) defines the shared reader for
-external declarations of a package's JSON or TOML roster files. The launcher still
-receives changes through the ordinary member path described above.
+[ADR-0104](adr-0104-read-declared-launcher-inputs.md) defines how to read declared
+JSON or TOML roster files and prepare a private copy before package restoration.
+The launcher receives changes through the ordinary member path described above.
 
 Such a job has no `job_team_seats` rows, since only the changed agents are in its config. When
 its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's

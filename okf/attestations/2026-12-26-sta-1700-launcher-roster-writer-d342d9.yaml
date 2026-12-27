@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0104-read-declared-launcher-inputs.md"
+  by: "codex/sta-1700-launcher-roster-writer"
+  at: "2026-12-26T22:13:55.235157Z"
+  kind: reread
+  status: pass
+  method: "Read the new preparation paragraphs against launcher_inputs.py resolution, typed updates, JSON rendering, mirror replacement and final copy, and the existing repo_manifest.restore_package layout. Registration and runtime consumption were outside this reread."
+  details: "Record the writer for an isolated archive copy before package restoration."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1700-launcher-roster-writer"
+  at: "2026-12-26T22:13:57.204706Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR-0104 cross-reference against prepare_launcher_inputs, restore_package, and the ordinary writer and call in start_sh.py. Other launch behavior was outside this reread."
+  details: "Link the optional preparation helper while documenting the existing ordinary launch path."
+- note: "okf/adrs/adr-0104-read-declared-launcher-inputs.md"
+  by: "codex/sta-1700-launcher-roster-writer"
+  at: "2026-12-26T22:53:19.828893Z"
+  kind: reread
+  status: pass
+  method: "Read the revised writer paragraph against declared field presence, selected-value checks, location rendering, and mirror replacement in launcher_inputs.py. Other ADR sections were outside this reread."
+  details: "Record explicit removal of an admitted reasoning key and retained omission semantics."
