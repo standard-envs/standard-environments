@@ -63,6 +63,7 @@ interface Shape {
   failure?: string | Note | null;
   actions?: unknown[];
   comments?: readonly { id: string; state: "draft" | "sent" | "answered"; item: string | null; text: string; answer?: string | null; withheld?: string }[];
+  stages?: readonly { label: string; position: number; status: string; started_at: string | null; ended_at: string | null }[];
 }
 
 /** A round's three steps as the service writes them, none begun past the plan. */
@@ -71,7 +72,7 @@ const STAGES = ["plan", "build", "pull_request"].map((label, position) => (
 ));
 
 /** One round's document in the service's record format. */
-function roundDoc({ status = "plan_ready", texts = [planText()], points, withheld = {}, approved = null, problem = null, failure = null, actions = [commentAction()], comments = [] }: Shape = {}) {
+function roundDoc({ status = "plan_ready", stages = STAGES, texts = [planText()], points, withheld = {}, approved = null, problem = null, failure = null, actions = [commentAction()], comments = [] }: Shape = {}) {
   /** A note as the service shapes one, or none. */
   const note = (value: string | Note | null | undefined) => {
     if (!value) return null;
@@ -79,7 +80,7 @@ function roundDoc({ status = "plan_ready", texts = [planText()], points, withhel
   };
   return {
     format: 1,
-    rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-0412", status, stages: STAGES, failure: note(failure), actions: [], group: null, sources: [] }],
+    rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-0412", status, stages, failure: note(failure), actions: [], group: null, sources: [] }],
     plans: texts.length === 0 ? [] : [{
       round: ROUND,
       versions: texts.map((_, at) => ({ version: at + 1, source: at === 0 ? "draft" : "revised", at: AT, withheld: note(withheld[at + 1]) })),
@@ -1172,4 +1173,22 @@ it("hides Back to the list when refinement is not configured on the workflow", a
   expect(await screen.findByText("This page was not found.")).toBeVisible();
   expect(screen.queryByRole("link", { name: "Back to the list" })).toBeNull();
   expect(made.reads).toBe(0);
+});
+
+it("shows unconfirmed PR wording on an unapproved round plan", async () => {
+  app({
+    body: roundDoc({
+      status: "pr_opening",
+      approved: null,
+      stages: [
+        { label: "plan", position: 1, status: "done", started_at: AT, ended_at: AT },
+        { label: "build", position: 2, status: "done", started_at: AT, ended_at: AT },
+        { label: "pull_request", position: 3, status: "running", started_at: null, ended_at: null },
+      ],
+    }),
+  });
+  renderPlan();
+  expect(await screen.findByText("PR status unconfirmed")).toHaveClass("text-accent");
+  expect(screen.getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
+  expect(document.body).not.toHaveTextContent(/Opening the PR|Pull request running/);
 });

@@ -512,3 +512,44 @@ it("does not carry tracker picker ticks to another workflow with the same round 
   expect(await screen.findByRole("button", { name: AGAIN })).toBeDisabled();
   expect(pickedRows().get("lane-round")).not.toBeChecked();
 });
+
+it("shows unconfirmed PR wording on pr_opening and keeps recorded PR links intact", async () => {
+  const { Wrapper, response } = setup();
+  const base = detail();
+  const prUrl = "https://github.com/example-org/original-repo/pull/42";
+  response.body = {
+    ...base,
+    rounds: [
+      {
+        ...base.rounds[0],
+        status: "pr_opening",
+        stages: [
+          { label: "plan", position: 1, status: "done", started_at: AT, ended_at: AT },
+          { label: "build", position: 2, status: "done", started_at: AT, ended_at: AT },
+          { label: "pull_request", position: 3, status: "running", started_at: null, ended_at: null },
+        ],
+      },
+      {
+        ...base.rounds[0],
+        id: "opened-round",
+        status: "pr_opened",
+        stages: [
+          { label: "plan", position: 1, status: "done", started_at: AT, ended_at: AT },
+          { label: "build", position: 2, status: "done", started_at: AT, ended_at: AT },
+          { label: "pull_request", position: 3, status: "done", started_at: null, ended_at: AT },
+        ],
+      },
+    ],
+    tracker: [
+      { ...base.tracker[0], phase: "build", pr_url: null },
+      { ...base.tracker[0], round: "opened-round", role: "earlier", phase: "build", pr_url: prUrl },
+    ],
+  };
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+  const tracker = within(await screen.findByRole("region", { name: "Saved rounds" }));
+  expect(tracker.getByText("PR status unconfirmed")).toHaveClass("text-accent");
+  expect(tracker.getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
+  expect(tracker.getByText("PR opened")).toHaveClass("text-ok");
+  expect(tracker.getByRole("link", { name: "Open the pull request" })).toHaveAttribute("href", prUrl);
+  expect(screen.getByRole("region", { name: "Saved rounds" })).not.toHaveTextContent(/Opening the PR|Pull request running/);
+});

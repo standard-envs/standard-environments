@@ -26,9 +26,9 @@ function record(id: string, over: Record<string, unknown> = {}) {
 }
 
 /** The list's document: *rows*, each with what was typed for it. */
-function listed(rows: ReturnType<typeof record>[], { rounds = [] as object[], earlier = 0 } = {}) {
+function listed(rows: ReturnType<typeof record>[], { rounds = [] as object[], pull_requests = [] as object[], earlier = 0 } = {}) {
   const texts = rows.map(({ id }) => ({ id, goal: "", wrong: `Asked in ${id}\nsecond line`, notes: "" }));
-  return { format: 1, refinements: rows, refinement_texts: texts, rounds, pull_requests: [], earlier };
+  return { format: 1, refinements: rows, refinement_texts: texts, rounds, pull_requests, earlier };
 }
 
 type Reply = Response | Error | DOMException;
@@ -312,4 +312,25 @@ it("keeps unlinked lane wording without falling back to the workflow link on a 4
   expect(fresh.id).not.toBe("a1");
   expect(fresh.run).toMatchObject({ lane: "mac", folder: "f-nightly" });
   expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}/refine`);
+});
+
+it("shows unconfirmed PR wording for pr_opening and keeps recorded PR links", async () => {
+  const prUrl = "https://github.com/example-org/original-repo/pull/42";
+  service({
+    [PATH]: listed(
+      [record("open", { status: "started", round: "r-open" }), record("done", { status: "started", round: "r-done" })],
+      {
+        rounds: [{ id: "r-open", status: "pr_opening" }, { id: "r-done", status: "pr_opened" }],
+        pull_requests: [{ round: "r-done", url: prUrl }],
+      },
+    ),
+  });
+  renderCard({ repository: null, lane_repositories: new Map() });
+
+  const openRow = (await screen.findByText("Asked in open")).closest("li")!;
+  const doneRow = screen.getByText("Asked in done").closest("li")!;
+  expect(within(openRow).getByText("PR status unconfirmed")).toHaveClass("text-accent");
+  expect(openRow).not.toHaveTextContent("Opening the PR");
+  expect(within(doneRow).getByText("PR opened")).toHaveClass("text-ok");
+  expect(within(doneRow).getByRole("link", { name: "Pull request #42" })).toHaveAttribute("href", prUrl);
 });

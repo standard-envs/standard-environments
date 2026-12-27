@@ -267,3 +267,19 @@ it.each([
   expect(screen.queryByText("No saved refinements yet.")).toBeNull();
   expect(screen.queryByText(/refinements?, newest first/u)).toBeNull();
 });
+
+it("shows unconfirmed PR wording for pr_opening and running pull_request on Refinements cards", async () => {
+  const row = saved(1);
+  row.rounds[0].status = "pr_opening";
+  row.rounds[0].stages[1].status = "done";
+  row.rounds[0].stages[2].status = "running";
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path === "/api/ge/trace-folders") return Response.json([folder(1)]);
+    return Response.json([documentOf(row)]);
+  }));
+  renderCards();
+  const card = await screen.findByRole("article", { name: "Saved card 1" });
+  expect(within(card).getByText("PR status unconfirmed")).toHaveClass("text-accent");
+  expect(within(card).getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
+  expect(card).not.toHaveTextContent(/Opening the PR|Pull request running/);
+});
