@@ -53,8 +53,8 @@ import re
 import tomllib
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath
+from typing import Any, cast
 from uuid import UUID
 
 import pathspec
@@ -108,6 +108,7 @@ from ge_core.gcp_batch.shape import (
     parse_host_kernel_min,
     raw_host_kernel_min,
 )
+from ge_core.gcp_batch.start_sh import _write_members
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
 from ge_core.harbor.launcher_inputs import LauncherInputDeclaration
 from ge_core.harbor.source_approval import approved_team_images
@@ -863,19 +864,133 @@ async def stored_checksum(storage: ObjectStorage, archive_digest: str) -> str:
         )
 
 
+def _remap_package_entries(
+    entries: tuple[LayerEntry, ...],
+    files: Mapping[str, bytes],
+    *,
+    strict: bool = False,
+) -> tuple[tuple[LayerEntry, ...], dict[str, bytes]]:
+    """Move `team/launcher/task/*` into the task root and drop `team/launcher/*`;
+    *strict* enforces `restore_package`'s duplicate and non-directory checks."""
+    overrides = f"{LAUNCHER}/task/"
+    launcher_prefix = f"{LAUNCHER}/"
+    if not strict:
+        remapped_files = {
+            path.removeprefix(overrides): raw for path, raw in files.items()
+        }
+        remapped_entries = tuple(
+            replace(entry, path=entry.path.removeprefix(overrides))
+            for entry in entries
+            if entry.path.startswith(overrides)
+            or not entry.path.startswith(launcher_prefix)
+        )
+        return remapped_entries, remapped_files
+
+    if any(
+        entry.path == f"{LAUNCHER}/task" and not entry.directory for entry in entries
+    ):
+        raise NotADirectoryError(f"{LAUNCHER}/task")
+    base_entries = [
+        entry
+        for entry in entries
+        if entry.path != LAUNCHER and not entry.path.startswith(launcher_prefix)
+    ]
+    base_paths = {entry.path for entry in base_entries}
+    base_files = {entry.path for entry in base_entries if not entry.directory}
+    known_dirs = {
+        parent.as_posix()
+        for entry in base_entries
+        for parent in list(PurePosixPath(entry.path).parents)[:-1]
+    } | {entry.path for entry in base_entries if entry.directory}
+    restored_files = {
+        path: raw
+        for path, raw in files.items()
+        if path != LAUNCHER and not path.startswith(launcher_prefix)
+    }
+    restored_entries = list(base_entries)
+    for entry in entries:
+        if entry.directory or not entry.path.startswith(overrides):
+            continue
+        rel = entry.path[len(overrides) :]
+        if not rel or rel in base_paths or rel in known_dirs:
+            raise ValueError(f"duplicate launcher file: {PurePosixPath(rel).name}")
+        for parent in list(PurePosixPath(rel).parents)[:-1]:
+            parent_posix = parent.as_posix()
+            if parent_posix in base_files:
+                raise FileExistsError(parent_posix)
+            if parent_posix not in known_dirs:
+                restored_entries.append(LayerEntry(parent_posix, directory=True))
+                known_dirs.add(parent_posix)
+        restored_entries.append(replace(entry, path=rel))
+        base_paths.add(rel)
+        base_files.add(rel)
+        if entry.path in files:
+            restored_files[rel] = files[entry.path]
+    return tuple(restored_entries), restored_files
+
+
+async def restored_package_digest(
+    storage: ObjectStorage,
+    archive_digest: str,
+    *,
+    expected_stored_digest: str,
+    members: Mapping[str, Mapping[str, Any]] | None = None,
+) -> str | None:
+    """Harbor's lock digest for a `start_sh` package's restored copy with *members*,
+    or None when the stored archive fails version or layout checks."""
+    overrides = f"{LAUNCHER}/task/"
+    held = (f"{overrides}{name}" for name in DIGEST_FILES)
+    patterns = ("task.toml", "**/.harborignore", *DIGEST_FILES, *held)
+    async with open_bundle(storage, archive_digest, patterns) as opened:
+        return await asyncio.to_thread(
+            _restored_package_digest,
+            opened.entries,
+            opened.files,
+            expected_stored_digest,
+            members or {},
+        )
+
+
+def _restored_package_digest(
+    entries: tuple[LayerEntry, ...],
+    files: Mapping[str, bytes],
+    expected_stored_digest: str,
+    members: Mapping[str, Mapping[str, Any]],
+) -> str | None:
+    """Compute the expected VM task digest from a stored package's manifest entries."""
+    stored_tree = ManifestTree(entries, files)
+    if harbor_content_digest(stored_tree.root) != expected_stored_digest:
+        return None
+    if not (stored_tree.root / LAUNCHER / "start.sh").is_file():
+        return None
+    if "task.toml" not in files:
+        return None
+    restored_entries, restored_files = _remap_package_entries(
+        entries, files, strict=True
+    )
+    task = authored_package_task(restored_files["task.toml"])
+    if members:
+        roster_tree = ManifestTree(
+            (
+                LayerEntry("task", directory=True),
+                LayerEntry("task/task.toml", size=len(task)),
+            ),
+            {"task/task.toml": task},
+        )
+        _write_members(cast(Path, roster_tree.root), members)
+        task = roster_tree.edits.get("task/task.toml", task)
+    tree = _without_hidden(
+        ManifestTree(restored_entries, restored_files, {"task.toml": task})
+    )
+    return _outer_digest(tree.root, _manifest_file_digest(tree), ROOT_FILES)
+
+
 def _authored(
     entries: tuple[LayerEntry, ...], files: Mapping[str, bytes]
 ) -> tuple[str, str]:
     """`authored_hashes` of a stored version's *entries* and the *files* read of it."""
-    overrides = f"{LAUNCHER}/task/"
     if any(entry.path == f"{LAUNCHER}/start.sh" for entry in entries):
-        files = {path.removeprefix(overrides): raw for path, raw in files.items()}
-        entries = tuple(
-            replace(entry, path=entry.path.removeprefix(overrides))
-            for entry in entries
-            if entry.path.startswith(overrides)
-            or not entry.path.startswith(f"{LAUNCHER}/")
-        )
+        entries, files = _remap_package_entries(entries, files)
     # Review finding shown invalid: every version has a `task.toml`, as both push paths
     # refuse a bundle without one.
     task = _unstamped(authored_package_task(files["task.toml"]))

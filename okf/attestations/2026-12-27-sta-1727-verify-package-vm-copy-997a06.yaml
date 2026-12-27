@@ -1,0 +1,146 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:12.275842Z"
+  kind: reread
+  status: pass
+  method: "Read the updated paragraphs on retained_agent_provenance and _regrade_source_failure against bundles.py (_remap_package_entries, restored_package_digest, _restored_package_digest), regrade.py (PackageCopySpec, source_package_copy, expected_source_task_digest, source_agent_provenance, retained_agent_provenance), run_group_retries.py (_SourceProvenanceState, _source_provenance_state, _prefetch_source_provenance), and results.py (_agent_lock_source_job_id, _read_source_task_identity, ingest_job_result, _regrade_source_failure, _recheck_replacement); the rest of each note was not re-read."
+  details: "Documented STA-1727 in-memory start_sh package copy digest reconstruction, retry-lock PackageCopySpec snapshot check, and pre-lock _SourceTaskSnapshot with locked and post-commit identity recheck."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:12.275842Z"
+  kind: reread
+  status: pass
+  method: "Read the updated paragraphs on retained_agent_provenance and _regrade_source_failure against bundles.py (_remap_package_entries, restored_package_digest, _restored_package_digest), regrade.py (PackageCopySpec, source_package_copy, expected_source_task_digest, source_agent_provenance, retained_agent_provenance), run_group_retries.py (_SourceProvenanceState, _source_provenance_state, _prefetch_source_provenance), and results.py (_agent_lock_source_job_id, _read_source_task_identity, ingest_job_result, _regrade_source_failure, _recheck_replacement); the rest of each note was not re-read."
+  details: "Documented STA-1727 in-memory start_sh package copy digest reconstruction, retry-lock PackageCopySpec snapshot check, and pre-lock _SourceTaskSnapshot with locked and post-commit identity recheck."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0103-launcher-input-declaration.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/adrs/adr-0105-register-authored-launcher-inputs.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/architectures/task-orgs.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:30:14.144040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 17 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (dataset-loading-pipeline.md:722 covers trial id resolution; security-threat-model.md:427,666 cover start.sh logins and O_NOFOLLOW, both unchanged). Legacy _authored behavior and ordinary digest paths are unchanged; rest of each note not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:31:59.827590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 5 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (worker-loop.md:1898 refers to cost_measurement_source, unchanged). Rest of each note not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:31:59.827590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 5 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (worker-loop.md:1898 refers to cost_measurement_source, unchanged). Rest of each note not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:31:59.827590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 5 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (worker-loop.md:1898 refers to cost_measurement_source, unchanged). Rest of each note not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:31:59.827590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 5 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (worker-loop.md:1898 refers to cost_measurement_source, unchanged). Rest of each note not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent4/sta-1727-verify-package-vm-copy"
+  at: "2026-12-27T07:31:59.827590Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 5 notes for retained_agent_provenance, source_agent_provenance, lock.json, start_sh, and source-only; none describe the no-Trial start_sh package copy expected-digest check (worker-loop.md:1898 refers to cost_measurement_source, unchanged). Rest of each note not re-read."
