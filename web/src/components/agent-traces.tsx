@@ -24,6 +24,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
 import { formatRelative } from "@/lib/utils";
+import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { TraceDropZone } from "./trace-drop-zone";
 import { useWorkflowDeletion, WorkflowManage } from "./workflow-manage";
@@ -306,18 +307,25 @@ function TraceFolderRow({
     onWorkflowDeleting?.(folder.folder_id),
   );
   const [setupOpen, setSetupOpen] = useState(false);
+  useObserveQueryRefusals();
+  const client = useQueryClient();
   const key = traceKeys.folder(userId, folder.folder_id);
+  const refused = keyRefusal(client, key);
   // Review note: one read per folder, kept without a measured cost (CLAUDE.md Code 12, Evidence 4):
   // a folder's notice re-reads only that folder, and no incident has shown a caller with many folders.
   const detail = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchTraceFolder(folder.folder_id, signal),
     enabled: !deletion.deleting,
+    notifyOnChangeProps: refused ? "all" : undefined,
   });
   useLiveSubjects([liveSubject.traceFolder(deletion.deleting ? null : folder.folder_id)], key);
-  const refinement = useWorkflowRefinement(folder.folder_id, userId, !deletion.deleting && Boolean(detail.data?.refinement));
+  const data = refused ? undefined : detail.data;
+  const refinement = useWorkflowRefinement(folder.folder_id, userId, !deletion.deleting && Boolean(data?.refinement));
+  const error = detail.error ?? refused;
+  const status = error instanceof DatasetRequestError ? error.status : undefined;
   // A deleted or unshared workflow answers 404 before the list's re-read drops its row.
-  if (!deletion.deleting && detail.error instanceof DatasetRequestError && detail.error.status === 404) return null;
+  if (!deletion.deleting && status === 404) return null;
   return (
     <li aria-label={folder.name} className="px-4 py-3">
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
@@ -347,7 +355,11 @@ function TraceFolderRow({
       {deletion.deleting ? null : (
         <>
           {refinement ? <WorkflowRefinementLine refinement={refinement} /> : null}
-          {detail.isError ? (
+          {status === 401 || status === 403 ? (
+            <p role="alert" className="font-mono text-[11.5px] text-err">
+              You don&apos;t have access to this workflow.
+            </p>
+          ) : detail.isError ? (
             <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
               Could not load this workflow.
               <button type="button" className="button-secondary" onClick={() => void detail.refetch()}>
@@ -355,19 +367,19 @@ function TraceFolderRow({
               </button>
             </p>
           ) : null}
-          {detail.data?.refinement ? (
+          {data?.refinement ? (
             <WorkflowRepository
               workflowId={folder.folder_id}
               userId={userId}
-              repository={detail.data.refinement.repository}
+              repository={data.refinement.repository}
               owned={folder.owner_id === userId}
             />
           ) : null}
-          {detail.data ? (
+          {data ? (
             <WorkflowSummary
               workflowId={folder.folder_id}
               userId={userId}
-              groupCount={detail.data.groups.length}
+              groupCount={data.groups.length}
               withRefinement={Boolean(refinement)}
             />
           ) : null}

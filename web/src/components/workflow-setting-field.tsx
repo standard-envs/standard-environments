@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { agentText, AgentSettingField, type AgentDraft } from "@/components/workflow-agent-field";
 import {
@@ -16,11 +17,34 @@ import {
   type RefinementSetting,
   type SettingModel,
 } from "@/data/refinement-client";
+import { traceKeys } from "@/data/traces-client";
+import { onAccountChange } from "@/lib/early-mint";
+import { useIdentity } from "@/lib/identity";
+import * as identityStore from "@/lib/identity-store";
+import { isViewerClientRetired } from "@/lib/viewer-cache";
+import { keyRefusal } from "@/lib/zero-revocation-gate";
 
 /** Return HTTP status when *error* is an explicit 401/403/404 access refusal, else null. */
 export function accessErrorStatus(error: unknown): 401 | 403 | 404 | null {
   if (!(error instanceof DatasetRequestError)) return null;
   return error.status === 401 || error.status === 403 || error.status === 404 ? error.status : null;
+}
+
+/** Return a callback checking that *userId* still holds an active, unrefused view of *workflowId*. */
+export function useActiveFolderViewer(userId: string, workflowId: string, client?: QueryClient): () => boolean {
+  const activeClient = useQueryClient();
+  const queryClient = client ?? activeClient;
+  const { isDevelopment } = useIdentity();
+  const initialDevUserRef = useRef(isDevelopment ? identityStore.getSnapshot().userId : null);
+  const accountChangedRef = useRef(false);
+  useEffect(() => onAccountChange(() => { accountChangedRef.current = true; }), []);
+  return useCallback(() => {
+    if (isViewerClientRetired(queryClient) || accountChangedRef.current) return false;
+    if (isDevelopment && identityStore.getSnapshot().userId !== initialDevUserRef.current) return false;
+    const folderKey = traceKeys.folder(userId, workflowId);
+    if (keyRefusal(queryClient, folderKey)) return false;
+    return accessErrorStatus(queryClient.getQueryState(folderKey)?.error) === null;
+  }, [isDevelopment, queryClient, userId, workflowId]);
 }
 
 /** The types whose value is what a person typed. */

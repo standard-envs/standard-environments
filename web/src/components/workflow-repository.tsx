@@ -1,15 +1,20 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { SettingFailure } from "@/components/loop-settings-alert";
 import { useRepoSources } from "@/components/repo-imports";
 import { SourcePaths } from "@/components/source-browser";
+import { accessErrorStatus, useActiveFolderViewer } from "@/components/workflow-setting-field";
+import { DatasetRequestError } from "@/data/dataset-client";
 import { fetchRepoTree } from "@/data/repo-sources-client";
 import { traceKeys, type LinkedRepository } from "@/data/traces-client";
 import { linkWorkflowRepository, unlinkWorkflowRepository } from "@/data/workflow-runs-client";
+import { onAccountChange } from "@/lib/early-mint";
+import { isViewerClientRetired } from "@/lib/viewer-cache";
+import { recordWriteRefusal, useKeyRefusal } from "@/lib/zero-revocation-gate";
 
 /** A connected repository and the folder picked in it, "" for the whole repository. */
 interface Pick {
@@ -17,32 +22,471 @@ interface Pick {
   readonly folder: string;
 }
 
-/** The repository and folder a workflow is linked to; its owner can link, change or unlink it. */
-export function WorkflowRepository({ workflowId, userId, repository, owned, embedded = false }: {
+/** Ephemeral cross-client outcome awaiting one-time handoff to a live mounted view. */
+type PendingScopeOutcome =
+  | { readonly kind: "committed"; readonly generation: number }
+  | { readonly kind: "accessLost"; readonly error: DatasetRequestError; readonly generation: number };
+
+/** Listener registered by a mounted view; returns true only when a live client accepted the outcome. */
+type ScopeListener = (event: PendingScopeOutcome) => boolean;
+
+/** Per-scope write queue and cross-client handoff state keyed by `(userId, workflowId, lane)`. */
+interface RepositoryScope {
+  chain: Promise<void>;
+  generation: number;
+  pending: number;
+  reconciling: number;
+  unreconciled: boolean;
+  pendingOutcome: PendingScopeOutcome | null;
+  lastClientRef: WeakRef<QueryClient> | null;
+  readonly views: Set<ScopeListener>;
+}
+
+/** Mounted component callbacks held behind one `WeakRef` so in-flight writes never retain Fibers or clients. */
+interface OriginViewState {
+  mounted: boolean;
+  saving: boolean;
+  stillActive: () => boolean;
+  onAccessLost?: (error: DatasetRequestError) => void;
+  setPicking: (value: boolean) => void;
+  setSaving: (value: boolean) => void;
+  setError: (value: string | null) => void;
+}
+
+/** Per-scope write queues and cross-client delivery handles (never strongly retaining a `QueryClient`). */
+const REPO_SCOPES = new Map<string, RepositoryScope>();
+/** Active `onAccountChange` unsubscribe while at least one scope buffers a pending outcome. */
+let stopPendingAccountWatch: (() => void) | null = null;
+
+/** Drop any retired or collected client weak-ref on *scope*. */
+function releaseRetiredClientRef(scope: RepositoryScope): void {
+  const prev = scope.lastClientRef?.deref();
+  if (!prev || isViewerClientRetired(prev)) scope.lastClientRef = null;
+}
+
+/** Keep one `onAccountChange` listener only while any scope holds a buffered pending outcome. */
+function syncPendingAccountWatch(): void {
+  const hasBuffered = Array.from(REPO_SCOPES.values()).some((scope) => scope.pendingOutcome !== null);
+  if (hasBuffered && !stopPendingAccountWatch) {
+    stopPendingAccountWatch = onAccountChange(() => {
+      for (const [key, scope] of Array.from(REPO_SCOPES.entries())) {
+        scope.pendingOutcome = null;
+        pruneScope(key, scope);
+      }
+      syncPendingAccountWatch();
+    });
+  } else if (!hasBuffered && stopPendingAccountWatch) {
+    stopPendingAccountWatch();
+    stopPendingAccountWatch = null;
+  }
+}
+
+/** Drop an idle scope once no writes, reconciliations, views, unreconciled commits or pending outcomes remain. */
+function pruneScope(scopeKey: string, scope: RepositoryScope): void {
+  releaseRetiredClientRef(scope);
+  if (
+    scope.pending === 0 &&
+    scope.reconciling === 0 &&
+    !scope.unreconciled &&
+    scope.pendingOutcome === null &&
+    scope.views.size === 0 &&
+    REPO_SCOPES.get(scopeKey) === scope
+  ) {
+    REPO_SCOPES.delete(scopeKey);
+  }
+  syncPendingAccountWatch();
+}
+
+/** Return the durable scope for *(client, scopeKey)*, chaining across retired or collected clients. */
+function scopeFor(client: QueryClient, scopeKey: string): RepositoryScope {
+  const existing = REPO_SCOPES.get(scopeKey);
+  if (existing) {
+    releaseRetiredClientRef(existing);
+    const prev = existing.lastClientRef?.deref();
+    if (prev === undefined || prev === client) {
+      existing.lastClientRef = new WeakRef(client);
+      return existing;
+    }
+  }
+  const scope: RepositoryScope = {
+    chain: Promise.resolve(),
+    generation: 0,
+    pending: 0,
+    reconciling: 0,
+    unreconciled: false,
+    pendingOutcome: null,
+    lastClientRef: new WeakRef(client),
+    views: new Set(),
+  };
+  REPO_SCOPES.set(scopeKey, scope);
+  return scope;
+}
+
+/** Merge *outcome* into *current*, prioritizing `accessLost` over `committed` within the same generation. */
+function mergePendingOutcome(current: PendingScopeOutcome | null, outcome: PendingScopeOutcome): PendingScopeOutcome {
+  if (!current || outcome.generation > current.generation) return outcome;
+  if (outcome.generation < current.generation) return current;
+  return current.kind === "accessLost" && outcome.kind === "committed" ? current : outcome;
+}
+
+/** Deliver *outcome* to live views on *scope*, or buffer it until a compatible view mounts. */
+function deliverScopeOutcome(scopeKey: string, scope: RepositoryScope, outcome: PendingScopeOutcome): void {
+  let delivered = false;
+  for (const listener of Array.from(scope.views)) {
+    if (listener(outcome)) delivered = true;
+  }
+  if (delivered) {
+    if (scope.pendingOutcome && scope.pendingOutcome.generation <= outcome.generation) scope.pendingOutcome = null;
+  } else {
+    scope.pendingOutcome = mergePendingOutcome(scope.pendingOutcome, outcome);
+  }
+  pruneScope(scopeKey, scope);
+}
+
+/** Register *listener* on *scopeKey* and drain any buffered outcome into the live client's cache. */
+function registerScopeView(client: QueryClient, scopeKey: string, listener: ScopeListener): () => void {
+  const scope = scopeFor(client, scopeKey);
+  scope.views.add(listener);
+  if (scope.pendingOutcome !== null) {
+    const pending = scope.pendingOutcome;
+    scope.pendingOutcome = null;
+    if (!listener(pending)) scope.pendingOutcome = mergePendingOutcome(scope.pendingOutcome, pending);
+    syncPendingAccountWatch();
+  }
+  return /** Unregister *listener* and prune an idle scope. */ () => {
+    scope.views.delete(listener);
+    pruneScope(scopeKey, scope);
+  };
+}
+
+/** Return the typed error when a write refusal indicates lost workflow access rather than a missing source. */
+function workflowAccessLoss(error: unknown, isDelete: boolean): DatasetRequestError | null {
+  const status = accessErrorStatus(error);
+  if (!(error instanceof DatasetRequestError) || status === null) return null;
+  if (status === 401 || status === 403) return error;
+  return isDelete || error.message === "Workflow not found" ? error : null;
+}
+
+/** Persist a workflow write refusal on *client*'s folder read and any embedded settings read. */
+function persistRepositoryRefusal(
+  client: QueryClient,
+  folderKey: QueryKey,
+  settingsKey: QueryKey | undefined,
+  error: DatasetRequestError,
+): void {
+  recordWriteRefusal(client, folderKey, error, { persistWhenAbsent: true });
+  if (settingsKey) recordWriteRefusal(client, settingsKey, error, { persistWhenAbsent: true });
+}
+
+/** Return an account-change flag and stop handle whose closure captures no component or client scope. */
+function watchAccountFlag(): { readonly changed: () => boolean; readonly stop: () => void } {
+  let dirty = false;
+  const stop = onAccountChange(() => { dirty = true; });
+  return { changed: () => dirty, stop };
+}
+
+/** Enqueue one repository write at module scope so its promise chain never retains a retired `QueryClient`. */
+function enqueueRepositoryWrite(
+  queue: RepositoryScope,
+  scopeKey: string,
+  workflowId: string,
+  lane: string | undefined,
+  pick: Pick | null,
+  folderKey: QueryKey,
+  settingsKey: QueryKey | undefined,
+  originClientRef: WeakRef<QueryClient>,
+  originStateRef: WeakRef<{ current: OriginViewState }>,
+): void {
+  const generation = ++queue.generation;
+  queue.pending += 1;
+  const account = watchAccountFlag();
+  /** Return the originating `QueryClient` only while it is still live and on the same account. */
+  const liveOrigin = () => {
+    if (account.changed()) return null;
+    const origin = originClientRef.deref();
+    return origin && !isViewerClientRetired(origin) ? origin : null;
+  };
+  /** Whether this write's originating viewer is still active on the same account and client. */
+  const writeViewerActive = () => Boolean(liveOrigin() && originStateRef.deref()?.current.stillActive());
+  /** Cancel pre-commit folder reads and re-read on the live client, or hand off to a replacement client. */
+  const reconcileFolder = async () => {
+    if (account.changed()) return;
+    const outcome: PendingScopeOutcome = { kind: "committed", generation };
+    const origin = liveOrigin();
+    if (origin && writeViewerActive()) {
+      await origin.cancelQueries({ queryKey: folderKey });
+      if (account.changed() || queue.generation !== generation) return;
+      const stillLive = liveOrigin();
+      if (stillLive && writeViewerActive()) await stillLive.invalidateQueries({ queryKey: folderKey });
+      else deliverScopeOutcome(scopeKey, queue, outcome);
+    } else {
+      deliverScopeOutcome(scopeKey, queue, outcome);
+    }
+  };
+
+  const run = queue.chain
+    .catch(() => {})
+    .then(async () => {
+      if (!writeViewerActive()) {
+        if (!account.changed() && queue.generation === generation && queue.unreconciled) {
+          queue.unreconciled = false;
+          deliverScopeOutcome(scopeKey, queue, { kind: "committed", generation });
+        }
+        return;
+      }
+      try {
+        if (pick) await linkWorkflowRepository(workflowId, pick.sourceId, pick.folder, lane);
+        else await unlinkWorkflowRepository(workflowId, lane);
+        if (queue.generation !== generation) {
+          if (!account.changed()) queue.unreconciled = true;
+          return;
+        }
+        queue.unreconciled = false;
+        await reconcileFolder();
+        const state = originStateRef.deref()?.current;
+        if (state?.mounted && queue.generation === generation && writeViewerActive()) state.setPicking(false);
+      } catch (cause) {
+        const err = cause instanceof Error ? cause : new Error("Repository request failed.");
+        const lost = workflowAccessLoss(err, pick === null);
+        if (lost !== null) {
+          queue.unreconciled = false;
+          if (account.changed()) return;
+          const origin = liveOrigin();
+          if (origin) {
+            const state = originStateRef.deref()?.current;
+            if (state?.mounted) {
+              state.setPicking(false);
+              state.setError(null);
+            }
+            persistRepositoryRefusal(origin, folderKey, settingsKey, lost);
+            state?.onAccessLost?.(lost);
+          } else {
+            deliverScopeOutcome(scopeKey, queue, { kind: "accessLost", error: lost, generation });
+          }
+          return;
+        }
+        const state = originStateRef.deref()?.current;
+        if (state?.mounted && queue.generation === generation && writeViewerActive()) state.setError(err.message);
+        if (queue.generation === generation && queue.unreconciled) {
+          queue.unreconciled = false;
+          await reconcileFolder();
+        }
+      }
+    })
+    .finally(() => {
+      account.stop();
+      queue.pending = Math.max(0, queue.pending - 1);
+      if (queue.pending === 0) queue.chain = Promise.resolve();
+      const state = originStateRef.deref()?.current;
+      if (state?.mounted && queue.generation === generation) {
+        state.saving = false;
+        state.setSaving(false);
+      }
+      pruneScope(scopeKey, queue);
+    });
+  queue.chain = run;
+}
+
+/** Return *sourceId* while *sources* is loading/empty or still includes it, else "". */
+function activeSourceId(
+  sourceId: string,
+  sources: readonly { readonly source_id: string }[] | undefined,
+): string {
+  if (!sources?.length) return sourceId;
+  return sources.some((source) => source.source_id === sourceId) ? sourceId : "";
+}
+
+/** The repository and folder a workflow or explicit lane is linked to; its owner can link, change or unlink it. */
+export function WorkflowRepository({
+  workflowId,
+  userId,
+  lane,
+  repository,
+  owned,
+  embedded = false,
+  canWrite,
+  embeddedSettingsKey,
+  onAccessLost,
+}: {
   workflowId: string;
   userId: string;
+  /** Explicit lane name for lane-scoped controls; undefined for workflow-wide scope. */
+  lane?: string;
   repository: LinkedRepository | null;
   owned: boolean;
   /** Use the setting row’s label and offer Retry on failed repository reads inside the card. */
   embedded?: boolean;
+  /** Optional parent write-eligibility guard (e.g. `LoopSettingsScope.viewerStillActive`). */
+  canWrite?: () => boolean;
+  /** Optional exact settings query key to refuse alongside the folder key when embedded. */
+  embeddedSettingsKey?: QueryKey;
+  /** Optional parent handler invoked when a live mounted view records workflow access loss. */
+  onAccessLost?: (error: DatasetRequestError) => void;
+}) {
+  return (
+    <WorkflowRepositoryScope
+      key={`${userId}\n${workflowId}\n${lane ?? ""}\n${owned ? "owner" : "shared"}`}
+      workflowId={workflowId}
+      userId={userId}
+      lane={lane}
+      repository={repository}
+      owned={owned}
+      embedded={embedded}
+      canWrite={canWrite}
+      embeddedSettingsKey={embeddedSettingsKey}
+      onAccessLost={onAccessLost}
+    />
+  );
+}
+
+/** Scope-isolated owner controls and read-only display for one workflow or lane repository link. */
+function WorkflowRepositoryScope({
+  workflowId,
+  userId,
+  lane,
+  repository,
+  owned,
+  embedded,
+  canWrite,
+  embeddedSettingsKey,
+  onAccessLost,
+}: {
+  workflowId: string;
+  userId: string;
+  lane?: string;
+  repository: LinkedRepository | null;
+  owned: boolean;
+  embedded: boolean;
+  canWrite?: () => boolean;
+  embeddedSettingsKey?: QueryKey;
+  onAccessLost?: (error: DatasetRequestError) => void;
 }) {
   const [picking, setPicking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const client = useQueryClient();
-  const change = useMutation({
-    /** Save the picked link, or remove the link when nothing is picked. */
-    mutationFn: (pick: Pick | null) =>
-      pick ? linkWorkflowRepository(workflowId, pick.sourceId, pick.folder) : unlinkWorkflowRepository(workflowId),
-    /** Close the picker and read the workflow again. */
-    onSuccess: () => {
-      setPicking(false);
-      return client.invalidateQueries({ queryKey: traceKeys.folder(userId, workflowId) });
-    },
+  const folderKey = useMemo(() => traceKeys.folder(userId, workflowId), [userId, workflowId]);
+  const folderRefused = useKeyRefusal(folderKey);
+  const scopeKey = `${userId}\n${workflowId}\n${lane ?? ""}`;
+  const folderViewerActive = useActiveFolderViewer(userId, workflowId, client);
+  const folderViewerActiveRef = useRef(folderViewerActive);
+  const ownedRef = useRef(owned);
+  const stillActive = useCallback(
+    () => ownedRef.current && folderViewerActive() && (canWrite ? canWrite() : true),
+    [canWrite, folderViewerActive],
+  );
+  const originRef = useRef<OriginViewState>({
+    mounted: true,
+    saving: false,
+    stillActive,
+    onAccessLost,
+    setPicking,
+    setSaving,
+    setError,
   });
+  useLayoutEffect(() => {
+    ownedRef.current = owned;
+    folderViewerActiveRef.current = folderViewerActive;
+    originRef.current.stillActive = stillActive;
+    originRef.current.onAccessLost = onAccessLost;
+    originRef.current.setPicking = setPicking;
+    originRef.current.setSaving = setSaving;
+    originRef.current.setError = setError;
+  }, [folderViewerActive, onAccessLost, owned, stillActive]);
+
+  useLayoutEffect(() => {
+    const origin = originRef.current;
+    origin.mounted = true;
+    const clientRef = new WeakRef(client);
+    /** Cancel any pre-commit folder read and re-read on this live client, handing off if retired. */
+    const reconcileCommitted = (scope: RepositoryScope, outcome: PendingScopeOutcome) => {
+      const account = watchAccountFlag();
+      scope.reconciling += 1;
+      const current = clientRef.deref();
+      if (!current || isViewerClientRetired(current)) {
+        account.stop();
+        scope.reconciling = Math.max(0, scope.reconciling - 1);
+        deliverScopeOutcome(scopeKey, scope, outcome);
+        return;
+      }
+      void current.cancelQueries({ queryKey: folderKey })
+        .then(() => {
+          if (account.changed() || scope.generation !== outcome.generation) return;
+          const live = clientRef.deref();
+          if (!live || isViewerClientRetired(live)) {
+            deliverScopeOutcome(scopeKey, scope, outcome);
+            return;
+          }
+          if (folderViewerActiveRef.current()) void live.invalidateQueries({ queryKey: folderKey });
+        })
+        .catch(() => {})
+        .finally(() => {
+          account.stop();
+          scope.reconciling = Math.max(0, scope.reconciling - 1);
+          pruneScope(scopeKey, scope);
+        });
+    };
+
+    /** Accept a cross-client handoff and persist any refusal into this client's refusal cache. */
+    const onScopeEvent: ScopeListener = (event) => {
+      const live = clientRef.deref();
+      if (!origin.mounted || !live || isViewerClientRetired(live)) return false;
+      if (event.kind === "accessLost") {
+        setPicking(false);
+        setError(null);
+        persistRepositoryRefusal(live, folderKey, embeddedSettingsKey, event.error);
+        origin.onAccessLost?.(event.error);
+        return true;
+      }
+      if (!folderViewerActiveRef.current()) return true;
+      const scope = REPO_SCOPES.get(scopeKey);
+      if (scope) reconcileCommitted(scope, event);
+      return true;
+    };
+    const unregisterView = registerScopeView(client, scopeKey, onScopeEvent);
+    return () => {
+      origin.mounted = false;
+      unregisterView();
+    };
+  }, [client, embeddedSettingsKey, folderKey, scopeKey]);
+
+  /** Enqueue one link or unlink write on this scope's serialized queue without retaining retired clients. */
+  const submit = useCallback((pick: Pick | null) => {
+    if (originRef.current.saving || !stillActive()) return;
+    originRef.current.saving = true;
+    setSaving(true);
+    setError(null);
+    enqueueRepositoryWrite(
+      scopeFor(client, scopeKey),
+      scopeKey,
+      workflowId,
+      lane,
+      pick,
+      folderKey,
+      embeddedSettingsKey,
+      new WeakRef(client),
+      new WeakRef(originRef),
+    );
+  }, [client, embeddedSettingsKey, folderKey, lane, scopeKey, stillActive, workflowId]);
+
   /** Open or close the picker, dropping what a failed save said. */
   const togglePicker = () => {
     setPicking(!picking);
-    if (change.isError) change.reset();
+    if (error) setError(null);
   };
+
+  const folderAccessErr = accessErrorStatus(folderRefused);
+  if (folderAccessErr !== null) {
+    return (
+      <div className={embedded ? "space-y-2" : "mb-2 space-y-2"}>
+        <SettingFailure
+          field="Target"
+          text={folderAccessErr === 404 ? "This workflow was not found." : "You don't have access to this workflow."}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className={embedded ? "space-y-2" : "mb-2 space-y-2"}>
       <div className="flex flex-wrap items-center gap-2 text-[12px]">
@@ -52,7 +496,9 @@ export function WorkflowRepository({ workflowId, userId, repository, owned, embe
             {repository.full_name} · {repository.folder || "whole repository"}
           </span>
         ) : (
-          <span className="font-mono text-[11px] text-faint">None linked.</span>
+          <span className="font-mono text-[11px] text-faint">
+            {lane !== undefined ? "None linked for this lane." : "None linked."}
+          </span>
         )}
         {owned ? (
           <button type="button" className="button-secondary" aria-expanded={picking} onClick={togglePicker}>
@@ -61,19 +507,19 @@ export function WorkflowRepository({ workflowId, userId, repository, owned, embe
           </button>
         ) : null}
         {owned && repository ? (
-          <button type="button" className="button-secondary" disabled={change.isPending} onClick={/** Remove the link. */ () => change.mutate(null)}>
+          <button type="button" className="button-secondary" disabled={saving} onClick={/** Remove the link. */ () => submit(null)}>
             Unlink
           </button>
         ) : null}
       </div>
-      {change.isError ? <SettingFailure field="Target" text={change.error.message} /> : null}
+      {error ? <SettingFailure field="Target" text={error} /> : null}
       {picking ? (
         <RepositoryPicker
           userId={userId}
           linkedSourceId={repository?.source_id ?? ""}
           embedded={embedded}
-          saving={change.isPending}
-          onPick={change.mutate}
+          saving={saving}
+          onPick={submit}
         />
       ) : null}
     </div>
@@ -91,11 +537,12 @@ function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: 
   const selectId = useId();
   const [sourceId, setSourceId] = useState(linkedSourceId);
   const sources = useRepoSources();
+  const selectedSourceId = activeSourceId(sourceId, sources.data);
   const tree = useQuery({
-    queryKey: ["repo-source-tree", userId, sourceId],
+    queryKey: ["repo-source-tree", userId, selectedSourceId],
     /** Read the files at the default branch's newest commit. */
-    queryFn: ({ signal }) => fetchRepoTree(sourceId, signal),
-    enabled: sourceId !== "",
+    queryFn: ({ signal }) => fetchRepoTree(selectedSourceId, signal),
+    enabled: selectedSourceId !== "" && (sources.data === undefined || sources.data.length > 0),
   });
   const sourceError = sources.isError && (embedded || !sources.data) ? (
     <SettingFailure text="Could not load your repositories." onRetry={embedded ? () => void sources.refetch() : undefined} />
@@ -125,7 +572,7 @@ function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: 
         <label htmlFor={selectId}>Connected repository</label>
         <select
           id={selectId}
-          value={sourceId}
+          value={selectedSourceId}
           onChange={/** Show the folders of the chosen repository. */ (event) => setSourceId(event.target.value)}
           className="rounded border border-border bg-elev px-2 py-1"
         >
@@ -137,8 +584,8 @@ function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: 
         <button
           type="button"
           className="button-secondary"
-          disabled={sourceId === "" || saving}
-          onClick={/** Link all of the repository. */ () => onPick({ sourceId, folder: "" })}
+          disabled={selectedSourceId === "" || saving}
+          onClick={/** Link all of the repository. */ () => onPick({ sourceId: selectedSourceId, folder: "" })}
         >
           Use the whole repository
         </button>
@@ -151,7 +598,7 @@ function RepositoryPicker({ userId, linkedSourceId, embedded, saving, onPick }: 
           GitHub lists only part of a repository this large, so no folder can be picked. You can use the whole repository.
         </p>
       ) : tree.data ? (
-        <SourcePaths key={sourceId} tree={tree.data} onSelectFolder={/** Link this folder, unless a link is already being saved. */ (folder) => saving || onPick({ sourceId, folder })} />
+        <SourcePaths key={selectedSourceId} tree={tree.data} onSelectFolder={/** Link this folder, unless a link is already being saved. */ (folder) => saving || onPick({ sourceId: selectedSourceId, folder })} />
       ) : null}
     </div>
   );

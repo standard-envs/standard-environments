@@ -1,7 +1,7 @@
 "use client";
 
 import { hashKey, partialMatchKey, type Query, type QueryCacheNotifyEvent, type QueryClient, type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { accessFailure } from "./benchmark-query";
 import { useZeroReadRevokedAt } from "./zero-reads";
@@ -189,15 +189,39 @@ export function observeQueryCacheRefusals(client: QueryClient): void {
   answersOf(client);
 }
 
-/** Apply a denied write to its exact read, after cancellation restores any pre-fetch snapshot. */
-export function recordWriteRefusal(client: QueryClient, queryKey: QueryKey, error: Error): void {
+/** Apply a denied write to its exact read, optionally recording an absent key without creating a Query. */
+export function recordWriteRefusal(
+  client: QueryClient,
+  queryKey: QueryKey,
+  error: Error,
+  options?: { readonly persistWhenAbsent?: boolean },
+): void {
   if (!accessFailure(error)) return;
   const filters = { queryKey, exact: true };
   const cached = client.getQueryCache().find(filters);
-  if (!cached) return;
-  observeQueryCacheRefusals(client);
-  void client.cancelQueries(filters);
-  cached.setState({ data: undefined, dataUpdatedAt: 0, status: "error", error });
+  if (!cached && !options?.persistWhenAbsent) return;
+  const answers = answersOf(client);
+  if (cached) {
+    void client.cancelQueries(filters);
+    cached.setState({ data: undefined, dataUpdatedAt: 0, status: "error", error });
+    return;
+  }
+  const keyHash = hashKey(queryKey);
+  answers.delete(keyHash);
+  answers.set(keyHash, { queryKey, refusal: error });
+  notifyRefusalListeners(client, keyHash);
+}
+
+/** Subscribe to the newest explicit 401/403/404 refusal on *queryKey* until a REST success lifts it. */
+export function useKeyRefusal(queryKey: QueryKey, enabled = true): unknown {
+  const queryClient = useQueryClient();
+  const keyHash = hashKey(queryKey);
+  const subscribe = useCallback(
+    (onStoreChange: () => void) => (enabled ? subscribeRefusal(queryClient, keyHash, onStoreChange) : () => {}),
+    [enabled, keyHash, queryClient],
+  );
+  const snapshot = () => (enabled ? keyRefusal(queryClient, queryKey) : undefined);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
 /** Record the active QueryClient's refusals once a reader of them mounts. */

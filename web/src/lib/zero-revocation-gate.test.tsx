@@ -9,7 +9,14 @@ import { customBenchmarkKeys } from "@/data/custom-benchmark-keys";
 import { useCustomBenchmarkMembers } from "@/data/custom-benchmark-members-hooks";
 import * as customApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
-import { isQueryAccessRefused, isQueryScopeAccessRefused, keyRefusal, observeQueryCacheRefusals, recordWriteRefusal } from "@/lib/zero-revocation-gate";
+import {
+  isQueryAccessRefused,
+  isQueryScopeAccessRefused,
+  keyRefusal,
+  observeQueryCacheRefusals,
+  recordWriteRefusal,
+  useKeyRefusal,
+} from "@/lib/zero-revocation-gate";
 
 const zeroMocks = vi.hoisted(/** Create hoisted Zero member mocks for revocation gate tests. */ () => ({
   canonicalPage: vi.fn(),
@@ -1105,6 +1112,63 @@ it("applies a settings write denial to a cold read without creating absent queri
   expect(keyRefusal(client, queryKey)).toBe(denied);
   await client.fetchQuery({ queryKey, queryFn: () => ({ workflow: [], lane: [] }) });
   expect(keyRefusal(client, queryKey)).toBeUndefined();
+});
+
+it("persists an opt-in absent write refusal without creating a QueryCache entry and wakes useKeyRefusal until REST 200", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryKey = ["trace-folder", "alice", "wf-absent"];
+  const denied = new datasetApi.DatasetRequestError("Denied", 403);
+
+  /** Render the current refusal status from `useKeyRefusal`. */
+  function Probe() {
+    const refused = useKeyRefusal(queryKey);
+    const status = refused instanceof datasetApi.DatasetRequestError ? refused.status : "ok";
+    return <span data-testid="refusal">{String(status)}</span>;
+  }
+
+  const view = render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByTestId("refusal")).toHaveTextContent("ok");
+
+  act(() => {
+    recordWriteRefusal(client, queryKey, denied, { persistWhenAbsent: true });
+  });
+  expect(client.getQueryState(queryKey)).toBeUndefined();
+  expect(keyRefusal(client, queryKey)).toBe(denied);
+  expect(screen.getByTestId("refusal")).toHaveTextContent("403");
+
+  // Manual cache patch and subsequent 503 must not lift the opt-in refusal, including across remounts.
+  act(() => {
+    client.setQueryData(queryKey, { folder_id: "wf-absent" });
+  });
+  expect(keyRefusal(client, queryKey)).toBe(denied);
+  expect(screen.getByTestId("refusal")).toHaveTextContent("403");
+
+  await client.fetchQuery({
+    queryKey,
+    staleTime: 0,
+    queryFn: async () => {
+      throw new datasetApi.DatasetRequestError("Unavailable", 503);
+    },
+  }).catch(() => undefined);
+  view.unmount();
+
+  render(
+    <QueryClientProvider client={client}>
+      <Probe />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByTestId("refusal")).toHaveTextContent("403");
+
+  // Only a real post-refusal REST 200 lifts the refusal and updates the subscriber.
+  await act(async () => {
+    await client.fetchQuery({ queryKey, staleTime: 0, queryFn: async () => ({ folder_id: "wf-absent" }) });
+  });
+  expect(keyRefusal(client, queryKey)).toBeUndefined();
+  expect(screen.getByTestId("refusal")).toHaveTextContent("ok");
 });
 
 it("keeps a refused read and its scope refused through a cache write, until a read is answered", async () => {

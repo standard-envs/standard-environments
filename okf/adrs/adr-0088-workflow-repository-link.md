@@ -40,8 +40,8 @@ decision 6 says. Updated on 2026-12-26 for
 [STA-1619](https://linear.app/standard-environments/issue/STA-1619)) to add explicit
 per-lane link storage (`workflow_lane_repositories`) and exact-scope lookup behind the
 existing services. STA-1637 wires the API, admission, custom-start form and repository
-status messages. STA-1638 carries the scope through the hosted adapter and STA-1639
-adds the lane link controls.
+status messages. STA-1638 carries the scope through the hosted adapter. STA-1639 adds
+owner lane link, change and clear controls and read-only viewer display in Loop settings.
 
 ## Context
 

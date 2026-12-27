@@ -533,7 +533,7 @@ it("uses the service's effective default placeholder on Codex workflow planners 
   expect(planners).toHaveAttribute("placeholder", "0");
 });
 
-it("does not fall back to the workflow's repository on an unlinked lane or let a lane edit the workflow link", async () => {
+it("keeps an unlinked lane on its own Link a repository control without falling back to the workflow link", async () => {
   stubService(
     serviceDoc({
       lane: "control-plane",
@@ -554,7 +554,8 @@ it("does not fall back to the workflow's repository on an unlinked lane or let a
   expect(within(target).getByText("None linked for this lane.")).toBeInTheDocument();
   expect(within(target).queryByText(/acme\/toolkit/)).toBeNull();
   expect(within(target).queryByText("Workflow's")).toBeNull();
-  expect(within(target).queryByRole("button", { name: /Link|Change|Unlink/ })).toBeNull();
+  expect(within(target).getByRole("button", { name: "Link a repository" })).toBeInTheDocument();
+  expect(within(target).queryByRole("button", { name: /Change|Unlink/ })).toBeNull();
   expect(screen.getByText("Empty fields use settings from Rex lanes, except Target.")).toBeVisible();
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
@@ -3517,7 +3518,7 @@ it("delivers one unified late-batch outcome across ViewerQueryClient replacement
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("reads explicit lane_repositories read-only for lane summary and Target row without workflow fallback or picker crossover", async () => {
+it("uses explicit lane_repositories for lane summary and owner Target controls while keeping shared readers read-only and blocking workflow fallback or picker crossover", async () => {
   const user = userEvent.setup();
   const wfRepo = { source_id: "src-wf", full_name: "acme/workflow-repo", folder: "wf", linked_at: "2026-12-26T00:00:00Z" };
   const laneRepo = { source_id: "src-lane", full_name: "acme/lane-repo", folder: "skills", linked_at: "2026-12-26T00:00:00Z" };
@@ -3545,7 +3546,9 @@ it("reads explicit lane_repositories read-only for lane summary and Target row w
   toggle("Loop settings for mac");
   const laneTarget = within(laneSection).getByRole("group", { name: "Target" });
   expect(within(laneTarget).getByText("acme/lane-repo · skills")).toBeVisible();
-  expect(within(laneTarget).queryByRole("button")).toBeNull();
+  expect(within(laneTarget).queryByLabelText("Connected repository")).toBeNull();
+  expect(within(laneTarget).getByRole("button", { name: "Change" })).toBeVisible();
+  expect(within(laneTarget).getByRole("button", { name: "Unlink" })).toBeVisible();
   view.unmount();
 
   // Shared viewer with source_id: null sees the lane's explicit whole-repository link read-only.

@@ -13,6 +13,7 @@ import {
   AgentSettingsRows,
   choiceLabel,
   SettingRow,
+  useActiveFolderViewer,
   type AgentTarget,
   type LocalAgent,
   type SettingPlace,
@@ -22,13 +23,10 @@ import { DatasetRequestError } from "@/data/dataset-client";
 import { DEFAULT_LOOP_SETTINGS } from "@/data/loop-settings-defaults";
 import { agentSettingOf, fetchRefinementSettings, refinementKeys, saveRefinementSetting, type AgentPick, type SettingChoice } from "@/data/refinement-client";
 import { repositoryForLane, traceKeys, type LinkedRepository, type TraceFolderDetail } from "@/data/traces-client";
-import { onAccountChange } from "@/lib/early-mint";
-import { useIdentity } from "@/lib/identity";
-import * as identityStore from "@/lib/identity-store";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { SITE_NAME } from "@/lib/site";
 import { isViewerClientRetired } from "@/lib/viewer-cache";
-import { keyRefusal, recordWriteRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
+import { keyRefusal, recordWriteRefusal, useKeyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 /** Per-scope save coordinator shared across remounts of the same viewer, workflow and lane. */
 interface ScopeCoordinator {
@@ -218,7 +216,9 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   const scopeKey = `${userId}\n${workflowId}\n${lane ?? ""}`;
   const key = refinementKeys.settings(userId, workflowId);
   const settingsKey = useMemo(() => [...refinementKeys.settings(userId, workflowId), lane ?? ""], [userId, workflowId, lane]);
+  const folderKey = useMemo(() => traceKeys.folder(userId, workflowId), [userId, workflowId]);
   const settingsRefused = serviceOn ? keyRefusal(client, settingsKey) : undefined;
+  const folderRefused = useKeyRefusal(folderKey, serviceOn);
   const settings = useQuery({
     queryKey: settingsKey,
     queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane, signal),
@@ -233,7 +233,8 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   );
 
   const settingsAccessErr = serviceOn ? accessErrorStatus(settings.error) ?? accessErrorStatus(settingsRefused) : null;
-  const accessLost = settingsAccessErr !== null;
+  const folderAccessErr = serviceOn ? accessErrorStatus(folderRefused) : null;
+  const accessLost = settingsAccessErr !== null || folderAccessErr !== null;
   const accessLostRef = useRef(accessLost);
   const openingRepairHandled = useRef(false);
   const openingReadSucceeded = settings.isSuccess && settings.isFetchedAfterMount;
@@ -246,16 +247,14 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
 
   const timersRef = useRef<Record<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>>({});
   const mountedRef = useRef(true);
-  const { isDevelopment } = useIdentity();
-  const initialDevUserRef = useRef(isDevelopment ? identityStore.getSnapshot().userId : null);
-  const accountChangedRef = useRef(false);
+  const folderViewerActive = useActiveFolderViewer(userId, workflowId, client);
   const [status, setStatus] = useState<string>(() => (serviceOn ? (statusOf(coordinatorFor(client, scopeKey), false) ?? "") : ""));
   const [, setPendingAgent] = useState<LocalAgent>(() => (serviceOn ? coordinatorFor(client, scopeKey).pendingAgent : {}));
   const [interrupted, setInterrupted] = useState<boolean>(
     () => serviceOn && Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted),
   );
   // Target uses app-owned repository links strictly at the requested scope (never falling back to workflow).
-  const scopeRepository = serviceOn ? (lane ? repositoryForLane(folder.refinement, lane) : (folder.refinement?.repository ?? null)) : null;
+  const scopeRepository = serviceOn ? (lane !== undefined ? repositoryForLane(folder.refinement, lane) : (folder.refinement?.repository ?? null)) : null;
   const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(() => !scopeRepository || interrupted);
 
@@ -280,30 +279,19 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   const refuseSettings = useCallback((error: DatasetRequestError) => {
     accessLostRef.current = true;
     dropPendingTimers();
-    recordWriteRefusal(client, settingsKey, error);
+    recordWriteRefusal(client, settingsKey, error, { persistWhenAbsent: true });
   }, [client, dropPendingTimers, settingsKey]);
 
   /** Whether this scope's viewer still owns an enabled, accessible workflow on a live query client. */
   const viewerStillActive = useCallback(() => {
-    if (
-      !serviceOn ||
-      accessLostRef.current ||
-      keyRefusal(client, settingsKey) ||
-      !canKeepWriting(userId) ||
-      isViewerClientRetired(client) ||
-      accountChangedRef.current
-    ) {
-      return false;
-    }
-    if (isDevelopment && identityStore.getSnapshot().userId !== initialDevUserRef.current) return false;
-    const folderKey = traceKeys.folder(userId, workflowId);
-    if (keyRefusal(client, folderKey)) return false;
-    const folderErr = client.getQueryState(folderKey)?.error;
-    if (folderErr instanceof DatasetRequestError && (folderErr.status === 401 || folderErr.status === 403 || folderErr.status === 404)) {
-      return false;
-    }
-    return true;
-  }, [canKeepWriting, client, isDevelopment, serviceOn, settingsKey, userId, workflowId]);
+    return (
+      serviceOn &&
+      !accessLostRef.current &&
+      !keyRefusal(client, settingsKey) &&
+      canKeepWriting(userId) &&
+      folderViewerActive()
+    );
+  }, [canKeepWriting, client, folderViewerActive, serviceOn, settingsKey, userId]);
 
   /** Recompute the in-card status line, optimistic agent pick and outer interruption banner. */
   const refreshStatus = useCallback((savedNow: boolean) => {
@@ -317,7 +305,6 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
 
   useEffect(() => {
     mountedRef.current = true;
-    const unsubscribeAccount = onAccountChange(() => { accountChangedRef.current = true; });
     const scope = coordinatorFor(client, scopeKey);
     scope.listeners.add(refreshStatus);
     const life = lifecycleFor(scopeKey);
@@ -349,7 +336,6 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
     life.views.add(onLateOutcome);
     return () => {
       mountedRef.current = false;
-      unsubscribeAccount();
       scope.listeners.delete(refreshStatus);
       life.views.delete(onLateOutcome);
       pruneLifecycle(scopeKey);
@@ -622,10 +608,18 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
       <div className="min-w-0 space-y-1">
         {!serviceOn ? (
           <span className="font-mono text-[11px] text-faint">—</span>
-        ) : lane && !scopeRepository ? (
-          <span className="font-mono text-[11px] text-faint">None linked for this lane.</span>
         ) : (
-          <WorkflowRepository workflowId={workflowId} userId={userId} repository={scopeRepository} owned={owned && !lane} embedded />
+          <WorkflowRepository
+            workflowId={workflowId}
+            userId={userId}
+            lane={lane}
+            repository={scopeRepository}
+            owned={owned}
+            embedded
+            canWrite={viewerStillActive}
+            embeddedSettingsKey={settingsKey}
+            onAccessLost={refuseSettings}
+          />
         )}
         {targetSetting?.help ? <p className="text-[11px] text-muted">{targetSetting.help}</p> : null}
       </div>
@@ -695,9 +689,13 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
           {accessLost ? (
             <Failure
               text={
-                settingsAccessErr === 404
-                  ? "Loop settings were not found."
-                  : "You don't have access to these settings."
+                settingsAccessErr !== null
+                  ? settingsAccessErr === 404
+                    ? "Loop settings were not found."
+                    : "You don't have access to these settings."
+                  : folderAccessErr === 404
+                    ? "This workflow was not found."
+                    : "You don't have access to this workflow."
               }
             />
           ) : serviceOn && settings.isError ? (
