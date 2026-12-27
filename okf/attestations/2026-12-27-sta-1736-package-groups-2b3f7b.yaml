@@ -1,0 +1,154 @@
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:49:37.127374Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package sections against RunGroupLaunchRequest.package_job, require_package_selection, resolve_run_group_sandboxes, resolve_start_sh_launch, _resolve_package_group, _fan_out_group, finalize_run_group, start_sh_retry_refusal and _create_run_group_attempt_replacement. The rest of each note was not re-read."
+  details: "Document the version-keyed Batch package group and shared individual admission and retries."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:49:37.127374Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package sections against RunGroupLaunchRequest.package_job, require_package_selection, resolve_run_group_sandboxes, resolve_start_sh_launch, _resolve_package_group, _fan_out_group, finalize_run_group, start_sh_retry_refusal and _create_run_group_attempt_replacement. The rest of each note was not re-read."
+  details: "Document the version-keyed Batch package group and shared individual admission and retries."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:49:38.908598Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package guidance against the import-from-github seed paragraph, landing llms.txt wording, RunGroupLaunchRequest and group admission and fan-out. The rest of each note was not re-read."
+  details: "Add the benchmark package API contract to the existing package guidance."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:49:38.908598Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package guidance against the import-from-github seed paragraph, landing llms.txt wording, RunGroupLaunchRequest and group admission and fan-out. The rest of each note was not re-read."
+  details: "Add the benchmark package API contract to the existing package guidance."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:49:40.647495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for start.sh, package launcher and resolve_start_sh_launch. The main VM match describes the Zero deployment bootstrap. The notes were not re-read."
+  details: "Package launcher selection is explicit in benchmark groups. Existing campaign, human review, Task QA and deployment workflows keep their existing entry points."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:49:40.647495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for start.sh, package launcher and resolve_start_sh_launch. The main VM match describes the Zero deployment bootstrap. The notes were not re-read."
+  details: "Package launcher selection is explicit in benchmark groups. Existing campaign, human review, Task QA and deployment workflows keep their existing entry points."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:49:40.647495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for start.sh, package launcher and resolve_start_sh_launch. The main VM match describes the Zero deployment bootstrap. The notes were not re-read."
+  details: "Package launcher selection is explicit in benchmark groups. Existing campaign, human review, Task QA and deployment workflows keep their existing entry points."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:49:40.647495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for start.sh, package launcher and resolve_start_sh_launch. The main VM match describes the Zero deployment bootstrap. The notes were not re-read."
+  details: "Package launcher selection is explicit in benchmark groups. Existing campaign, human review, Task QA and deployment workflows keep their existing entry points."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:49:40.647495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for start.sh, package launcher and resolve_start_sh_launch. The main VM match describes the Zero deployment bootstrap. The notes were not re-read."
+  details: "Package launcher selection is explicit in benchmark groups. Existing campaign, human review, Task QA and deployment workflows keep their existing entry points."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:49:40.647495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for start.sh, package launcher and resolve_start_sh_launch. The main VM match describes the Zero deployment bootstrap. The notes were not re-read."
+  details: "Package launcher selection is explicit in benchmark groups. Existing campaign, human review, Task QA and deployment workflows keep their existing entry points."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T16:52:10.282077Z"
+  kind: reread
+  status: pass
+  method: "Read Admission, replay and retry against start_sh_retry_refusal, the native retry branches of retry_agent_job and _create_run_group_attempt_replacement, and freeze_launcher_seats. The rest of the note was not re-read."
+  details: "Document package retry authority and fresh gateway routes for individual and grouped agents."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T17:25:42.107686Z"
+  kind: reread
+  status: pass
+  method: "After integrating STA-1727 and the discovery change, read the package group guidance and conflict resolution against plan_lineups, resolve_start_sh_launch, _target_representative_job_subquery, judge_selectors_for_jobs and the package regrade source path. The rest of these notes was not re-read."
+  details: "Retain stored-wrapper discovery, document the group judge projection and give package grids the one-lineup guidance."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T17:25:42.107686Z"
+  kind: reread
+  status: pass
+  method: "After integrating STA-1727 and the discovery change, read the package group guidance and conflict resolution against plan_lineups, resolve_start_sh_launch, _target_representative_job_subquery, judge_selectors_for_jobs and the package regrade source path. The rest of these notes was not re-read."
+  details: "Retain stored-wrapper discovery, document the group judge projection and give package grids the one-lineup guidance."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T18:49:43.615320Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package group and rerun sections against finalize_run_group, _comparison_dataset_images, require_newer_version_launch, newer_version_task_ids, checked_selection and the retry-and-rerun-package guide block. The rest of these notes was not re-read."
+  details: "Use the persisted in-place placement to omit unused dataset image identities and apply the same newer-version rule to rerun requests and offers."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T18:49:43.615320Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package group and rerun sections against finalize_run_group, _comparison_dataset_images, require_newer_version_launch, newer_version_task_ids, checked_selection and the retry-and-rerun-package guide block. The rest of these notes was not re-read."
+  details: "Use the persisted in-place placement to omit unused dataset image identities and apply the same newer-version rule to rerun requests and offers."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T18:49:43.615320Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package group and rerun sections against finalize_run_group, _comparison_dataset_images, require_newer_version_launch, newer_version_task_ids, checked_selection and the retry-and-rerun-package guide block. The rest of these notes was not re-read."
+  details: "Use the persisted in-place placement to omit unused dataset image identities and apply the same newer-version rule to rerun requests and offers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T18:49:43.615320Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package group and rerun sections against finalize_run_group, _comparison_dataset_images, require_newer_version_launch, newer_version_task_ids, checked_selection and the retry-and-rerun-package guide block. The rest of these notes was not re-read."
+  details: "Use the persisted in-place placement to omit unused dataset image identities and apply the same newer-version rule to rerun requests and offers."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T18:49:45.666562Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for start.sh, newer_version_task_ids, Use latest version, dataset image identities and fingerprint. The Analyze match concerns its aggregate columns. The notes were not re-read."
+  details: "The custom benchmark note changes the package group rerun offer and the affected run details."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T18:49:45.666562Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for start.sh, newer_version_task_ids, Use latest version, dataset image identities and fingerprint. The Analyze match concerns its aggregate columns. The notes were not re-read."
+  details: "The custom benchmark note changes the package group rerun offer and the affected run details."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T18:49:45.666562Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for start.sh, newer_version_task_ids, Use latest version, dataset image identities and fingerprint. The Analyze match concerns its aggregate columns. The notes were not re-read."
+  details: "The custom benchmark note changes the package group rerun offer and the affected run details."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T19:35:24.716392Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package group paragraphs and the matching import guide block against resolve_run_group_sandboxes, resolve_sandbox, _resolve_sandbox, GroupImageBudget.charge_task and the submit_group fan-out order. The rest of each note was not re-read."
+  details: "Package requests apply the existing group image ledger to each task, including attempted site grading that falls back to package grading."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T19:35:24.716392Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package group paragraphs and the matching import guide block against resolve_run_group_sandboxes, resolve_sandbox, _resolve_sandbox, GroupImageBudget.charge_task and the submit_group fan-out order. The rest of each note was not re-read."
+  details: "Package requests apply the existing group image ledger to each task, including attempted site grading that falls back to package grading."

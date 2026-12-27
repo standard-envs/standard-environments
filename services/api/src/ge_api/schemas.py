@@ -135,7 +135,7 @@ from ge_core.models.self_hosted import (
     ServerKind,
     validate_public_base_url,
 )
-from ge_core.models.start_env import JUDGE_ENV_PREFIX, LoginPart, StartEnv
+from ge_core.models.start_env import JUDGE_ENV_PREFIX, LoginPart, SavedLogin, StartEnv
 from ge_core.models.task import (
     GateCredentialPolicy,
     GateError,
@@ -1467,10 +1467,24 @@ class RunGroupLaunchRequest(BaseModel):
     task_drafts: dict[UUID, RunGroupTaskDraft] = Field(
         default_factory=dict, max_length=RUN_GROUP_SUBSET_LIMIT
     )
+    #: Exact stored task version id -> its own package invocation.
+    start_sh: dict[UUID, StartShLaunchRequest] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
         """Validate target selection and the shared launch-option routing policy."""
+        if self.start_sh is not None:
+            if not self.start_sh:
+                raise ValueError("start_sh needs an invocation for each selected task")
+            if self.task_drafts or self.use_active_skill or self.keeps_default_effort:
+                raise ValueError(
+                    "start_sh runs stored tasks with their own launch options"
+                )
+            for task_id in self.start_sh:
+                self.package_job(task_id)
+            return self
         if names_a_team(self):
             return self
         if self.targets:
@@ -1483,10 +1497,34 @@ class RunGroupLaunchRequest(BaseModel):
         require_valid_launch_options(self)
         return self
 
+    def package_job(self, task_id: UUID) -> JobSubmitRequest:
+        """Apply the individual package contract to one version and one round."""
+        assert self.start_sh is not None
+        fields = {
+            name: getattr(self, name)
+            for name in type(self).model_fields.keys()
+            & JobSubmitRequest.model_fields.keys()
+            if name not in {"start_sh", "n_attempts"}
+        }
+        fields["agents"] = self.agents or [TEAM_HARNESS]
+        return JobSubmitRequest(
+            task_id=task_id, start_sh=self.start_sh[task_id], **fields
+        )
+
     @property
     def seat_credential_ids(self) -> list[UUID]:
         """Every saved key this launch names for a team seat."""
         return named_seat_keys(self)
+
+    @property
+    def package_credential_ids(self) -> set[UUID]:
+        """The saved bindings explicitly selected for package environments."""
+        return {
+            entry.credential
+            for invocation in (self.start_sh or {}).values()
+            for entry in invocation.env.values()
+            if isinstance(entry, SavedLogin)
+        }
 
 
 #: Launch fields that describe one agent, or a subject no team launch takes.
@@ -1639,6 +1677,8 @@ class CampaignRangeRequest(BaseModel):
         """Refuses a range that ends before it starts."""
         if self.to_ordinal < self.from_ordinal:
             raise ValueError("to_ordinal cannot come before from_ordinal")
+        if self.run.start_sh is not None:
+            raise ValueError("campaigns do not take package launches")
         return self
 
     @field_validator("idempotency_key")
@@ -1866,6 +1906,8 @@ class RunGroupComparisonSubmitRequest(BaseModel):
             raise ValueError(
                 "a comparison cannot hold team lineups; one run group compares them"
             )
+        if any(run.start_sh is not None for run in self.runs):
+            raise ValueError("harness comparisons do not take package launches")
         return self
 
     @field_validator("idempotency_key")

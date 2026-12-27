@@ -16,6 +16,7 @@ from test_gcpbatch_graded_in_place import TASK_TOML as SEPARATE_TOML
 from ge_api.routers import jobs as jobs_router
 from ge_api.schemas import JobSubmitRequest, SandboxSelection, StartShLaunchRequest
 from ge_api.services import jobs as jobs_service
+from ge_api.services import sandbox, team_submission
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     sandbox_columns,
@@ -81,6 +82,92 @@ async def test_a_task_our_grader_can_grade_freezes_that_graders_images(
     assert kwargs["images"] == ordinary[1]["images"] != {}
     # The launcher still gets the room it starts its own containers in.
     assert kwargs["disk_gb"] == 100
+
+
+@pytest.mark.parametrize("placement", ["site", "fallback", "in place"])
+async def test_package_group_charges_the_existing_image_ledger(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, placement: str
+) -> None:
+    """Both package tasks contribute to one group ledger and keep their placement."""
+    reference = "fixture-image:1"
+    toml = (
+        'version = "1.0"\n[environment]\ndocker_image="fixture-image:1"\n'
+        '[verifier]\nenvironment_mode="separate"\n'
+    )
+    _serve(
+        monkeypatch,
+        tmp_path,
+        toml if placement != "in place" else SHARED_TOML,
+        START_SH,
+    )
+    if placement == "fallback":
+        monkeypatch.setattr(
+            sandbox, "registry_image_map", AsyncMock(return_value=({}, [reference]))
+        )
+    charges = []
+    real_charge = sandbox._GroupImageBudget.charge
+
+    def measure(ledger, work, references):
+        """Retain the ledger that receives each completed task's measured cost."""
+        real_charge(ledger, work, references)
+        charges.append(ledger)
+
+    monkeypatch.setattr(sandbox._GroupImageBudget, "charge", measure)
+    results = await sandbox.resolve_run_group_sandboxes(
+        SELECTION,
+        settings=_settings(),
+        storage=object(),
+        tasks=[
+            SimpleNamespace(task_id=None, archive_digest=f"sha256:{name}", org=name)
+            for name in ("first", "second")
+        ],
+        session=AsyncMock(),
+        start_sh=True,
+    )
+
+    for lane, kwargs in results:
+        assert lane == "gcpbatch"
+        assert bool(kwargs.get(GRADED_IN_PLACE)) is (placement != "site")
+        assert ("images" in kwargs) is (placement == "site")
+    assert len(charges) == 2 and charges[0] is charges[1]
+    ledger = charges[0]
+    if placement == "in place":
+        assert ledger.work == ledger.bytes == 0 and not ledger.refs
+    else:
+        assert ledger.work > 0 and ledger.bytes > len(reference.encode())
+        assert reference in ledger.refs
+        if placement == "site":
+            assert results[0][1]["images"][reference] in ledger.refs
+
+
+async def test_package_group_stops_after_the_image_ledger_refuses(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    """A group ledger refusal stops admission before opening the next package."""
+    _serve(monkeypatch, tmp_path, TASK_TOML, START_SH)
+    opened = Mock(wraps=sandbox.admission_view)
+    monkeypatch.setattr(sandbox, "admission_view", opened)
+    refuse = Mock(side_effect=JobSubmissionRefused("fixture group ledger refusal"))
+    monkeypatch.setattr(sandbox._GroupImageBudget, "charge_task", refuse)
+
+    with pytest.raises(JobSubmissionRefused, match="fixture group ledger refusal"):
+        await sandbox.resolve_run_group_sandboxes(
+            SELECTION,
+            settings=_settings(),
+            storage=object(),
+            tasks=[
+                SimpleNamespace(task_id=None, archive_digest=f"sha256:{name}", org=name)
+                for name in ("first", "second")
+            ],
+            session=AsyncMock(),
+            start_sh=True,
+        )
+
+    assert [invocation.args[1] for invocation in opened.call_args_list] == [
+        "sha256:first",
+        "sha256:first",
+    ]
+    refuse.assert_called_once()
 
 
 @pytest.mark.parametrize("task_toml", [TASK_TOML + STEPS, SHARED_TOML])
@@ -259,10 +346,10 @@ async def test_the_route_stores_what_the_grading_choice_returns(
         "read_task_continuation": AsyncMock(),
         "gateway_when_reachable": Mock(),
         "may_spend_owner_keys": Mock(),
-        "start_sh_grading": chosen,
         "submit_task_job": submitted,
     }.items():
         monkeypatch.setattr(jobs_router, name, value)
+    monkeypatch.setattr(team_submission, "start_sh_grading", chosen)
     services = Mock()
     services.settings.runner.lane_refusal.return_value = None
     with pytest.raises(HTTPException, match="submitted"):
@@ -376,10 +463,10 @@ async def test_the_route_forwards_start_sh_literal_args_to_grading(
         "read_task_continuation": AsyncMock(),
         "gateway_when_reachable": Mock(),
         "may_spend_owner_keys": Mock(),
-        "start_sh_grading": chosen,
         "submit_task_job": submitted,
     }.items():
         monkeypatch.setattr(jobs_router, name, value)
+    monkeypatch.setattr(team_submission, "start_sh_grading", chosen)
     services = Mock()
     services.settings.runner.lane_refusal.return_value = None
     with pytest.raises(HTTPException, match="submitted"):
@@ -485,6 +572,7 @@ async def test_retry_agent_job_preserves_legacy_and_explicit_start_sh_args(
     source.task_id = UUID(int=3)
     source.model_route = None
     source.gateway_route = None
+    source.environment = "gcpbatch"
     source.credentials = []
     source.env = []
     source.sandbox_gpus = []
@@ -495,7 +583,8 @@ async def test_retry_agent_job_preserves_legacy_and_explicit_start_sh_args(
     }
     session = MagicMock()
     session.get = AsyncMock(return_value=None)
-    session.scalar = AsyncMock(side_effect=[False, source, None, object(), UUID(int=1)])
+    task = SimpleNamespace(task_id=source.task_id, contributor_id="alice")
+    session.scalar = AsyncMock(side_effect=[False, source, None, task, UUID(int=1)])
     session.flush = AsyncMock()
     constructor = MagicMock(return_value=SimpleNamespace(job_id=UUID(int=4)))
 

@@ -95,6 +95,7 @@ from ge_api.services.start_env import (
     agent_login_env,
     declared_gateway_seats,
     launcher_gateway_origin,
+    start_sh_grading,
 )
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.settings import ApiSettings
@@ -269,6 +270,11 @@ def plan_lineups(
         authored_workflow(team), Experiment(**run.team_lineup.model_dump())
     )
     if isinstance(run, JobSubmitRequest) and plan.count > 1:
+        if run.start_sh is not None:
+            raise ValueError(
+                f"a package job runs one lineup, not {plan.count}; "
+                "choose one lineup with team_lineup.seats"
+            )
         raise ValueError(
             f"a job runs one lineup, not {plan.count}; launch them through "
             "POST /run-groups"
@@ -1655,6 +1661,31 @@ async def start_sh_picks(
             if name not in gateway_names
         }
     return chosen | ({"members": members} if members else {})
+
+
+async def resolve_start_sh_launch(
+    context: TeamLaunch,
+    launch: JobSubmitRequest,
+    task: Task,
+    sandbox: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Resolve an admitted package launch's picks and final grading placement."""
+    assert launch.start_sh is not None
+    chosen = (
+        await start_sh_picks(context, launch, task)
+        if launch.team_lineup is not None
+        else launch.start_sh.model_dump()
+    )
+    return await start_sh_grading(
+        context.session,
+        context.services.storage,
+        task,
+        chosen,
+        sandbox,
+        judge=launch.env.as_mapping(),
+        judge_credential_id=launch.judge_credential_id,
+        user_id=context.principal.user_id,
+    )
 
 
 async def _job_seats(session: AsyncSession, job_id: UUID) -> list[JobTeamSeat]:

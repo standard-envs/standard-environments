@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from ge_api.routers.run_groups import _resolve_sandboxes
-from ge_api.schemas import SandboxSelection
+from ge_api.schemas import RunGroupLaunchRequest, SandboxSelection
 from ge_api.services.bundles import BundleError, parse_bundle
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.run_group_lanes import lane_for
@@ -348,7 +348,7 @@ async def test_mixed_kernel_floor_run_group_launches_each_child_on_its_own_image
         services=SimpleNamespace(settings=api_settings, storage=harness.tree_cas),
         image_publisher=None,
         image_liveness=None,
-        run=SimpleNamespace(sandbox=selection, gateway=None),
+        run=RunGroupLaunchRequest(agents=["claude-code"], sandbox=selection),
         prepared=SimpleNamespace(
             tasks=[
                 SimpleNamespace(ran=subject(digest_68)),

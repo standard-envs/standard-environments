@@ -99,6 +99,7 @@ from ge_api.services.jobs import (
     replacement_hold,
     replacement_images,
     retry_grading_job,
+    start_sh_retry_refusal,
 )
 from ge_api.services.launch_admission import admit_launch
 from ge_api.services.launch_organization import OrganizationCache, retry_organization
@@ -160,6 +161,7 @@ from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.team_submission import (
     clone_team,
+    freeze_launcher_seats,
     hold_retry_seat_keys,
     require_seat_bindings,
     require_seat_keys,
@@ -174,7 +176,7 @@ from ge_api.services.trial_policy import (
 )
 from ge_api.services.visibility import campaign_readable, runnable_to, visible_to
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.config import retired_lane_refusal
+from ge_core.config import get_settings, retired_lane_refusal
 from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.attempt_outcome import GATEWAY_USAGE_KEY, AttemptFailure
 from ge_core.harbor.batch_evidence import attested_handle_key
@@ -501,6 +503,10 @@ def stored_launch_runs(
             "its benchmark instead"
         ) from exc
     if group.submitted_by != principal.user_id:
+        if any(run.start_sh is not None for run in runs):
+            raise RunGroupForbidden(
+                "only the package run's original submitter may run it again"
+            )
         # A launch that named no credential still binds the ones it was given.
         if any(
             run.credential_id or run.judge_credential_id or run.seat_credential_ids
@@ -517,6 +523,12 @@ def stored_launch_runs(
                 "again"
             )
     return runs
+
+
+def require_newer_version_launch(run: RunGroupLaunchRequest) -> None:
+    """Keep the stored package invocation bound to the versions it names."""
+    if run.start_sh is not None:
+        raise RunGroupRefused("select the newer package version from its benchmark")
 
 
 async def settled_failed_or_void_tasks(
@@ -677,7 +689,8 @@ async def newer_version_task_ids(
         return []  # a compared run moves with its siblings, which only Run again does
     try:
         # The rerun refuses as Run again does, so it is offered only where it starts.
-        stored_launch_runs(group, [group], principal)
+        [run] = stored_launch_runs(group, [group], principal)
+        require_newer_version_launch(run)
         await require_own_seat_keys(session, [group], principal)
     except (RunGroupRefused, RunGroupForbidden):
         return []
@@ -3560,6 +3573,19 @@ async def _create_run_group_attempt_replacement(
         raise RunGroupRefused("current task access does not allow a new agent attempt")
     if regrade is not None and regrade_trial_id is None and not grader_regrade:
         raise RunGroupRefused("the run holds no agent output to grade again")
+    package_retry = (
+        regrade is None
+        and not grader_regrade
+        and START_SH_KEY in source.harbor_job_config
+    )
+    if package_retry:
+        task = (
+            await session.get(Task, source.task_id)
+            if source.task_id is not None
+            else None
+        )
+        if refusal := start_sh_retry_refusal(source, task, principal):
+            raise RunGroupRefused(refusal)
     copies_team = False
     if regrade is not None and regrade_trial_id is not None:
         replacement = await _trial_regrade_job(
@@ -3764,6 +3790,19 @@ async def _create_run_group_attempt_replacement(
             admission=model_admission,
             refusal=RunGroupRefused,
         )
+    elif package_retry and source.harbor_job_config[START_SH_KEY].get("gateway_seats"):
+        try:
+            await freeze_launcher_seats(
+                session,
+                replacement,
+                lifecycle=gateway_route_lifecycle,
+                catalogs=catalogs,
+                admission=model_admission,
+                own_keys=get_settings().cheaperinference_byok_enabled,
+                retry=True,
+            )
+        except JobSubmissionRefused as exc:
+            raise RunGroupRefused(str(exc)) from exc
     # A regrade on a newer version grades its published bytes; the execution keeps the
     # slot's task id, and scoring credits the slot through the trial's lineage.
     same_version = replacement.task_id == source.task_id

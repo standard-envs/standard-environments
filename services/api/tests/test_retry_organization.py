@@ -9,6 +9,11 @@ import pytest
 from ge_api.routers import campaigns as campaign_router
 from ge_api.routers import run_group_reruns as rerun_router
 from ge_api.routers import run_groups as group_router
+from ge_api.schemas import (
+    RunGroupAutomaticRetryPolicy,
+    RunGroupLaunchRequest,
+    SandboxSelection,
+)
 from ge_api.services import draft_quality, jobs, visibility
 from ge_api.services import run_group_retries as retries
 from ge_api.services import run_groups as group_service
@@ -534,15 +539,19 @@ async def test_finalized_group_writes_organization(monkeypatch):
     session.scalars = AsyncMock(return_value=[])
     constructor = MagicMock(side_effect=RuntimeError("captured"))
     monkeypatch.setattr(
-        group_service, "execution_snapshot", lambda _job, team: snapshot
+        group_service, "execution_snapshot", lambda _job, *, team, package: snapshot
     )
     monkeypatch.setattr(
         group_service, "_group_comparison_fingerprint", lambda *_: MagicMock()
     )
     monkeypatch.setattr(group_service, "RunGroup", constructor)
     monkeypatch.setattr(visibility, "private_job", lambda _job: False)
-    body = MagicMock(dataset_id=None, custom_benchmark_id=None)
-    body.run.automatic_retry.spend_ceiling_usd = 1
+    run = RunGroupLaunchRequest(
+        agents=["claude-code"],
+        sandbox=SandboxSelection(provider="docker"),
+        automatic_retry=RunGroupAutomaticRetryPolicy(spend_ceiling_usd=1),
+    )
+    body = MagicMock(dataset_id=None, custom_benchmark_id=None, run=run)
 
     with pytest.raises(RuntimeError, match="captured"):
         await group_service.finalize_run_group(

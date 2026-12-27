@@ -41,6 +41,7 @@ from ge_api.services.credentials import (
 from ge_api.services.custom_benchmarks import member_rows_query, newest_by_name
 from ge_api.services.run_group_retries import (
     newer_version_task_ids,
+    require_newer_version_launch,
     require_own_seat_keys,
     stored_launch_runs,
 )
@@ -50,6 +51,7 @@ from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
     can_read_run_group,
+    require_package_selection,
     select_tasks,
 )
 from ge_core.models.credential import CredentialRole
@@ -178,6 +180,7 @@ async def rerun_request(
             | RunGroupSubsetSelection
         )
         if newer:
+            require_newer_version_launch(runs[0])
             # Only settled failures qualify, so the rest of the run may still be going.
             # Review finding shown invalid: Retry failed pressed as well is a second run
             # the user asked for, on the old version; once it starts, its slot is no
@@ -219,9 +222,12 @@ async def rerun_request(
         try:
             selection = await checked_selection()
             if isinstance(selection, (RunGroupAllSelection, RunGroupSubsetSelection)):
-                await select_tasks(
-                    session, principal, group_request(selection), for_share=False
+                request = group_request(selection)
+                selected = await select_tasks(
+                    session, principal, request, for_share=False
                 )
+                if request.run.start_sh is not None:
+                    require_package_selection(principal, request.run, selected.tasks)
         except (RunGroupNotFound, RunGroupRefused):
             if await session.scalar(replay_query) is not None:
                 return False

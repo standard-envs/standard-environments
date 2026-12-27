@@ -56,6 +56,43 @@ Each team plan reports whether the stored manifest lists a file at
 `team/launcher/start.sh`. The task version determines this independently of
 the roster. The existing contributor check still governs script execution.
 
+After contributor and sandbox admission, `resolve_start_sh_launch` resolves any
+named lineup picks and the final grading placement before the job is written.
+
+### Benchmark run groups (STA-1736)
+
+`POST /run-groups` accepts `run.start_sh` keyed by the immutable task IDs in
+the selection. Each value uses the individual package request. The server
+checks the entire selection with the original contributor rule and the Batch
+sandbox before creating jobs. Package groups require a common execution plan
+and grading placement. The group shares the existing image admission ledger
+across its tasks, including image checks made before falling back to package
+grading. A shared lineup must fit each task. To change the lineup,
+send one set of picks in `team_lineup.seats`.
+Omitting it leaves each package's own roster in place, including groups of
+different authored shapes. Campaigns and harness-version comparisons keep
+their current launch contract.
+
+Each task and round has one job. The group retains the request for Run again.
+Each initial job carries its resolved invocation, and the comparison digest
+includes each version's package execution digest. The latter includes the
+effective ordered arguments, roster changes, saved binding references and
+grading placement. Login values are resolved for the worker's payload, outside
+group records and comparison identity. When the package grades in place, its
+group fingerprint skips dataset image identities. Groups with platform grading
+still include resolved dataset image identities. A request that omits
+`run.start_sh` keeps the ordinary group identity and dispatch.
+
+Package groups keep the versions they selected. To run a newer version, submit
+a new package launch for that version.
+
+The group target's judge field describes one representative initial job.
+Other package jobs can name different in-place judges.
+
+An agent retry in either route checks the original submitter, task contributor
+and Batch lane. A gateway seat gets a fresh job-scoped route from its retained
+binding. A grade-only retry uses retained outputs.
+
 The Batch agent phase restores the package's own layout and runs `start.sh` in a
 container of the runner image, with the machine's Docker socket. The phase runner
 starts that container where it would start Harbor, so Stop, the time limit, the

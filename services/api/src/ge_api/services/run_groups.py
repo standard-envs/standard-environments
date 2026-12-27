@@ -113,6 +113,7 @@ from ge_api.services.human_review_bindings import (
 )
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.lock_order import lock_campaigns
+from ge_api.services.owner_trust import start_sh_refusal
 from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -123,7 +124,7 @@ from ge_api.services.run_group_failures import (
     failed_execution,
     failure_trials,
 )
-from ge_api.services.run_group_lanes import team_lane_refusal
+from ge_api.services.run_group_lanes import start_sh_lane_refusal, team_lane_refusal
 from ge_api.services.run_group_settlement import unsettled_group_ids
 from ge_api.services.run_group_visibility import (
     _contributing_trial_ids,
@@ -173,6 +174,7 @@ from ge_core.comparison_fingerprint import (
 from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS, UNKNOWN_METRIC
+from ge_core.gcp_batch.start_sh import START_SH_KEY, literal_start_sh_args
 from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     REFUSAL,
@@ -359,6 +361,8 @@ class ExecutionSnapshot:
     seat_providers: tuple[tuple[tuple[str, str], ...], ...] = ()
     #: Each lineup's self-hosted seats and the build each froze; empty with none.
     seat_builds: tuple[dict[str, dict[str, Any]], ...] = ()
+    package_digest: str | None = None
+    package_graded_in_place: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -534,6 +538,7 @@ def _group_comparison_fingerprint(
     credential_providers: Mapping[CredentialRole, str],
     task_images: Sequence[CanonicalValue],
     dataset_images: Sequence[CanonicalValue],
+    packages: Mapping[str, str] | None = None,
 ) -> ComparisonFingerprint:
     """The fingerprint siblings of one comparison share: task set, targets and
     providers."""
@@ -583,6 +588,7 @@ def _group_comparison_fingerprint(
                     "targets": targets,
                     "environment": environment,
                     "env": dict(snapshot.env),
+                    **({"packages": dict(packages)} if packages else {}),
                     **(
                         {"agent_kwargs": dict(snapshot.agent_kwargs)}
                         if snapshot.agent_kwargs
@@ -666,10 +672,36 @@ def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
     return canonical_run_group_digest(intent)
 
 
-def execution_snapshot(job: JobSubmission, *, team: bool = False) -> ExecutionSnapshot:
+def _package_digest(job: JobSubmission, launch: Mapping[str, Any]) -> str:
+    """Hash the effective package invocation and its binding references."""
+    return canonical_run_group_digest(
+        {
+            "args": literal_start_sh_args(launch),
+            "graded_in_place": job.sandbox_graded_in_place,
+            "members": launch.get("members", {}),
+            "env": launch.get("env", {}),
+            "gateway_seats": launch.get("gateway_seats", {}),
+            "judge_credential": next(
+                (
+                    str(row.credential_id)
+                    for row in job.credentials
+                    if row.role is CredentialRole.JUDGE
+                ),
+                None,
+            ),
+        }
+    )
+
+
+def execution_snapshot(
+    job: JobSubmission, *, team: bool = False, package: bool = False
+) -> ExecutionSnapshot:
     """Normalize the execution identity that was actually persisted on a job; only a
     *team* caller reads a team job, whose models live on its lineup rows."""
     entries = job.harbor_job_config.get("agents") or []
+    native = job.harbor_job_config.get(START_SH_KEY) if package else None
+    if package and native is None:
+        raise RunGroupRefused("package group child has no package invocation")
     targets = tuple((entry["name"], entry.get("model_name")) for entry in entries)
     if not targets or any(not isinstance(name, str) for name, _ in targets):
         raise RunGroupRefused("child job has no normalized execution targets")
@@ -679,7 +711,7 @@ def execution_snapshot(job: JobSubmission, *, team: bool = False) -> ExecutionSn
             for harness, model_name in targets
             if model_name is None
             and not harness_is_credentialless(harness)
-            and not (team and harness == TEAM_HARNESS)
+            and not ((team or native is not None) and harness == TEAM_HARNESS)
         ),
         None,
     )
@@ -737,6 +769,10 @@ def execution_snapshot(job: JobSubmission, *, team: bool = False) -> ExecutionSn
         sandbox_provisioning_model=job.sandbox_provisioning_model,
         sandbox_disk_gb=job.sandbox_disk_gib,
         skill_overlay=next(iter(skill_reference_digests(job.harbor_job_config)), None),
+        package_digest=_package_digest(job, native) if native is not None else None,
+        package_graded_in_place=job.sandbox_graded_in_place
+        if native is not None
+        else None,
     )
 
 
@@ -1214,10 +1250,28 @@ async def prepare_run_group(
 def require_team_lane(run: RunGroupLaunchRequest) -> None:
     """Refuse a team launch on a lane that cannot run one, before it writes, prices
     or probes anything."""
+    if run.start_sh is not None and (
+        refusal := start_sh_lane_refusal(run.sandbox.provider)
+    ):
+        raise RunGroupRefused(refusal)
     if run.team_lineup is not None and (
         refusal := team_lane_refusal(run.sandbox.provider)
     ):
         raise RunGroupRefused(refusal)
+
+
+def require_package_selection(
+    principal: Principal, run: RunGroupLaunchRequest, tasks: Sequence[SelectedTask]
+) -> None:
+    """Check the package selection against the exact tasks and their contributors."""
+    if run.start_sh is None:
+        return
+    if run.start_sh.keys() != {selected.task.task_id for selected in tasks}:
+        raise RunGroupRefused("start_sh must name every selected task version exactly")
+    for selected in tasks:
+        task = selected.task
+        if refusal := start_sh_refusal(task.contributor_id, principal):
+            raise RunGroupRefused(f"task {task.org}/{task.name}: {refusal}")
 
 
 async def can_price_run_groups(
@@ -1235,7 +1289,10 @@ async def can_price_run_groups(
     for body in bodies:
         require_team_lane(body.run)
     # Comparison arms share the source and selection. Preparation rechecks both.
-    await select_tasks(session, principal, bodies[0], for_share=False)
+    selection = await select_tasks(session, principal, bodies[0], for_share=False)
+    for body in bodies:
+        if body.run.start_sh is not None:
+            require_package_selection(principal, body.run, selection.tasks)
     return True
 
 
@@ -1291,6 +1348,52 @@ async def _team_snapshot(
     )
 
 
+async def _comparison_dataset_images(
+    session: AsyncSession, task_ids: Sequence[UUID], dataset_id: UUID | None
+) -> list[CanonicalValue]:
+    """Read registry identities for selected tasks and unlinked publication images."""
+    linked_to_any_task = sa.exists(
+        sa.select(TaskEnvironmentImage.task_id).where(
+            TaskEnvironmentImage.image_id == EnvironmentImage.image_id
+        )
+    )
+    image_ids = sa.union(
+        sa.select(TaskEnvironmentImage.image_id).where(
+            TaskEnvironmentImage.task_id.in_(task_ids)
+        ),
+        # Unlinked dataset images belong to a publication; a custom benchmark has none.
+        sa.select(EnvironmentImage.image_id).where(
+            EnvironmentImage.imported_from_dataset_id == dataset_id,
+            sa.literal(dataset_id is not None),
+            ~linked_to_any_task,
+        ),
+    )
+    image_rows = tuple(
+        await session.scalars(
+            sa.select(EnvironmentImage)
+            .where(EnvironmentImage.image_id.in_(image_ids))
+            .order_by(
+                EnvironmentImage.reference,
+                EnvironmentImage.resolved_digest,
+                EnvironmentImage.image_id,
+            )
+        )
+    )
+    if any(row.resolved_digest is None for row in image_rows):
+        raise RunGroupRefused(
+            "comparison fingerprint requires resolved dataset image identity"
+        )
+    return [
+        {
+            "reference": row.reference,
+            "digest": row.resolved_digest,
+            "source": row.digest_source.value,
+        }
+        for row in image_rows
+        if row.resolved_digest is not None
+    ]
+
+
 async def finalize_run_group(
     session: AsyncSession,
     principal: Principal,
@@ -1311,13 +1414,22 @@ async def finalize_run_group(
         raise RunGroupRefused("run-group fan-out created no child jobs")
     from ge_api.services.visibility import private_job
 
-    snapshots = tuple(execution_snapshot(job, team=bool(team_targets)) for job in jobs)
+    native = body.run.start_sh is not None
+    snapshots = tuple(
+        execution_snapshot(job, team=bool(team_targets), package=native) for job in jobs
+    )
     snapshot = snapshots[0]
     selected_by_id = {row.task.task_id: row for row in prepared.tasks}
-    jobs_per_task = len(team_targets) * body.run.n_attempts if team_targets else 1
+    jobs_per_task = (
+        (len(team_targets) or 1) * body.run.n_attempts if team_targets or native else 1
+    )
     if len(jobs) != len(prepared.tasks) * jobs_per_task:
         raise RunGroupRefused("run-group fan-out did not create every child job")
-    if any(candidate != snapshot for candidate in snapshots[1:]):
+    common = replace(snapshot, package_digest=None) if native else snapshot
+    if any(
+        (replace(candidate, package_digest=None) if native else candidate) != common
+        for candidate in snapshots[1:]
+    ):
         raise RunGroupRefused("child jobs resolved to different execution plans")
     if tuple(job.task_id for job in jobs[::jobs_per_task]) != tuple(selected_by_id):
         raise RunGroupRefused("child jobs do not match the frozen task selection")
@@ -1325,6 +1437,18 @@ async def finalize_run_group(
         snapshot = await _team_snapshot(
             session, snapshot, team_targets, body.run.n_attempts
         )
+    packages: dict[str, str] = {}
+    if native:
+        for job, child in zip(jobs, snapshots, strict=True):
+            digest = child.package_digest
+            assert digest is not None
+            if packages.setdefault(str(job.task_id), digest) != digest:
+                raise RunGroupRefused("a package invocation differs between its rounds")
+        if tuple(job.task_id for job in jobs) != tuple(
+            task_id for task_id in selected_by_id for _ in range(jobs_per_task)
+        ):
+            raise RunGroupRefused("package jobs do not match the frozen task rounds")
+        snapshot = replace(common, n_attempts=body.run.n_attempts)
     slot_keys = [
         (selected, target, sample)
         for selected in prepared.tasks
@@ -1366,47 +1490,13 @@ async def finalize_run_group(
         }
         for job in jobs[::jobs_per_task]
     ]
-    selected_task_ids = [row.task.task_id for row in prepared.tasks]
-    linked_to_any_task = sa.exists(
-        sa.select(TaskEnvironmentImage.task_id).where(
-            TaskEnvironmentImage.image_id == EnvironmentImage.image_id
+    dataset_images = (
+        []
+        if snapshot.package_graded_in_place
+        else await _comparison_dataset_images(
+            session, list(selected_by_id), body.dataset_id
         )
     )
-    image_ids = sa.union(
-        sa.select(TaskEnvironmentImage.image_id).where(
-            TaskEnvironmentImage.task_id.in_(selected_task_ids)
-        ),
-        # Unlinked dataset images belong to a publication; a custom benchmark has none.
-        sa.select(EnvironmentImage.image_id).where(
-            EnvironmentImage.imported_from_dataset_id == body.dataset_id,
-            sa.literal(body.dataset_id is not None),
-            ~linked_to_any_task,
-        ),
-    )
-    image_rows = tuple(
-        await session.scalars(
-            sa.select(EnvironmentImage)
-            .where(EnvironmentImage.image_id.in_(image_ids))
-            .order_by(
-                EnvironmentImage.reference,
-                EnvironmentImage.resolved_digest,
-                EnvironmentImage.image_id,
-            )
-        )
-    )
-    if any(row.resolved_digest is None for row in image_rows):
-        raise RunGroupRefused(
-            "comparison fingerprint requires resolved dataset image identity"
-        )
-    dataset_images: list[CanonicalValue] = [
-        {
-            "reference": row.reference,
-            "digest": row.resolved_digest,
-            "source": row.digest_source.value,
-        }
-        for row in image_rows
-        if row.resolved_digest is not None
-    ]
     fingerprint = _group_comparison_fingerprint(
         prepared,
         snapshot,
@@ -1414,6 +1504,7 @@ async def finalize_run_group(
         credential_providers,
         task_images,
         dataset_images,
+        packages,
     )
     executed_digests = {str(row.task.task_id): row.ran.digest for row in prepared.tasks}
     group = RunGroup(

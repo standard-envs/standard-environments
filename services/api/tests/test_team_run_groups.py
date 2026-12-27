@@ -26,6 +26,7 @@ from test_run_group_skill_overlay_visibility import _patch_calc_helpers, _Result
 
 from ge_api.db.session import SETTLED_KEY
 from ge_api.db.tables import (
+    EnvironmentImage,
     JobCredential,
     JobEnv,
     JobSeatCredential,
@@ -33,6 +34,7 @@ from ge_api.db.tables import (
     JobTeamLineup,
     JobTeamSeat,
     PluginRunGatewayRoute,
+    Task,
     UserCredential,
 )
 from ge_api.db.tables.run_groups import (
@@ -50,17 +52,22 @@ from ge_api.schemas import (
 )
 from ge_api.services import jobs as jobs_service
 from ge_api.services import run_group_retries as retries
-from ge_api.services import run_groups, team_submission
+from ge_api.services import run_groups, start_env, team_submission
 from ge_api.services.credentials import CredentialNotFound, CredentialUnusable
 from ge_api.services.owner_key_spend import group_spends_owner_keys
 from ge_api.services.run_group_lanes import EXECUTION_LANES, team_lane_refusal
 from ge_api.services.run_groups import (
     PreparedRunGroup,
     RunGroupRefused,
+    SelectedTask,
     execution_snapshot,
     finalize_run_group,
     request_intent_digest,
 )
+from ge_core.adapters.noop_meter import NoopCostMeter
+from ge_core.config import MeterSettings
+from ge_core.gcp_batch.start_sh import literal_start_sh_args
+from ge_core.models.catalog import ImageDigestSource
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
@@ -668,6 +675,287 @@ def test_a_comparison_refuses_team_lineups() -> None:
         )
 
 
+def test_native_group_selects_an_invocation_per_stored_version() -> None:
+    """Round count stays on the group, and each launcher gets its own ordered argv."""
+    first, second = UUID(int=1), UUID(int=2)
+    try:
+        launch = RunGroupLaunchRequest.model_validate(
+            {
+                "n_attempts": 2,
+                "sandbox": {"provider": "gcpbatch"},
+                "start_sh": {
+                    str(first): {"args": [], "literal_args": True},
+                    str(second): {"args": ["--name", "two words", "0", ""]},
+                },
+            }
+        )
+    except ValidationError as exc:
+        pytest.fail(f"the package group request was refused: {exc.errors()}")
+    assert launch.n_attempts == 2
+    for task_id, args in ((first, []), (second, ["--name", "two words", "0", ""])):
+        job = launch.package_job(task_id)
+        assert job.task_id == task_id
+        assert job.n_attempts == 1
+        assert job.agents == ["team-harness"]
+        assert job.start_sh is not None
+        assert job.start_sh.args == args
+    assert launch.package_job(first).start_sh.literal_args
+
+
+@pytest.mark.parametrize(
+    ("change", "refusal"),
+    [
+        ("default", None),
+        ("foreign", "only the person who added"),
+        ("partial", "every selected task version"),
+        ("docker", "gcpbatch only"),
+        ("mixed", "different grading placements"),
+        ("shared edit", "task o/other"),
+        ("grid", r"choose one lineup with team_lineup\.seats"),
+    ],
+)
+async def test_package_group_admits_all_children_before_writing_jobs(
+    monkeypatch: pytest.MonkeyPatch, change: str, refusal: str | None
+) -> None:
+    """Two authored shapes can launch together, with no partial writes on refusal."""
+    prepared = _prepared()
+    first = SelectedTask(ordinal=0, task=prepared.tasks[0].task)
+    first.task.contributor_id = ALICE.user_id
+    other = SimpleNamespace(
+        task_id=UUID(int=42),
+        digest="sha256:" + "b" * 64,
+        archive_digest="sha256:" + "b" * 64,
+        org="o",
+        name="other",
+        contributor_id="other" if change == "foreign" else ALICE.user_id,
+    )
+    second = SelectedTask(ordinal=1, task=other)
+    prepared = replace(prepared, tasks=(first, second), total_task_count=2)
+    package = {
+        str(first.task.task_id): {"args": [], "literal_args": True},
+        str(other.task_id): {"args": ["--name", "two words", "0", ""]},
+    }
+    if change == "partial":
+        package.pop(str(other.task_id))
+    if change == "mixed":
+        package[str(other.task_id)] = {}
+    run: dict[str, Any] = {
+        "n_attempts": 2,
+        "sandbox": {"provider": "docker" if change == "docker" else "gcpbatch"},
+        "start_sh": package,
+        **(
+            {"team_lineup": {"seats": {"lead": {"credential_id": str(LEAD_KEY)}}}}
+            if change == "shared edit"
+            else {}
+        ),
+    }
+    if change == "grid":
+        run["team_lineup"] = GRID
+    body = RunGroupSubmitRequest.model_validate(
+        {
+            "dataset_id": str(UUID(int=9)),
+            "selection": {"mode": "all"},
+            "idempotency_key": "package-group",
+            "run": run,
+        }
+    )
+    db = Recorder()
+    sandbox = AsyncMock(return_value=[("gcpbatch", {}), ("gcpbatch", {})])
+    publisher = AsyncMock()
+
+    async def bundle(_storage: Any, digest: str, _names: Any) -> dict[str, bytes]:
+        """Provide distinct authored teams for the two immutable archives."""
+        return {
+            "task.toml": TEAM
+            if digest == first.task.archive_digest or change == "grid"
+            else roster(["codex"])
+        }
+
+    for name, double in {
+        "prepare_run_group": AsyncMock(return_value=prepared),
+        "admit_launch": AsyncMock(return_value=None),
+        "freeze_launch_versions": AsyncMock(return_value={}),
+        "_preflight_lane": AsyncMock(),
+        "resolve_run_group_sandboxes": sandbox,
+        "_cover_longest_run": AsyncMock(
+            return_value={
+                first.task.archive_digest: None,
+                other.archive_digest: None,
+            }
+        ),
+        "CredentialPreflight": MagicMock(return_value=AsyncMock()),
+        "read_credential": AsyncMock(),
+        "may_spend_owner_keys": MagicMock(return_value=False),
+        "read_run_group": AsyncMock(),
+        "store_run_group": AsyncMock(),
+        "store_group_keys": AsyncMock(),
+    }.items():
+        monkeypatch.setattr(router, name, double)
+    monkeypatch.setattr(
+        "ge_api.services.run_group_lanes.release_runs_teams", lambda: True
+    )
+    monkeypatch.setattr(team_submission, "read_bundle_files", bundle)
+    monkeypatch.setattr(jobs_service, "native_agent_definitions", lambda: ())
+    monkeypatch.setattr(
+        start_env, "stored_task_toml", AsyncMock(return_value='version = "1.0"')
+    )
+    session = cast(Any, db)
+    session.get = AsyncMock(return_value=None)
+    session.scalar = AsyncMock(return_value=None)
+    meter = MeterSettings(default_max_job_usd=10.0)
+    services = SimpleNamespace(
+        storage=MagicMock(),
+        secrets=MagicMock(),
+        settings=SimpleNamespace(
+            secrets=SimpleNamespace(live_probe=False),
+            harness_versions_enabled=False,
+            cheaperinference_byok_enabled=False,
+            meter=meter,
+        ),
+        meter=NoopCostMeter(meter),
+        model_gateway=None,
+        gateway_route_lifecycle=None,
+    )
+    settings = SimpleNamespace(
+        credential_model_catalogs=[],
+        job_estimated_tokens_per_trial=100_000,
+        job_blended_usd_per_million_tokens=15.0,
+    )
+    catalogs = SimpleNamespace(provider_for_harness=lambda _: None)
+
+    async def submit() -> None:
+        """Exercise group admission, job construction and slot registration."""
+        await router.submit_group(
+            ALICE,
+            session,
+            services,
+            settings,
+            catalogs,
+            None,
+            body,
+            publisher,
+            None,
+            model_admission=jobs_service.ModelAdmission(),
+        )
+
+    if refusal:
+        with pytest.raises(RunGroupRefused, match=refusal):
+            await submit()
+        assert not db.of(JobSubmission)
+        assert not db.of(RunGroupAttemptSlot)
+        publisher.assert_not_awaited()
+        if change in {"foreign", "partial", "docker"}:
+            sandbox.assert_not_awaited()
+        return
+    await submit()
+    assert sandbox.await_args.kwargs["start_sh"] is True
+    jobs = db.of(JobSubmission)
+    assert [job.task_id for job in jobs] == [first.task.task_id] * 2 + [
+        other.task_id
+    ] * 2
+    assert all(
+        job.sandbox_graded_in_place and job.harbor_job_config["n_attempts"] == 1
+        for job in jobs
+    )
+    assert [
+        literal_start_sh_args(job.harbor_job_config["start_sh"]) for job in jobs
+    ] == [
+        [],
+        [],
+        ["--name", "two words", "0", ""],
+        ["--name", "two words", "0", ""],
+    ]
+    assert all("members" not in job.harbor_job_config["start_sh"] for job in jobs)
+    assert [slot.sample_ordinal for slot in db.of(RunGroupAttemptSlot)] == [0, 1, 0, 1]
+    assert [row.job_id for row in db.of(RunGroupAttemptInitialJob)] == [
+        job.job_id for job in jobs
+    ]
+    assert not db.of(JobTeamSeat)
+
+
+@pytest.mark.parametrize("mode", ["ordinary", "package site", "package in place"])
+async def test_group_image_identity_uses_the_admitted_grading_placement(
+    mode: str,
+) -> None:
+    """Only a package that grades in place is independent of registry image rows."""
+    package = mode != "ordinary"
+    in_place = mode == "package in place"
+    launch = {"args": [], "literal_args": in_place}
+    body = RunGroupSubmitRequest.model_validate(
+        {
+            "dataset_id": str(UUID(int=9)),
+            "selection": {"mode": "all"},
+            "idempotency_key": "package-images",
+            "run": {
+                "sandbox": {"provider": "gcpbatch"},
+                **(
+                    {"start_sh": {str(TASK_ID): launch}}
+                    if package
+                    else {"agents": ["nop"]}
+                ),
+            },
+        }
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        task_id=TASK_ID,
+        environment="gcpbatch",
+        sandbox_graded_in_place=in_place,
+        harbor_job_config={
+            "agents": [{"name": "team-harness" if package else "nop"}],
+            "n_attempts": 1,
+            **({"start_sh": launch} if package else {}),
+        },
+    )
+    image = EnvironmentImage(
+        reference="package-image:local",
+        resolved_digest=None,
+        digest_source=ImageDigestSource.UNRESOLVED,
+    )
+    db = Recorder()
+    db.scalars.return_value = [image]
+    session = cast(AsyncSession, db)
+    if in_place:
+        before = await finalize_run_group(session, ALICE, body, _prepared(), [job])
+        db.scalars.assert_not_awaited()
+    else:
+        with pytest.raises(RunGroupRefused, match="requires resolved dataset image"):
+            await finalize_run_group(session, ALICE, body, _prepared(), [job])
+        assert not db.of(RunGroup)
+
+    image.resolved_digest = "sha256:" + "b" * 64
+    image.digest_source = ImageDigestSource.LOCAL_IMAGE_ID
+    after = await finalize_run_group(session, ALICE, body, _prepared(), [job])
+    if in_place:
+        assert (
+            before.comparison_fingerprint_digest == after.comparison_fingerprint_digest
+        )
+        db.scalars.assert_not_awaited()
+    assert db.of(RunGroupAttemptInitialJob)[-1].job_id == job.job_id
+
+
+def test_package_snapshot_keeps_effective_identity_as_a_digest() -> None:
+    """Literal order, placement and saved references all affect native comparison."""
+    config = {"agents": [{"name": "team-harness"}], "n_attempts": 1}
+    job = JobSubmission(harbor_job_config=config, sandbox_graded_in_place=False)
+
+    def digest(launch: dict[str, Any]) -> str | None:
+        """Read the package attempt through the snapshot builder."""
+        job.harbor_job_config = config | {"start_sh": launch}
+        return execution_snapshot(job, package=True).package_digest
+
+    assert digest({}) != digest({"args": [], "literal_args": True})
+    args = {"args": ["--name", "two words", "0", ""]}
+    first = digest(args)
+    assert first == digest(args | {"literal_args": True})
+    assert first != digest({"args": list(reversed(args["args"]))})
+    assert first != digest(args | {"env": {"KEY": {"credential": str(LEAD_KEY)}}})
+    job.sandbox_graded_in_place = True
+    assert first != digest(args)
+    assert first is not None and first.startswith("sha256:")
+    assert "two words" not in repr(execution_snapshot(job, package=True))
+
+
 def _tasks(monkeypatch: pytest.MonkeyPatch, *bundles: bytes) -> PreparedRunGroup:
     """A selection of one task per stored task.toml."""
     tasks = tuple(
@@ -1094,6 +1382,78 @@ async def _retry(
         acquire_idempotency_lock=False,
     )
     return session
+
+
+@pytest.mark.parametrize(
+    ("operator", "case"),
+    [(True, "agent"), (False, "agent"), (True, "foreign"), (False, "regrade")],
+)
+async def test_package_group_retries_use_the_original_authority_and_invocation(
+    monkeypatch: pytest.MonkeyPatch, operator: bool, case: str
+) -> None:
+    """Retry agents under the package owner and regrade from retained output."""
+    launch = Recorder()
+    group, [source] = await _launch(launch, _body({"authored": True}))
+    [slot] = launch.of(RunGroupAttemptSlot)
+    invocation = {
+        "literal_args": True,
+        "args": [],
+        "env": {},
+        "gateway_seats": {"lead": {"credential_id": str(LEAD_KEY), "binding": {}}},
+    }
+    source.harbor_job_config = source.harbor_job_config | {"start_sh": invocation}
+    source.retained_output_ref = "sha256:" + "f" * 64
+    saved_get = RetrySession.get
+
+    async def get(session: RetrySession, kind: type, key: Any) -> Any:
+        """Read the original task's contributor from the recording session."""
+        if kind is Task:
+            assert key == source.task_id
+            return SimpleNamespace(
+                contributor_id="other" if case == "foreign" else ALICE.user_id
+            )
+        return await saved_get(session, kind, key)
+
+    monkeypatch.setattr(RetrySession, "get", get)
+    frozen = AsyncMock()
+    monkeypatch.setattr(retries, "freeze_launcher_seats", frozen)
+    monkeypatch.setattr(
+        retries,
+        "get_settings",
+        lambda: SimpleNamespace(cheaperinference_byok_enabled=True),
+    )
+
+    if case == "foreign":
+        with pytest.raises(RunGroupRefused, match="only the person who added"):
+            await _retry(
+                monkeypatch, (launch, group, [source]), slot, operator=operator
+            )
+        frozen.assert_not_awaited()
+        return
+
+    session = await _retry(
+        monkeypatch,
+        (launch, group, [source]),
+        slot,
+        operator=operator,
+        _is_grader_regrade=lambda _: case == "regrade",
+        _checked_source_provenance=AsyncMock(return_value=None),
+    )
+    [replacement] = session.of(JobSubmission)
+    assert replacement.job_id != source.job_id
+    assert replacement.task_id == source.task_id
+    if case == "regrade":
+        assert "start_sh" not in replacement.harbor_job_config
+        assert (
+            replacement.harbor_job_config["source_jobs"][0]["path"]
+            == source.retained_output_ref
+        )
+        frozen.assert_not_awaited()
+    else:
+        assert replacement.harbor_job_config["start_sh"] == invocation
+        frozen.assert_awaited_once()
+        assert frozen.await_args.args == (session, replacement)
+        assert frozen.await_args.kwargs["retry"] is True
 
 
 def _columns(row: Any, *left_out: str) -> dict[str, Any]:

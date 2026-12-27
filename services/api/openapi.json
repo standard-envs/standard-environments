@@ -16098,7 +16098,7 @@
           "start_sh": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/StartShLaunchRequest"
+                "$ref": "#/components/schemas/StartShLaunchRequest-Input"
               },
               {
                 "type": "null"
@@ -27411,6 +27411,23 @@
             ],
             "title": "Skill Overlay Id"
           },
+          "start_sh": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/StartShLaunchRequest-Input"
+                },
+                "propertyNames": {
+                  "format": "uuid"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Sh"
+          },
           "targets": {
             "anyOf": [
               {
@@ -27642,6 +27659,23 @@
               }
             ],
             "title": "Skill Overlay Id"
+          },
+          "start_sh": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/StartShLaunchRequest-Output"
+                },
+                "propertyNames": {
+                  "format": "uuid"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Start Sh"
           },
           "targets": {
             "anyOf": [
@@ -31096,7 +31130,7 @@
         "title": "StartLine",
         "type": "object"
       },
-      "StartShLaunchRequest": {
+      "StartShLaunchRequest-Input": {
         "additionalProperties": false,
         "description": "Run the task's own `start.sh` on the run's machine.",
         "properties": {
@@ -31113,6 +31147,42 @@
                 "anyOf": [
                   {
                     "$ref": "#/components/schemas/SavedLogin-Input"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PlainValue"
+                  }
+                ]
+              }
+            },
+            "title": "Env",
+            "type": "object"
+          },
+          "literal_args": {
+            "default": false,
+            "title": "Literal Args",
+            "type": "boolean"
+          }
+        },
+        "title": "StartShLaunchRequest",
+        "type": "object"
+      },
+      "StartShLaunchRequest-Output": {
+        "additionalProperties": false,
+        "description": "Run the task's own `start.sh` on the run's machine.",
+        "properties": {
+          "args": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Args",
+            "type": "array"
+          },
+          "env": {
+            "patternProperties": {
+              "\\A[A-Za-z_][A-Za-z0-9_]*\\z": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SavedLogin-Output"
                   },
                   {
                     "$ref": "#/components/schemas/PlainValue"

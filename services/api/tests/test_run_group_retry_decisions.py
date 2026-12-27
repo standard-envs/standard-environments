@@ -7,6 +7,7 @@ from datetime import timedelta
 from decimal import Decimal
 from functools import partial
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -21,7 +22,10 @@ from regrade_decisions_support import (
 from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptExecution,
+    Task,
 )
+from ge_api.schemas import RunGroupLaunchRequest
+from ge_api.services import run_group_retries as retries
 from ge_api.services.run_group_retries import (
     RunGroupForbidden,
     RunGroupRefused,
@@ -40,6 +44,7 @@ from ge_api.services.run_group_retries import (
     _retry_request_digest,
     stored_launch_runs,
 )
+from ge_api.services.run_groups import launch_record
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import (
     RetryScheduleReason,
@@ -317,6 +322,41 @@ def test_a_missing_or_unreadable_stored_launch_is_refused_not_raised(
 
     with pytest.raises(RunGroupRefused, match=refusal):
         stored_launch_runs(stale, [stale], principal(OWNER))
+
+
+@pytest.mark.parametrize("package", [False, True], ids=["ordinary", "package"])
+async def test_latest_version_is_offered_only_for_an_ordinary_launch(
+    monkeypatch: pytest.MonkeyPatch, package: bool
+) -> None:
+    """A newer runnable task cannot inherit another version's package invocation."""
+    old_id, new_id = uuid4(), uuid4()
+    run = RunGroupLaunchRequest.model_validate(
+        {
+            "sandbox": {"provider": "gcpbatch"},
+            **({"start_sh": {str(old_id): {}}} if package else {"agents": ["nop"]}),
+        }
+    )
+    group = RunGroup(
+        group_id=uuid4(),
+        custom_benchmark_id=uuid4(),
+        submitted_by=OWNER,
+        launch_request=launch_record("all", run),
+    )
+    newer = Task(task_id=new_id, org="demo", name="fixture", version=2)
+    monkeypatch.setattr(retries, "load_launchable", AsyncMock())
+    monkeypatch.setattr(
+        retries,
+        "_runnable_newest_members",
+        AsyncMock(return_value=([newer], {("demo", "fixture"): newer})),
+    )
+    session = AsyncMock()
+    session.scalars.return_value = []
+
+    offered = await retries.newer_version_task_ids(
+        session, group, principal(OWNER), ran=[("demo", "fixture", 1)]
+    )
+
+    assert offered == ([] if package else [new_id])
 
 
 @pytest.mark.parametrize(

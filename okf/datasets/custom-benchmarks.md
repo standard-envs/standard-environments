@@ -1151,8 +1151,9 @@ same newest-member rule (`newest_by_name` in `services/custom_benchmarks.py`, re
 `member_rows_query` visibility), each newer version once per run; a failed task the group
 Regrade grades on that newer version on its own slot instead, or whose trial a regrade
 already grades, is left out (2026-11-27), unless Regrade's task.toml check could refuse
-it. Its rules are in
-run-submission.md's Run again section.
+it. Package groups pin their launcher settings to the original versions. A
+newer package version needs a new package launch. See the Run again section
+of run-submission.md for the full rerun rules.
 
 ## Deleting a benchmark
 
