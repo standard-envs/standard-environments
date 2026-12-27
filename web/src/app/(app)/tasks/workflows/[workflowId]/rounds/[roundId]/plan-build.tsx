@@ -31,7 +31,7 @@ export function PlanBuild({ place, data, owned }: { place: CommentPlace; data: R
       <h2 id={id} className="section-label">Build</h2>
       {/* Review finding shown invalid: the list is never empty, a round always has its three steps. */}
       <RoundSteps stages={data.stages} />
-      {data.failure !== null ? <ReasonLine reason={data.failure} workflowId={workflowId} /> : null}
+      {data.failure !== null ? <ReasonLine reason={data.failure} owned={owned} /> : null}
       {link ? <PullRequest place={place} url={link[0]} number={link[1]} /> : null}
       {data.status === "not_published" ? <NotPublished files={data.pullRequest?.files ?? []} /> : null}
       {kept ? <p className="text-[12.5px] text-muted">{kept}</p> : null}

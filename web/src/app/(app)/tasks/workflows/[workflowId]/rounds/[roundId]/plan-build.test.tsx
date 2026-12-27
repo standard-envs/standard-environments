@@ -25,7 +25,7 @@ interface Shape {
   status?: string;
   /** How the plan, the build and the pull request stand. */
   steps?: readonly [string, string, string];
-  failure?: string | null;
+  failure?: string | { code?: string; summary: string } | null;
   actions?: unknown[];
   pull?: { state: "opened" | "failed" | "not_published"; url: string | null; files?: string[] } | null;
   kept?: { branch: boolean; patch: boolean };
@@ -33,6 +33,7 @@ interface Shape {
 
 /** An approved round's document in the service's record format. */
 function roundDoc({ status = "pr_opened", steps = ["done", "done", "done"], failure = null, actions = [], pull = { state: "opened", url: LINK }, kept }: Shape = {}) {
+  const reason = typeof failure === "string" ? { code: "made_up", summary: failure } : failure;
   return {
     format: 1,
     rounds: [{
@@ -40,7 +41,7 @@ function roundDoc({ status = "pr_opened", steps = ["done", "done", "done"], fail
       stages:["plan", "build", "pull_request"].map((label, position) => (
         { label, position, status: steps[position], started_at: steps[position] === "waiting" ? null : AT, ended_at: steps[position] === "done" ? AT : null }
       )),
-      failure: failure ? { code: "made_up", summary: failure } : null,
+      failure: reason,
       actions,
       ...(kept ? { kept: { notes: false, log: false, ...kept } } : {}),
     }],
@@ -48,7 +49,7 @@ function roundDoc({ status = "pr_opened", steps = ["done", "done", "done"], fail
     plan_texts: [{ round: ROUND, version: 1, text: "# Plan\nDo it.", points: [] }],
     comments: [],
     comment_texts: [],
-    pull_requests: pull ? [{ round: ROUND, failure: null, at: AT, ...pull }] : [],
+    pull_requests: pull ? [{ round: ROUND, failure: pull.state === "failed" ? reason : null, at: AT, ...pull }] : [],
   };
 }
 
@@ -216,17 +217,53 @@ it("draws Retry the build from its offer, with what it costs, and reads the roun
 // Break: the second button missing, the build's cost line under it, or a kept branch left unsaid.
 it("opens the pull request again without saying that a model runs", async () => {
   const made = app({
-    status: "pr_failed", steps: ["done", "done", "failed"], failure: "GitHub refused the pull request.",
+    status: "pr_failed", steps: ["done", "done", "failed"],
+    failure: { code: "pr_refused", summary: "GitHub refused the pull request." },
     pull: { state: "failed", url: null }, kept: { branch: true, patch: false },
     actions: [offer("retry_pull_request", "Retry the pull request")],
   });
   const build = await card();
+  expect(within(build).getByText("GitHub refused the pull request.")).toBeInTheDocument();
+  expect(within(build).queryByRole("link", { name: "Settings → Repositories" })).toBeNull();
   expect(within(build).getByText("The build's branch is kept.")).toBeInTheDocument();
   expect(within(build).getByText("Opening the pull request runs on a new machine. Its time is charged to your balance. No model runs.")).toBeInTheDocument();
   expect(within(build).queryByRole("button", { name: "Retry the build" })).toBeNull();
 
   await userEvent.click(within(build).getByRole("button", { name: "Retry the pull request" }));
   await waitFor(() => expect(made.pressed).toEqual(["/pull-request/retry"]));
+});
+
+it.each([USER, "other"])("shows a failed lane pull request without a saved pin (owner %s)", async (owner) => {
+  folder(owner);
+  const summary = "The linked repository can't be reached.";
+  const made = app({
+    status: "pr_failed", steps: ["done", "done", "failed"], failure: { code: "repository", summary },
+    pull: { state: "failed", url: null },
+  });
+  const build = within(await card());
+  expect(build.getByText(summary)).toBeInTheDocument();
+  const settings = build.queryByRole("link", { name: "Settings → Repositories" });
+  if (owner === USER) expect(settings).toHaveAttribute("href", "/settings?section=repositories");
+  else expect(settings).toBeNull();
+  expect(build.queryByRole("link", { name: "The workflow's repository" })).toBeNull();
+  expect(screen.queryByText("Saved repository")).toBeNull();
+  expect(made.asked).toBe(0);
+  expect(made.pressed).toEqual([]);
+});
+
+it.each([USER, "other"])("shows GitHub App permission failure on a master build (owner %s)", async (owner) => {
+  folder(owner);
+  const summary = "The GitHub App may not push to this repository yet.";
+  const made = app({
+    status: "build_failed", steps: ["done", "failed", "waiting"], failure: { code: "app_permission", summary }, pull: null,
+  });
+  Object.assign(made.doc.rounds[0], { kind: "master", lane: null, run: null, group: 2 });
+  const build = within(await card());
+  expect(screen.getByRole("heading", { name: "Master plan of group 2" })).toBeInTheDocument();
+  expect(build.getByText(summary)).toBeInTheDocument();
+  const settings = build.queryByRole("link", { name: "Settings → Repositories" });
+  if (owner === USER) expect(settings).toHaveAttribute("href", "/settings?section=repositories");
+  else expect(settings).toBeNull();
 });
 
 // Break: an unpublished build shown as a raw word with no reason, or a download where nothing is kept.

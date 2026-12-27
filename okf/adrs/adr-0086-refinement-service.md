@@ -111,6 +111,12 @@ selected version's saved Markdown from the existing signed round document.
 The browser displays the text as supplied and computes its UTF-8 byte count
 under the same workflow and round access checks as the plan reader (decisions 2–3).
 
+[STA-1714](https://linear.app/standard-environments/issue/STA-1714) shows the service's
+failure summary on plan pages and links workflow owners to Settings → Repositories
+for the structured `repository`, `repository_changed` and `app_permission` reasons.
+Shared readers see the summary alone. The saved repository still comes from the
+round read (decisions 2–3).
+
 [STA-1652](https://linear.app/standard-environments/issue/STA-1652) draws Saved rounds
 on the workflow's Runs view from the service's tracker selection in the signed detail.
 The app groups the supplied rows by viewer-local date and keeps their service order.

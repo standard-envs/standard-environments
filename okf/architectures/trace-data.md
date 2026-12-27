@@ -1124,6 +1124,14 @@ repository from the latest read for that viewer, workflow and round. A successfu
 read without `round_repository` clears it. [Access refusals and failed refreshes](live-events.md)
 apply to the whole plan.
 
+On lane, custom and master plan pages (STA-1714), ReasonLine keeps the service's
+summary for a failed plan without a saved version, a saved plan problem, or an
+approved plan's build or pull request failure. For `repository`, `repository_changed`
+and `app_permission`, workflow owners get a link to `/settings?section=repositories`
+with prefetch disabled.
+Shared readers see the summary alone. The generic `revision_failed` note has no
+repository link. The Settings destination is the same for any saved or current repository.
+
 The plan page's other presses are the owner's too (STA-1422): `POST .../rounds/{round}/revise`
 with no body, `.../plan` with `{plan, version}`, `.../approve` with `{version}`, and `plan`
 when the text was edited there, and `.../send` with an edited `plan` and its `version`, or

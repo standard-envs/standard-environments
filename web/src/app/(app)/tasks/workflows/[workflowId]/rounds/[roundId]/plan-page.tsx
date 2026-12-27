@@ -172,7 +172,7 @@ function Plan({ place, data, owned }: { place: CommentPlace; data: RoundPlan; ow
   const newest = data.versions.at(-1);
   if (!newest) {
     if (AT_PLANNING.has(data.status)) return <p className="text-[12.5px] text-muted">The plan appears here when it is written.</p>;
-    if (data.status === "plan_failed" && data.failure !== null) return <ReasonLine reason={data.failure} workflowId={place.workflowId} />;
+    if (data.status === "plan_failed" && data.failure !== null) return <ReasonLine reason={data.failure} owned={owned} />;
     return <p className="text-[12.5px] text-muted">This round has no plan.</p>;
   }
   return <Versions place={place} data={data} owned={owned} newest={newest} />;
@@ -237,7 +237,7 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
         <SavedMarkdown key={`${shown.version} ${owned}`} version={shown.version} text={shown.text} />
       ) : null}
       {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-muted">Being revised.</p> : null}
-      {data.problem !== null ? <ReasonLine reason={data.problem} workflowId={place.workflowId} /> : null}
+      {data.problem !== null ? <ReasonLine reason={data.problem} owned={owned} /> : null}
       {data.approved !== null && data.planVersionSummary === undefined ? (
         <p className="text-[12.5px] text-muted">Version {data.approved} is approved.</p>
       ) : null}
