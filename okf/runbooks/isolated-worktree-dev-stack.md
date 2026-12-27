@@ -102,6 +102,15 @@ installed there) to web's copy, so a fresh worktree's web needs no `npm ci` in
 Isolated mode and every worktree stack point `NEXT_PUBLIC_GE_ZERO_URL` at their own
 zero-cache (section 2a). Shared and Developer mode leave it unset and read REST by design.
 
+When registry access is unavailable and the `uv` and `pnpm` caches are already
+populated, set up a new worktree from those caches. From the worktree root, run
+`uv sync --all-packages --frozen --offline` for the Python workspace only. For web,
+run `pnpm install --offline --frozen-lockfile` in `web/`, then
+`make services/zero/node_modules` from the root as in the Zero instructions above.
+Last, run `UV_OFFLINE=1 lane-ready --check` when `lane-ready` is available; it
+installs nothing, checks the remaining setup items including the pnpm dependencies,
+and reports each missing item.
+
 ## 1. Pick ports that do not collide
 
 | Stack | API | Web | Worker | Zero | Change streamer | Query server |
