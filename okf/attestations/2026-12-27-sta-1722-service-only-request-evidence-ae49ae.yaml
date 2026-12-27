@@ -1,0 +1,7 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1722-service-only-request-evidence"
+  at: "2026-12-27T04:59:05.221345Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section against the owner-schema and job-grant predicates in infra/refinement/check_roles.sql and infra/refinement/grant_refinement.sql and the writer contract in infra/refinement/README.md. The other sections were not re-read."
+  details: "The job role exception now covers a standalone owner_request_evidence table under the same conditions as owner_setting_evidence."
