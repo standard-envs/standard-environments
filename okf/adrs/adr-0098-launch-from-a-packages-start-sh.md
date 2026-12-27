@@ -119,6 +119,7 @@ CLI proxy becomes entries of `start_sh.env`. The machine sets the fields in the 
 own copy of `task/task.toml` before `start.sh` starts. With no `members` it does not open
 that file, and the stored version never changes. An agent nobody changed keeps the
 package's CLI, model, effort and login.
+An effort fallback keeps the explicit model, credential route and other options.
 
 For a saved API key on the [BYOK route](adr-0082-team-credentials.md), the owner can
 pick a compatible harness when the package declares all three `TEAM_SEAT_*` names for

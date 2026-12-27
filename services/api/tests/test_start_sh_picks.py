@@ -302,6 +302,57 @@ async def test_a_pick_the_agent_could_not_run_is_still_refused(
     assert refusal in refused.value.detail
 
 
+@pytest.mark.parametrize("model", ["deepseek-pro", "deepseek/deepseek-pro"])
+async def test_effort_fallback_keeps_explicit_gateway_agreement(
+    checked: Any,
+    launch: Launch,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+) -> None:
+    """A named model and key still need an agreeing route when effort is omitted."""
+    key = saved(UUID(int=75), "deepseek", API_KEY)
+    monkeypatch.setitem(SAVED, key.credential_id, key)
+    catalog = listing(key, {"deepseek-pro": ("low", "high")})
+    monkeypatch.setattr(
+        team_submission, "credential_models_catalog", AsyncMock(return_value=catalog)
+    )
+    monkeypatch.setattr(jobs_service, "list_credentials", AsyncMock(return_value=[key]))
+    monkeypatch.setattr(
+        jobs_service, "credential_requirements_for_agents", lambda _: [None]
+    )
+    launch.services.gateway_route_lifecycle = object()
+    launch.services.settings.cheaperinference_byok_enabled = True
+    launch.services.settings.meter = SimpleNamespace(
+        runtime_base_url_for=lambda lane: "https://inference.example",
+        cloud_unreachable_host=lambda lane: None,
+    )
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(
+            return_value={
+                "task.toml": LEVELS,
+                ".env.example": (
+                    b"TEAM_SEAT_UNNAMED_URL=\nTEAM_SEAT_UNNAMED_KEY=\n"
+                    b"TEAM_SEAT_UNNAMED_AUTH=\n"
+                ),
+            }
+        ),
+    )
+    with pytest.raises(HTTPException) as refused:
+        await checked(
+            "unnamed",
+            "claude-code",
+            provider_model_id=model,
+            credential_id=str(key.credential_id),
+        )
+    assert refused.value.status_code == 409
+    assert (
+        refused.value.detail
+        == "seat 'unnamed': seat gateway and credential route disagree"
+    )
+
+
 async def test_a_pick_reaches_the_launcher_and_the_others_keep_its_own(
     started: Any,
 ) -> None:
