@@ -1703,11 +1703,15 @@ def _retry_fixture(
         src_job_id: (
             [("agent", src_agent_digest)]
             if source_storage_mode in ("agent", "outage")
+            else [("agent", src_agent_digest), ("grader", src_root_digest)]
+            if source_storage_mode == "missing"
             else [("grader", src_root_digest)]
             if source_storage_mode == "root"
             else []
         ),
     }
+    if source_storage_mode == "missing":
+        src_job.output_dir = None
 
     if manual_atop_auto:
         auto_job_id, auto_trial_id = uuid4(), uuid4()
@@ -2002,7 +2006,11 @@ async def test_auto_retry_missing_or_unavailable_source_storage_keeps_grader_fil
     [
         ("allowed", {}, True),
         ("cyclic", {"manual_cyclic": True}, False),
-        ("scrubber-uncovered", {"manual_scrubber_matches": False}, False),
+        (
+            "scrubber-uncovered",
+            {"manual_scrubber_matches": False, "manual_own_provenance": None},
+            False,
+        ),
         (
             "unproven-root",
             {"provenance": {"outcome": "unknown", "trial_id": str(uuid4())}},
