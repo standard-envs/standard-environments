@@ -53,6 +53,9 @@ name and time when present; older decisions without those fields remain unknown.
 
 ## Initial guides
 
+The Import from GitHub guide shows how to declare launcher inputs for a team package.
+See [ADR-0105](../adrs/adr-0105-register-authored-launcher-inputs.md) for registration rules.
+
 Getting started explains what happens when WorkOS revokes a session. Once the app records
 the revocation, requests using that session are refused and open views lose private updates
 on reauthentication. Signing in again starts a new session. See [WorkOS identity lifecycle](../runbooks/workos-identity-lifecycle.md).

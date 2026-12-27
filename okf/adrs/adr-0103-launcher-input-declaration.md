@@ -17,6 +17,7 @@ covers:
   - "services/api/tests/test_launcher_input_declaration.py"
 related:
   - "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  - "okf/adrs/adr-0105-register-authored-launcher-inputs.md"
   - "okf/architectures/content-addressed-storage.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1687"
@@ -35,9 +36,10 @@ carries the exact `archive_digest`. SQL NULL represents absence. Task-authored r
 metadata has its own ingest path and can be replaced when the same digest is indexed again.
 
 Ordinary ORM task reads defer this column. Task list and detail responses, public benchmark
-documents and Zero publications omit it. Bundle ingest and draft sealing create rows
-without a declaration, including new versions and forks.
+documents and Zero publications omit it. Versions created by draft sealing or fork creation
+leave the column empty.
+[ADR-0105](adr-0105-register-authored-launcher-inputs.md) describes when direct bundle import
+sets it on a fresh version.
 
-Registration and preview are separate work. Before a future consumer uses a declaration,
-it must match the current task version and archive address. Credentials belong in the
-existing launch credential path.
+Before a consumer uses a declaration, it must match the current task version and archive
+address. Credentials belong in the existing launch credential path.
