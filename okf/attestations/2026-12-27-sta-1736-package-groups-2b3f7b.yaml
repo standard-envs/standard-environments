@@ -138,3 +138,17 @@
   status: unknown
   method: "Dependency-only: Searched these notes for start.sh, newer_version_task_ids, Use latest version, dataset image identities and fingerprint. The Analyze match concerns its aggregate columns. The notes were not re-read."
   details: "The custom benchmark note changes the package group rerun offer and the affected run details."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T19:35:24.716392Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package group paragraphs and the matching import guide block against resolve_run_group_sandboxes, resolve_sandbox, _resolve_sandbox, GroupImageBudget.charge_task and the submit_group fan-out order. The rest of each note was not re-read."
+  details: "Package requests apply the existing group image ledger to each task, including attempted site grading that falls back to package grading."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1736-package-groups"
+  at: "2026-12-27T19:35:24.716392Z"
+  kind: reread
+  status: pass
+  method: "Read the changed package group paragraphs and the matching import guide block against resolve_run_group_sandboxes, resolve_sandbox, _resolve_sandbox, GroupImageBudget.charge_task and the submit_group fan-out order. The rest of each note was not re-read."
+  details: "Package requests apply the existing group image ledger to each task, including attempted site grading that falls back to package grading."

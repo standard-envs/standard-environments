@@ -361,6 +361,23 @@ def _admission_images(
     return sources, [] if sources is not None else local_image_references(root)
 
 
+def _source_image_references(sources: ImageSources | None) -> tuple[str, ...]:
+    """Return the source images, recipe dependencies and frontends admission read."""
+    if sources is None:
+        return ()
+    return tuple(
+        chain(
+            sources.external_images,
+            (dep for recipe in sources.recipes for dep in recipe.dependencies),
+            (
+                recipe.frontend
+                for recipe in sources.recipes
+                if recipe.frontend is not None
+            ),
+        )
+    )
+
+
 def _approved_sources(
     root: TaskPath,
     sources: ImageSources,
@@ -491,11 +508,13 @@ async def resolve_sandbox(
     image_liveness: ImageLiveness | None = None,
     gateway: str | None = None,
     start_sh: bool = False,
+    group_budget: GroupImageBudget | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    """The `(environment, environment_kwargs)` pair a job row records."""
-    with image_work_budget():
+    """Resolve the job's sandbox and charge its image analysis to any group ledger."""
+    image_refs: list[str] = []
+    with image_work_budget() as task_budget:
         try:
-            return await _resolve_sandbox(
+            resolved = await _resolve_sandbox(
                 selection,
                 settings=settings,
                 storage=storage,
@@ -505,11 +524,18 @@ async def resolve_sandbox(
                 image_liveness=image_liveness,
                 gateway=gateway,
                 start_sh=start_sh,
+                image_refs=image_refs if group_budget is not None else None,
             )
         except ImageReferenceBudgetError as exc:
             raise JobSubmissionRefused(
                 f"image analysis refused at submit: {exc}"
             ) from exc
+    if group_budget is not None:
+        images = resolved[1].get("images", {})
+        group_budget.charge_task(
+            task_budget, refs=dict.fromkeys(chain(image_refs, images, images.values()))
+        )
+    return resolved
 
 
 def version_admission(
@@ -560,6 +586,7 @@ async def _resolve_sandbox(
     image_liveness: ImageLiveness | None,
     gateway: str | None,
     start_sh: bool,
+    image_refs: list[str] | None = None,
 ) -> tuple[str, dict[str, Any]]:
     """Resolve one sandbox within its task image budget. A `start_sh` launch builds and
     pulls its own images, so they are frozen only for our own grader, never refused."""
@@ -704,6 +731,10 @@ async def _resolve_sandbox(
                     trusted_runtime,
                     inspect=toml_path.is_file(),
                 )
+                if image_refs is not None:
+                    image_refs.extend(
+                        chain(local_refs, _source_image_references(sources))
+                    )
             approved = (
                 await asyncio.to_thread(
                     _approved_sources,
@@ -717,6 +748,8 @@ async def _resolve_sandbox(
                 else None
             )
         if approved is not None:
+            if image_refs is not None:
+                image_refs.extend(chain(approved, approved.values()))
             kwargs["images"] = await _live_source_images(
                 _mirrored_sources(approved, settings.runner.source_image_mirrors),
                 image_liveness,
@@ -762,6 +795,7 @@ async def _resolve_sandbox(
                 image_liveness=image_liveness,
                 gateway=gateway,
                 start_sh=False,
+                image_refs=image_refs,
             )
         except (JobSubmissionRefused, ImageReferenceBudgetError) as exc:
             logger.info("start.sh of %s grades in place: %s", task.org, exc)
@@ -1298,6 +1332,7 @@ async def resolve_run_group_sandboxes(
     """Resolve each task's sandbox or return its image publication hold."""
     if start_sh:
         assert storage is not None
+        budget = _GroupImageBudget()
         return [
             await resolve_sandbox(
                 selection,
@@ -1308,6 +1343,7 @@ async def resolve_run_group_sandboxes(
                 gateway=gateway,
                 storage=storage,
                 start_sh=True,
+                group_budget=budget,
             )
             for task in tasks
         ]
@@ -1594,19 +1630,7 @@ async def _group_facts_with_budget(
         steps,
         budget.work,
         budget.candidate_bytes,
-        tuple(
-            chain(
-                sources.external_images,
-                (dep for recipe in sources.recipes for dep in recipe.dependencies),
-                (
-                    recipe.frontend
-                    for recipe in sources.recipes
-                    if recipe.frontend is not None
-                ),
-            )
-        )
-        if sources is not None
-        else (),
+        _source_image_references(sources),
         host_kernel_min,
     )
 

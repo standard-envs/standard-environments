@@ -65,7 +65,9 @@ named lineup picks and the final grading placement before the job is written.
 the selection. Each value uses the individual package request. The server
 checks the entire selection with the original contributor rule and the Batch
 sandbox before creating jobs. Package groups require a common execution plan
-and grading placement. A shared lineup must fit each task. To change the lineup,
+and grading placement. The group shares the existing image admission ledger
+across its tasks, including image checks made before falling back to package
+grading. A shared lineup must fit each task. To change the lineup,
 send one set of picks in `team_lineup.seats`.
 Omitting it leaves each package's own roster in place, including groups of
 different authored shapes. Campaigns and harness-version comparisons keep

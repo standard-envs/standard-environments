@@ -6262,7 +6262,11 @@ when the request includes a `team_lineup`, then passes the resulting launch to
 For `POST /run-groups`, `run.start_sh` maps every selected task version to its
 individual launcher request. The group checks exact membership, original
 contributors, saved bindings, Batch sandbox and effective grading placement
-before fan-out. One supplied lineup uses the ordinary shared lineup check.
+before fan-out. Package sandbox resolution charges each task's image analysis
+work, candidate bytes and collected references to the existing group ledger.
+An ordinary grader check still counts if the package ends up grading in place.
+The group stops before fan-out if the ledger refuses admission. One supplied
+lineup uses the ordinary shared lineup check.
 Otherwise each task's own package supplies its roster. A package round is one
 job and fills one slot. The frozen invocation contributes a digest per version
 to the comparison fingerprint. `finalize_run_group` skips dataset image
