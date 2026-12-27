@@ -183,6 +183,9 @@ function useListNotices(visit: ListVisit, listening: boolean, start: BatchStart 
 
 /** One workflow's own read, in the shape both the list card and the workflow's page cache. */
 async function readWorkflow(workflowId: string, signal: AbortSignal): Promise<WorkflowRead> {
+  // Let a same-turn unmount cancel the detail before it reaches the service.
+  await Promise.resolve();
+  signal.throwIfAborted();
   const readOrder = ++readSequence;
   return { ...recordsOf([await fetchWorkflowRefinement(workflowId, signal)], workflowId), readOrder };
 }

@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
@@ -661,8 +662,9 @@ it.each(["detail", "batch"])("keeps a newer batch and refreshes older records wh
   ]);
 
   made.one[FIRST] = detailCount(15);
-  view.rerender(<WorkflowPageView workflowId={FIRST} />);
+  view.rerender(<StrictMode><WorkflowPageView workflowId={FIRST} /></StrictMode>);
   expect(await screen.findByText(/15 runs/, {}, { timeout: 400 })).toBeVisible();
+  expect(made.calls.filter(({ path }) => path === `/refinement/workflows/${FIRST}`)).toHaveLength(2);
 }, 950);
 
 it("leaves out a workflow's refinement and stops hearing its changes while a delete runs, and brings both back on a refusal", async () => {
