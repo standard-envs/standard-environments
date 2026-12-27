@@ -1,3 +1,4 @@
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type { EndpointModel, ModelEndpoint, RunTargetSelection } from "@/contracts";
 import { isSelfHostedAlias } from "@/lib/self-hosted";
 
@@ -219,6 +220,158 @@ function settleLaunchReads(
       );
     }
   });
+}
+
+/** Reuse the awaited endpoint list when its query is active, settled, and uninvalidated. */
+export function freshStudioEndpoints(
+  queryClient: QueryClient,
+  queryKey: QueryKey,
+  reconcile: (rows: readonly ModelEndpoint[]) => readonly ModelEndpoint[],
+): readonly ModelEndpoint[] | undefined {
+  const query = queryClient.getQueryCache().find<readonly ModelEndpoint[]>({
+    queryKey,
+    exact: true,
+  });
+  return query?.isActive()
+    && query.state.status === "success"
+    && query.state.fetchStatus === "idle"
+    && !query.state.isInvalidated
+    && query.state.data
+    ? reconcile(query.state.data)
+    : undefined;
+}
+
+/** Apply one verified owner-detail snapshot to handoff state, launch tracking, and matching picks. */
+export function applyStudioEndpointDetail(options: {
+  readonly current: ModelEndpoint;
+  readonly save: StudioSave | null;
+  readonly modelsToReconcile: readonly ReconcileModelSpec[];
+  readonly endpoints: readonly ModelEndpoint[] | undefined;
+  readonly unverifiedStudioModels: Map<string, SupersededStudioRefresh>;
+  readonly rememberAlias: (endpoint: ModelEndpoint, previous: EndpointModel) => void;
+  readonly rekeyAliases: (aliases: ReadonlyMap<string, string>) => boolean;
+}): void {
+  const {
+    current,
+    save,
+    modelsToReconcile,
+    endpoints,
+    unverifiedStudioModels,
+    rememberAlias,
+    rekeyAliases,
+  } = options;
+  if (current.revokedAt) throw new Error("The Studio endpoint was revoked.");
+  if (save) save.endpoints.set(current.id, current);
+  const previous = endpoints?.find(/** Match this endpoint in the current render snapshot. */ (endpoint) => endpoint.id === current.id);
+  const aliases = new Map<string, string>();
+  for (const model of previous?.models ?? []) {
+    const next = current.models.find(/** Match model in fresh owner detail. */ (candidate) => candidate.modelId === model.modelId);
+    if (next && next.gatewayAlias !== model.gatewayAlias) aliases.set(model.gatewayAlias, next.gatewayAlias);
+  }
+  for (const { modelId, liveModel, extraPreviousAliases, requirePresent } of modelsToReconcile) {
+    const next = current.models.find(/** Match reconciled model in fresh owner detail. */ (candidate) => candidate.modelId === modelId);
+    const modelKey = `${current.id}:${modelId}`;
+    if (!next) {
+      if (requirePresent) {
+        throw new Error("The Studio model is no longer available on this endpoint. Review the selection and retry launch.");
+      }
+      if (liveModel) recordUnverifiedStudioModel(unverifiedStudioModels, current.id, liveModel);
+      continue;
+    }
+    if (save) save.verifiedModels.add(modelKey);
+    unverifiedStudioModels.delete(modelKey);
+    if (liveModel) rememberAlias(current, liveModel);
+    const previousAliases = liveModel ? [liveModel.gatewayAlias, ...extraPreviousAliases] : extraPreviousAliases;
+    for (const previousAlias of previousAliases) {
+      if (previousAlias !== next.gatewayAlias) aliases.set(previousAlias, next.gatewayAlias);
+    }
+  }
+  if (!aliases.size) return;
+  if (rekeyAliases(aliases) && save) save.rekeyed = true;
+}
+
+/** Reconcile one model's alias after a Studio action while tracking pending and stale refreshes. */
+export async function refreshStudioEndpointSettings(options: {
+  readonly endpointId: string;
+  readonly selectedModel: EndpointModel;
+  readonly extraPreviousAliases?: readonly string[];
+  readonly endpoints: readonly ModelEndpoint[] | undefined;
+  readonly isMounted: () => boolean;
+  readonly isSelectionStale: () => boolean;
+  readonly freshRestEndpoints: () => readonly ModelEndpoint[] | undefined;
+  readonly fetchEndpoint: (endpointId: string) => Promise<ModelEndpoint>;
+  readonly studioSave: { current: StudioSave | null };
+  readonly pendingStudioRefreshes: Set<PendingStudioRefresh>;
+  readonly unverifiedStudioModels: Map<string, SupersededStudioRefresh>;
+  readonly applyEndpointDetail: (
+    current: ModelEndpoint,
+    save: StudioSave | null,
+    modelsToReconcile: readonly ReconcileModelSpec[],
+  ) => void;
+}): Promise<void> {
+  const {
+    endpointId,
+    selectedModel,
+    extraPreviousAliases = [],
+    endpoints,
+    isMounted,
+    isSelectionStale,
+    freshRestEndpoints,
+    fetchEndpoint,
+    studioSave,
+    pendingStudioRefreshes,
+    unverifiedStudioModels,
+    applyEndpointDetail,
+  } = options;
+  /** Run one owner-detail read and reconcile it when still on the originating selection. */
+  const execute = async () => {
+    if (!endpoints?.some((endpoint) => endpoint.id === endpointId)) return;
+    /** True when the caller unmounted or switched away from this save's selection. */
+    const staleForSelection = () => !isMounted() || isSelectionStale();
+    // Zero can still have the old display when the load finishes.
+    let current: ModelEndpoint;
+    try {
+      current = freshRestEndpoints()?.find((endpoint) => endpoint.id === endpointId)
+        ?? await fetchEndpoint(endpointId);
+    } catch (detailError) {
+      if (staleForSelection()) {
+        recordSupersededRefresh(studioSave.current, endpointId, selectedModel);
+        if (isMounted()) recordUnverifiedStudioModel(unverifiedStudioModels, endpointId, selectedModel);
+        return;
+      }
+      recordUnverifiedStudioModel(unverifiedStudioModels, endpointId, selectedModel);
+      recordFailedRefresh(studioSave.current, endpointId, selectedModel, detailError);
+      throw detailError;
+    }
+    if (staleForSelection()) {
+      recordSupersededRefresh(studioSave.current, endpointId, selectedModel);
+      if (isMounted()) recordUnverifiedStudioModel(unverifiedStudioModels, endpointId, selectedModel);
+      return;
+    }
+    try {
+      applyEndpointDetail(current, studioSave.current, [{
+        modelId: selectedModel.modelId,
+        liveModel: selectedModel,
+        extraPreviousAliases,
+        requirePresent: Boolean(studioSave.current),
+      }]);
+    } catch (applyError) {
+      recordUnverifiedStudioModel(unverifiedStudioModels, endpointId, selectedModel);
+      recordFailedRefresh(studioSave.current, endpointId, selectedModel, applyError);
+      throw applyError;
+    }
+  };
+  const tracked = execute().finally(/** Remove this pending refresh before any launch waiter resumes. */ () => {
+    pendingStudioRefreshes.delete(pending);
+  });
+  const pending: PendingStudioRefresh = {
+    endpointId,
+    modelId: selectedModel.modelId,
+    gatewayAlias: selectedModel.gatewayAlias,
+    promise: tracked,
+  };
+  pendingStudioRefreshes.add(pending);
+  await tracked;
 }
 
 /** Save mounted Studio forms, await matching refreshes, and concurrently re-verify unverified models. */

@@ -47,7 +47,8 @@ vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
   MAX_SUBSET_TASKS: 500,
   BenchmarkRunLauncher: () => <button>Ordinary comparison</button>,
 }));
-vi.mock("@/data/hooks", () => ({
+vi.mock("@/data/hooks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/data/hooks")>()),
   useJudgeCatalog: () => ({ data: [{
     id: "codex", label: "Codex", state: "live", credentialProvider: "openai", credentialKinds: ["api_key"],
     credentialRequired: true, effortSelector: "CODEX_MODEL_EFFORT", effortValues: ["medium", "high"],

@@ -31,6 +31,7 @@ import {
   rosterObservedAt,
   rosterWithListings,
   storedListings,
+  STUDIO_RELOAD_REFUSAL,
   studioLoadNoticeText,
   studioLoadNotices,
   samplingPendingRefusal,
@@ -189,9 +190,9 @@ describe("studioLoadRefusal (studio-load layer 2)", () => {
   });
 
   it("refuses launch while the chosen Studio model is reloading (PR 409 round 4)", () => {
-    expect(
-      studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set([ALIAS])),
-    ).toMatch(/reloading/i);
+    const refusal = studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set([ALIAS]));
+    expect(refusal).toMatch(/reloading/i);
+    expect(refusal).toBe(STUDIO_RELOAD_REFUSAL);
     expect(
       studioLoadRefusal([agent()], [target], [studioEndpoint(true)], new Set(["other"])),
     ).toBeNull();
@@ -1062,6 +1063,25 @@ describe("withSatisfyingCredential (488)", () => {
     });
     const target = { harness: "goose", providerModelId: ALIAS };
     expect(withSatisfyingCredential(hybrid, target)).toEqual(target);
+  });
+
+  it("leaves a vanished explicit litellm self-hosted alias free of fallback credentials", () => {
+    const hybrid = agent({
+      credentialProvider: "xai",
+      credentialKinds: ["oauth_subscription"],
+      satisfyingCredentialId: "login-1",
+      satisfyingCredentialSource: "byo_oauth",
+      selfHostedModels: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+      modelRoutes: [{
+        provider: "openrouter",
+        credentialId: "or-key-1",
+        credentialLabel: "Lab OR",
+        gateway: "litellm",
+        catalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+      }],
+    });
+    const vanished = { harness: "grok-build", providerModelId: ALIAS, gateway: "litellm" as const };
+    expect(withSatisfyingCredential(hybrid, vanished)).toEqual(vanished);
   });
 
   it("fills a native target from the roster", () => {

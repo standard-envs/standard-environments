@@ -110,8 +110,10 @@ import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-sea
 import { modelTokenPriceLabel } from "@/lib/model-pricing";
 import {
   findSelfHostedModel,
+  isSelfHostedAlias,
   probeReasonLabel,
   selfHostedSource,
+  serverKindLabel,
   type SelfHostedSource,
 } from "@/lib/self-hosted";
 
@@ -1587,13 +1589,35 @@ export function AgentSelector({
             });
             return blocked ? `cannot run ${blocked.harness}` : undefined;
           };
+          const boundStudio =
+            !ownRoutesOnly &&
+            target.gateway === "litellm" &&
+            !target.credentialId &&
+            target.providerModelId
+              ? studioModels.get(target.providerModelId)
+              : undefined;
+          let selfHostedRouteKey: string | undefined;
+          if (selfHostedListed) {
+            selfHostedRouteKey = selfHostedSource(endpoints, target.providerModelId).key;
+          } else if (
+            !ownRoutesOnly &&
+            target.gateway === "litellm" &&
+            !target.credentialId &&
+            target.providerModelId
+          ) {
+            if (boundStudio) {
+              selfHostedRouteKey = `endpoint:${boundStudio.endpointId}`;
+            } else if (isSelfHostedAlias(target.providerModelId)) {
+              selfHostedRouteKey = selfHostedSource(endpoints, target.providerModelId).key;
+            }
+          }
           const routeValue: string =
             target.gateway === "litellm" &&
             target.credentialId &&
             byokRoutes.some((r) => r.credentialId === target.credentialId)
               ? `byok:${target.credentialId}`
-              : selfHostedListed
-                ? `self-hosted:${selfHostedSource(endpoints, target.providerModelId).key}`
+              : selfHostedRouteKey !== undefined
+                ? `self-hosted:${selfHostedRouteKey}`
                 : target.gateway === "litellm"
                   ? `owner_keys:${targetProvider ?? (ownerKeysProviders.find((each) => each === ownerSource)
                       ?? ownerKeysProviders[0] ?? OWNER_KEYS_PROVIDER)}`
@@ -1784,6 +1808,26 @@ export function AgentSelector({
               return [{ value: `self-hosted:${sourceEntry.key}`, label: sourceEntry.label, name: sourceEntry.label, refusal }];
             }),
           ];
+          const keepsSelfHostedRoute =
+            !ownRoutesOnly &&
+            !selfHostedListed &&
+            selfHostedRouteKey !== undefined;
+          if (keepsSelfHostedRoute && !routeOptions.some((option) => option.value === routeValue)) {
+            const boundEndpoint = boundStudio
+              ? endpoints?.find((candidate) => candidate.id === boundStudio.endpointId)
+              : undefined;
+            const kind = boundEndpoint?.serverKind
+              ? serverKindLabel(boundEndpoint.serverKind)
+              : "Self-hosted";
+            const label = boundEndpoint
+              ? `${kind} · ${boundEndpoint.label}`
+              : selfHostedSource(endpoints, target.providerModelId).label;
+            // Review finding shown invalid (PR 4891): when !selfHostedListed, runTargetRefusal
+            // returns routeLacksModelRefusal because agentOffersSelfHostedModel is false and
+            // gatewayPickPastPage returns false for sh- aliases; ordinary launch blocks on it
+            // and team submission refuses via jobs.py:1121 (_MISSING_ENDPOINT_MODEL).
+            routeOptions.push({ value: routeValue, label, name: label, refusal: "no selectable model" });
+          }
           const holdsNoRoute = routeValue === "credential" && routeOptions.length > 0 &&
             !routeOptions.some((option) => option.value === routeValue);
           // A plugin pick takes only the caller's own key or sign-in, and this route is neither.
@@ -2001,7 +2045,7 @@ export function AgentSelector({
                     Credential / route
                   </span>
                 )}
-                {unpickedLogin !== undefined || sourceCount > 1 || holdsNoRoute ||
+                {unpickedLogin !== undefined || sourceCount > 1 || holdsNoRoute || keepsSelfHostedRoute ||
                 ((offersNativeRoute || byokRoutes.length > 0) &&
                   (gatewayModel ||
                     selfHostedTarget ||

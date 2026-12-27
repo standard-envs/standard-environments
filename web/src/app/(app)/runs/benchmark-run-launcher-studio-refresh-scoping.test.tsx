@@ -10,10 +10,16 @@ import * as skillOverlaysApi from "@/data/skill-overlays-client";
 import { readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
 
 import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
+  applyStudioEndpointDetail,
   createStudioSave,
+  freshStudioEndpoints,
   recordUnverifiedStudioModel,
+  refreshStudioEndpointSettings,
   verifyLaunchStudioRefreshes,
+  type PendingStudioRefresh,
+  type SupersededStudioRefresh,
 } from "./studio-launch-verification";
 import { judgeCredential } from "./benchmark-run-launcher.test-support";
 import {
@@ -1206,6 +1212,141 @@ describe("BenchmarkRunLauncher Studio refresh scoping and error propagation", /*
     releaseSelected(page);
     await done;
     expect(settled).toBe(true);
+    h.cleanup();
+  });
+});
+
+describe("shared Studio endpoint verification helpers", /** Direct unit checks for helpers shared by BenchmarkRunLauncher and TeamSetup. */ () => {
+  /** Parse one synthetic endpoint fixture through the production wire schema. */
+  const parseEndpoint = (wire: Record<string, unknown>) =>
+    api.endpointFromWire(api.endpointWireSchema.parse({
+      endpoint_id: ENDPOINT_ID,
+      created_at: CREATED_AT,
+      last_seen_at: null,
+      revoked_at: null,
+      status: "connected",
+      ...wire,
+    }));
+
+  it("returns cached endpoints only when the query is active, settled, and uninvalidated", () => {
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const page = parseEndpoint(h.oldDisplay);
+    const client = new QueryClient();
+    const key = ["endpoints", "owner"];
+    client.setQueryData(key, [page]);
+    expect(freshStudioEndpoints(client, key, (rows) => rows)).toBeUndefined();
+    const observer = new QueryObserver(client, { queryKey: key, queryFn: async () => [page] });
+    const unsub = observer.subscribe(() => undefined);
+    const query = client.getQueryCache().find({ queryKey: key, exact: true })!;
+    query.setState({ status: "success", fetchStatus: "idle", isInvalidated: false, data: [page] });
+    expect(freshStudioEndpoints(client, key, (rows) => rows)).toEqual([page]);
+    query.setState({ isInvalidated: true });
+    expect(freshStudioEndpoints(client, key, (rows) => rows)).toBeUndefined();
+    unsub();
+    h.cleanup();
+  });
+
+  it("refuses revoked endpoints and sets save.rekeyed only when rekeyAliases reports a matching selection", () => {
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const previous = parseEndpoint(h.oldDisplay);
+    const rotated = parseEndpoint({
+      ...h.oldDisplay,
+      models: [{ ...h.oldModel, gateway_alias: CURRENT_ALIAS, harbor_model_name: `openai/${CURRENT_ALIAS}` }],
+    });
+    const revoked = parseEndpoint({ ...h.oldDisplay, revoked_at: CREATED_AT });
+    const unverified = new Map<string, SupersededStudioRefresh>();
+    const remembered: string[] = [];
+
+    expect(() => applyStudioEndpointDetail({
+      current: revoked,
+      save: createStudioSave(),
+      modelsToReconcile: [],
+      endpoints: [previous],
+      unverifiedStudioModels: unverified,
+      rememberAlias: () => undefined,
+      rekeyAliases: () => false,
+    })).toThrow("The Studio endpoint was revoked.");
+
+    const unmatchedSave = createStudioSave();
+    applyStudioEndpointDetail({
+      current: rotated,
+      save: unmatchedSave,
+      modelsToReconcile: [{ modelId: previous.models[0]!.modelId, liveModel: previous.models[0]!, extraPreviousAliases: [], requirePresent: true }],
+      endpoints: [previous],
+      unverifiedStudioModels: unverified,
+      rememberAlias: (_endpoint, live) => remembered.push(live.gatewayAlias),
+      rekeyAliases: () => false,
+    });
+    expect(remembered).toEqual([PREVIOUS_ALIAS]);
+    expect(unmatchedSave.rekeyed).toBe(false);
+
+    const matchedSave = createStudioSave();
+    applyStudioEndpointDetail({
+      current: rotated,
+      save: matchedSave,
+      modelsToReconcile: [{ modelId: previous.models[0]!.modelId, liveModel: previous.models[0]!, extraPreviousAliases: [], requirePresent: true }],
+      endpoints: [previous],
+      unverifiedStudioModels: unverified,
+      rememberAlias: () => undefined,
+      rekeyAliases: (aliases) => aliases.get(PREVIOUS_ALIAS) === CURRENT_ALIAS,
+    });
+    expect(matchedSave.rekeyed).toBe(true);
+    h.cleanup();
+  });
+
+  it("suppresses stale refreshes when selection switches or unmounts during read resolve or reject", async () => {
+    const h = setupStudioHarness({ detailMode: "immediate", pick: "judge", taskCount: 1 });
+    const previous = parseEndpoint(h.oldDisplay);
+    const save = createStudioSave();
+    const unverified = new Map<string, SupersededStudioRefresh>();
+    const pending = new Set<PendingStudioRefresh>();
+    let stale = false;
+    const applied = vi.fn();
+
+    await refreshStudioEndpointSettings({
+      endpointId: ENDPOINT_ID,
+      selectedModel: previous.models[0]!,
+      endpoints: [previous],
+      isMounted: () => true,
+      isSelectionStale: () => stale,
+      freshRestEndpoints: () => undefined,
+      fetchEndpoint: async () => {
+        stale = true;
+        return previous;
+      },
+      studioSave: { current: save },
+      pendingStudioRefreshes: pending,
+      unverifiedStudioModels: unverified,
+      applyEndpointDetail: applied,
+    });
+    expect(applied).not.toHaveBeenCalled();
+    expect(save.superseded.size).toBe(1);
+    expect(unverified.size).toBe(1);
+    expect(pending.size).toBe(0);
+
+    stale = false;
+    const failedSave = createStudioSave();
+    const failedUnverified = new Map<string, SupersededStudioRefresh>();
+    await refreshStudioEndpointSettings({
+      endpointId: ENDPOINT_ID,
+      selectedModel: previous.models[0]!,
+      endpoints: [previous],
+      isMounted: () => true,
+      isSelectionStale: () => stale,
+      freshRestEndpoints: () => undefined,
+      fetchEndpoint: async () => {
+        stale = true;
+        throw new Error("boom");
+      },
+      studioSave: { current: failedSave },
+      pendingStudioRefreshes: pending,
+      unverifiedStudioModels: failedUnverified,
+      applyEndpointDetail: applied,
+    });
+    expect(failedSave.failedRefreshes.size).toBe(0);
+    expect(failedSave.superseded.size).toBe(1);
+    expect(failedUnverified.size).toBe(1);
+    expect(pending.size).toBe(0);
     h.cleanup();
   });
 });

@@ -28,6 +28,10 @@ export interface ModelSamplingFormProps {
   loadDirty?: boolean;
   loadInvalid?: boolean;
   onSaveReady?: (save: SettingsSave | null) => void;
+  /** Runs when a save attempt starts, before calling `onSave` or `applyLoad`. */
+  onSaveStart?: () => void;
+  /** Runs once when `onSave` or `applyLoad` rejects, keeping edits and original error. */
+  onSaveFailed?: () => Promise<void> | void;
   endpointId: string;
   model: EndpointModel;
   onSave: (
@@ -104,7 +108,7 @@ export function ModelSamplingForm({
   model,
   onSave,
   onPendingChange,
-  children, applyLoad, allowAutomaticLoad = false, loadDirty = false, loadInvalid = false, onSaveReady,
+  children, applyLoad, allowAutomaticLoad = false, loadDirty = false, loadInvalid = false, onSaveReady, onSaveStart, onSaveFailed,
 }: ModelSamplingFormProps) {
   const fields = model.samplingFields ?? [];
   const baseId = useId();
@@ -150,6 +154,7 @@ export function ModelSamplingForm({
     }
     setSaving(true);
     setFailure(null);
+    onSaveStart?.();
     try {
       await onSave(endpointId, model.gatewayAlias, sampling);
       await applyLoad?.(automatic);
@@ -157,6 +162,11 @@ export function ModelSamplingForm({
       return true;
     } catch (error) {
       setFailure(error instanceof Error ? error.message : ACTION_UNAVAILABLE);
+      try {
+        await onSaveFailed?.();
+      } catch {
+        // Keep the original save/load error shown by the form.
+      }
       return false;
     } finally {
       setSaving(false);

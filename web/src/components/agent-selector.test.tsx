@@ -6125,3 +6125,125 @@ describe("AgentSelector on the caller's own routes only", () => {
     expect(within(route).queryByRole("option", { name: /owner's key/ })).toBeNull();
   });
 });
+
+describe("AgentSelector vanished self-hosted alias route retention", /** Keeps self-hosted picks off unrelated owner-key routes during rotation. */ () => {
+  it("keeps a rotated self-hosted alias on its bound server route instead of an owner key", () => {
+    const epId = "1a2b3c4d-0000-4000-8000-000000000001";
+    const oldAlias = "sh-1a2b3c4d-qwen3-8b-gguf";
+    const newAlias = "sh-1a2b3c4d-qwen3-8b-gguf-v2";
+    /** Build the synthetic Studio endpoint serving *alias*. */
+    const makeEp = (alias: string) => ({
+      id: epId,
+      label: "Studio Box A",
+      access: "public_url" as const,
+      serverKind: "unsloth_studio" as const,
+      hasUpstreamKey: true,
+      anthropicDialect: true,
+      status: "connected" as const,
+      createdAt: "2026-12-26T12:00:00Z",
+      models: [{
+        modelId: "unsloth/Qwen3-8B-GGUF",
+        displayName: "Qwen3-8B-GGUF",
+        gatewayAlias: alias,
+        harborModelName: `openai/${alias}`,
+        supportsTools: true,
+        supportsVision: false,
+        supportsReasoning: true,
+        contextLength: 32768,
+        loaded: true,
+        modelFormat: "gguf",
+        quantization: "Q4_K_M",
+        declaredQuantization: null,
+        quantizationSource: "probed" as const,
+        quantizationUnrecognized: false,
+        trainingContextLength: 131072,
+        parameterCount: null,
+        sizeBytes: null,
+        parallelSlots: 1,
+        speculativeDecoding: false,
+        serverBuild: "b5000",
+        judgeCertified: true,
+        seenAt: "2026-12-26T12:00:00Z",
+        loadOptions: {
+          requested: null,
+          nativeContextLength: 131072,
+          contextLength: 32768,
+          parallelSlots: 1,
+          ggufVariant: "Q4_K_M",
+          speculativeDecoding: false,
+          serverBuild: "b5000",
+          settings: {},
+        },
+        sampling: null,
+        samplingFields: [],
+      }],
+    });
+    const hosted: AgentRosterEntry = {
+      ...openRouterAgent("grok-build", [model("vendor/or-model")]),
+      routing: { ...openRouterAgent("grok-build", []).routing, selfHostedSmokeProven: true },
+      selfHostedModels: { state: "gateway_proven", freshness: "fresh", choices: [], models: [] },
+    };
+    const { rerender } = render(
+      <AgentSelector
+        {...selectorRoster([hosted])}
+        endpoints={[makeEp(oldAlias)]}
+        targets={[{ harness: "grok-build", providerModelId: oldAlias, gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    rerender(
+      <AgentSelector
+        {...selectorRoster([hosted])}
+        endpoints={[makeEp(newAlias)]}
+        targets={[{ harness: "grok-build", providerModelId: oldAlias, gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "grok-build route" }) as HTMLSelectElement;
+    expect(route.value).toBe(`self-hosted:endpoint:${epId}`);
+    expect(route.selectedOptions[0]?.textContent).toContain("Studio Box A");
+    expect(route.selectedOptions[0]?.textContent).not.toMatch(/OpenRouter|owner's key/i);
+    expect(
+      runTargetRefusal([hosted], [{ harness: "grok-build", providerModelId: oldAlias, gateway: "litellm" }]),
+    ).toBe("The platform gateway is not available on this harness; pick another key.");
+  });
+
+  it("keeps an unbound vanished self-hosted alias off owner keys", () => {
+    const oldAlias = "sh-1a2b3c4d-qwen3-8b-gguf";
+    const hosted: AgentRosterEntry = {
+      ...openRouterAgent("grok-build", [model("vendor/or-model")]),
+      routing: { ...openRouterAgent("grok-build", []).routing, selfHostedSmokeProven: true },
+      selfHostedModels: { state: "gateway_proven", freshness: "fresh", choices: [], models: [] },
+    };
+    render(
+      <AgentSelector
+        {...selectorRoster([hosted])}
+        endpoints={[]}
+        targets={[{ harness: "grok-build", providerModelId: oldAlias, gateway: "litellm" }]}
+        onTargetsChange={vi.fn()}
+      />,
+    );
+    const route = screen.getByRole("combobox", { name: "grok-build route" }) as HTMLSelectElement;
+    expect(route.value).toBe("self-hosted:unknown");
+    expect(route.selectedOptions[0]?.textContent).toContain("Self-hosted");
+    expect(route.selectedOptions[0]?.textContent).not.toMatch(/OpenRouter|owner's key/i);
+    expect(
+      runTargetRefusal([hosted], [{ harness: "grok-build", providerModelId: oldAlias, gateway: "litellm" }]),
+    ).toBe("The platform gateway is not available on this harness; pick another key.");
+    expect(
+      runTargetRefusal(
+        [{
+          ...hosted,
+          gatewayModels: {
+            state: "gateway_proven",
+            freshness: "fresh",
+            truncated: true,
+            choices: ["vendor/or-model"],
+            models: [model("vendor/or-model")],
+          },
+        }],
+        [{ harness: "grok-build", providerModelId: oldAlias, gateway: "litellm" }],
+      ),
+    ).toBe(`The platform gateway does not offer ${oldAlias}; pick a model it lists or another key.`);
+  });
+});

@@ -6,6 +6,7 @@ import type { SettingsSave } from "@/components/model-sampling-form";
 export interface StudioSettingsModel {
   endpointId: string;
   gatewayAlias: string;
+  aliases?: readonly string[];
 }
 
 /** Await the selected model forms before a launcher creates any runs. */
@@ -24,7 +25,8 @@ export function useModelSettings() {
     for (const aliases of scopes) {
       const endpoints = new Set<string>();
       for (const {model} of selected) {
-        if (!aliases.includes(model.gatewayAlias)) continue;
+        const entryAliases = model.aliases ?? [model.gatewayAlias];
+        if (!entryAliases.some((alias) => aliases.includes(alias))) continue;
         if (endpoints.has(model.endpointId)) {
           throw new Error("A Studio server can serve one model at a time within a run group. Choose the same model for its targets and judge, or use separate servers.");
         }
