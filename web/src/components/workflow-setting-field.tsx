@@ -9,6 +9,7 @@ import {
   WorkflowCredentialField,
   WorkflowCredentialSummary,
 } from "@/components/workflow-credential-field";
+import { effortChoicesOf, YourModelsRow } from "@/components/workflow-models-row";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
   appCli,
@@ -354,17 +355,21 @@ function effortsOf(cliRecord: RefinementSetting, cli: string, model: string): re
   return modelsOf(cliRecord, cli).find((each) => each.value === model)?.efforts ?? [];
 }
 
-/** Three plain lists (`Agent CLI`, `Model`, `Effort`) and the owner's credentials row under them. */
-export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli, wfModel, wfEffort, place, saver, claimOpeningRepair }: {
+/** Three plain lists (`Agent CLI`, `Model`, `Effort`), workflow `Your models`, and the owner's credentials row. */
+export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli, wfModel, wfEffort, serviceEfforts, place, saver, claimOpeningRepair, onAccessLost, canKeepWriting, scopeManaged }: {
   cliRecord: RefinementSetting;
   modelRecord: RefinementSetting;
   effortRecord: RefinementSetting;
   wfCli?: RefinementSetting;
   wfModel?: RefinementSetting;
   wfEffort?: RefinementSetting;
+  serviceEfforts?: readonly string[] | null;
   place: SettingPlace;
   saver: SettingSaver;
   claimOpeningRepair: () => boolean;
+  onAccessLost?: (error: DatasetRequestError) => void;
+  canKeepWriting?: () => boolean;
+  scopeManaged?: boolean;
 }) {
   const { workflowId, userId, workflowName, lane, owned } = place;
   const serviceOn = place.serviceOn ?? true;
@@ -592,6 +597,21 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
           {effortRecord.help ? <p className="text-[11px] text-muted">{effortRecord.help}</p> : null}
         </div>
       </div>
+
+      {owned && !lane ? (
+        <YourModelsRow
+          workflowId={workflowId}
+          userId={userId}
+          cli={effectiveCli}
+          cliLabel={effectiveCliLabel}
+          models={cliModels}
+          efforts={effortChoicesOf(cliRecord, serviceEfforts)}
+          serviceOn={serviceOn}
+          onAccessLost={onAccessLost}
+          canKeepWriting={canKeepWriting}
+          scopeManaged={scopeManaged}
+        />
+      ) : null}
 
       {asked ? (
         place.credentialMode === "summary" ? (
