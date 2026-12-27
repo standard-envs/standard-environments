@@ -40,6 +40,7 @@ from ge_api.services.jobs import (
 from ge_api.services.owner_trust import privileged_verifier_approved
 from ge_api.services.regrade import config_regrade_reasons, regrade_reasons
 from ge_api.services.run_admission import source_build_admitted
+from ge_api.services.run_group_lanes import start_sh_lane_refusal
 from ge_api.services.sandbox_image_admission import (
     MAX_GROUP_IMAGE_BYTES,
     MAX_GROUP_IMAGE_REFS,
@@ -562,8 +563,10 @@ async def _resolve_sandbox(
 ) -> tuple[str, dict[str, Any]]:
     """Resolve one sandbox within its task image budget. A `start_sh` launch builds and
     pulls its own images, so they are frozen only for our own grader, never refused."""
-    if start_sh and (selection is None or selection.provider != GCPBATCH):
-        raise JobSubmissionRefused(f"start.sh runs on {GCPBATCH} only")
+    if start_sh and (
+        refusal := start_sh_lane_refusal(selection.provider if selection else None)
+    ):
+        raise JobSubmissionRefused(refusal)
     trusted_ids = await _require_generated_validation(session, [task], storage)
     if selection is None:
         # A request that names no sandbox runs on the configured runner; when
@@ -1290,8 +1293,24 @@ async def resolve_run_group_sandboxes(
     image_liveness: ImageLiveness | None = None,
     gateway: str | None = None,
     storage: ObjectStorage | None = None,
+    start_sh: bool = False,
 ) -> list[tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending]:
     """Resolve each task's sandbox or return its image publication hold."""
+    if start_sh:
+        assert storage is not None
+        return [
+            await resolve_sandbox(
+                selection,
+                settings=settings,
+                task=task,
+                session=session,
+                image_liveness=image_liveness,
+                gateway=gateway,
+                storage=storage,
+                start_sh=True,
+            )
+            for task in tasks
+        ]
     trusted_ids = await _require_generated_validation(session, tasks, storage)
     if selection.provider == "docker":
         return await _resolve_docker_group(

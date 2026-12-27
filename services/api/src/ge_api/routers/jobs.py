@@ -116,12 +116,11 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
-from ge_api.services.start_env import start_sh_grading
 from ge_api.services.task_access import QueryViewer, runnable_to, visible_to
 from ge_api.services.team_submission import (
     ChildSandbox,
     TeamLaunch,
-    start_sh_picks,
+    resolve_start_sh_launch,
     submit_team_job,
 )
 from ge_api.services.visibility import job_detail_granted_to
@@ -459,9 +458,11 @@ async def create_job(
             admission,
             frozen_versions,
         )
-        start_sh = body.start_sh.model_dump() if body.start_sh else None
-        if body.team_lineup is not None and start_sh is not None:
-            start_sh = await start_sh_picks(team, body, cast(Task, subject))
+        start_sh = None
+        if body.start_sh is not None:
+            start_sh, environment_kwargs = await resolve_start_sh_launch(
+                team, body, cast(Task, subject), environment_kwargs
+            )
         elif body.team_lineup is not None:
             job = await submit_team_job(
                 team,
@@ -476,17 +477,6 @@ async def create_job(
                 credential_preflight,
             )
             return await _read(session, job, principal)
-        if start_sh is not None:
-            start_sh, environment_kwargs = await start_sh_grading(
-                session,
-                services.storage,
-                cast(Task, subject),
-                start_sh,
-                environment_kwargs,
-                judge=body.env.as_mapping(),
-                judge_credential_id=body.judge_credential_id,
-                user_id=principal.user_id,
-            )
         job = await submit_task_job(
             session,
             subject,

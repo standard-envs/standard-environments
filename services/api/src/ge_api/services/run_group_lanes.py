@@ -261,6 +261,12 @@ def team_lane_refusal(provider: str) -> str | None:
     return f"the {provider} lane cannot run team lineups yet"
 
 
+def start_sh_lane_refusal(provider: str | None) -> str | None:
+    """Return the package launcher refusal outside its private Batch lane."""
+    batch = RunnerEnvironment.GCPBATCH.value
+    return None if provider == batch else f"start.sh runs on {batch} only"
+
+
 def lane_for(provider: str) -> ExecutionLane:
     for lane in EXECUTION_LANES:
         if lane.provider == provider:

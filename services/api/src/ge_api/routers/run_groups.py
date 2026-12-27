@@ -119,6 +119,7 @@ from ge_api.services.run_groups import (
     read_run_group,
     read_run_group_cohort,
     read_run_groups,
+    require_package_selection,
     require_team_lane,
     resume_run_group,
     with_task_drafts,
@@ -139,6 +140,8 @@ from ge_api.services.skill_overlays import (
 from ge_api.services.team_submission import (
     ChildSandbox,
     TeamLaunch,
+    plan_group,
+    resolve_start_sh_launch,
     submit_team_jobs,
 )
 from ge_api.services.visibility import workbench_targets
@@ -147,6 +150,7 @@ from ge_cli_core.team import TEAM_HARNESS
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import RunnerEnvironment
+from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.ports.identity import Principal
@@ -342,6 +346,7 @@ async def _check_launch(
         run.credential_id,
         run.judge_credential_id,
         *run.seat_credential_ids,
+        *sorted(run.package_credential_ids),
     ):
         if credential_id is not None:
             await read_credential(
@@ -373,6 +378,7 @@ async def _resolve_sandboxes(
         image_liveness=image_liveness,
         gateway=run.gateway,
         storage=services.storage,
+        start_sh=run.start_sh is not None,
     )
     # A task held on 422's publish wait or 427's deferred liveness probe carries
     # no execution plan yet; the uniform-plan check only binds resolved tasks.
@@ -424,9 +430,13 @@ async def _cover_longest_run(
                     continuations[selected.ran.archive_digest]
                     for selected in entry.tasks
                 ),
-                # A team's rounds are separate jobs, so each covers one trial.
-                n_attempts=1 if run.team_lineup else run.n_attempts,
-                agents=[TEAM_HARNESS] if run.team_lineup else run.agents,
+                # Each team or package round has its own job.
+                n_attempts=1
+                if run.team_lineup or run.start_sh is not None
+                else run.n_attempts,
+                agents=[TEAM_HARNESS]
+                if run.team_lineup or run.start_sh is not None
+                else run.agents,
                 models=run.models,
                 targets=[
                     ModelTarget(target.harness, target.provider_model_id)
@@ -456,6 +466,32 @@ def _child_sandbox(resolved: ResolvedSandbox) -> ChildSandbox:
     return ChildSandbox(*resolved)
 
 
+async def _resolve_package_group(
+    context: TeamLaunch,
+    launch: RunGroupLaunchRequest,
+    prepared: PreparedRunGroup,
+    sandboxes: Sequence[ResolvedSandbox],
+) -> tuple[dict[UUID, dict[str, Any]], list[ResolvedSandbox]]:
+    """Resolve every package and its final grading placement before creating jobs."""
+    if launch.team_lineup is not None:
+        await plan_group(context.services.storage, prepared, launch, context.versions)
+    packages: dict[UUID, dict[str, Any]] = {}
+    resolved: list[ResolvedSandbox] = []
+    placements: set[bool] = set()
+    for selected, sandbox in zip(prepared.tasks, sandboxes, strict=True):
+        assert isinstance(sandbox, tuple)
+        task = selected.task
+        config, kwargs = await resolve_start_sh_launch(
+            context, launch.package_job(task.task_id), task, sandbox[1]
+        )
+        packages[task.task_id] = config
+        resolved.append((sandbox[0], kwargs))
+        placements.add(bool(kwargs.get(GRADED_IN_PLACE)))
+    if len(placements) > 1:
+        raise RunGroupRefused("package jobs resolved to different grading placements")
+    return packages, resolved
+
+
 async def _fan_out_group(
     *,
     session: AsyncSession,
@@ -474,10 +510,11 @@ async def _fan_out_group(
     model_admission: ModelAdmission,
     campaign_id: UUID | None = None,
     organization_id: UUID | None = None,
+    packages: Mapping[UUID, dict[str, Any]] | None = None,
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
     launch = body.run
-    if launch.team_lineup is not None:
+    if packages is None and launch.team_lineup is not None:
         jobs, team_targets = await submit_team_jobs(
             TeamLaunch(
                 session,
@@ -518,13 +555,20 @@ async def _fan_out_group(
         if credential_id is not None
     ]
     jobs = []
-    for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True):
+    rounds_per_task = launch.n_attempts if packages is not None else 1
+    children = (
+        (selected, resolved)
+        for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True)
+        for _ in range(rounds_per_task)
+    )
+    for selected, resolved in children:
         sandbox = _child_sandbox(resolved)
+        start_sh = packages[selected.task.task_id] if packages is not None else None
         job = await submit_task_job(
             session,
             selected.ran,
             meter=services.meter,
-            agents=launch.agents,
+            agents=[TEAM_HARNESS] if start_sh is not None else launch.agents,
             targets=(
                 [
                     ModelTarget(target.harness, target.provider_model_id)
@@ -556,7 +600,7 @@ async def _fan_out_group(
             keeps_default_effort=launch.keeps_default_effort,
             agent_options=launch.agent_options,
             model_catalogs=settings.credential_model_catalogs,
-            n_attempts=launch.n_attempts,
+            n_attempts=launch.n_attempts if start_sh is None else 1,
             submitted_by=principal.user_id,
             organization_id=organization_id,
             # Its group read the balance once for every child.
@@ -580,6 +624,7 @@ async def _fan_out_group(
             compaction=launch.compaction,
             skill_overlay=skill_overlay,
             flush=False,
+            start_sh=start_sh,
         )
         jobs.append(job)
     # One flush writes every child's rows, a statement per table rather than per task.
@@ -618,7 +663,7 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
-    if body.run.team_lineup is not None:
+    if body.run.team_lineup is not None or body.run.start_sh is not None:
         # An unready lane refuses here: a refresh may fetch a release feed and commit.
         with http_refusals():
             await can_price_run_groups(session, principal, [body])
@@ -676,6 +721,7 @@ async def submit_group(
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
     require_team_lane(body.run)
+    require_package_selection(principal, body.run, prepared.tasks)
     # Filed under the organization read, so a switch mid-request cannot move the bill.
     organization_id = await admit_launch(
         session, user_id=principal.user_id, organization_id=organization_id
@@ -711,6 +757,7 @@ async def submit_group(
             body.run.credential_id,
             body.run.judge_credential_id,
             *body.run.seat_credential_ids,
+            *sorted(body.run.package_credential_ids),
         ]
     )
     resolved = await _resolve_sandboxes(
@@ -722,6 +769,23 @@ async def submit_group(
         run=body.run,
         prepared=prepared,
     )
+    packages = None
+    if body.run.start_sh is not None:
+        packages, resolved = await _resolve_package_group(
+            TeamLaunch(
+                session,
+                principal,
+                services,
+                settings,
+                catalogs,
+                harness_registry,
+                model_admission,
+                frozen_versions,
+            ),
+            body.run,
+            prepared,
+            resolved,
+        )
     group, jobs = await _fan_out_group(
         session=session,
         principal=principal,
@@ -739,6 +803,7 @@ async def submit_group(
         model_admission=model_admission,
         campaign_id=campaign_id,
         organization_id=organization_id,
+        packages=packages,
     )
     if rerun_of is not None:
         group.launch_request = launch_record(body.selection.mode, body.run, rerun_of)

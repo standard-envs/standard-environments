@@ -136,7 +136,7 @@ from ge_api.services.model_catalogs import (
     user_listed_catalog,
 )
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL, spends_owner_keys
-from ge_api.services.owner_trust import raw_judge_credential_admitted
+from ge_api.services.owner_trust import raw_judge_credential_admitted, start_sh_refusal
 from ge_api.services.regrade import (
     latest_regrade_choice,
     provenance_failure,
@@ -2181,6 +2181,21 @@ async def _regrade_source_judge_route(
     )
 
 
+def start_sh_retry_refusal(
+    source: JobSubmission, task: Task | None, principal: Principal
+) -> str | None:
+    """Check the original submitter, task version and lane for a package agent retry."""
+    from ge_api.services.run_group_lanes import start_sh_lane_refusal
+
+    if source.submitted_by != principal.user_id:
+        return "only the package run's original submitter may retry its agents"
+    if task is None:
+        return "the original package task version is unavailable"
+    return start_sh_lane_refusal(source.environment) or start_sh_refusal(
+        task.contributor_id, principal
+    )
+
+
 async def retry_agent_job(
     session: AsyncSession,
     source_job_id: UUID,
@@ -2285,6 +2300,11 @@ async def retry_agent_job(
             raise JobSubmissionRefused(f"no job {source_job_id}")
     else:
         raise JobSubmissionRefused("the original attempt has no run scope")
+
+    if START_SH_KEY in source.harbor_job_config and (
+        refusal := start_sh_retry_refusal(source, task, principal)
+    ):
+        raise JobSubmissionRefused(refusal)
 
     agents, models = config_agents(source.harbor_job_config)
     if not agents:
@@ -2922,8 +2942,6 @@ async def retry_grading_job(
     }
     # A start.sh launch that graded in place froze no image for our grader. Its regrades
     # drop the key, so the run that made the output says it, not the last grading.
-    # Review finding (an added judge passes no admission) shown invalid: it grades run
-    # group slots, and only `POST /jobs` takes `start_sh`, which joins no group.
     admits = (
         task.task_id != trial.task_id
         or switched

@@ -710,6 +710,8 @@ names (`approved_source_images`, STA-1597). A change to that check, `start_sh_gr
 `start_sh_picks`, `agent_login_env`, `judge_login_env`, `start_sh_judge_env`,
 `start_sh_judge_login` or the page's
 `lib/start-sh-picks.ts` updates it, and `test_docs_seed_content.py` validates its example.
+The same guide explains the benchmark API's version-keyed package selection, the
+shared sandbox and grading requirements, and one job per task and round.
 The Upload requirements guide links to it and says that an ordinary run does not start such a script. The Credentials guide
 names a private proxy's key for such a run beside an ordinary run's. The Tasks guide's New task section says when such a run counts as
 the authored run a submission needs, so a change to `services/authored_runs.py` updates it.

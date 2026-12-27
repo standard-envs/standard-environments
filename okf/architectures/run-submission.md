@@ -6255,7 +6255,23 @@ job has no lineup row, so `runs_team` does not count it as a team run; its trial
 added the version and names no machine, so it takes the defaults above; no other page
 does. The Import from GitHub guide describes the page and the request.
 
-`start_sh_picks` turns the `team_lineup` of such a request into the `start_sh` the job keeps.
+`resolve_start_sh_launch` runs after sandbox admission. It uses `start_sh_picks`
+when the request includes a `team_lineup`, then passes the resulting launch to
+`start_sh_grading` before the job stores the launch and sandbox.
+
+For `POST /run-groups`, `run.start_sh` maps every selected task version to its
+individual launcher request. The group checks exact membership, original
+contributors, saved bindings, Batch sandbox and effective grading placement
+before fan-out. One supplied lineup uses the ordinary shared lineup check.
+Otherwise each task's own package supplies its roster. A package round is one
+job and fills one slot. The frozen invocation contributes a digest per version
+to the comparison fingerprint. The stored launch preserves the explicitly
+selected versions for Run again, which refuses a changed selection. Campaigns
+and harness-version comparisons continue to use their existing route.
+
+The group target's judge field reads the initial job with the lowest job ID for
+that target. An in-place judge named by another package stays on that child job.
+
 Each agent picked with a harness gets an entry in `start_sh.members`
 with the roster fields that differ from the package's, a dropped one as null
 (`_launcher_member`). On its own CLI it keeps its command, and its effort when none was

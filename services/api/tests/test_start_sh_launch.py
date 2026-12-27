@@ -16,6 +16,7 @@ from test_gcpbatch_graded_in_place import TASK_TOML as SEPARATE_TOML
 from ge_api.routers import jobs as jobs_router
 from ge_api.schemas import JobSubmitRequest, SandboxSelection, StartShLaunchRequest
 from ge_api.services import jobs as jobs_service
+from ge_api.services import team_submission
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     sandbox_columns,
@@ -259,10 +260,10 @@ async def test_the_route_stores_what_the_grading_choice_returns(
         "read_task_continuation": AsyncMock(),
         "gateway_when_reachable": Mock(),
         "may_spend_owner_keys": Mock(),
-        "start_sh_grading": chosen,
         "submit_task_job": submitted,
     }.items():
         monkeypatch.setattr(jobs_router, name, value)
+    monkeypatch.setattr(team_submission, "start_sh_grading", chosen)
     services = Mock()
     services.settings.runner.lane_refusal.return_value = None
     with pytest.raises(HTTPException, match="submitted"):
@@ -376,10 +377,10 @@ async def test_the_route_forwards_start_sh_literal_args_to_grading(
         "read_task_continuation": AsyncMock(),
         "gateway_when_reachable": Mock(),
         "may_spend_owner_keys": Mock(),
-        "start_sh_grading": chosen,
         "submit_task_job": submitted,
     }.items():
         monkeypatch.setattr(jobs_router, name, value)
+    monkeypatch.setattr(team_submission, "start_sh_grading", chosen)
     services = Mock()
     services.settings.runner.lane_refusal.return_value = None
     with pytest.raises(HTTPException, match="submitted"):
@@ -485,6 +486,7 @@ async def test_retry_agent_job_preserves_legacy_and_explicit_start_sh_args(
     source.task_id = UUID(int=3)
     source.model_route = None
     source.gateway_route = None
+    source.environment = "gcpbatch"
     source.credentials = []
     source.env = []
     source.sandbox_gpus = []
@@ -495,7 +497,8 @@ async def test_retry_agent_job_preserves_legacy_and_explicit_start_sh_args(
     }
     session = MagicMock()
     session.get = AsyncMock(return_value=None)
-    session.scalar = AsyncMock(side_effect=[False, source, None, object(), UUID(int=1)])
+    task = SimpleNamespace(task_id=source.task_id, contributor_id="alice")
+    session.scalar = AsyncMock(side_effect=[False, source, None, task, UUID(int=1)])
     session.flush = AsyncMock()
     constructor = MagicMock(return_value=SimpleNamespace(job_id=UUID(int=4)))
 

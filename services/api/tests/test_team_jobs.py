@@ -1480,11 +1480,13 @@ async def test_shared_key_freezes_one_route_per_seat(pi_launch: Launch) -> None:
     assert launch.session.rows == []
 
 
+@pytest.mark.parametrize("contributor", [ALICE.user_id, "other"])
 async def test_launcher_retries_freeze_fresh_seat_roles(
-    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch
+    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch, contributor: str
 ) -> None:
-    """The stored selection survives replay without copying private key material."""
+    """Only the package contributor can retry with fresh seat routes."""
     launch = pi_launch
+    launch.task.contributor_id = contributor
     binding = {
         "provider": "deepseek",
         "kind": "api_key",
@@ -1507,6 +1509,11 @@ async def test_launcher_retries_freeze_fresh_seat_roles(
     }
     launch.services.model_gateway = None
     session = _retried(monkeypatch, launch, source)
+    if contributor != ALICE.user_id:
+        with pytest.raises(HTTPException, match="only the person who added"):
+            await _retry(launch, session, source)
+        assert not session.of(PluginRunGatewayRoute)
+        return
     replacement = await _retry(launch, session, source)
     routes = session.of(PluginRunGatewayRoute)
     assert {route.run_id for route in routes} == {replacement.job_id}
