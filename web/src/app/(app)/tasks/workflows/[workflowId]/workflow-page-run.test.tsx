@@ -1,0 +1,359 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import * as plugins from "@/data/plugin-settings-client";
+import * as tracesApi from "@/data/traces-client";
+import * as runsApi from "@/data/workflow-runs-client";
+import type { WorkflowRun } from "@/data/workflow-runs-client";
+import * as identityStore from "@/lib/identity-store";
+import { installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+
+import { WorkflowLaneView } from "./lanes/[lane]/lane-page";
+
+const USER = identityStore.PRESETS.contributor.userId;
+const WF = "f0000000-0000-4000-8000-000000000001";
+const STARTED = "2026-12-26T02:00:00Z";
+const ENDED = "2026-12-26T03:30:00Z";
+const UPDATED = "2026-12-26T03:45:00Z";
+const ORIGINAL_RESOLVED_OPTIONS = Intl.DateTimeFormat.prototype.resolvedOptions;
+
+const live = vi.hoisted(() => ({ cards: undefined as object[] | undefined }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
+  useZeroPluginCards: (enabled: boolean) => (enabled ? live.cards : undefined),
+}));
+
+/** Pin `Intl.DateTimeFormat().resolvedOptions().timeZone` while keeping real ICU formatting. */
+function pinTimeZone(timeZone: string) {
+  vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockImplementation(
+    function (this: Intl.DateTimeFormat) {
+      return { ...ORIGINAL_RESOLVED_OPTIONS.call(this), timeZone };
+    },
+  );
+}
+
+/** Build a workflow record for level 3 run row tests. */
+function workflowRecord() {
+  return {
+    id: WF, name: "Rex Agent Teams", status: "idle", own: true, problem: null,
+    lanes: 2, lanes_on: 2, runs: 2, open: 1, master_due: false, hide_off: false,
+    group: null, actions: [],
+  };
+}
+
+/** Build a lane record matching the refinement service schema. */
+function laneRecord(name: string, over: Record<string, unknown> = {}) {
+  return {
+    workflow: WF, name, on: true, grouping: "off", status: "waiting",
+    runs: 1, open: 1, next_run: null, latest: null, actions: [], ...over,
+  };
+}
+
+/** Build a run record; omit `saved_at` when `withSavedAt` is false to mimic older payloads. */
+function runRecord(
+  name: string,
+  { lane = "control-plane", withSavedAt = true, ...over }: Record<string, unknown> & {
+    lane?: string;
+    withSavedAt?: boolean;
+  } = {},
+) {
+  return {
+    workflow: WF, lane, name: `f-${name}`,
+    ...(withSavedAt ? { saved_at: "2026-12-26T03:30:00.000000+00:00" } : {}),
+    finished: true, trace_files: 2, refined: false, refined_by: null, refined_at: null,
+    importing_since: null, waiting: null, outcomes: null, board: null,
+    rounds: [], round: null, actions: [], ...over,
+  };
+}
+
+/** Build one round record for stale synthetic status checks. */
+function roundRecord(id: string, over: Record<string, unknown> = {}) {
+  return {
+    id, kind: "lane", workflow: WF, lane: "control-plane", run: "f-nightly",
+    created_at: "2026-12-26T03:35:00Z", status: "plan_ready", grouped: false,
+    retry_of: null, group: null, sources: [],
+    agent: { cli: "agy", model: "example-model", effort: "high", own_login: false },
+    stages: [
+      { label: "plan", position: 1, status: "done", started_at: ENDED, ended_at: "2026-12-26T03:35:00Z" },
+      { label: "build", position: 2, status: "waiting", started_at: null, ended_at: null },
+      { label: "pull_request", position: 3, status: "waiting", started_at: null, ended_at: null },
+    ],
+    failure: null, actions: [], ...over,
+  };
+}
+
+/** Build one app workflow run row. */
+function makeRun(id: string, name: string, over: Partial<WorkflowRun> = {}): WorkflowRun {
+  return {
+    run_id: id, workflow_id: WF, lane: "control-plane", folder: `f-${name}`, name,
+    source_url: null, started_at: STARTED, last_event_at: ENDED, ended_at: ENDED,
+    session_count: 1, step_count: 3, total_tokens: 900, estimated_cost_usd: null, ...over,
+  };
+}
+
+/** Stub `/refinement/` fetch calls and record every requested path. */
+function stubRefinement(body: unknown, status = 200) {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    const path = url.replace(/^.*?(\/(?:refinement|workflows)\/)/, "$1");
+    calls.push(path);
+    if (path.includes("/settings")) {
+      return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }), { status: 200 });
+    }
+    if (path.endsWith("/database")) {
+      return new Response(JSON.stringify({ is_set: false, connections: null }), { status: 200 });
+    }
+    if (path.includes("/credentials")) {
+      return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }), { status: 200 });
+    }
+    return new Response(JSON.stringify(body), { status });
+  }));
+  return calls;
+}
+
+/** Build a refinement detail document envelope. */
+function detailDoc(over: { workflows?: unknown[]; lanes?: unknown[]; runs?: unknown[]; rounds?: unknown[] } = {}) {
+  return {
+    format: 1, workflows: [workflowRecord()], lanes: [laneRecord("control-plane")],
+    runs: [], rounds: [], ...over,
+  };
+}
+
+/** Mount `WorkflowLaneView` with stubbed folder and lane run reads. */
+function mountLane({
+  owner = USER,
+  setUp = true,
+  lane = "control-plane",
+  runs = [makeRun("r-1", "nightly")],
+}: {
+  owner?: string;
+  setUp?: boolean;
+  lane?: string;
+  runs?: WorkflowRun[];
+} = {}) {
+  const folder = { folder_id: WF, owner_id: owner, name: "Rex Agent Teams", created_at: "2026-12-04T10:00:00Z" };
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
+    ...folder,
+    groups: [],
+    refinement: setUp ? { repository: null, lane_repositories: new Map() } : null,
+  });
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue(runs);
+  const fetchDetail = vi.spyOn(runsApi, "fetchWorkflowRun");
+  const { Wrapper } = liveWrapper();
+  render(<WorkflowLaneView workflowId={WF} lane={lane} />, { wrapper: Wrapper });
+  return { fetchDetail };
+}
+
+beforeEach(() => {
+  installFakeEventSource();
+  vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  live.cards = undefined;
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("normal producer-shaped fixtures", () => {
+  it.each([
+    ["UTC", "2026-12-26 03:30 UTC"],
+    ["America/New_York", "2026-12-25 22:30 EST"],
+    ["America/Los_Angeles", "2026-12-25 19:30 PST"],
+  ])("shows literal saved timestamp in %s, replaces Waiting with one Next to refine, and skips early trace reads", async (zone, expected) => {
+    pinTimeZone(zone);
+    const calls = stubRefinement(detailDoc({
+      lanes: [laneRecord("control-plane", { next_run: "f-nightly" })],
+      runs: [runRecord("nightly", { waiting: { code: "no_target", summary: "No target is set in Loop settings." } })],
+    }));
+    const { fetchDetail } = mountLane();
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(row).findByText("Next to refine")).toBeInTheDocument();
+    expect(within(row).getAllByText("Next to refine")).toHaveLength(1);
+    expect(within(row).queryByText("Waiting")).toBeNull();
+    expect(within(row).getByText("No target is set in Loop settings.")).toBeInTheDocument();
+
+    const stamp = within(row).getByText(expected);
+    expect(stamp.tagName).toBe("TIME");
+    expect(stamp).toHaveAttribute("datetime", ENDED);
+    expect(within(row).queryByText(/\bended .* ago\b/)).toBeNull();
+
+    await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+    expect(fetchDetail).not.toHaveBeenCalled();
+    expect(calls.some((path) => path.includes("/runs/"))).toBe(false);
+    expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
+  });
+
+  it("shows Waiting once and no Next to refine on a non-selected waiting run", async () => {
+    pinTimeZone("America/New_York");
+    stubRefinement(detailDoc({
+      lanes: [laneRecord("control-plane", { next_run: "f-other" })],
+      runs: [runRecord("nightly")],
+    }));
+    mountLane();
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(row).findByText("Waiting")).toBeInTheDocument();
+    expect(within(row).getAllByText("Waiting")).toHaveLength(1);
+    expect(within(row).queryByText("Next to refine")).toBeNull();
+    const stamp = within(row).getByText("2026-12-25 22:30 EST");
+    expect(stamp).toHaveAttribute("datetime", ENDED);
+  });
+
+  it("preserves open running run date, chip, updated timestamp, and owner-only End run", async () => {
+    pinTimeZone("America/Los_Angeles");
+    stubRefinement(detailDoc());
+    mountLane({
+      runs: [makeRun("r-open", "live-run", { started_at: STARTED, ended_at: null, last_event_at: UPDATED })],
+    });
+
+    const row = await screen.findByRole("listitem", { name: "live-run" });
+    expect(within(row).getByText("2026-12-25")).toBeInTheDocument();
+    expect(within(row).getByText("running")).toBeInTheDocument();
+    expect(within(row).getByText(/updated 2026-12-25 19:45 PST ·/)).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "End run" })).toBeInTheDocument();
+    expect(within(row).queryByText("Next to refine")).toBeNull();
+    expect(within(row).queryByText("Waiting")).toBeNull();
+
+    cleanup();
+    mountLane({
+      owner: "someone-else",
+      runs: [makeRun("r-open", "live-run", { started_at: STARTED, ended_at: null, last_event_at: UPDATED })],
+    });
+    const sharedRow = await screen.findByRole("listitem", { name: "live-run" });
+    expect(within(sharedRow).getByText("running")).toBeInTheDocument();
+    expect(within(sharedRow).queryByRole("button", { name: "End run" })).toBeNull();
+  });
+
+  it("shows the same saved timestamp and single Next to refine badge to a shared reader without actions", async () => {
+    pinTimeZone("UTC");
+    stubRefinement(detailDoc({
+      lanes: [laneRecord("control-plane", { next_run: "f-nightly" })],
+      runs: [runRecord("nightly")],
+    }));
+    mountLane({ owner: "someone-else" });
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(row).findByText("Next to refine")).toBeInTheDocument();
+    expect(within(row).queryByText("Waiting")).toBeNull();
+    expect(within(row).getByText("2026-12-26 03:30 UTC")).toHaveAttribute("datetime", ENDED);
+    expect(within(row).queryByRole("button")).toBeNull();
+  });
+
+  it("matches next_run and status strictly to the viewed lane when two lanes share a folder name", async () => {
+    pinTimeZone("UTC");
+    stubRefinement(detailDoc({
+      lanes: [
+        laneRecord("control-plane", { next_run: null }),
+        laneRecord("ios", { next_run: "f-nightly" }),
+      ],
+      runs: [
+        runRecord("nightly", { lane: "control-plane" }),
+        runRecord("nightly", { lane: "ios", refined: true, refined_by: "start" }),
+      ],
+    }));
+    mountLane({ lane: "control-plane" });
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(row).findByText("Waiting")).toBeInTheDocument();
+    expect(within(row).queryByText("Next to refine")).toBeNull();
+    expect(within(row).queryByText("Skipped: from before the lane was set up")).toBeNull();
+
+    cleanup();
+    stubRefinement(detailDoc({
+      lanes: [
+        laneRecord("control-plane", { next_run: "f-nightly" }),
+        laneRecord("ios", { next_run: null }),
+      ],
+      runs: [
+        runRecord("nightly", { lane: "control-plane" }),
+        runRecord("nightly", { lane: "ios", refined: true, refined_by: "start" }),
+      ],
+    }));
+    mountLane({ lane: "control-plane" });
+
+    const selected = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(selected).findByText("Next to refine")).toBeInTheDocument();
+    expect(within(selected).queryByText("Waiting")).toBeNull();
+    expect(within(selected).queryByText("Skipped: from before the lane was set up")).toBeNull();
+  });
+
+  it.each([
+    ["older response omitting saved_at", false, undefined],
+    ["current response matching ended_at", true, "2026-12-26T03:30:00.000000+00:00"],
+    ["reopened run where saved_at predates ended_at", true, "2026-12-25T01:15:00.000000+00:00"],
+  ])("renders app ended_at on %s", async (_label, withSavedAt, savedAt) => {
+    pinTimeZone("America/New_York");
+    stubRefinement(detailDoc({
+      lanes: [laneRecord("control-plane", { next_run: "f-nightly" })],
+      runs: [runRecord("nightly", withSavedAt ? { saved_at: savedAt } : { withSavedAt: false })],
+    }));
+    mountLane();
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(row).findByText("Next to refine")).toBeInTheDocument();
+    expect(within(row).queryByText("Waiting")).toBeNull();
+    const stamp = within(row).getByText("2026-12-25 22:30 EST");
+    expect(stamp).toHaveAttribute("datetime", ENDED);
+    expect(within(row).queryByText("2026-12-24 20:15 EST")).toBeNull();
+  });
+
+  it("shows app ended_at with no refinement requests or badges when the service is missing", async () => {
+    pinTimeZone("America/New_York");
+    const calls = stubRefinement(detailDoc());
+    const { fetchDetail } = mountLane({ setUp: false });
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(within(row).getByText("2026-12-25 22:30 EST")).toHaveAttribute("datetime", ENDED);
+    expect(within(row).queryByText(/\bended .* ago\b/)).toBeNull();
+    expect(within(row).queryByText("Waiting")).toBeNull();
+    expect(within(row).queryByText("Next to refine")).toBeNull();
+    expect(calls).toEqual([]);
+    expect(fetchDetail).not.toHaveBeenCalled();
+    expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
+  });
+
+  it.each([
+    ["503 outage", 503, { detail: "Refinement is unavailable. Try again later." }],
+    ["unseen workflow", 200, detailDoc({ workflows: [], lanes: [], runs: [] })],
+  ])("shows app ended_at with no status badge on %s", async (_label, status, body) => {
+    pinTimeZone("UTC");
+    stubRefinement(body, status);
+    mountLane();
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+    expect(within(row).getByText("2026-12-26 03:30 UTC")).toHaveAttribute("datetime", ENDED);
+    expect(within(row).queryByText(/\bended .* ago\b/)).toBeNull();
+    expect(within(row).queryByText("Waiting")).toBeNull();
+    expect(within(row).queryByText("Next to refine")).toBeNull();
+  });
+});
+
+describe("stale synthetic combinations with next_run set", () => {
+  it.each([
+    ["Importing the run's traces", {}, { importing_since: "2026-12-26T03:31:00Z" }, []],
+    ["Plan ready for review", {}, { refined: true, refined_by: "loop", rounds: ["rd-1"], round: "rd-1" }, [roundRecord("rd-1")]],
+    ["Skipped: from before the lane was set up", {}, { refined: true, refined_by: "start" }, []],
+    ["Marked done", {}, { refined: true, refined_by: "user", refined_at: "2026-12-26T03:32:00Z" }, []],
+    ["Being saved", {}, { finished: false }, []],
+    ["Lane off", { on: false }, {}, []],
+  ])("preserves %s without showing Next to refine or Waiting", async (expectedBadge, laneOver, runOver, rounds) => {
+    pinTimeZone("UTC");
+    stubRefinement(detailDoc({
+      lanes: [laneRecord("control-plane", { next_run: "f-nightly", ...laneOver })],
+      runs: [runRecord("nightly", runOver)],
+      rounds,
+    }));
+    mountLane();
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(row).findByText(expectedBadge)).toBeInTheDocument();
+    expect(within(row).queryByText("Next to refine")).toBeNull();
+    expect(within(row).queryByText("Waiting")).toBeNull();
+  });
+});

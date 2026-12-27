@@ -51,15 +51,27 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
   return (
     <li aria-label={run.name} className="space-y-1 py-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[11px] text-muted">
-          {formatViewerDate(run.ended_at ?? run.started_at)}
-        </span>
+        {run.ended_at !== null ? (
+          <time className="font-mono text-[11px] text-muted" dateTime={run.ended_at}>
+            {formatViewerTimestamp(run.ended_at)}
+          </time>
+        ) : (
+          <span className="font-mono text-[11px] text-muted">
+            {formatViewerDate(run.started_at)}
+          </span>
+        )}
         {run.ended_at === null ? <Chip tone="accent">running</Chip> : null}
         <Link className="min-w-0 break-words text-[12.5px] font-medium text-accent hover:underline" href={workflowRunHref(run.workflow_id, run.run_id)}>
           {run.name}
         </Link>
-        {record ? <RunStatus record={record} round={newest} laneOff={lane?.on === false} /> : null}
-        {record && lane?.nextRun === run.folder ? <Chip>Next to refine</Chip> : null}
+        {record ? (
+          <RunStatus
+            record={record}
+            round={newest}
+            laneOff={lane?.on === false}
+            isNext={lane?.nextRun === run.folder}
+          />
+        ) : null}
         {owned && run.ended_at === null ? (
           <span className="ml-auto">
             <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} />
@@ -67,9 +79,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
         ) : null}
       </div>
       <p className="font-mono text-[10.5px] text-faint">
-        {run.ended_at
-          ? `ended ${formatRelative(run.ended_at)} · `
-          : `updated ${formatViewerTimestamp(run.last_event_at)} · `}
+        {run.ended_at === null ? `updated ${formatViewerTimestamp(run.last_event_at)} · ` : ""}
         {runFigures(run)}
         {record && record.traceFiles > 0 ? ` · ${counted(record.traceFiles, "trace file")}` : ""}
       </p>
@@ -112,7 +122,17 @@ function PlanLink({ workflowId, round }: { workflowId: string; round: Refinement
 }
 
 /** Where the run stands, in the service's order: importing, then its round, then why it has none. */
-function RunStatus({ record, round, laneOff }: { record: RefinementRun; round?: RefinementRound; laneOff: boolean }) {
+function RunStatus({
+  record,
+  round,
+  laneOff,
+  isNext,
+}: {
+  record: RefinementRun;
+  round?: RefinementRound;
+  laneOff: boolean;
+  isNext: boolean;
+}) {
   if (record.importingSince) {
     return (
       <>
@@ -135,7 +155,8 @@ function RunStatus({ record, round, laneOff }: { record: RefinementRun; round?: 
     );
   }
   if (!record.finished) return <Chip>{LANE_CHIPS.saving[0]}</Chip>;
-  return <Chip>{laneOff ? "Lane off" : LANE_CHIPS.waiting[0]}</Chip>;
+  if (laneOff) return <Chip>Lane off</Chip>;
+  return <Chip>{isNext ? "Next to refine" : LANE_CHIPS.waiting[0]}</Chip>;
 }
 
 /** A run's graded events in one line, opening to a table by seat (including an all-zero read). */
