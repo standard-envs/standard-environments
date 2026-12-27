@@ -1816,9 +1816,16 @@ export function AgentSelector({
             const boundEndpoint = boundStudio
               ? endpoints?.find((candidate) => candidate.id === boundStudio.endpointId)
               : undefined;
+            const kind = boundEndpoint?.serverKind
+              ? serverKindLabel(boundEndpoint.serverKind)
+              : "Self-hosted";
             const label = boundEndpoint
-              ? `${boundEndpoint.serverKind ? serverKindLabel(boundEndpoint.serverKind) : "Self-hosted"} · ${boundEndpoint.label}`
+              ? `${kind} · ${boundEndpoint.label}`
               : selfHostedSource(endpoints, target.providerModelId).label;
+            // Review finding shown invalid (PR 4891): when !selfHostedListed, runTargetRefusal
+            // returns routeLacksModelRefusal because agentOffersSelfHostedModel is false and
+            // gatewayPickPastPage returns false for sh- aliases; ordinary launch blocks on it
+            // and team submission refuses via jobs.py:1121 (_MISSING_ENDPOINT_MODEL).
             routeOptions.push({ value: routeValue, label, name: label, refusal: "no selectable model" });
           }
           const holdsNoRoute = routeValue === "credential" && routeOptions.length > 0 &&

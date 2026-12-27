@@ -200,7 +200,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
         const seatHit = Object.values(currentDraft.tasks).some((choices) =>
           Object.values(choices.seats ?? {}).some(
             (pick) => "harness" in pick && pick.gateway === "litellm" && !pick.credentialId
-              && pick.providerModelId != null && aliases.has(pick.providerModelId),
+              && pick.providerModelId !== undefined && aliases.has(pick.providerModelId),
           ),
         );
         setDraft((previousDraft) => {

@@ -6203,6 +6203,9 @@ describe("AgentSelector vanished self-hosted alias route retention", /** Keeps s
     expect(route.value).toBe(`self-hosted:endpoint:${epId}`);
     expect(route.selectedOptions[0]?.textContent).toContain("Studio Box A");
     expect(route.selectedOptions[0]?.textContent).not.toMatch(/OpenRouter|owner's key/i);
+    expect(
+      runTargetRefusal([hosted], [{ harness: "grok-build", providerModelId: oldAlias, gateway: "litellm" }]),
+    ).toBe("The platform gateway is not available on this harness; pick another key.");
   });
 
   it("keeps an unbound vanished self-hosted alias off owner keys", () => {
@@ -6224,5 +6227,23 @@ describe("AgentSelector vanished self-hosted alias route retention", /** Keeps s
     expect(route.value).toBe("self-hosted:unknown");
     expect(route.selectedOptions[0]?.textContent).toContain("Self-hosted");
     expect(route.selectedOptions[0]?.textContent).not.toMatch(/OpenRouter|owner's key/i);
+    expect(
+      runTargetRefusal([hosted], [{ harness: "grok-build", providerModelId: oldAlias, gateway: "litellm" }]),
+    ).toBe("The platform gateway is not available on this harness; pick another key.");
+    expect(
+      runTargetRefusal(
+        [{
+          ...hosted,
+          gatewayModels: {
+            state: "gateway_proven",
+            freshness: "fresh",
+            truncated: true,
+            choices: ["vendor/or-model"],
+            models: [model("vendor/or-model")],
+          },
+        }],
+        [{ harness: "grok-build", providerModelId: oldAlias, gateway: "litellm" }],
+      ),
+    ).toBe(`The platform gateway does not offer ${oldAlias}; pick a model it lists or another key.`);
   });
 });
