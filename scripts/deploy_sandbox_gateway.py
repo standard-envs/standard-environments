@@ -73,7 +73,9 @@ def _instance_name(zone: str, digest: str, now: datetime | None = None) -> str:
     return name[:63].rstrip("-")
 
 
-def _ssh_args(project: str, zone: str, instance: str, command: str) -> list[str]:
+def _ssh_args(
+    project: str, zone: str, instance: str, command: str, deployer_account: str
+) -> list[str]:
     """Build a non-interactive IAP SSH gcloud command."""
     return [
         "gcloud",
@@ -82,6 +84,7 @@ def _ssh_args(project: str, zone: str, instance: str, command: str) -> list[str]
         instance,
         f"--project={project}",
         f"--zone={zone}",
+        f"--account={deployer_account}",
         "--tunnel-through-iap",
         "--quiet",
         "--ssh-flag=-oBatchMode=yes",
@@ -328,6 +331,7 @@ def _retry_ssh(
     project: str,
     zone: str,
     name: str,
+    deployer_account: str,
     cmd: str,
     label: str,
     deadline: float,
@@ -347,7 +351,7 @@ def _retry_ssh(
             suffix = f": {last_detail}" if last_detail else ""
             raise DeployError(f"{label} timed out after {timeout_seconds}s{suffix}")
         result = run(
-            _ssh_args(project, zone, name, cmd),
+            _ssh_args(project, zone, name, cmd, deployer_account),
             check=False,
             timeout=min(90.0, remaining),
         )
@@ -373,6 +377,7 @@ def _wait_healthz(
     project: str,
     zone: str,
     name: str,
+    deployer_account: str,
     outside_port: int,
     deadline: float,
     timeout_seconds: int,
@@ -390,6 +395,7 @@ def _wait_healthz(
         project,
         zone,
         name,
+        deployer_account,
         cmd,
         "healthz",
         deadline,
@@ -405,6 +411,7 @@ def _wait_healthy(
     project: str,
     zone: str,
     name: str,
+    deployer_account: str,
     admin_port: int,
     deadline: float,
     timeout_seconds: int,
@@ -419,6 +426,7 @@ def _wait_healthy(
         project,
         zone,
         name,
+        deployer_account,
         cmd,
         "wait-healthy",
         deadline,
@@ -434,12 +442,13 @@ def _verify_probes(
     project: str,
     zone: str,
     name: str,
+    deployer_account: str,
     audience: str,
     inside_port: int,
 ) -> None:
     """Confirm gateway identity passes and the inside port rejects invalid tokens."""
     identity = run(
-        _ssh_args(project, zone, name, "python3 -"),
+        _ssh_args(project, zone, name, "python3 -", deployer_account),
         input_text=_identity_probe_script(audience),
         check=False,
     )
@@ -452,7 +461,7 @@ def _verify_probes(
         f"-H {shlex.quote('X-SE-Sandbox-Token: invalid-probe')} "
         f"http://127.0.0.1:{inside_port}/v1/boot"
     )
-    boot = run(_ssh_args(project, zone, name, boot_cmd), check=False)
+    boot = run(_ssh_args(project, zone, name, boot_cmd, deployer_account), check=False)
     if boot.returncode != 0 or boot.stdout.strip() != "401":
         detail = boot.stdout.strip() or boot.stderr.strip() or f"exit {boot.returncode}"
         raise DeployError(f"inside /v1/boot probe returned {detail!r} (expected 401)")
@@ -576,6 +585,7 @@ def _retire_older_instances(
     zone: str,
     group: str,
     new_name: str,
+    deployer_account: str,
 ) -> None:
     """Signal older running gateways with SIGUSR1 and remove powered-off ones."""
     listed = run(
@@ -616,6 +626,7 @@ def _retire_older_instances(
                     zone,
                     name,
                     "sudo -n docker kill --signal=USR1 sandbox-gateway",
+                    deployer_account,
                 ),
                 check=False,
             )
@@ -680,13 +691,16 @@ def deploy(
             project,
             zone,
             name,
+            deployer_account,
             outside_port,
             deadline,
             wait_timeout_seconds,
             monotonic=monotonic,
             sleeper=sleeper,
         )
-        _verify_probes(run, project, zone, name, audience, inside_port)
+        _verify_probes(
+            run, project, zone, name, deployer_account, audience, inside_port
+        )
         # Join only after identity and boot probes pass; wait-healthy checks LB probes.
         joined_group = True
         _add_to_group(run, project, zone, group, name)
@@ -695,6 +709,7 @@ def deploy(
             project,
             zone,
             name,
+            deployer_account,
             admin_port,
             deadline,
             wait_timeout_seconds,
@@ -708,7 +723,7 @@ def deploy(
             )
         raise
     _cut_over_dns(run, project, zone, group, name, dns_zone, dns_name, ip)
-    _retire_older_instances(run, project, zone, group, name)
+    _retire_older_instances(run, project, zone, group, name, deployer_account)
     return name
 
 

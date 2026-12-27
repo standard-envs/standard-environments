@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agy/gw-ssh-account"
+  at: "2026-12-27T07:46:02.996018Z"
+  kind: reread
+  status: pass
+  method: "Re-read okf/runbooks/main-vm.md lines 1965-1990 after editing against scripts/deploy_sandbox_gateway.py, packages/ge-core/tests/test_deploy_sandbox_gateway.py, .github/workflows/deploy.yml:1169-1181, and gcloud 596.0.2 store.py:965-1004 and ssh.py:1443-1519 on beast. Rest of runbook not re-read; no live rollout verified."
+  details: "Every gcloud compute ssh call passes --account=<deployer_account>; manual recovery notes credential requirement for --deployer-account or CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE / CLOUDSDK_AUTH_ACCESS_TOKEN / CLOUDSDK_AUTH_ACCESS_TOKEN_FILE."
