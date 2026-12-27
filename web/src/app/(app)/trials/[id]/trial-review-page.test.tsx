@@ -12,12 +12,14 @@ import { rewardsRead, trialDetail } from "@/data/trial.test-support";
 import * as hooks from "@/data/hooks";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 
+import { TeamTranscripts } from "@/components/team-transcripts";
 import { TrialReview } from "./trial-review";
 import { trialReviewLayout } from "@/data/layouts";
 import { transcriptViewerConfigSchema } from "@/modules/transcript-viewer/manifest";
 import { appears } from "@/test/events";
 import { loads, loadsSent, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
+import * as downloadLib from "@/lib/download";
 import * as trialStream from "@/data/trial-stream";
 import type { TranscriptReadState } from "@/lib/transcript-read";
 
@@ -493,7 +495,7 @@ it("names every recorded seat missing when the trial's files are gone", async ()
   expect(screen.getByText("agent/reviewer/trajectory.json")).toBeInTheDocument();
 });
 
-it("names a recorded seat whose trajectory file is absent, and lists traces when no roster was recorded", async () => {
+it("names a recorded seat whose trajectory file is absent, and offers a transcript when no roster was recorded", async () => {
   const { unmount } = renderPage(TRIAL, undefined, { imported: imported() }, null, [
     "agent/trajectory.json",
   ]);
@@ -506,7 +508,7 @@ it("names a recorded seat whose trajectory file is absent, and lists traces when
   renderPage(TRIAL, undefined, { imported: imported({ seats: {} }) }, null, [
     "agent/lead/trajectory.json",
   ]);
-  expect(await screen.findByText("agent/lead/trajectory.json")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "lead" })).toBeInTheDocument();
   expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
 });
 
@@ -519,7 +521,7 @@ it("counts a seat's trace in any step, and still names a seat with none", async 
     null,
     ["steps/two/agent/lead/trajectory.json"],
   );
-  expect(await screen.findByText("steps/two/agent/lead/trajectory.json")).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "two · lead" })).toBeInTheDocument();
   expect(screen.getAllByText("trace missing")).toHaveLength(1);
   expect(screen.getByText("agent/reviewer/trajectory.json")).toBeInTheDocument();
 });
@@ -529,6 +531,20 @@ it("names no missing trace when the traces read fails", async () => {
   expect(await screen.findByText("3 / 5")).toBeInTheDocument();
   await waitFor(() => expect(page.queries.getQueryState(["trial", TRIAL, "traces", "dev-contributor"])?.status).toBe("error"));
   expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
+});
+
+it("keeps the missing trace and the transcripts it had shown when the traces are read again and fail", async () => {
+  const { lead } = imported().seats;
+  const page = renderPage(
+    TRIAL, undefined, { imported: imported({ seats: { lead, reviewer: { ...lead, role: "reviewer" } } }) }, null, ["agent/lead/trajectory.json"],
+  );
+  expect(await screen.findByText("trace missing")).toBeInTheDocument();
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response("{}", { status: 500 })));
+  const key = trialStream.tracesQueryKey(TRIAL, "dev-contributor", false);
+  await act(() => page.queries.invalidateQueries({ queryKey: key }));
+  await waitFor(() => expect(page.queries.getQueryState(key)?.status).toBe("error"));
+  expect(screen.getByText("trace missing")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "lead" })).toBeInTheDocument();
 });
 
 const NO_FILES = "This run left no readable files, or they have been cleaned up.";
@@ -584,6 +600,139 @@ it("says a run left no readable files when the list read answers empty", async (
   renderPage(TRIAL, undefined, {}, null, []);
   expect(await screen.findByText(NO_FILES)).toBeInTheDocument();
   expect(screen.queryByText(/^Failed to load traces/)).toBeNull();
+});
+
+/** One agent's transcript row of a team run. */
+const seatRow = (seat: string) => ({ ...TRACE_ROW, name: `agent/${seat}/trajectory.json` });
+const SEAT_TRAJECTORY = JSON.stringify({
+  schema_version: "ATIF-v1.7",
+  agent: { name: "claude-code" },
+  steps: [{ step_id: 1, source: "agent", message: "Orchestrator reply." }],
+});
+
+/** Answer the traces list with *rows*, a tiny `display_limit` display read, and a raw seat body; *asked* keeps every address read. */
+function teamReads(rows: readonly object[], asked: string[] = []) {
+  return /** Serve *input* from *rows* and tiny mocked seat responses. */ (input: RequestInfo | URL) => {
+    const url = new URL(String(input), "http://test");
+    asked.push(url.pathname.replace(/^.*\/trials\/[^/]+/, "") + url.search);
+    if (url.pathname.endsWith("/artifacts")) return Promise.resolve(Response.json(url.searchParams.get("outputs") === "false" ? rows : []));
+    if (url.pathname.endsWith("/display")) {
+      return Promise.resolve(Response.json({
+        state: "unavailable", revision: "r1", metadata: null, chunk_count: 0, total_bytes: 0, reason: "display_limit",
+      }));
+    }
+    if (url.pathname.endsWith("/artifacts/agent/orchestrator/trajectory.json")) {
+      return Promise.resolve(Response.json({
+        ...seatRow("orchestrator"), modified_at: null, truncated: false, text: SEAT_TRAJECTORY,
+      }));
+    }
+    return Promise.resolve(new Response("{}", { status: 404 }));
+  };
+}
+
+it("shows an ended team run a button for each agent with no auto fetch until clicked, then loads and downloads", async () => {
+  const asked: string[] = [];
+  renderPage(TRIAL, undefined, { team_members: SEATS }, null, teamReads([seatRow("agent1"), seatRow("orchestrator")], asked));
+
+  const transcripts = await screen.findByRole("region", { name: "Transcripts" });
+  const seats = within(transcripts).getByRole("group", { name: "Show the transcript of" });
+  expect(within(seats).getAllByRole("button").map((button) => button.textContent)).toEqual(["orchestrator", "agent1"]);
+  expect(within(seats).getByRole("button", { name: "orchestrator" })).toHaveAttribute("aria-pressed", "false");
+  expect(within(seats).getByRole("button", { name: "agent1" })).toHaveAttribute("aria-pressed", "false");
+  expect(within(transcripts).queryByRole("button", { name: "download" })).toBeNull();
+  expect(asked).toContain("/artifacts?outputs=false");
+  // No seat display, raw preview, or download read fires on page mount (even with display_limit).
+  expect(asked.filter((path) => path.includes("/display") || path.includes("agent/orchestrator") || path.includes("agent/agent1") || path.includes("/download"))).toEqual([]);
+  // Team, then the transcripts; nothing is left for Traces to list.
+  const order = [screen.getByRole("region", { name: "Team" }), seats];
+  expect(order[0]!.compareDocumentPosition(order[1]!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(screen.queryByRole("heading", { name: "traces" })).toBeNull();
+  expect(screen.queryByText(NO_FILES)).toBeNull();
+
+  // One click selects the agent, loads its transcript, and offers download.
+  await userEvent.click(within(seats).getByRole("button", { name: "orchestrator" }));
+  expect(within(seats).getByRole("button", { name: "orchestrator" })).toHaveAttribute("aria-pressed", "true");
+  expect(await within(transcripts).findByText("Orchestrator reply.")).toBeVisible();
+  expect(asked).toContain("/display?artifact_path=agent%2Forchestrator%2Ftrajectory.json");
+  expect(asked).toContain("/artifacts/agent/orchestrator/trajectory.json?empty_if_unavailable=true");
+
+  const download = vi.spyOn(trialStream, "fetchTrialTraceDownload")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ filename: "orchestrator-trajectory.json", blob: new Blob(["{}"]) });
+  const saved = vi.spyOn(downloadLib, "saveBlob").mockImplementation(() => {});
+  await userEvent.click(within(transcripts).getByRole("button", { name: "download" }));
+  expect(download).toHaveBeenCalledWith(TRIAL, "agent/orchestrator/trajectory.json");
+  const retryBtn = await within(transcripts).findByRole("button", { name: "download failed" });
+  await userEvent.click(retryBtn);
+  await waitFor(() => expect(saved).toHaveBeenCalledWith("orchestrator-trajectory.json", expect.any(Blob)));
+  expect(within(transcripts).getByRole("button", { name: "download" })).toBeInTheDocument();
+});
+
+it("resets the chosen agent transcript when the trial or viewer changes", async () => {
+  const asked: string[] = [];
+  const otherTrial = "96dc37c7-3887-40ce-af12-b36b12301553";
+  vi.stubGlobal("fetch", vi.fn(teamReads([seatRow("orchestrator"), seatRow("agent1")], asked)));
+  const queries = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const caps = { canWrite: false, canReview: false, isAdmin: false, isOwner: false };
+  const view = render(
+    <QueryClientProvider client={queries}>
+      <TeamTranscripts trialId={TRIAL} devUserId="dev-contributor" runStatus="complete" capabilities={caps} autoSelect={false} />
+    </QueryClientProvider>,
+  );
+
+  const firstBtn = await screen.findByRole("button", { name: "orchestrator" });
+  expect(firstBtn).toHaveAttribute("aria-pressed", "false");
+  await userEvent.click(firstBtn);
+  expect(firstBtn).toHaveAttribute("aria-pressed", "true");
+  expect(await screen.findByText("Orchestrator reply.")).toBeVisible();
+
+  // Changing trial clears the selection and fires no seat display/raw read until clicked again.
+  asked.length = 0;
+  view.rerender(
+    <QueryClientProvider client={queries}>
+      <TeamTranscripts trialId={otherTrial} devUserId="dev-contributor" runStatus="complete" capabilities={caps} autoSelect={false} />
+    </QueryClientProvider>,
+  );
+  const secondBtn = await screen.findByRole("button", { name: "orchestrator" });
+  expect(secondBtn).toHaveAttribute("aria-pressed", "false");
+  expect(screen.queryByRole("button", { name: "download" })).toBeNull();
+  expect(asked.filter((path) => path.includes("/display") || path.includes("agent/orchestrator"))).toEqual([]);
+
+  // Select again, then switch viewer: selection clears with no auto fetch for the new viewer.
+  await userEvent.click(secondBtn);
+  expect(await screen.findByText("Orchestrator reply.")).toBeVisible();
+  asked.length = 0;
+  view.rerender(
+    <QueryClientProvider client={queries}>
+      <TeamTranscripts trialId={otherTrial} devUserId="dev-admin" runStatus="complete" capabilities={caps} autoSelect={false} />
+    </QueryClientProvider>,
+  );
+  const thirdBtn = await screen.findByRole("button", { name: "orchestrator" });
+  expect(thirdBtn).toHaveAttribute("aria-pressed", "false");
+  expect(screen.queryByRole("button", { name: "download" })).toBeNull();
+  expect(asked.filter((path) => path.includes("/display") || path.includes("agent/orchestrator"))).toEqual([]);
+});
+
+it("shows no transcripts and keeps the Traces 403 error when a team's traces read is refused", async () => {
+  renderPage(TRIAL, undefined, { team_members: SEATS }, null, 403);
+  expect(await screen.findByText(/Failed to load traces.*403/)).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Transcripts" })).toBeNull();
+});
+
+it("keeps a team's other traces as rows beside its agents' buttons", async () => {
+  const details = { name: "verifier/reward-details.json", kind: "reward-details", media_type: "application/json", size_bytes: 9 };
+  renderPage(TRIAL, undefined, {}, null, teamReads([seatRow("agent1"), details]));
+
+  expect(await screen.findByRole("button", { name: "agent1" })).toBeInTheDocument();
+  expect(screen.getByText("verifier/reward-details.json")).toBeInTheDocument();
+  expect(screen.queryByText("agent/agent1/trajectory.json")).toBeNull();
+});
+
+it("keeps an ordinary one-agent trial on its trace row with no team transcripts section", async () => {
+  renderPage(TRIAL, undefined, {}, null, teamReads([TRACE_ROW]));
+
+  expect(await screen.findByText("agent/trajectory.json")).toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Transcripts" })).toBeNull();
 });
 
 it("keeps the listed files when a later read of the list fails", async () => {

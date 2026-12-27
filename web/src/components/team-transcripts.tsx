@@ -3,6 +3,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
+import { DownloadTrace } from "@/components/download-trace";
 import { TraceBody } from "@/components/trace-body";
 import { Button } from "@/components/ui/button";
 import type { Transcript } from "@/contracts";
@@ -25,16 +26,20 @@ export function teamTracesQuery(trialId: string, devUserId: string) {
 }
 
 /** A team run's agents, one button each, and the chosen one's transcript, the only one that is read. */
-export function TeamTranscripts({ trialId, devUserId, runStatus, capabilities }: {
+export function TeamTranscripts({ trialId, devUserId, runStatus, capabilities, autoSelect = true }: {
   trialId: string;
   devUserId: string;
   runStatus: Transcript["status"] | undefined;
   capabilities: ModuleCapabilities;
+  /** Open the first agent automatically; false waits for an explicit click. */
+  autoSelect?: boolean;
 }) {
   const traces = useQuery(teamTracesQuery(trialId, devUserId));
-  const [chosen, setChosen] = useState<string | null>(null);
+  const scope = `${trialId}:${devUserId}`;
+  const [selection, setSelection] = useState<{ scope: string; name: string } | null>(null);
+  const chosen = selection?.scope === scope ? selection.name : null;
   const seats = useMemo(() => seatTraces(traces.data ?? []), [traces.data]);
-  const shown = seats.find((seat) => seat.row.name === chosen) ?? seats[0];
+  const shown = seats.find((seat) => seat.row.name === chosen) ?? (autoSelect ? seats[0] : undefined);
 
   if (traces.isPending) return <p role="status" className="p-3 text-xs text-muted">Loading transcripts…</p>;
   if (traces.error && !traces.data) {
@@ -45,28 +50,33 @@ export function TeamTranscripts({ trialId, devUserId, runStatus, capabilities }:
       </p>
     );
   }
-  if (!shown) return null;
+  if (seats.length === 0) return null;
   return (
     <>
-      <div role="group" aria-label="Show the transcript of" className="flex flex-wrap items-center gap-1 border-b border-border-soft px-3 py-2">
-        {seats.map(({ row, label }) => (
-          <Button
-            key={row.name}
-            size="sm"
-            variant="ghost"
-            aria-pressed={row === shown.row}
-            className={cn(row === shown.row && "bg-elev2 text-text")}
-            onClick={() => setChosen(row.name)}
-          >
-            {label}
-          </Button>
-        ))}
+      <div className="flex items-center gap-2 border-b border-border-soft px-3 py-2">
+        <div role="group" aria-label="Show the transcript of" className="flex flex-1 flex-wrap items-center gap-1">
+          {seats.map(({ row, label }) => (
+            <Button
+              key={row.name}
+              size="sm"
+              variant="ghost"
+              aria-pressed={row === shown?.row}
+              className={cn(row === shown?.row && "bg-elev2 text-text")}
+              onClick={() => setSelection({ scope, name: row.name })}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        {shown ? <DownloadTrace key={shown.row.name} trialId={trialId} name={shown.row.name} label="download" /> : null}
       </div>
-      <TraceBody key={shown.row.name} trialId={trialId} devUserId={devUserId} row={shown.row} runStatus={runStatus}>
-        {(transcript) => (
-          <ModuleInstance instance={VIEWER} resources={{ transcript }} actions={{}} capabilities={capabilities} />
-        )}
-      </TraceBody>
+      {shown ? (
+        <TraceBody key={shown.row.name} trialId={trialId} devUserId={devUserId} row={shown.row} runStatus={runStatus}>
+          {(transcript) => (
+            <ModuleInstance instance={VIEWER} resources={{ transcript }} actions={{}} capabilities={capabilities} />
+          )}
+        </TraceBody>
+      ) : null}
     </>
   );
 }

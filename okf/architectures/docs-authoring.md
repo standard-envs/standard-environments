@@ -528,7 +528,7 @@ Since STA-1591 (2026-12-25) `read-a-trial-team-seat-figures` says a seat shows t
 one, and both when they differ, and that an imported trial's plan is the roster of the version that ran. The Runs guide's `runs-list-reasoning` paragraph says what the Reasoning column shows and
 when it reads `—`, and the benchmark guide's `benchmarks-open-a-benchmark-rows` says a team's row shows its seats' levels.
 Since STA-1568 (2026-12-24) the trial guide's `read-a-trial-team-why` paragraph says what a team trial shows about
-why it ended, a failed seat and its messages, and who sees each; `read-a-trial-no-trajectory` leaves team trials out.
+why it ended and a failed seat, and who sees each (its raw message list went with STA-1624 while `agent/hub/messages.json` stays in the run folder); `read-a-trial-no-trajectory` leaves team trials out.
 Since 2026-12-24 the trial guide's `read-a-trial-grades-unread-p` paragraph says Grades shows a failed rewards read as an
 error with Retry, and keeps a known grade when only a regrade or the grading details cannot be read.
 Its `read-a-trial-traces-unread-p` paragraph says Traces shows a file list it cannot read as an error with Retry, and keeps one already shown.
