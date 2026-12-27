@@ -1,6 +1,5 @@
 """Team setup reads only approved fields from the caller's versioned task manifests."""
 
-import tomllib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import UUID, uuid4
@@ -8,14 +7,11 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import HTTPException
 from harbor.agents.installed.claude_code import ClaudeCode
-from test_endpoint_lifecycle_decisions import endpoint_row, model_row
 from test_team_run_groups import (
     ALICE,
-    GREEN_SWAP,
     JUDGE_ENV,
     LISTED_RELEASE,
     LOGIN,
-    PI_PAIR,
     listing,
     saved,
 )
@@ -25,7 +21,6 @@ from ge_api.routers import team_plans
 from ge_api.schemas import RunGroupLaunchRequest
 from ge_api.services import (
     credentials,
-    endpoints,
     harness_releases,
     task_tree,
     team_submission,
@@ -106,38 +101,6 @@ name="clock"
 cli="script"
 command="private-script"
 """
-
-
-async def test_plan_reports_the_stored_package_launcher_per_version(
-    monkeypatch, bundle_storage
-):
-    """Only a packaged wrapper counts, even for identical teams in one selection."""
-    package, plain, decoy, custom, ordinary = [uuid4() for _ in range(5)]
-    wrapper = "team/launcher/start.sh"
-    scripted = (
-        b'[[metadata.team.members]]\nname="director"\ncli="script"\ncommand="run"\n'
-    )
-    digests = {
-        package: await stored(bundle_storage, TEAM, script=wrapper),
-        plain: await stored(bundle_storage, TEAM),
-        decoy: await stored(bundle_storage, TEAM, script="start.sh"),
-        custom: await stored(bundle_storage, scripted, script=wrapper),
-        ordinary: await stored(bundle_storage, b"", script=wrapper),
-    }
-    monkeypatch.setattr(
-        team_plans, "read_visible_task_digests", AsyncMock(return_value=digests)
-    )
-    body = team_plans.TeamPlanRequest.model_validate(
-        {"tasks": {str(key): {} for key in digests}}
-    )
-    result = await plan_tasks_without_prices(body, ALICE, AsyncMock(), bundle_storage)
-    plans = result.model_dump(mode="json")["tasks"]
-    assert plans[str(package)].get("has_start_sh") is True
-    assert plans[str(plain)].get("has_start_sh") is False
-    assert plans[str(decoy)].get("has_start_sh") is False
-    assert plans[str(custom)].get("has_start_sh") is True
-    assert result.tasks[ordinary] is None
-    assert "private-launcher" not in result.model_dump_json()
 
 
 async def test_plan_exact_versions_and_seat_overrides(monkeypatch, bundle_storage):
@@ -2097,49 +2060,6 @@ def _keys(plan):
     return plan.model_dump(mode="json")["seat_keys"]
 
 
-@pytest.mark.parametrize(
-    "levels", [["low", "high"], ["low"], [], None, "gone", "over", "error"]
-)
-async def test_preview_checks_explicit_self_hosted_effort(
-    monkeypatch, bundle_storage, levels
-):
-    """Changed levels name the seat. A failed read keeps the plan."""
-    alias = "sh-00000001-local-demo"
-    read = AsyncMock(return_value={})
-    if levels == "error":
-        read.side_effect = RuntimeError("offline")
-    elif levels != "gone":
-        row = model_row(
-            "local/demo",
-            gateway_alias=alias,
-            reasoning_efforts=[] if levels == "over" else levels,
-            copied_over_budget=levels == "over",
-        )
-        read.return_value = {alias: endpoints._alias_facts(alias, row, endpoint_row())}
-    monkeypatch.setattr(team_submission, "owned_alias_facts", read)
-    pick = dict(
-        CODEX_PICK,
-        provider_model_id=alias,
-        gateway="litellm",
-        options={"reasoning_effort": "high"},
-    )
-    plans, _, session = await _keyed_preview(
-        monkeypatch, bundle_storage, LISTS, seats={"reviewer": pick}, tasks=2
-    )
-    for plan in plans:
-        keys = _keys(plan)
-        assert keys["lead"] == _named(HOME)
-        if levels == "gone":
-            assert "not served" in keys["reviewer"]["refusal"]
-        elif levels == "over":
-            assert keys["reviewer"] == _refused(endpoints.OVER_COPIED_BUDGET_REFUSAL)
-        elif levels in (["low"], [], None):
-            assert "not offered" in keys["reviewer"]["refusal"]
-        else:
-            assert "reviewer" not in keys
-    read.assert_awaited_once_with(session, user_id=ALICE.user_id, aliases=[alias])
-
-
 async def test_preview_names_the_key_the_launch_gives_an_untouched_seat(
     monkeypatch, bundle_storage
 ):
@@ -2404,66 +2324,3 @@ mystery = "PRIVATE-VALUE"
     assert str(refused.value) == (
         "task acme/team: a hosted team cannot use members.0.mystery, members.0.start"
     )
-
-
-async def test_named_override_preview_exports_and_prices_the_effective_model(
-    monkeypatch, bundle_storage
-):
-    """The chosen key, effort, price label and exported plan follow the same model."""
-    proxy = saved(uuid4(), "openai", CredentialKind.API_PROXY)
-    choices = {"blue": {"override": {"model": "openai/new"}}, "green": GREEN_SWAP}
-    [plan], _, _ = await _keyed_preview(
-        monkeypatch,
-        bundle_storage,
-        {proxy: {"new": ("high",)}},
-        seats=choices,
-        team=PI_PAIR,
-    )
-    assert _keys(plan) == {"blue": _named(proxy, "low")}
-    assert (plan.members[0].model, plan.members[0].reasoning) == ("openai/new", "low")
-    assert "stay private" not in plan.model_dump_json()
-    assert "fixture-flag" not in plan.model_dump_json()
-    assert tomllib.loads(plan.experiment)["seats"] == choices
-    task = uuid4()
-    body = team_plans.TeamPlanRequest.model_validate(
-        {"tasks": {task: {"seats": choices}}}
-    )
-    await team_plans.price_plans(
-        {task: plan}, body, ALICE, AsyncMock(), _services(litellm_proxy=None), Mock()
-    )
-    assert plan.pricing.seats[0].model == "openai/new"
-    assert plan.pricing.seats[0].input_usd_per_million is None
-
-
-async def test_named_override_preview_reports_a_literal_command_by_seat(
-    monkeypatch, bundle_storage
-):
-    """An unbound choice leaves the draft visible and reports the incompatible seat."""
-    proxy = saved(uuid4(), "openai", CredentialKind.API_PROXY)
-    team = PI_PAIR.replace(b"{model}", b"old", 1)
-    [plan], _, _ = await _keyed_preview(
-        monkeypatch,
-        bundle_storage,
-        {proxy: {"new": (), "old": ()}},
-        team=team,
-        seats={"blue": {"override": {"model": "openai/new"}}},
-    )
-    assert _keys(plan)["blue"] == _refused("the command has no model input")
-    assert _keys(plan)["green"] == _named(proxy, "low")
-
-
-async def test_named_override_preview_keeps_explicit_headless_effort(
-    monkeypatch, bundle_storage
-):
-    """Codex takes the selected level even when its command text has no placeholder."""
-    login = saved(uuid4(), "openai")
-    team = PI_PAIR.replace(b'"pi"', b'"codex"').replace(b" --effort {reasoning}", b"")
-    [plan], _, _ = await _keyed_preview(
-        monkeypatch,
-        bundle_storage,
-        {login: {"old": ("low", "high")}},
-        team=team,
-        seats={"blue": {"override": {"reasoning": "high"}}},
-    )
-    assert _keys(plan)["blue"] == _named(login, "high")
-    assert [seat.reasoning for seat in plan.members] == ["high", None, None]

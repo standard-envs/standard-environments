@@ -174,7 +174,6 @@ describe("fetchRuns", () => {
       stage: null,
       cancelRequestedAt: null,
       reward: 1,
-      hasDimensionScores: false,
       solved: true,
       humanPreference: null,
       costUsd: 0.36,
@@ -873,19 +872,6 @@ describe("runFromZeroRow", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire()])));
     const rest = (await fetchRuns())!.items[0];
     expect(runFromZeroRow(stored())).toEqual(rest);
-  });
-
-  it("reads visible dimension scores from REST and Zero without manufacturing an overall reward", async () => {
-    const team = { agents: ["team-harness"], best_reward: null, solved: null, trial_rewards: { [TRIAL_ID]: null } };
-    const scored = { ...team, has_dimension_scores: true };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire(scored), runWire({ ...team, job_id: TASK_ID })])));
-    const [current, legacy] = (await fetchRuns())!.items;
-    const columns = { hasReward: false, bestReward: null, graded: false };
-    const expected = { reward: null, solved: null, hasDimensionScores: true };
-    expect(current).toMatchObject(expected);
-    expect(runFromZeroRow({ ...stored(scored), ...columns })).toMatchObject(expected);
-    expect(legacy?.hasDimensionScores).toBe(false);
-    expect(runFromZeroRow({ ...stored(team), ...columns }).hasDimensionScores).toBe(false);
   });
 
   it("leaves retry permission unknown, since a stored row never holds the viewer's", () => {

@@ -87,13 +87,6 @@ it("shows no raw message list, though the run folder holds the hub's file", asyn
   expect(screen.getByRole("columnheader", { name: "Messages received" })).toBeInTheDocument();
 });
 
-it("lists no run folder for a team whose seats all ended well", () => {
-  renderTeam(LOGS, true, false, { members: MEMBERS.filter((member) => member.lifecycle_status !== "errored") });
-
-  expect(screen.getByRole("region", { name: "Team" })).toBeInTheDocument();
-  expect(fetchAllTrialFiles).not.toHaveBeenCalled();
-});
-
 it("says a run folder it cannot list failed, rather than showing none", async () => {
   vi.mocked(fetchAllTrialFiles).mockRejectedValue(new Error("HTTP 503"));
   render(

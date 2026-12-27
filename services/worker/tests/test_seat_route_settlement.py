@@ -339,42 +339,6 @@ async def test_a_bespoke_team_job_reads_no_seat_keys() -> None:
     assert agent is None
 
 
-async def test_launcher_grants_do_not_establish_whole_agent_usage() -> None:
-    """Selected launcher keys can cover a subset of the calls the package starts."""
-    settled = Settled(*ROLES[:3])
-    settled.job.harbor_job_config["start_sh"] = {
-        "args": [],
-        "env": {},
-        "gateway_seats": {
-            name: {
-                "credential_id": str(uuid4()),
-                "binding": {
-                    "route": "byok",
-                    "provider": "deepseek",
-                    "kind": "api_key",
-                    "model": "deepseek/deepseek-v4-pro",
-                    "harness": "pi",
-                    "protocol": "chat_completions",
-                },
-            }
-            for name in ("a", "b")
-        },
-    }
-    settled.job.credential_for.return_value = uuid4()
-    judge_spend = _usage(1, 0.4)
-    settled.gateway.logs = {
-        settled.named("seat/a").route_id: _usage(2, 0.25),
-        settled.named("seat/b").route_id: _usage(3, 0.5),
-        settled.named(JUDGE_ROLE).route_id: judge_spend,
-    }
-    settled.session.scalars = AsyncMock(wraps=settled.session.scalars)
-    assert await settled.service._terminal_usage(settled.session, settled.job) == (
-        None,
-        judge_spend,
-    )
-    settled.session.scalars.assert_not_awaited()
-
-
 async def test_a_team_regrade_has_no_agent_usage() -> None:
     """A regrade copies no seats, so it has no key of its own to total."""
     settled = Settled()

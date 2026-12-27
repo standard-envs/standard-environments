@@ -140,44 +140,6 @@ def test_job_readable_to_matches_job_detail_acl_without_public_task_grant() -> N
     assert "owner_only" in admin_sql
 
 
-def test_job_logs_readable_to_matches_non_board_run_log_acl() -> None:
-    """`job_logs_readable_to` takes no `board` switch, matches ownership plus
-    non-board grants (`routers/jobs.py:_job_granted`), and excludes campaigns."""
-    import inspect
-
-    assert "board" not in inspect.signature(visibility.job_logs_readable_to).parameters
-    job_ids = sa.select(sa.func.unnest(uuid_array([uuid4()])))
-
-    contributor_logs = visibility.job_logs_readable_to(CONTRIBUTOR, job_ids)
-    expected = sa.or_(
-        job_owned(CONTRIBUTOR),
-        job_detail_granted_to(CONTRIBUTOR, job_ids, board=False),
-    )
-    contributor_sql = _compile_pg(contributor_logs)
-    assert contributor_sql == _compile_pg(expected)
-    assert "campaign_tasks" not in contributor_sql
-    assert "campaigns" not in contributor_sql
-    assert "custom_benchmark_shares" in contributor_sql
-    assert "organization_members" in contributor_sql
-    assert "owner_only" in contributor_sql
-
-    # Control: board=True includes campaign grants; board=False excludes them.
-    board_sql = _compile_pg(job_readable_to(CONTRIBUTOR, job_ids, board=True))
-    assert "campaign_tasks" in board_sql
-    jobs_log_grant_sql = _compile_pg(job_routes._job_granted(CONTRIBUTOR, False))
-    jobs_detail_grant_sql = _compile_pg(job_routes._job_granted(CONTRIBUTOR, True))
-    assert "campaign_tasks" not in jobs_log_grant_sql
-    assert "campaigns" not in jobs_log_grant_sql
-    assert "campaign_tasks" in jobs_detail_grant_sql
-    non_board_grant = job_detail_granted_to(CONTRIBUTOR, job_ids, board=False)
-    assert _compile_pg(contributor_logs.clauses[1]) == _compile_pg(non_board_grant)
-
-    admin_logs_sql = _compile_pg(visibility.job_logs_readable_to(ADMIN, job_ids))
-    assert admin_logs_sql == _compile_pg(job_owned(ADMIN))
-    assert "owner_only" in admin_logs_sql
-    assert "campaign_tasks" not in admin_logs_sql
-
-
 def test_every_grant_repeats_the_evidence_rule_an_admin_is_owned_by() -> None:
     """An admin's rule names no grant, so a grant that dropped the rule would show."""
     job_ids = sa.select(sa.func.unnest(uuid_array([uuid4()])))

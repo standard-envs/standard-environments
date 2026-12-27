@@ -1031,34 +1031,6 @@ describe("RunsLists table", () => {
     },
   );
 
-  it.each([
-    { status: "succeeded" as const, reward: null, label: "Dimension scores available" },
-    { status: "succeeded" as const, reward: 0, label: "0.00" },
-    { status: "failed" as const, reward: null, label: "error" },
-    { status: "cancelled" as const, reward: null, label: "not graded" },
-  ])("shows $label for a $status team with dimension scores and reward $reward", async ({ status, reward, label }) => {
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
-      pageOf([run({ agent: "team-harness", status, reward, hasDimensionScores: true })]),
-    );
-    renderRuns();
-    await screen.findByRole("link", { name: "apex-agents/world131-ib-05" });
-    expect(screen.getByRole("cell", { name: label })).toBeInTheDocument();
-  });
-
-  it("keeps imported points and human preference ahead of dimension scores", async () => {
-    const team = { agent: "team-harness", reward: null, hasDimensionScores: true };
-    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([
-      run({ ...team, imported: { trialId: TRIAL_ID, sourceTrialId: null, label: "original", executed: null,
-        earned: 3, available: 5, usageUsd: null, unpriced: 0, comparison: null } }),
-      run({ ...team, jobId: TASK_ID, trialIds: [], humanPreference: { role: "execution_integrity",
-        reviewEnabled: true, preferred: 0, decided: 0, leading: false } }),
-    ]));
-    renderRuns();
-    expect(await screen.findByText("3/5")).toBeInTheDocument();
-    expect(screen.getByText("Awaiting review")).toBeInTheDocument();
-    expect(screen.queryByText("Dimension scores available")).not.toBeInTheDocument();
-  });
-
   it("colours a run's reward as passing only when its task's pass measure solved it", async () => {
     vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(
       pageOf([

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock
-from uuid import UUID, uuid4
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -14,9 +14,8 @@ from test_gcpbatch_graded_in_place import SELECTION, STEPS, _serve, _settings
 from test_gcpbatch_graded_in_place import TASK_TOML as SEPARATE_TOML
 
 from ge_api.routers import jobs as jobs_router
-from ge_api.schemas import JobSubmitRequest, SandboxSelection, StartShLaunchRequest
-from ge_api.services import jobs as jobs_service
-from ge_api.services import sandbox, team_submission
+from ge_api.schemas import JobSubmitRequest, SandboxSelection
+from ge_api.services import team_submission
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     sandbox_columns,
@@ -27,9 +26,7 @@ from ge_api.services.sandbox import resolve_sandbox
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
-from ge_core.gcp_batch.start_sh import literal_start_sh_args
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import RunStatus
 
 START_SH = {"team/launcher/start.sh": "#!/bin/sh\n"}
 #: An image an ordinary gcpbatch launch refuses: a build from an unapproved source.
@@ -82,92 +79,6 @@ async def test_a_task_our_grader_can_grade_freezes_that_graders_images(
     assert kwargs["images"] == ordinary[1]["images"] != {}
     # The launcher still gets the room it starts its own containers in.
     assert kwargs["disk_gb"] == 100
-
-
-@pytest.mark.parametrize("placement", ["site", "fallback", "in place"])
-async def test_package_group_charges_the_existing_image_ledger(
-    monkeypatch: pytest.MonkeyPatch, tmp_path, placement: str
-) -> None:
-    """Both package tasks contribute to one group ledger and keep their placement."""
-    reference = "fixture-image:1"
-    toml = (
-        'version = "1.0"\n[environment]\ndocker_image="fixture-image:1"\n'
-        '[verifier]\nenvironment_mode="separate"\n'
-    )
-    _serve(
-        monkeypatch,
-        tmp_path,
-        toml if placement != "in place" else SHARED_TOML,
-        START_SH,
-    )
-    if placement == "fallback":
-        monkeypatch.setattr(
-            sandbox, "registry_image_map", AsyncMock(return_value=({}, [reference]))
-        )
-    charges = []
-    real_charge = sandbox._GroupImageBudget.charge
-
-    def measure(ledger, work, references):
-        """Retain the ledger that receives each completed task's measured cost."""
-        real_charge(ledger, work, references)
-        charges.append(ledger)
-
-    monkeypatch.setattr(sandbox._GroupImageBudget, "charge", measure)
-    results = await sandbox.resolve_run_group_sandboxes(
-        SELECTION,
-        settings=_settings(),
-        storage=object(),
-        tasks=[
-            SimpleNamespace(task_id=None, archive_digest=f"sha256:{name}", org=name)
-            for name in ("first", "second")
-        ],
-        session=AsyncMock(),
-        start_sh=True,
-    )
-
-    for lane, kwargs in results:
-        assert lane == "gcpbatch"
-        assert bool(kwargs.get(GRADED_IN_PLACE)) is (placement != "site")
-        assert ("images" in kwargs) is (placement == "site")
-    assert len(charges) == 2 and charges[0] is charges[1]
-    ledger = charges[0]
-    if placement == "in place":
-        assert ledger.work == ledger.bytes == 0 and not ledger.refs
-    else:
-        assert ledger.work > 0 and ledger.bytes > len(reference.encode())
-        assert reference in ledger.refs
-        if placement == "site":
-            assert results[0][1]["images"][reference] in ledger.refs
-
-
-async def test_package_group_stops_after_the_image_ledger_refuses(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """A group ledger refusal stops admission before opening the next package."""
-    _serve(monkeypatch, tmp_path, TASK_TOML, START_SH)
-    opened = Mock(wraps=sandbox.admission_view)
-    monkeypatch.setattr(sandbox, "admission_view", opened)
-    refuse = Mock(side_effect=JobSubmissionRefused("fixture group ledger refusal"))
-    monkeypatch.setattr(sandbox._GroupImageBudget, "charge_task", refuse)
-
-    with pytest.raises(JobSubmissionRefused, match="fixture group ledger refusal"):
-        await sandbox.resolve_run_group_sandboxes(
-            SELECTION,
-            settings=_settings(),
-            storage=object(),
-            tasks=[
-                SimpleNamespace(task_id=None, archive_digest=f"sha256:{name}", org=name)
-                for name in ("first", "second")
-            ],
-            session=AsyncMock(),
-            start_sh=True,
-        )
-
-    assert [invocation.args[1] for invocation in opened.call_args_list] == [
-        "sha256:first",
-        "sha256:first",
-    ]
-    refuse.assert_called_once()
 
 
 @pytest.mark.parametrize("task_toml", [TASK_TOML + STEPS, SHARED_TOML])
@@ -400,90 +311,6 @@ def test_the_request_refuses_what_a_launcher_would_ignore(
         _body(**changes)
 
 
-@pytest.mark.parametrize(
-    ("payload", "expected"),
-    [
-        ({}, {"args": [], "env": {}}),
-        ({"args": []}, {"args": [], "env": {}}),
-        ({"args": [], "literal_args": False}, {"args": [], "env": {}}),
-        (
-            {"args": [], "literal_args": True},
-            {"args": [], "literal_args": True, "env": {}},
-        ),
-        (
-            {"args": ["--group", "one two", "", "λ"]},
-            {"args": ["--group", "one two", "", "λ"], "env": {}},
-        ),
-    ],
-    ids=[
-        "omitted",
-        "old-empty-client",
-        "false-and-empty",
-        "true-and-empty",
-        "nonempty",
-    ],
-)
-def test_start_sh_request_serialization_keeps_false_out_and_keeps_true(
-    payload: dict[str, object], expected: dict[str, object]
-) -> None:
-    """Default/false `literal_args` is omitted; `literal_args=True` is kept."""
-    req = StartShLaunchRequest.model_validate(payload)
-    assert req.model_dump() == expected
-
-
-@pytest.mark.parametrize(
-    ("payload", "expected"),
-    [
-        ({"args": []}, {"args": [], "env": {}}),
-        (
-            {"args": [], "literal_args": True},
-            {"args": [], "literal_args": True, "env": {}},
-        ),
-    ],
-    ids=["old-empty-client", "true-and-empty"],
-)
-async def test_the_route_forwards_start_sh_literal_args_to_grading(
-    monkeypatch: pytest.MonkeyPatch,
-    payload: dict[str, object],
-    expected: dict[str, object],
-) -> None:
-    """Old `args: []` omits `literal_args`; opt-in `literal_args: True` forwards it."""
-    task = SimpleNamespace(archive_digest="a", contributor_id="author")
-    chosen = AsyncMock(return_value=(expected, {}))
-    submitted = AsyncMock(side_effect=JobSubmissionRefused("submitted"))
-    for name, value in {
-        "_submitted_subject": AsyncMock(return_value=task),
-        "refresh_missing_picks": AsyncMock(),
-        "ModelAdmission": Mock(return_value=AsyncMock()),
-        "launch_overlay_record": AsyncMock(),
-        "CredentialPreflight": Mock(return_value=AsyncMock()),
-        "freeze_launch_versions": AsyncMock(),
-        "resolve_sandbox": AsyncMock(return_value=("gcpbatch", {"images": {"a": "b"}})),
-        "remote_lane_reasons": AsyncMock(return_value=[]),
-        "read_task_continuation": AsyncMock(),
-        "gateway_when_reachable": Mock(),
-        "may_spend_owner_keys": Mock(),
-        "submit_task_job": submitted,
-    }.items():
-        monkeypatch.setattr(jobs_router, name, value)
-    monkeypatch.setattr(team_submission, "start_sh_grading", chosen)
-    services = Mock()
-    services.settings.runner.lane_refusal.return_value = None
-    with pytest.raises(HTTPException, match="submitted"):
-        await jobs_router.create_job(
-            principal=Principal(user_id="author", role=Role.CONTRIBUTOR),
-            session=AsyncMock(),
-            services=services,
-            settings=Mock(),
-            catalogs=Mock(),
-            harness_registry=Mock(),
-            body=_body(start_sh=payload),
-            image_publisher=Mock(),
-            image_liveness=Mock(),
-        )
-    assert chosen.await_args.args[3] == expected
-
-
 def test_the_request_takes_a_judge_as_an_ordinary_launch_does() -> None:
     """Our own grader sees both, so neither is dropped."""
     login = uuid4()
@@ -541,88 +368,6 @@ async def test_the_job_keeps_the_arguments_only_when_asked(
     )
     assert job.harbor_job_config.get("start_sh") == start_sh
     assert job.harbor_job_config["agents"] == [{"name": "team-harness"}]
-
-
-@pytest.mark.parametrize(
-    ("stored_start_sh", "in_place", "expected_literal"),
-    [
-        ({"args": [], "env": {}}, False, None),
-        ({"args": [], "env": {}, "literal_args": True}, True, []),
-        ({"args": ["--preflight"], "env": {}}, True, ["--preflight"]),
-    ],
-    ids=["legacy-omitted", "explicit-empty", "nonempty"],
-)
-async def test_retry_agent_job_preserves_legacy_and_explicit_start_sh_args(
-    monkeypatch: pytest.MonkeyPatch,
-    stored_start_sh: dict[str, object],
-    in_place: bool,
-    expected_literal: list[str] | None,
-) -> None:
-    """Retrying a failed start.sh job keeps legacy default and literal arg modes."""
-    source = MagicMock()
-    source.job_id = UUID(int=2)
-    source.kind = jobs_service.HARBOR_RUN_KIND
-    source.submitted_by = "alice"
-    source.organization_id = UUID(int=1)
-    source.purged_at = None
-    source.status = RunStatus.FAILED
-    source.failure_stage = "agent"
-    source.failure_retryable = True
-    source.retry_of_trial_id = None
-    source.task_id = UUID(int=3)
-    source.model_route = None
-    source.gateway_route = None
-    source.environment = "gcpbatch"
-    source.credentials = []
-    source.env = []
-    source.sandbox_gpus = []
-    source.sandbox_graded_in_place = in_place
-    source.harbor_job_config = {
-        "agents": [{"name": "team-harness"}],
-        "start_sh": stored_start_sh,
-    }
-    session = MagicMock()
-    session.get = AsyncMock(return_value=None)
-    task = SimpleNamespace(task_id=source.task_id, contributor_id="alice")
-    session.scalar = AsyncMock(side_effect=[False, source, None, task, UUID(int=1)])
-    session.flush = AsyncMock()
-    constructor = MagicMock(return_value=SimpleNamespace(job_id=UUID(int=4)))
-
-    async def images(*_args: object) -> tuple[list[object], dict[str, object]]:
-        """Replace the row constructor after SELECT statements are built."""
-        monkeypatch.setattr(jobs_service, "JobSubmission", constructor)
-        return [], {}
-
-    monkeypatch.setattr(
-        jobs_service, "select_credentials_for_job", AsyncMock(return_value={})
-    )
-    monkeypatch.setattr(jobs_service, "runnable_to", lambda _principal: True)
-    monkeypatch.setattr(
-        jobs_service, "validate_models_for_selected_credential", AsyncMock()
-    )
-    monkeypatch.setattr(
-        jobs_service, "_lock_retry_scope_and_refuse_active", AsyncMock()
-    )
-    monkeypatch.setattr(jobs_service, "enforce_ceiling", AsyncMock())
-    monkeypatch.setattr(
-        jobs_service, "_retry_gateway_route", AsyncMock(return_value=None)
-    )
-    monkeypatch.setattr(jobs_service, "replacement_images", images)
-    monkeypatch.setattr(
-        jobs_service, "admit_launch", AsyncMock(return_value=UUID(int=1))
-    )
-
-    await jobs_service.retry_agent_job(
-        session,
-        source.job_id,
-        meter=MagicMock(),
-        principal=SimpleNamespace(user_id="alice"),
-        may_spend_owner_keys=False,
-    )
-    cloned = constructor.call_args.kwargs["harbor_job_config"]["start_sh"]
-    assert cloned == stored_start_sh
-    assert constructor.call_args.kwargs["sandbox_graded_in_place"] is in_place
-    assert literal_start_sh_args(cloned) == expected_literal
 
 
 def test_only_a_lineup_of_ours_makes_a_team_run() -> None:

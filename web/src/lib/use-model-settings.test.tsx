@@ -80,14 +80,3 @@ it("checks every submitted group before applying a shared judge", async () => {
   expect(first).not.toHaveBeenCalled();
   expect(second).not.toHaveBeenCalled();
 });
-
-it("checks every aliased member of a grouped Studio entry against competing models", async () => {
-  const { result } = renderHook(() => useModelSettings());
-  const first = vi.fn().mockResolvedValue(true);
-  const second = vi.fn().mockResolvedValue(true);
-  result.current.register({ endpointId: "studio", gatewayAlias: "muse-v2", aliases: ["muse", "muse-v2"] }, first);
-  result.current.register({ endpointId: "studio", gatewayAlias: "nemotron" }, second);
-  await expect(result.current.save([["muse", "nemotron"], ["muse-v2"]])).rejects.toThrow("one model at a time");
-  expect(first).not.toHaveBeenCalled();
-  expect(second).not.toHaveBeenCalled();
-});

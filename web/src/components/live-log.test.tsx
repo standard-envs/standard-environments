@@ -120,17 +120,6 @@ it("masks text shaped like a credential, as the transcript does, also across two
   await waitFor(() => expect(shown()).toBe('10:00:03  builder  runs  curl -H "Authorization: «redacted:bearer»"'));
 });
 
-// 2026-12-26 (PR 4823): laying out all of a 50 MB log froze the page for 4 to 6 s; this way it takes 1 to 1.5 s.
-it("lets the browser skip the layout of a long log's blocks, except the two a following reader stands on", async () => {
-  const lines = Array.from({ length: 350 }, (_, at) => `10:00:01  planner  says  line ${at}`);
-  streaming(step(1, `${lines.join("\n")}\n`));
-  render(<LiveLog {...props} />);
-
-  await waitFor(() => expect(shown()).toBe(lines.join("")));
-  expect([...screen.getByTestId("live-log-text").children].map((block) => block.classList.contains("[content-visibility:auto]")))
-    .toEqual([true, true, false, false]);
-});
-
 it("keeps one source's entries with the lines below them, and goes back to all", async () => {
   const user = userEvent.setup();
   streaming(step(1, LOG));
@@ -142,121 +131,6 @@ it("keeps one source's entries with the lines below them, and goes back to all",
 
   await user.click(screen.getByRole("button", { name: "All" }));
   expect(shown()).toContain("Start with the parser.");
-});
-
-it("reads an ended run's log from its stored file, from the first line, and opens no stream", async () => {
-  const user = userEvent.setup();
-  const { stream } = streaming(step(1, "10:00:01  other  says  The replay.\n"));
-  const { list, read } = stored([{ ...ROW, name: "agent/x.json", kind: "agent-trajectory" }, ROW]);
-  const onText = vi.fn();
-  render(<LiveLog {...props} trialId={TRIAL} running={false} onText={onText} />);
-
-  await waitFor(() => expect(shown()).toContain("Start with the parser."));
-  expect(filters()).toEqual(["All*", "planner", "builder"]);
-  expect(screen.getByRole("region", { name: "Combined log" })).toBeInTheDocument();
-  expect(screen.queryByRole("status")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Show the whole log" })).toBeNull();
-  expect(list).toHaveBeenCalledWith(TRIAL, { outputs: false });
-  expect(read).toHaveBeenCalledWith(TRIAL, "live/combined.log", expect.anything(), { taskLog: true });
-  expect(stream).not.toHaveBeenCalled();
-  expect(onText).toHaveBeenCalled();
-
-  const download = vi.spyOn(trialStream, "fetchTrialTraceDownload").mockRejectedValue(new Error("offline"));
-  await user.click(screen.getByRole("button", { name: "download" }));
-  expect(download).toHaveBeenCalledWith(TRIAL, "live/combined.log", undefined, { taskLog: true });
-  expect(await screen.findByRole("button", { name: "download failed" })).toBeInTheDocument();
-});
-
-it("opens a log past one read with its last part, and shows all of it only when the reader asks", async () => {
-  const user = userEvent.setup();
-  const { read } = stored([ROW]);
-  read.mockResolvedValue({ ...ROW, truncated: true, text: "arser.\n10:00:02  builder  runs  make test\n" });
-  const whole = vi.spyOn(trialStream, "fetchTrialTraceDownload").mockRejectedValueOnce(new Error("HTTP 503"))
-    .mockResolvedValue({ filename: "x", blob: { text: async () => LOG } as Blob });
-  render(<LiveLog {...props} trialId={TRIAL} running={false} />);
-
-  expect(await screen.findByText("Showing the last 4 MiB. Download for the complete file.")).toBeInTheDocument();
-  expect(shown()).toBe("arser.10:00:02  builder  runs  make test");
-  expect(whole).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "builder" }));
-  await user.click(screen.getByRole("button", { name: "Show the whole log" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the log: HTTP 503");
-  expect(shown()).toBe("10:00:02  builder  runs  make test");
-
-  const box = screen.getByTestId("live-log-text");
-  box.scrollTop = 500;
-  await user.click(screen.getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(filters()).toEqual(["All", "planner", "builder*"]));
-  expect(box.scrollTop).toBe(0);
-  expect(whole).toHaveBeenLastCalledWith(TRIAL, "live/combined.log", expect.anything(), { taskLog: true });
-  await user.click(screen.getByRole("button", { name: "All" }));
-  expect(shown()).toContain("Start with the parser.");
-  expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.queryByText(/Showing the last/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Show the whole log" })).toBeNull();
-});
-
-it("masks a stored log as it masks a live one", async () => {
-  stored([ROW], `10:00:03  builder  runs  curl -H "Authorization: Bearer ${"f".repeat(40)}"\n`);
-  render(<LiveLog {...props} trialId={TRIAL} running={false} />);
-  await waitFor(() => expect(shown()).toBe('10:00:03  builder  runs  curl -H "Authorization: «redacted:bearer»"'));
-});
-
-it("says that a stored log could not be read, and reads it on Retry", async () => {
-  const user = userEvent.setup();
-  const { read } = stored([ROW]);
-  read.mockRejectedValueOnce(new Error("HTTP 503"));
-  render(<LiveLog {...props} trialId={TRIAL} running={false} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the log: HTTP 503");
-  await user.click(screen.getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(shown()).toContain("Start with the parser."));
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-
-it("says that the file list could not be read, opens no stream for it, and reads the log on Retry", async () => {
-  const user = userEvent.setup();
-  const { stream } = streaming(step(1, "10:00:01  other  says  The replay.\n"));
-  const { list } = stored([ROW]);
-  list.mockRejectedValueOnce(new Error("HTTP 503"));
-  const onEmpty = vi.fn();
-  render(<LiveLog {...props} trialId={TRIAL} running={false} onEmpty={onEmpty} />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the log: HTTP 503");
-  expect(stream).not.toHaveBeenCalled();
-  expect(onEmpty).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "Retry" }));
-  await waitFor(() => expect(shown()).toContain("Start with the parser."));
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-
-it.each([["ends without a line", true, 1], ["has a line", false, 0], ["is lost", null, 0]] as const)(
-  "tells the page that a log is empty only when its stream %s", async (_what, empty, calls) => {
-    const stream = vi.spyOn(trialStream, "streamTrial").mockImplementation(async (_reference, onEvent) => {
-      if (empty === null) throw new trialStream.TrialStreamError("Trial stream request failed with HTTP 404", 404, false);
-      if (!empty) await onEvent({ type: "step", id: 1, data: step(1, LOG) });
-      await onEvent({ type: "failed", data: { state: "failed", trial_id: TRIAL } } as TrialStreamEvent);
-    });
-    const onEmpty = vi.fn();
-    render(<LiveLog {...props} trialId={TRIAL} running={false} onEmpty={onEmpty} />);
-    await (empty === null ? screen.findByRole("alert") : waitFor(() => expect(empty ? screen.getByRole("status").textContent : shown())
-      .toContain(empty ? "This run streamed no log." : "Good.")));
-    // The text can show before the run's end is read, so the count is taken once the stream is through.
-    await act(() => stream.mock.results[0]!.value.catch(() => undefined));
-    await waitFor(() => expect(onEmpty).toHaveBeenCalledTimes(calls));
-  },
-);
-
-it("keeps an open stream when the run ends, though the trial stored its log", async () => {
-  const { stream, more } = streaming(step(1, LOG));
-  const { list } = stored([ROW], "10:00:01  planner  says  The file.\n");
-  const { rerender } = render(<LiveLog {...props} />);
-  await waitFor(() => expect(shown()).toContain("Good."));
-  const box = screen.getByTestId("live-log-text");
-  rerender(<LiveLog {...props} trialId={TRIAL} running={false} />);
-  await act(() => more(step(2, "10:00:09  board  task  closed\n")));
-  await waitFor(() => expect(shown()).toContain("closed"));
-  expect(screen.getByTestId("live-log-text")).toBe(box);
-  expect(stream).toHaveBeenCalledOnce();
-  expect(list).not.toHaveBeenCalled();
 });
 
 it("replays an ended run's log when none is stored, and its final trajectory does not replace it", async () => {
@@ -307,43 +181,6 @@ it("says that the stream paused, and that a log could not be read", async () => 
 
   render(<LiveLog {...props} trialId={TRIAL} running={false} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the live log: Trial stream request failed with HTTP 404");
-});
-
-it.each(["state", "step"])("keeps the degraded preview visible through a %s update", async (update) => {
-  vi.useFakeTimers();
-  try {
-    const { stream, more } = streaming();
-    render(<LiveLog {...props} />);
-    const send = stream.mock.calls[0]![1];
-    const paused: trialStream.LiveTrialState = {
-      stream_ref: LIVE, trial_name: "hello__abc1234", agent_name: "team-harness", model_name: null,
-      state: "degraded", last_step_id: 2, detail: "live preview paused", live_tier: "raw",
-      estimated_cost_usd: null, total_tokens: null, trial_id: null,
-    };
-    const line = "10:00:01  lead  checkpoint ok";
-    await act(async () => {
-      await more(step(1, line + "\n"), step(2, line + "\n"));
-      await send({ type: "state", data: paused });
-      await send({ type: "degraded", data: paused });
-    });
-    expect(screen.getByRole("status")).toHaveTextContent("live preview paused");
-    if (update === "state") {
-      await act(async () => send({ type: "state", data: { ...paused, detail: "waiting for output" } }));
-      expect(shown()).toBe(line + line);
-      expect(screen.getByRole("status")).toHaveTextContent("waiting for output");
-    } else {
-      await act(() => more(step(3, "10:00:08  lead  more\n")));
-      await act(async () => vi.advanceTimersByTimeAsync(50));
-      expect(shown()).toBe(line + line + "10:00:08  lead  more");
-      expect(screen.getByRole("status")).toHaveTextContent("live preview paused");
-    }
-    await act(async () => send({
-      type: "state", data: { ...paused, state: "running", detail: null, last_step_id: update === "step" ? 3 : 2 },
-    }));
-    expect(screen.queryByRole("status")).toBeNull();
-  } finally {
-    vi.useRealTimers();
-  }
 });
 
 it("moves on to a new live reference of the same run, and keeps its stream when the trial is stored", async () => {

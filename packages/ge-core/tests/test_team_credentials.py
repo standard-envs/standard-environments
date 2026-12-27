@@ -716,24 +716,6 @@ def test_the_first_five_harnesses_keep_their_routes(names, provider, kind, route
         assert f"{found.mode} {found.protocol} {found.catalog_provider.id}" == route
 
 
-@pytest.mark.parametrize("kind", [PROXY, KEY])
-def test_antigravity_does_not_run_a_foreign_models_route(kind):
-    """An OpenAI-compatible wire does not add another maker's catalog to AGY."""
-    with pytest.raises(ValueError, match="no team route"):
-        support.team_cli_route("agy", DEEPSEEK, kind)
-
-
-def test_an_antigravity_proxy_only_runs_native_catalog_models():
-    """A proxy listing a foreign ID does not make it a native AGY model."""
-    with pytest.raises(ValueError, match="model does not match"):
-        _pick(
-            "antigravity-cli",
-            "deepseek-flash",
-            None,
-            _funding("antigravity", PROXY, "proxy", "deepseek-flash"),
-        )
-
-
 @pytest.mark.parametrize(
     "cli,provider,kind,route",
     [

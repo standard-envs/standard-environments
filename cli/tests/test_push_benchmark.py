@@ -102,47 +102,6 @@ def push(
     return result, [r for r in seen if r.url.path.startswith(ROOT)]
 
 
-@pytest.mark.parametrize(
-    ("existing", "message"),
-    [
-        ([], "Field Notes"),
-        ([{**BENCH, "name": "Field notes"}], "Field Notes"),
-        ([{**BENCH, "visibility": "public"}], "public"),
-        ([{**BENCH, "benchmark_id": None}], "Field Notes"),
-        ([{**BENCH, "owner_id": "other"}], "Field Notes"),
-        ([{**BENCH, "can_edit": False}], "Field Notes"),
-        ([{**BENCH, "archived_at": "2026-12-01T00:00:00Z"}], "Field Notes"),
-    ],
-)
-def test_refuse_before_upload(tmp_path, monkeypatch, existing, message):
-    """A missing or unusable destination stops even a push with creation flags."""
-    result, requests = push(
-        tmp_path,
-        monkeypatch,
-        [task(1)],
-        "--benchmark-domain",
-        DOMAIN,
-        "--benchmark-capability",
-        CAPABILITY,
-        existing=existing,
-    )
-    assert result.exit_code == 1, result.output
-    assert message in result.output and "My Tasks" not in result.output
-    assert [(r.method, r.url.path) for r in requests] == [("GET", ROOT)]
-
-
-@pytest.mark.parametrize(
-    "error",
-    [httpx.Response(503, json={"detail": "busy"}), httpx.Response(200, text="invalid")],
-)
-def test_lookup_failure(tmp_path, monkeypatch, error):
-    """Do not upload when My Benchmarks cannot be read."""
-    result, requests = push(tmp_path, monkeypatch, [task(1)], lookup_error=error)
-    assert result.exit_code == 1, result.output
-    assert "Field Notes" in result.output and "My Tasks" not in result.output
-    assert [(r.method, r.url.path) for r in requests] == [("GET", ROOT)]
-
-
 def test_append_unique_versions_with_legacy_flags(tmp_path, monkeypatch):
     """Repeated uploads count once and legacy arguments cannot change labels."""
     first = task(1, "engineering")

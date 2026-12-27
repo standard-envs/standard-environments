@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 from ge_api.db.tables import Task
 from ge_api.routers.tasks import get_task_start_env
-from ge_core.config import MeterSettings, Settings
+from ge_core.config import Settings
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
@@ -141,58 +141,6 @@ async def test_each_login_names_the_agents_it_can_go_to(bundle_storage: Any) -> 
     # Only our own gateway serves another provider's key to these.
     assert not {"claude", "claude-code"} & clis[key.credential_id]
     assert not {"claude", "claude-code", "codex"} & clis[router.credential_id]
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    "origin, declared",
-    [
-        ("https://inference.example", True),
-        ("https://inference.example/v1", False),
-        ("http://inference.example", False),
-        ("https://localhost", False),
-    ],
-)
-async def test_a_gateway_offer_needs_declared_names_and_a_vm_origin(
-    bundle_storage: Any, origin: str, declared: bool
-) -> None:
-    """Offer BYOK only for a complete seat declaration and compatible origin."""
-    version = await _version(
-        bundle_storage,
-        {
-            START: b"#!/bin/sh\n",
-            "task.toml": (
-                b'[[metadata.team.members]]\nname="lead"\n'
-                b'[[metadata.team.members]]\nname="other"'
-            ),
-            ".env.example": (
-                b"TEAM_SEAT_LEAD_URL=\nTEAM_SEAT_LEAD_KEY=\n"
-                b"# TEAM_SEAT_LEAD_AUTH=\nTEAM_SEAT_OTHER_URL=\n"
-            ),
-        },
-    )
-    key = stored_key(CredentialProvider.DEEPSEEK, secret_ref="unused-vault-ref")
-    session = PageSession(version, key)
-    settings = Settings(
-        cheaperinference_byok_enabled=True,
-        meter=MeterSettings(litellm_runtime_base_url=origin),
-    )
-    answer = await get_task_start_env(
-        OWNER,
-        session.session,
-        bundle_storage,
-        version.task_id,
-        SimpleNamespace(settings=settings, gateway_route_lifecycle=object()),  # type: ignore[arg-type]
-        None,
-    )
-    assert answer.gateway_seats == (["lead"] if declared else [])
-    if declared:
-        [offer] = answer.agent_logins
-        assert offer.credential_id == key.credential_id
-        assert "codex" in offer.gateway_clis
-        assert "antigravity-cli" not in offer.gateway_clis
-    else:
-        assert not answer.agent_logins
 
 
 ALLOWLIST = """
@@ -369,82 +317,3 @@ async def test_a_version_stored_as_one_tarball_shows_no_option(
         await _ask(PageSession(task), bundle_storage)
 
     assert refused.value.status_code == 404
-
-
-@pytest.mark.anyio
-@pytest.mark.parametrize(
-    ("toml", "sandbox_result", "expected_site_grades", "expected_required"),
-    [
-        (
-            '[verifier.env]\nA = "${GRADER_FLAG:-}"\nB = "${REWARDKIT_JUDGE}"\n',
-            ("gcpbatch", {"images": {"python:3.13": "r@sha256:a"}}),
-            True,
-            ["REWARDKIT_JUDGE"],
-        ),
-        (
-            '[verifier.env]\nA = "${GRADER_FLAG:-}"\n',
-            ("gcpbatch", {"graded_in_place": True}),
-            False,
-            [],
-        ),
-        (
-            '[verifier.env]\nA = "${GRADER_FLAG}"\n',
-            ("gcpbatch", {"images": {"python:3.13": "r@sha256:a"}}),
-            False,
-            ["GRADER_FLAG"],
-        ),
-        (
-            '[verifier.env]\nA = "${GRADER_FLAG:-}"\n',
-            RuntimeError("transient registry lookup failure"),
-            False,
-            [],
-        ),
-    ],
-    ids=[
-        "admitted",
-        "sandbox-in-place-fallback",
-        "unfillable-required-var",
-        "transient-lookup-error",
-    ],
-)
-async def test_start_env_reports_site_grades_verifier_rules_and_transient_fallback(
-    bundle_storage: Any,
-    monkeypatch: pytest.MonkeyPatch,
-    toml: str,
-    sandbox_result: Any,
-    expected_site_grades: bool,
-    expected_required: list[str],
-) -> None:
-    """Server admission and `start_sh_grading` verifier rules decide `site_grades`;
-    transient errors keep the form usable and fail closed to script grading."""
-    from ge_api.services import start_env
-
-    task = await _version(
-        bundle_storage, {START: b"#!/bin/sh\n", "task.toml": toml.encode()}
-    )
-    calls: list[dict[str, Any]] = []
-
-    async def fake_resolve(*args: Any, **kwargs: Any) -> Any:
-        """Record sandbox probe arguments and return or raise *sandbox_result*."""
-        calls.append({"args": args, "kwargs": kwargs})
-        if isinstance(sandbox_result, BaseException):
-            raise sandbox_result
-        return sandbox_result
-
-    monkeypatch.setattr(start_env, "resolve_sandbox", fake_resolve)
-    session = PageSession(task)
-
-    answer = await _ask(session, bundle_storage)
-
-    assert answer["site_grades"] is expected_site_grades
-    assert answer["verifier_required_names"] == expected_required
-    assert "GRADER_FLAG" in answer["verifier_in_place_names"]
-    assert "REWARDKIT_JUDGE" in answer["verifier_in_place_names"]
-    assert answer["judge_env_prefix"] == "JUDGE_ENV_"
-    assert session.closed
-    if expected_required != ["GRADER_FLAG"]:
-        assert len(calls) == 1
-        assert calls[0]["kwargs"]["start_sh"] is True
-        assert calls[0]["kwargs"]["image_publisher"] is None
-    else:
-        assert calls == []

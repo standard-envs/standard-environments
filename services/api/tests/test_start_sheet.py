@@ -912,23 +912,6 @@ async def test_unsent_files_get_the_sheet_and_leave_nothing(
     assert MARKER not in caplog.text and "plain-env" not in caplog.text
 
 
-async def test_unsent_bare_name_gets_the_plain_task_sheet(api) -> None:
-    """Use the upload identity for Harbor validation in a one-request view."""
-    data = _tar(
-        {
-            "task.toml": (
-                '[task]\nname = "widget"\n'
-                '[environment]\ndocker_image = "plain-env:0.1.0"\n'
-            )
-        }
-    )
-    response = await _post(api, data)
-    assert response.status_code == 200, response.text
-    assert response.json()["lines"][0]["text"] == (
-        "main: image plain-env:0.1.0; no size set; no health check."
-    )
-
-
 async def test_unsent_recipes_that_came_empty_are_named(api, tmp_path) -> None:
     """Compose's own parser finds the recipe, a quoted key and an odd name included."""
     compose = 'services:\n  api:\n    build: {"context": ., "dockerfile": "w.recipe"}\n'

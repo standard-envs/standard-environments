@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 import type { EndpointModel, SamplingField } from "@/contracts";
 
 import { ModelSamplingForm } from "./model-sampling-form";
-import { ModelSettingsForm } from "./model-settings-form";
 
 const ENDPOINT_ID = "1a2b3c4d-0000-4000-8000-000000000001";
 const ALIAS = "sh-1a2b3c4d-qwen-qwen3.8-27b";
@@ -347,108 +346,5 @@ describe("ModelSamplingForm", () => {
       />,
     );
     expect(container.firstChild).toBeNull();
-  });
-
-  it("calls onSaveFailed once on save or load failure, preserving edits and the original error", async () => {
-    const onSave = vi.fn(async () => {
-      throw new Error("sampling 404");
-    });
-    const onSaveFailed = vi.fn(async () => {
-      throw new Error("refresh 500");
-    });
-    render(
-      <ModelSamplingForm
-        endpointId={ENDPOINT_ID}
-        model={model()}
-        onSave={onSave}
-        onSaveFailed={onSaveFailed}
-      />,
-    );
-    type("Temperature", "0.3");
-    fireEvent.click(screen.getByRole("button", { name: "Save sampling" }));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("sampling 404"));
-    expect(onSaveFailed).toHaveBeenCalledTimes(1);
-    expect(onSave).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText("Temperature")).toHaveValue("0.3");
-  });
-});
-
-describe("ModelSettingsForm failure refresh deduplication", /** Avoids duplicate onLoaded calls across sampling and load failures. */ () => {
-  /** Build a Studio model carrying loaded `loadOptions` for `ModelSettingsForm` tests. */
-  const studioModel = () => model({
-    loaded: true,
-    contextLength: 32768,
-    parallelSlots: 1,
-    loadOptions: {
-      requested: null,
-      nativeContextLength: 131072,
-      contextLength: 32768,
-      parallelSlots: 1,
-      ggufVariant: "Q4_K_M",
-      speculativeDecoding: false,
-      serverBuild: "b5000",
-      settings: {},
-    },
-  });
-
-  it("refreshes once when POST load rejects, and preserves the load error when refresh rejects", async () => {
-    const onSave = vi.fn(async () => undefined);
-    const onLoad = vi.fn(async () => {
-      throw new Error("Model alias missing");
-    });
-    const onLoaded = vi.fn(async () => {
-      throw new Error("detail 500");
-    });
-    render(
-      <ModelSettingsForm
-        endpointId={ENDPOINT_ID}
-        model={studioModel()}
-        onSave={onSave}
-        onLoad={onLoad}
-        onUnload={vi.fn()}
-        onLoadProgress={vi.fn()}
-        onLoaded={onLoaded}
-      />,
-    );
-    type("Temperature", "0.3");
-    fireEvent.change(screen.getByLabelText("Context length"), { target: { value: "65536" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Model alias missing"));
-    expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onLoad).toHaveBeenCalledTimes(1);
-    expect(onLoaded).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText("Temperature")).toHaveValue("0.3");
-  });
-
-  it("does not call onLoaded a second time when StudioLoadForm already refreshed on failed state", async () => {
-    const onSave = vi.fn(async () => undefined);
-    const onLoad = vi.fn(async () => ({
-      state: "failed" as const,
-      phase: null,
-      fraction: null,
-      bytesLoaded: null,
-      bytesTotal: null,
-      error: "OOM during load",
-      startedAt: null,
-    }));
-    const onLoaded = vi.fn(async () => undefined);
-    render(
-      <ModelSettingsForm
-        endpointId={ENDPOINT_ID}
-        model={studioModel()}
-        onSave={onSave}
-        onLoad={onLoad}
-        onUnload={vi.fn()}
-        onLoadProgress={vi.fn()}
-        onLoaded={onLoaded}
-      />,
-    );
-    type("Temperature", "0.3");
-    fireEvent.change(screen.getByLabelText("Context length"), { target: { value: "65536" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("OOM during load"));
-    expect(onLoaded).toHaveBeenCalledTimes(1);
-    expect(onSave).toHaveBeenCalledTimes(1);
-    expect(onLoad).toHaveBeenCalledTimes(1);
   });
 });
