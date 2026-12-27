@@ -132,6 +132,7 @@ from ge_core.credentials.usage import (
 )
 from ge_core.harbor.provider_support import (
     credentialless_harnesses,
+    launch_proxy_supported,
     offers_proxy,
     supports_proxy,
 )
@@ -1651,7 +1652,9 @@ async def select_credentials_for_job(
             for agent, requirement in zip(
                 credential_requiring_agents, requirements, strict=True
             ):
-                if explicit.kind is CredentialKind.API_PROXY and supports_proxy(agent):
+                if explicit.kind is CredentialKind.API_PROXY and launch_proxy_supported(
+                    agent, explicit.provider
+                ):
                     continue
                 if requirement is None:
                     raise CredentialUnusable(
