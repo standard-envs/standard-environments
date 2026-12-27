@@ -882,6 +882,7 @@ async def test_native_list_uses_the_final_gateway_model(
     launch.services.gateway_route_lifecycle = object()
     pick = dict(
         harness="pi",
+        gateway="litellm",
         provider_model_id=served if expected is None else "other",
         credential_id=str(PROXY_KEY),
     )
@@ -954,6 +955,8 @@ async def test_only_marked_picks_need_native_storage(
     assert "launcher_input_declaration" not in str(
         launch.session.scalar.await_args.args[0].compile()
     )
+    empty = _marked(["model", "reasoning"], harness="pi")
+    assert "launcher_inputs" not in await started(empty)
     with pytest.raises(TaskStorageUnreachable):
         await started(_marked(["model"]))
 
