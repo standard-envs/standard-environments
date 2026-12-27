@@ -486,7 +486,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
       <TranscriptReadStatus state={readState} />
 
       {/* A team's steps are its seats' traces, listed apart from this transcript. */}
-      {steps.length === 0 && !readState?.isPending && !readState?.error && transcript.agent !== TEAM_HARNESS ? (
+      {steps.length === 0 && !readState?.isPending && !readState?.error && !readState?.teamSummary && transcript.agent !== TEAM_HARNESS ? (
         <p className="px-3 py-6 text-center text-[12.5px] text-faint">
           No steps recorded for this trial.
         </p>

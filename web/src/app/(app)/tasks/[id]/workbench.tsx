@@ -67,7 +67,7 @@ import { useMarkContent } from "@/lib/page-reads";
 import { useRestoreFocus } from "@/lib/modal-focus";
 import { displayModelName } from "@/lib/self-hosted";
 import type { TaskSection } from "@/lib/task-links";
-import { TEAM_HARNESS } from "@/lib/team-run";
+import { isTeamRun } from "@/lib/team-run";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { STAGE_TONE, STATUS_TONE, stageTone } from "@/app/(app)/runs/stage-tone";
@@ -209,9 +209,7 @@ export function Workbench({
   );
   const canReadRunFolder = recordedTrial?.redacted === false && recordedTrial.trial_id === retainedTrial;
   const trialRead = useQuery({ ...trialDetailQuery(retainedTrial ?? "", identity.userId), enabled: Boolean(retainedTrial) });
-  // An upload's regrade keeps no team rows (ADR-0076), so a team is also known by its harness.
-  const isTeamTrial = resources.transcript?.agent === TEAM_HARNESS || trialRead.data?.agent_name === TEAM_HARNESS ||
-    Boolean(trialRead.data?.team_members.length);
+  const isTeamTrial = isTeamRun(resources.transcript?.agent, trialRead.data);
   /* A finished run buried the setup panel forever ("won't allow me to
      pick anything"); New run flips back. */
   const [configuring, setConfiguring] = useState(false);

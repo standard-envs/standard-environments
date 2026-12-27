@@ -9,6 +9,7 @@ import { isKeyAccessRefused, isQueryAccessRefused, nextRevocationBoundary, scope
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 
+import { isTeamRun } from "@/lib/team-run";
 import { TERMINAL_JOB_STATUSES } from "@/lib/job-status";
 
 import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
@@ -2015,6 +2016,7 @@ export function useWorkspace(
   const keptSteps = standsIn || !recordedTranscript?.steps.length ? held : undefined;
   const storedRead: TranscriptReadState = {
     ...prepared.state,
+    teamSummary: isTeamRun(transcript.data?.agent, recordedDetail.data),
     isPending: transcript.isPending && transcript.fetchStatus !== "idle" || streaming?.isPending || prepared.isPending || prepared.canUseLegacyFallback && fallback.isFetching,
     error: transcript.error ?? streaming?.error ?? (prepared.canUseLegacyFallback ? fallback.error : null) ??
       (prepared.canUseLegacyFallback && prepared.metadata.error instanceof PreparedDisplayUnsupported ? null : prepared.error),
@@ -2277,6 +2279,8 @@ export interface LiveTranscriptResult {
 }
 
 interface LiveTranscriptSnapshot extends LiveTranscriptResult {
+  readonly fallback?: "preview" | "recorded";
+  readonly streamAgent?: string;
   readonly key: string;
 }
 
@@ -2340,7 +2344,7 @@ function useKeptStream(
     !stream.trial && rowMayBeStreamed(stream.id, page, row)));
   const kept = !wanted && same ? stream!.id : undefined;
   const source = kept ?? trialId;
-  const liveTranscript = useLiveTranscript(source, devUserId, wanted || Boolean(kept));
+  const liveTranscript = useLiveTranscript(source, devUserId, wanted || Boolean(kept), row.data);
   const named = source === stream?.id ? liveTranscript.recordedTrialId : undefined;
   if (stream && named && stream.trial !== named) stream = { ...stream, trial: named };
   if (stream !== followed) setFollowed(stream);
@@ -2359,6 +2363,7 @@ export function useLiveTranscript(
   trialId: string | undefined,
   devUserId: string | undefined,
   enabled = true,
+  trial?: StoredTrial,
 ): LiveTranscriptResult {
   const streamable = Boolean(
     enabled && trialId &&
@@ -2388,9 +2393,10 @@ export function useLiveTranscript(
     let recordedTrialId: string | undefined;
     let partial = false;
 
-    const publish = (transcript: Transcript) => {
+    /** Save the fallback source so late trial metadata can label it without restarting the stream. */
+    const publish = (transcript: Transcript, fallback?: LiveTranscriptSnapshot["fallback"]) => {
       if (active) {
-        setSnapshot({ key, transcript, steps, error: null, isPending: false, recordedTrialId, partial });
+        setSnapshot({ key, transcript, steps, error: null, isPending: false, recordedTrialId, partial, fallback, streamAgent: state?.agent_name });
       }
     };
     /** Each running preview carries the current execution's notice. */
@@ -2463,21 +2469,11 @@ export function useLiveTranscript(
       }
       partial = true;
       if (event.type === "complete") {
-        // 419: no ATIF projector for this agent — still `complete`, never
-        // "error"; fall back to the recorded transcript for a readable view.
+        // A team or a CLI without a projector can finish without a root trajectory.
         const forId = event.data.trial_id ?? trialId;
-        const notice = (transcript: Transcript, shown: "recorded" | "preview") =>
-          withNotice(
-            transcript,
-            "no-structured-trajectory",
-            "No structured trajectory",
-            shown === "recorded"
-              ? "No structured trajectory for this agent; showing the recorded transcript."
-              : "No structured trajectory for this agent; showing the live preview.",
-          );
         // Completion is the job's word: publish it now, upgrade to the recorded
         // transcript when it arrives (Codex P2, PR 415 r2).
-        publish(notice(transcriptFromPreview(trialId, state, steps, "complete"), "preview"));
+        publish(transcriptFromPreview(trialId, state, steps, "complete"), "preview");
         // The recorded transcript lives under the ingested UUID; a live
         // reference has none yet (Codex P2, PR 415).
         if (isLiveTrialReference(forId)) return;
@@ -2485,7 +2481,7 @@ export function useLiveTranscript(
           try {
             const source = await fetchRecordedTrajectory(forId, controller.signal);
             if (!active || source === null) return;
-            publish(notice(transcriptFromAtif(forId, source.trajectory, "complete"), "recorded"));
+            publish(transcriptFromAtif(forId, source.trajectory, "complete"), "recorded");
           } catch {
             // the completed preview already stands
           }
@@ -2568,10 +2564,21 @@ export function useLiveTranscript(
     };
   }, [devUserId, key, streamable, trialId]);
 
-  if (!streamable || snapshot?.key !== key) {
-    return { error: null, isPending: streamable };
-  }
-  return snapshot;
+  return useMemo(() => {
+    if (!streamable || snapshot?.key !== key) return { error: null, isPending: streamable };
+    const { transcript, fallback, streamAgent } = snapshot;
+    if (!transcript || !fallback) return snapshot;
+    const team = isTeamRun(streamAgent, trial) || isTeamRun(transcript.agent);
+    const source = fallback === "recorded" ? "recorded transcript" : "live preview";
+    return {
+      ...snapshot,
+      transcript: team
+        ? withNotice(transcript, "team-summary", "Team summary",
+          `Showing the ${source}. Select an agent to read its transcript when available.`)
+        : withNotice(transcript, "no-structured-trajectory", "No structured trajectory",
+          `No structured trajectory for this agent; showing the ${source}.`),
+    };
+  }, [streamable, snapshot, key, trial]);
 }
 
 /**

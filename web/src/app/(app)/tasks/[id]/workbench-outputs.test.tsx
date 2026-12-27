@@ -1507,6 +1507,7 @@ it("shows a team run's lead first and reads another agent's transcript only when
   await renderActiveWorkbench({ transcript: { agent: "team-harness", model: null }, fetchImpl });
 
   expect(await screen.findByText("Said in agent/orchestrator/trajectory.json")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Agent transcripts" })).toBeVisible();
   expect(agentButtons()).toEqual(["orchestrator", "agent2", "agent10"]);
   expect(screen.getByRole("button", { name: "orchestrator" })).toHaveAttribute("aria-pressed", "true");
   expect(asked.filter((path) => TEAM_TRACES.includes(path))).toEqual(["agent/orchestrator/trajectory.json"]);
@@ -1556,6 +1557,7 @@ it("shows the agents of a trial that stored team rows whatever its agent is call
   await renderActiveWorkbench({ transcript: { agent: "some-launcher" }, fetchImpl });
 
   expect(await screen.findByText("Said in agent/orchestrator/trajectory.json")).toBeVisible();
+  expect(screen.queryByText("No steps recorded for this trial.")).toBeNull();
 });
 
 it("shows one agent's failed read in its place and keeps the other agents readable", async () => {

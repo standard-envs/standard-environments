@@ -1,0 +1,21 @@
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1738"
+  at: "2026-12-27T18:15:26.287706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for hooks.ts, team evidence, preview and trajectory references. Read prepared display lines 88\u2013107 and the changed UI paths. Did not reread the complete notes or check grading or taxonomy."
+  details: "The UI labels a completed team fallback and omits a misleading empty state. The read protocol, outcome classification and publication rules are unchanged."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1738"
+  at: "2026-12-27T18:15:26.287706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for hooks.ts, team evidence, preview and trajectory references. Read prepared display lines 88\u2013107 and the changed UI paths. Did not reread the complete notes or check grading or taxonomy."
+  details: "The UI labels a completed team fallback and omits a misleading empty state. The read protocol, outcome classification and publication rules are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1738"
+  at: "2026-12-27T18:15:26.287706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for hooks.ts, team evidence, preview and trajectory references. Read prepared display lines 88\u2013107 and the changed UI paths. Did not reread the complete notes or check grading or taxonomy."
+  details: "The UI labels a completed team fallback and omits a misleading empty state. The read protocol, outcome classification and publication rules are unchanged."

@@ -3,6 +3,8 @@
 import { createContext, useContext } from "react";
 
 export interface TranscriptReadState {
+  /** Team members keep their own steps outside the trial summary. */
+  readonly teamSummary?: boolean;
   readonly isPending: boolean;
   readonly error: Error | null;
   readonly hasMore: boolean;
