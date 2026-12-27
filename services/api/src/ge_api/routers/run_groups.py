@@ -1242,6 +1242,33 @@ async def read_run_group_retry_state_route(
         ) from exc
 
 
+def _group_regrade(
+    session: AsyncSession,
+    services: Services,
+    settings: ApiSettings,
+    image_publisher: ImagePublishStarter | None,
+    image_liveness: ImageLiveness | None,
+    *,
+    spends_owner_keys: bool,
+) -> GradingRegrade:
+    """Give Regrade and Add a judge the same version admission and spending rules."""
+    return GradingRegrade(
+        meter=services.meter,
+        storage=services.storage,
+        estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
+        blended_usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
+        may_spend_owner_keys=spends_owner_keys,
+        lane_refusal=services.settings.runner.lane_refusal,
+        admit_version=version_admission(
+            session,
+            settings=services.settings,
+            storage=services.storage,
+            image_publisher=image_publisher,
+            image_liveness=image_liveness,
+        ),
+    )
+
+
 @router.post(
     "/{group_id}/retry",
     response_model=RunGroupOperatorRetryRead,
@@ -1264,20 +1291,13 @@ async def retry_run_group_route(
     spends_owner_keys = may_spend_owner_keys(principal, services.settings)
     lane_refusal = services.settings.runner.lane_refusal
     regrade = (
-        GradingRegrade(
-            meter=services.meter,
-            storage=services.storage,
-            estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
-            blended_usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
-            may_spend_owner_keys=spends_owner_keys,
-            lane_refusal=lane_refusal,
-            admit_version=version_admission(
-                session,
-                settings=services.settings,
-                storage=services.storage,
-                image_publisher=image_publisher,
-                image_liveness=image_liveness,
-            ),
+        _group_regrade(
+            session,
+            services,
+            settings,
+            image_publisher,
+            image_liveness,
+            spends_owner_keys=spends_owner_keys,
         )
         if body.action == "regrade"
         else None
@@ -1339,16 +1359,18 @@ async def add_judge_to_run_group_route(
     settings: ApiConfig,
     group_id: UUID,
     body: RunGroupAdditionalGradingRequest,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
 ) -> RunGroupAdditionalGradingRead:
     """Queue one more grading of every scored trial in the group, or on a dry run count
     them; each is the task page's regrade, never rerunning the agent."""
-    regrade = GradingRegrade(
-        meter=services.meter,
-        storage=services.storage,
-        estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
-        blended_usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
-        may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
-        lane_refusal=services.settings.runner.lane_refusal,
+    regrade = _group_regrade(
+        session,
+        services,
+        settings,
+        image_publisher,
+        image_liveness,
+        spends_owner_keys=may_spend_owner_keys(principal, services.settings),
     )
     try:
         result = await add_judge_to_run_group(
