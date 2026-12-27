@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -19,8 +20,10 @@ from ge_core.gcp_batch.manifest import (
     PhaseManifest,
     SecretPayload,
     manifest_object,
+    usage_object,
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
+from ge_core.gcp_batch.registry import ObservedLayerBytes
 from ge_core.gcp_batch.runner import PhaseSetupError, _build_spec, run_phase
 from ge_core.gcp_batch.start_sh import (
     _write_env,
@@ -30,6 +33,7 @@ from ge_core.gcp_batch.start_sh import (
     start_sh_args,
 )
 from ge_core.gcp_batch.testing import Harness
+from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.live import vm
 from ge_core.live_relay import LiveRelayReader
 from ge_core.ports.runner import RunStatus
@@ -414,10 +418,17 @@ echo '{{"id": "plain"}}' > jobs/plain-run/result.json
         secret=None,
         runner_image="runner:1",
         poll_seconds=0.02,
-        stage=lambda _images: None,
+        usage=Mock(stop=AsyncMock(return_value=PhaseUsage())),
+        observe_registry=AsyncMock(return_value=ObservedLayerBytes({}, frozenset())),
         collect_image_digests=lambda _dir, _refs, **_kw: {},
     )
     assert (done.status, done.harbor_exit_code) == (RunStatus.SUCCEEDED, 0)
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage.cas_read_bytes
+    assert usage.registry_pull_bytes is None
+    assert usage.registry_pull_bytes_by_region is None
     import json
 
     assert json.loads(recorded.read_text()) == expected

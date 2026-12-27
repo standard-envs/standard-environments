@@ -2056,7 +2056,8 @@ async def run_phase(
             measured.net_rx_bytes, measured.net_tx_bytes = net_dev_delta(
                 net_start, net_end
             )
-        if observe_registry is not None:
+        # The operator pull and a start.sh launcher's own pulls bypass staging.
+        if observe_registry is not None and launch is None:
             try:
                 used = _lock_ar_refs(job_dir, job_id=job_id)
                 child_env, service_env = _compose_interpolation_layers(

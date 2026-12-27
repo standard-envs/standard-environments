@@ -110,12 +110,15 @@ def test_a_failed_pull_or_tag_stops_staging(tmp_path: Path, broken: str) -> None
 
     log = tmp_path / "docker.log"
     fake = tmp_path / "docker"
-    fake.write_text(f'#!/bin/sh\necho "$1" >> {log}\n[ "$1" != {broken} ]\n')
+    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n[ "$1" != {broken} ]\n')
     fake.chmod(0o755)
     remote = "registry.example/grader@sha256:" + "a" * 64
     with pytest.raises(subprocess.CalledProcessError):
         stage_images({"ge-verifier:1": remote, "other:1": remote}, docker=str(fake))
-    assert log.read_text().split() == ["pull", "tag"][: 1 + (broken == "tag")]
+    expected = [f"info --format {_DOCKER_INFO_FORMAT}", f"pull {remote}"]
+    if broken == "tag":
+        expected.append(f"tag {remote} ge-verifier:1")
+    assert log.read_text().splitlines() == expected
 
 
 def test_staging_no_images_runs_nothing() -> None:

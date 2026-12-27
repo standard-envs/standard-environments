@@ -93,21 +93,20 @@ the conversation ID as their `attempt` subject, and analysis reports use the tri
    `transfer_usage_events` or transfer charges from them: the shared Batch VM identity
    can overwrite `jobs/` objects and a privileged VM controls its own usage file (TM-27,
    [ADR-0036](adr-0036-gcp-batch-job-write-isolation.md)), so collection stays separate
-   from authorization to bill. Eval
-   Batch VM transfer stays unbilled while VM-reported totals remain untrusted
+   from authorization to bill. Eval Batch VM transfer stays unbilled while
+   VM-reported totals remain untrusted
    ([STA-987](https://linear.app/standard-environments/issue/STA-987); see item 9).
 
-   The runner collects the counters per phase (STA-988): CAS `bytes_read`, the host
-   NIC delta from the phase's start to its `usage.json`, and one
-   `observed_layer_bytes` call per image store. The Docker store gives evidence only
-   when `docker info` reports the containerd snapshotter that QA-STA-988-STORE
-   verified on Batch: a layer printed `Download complete` is fetched, `Already exists`
-   is cached, and a line or status the runner image's pinned CLI does not print, a
-   layer neither cleanly fetched nor cached, or a pull reported both up to date and
-   downloaded withholds its pull. An AR image Harbor pulled itself
-   is unobserved. Any withheld pull or ID, incomplete builder, unreadable store or
-   unobserved pull makes the phase's registry total `None`, even beside confirmed bytes,
-   so a stored total is never a partial lower bound (STA-988 ruling (a), 2026-12-21).
+   The runner records CAS reads and host network deltas per phase (STA-988).
+   The VM pulls the hosted operator separately, and a `start.sh` launcher
+   controls its own pulls. Both leave registry totals unknown. For ordinary Harbor
+   phases the runner reconciles evidence per image store. On the containerd store
+   verified by QA-STA-988-STORE, `Download complete` identifies a fetched layer
+   and `Already exists` a cached layer. Recognized progress lines may accompany
+   either outcome. Unknown lines, ambiguous layer outcomes and contradictory
+   pull statuses withhold the pull. The [Batch runner](../architectures/two-vm-gcp-batch.md)
+   leaves both registry fields unknown if any part is unobserved or withheld,
+   even alongside confirmed bytes (STA-988 ruling of 2026-12-21).
 
    BuildKit plain progress yields [layer candidates](../architectures/per-task-image-builds.md)
    with unknown delivery (STA-985, STA-1006). An ingest offset may include a

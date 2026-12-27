@@ -409,27 +409,30 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    adapters, `None` when one has no count. `net_rx_bytes`/`net_tx_bytes` are
    `net_dev_delta` of `read_net_dev` at the phase's start and before `usage.json` is
    written (the runner shares the host network), `None` when either read fails.
-   `stage_images` runs `docker pull` without `--quiet`. It reads stdout line by line,
-   keeps stderr on the VM log, and raises on a nonzero exit or its 1800 s deadline as
-   before. Before the first pull, one `docker info` must report the
-   `io.containerd.snapshotter.v1` store (QA-STA-988-STORE, 2026-12-18); otherwise, or
-   when `docker info` fails, hangs or prints malformed output, it returns no evidence
-   and still stages. On that store a layer printed `Download complete` is fetched,
-   `Already exists` is cached, and `Image is up to date` with no layer is a cached
-   pull. These lines withhold that pull: a status or line that the runner image's
-   pinned CLI (`images/batch-runner/Dockerfile:16`) does not print, `Pull complete`
-   with no `Download complete`, a layer both fetched and cached, two digests, no
-   layer without `Image is up to date`, or `Image is up to date` beside `Downloaded
-   newer image` or a `Download complete` layer. After the phase, `_registry_pull_bytes` calls
-   `observe_registry` once for the staging pulls and once per `_source_build_pull_plan`
-   builder. A withheld pull, withheld IDs, an incomplete builder, an unreadable store,
-   or an AR ref Harbor used that staging did not pull (`_lock_ar_refs` plus
-   `_task_direct_ar_refs`, discovery only, less every `manifest.images` name and ref
-   staging pulled) makes the result unknown. Unknown leaves both registry fields `None`
-   even beside confirmed bytes (STA-988 ruling (a)), so a written total covers every AR
-   pull of the phase; otherwise the per-region bytes and their sum are written. `main` reads AR as the VM's service
-   account through `google.auth.default()`, and a collection error leaves the registry
-   fields `None` without failing the phase.
+   Each nonempty `stage_images` call checks the store and platform with `docker info`
+   before pulling. An unreadable store, a missing `io.containerd.snapshotter.v1`
+   driver entry or a malformed platform leaves the evidence unknown. Staging
+   continues. The runner reads `docker pull` stdout line by line without `--quiet`,
+   leaves stderr on the VM log and kills the pull at its 1800 s deadline.
+   A nonzero exit fails staging. On the containerd store (QA-STA-988-STORE,
+   2026-12-18) `Download complete` means fetched and `Already exists` means cached.
+   Each layer needs exactly one of those outcomes, even alongside progress lines
+   such as `Pull complete`. With no layers the runner requires `Image is up to date`.
+   That status conflicts with `Downloaded newer image` or a fetched layer.
+   Conflicts, distinct reported digests and unrecognized lines withhold the pull.
+
+   Hosted operator and `start.sh` phases leave both registry fields unknown because
+   the separate operator pull and launcher-managed pulls bypass staging.
+   For ordinary Harbor phases, `_registry_pull_bytes` calls `observe_registry` once
+   per store with available evidence, grouping staging pulls separately from each
+   `_source_build_pull_plan` builder. Withheld pulls or layer IDs, incomplete
+   builders and unavailable store evidence leave both registry fields `None`,
+   even beside confirmed bytes (STA-988 ruling of 2026-12-21). The same applies
+   to any AR reference that `_lock_ar_refs` or `_task_direct_ar_refs` finds outside
+   the staged names and targets. Otherwise the runner writes the per-region bytes
+   and their sum. `main` supplies the resolver with `google.auth.default()`
+   credentials. A registry collection exception leaves both fields unknown
+   without failing the phase.
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its
    `disk_peak_gib` to the disk the phase launched on, read from the worker's own handle. No disk
    reports more than its size, so a real reading never changes, and a forged peak raises the

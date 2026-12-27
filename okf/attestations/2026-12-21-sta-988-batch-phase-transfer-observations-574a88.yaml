@@ -72,3 +72,35 @@
   status: pass
   method: "Read the withholding list (lines 396-403) against runner.py _pull_evidence (lines 295-331); the rest of the note was not re-read."
   details: "The withholding list adds Image is up to date beside Downloaded newer image or a Download complete layer (PR 4263 cubic r312)."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "codex/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-27T02:20:16.027016Z"
+  kind: reread
+  status: pass
+  method: "Compared the STA-988 paragraphs with runner.py lines 300-438, 1519-1553, 1723-1783, 2052-2095 and 2247-2258, operator_exec.py pull_operator and ADR-0098 lines 153-154. Other sections were not reverified."
+  details: "Recognized Docker progress can accompany a fetched or cached layer. The separately pulled operator and the launcher managing its own pulls leave registry totals unknown."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-27T02:20:16.027016Z"
+  kind: reread
+  status: pass
+  method: "Compared the STA-988 paragraphs with runner.py lines 300-438, 1519-1553, 1723-1783, 2052-2095 and 2247-2258, operator_exec.py pull_operator and ADR-0098 lines 153-154. Other sections were not reverified."
+  details: "Recognized Docker progress can accompany a fetched or cached layer. The separately pulled operator and the launcher managing its own pulls leave registry totals unknown."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-27T02:20:18.616156Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for stage_images, docker pull, docker info, usage.json, transfer counters and registry observations. Checked the operator staging and launcher image ownership passages. Execution stays the same. Other sections were not read."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-27T02:20:18.616156Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for stage_images, docker pull, docker info, usage.json, transfer counters and registry observations. Checked the operator staging and launcher image ownership passages. Execution stays the same. Other sections were not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-27T02:20:18.616156Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for stage_images, docker pull, docker info, usage.json, transfer counters and registry observations. Checked the operator staging and launcher image ownership passages. Execution stays the same. Other sections were not read."
