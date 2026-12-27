@@ -247,8 +247,8 @@ gate round shows and what each score is (STA-1397), and who may cancel an eval a
 does. STA-1397 also says what a round's reasons and a draft's missing setup are, what Files shows
 and cuts, and what Accept, Take and Drop do, cost and read afterwards. STA-1659 covers
 the confirmed GitHub repository ID, Retry and earlier pull requests.
-Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) documents the card fields,
-plan links and Back to the list (STA-1672), live refresh and Retry, and the list API's batch shape, workflow visibility,
+Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) documents the visible list and per-card plan counts,
+the `Goal:` label (STA-1726), card fields, plan links and Back to the list (STA-1672), live refresh and Retry, and the list API's batch shape, workflow visibility,
 shared card fields, and empty, unconfigured and failed responses.
 It also documents the round detail API and when it returns the original repository, folder and commit.
 Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403) says who can start

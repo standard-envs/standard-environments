@@ -14,6 +14,7 @@ import { useMarkContent } from "@/lib/page-reads";
 import { formatViewerDate, formatViewerTime } from "@/lib/utils";
 
 import { RoundChip, RoundSteps } from "./workflow-round";
+import { counted } from "./workflow-refinement";
 
 /** Keep each viewer's mounted list and live revision together. */
 export function Refinements() {
@@ -62,19 +63,21 @@ function RefinementList({ viewer }: { viewer: string }) {
     const folder = byWorkflow.get(card.workflowId);
     return folder ? [{ card, folder }] : [];
   }) : [];
+  const showList = !error && current && visible.length > 0;
   useMarkContent(Boolean(error) || current);
 
   return (
     <section aria-label="Refinements" className="surface-card mb-4 overflow-hidden">
-      <div className="border-b border-border-soft bg-elev/65 px-4 py-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-b border-border-soft bg-elev/65 px-4 py-2.5">
         <span className="section-label">Refinements</span>
+        {showList && <span className="text-[11px] text-muted">{`${counted(visible.length, "refinement")}, newest first.`}</span>}
       </div>
       {error ? (
         <ListNotice error={error} cardsRead={!folders.error} retry={() => {
           if (folders.error) void folders.refetch({ cancelRefetch: false });
           else void cards.refetch({ cancelRefetch: false });
         }} />
-      ) : current && visible.length > 0 ? (
+      ) : showList ? (
         <ul aria-label="Saved refinement cards" className="divide-y divide-border-soft">
           {visible.map(({ card, folder }) => (
             // The service groups a workflow's builds by saved run, or by tree when there is no run.
@@ -123,23 +126,30 @@ function SavedRefinement({ card, folder, owned }: { card: RefinementCard; folder
         {owned && card.formSavedAt && <span>Form saved <CardTime value={card.formSavedAt} /></span>}
         {owned && card.agentSession && <span>Agent session {card.agentSession.cli} · {card.agentSession.id}</span>}
       </p>
-      {card.goal && <p className="whitespace-pre-wrap break-words text-[12.5px] text-ink">{card.goal}</p>}
+      {card.goal && (
+        <p className="whitespace-pre-wrap break-words text-[12.5px] text-ink">
+          <span className="font-medium text-muted">Goal:</span> {card.goal}
+        </p>
+      )}
       <RoundSteps stages={card.selected.stages} />
       {card.selected.failure && <p className="break-words text-[11.5px] text-err">{card.selected.failure}</p>}
-      <ol aria-label="Plans" className="space-y-1">
-        {card.rounds.map((round) => (
-          <li key={round.id} className="flex flex-wrap items-center gap-2 text-[11.5px]">
-            <Link
-              className="text-accent underline underline-offset-2"
-              href={workflowRoundHref(card.workflowId, round.id, REFINEMENTS_PLAN_SOURCE)}
-              prefetch={false}
-            >
-              {round.id === card.selected.id ? "Open selected plan" : `Open plan ${round.id}`}
-            </Link>
-            <RoundChip status={round.status} />
-          </li>
-        ))}
-      </ol>
+      <div className="space-y-1">
+        <p className="text-[11px] text-muted">{counted(card.rounds.length, "plan")}</p>
+        <ol aria-label="Plans" className="space-y-1">
+          {card.rounds.map((round) => (
+            <li key={round.id} className="flex flex-wrap items-center gap-2 text-[11.5px]">
+              <Link
+                className="text-accent underline underline-offset-2"
+                href={workflowRoundHref(card.workflowId, round.id, REFINEMENTS_PLAN_SOURCE)}
+                prefetch={false}
+              >
+                {round.id === card.selected.id ? "Open selected plan" : `Open plan ${round.id}`}
+              </Link>
+              <RoundChip status={round.status} />
+            </li>
+          ))}
+        </ol>
+      </div>
     </article>
   );
 }
