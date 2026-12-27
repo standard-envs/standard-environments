@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import sqlalchemy as sa
@@ -139,6 +139,36 @@ from .taxonomy_classification import (
     write_progress_results,
     write_report,
 )
+
+# Matches scripts/cli-run-followup.sh and ge-cli-run-followup.service.
+_DEFAULT_CLI_RUN_FOLLOWUP_REPORT_DIR = Path(
+    "/mnt/HDD14TB/datasets/reports/cli-run-followup"
+)
+
+
+def _followup_report_path(run_id: str) -> Path:
+    """Build a unique per-attempt report path under the follow-up report dir."""
+    report_dir = Path(
+        os.environ.get("GE_CLI_RUN_FOLLOWUP_REPORT_DIR")
+        or _DEFAULT_CLI_RUN_FOLLOWUP_REPORT_DIR
+    )
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    safe_run_id = (
+        "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in run_id)
+        or "run"
+    )
+    return report_dir / f"{stamp}-{safe_run_id}-{uuid4().hex}.json"
+
+
+def _followup_report_detail(report_path: Path) -> str:
+    """Describe whether the follow-up script wrote its expected report."""
+    try:
+        exists = report_path.is_file()
+    except OSError as exc:
+        return f"report path {report_path} unavailable: {exc}"
+    if exists:
+        return f"report: {report_path}"
+    return f"no report written at {report_path}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -1391,11 +1421,14 @@ class DatasetActivities:
         if root is None:
             raise ApplicationError("checkout root not found", non_retryable=True)
         script = root / "scripts" / "cli-run-followup.sh"
+        report_path = _followup_report_path(run_id)
+        env = {**os.environ, "GE_CLI_RUN_FOLLOWUP_REPORT_PATH": str(report_path)}
         try:
             process = await asyncio.create_subprocess_exec(
                 str(script),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
+                env=env,
                 start_new_session=True,
             )
         except OSError as exc:
@@ -1412,9 +1445,10 @@ class DatasetActivities:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
             await process.wait()
+            detail = await asyncio.to_thread(_followup_report_detail, report_path)
             raise ApplicationError(
                 f"cli run follow-up for {run_id} timed out after "
-                f"{CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT}",
+                f"{CLI_RUN_FOLLOWUP_SUBPROCESS_TIMEOUT}; {detail}",
                 non_retryable=True,
             ) from exc
         except BaseException:
@@ -1423,9 +1457,9 @@ class DatasetActivities:
             await process.wait()
             raise
         if process.returncode:
+            detail = await asyncio.to_thread(_followup_report_detail, report_path)
             raise ApplicationError(
-                f"cli run follow-up for {run_id} exited {process.returncode}; "
-                "see latest.json in the follow-up report directory",
+                f"cli run follow-up for {run_id} exited {process.returncode}; {detail}",
                 non_retryable=True,
             )
 

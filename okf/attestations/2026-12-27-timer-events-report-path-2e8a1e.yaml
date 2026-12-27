@@ -1,0 +1,77 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:16.583645Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md lines 1758-1778 against dataset_activities.py lines 143-171 and 1416-1465 and scripts/cli-run-followup.sh lines 1-38. Verified per-attempt GE_CLI_RUN_FOLLOWUP_REPORT_PATH, fallback when unset/empty, dirname/latest.json handling, DEVNULL stdio, and report/no-report/OSError failure messages."
+  details: "Surface per-attempt cli-run-followup report path in Temporal activity failures without piping stderr."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:19.733964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes with git grep for cli-run-followup, cli_run_followup, GE_CLI_RUN_FOLLOWUP, latest.json, and report_path; zero matches (exit 1). None were read in full."
+  details: "Follow-up report path surfacing does not change what these notes state."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:19.733964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes with git grep for cli-run-followup, cli_run_followup, GE_CLI_RUN_FOLLOWUP, latest.json, and report_path; zero matches (exit 1). None were read in full."
+  details: "Follow-up report path surfacing does not change what these notes state."
+- note: "okf/adrs/adr-0076-independent-dataset-transfers.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:19.733964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes with git grep for cli-run-followup, cli_run_followup, GE_CLI_RUN_FOLLOWUP, latest.json, and report_path; zero matches (exit 1). None were read in full."
+  details: "Follow-up report path surfacing does not change what these notes state."
+- note: "okf/adrs/adr-0077-dataset-publication-commit.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:19.733964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes with git grep for cli-run-followup, cli_run_followup, GE_CLI_RUN_FOLLOWUP, latest.json, and report_path; zero matches (exit 1). None were read in full."
+  details: "Follow-up report path surfacing does not change what these notes state."
+- note: "okf/adrs/adr-0078-dataset-recovery.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:19.733964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes with git grep for cli-run-followup, cli_run_followup, GE_CLI_RUN_FOLLOWUP, latest.json, and report_path; zero matches (exit 1). None were read in full."
+  details: "Follow-up report path surfacing does not change what these notes state."
+- note: "okf/adrs/adr-0087-classification-through-the-gateway.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:19.733964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes with git grep for cli-run-followup, cli_run_followup, GE_CLI_RUN_FOLLOWUP, latest.json, and report_path; zero matches (exit 1). None were read in full."
+  details: "Follow-up report path surfacing does not change what these notes state."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:19.733964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes with git grep for cli-run-followup, cli_run_followup, GE_CLI_RUN_FOLLOWUP, latest.json, and report_path; zero matches (exit 1). None were read in full."
+  details: "Follow-up report path surfacing does not change what these notes state."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:19.733964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes with git grep for cli-run-followup, cli_run_followup, GE_CLI_RUN_FOLLOWUP, latest.json, and report_path; zero matches (exit 1). None were read in full."
+  details: "Follow-up report path surfacing does not change what these notes state."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:19.733964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes with git grep for cli-run-followup, cli_run_followup, GE_CLI_RUN_FOLLOWUP, latest.json, and report_path; zero matches (exit 1). None were read in full."
+  details: "Follow-up report path surfacing does not change what these notes state."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent7/timer-events-report-path"
+  at: "2026-12-27T02:43:19.733964Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 10 notes with git grep for cli-run-followup, cli_run_followup, GE_CLI_RUN_FOLLOWUP, latest.json, and report_path; zero matches (exit 1). None were read in full."
+  details: "Follow-up report path surfacing does not change what these notes state."

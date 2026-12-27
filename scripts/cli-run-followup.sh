@@ -9,9 +9,15 @@ REPORT_DIR=${GE_CLI_RUN_FOLLOWUP_REPORT_DIR:-/mnt/HDD14TB/datasets/reports/cli-r
 CONCURRENCY=${GE_CLI_RUN_FOLLOWUP_CONCURRENCY:-3}
 UV_BIN=${GE_CLI_RUN_FOLLOWUP_UV_BIN:-/home/dave/.local/bin/uv}
 
+if [[ -n "${GE_CLI_RUN_FOLLOWUP_REPORT_PATH:-}" ]]; then
+  REPORT_PATH=$GE_CLI_RUN_FOLLOWUP_REPORT_PATH
+  REPORT_DIR=$(dirname -- "$REPORT_PATH")
+else
+  STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+  REPORT_PATH="$REPORT_DIR/$STAMP.json"
+fi
+
 mkdir -p "$REPORT_DIR"
-STAMP=$(date -u +%Y%m%dT%H%M%SZ)
-REPORT_PATH="$REPORT_DIR/$STAMP.json"
 
 set +e
 "$UV_BIN" run --project "$REPO_ROOT/services/api" ge-ingest cli-runs \

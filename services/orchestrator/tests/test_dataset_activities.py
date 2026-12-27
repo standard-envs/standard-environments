@@ -3504,22 +3504,197 @@ async def test_publish_acknowledgement_loss_uses_committed_run_without_cas(
 async def test_followup_activity_runs_the_script_and_reports_its_exit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The activity runs the follow-up script and raises on a non-zero exit."""
+    """The activity passes a per-run report path and reports whether it was written."""
+    reports_dir = tmp_path / "reports"
+    seen = tmp_path / "seen"
     script = tmp_path / "scripts" / "cli-run-followup.sh"
     script.parent.mkdir()
-    script.write_text('#!/bin/sh\nexit "${FOLLOWUP_EXIT:-0}"\n')
+    script.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$GE_CLI_RUN_FOLLOWUP_REPORT_PATH"'
+        f" >> {shlex.quote(str(seen))}\n"
+        'if [ "${WRITE_REPORT:-0}" = "1" ]; then\n'
+        '  mkdir -p "$(dirname -- "$GE_CLI_RUN_FOLLOWUP_REPORT_PATH")"\n'
+        '  printf "{}\\n" > "$GE_CLI_RUN_FOLLOWUP_REPORT_PATH"\n'
+        "fi\n"
+        'exit "${FOLLOWUP_EXIT:-0}"\n'
+    )
     script.chmod(0o755)
+    monkeypatch.setenv("GE_CLI_RUN_FOLLOWUP_REPORT_DIR", str(reports_dir))
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
     )
     activities = DatasetActivities(ApiSettings())
     environment = ActivityEnvironment()
     await environment.run(activities.cli_run_followup, "run-1")
+
     monkeypatch.setenv("FOLLOWUP_EXIT", "1")
-    script.write_text("#!/bin/sh\necho /reports/run.json >&2\nexit 1\n")
-    with pytest.raises(ApplicationError, match="exited 1; see latest.json") as raised:
+    monkeypatch.setenv("WRITE_REPORT", "1")
+    with pytest.raises(ApplicationError) as written_exc:
         await environment.run(activities.cli_run_followup, "run-1")
+    assert written_exc.value.non_retryable
+
+    monkeypatch.setenv("FOLLOWUP_EXIT", "2")
+    monkeypatch.setenv("WRITE_REPORT", "0")
+    with pytest.raises(ApplicationError) as missing_exc:
+        await environment.run(activities.cli_run_followup, "run-1")
+    assert missing_exc.value.non_retryable
+
+    paths = [Path(line) for line in seen.read_text().splitlines()]
+    assert len(paths) == 3
+    assert len(set(paths)) == 3
+    assert all(path.parent == reports_dir for path in paths)
+    assert f"exited 1; report: {paths[1]}" in str(written_exc.value)
+    assert paths[1].is_file()
+    assert f"exited 2; no report written at {paths[2]}" in str(missing_exc.value)
+    assert not paths[2].exists()
+
+
+@pytest.mark.parametrize("run_id", ["../evil/run", ""])
+async def test_followup_activity_sanitizes_run_id_in_report_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, run_id: str
+) -> None:
+    """Arbitrary or empty run IDs still keep the report path inside the report dir."""
+    reports_dir = tmp_path / "reports"
+    seen = tmp_path / "seen"
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$GE_CLI_RUN_FOLLOWUP_REPORT_PATH"'
+        f" > {shlex.quote(str(seen))}\n"
+        "exit 1\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("GE_CLI_RUN_FOLLOWUP_REPORT_DIR", str(reports_dir))
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    with pytest.raises(ApplicationError) as raised:
+        await ActivityEnvironment().run(
+            DatasetActivities(ApiSettings()).cli_run_followup, run_id
+        )
+    report_path = Path(seen.read_text().strip())
+    assert report_path.parent == reports_dir
+    assert f"no report written at {report_path}" in str(raised.value)
+
+
+async def test_followup_activity_surfaces_unreadable_report_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An OSError while checking the report path is reported instead of masked."""
+    reports_dir = tmp_path / "reports"
+    seen = tmp_path / "seen"
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$GE_CLI_RUN_FOLLOWUP_REPORT_PATH"'
+        f" > {shlex.quote(str(seen))}\n"
+        "exit 1\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("GE_CLI_RUN_FOLLOWUP_REPORT_DIR", str(reports_dir))
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    real_is_file = Path.is_file
+
+    def _deny_report(self: Path) -> bool:
+        """Raise PermissionError for paths under the test report directory."""
+        if self.parent == reports_dir:
+            raise PermissionError("denied")
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", _deny_report)
+    with pytest.raises(ApplicationError) as raised:
+        await ActivityEnvironment().run(
+            DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
+        )
+    report_path = Path(seen.read_text().strip())
     assert raised.value.non_retryable
+    assert f"report path {report_path} unavailable:" in str(raised.value)
+
+
+def test_followup_script_honors_optional_report_path_env(tmp_path: Path) -> None:
+    """The script honors GE_CLI_RUN_FOLLOWUP_REPORT_PATH and falls back when empty."""
+    script = Path(__file__).resolve().parents[3] / "scripts" / "cli-run-followup.sh"
+    fake_uv = tmp_path / "fake-uv"
+    fake_uv.write_text(
+        "#!/bin/sh\n"
+        'report=""\n'
+        'while [ "$#" -gt 0 ]; do\n'
+        '  if [ "$1" = "--report" ]; then\n'
+        '    report="$2"\n'
+        "    shift 2\n"
+        "    continue\n"
+        "  fi\n"
+        "  shift\n"
+        "done\n"
+        'if [ "${WRITE_REPORT:-0}" = "1" ]; then\n'
+        '  printf "{}\\n" > "$report"\n'
+        "fi\n"
+        'exit "${UV_EXIT:-0}"\n'
+    )
+    fake_uv.chmod(0o755)
+    base_env = {
+        **os.environ,
+        "GE_CLI_RUN_FOLLOWUP_UV_BIN": str(fake_uv),
+        "GE_CLI_RUN_FOLLOWUP_CATALOG_ROOT": str(tmp_path / "catalog"),
+        "GE_CLI_RUN_FOLLOWUP_JOBS_ROOT": str(tmp_path / "jobs"),
+    }
+
+    custom_path = tmp_path / "nested" / "custom-run.json"
+    other_dir = tmp_path / "other"
+    res = subprocess.run(
+        [str(script)],
+        env={
+            **base_env,
+            "GE_CLI_RUN_FOLLOWUP_REPORT_PATH": str(custom_path),
+            "GE_CLI_RUN_FOLLOWUP_REPORT_DIR": str(other_dir),
+            "WRITE_REPORT": "1",
+            "UV_EXIT": "0",
+        },
+        check=False,
+    )
+    assert res.returncode == 0
+    assert custom_path.is_file()
+    latest = custom_path.parent / "latest.json"
+    assert latest.is_symlink()
+    assert os.readlink(latest) == custom_path.name
+    assert not other_dir.exists()
+
+    fallback_dir = tmp_path / "fallback"
+    res_empty = subprocess.run(
+        [str(script)],
+        env={
+            **base_env,
+            "GE_CLI_RUN_FOLLOWUP_REPORT_PATH": "",
+            "GE_CLI_RUN_FOLLOWUP_REPORT_DIR": str(fallback_dir),
+            "WRITE_REPORT": "1",
+            "UV_EXIT": "0",
+        },
+        check=False,
+    )
+    assert res_empty.returncode == 0
+    fallback_latest = fallback_dir / "latest.json"
+    assert fallback_latest.is_symlink()
+    assert (fallback_dir / os.readlink(fallback_latest)).is_file()
+
+    early_path = tmp_path / "early" / "early-fail.json"
+    res_early = subprocess.run(
+        [str(script)],
+        env={
+            **base_env,
+            "GE_CLI_RUN_FOLLOWUP_REPORT_PATH": str(early_path),
+            "WRITE_REPORT": "0",
+            "UV_EXIT": "2",
+        },
+        check=False,
+    )
+    assert res_early.returncode == 2
+    assert not early_path.exists()
+    assert not (early_path.parent / "latest.json").exists()
 
 
 async def test_a_missing_followup_checkout_root_fails_without_retry(
@@ -3540,11 +3715,19 @@ async def test_a_timed_out_followup_kills_the_script_group_without_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Exceeding the local deadline kills the script group without retrying."""
+    reports_dir = tmp_path / "reports"
+    seen = tmp_path / "seen"
     child = tmp_path / "child"
     script = tmp_path / "scripts" / "cli-run-followup.sh"
     script.parent.mkdir()
-    script.write_text(f"#!/bin/sh\nsleep 30 &\necho $! > {child}\nwait\n")
+    script.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$GE_CLI_RUN_FOLLOWUP_REPORT_PATH"'
+        f" > {shlex.quote(str(seen))}\n"
+        f"sleep 30 &\necho $! > {child}\nwait\n"
+    )
     script.chmod(0o755)
+    monkeypatch.setenv("GE_CLI_RUN_FOLLOWUP_REPORT_DIR", str(reports_dir))
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
     )
@@ -3557,6 +3740,9 @@ async def test_a_timed_out_followup_kills_the_script_group_without_retry(
             DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
         )
     assert raised.value.non_retryable
+    report_path = Path(seen.read_text().strip())
+    assert report_path.parent == reports_dir
+    assert f"no report written at {report_path}" in str(raised.value)
     pid = int(child.read_text().strip())
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
@@ -3667,6 +3853,8 @@ async def test_followup_discards_large_unterminated_stderr_without_buffering(
         "exit 1\n"
     )
     script.chmod(0o755)
+    reports_dir = tmp_path / "reports"
+    monkeypatch.setenv("GE_CLI_RUN_FOLLOWUP_REPORT_DIR", str(reports_dir))
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
     )
@@ -3686,4 +3874,4 @@ async def test_followup_discards_large_unterminated_stderr_without_buffering(
             tracemalloc.stop()
     assert peak - before < 1024 * 1024
     assert raised.value.non_retryable
-    assert "latest.json" in str(raised.value)
+    assert f"no report written at {reports_dir}/" in str(raised.value)
