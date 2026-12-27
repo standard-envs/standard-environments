@@ -1,0 +1,138 @@
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/adrs/adr-0106-default-task-names-on-upload.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:47:41.163790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched start_sh, start.sh, launcher_inputs, selected_fields, restored_package_digest and launcher_input_declaration, inspecting matching lines through column 155. Compared two-vm-gcp-batch 1586\u20131616 with agent projection in gcp_batch_runner 1464\u20131478. Did not read these dependent notes in full."
+- note: "okf/adrs/adr-0103-launcher-input-declaration.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:48:12.432485Z"
+  kind: reread
+  status: pass
+  method: "Compared the declaration column and registration decisions in ADRs 0103 and 0105 with db/tables/tasks.py 166\u2013175, services/bundles.py 1456\u20131468 and services/team_submission.py 1565\u20131612. Checked the selected fields path, not other import flows."
+- note: "okf/adrs/adr-0105-register-authored-launcher-inputs.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:48:12.432485Z"
+  kind: reread
+  status: pass
+  method: "Compared the declaration column and registration decisions in ADRs 0103 and 0105 with db/tables/tasks.py 166\u2013175, services/bundles.py 1456\u20131468 and services/team_submission.py 1565\u20131612. Checked the selected fields path, not other import flows."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:48:14.451459Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0098 37\u2013149 and 158\u2013183 and docs-authoring 689\u2013715 against schemas.py 893\u2013915, 1027\u20131061 and 1471\u20131519, team_submission.py 1500\u20131778, start-sh-picks.ts 52 and 101\u2013127 and import-from-github.json 24\u201325, 49 and 66\u201369. Focused on the API and retained login path, not the entire notes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1684-freeze-package-inputs"
+  at: "2026-12-27T20:48:14.451459Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0098 37\u2013149 and 158\u2013183 and docs-authoring 689\u2013715 against schemas.py 893\u2013915, 1027\u20131061 and 1471\u20131519, team_submission.py 1500\u20131778, start-sh-picks.ts 52 and 101\u2013127 and import-from-github.json 24\u201325, 49 and 66\u201369. Focused on the API and retained login path, not the entire notes."
