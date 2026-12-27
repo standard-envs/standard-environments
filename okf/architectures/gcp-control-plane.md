@@ -343,6 +343,11 @@ The service closes the login, and ends its sessions, when it hears that the job 
 it, the login can sign in for as long as the job could have run, and a session that is open goes on
 ([README](../../infra/refinement/README.md)).
 
+The database role scripts exclude standalone `owner_setting_evidence` and `owner_request_evidence`
+tables in each owner's schema from job grants. The
+[role runbook](../../infra/refinement/README.md#service-only-evidence-tables) defines the writer's
+responsibility for revoking default grants and the role scripts' ACL checks.
+
 The database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
 2026-12-22 the instance held about 125 connections, and at most 200 over the seven days before
 (the sum of each database's highest hour). A job on 4 processors held at most 4 at once, one for each
