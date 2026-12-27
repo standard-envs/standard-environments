@@ -1223,6 +1223,7 @@ class _FollowupPasses:
     """Records each follow-up pass, and holds the first one when told to."""
 
     def __init__(self, *, hold_first: bool = False) -> None:
+        """Initialize recorded pass calls and optional first-pass hold state."""
         self.calls: list[str] = []
         self.hold_first = hold_first
         self.release = asyncio.Event()

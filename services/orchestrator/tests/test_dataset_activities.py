@@ -9,6 +9,7 @@ import logging
 import os
 import shlex
 import subprocess
+import tracemalloc
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -3651,3 +3652,40 @@ async def test_a_cancelled_followup_kills_the_script_group(
         os.close(read_fd)
         if write_fd is not None:
             os.close(write_fd)
+
+
+async def test_followup_drains_large_stderr_without_buffering_all_of_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Large stderr is drained incrementally while retaining the report-path line."""
+    script = tmp_path / "scripts" / "cli-run-followup.sh"
+    script.parent.mkdir()
+    script.write_text(
+        "#!/bin/sh\n"
+        'awk \'BEGIN { for (i = 0; i < 40000; i++) printf "trace %0100d\\n", i;'
+        ' for (i = 0; i < 70000; i++) printf "x";'
+        ' printf "\\n/reports/run.json\\n\\n" }\' >&2\n'
+        "exit 1\n"
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(
+        "ge_orchestrator.dataset_activities.repo_root", lambda _start: tmp_path
+    )
+    was_tracing = tracemalloc.is_tracing()
+    if not was_tracing:
+        tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        before, _ = tracemalloc.get_traced_memory()
+        with pytest.raises(
+            ApplicationError, match="report: /reports/run.json"
+        ) as raised:
+            await ActivityEnvironment().run(
+                DatasetActivities(ApiSettings()).cli_run_followup, "run-1"
+            )
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        if not was_tracing:
+            tracemalloc.stop()
+    assert raised.value.non_retryable
+    assert peak - before < 1024 * 1024

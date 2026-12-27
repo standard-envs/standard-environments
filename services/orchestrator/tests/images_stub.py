@@ -20,4 +20,5 @@ class RecordingFollowupWorkflow:
 
     @workflow.run
     async def run(self, run_id: str) -> str:
+        """Return the run ID supplied by the publication."""
         return run_id
