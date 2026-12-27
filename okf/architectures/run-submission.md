@@ -1129,9 +1129,8 @@ send it only while the lane it was typed for is picked
 
 Layer 3 (web): `LaunchOptionControls` renders one control per roster
 `launch_options` row for a target (`RunTargetSelection.options`): enum and
-bool as a select with the default first (a `required` option shows a disabled `select <name>` prompt instead, except when `reasoning_effort` has one offered level that the model ID ends with as `-<level>` and the editable target already holds that derived value).
-`withFixedLaunchOptions` (`web/src/lib/launch-options.ts`) fills that unset fixed effort from `freshPickedModel` during `carryLaunchOptions` (not refilling a same-identity refresh drop), `targetFor`, `targetForByokRoute` (preferring an explicit fresh listing item when passed), and `targetsOnListedModels` (when unlocked), leaving stale, explicit, folded unrelated single-choice, optional, and `keepsDefaultEffort` targets unchanged.
-int as a number input, str as text. On a gateway route, only options whose
+bool as a select with the default first (a `required` option shows a disabled `select <name>` prompt instead, except when `reasoning_effort` has one offered level that the model ID ends with as `-<level>` and the editable target already holds that derived value),
+int as a number input, str as text. `withFixedLaunchOptions` (`web/src/lib/launch-options.ts`) fills that unset fixed effort from `freshPickedModel` during `carryLaunchOptions` (not refilling a same-identity refresh drop), `targetFor`, `targetForByokRoute` (preferring an explicit fresh listing item when passed), and `targetsOnListedModels` (when unlocked), leaving stale, explicit, folded unrelated single-choice, optional, and `keepsDefaultEffort` targets unchanged. On a gateway route, only options whose
 `gateway_providers` includes the model's provider are shown, with the intersection
 of the harness's choices and the model's efforts. An unsupported harness displays
 an explanation when the model offers effort. Self-hosted picks allow “Harness default”.

@@ -211,11 +211,22 @@ describe("LaunchOptionControls fixed single effort", () => {
     efforts: ["high", "medium", "low"],
   };
   const gptOssFolded: AgentCatalogModel = {
-    ...flashLow,
+    ...grokModel,
     providerModelId: "gpt-oss-120b",
-    harborModelName: "antigravity/gpt-oss-120b",
+    harborModelName: "openai/gpt-oss-120b",
     displayName: "GPT-OSS 120B",
     efforts: ["medium"],
+    defaultEffort: undefined,
+  };
+  const grokFoldedAgent: AgentRosterEntry = {
+    ...grokAgent,
+    modelCatalog: {
+      state: "credential_derived",
+      choices: [gptOssFolded.providerModelId],
+      freshness: "fresh",
+      models: [gptOssFolded],
+    },
+    launchOptions: [effortOption],
   };
   const agyAgent: AgentRosterEntry = {
     ...grokAgent,
@@ -223,9 +234,9 @@ describe("LaunchOptionControls fixed single effort", () => {
     credentialProvider: "antigravity",
     modelCatalog: {
       state: "credential_derived",
-      choices: [flashLow.providerModelId, flashBase.providerModelId, gptOssFolded.providerModelId],
+      choices: [flashLow.providerModelId, flashBase.providerModelId],
       freshness: "fresh",
-      models: [flashLow, flashBase, gptOssFolded],
+      models: [flashLow, flashBase],
     },
     launchOptions: [effortOption],
   };
@@ -272,13 +283,13 @@ describe("LaunchOptionControls fixed single effort", () => {
 
     rerender(
       <LaunchOptionControls
-        agent={agyAgent}
-        target={{ ...target, providerModelId: gptOssFolded.providerModelId, options: undefined }}
+        agent={grokFoldedAgent}
+        target={{ harness: "grok-build", providerModelId: gptOssFolded.providerModelId, credentialId: "cred-1" }}
         model={gptOssFolded}
         onChange={vi.fn()}
       />,
     );
-    const foldedSelect = screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" });
+    const foldedSelect = screen.getByRole("combobox", { name: "grok-build reasoning effort" });
     expect(within(foldedSelect).getByRole("option", { name: "select reasoning effort" })).toBeDisabled();
     expect(within(foldedSelect).getByRole("option", { name: "medium" })).toBeTruthy();
 

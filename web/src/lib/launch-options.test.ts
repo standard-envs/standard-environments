@@ -765,12 +765,21 @@ describe("fixed single effort encoded by the model ID", () => {
   };
   const gptOssFolded: AgentCatalogModel = {
     ...catalogModel("gpt-oss-120b", ["medium"]),
-    harborModelName: "antigravity/gpt-oss-120b",
     defaultEffort: undefined,
   };
   const codexMax: AgentCatalogModel = {
     ...catalogModel("gpt-codex-max", ["low", "medium", "high", "xhigh"]),
     defaultEffort: undefined,
+  };
+  const codexFolded: AgentRosterEntry = {
+    ...codex,
+    modelCatalog: {
+      state: "credential_derived",
+      choices: [gptOssFolded.providerModelId],
+      freshness: "fresh",
+      models: [gptOssFolded],
+    },
+    launchOptions: [{ ...effort, required: true }],
   };
   const agy: AgentRosterEntry = {
     ...codex,
@@ -778,9 +787,9 @@ describe("fixed single effort encoded by the model ID", () => {
     credentialProvider: "antigravity",
     modelCatalog: {
       state: "credential_derived",
-      choices: [flashLow.providerModelId, flashBase.providerModelId, gptOssFolded.providerModelId],
+      choices: [flashLow.providerModelId, flashBase.providerModelId],
       freshness: "fresh",
-      models: [flashLow, flashBase, gptOssFolded],
+      models: [flashLow, flashBase],
     },
     launchOptions: [agyEffort],
   };
@@ -827,9 +836,9 @@ describe("fixed single effort encoded by the model ID", () => {
     expect(toBase.options).toBeUndefined();
 
     const toFolded = carryLaunchOptions(
-      agy,
-      fromBase,
-      { ...basePick, providerModelId: gptOssFolded.providerModelId },
+      codexFolded,
+      { harness: "codex", providerModelId: "gpt-6-astra", credentialId: "cred-1", options: { reasoning_effort: "high" } },
+      { harness: "codex", providerModelId: gptOssFolded.providerModelId, credentialId: "cred-1" },
     );
     expect(toFolded.options).toBeUndefined();
 
@@ -850,22 +859,23 @@ describe("fixed single effort encoded by the model ID", () => {
 
   it("derives fixed effort on a gateway switch without refilling a same-identity refresh drop", () => {
     const gwModel: AgentCatalogModel = {
-      ...flashLow,
+      ...catalogModel("openrouter/openai/gpt-6-low", ["low"]),
       provider: "openrouter",
-      harborModelName: "openrouter/google/gemini-3.8-flash-low",
+      harborModelName: "openrouter/openai/gpt-6-low",
+      defaultEffort: undefined,
     };
     const gwAgent: AgentRosterEntry = {
-      ...agy,
+      ...codex,
       launchOptions: [{ ...agyEffort, gatewayProviders: ["openrouter"] }],
     };
     const previous: RunTargetSelection = {
-      harness: "antigravity-cli",
-      providerModelId: "openrouter/google/gemini-3.8-flash",
+      harness: "codex",
+      providerModelId: "openrouter/openai/gpt-6",
       gateway: "litellm",
       options: { reasoning_effort: "high" },
     };
     const switched = carryLaunchOptions(gwAgent, previous, {
-      harness: "antigravity-cli",
+      harness: "codex",
       providerModelId: gwModel.providerModelId,
       gateway: "litellm",
       gatewayCatalogModel: gwModel,
@@ -874,7 +884,7 @@ describe("fixed single effort encoded by the model ID", () => {
     expect(switched.options).toEqual({ reasoning_effort: "low" });
 
     const staleGateway = carryLaunchOptions(gwAgent, previous, {
-      harness: "antigravity-cli",
+      harness: "codex",
       providerModelId: gwModel.providerModelId,
       gateway: "litellm",
       gatewayCatalogModel: gwModel,
@@ -894,7 +904,7 @@ describe("fixed single effort encoded by the model ID", () => {
       },
       previous,
       {
-        harness: "antigravity-cli",
+        harness: "codex",
         providerModelId: gwModel.providerModelId,
         gateway: "litellm",
       },
