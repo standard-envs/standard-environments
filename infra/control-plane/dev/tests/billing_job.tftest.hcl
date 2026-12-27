@@ -118,3 +118,37 @@ run "the_first_image_is_pinned_and_the_job_can_leave_with_the_vm" {
     error_message = "Turning the main VM off must be able to remove this job."
   }
 }
+
+run "cost_jump_alert_documentation_uses_configured_thresholds" {
+  command = plan
+
+  assert {
+    condition = (
+      !strcontains(
+        google_monitoring_alert_policy.cost_line_jump["ge-dev-main"].documentation[0].content,
+        "GE_WORKER_COST_JUMP_FLOOR_USD",
+      )
+      && !strcontains(
+        google_monitoring_alert_policy.cost_line_jump["ge-dev-main"].documentation[0].content,
+        "GE_WORKER_COST_JUMP_MULTIPLE",
+      )
+      && strcontains(
+        google_monitoring_alert_policy.cost_line_jump["ge-dev-main"].documentation[0].content,
+        "configured floor",
+      )
+      && strcontains(
+        google_monitoring_alert_policy.cost_line_jump["ge-dev-main"].documentation[0].content,
+        "multiple of its own prior seven-day average",
+      )
+      && strcontains(
+        google_monitoring_alert_policy.cost_line_jump["ge-dev-main"].documentation[0].content,
+        local.runbook,
+      )
+      && strcontains(
+        google_monitoring_alert_policy.cost_line_jump["ge-dev-main"].documentation[0].content,
+        "KMS line of 2026-11-16 was",
+      )
+    )
+    error_message = "The alert documents its configured thresholds, runbook, and KMS example without environment-only names."
+  }
+}

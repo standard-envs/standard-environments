@@ -1,0 +1,42 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1696-06-alert-guidance"
+  at: "2026-12-27T15:47:11.795627Z"
+  kind: reread
+  status: unknown
+  method: "Read the spend and bill-line alert entries at main-vm.md:1886 and 1901 against alerting.tf:390 and local.runbook at alerting.tf:33. The public repository has no spend-warning producer; other runbook sections were not re-read."
+  details: "Updated the alert guidance to describe configured thresholds and defaults while retaining the public environment fallback wording.\nRetraction: Retracted the earlier reread after the orchestrator clarified that GE_WORKER_SPEND_ALERT_USD must not be called a fallback; the corrected wording is build-specific.\nThe prior stamp described the environment value as a fallback; that description is withdrawn."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1696-06-alert-guidance"
+  at: "2026-12-27T15:50:32.678383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named these notes against the changed billing_job.tftest.hcl path. Searched each note for that path, cost_line_jump, bill line jumped, cost lines jumped, and the two threshold environment names. compute-usage lines 332-336 and gcp-control-plane line 371 describe unchanged behavior; cloud-sql-database-cutover has no matching body text. The rest of these note bodies was not re-read."
+  details: "The billing_job test now checks public cost-jump alert documentation; the searched note content remains unchanged."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1696-06-alert-guidance"
+  at: "2026-12-27T15:50:32.678383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named these notes against the changed billing_job.tftest.hcl path. Searched each note for that path, cost_line_jump, bill line jumped, cost lines jumped, and the two threshold environment names. compute-usage lines 332-336 and gcp-control-plane line 371 describe unchanged behavior; cloud-sql-database-cutover has no matching body text. The rest of these note bodies was not re-read."
+  details: "The billing_job test now checks public cost-jump alert documentation; the searched note content remains unchanged."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "codex/sta-1696-06-alert-guidance"
+  at: "2026-12-27T15:50:32.678383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named these notes against the changed billing_job.tftest.hcl path. Searched each note for that path, cost_line_jump, bill line jumped, cost lines jumped, and the two threshold environment names. compute-usage lines 332-336 and gcp-control-plane line 371 describe unchanged behavior; cloud-sql-database-cutover has no matching body text. The rest of these note bodies was not re-read."
+  details: "The billing_job test now checks public cost-jump alert documentation; the searched note content remains unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1696-06-alert-guidance"
+  at: "2026-12-27T16:04:01.167934Z"
+  kind: reread
+  status: pass
+  method: "Re-read Alerts entries at main-vm.md:1886 and 1901. Checked the spend alert metric extraction at alerting.tf:134-155 and its documentation at :181-183; this public repo logs no spend warning. Checked the bill-line alert log match at alerting.tf:375-380, documentation at :390, and local.runbook at :33. The $100/build-specific spend wording follows the approved ticket ruling; the rest of the runbook was not re-read."
+  details: "Removed the unsupported environment-fallback description; the threshold is described as configured by the logging build, with the environment variable as one option."
+- note: "okf/adrs/adr-0042-monthly-organization-spend-alerts.md"
+  by: "codex/sta-1696-06-alert-guidance"
+  at: "2026-12-27T16:35:15.444435Z"
+  kind: reread
+  status: pass
+  method: "Reread current ADR-0042 decisions against public alerting.tf:134-183,375-380,390 and runbook main-vm.md:1886,1901. Checked the alert-record key in the public migration and private table and claim path, post-commit warning, and threshold wiring at private .hosted HEAD b4114bd. Searched public source for warning and table names: only alert filters, docs, tests, and the migration were present. Historical incident dates were not replayed against logs."
+  details: "The alerting.tf change clarifies configured-threshold wording; the ADR decisions and runtime contract remain accurate."
