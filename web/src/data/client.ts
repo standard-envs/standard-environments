@@ -49,6 +49,7 @@ import type {
   GradeReport,
   LaunchOptions,
   ModelEndpoint,
+  PackageSelectedField,
   Page,
   RunTargetSelection,
   StudioLoadRequest,
@@ -72,6 +73,7 @@ import { tokenCount } from "@/lib/atif";
 import { modelOrFallback, readRunEnding, TEAM_HARNESS } from "@/lib/team-run";
 import { sandboxStageSchema, type SandboxStage } from "./runs-client";
 import type { StartEnv } from "./start-env-client";
+import { startShSelectedFields } from "@/lib/start-sh-picks";
 import { type Choices, wireLineup } from "./team-plans-client";
 
 export type PlatformJobStatus =
@@ -885,19 +887,27 @@ export function requestErrorDetail(
 function startShBody(
   env: StartEnv | undefined,
   args: readonly string[] | undefined,
-): { env?: StartEnv; args?: string[]; literal_args?: true } | undefined {
+  teamSeats?: Choices["seats"],
+): {
+  env?: StartEnv;
+  args?: string[];
+  literal_args?: true;
+  selected_fields?: Record<string, PackageSelectedField[]>;
+} | undefined {
   if (!env && args === undefined) return undefined;
+  const selectedFields = startShSelectedFields(teamSeats);
   return {
     ...(env ? { env } : {}),
     ...(args !== undefined
       ? { args: [...args], ...(args.length === 0 ? { literal_args: true as const } : {}) }
       : {}),
+    ...(selectedFields ? { selected_fields: selectedFields } : {}),
   };
 }
 
 /** Launch a single agent, an ordered target matrix or a team lineup. */
 export async function startRun(input: StartRunInput): Promise<PlatformJob> {
-  const startSh = startShBody(input.startEnv, input.startArgs);
+  const startSh = startShBody(input.startEnv, input.startArgs, input.teamSeats);
   const hasTargets = Boolean(input.targets?.length);
   if (hasTargets && !input.credentialId && input.gateway !== "litellm") {
     throw new Error("An ordered target matrix requires one credential.");

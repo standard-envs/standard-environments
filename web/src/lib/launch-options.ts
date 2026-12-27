@@ -3,6 +3,7 @@ import type {
   AgentRosterEntry,
   LaunchOption,
   LaunchOptionValue,
+  PackageSelectedField,
   RunTargetSelection,
 } from "@/contracts";
 import { agentOffersSelfHostedModel, isByokRoute, ownKeyCatalogModel } from "@/lib/harness-routing";
@@ -183,6 +184,31 @@ function carryWithFixed(
   return withFixedLaunchOptions(agent, next, freshPickedModel(agent, next));
 }
 
+const PACKAGE_SELECTED_FIELDS: readonly PackageSelectedField[] = ["model", "reasoning"];
+
+/** Set or clear one explicit package-selection field, omitting `selectedFields` when empty. */
+export function withSelectedField(
+  target: RunTargetSelection,
+  field: PackageSelectedField,
+  on: boolean,
+): RunTargetSelection {
+  const current = target.selectedFields ?? [];
+  if (on === current.includes(field)) return target;
+  const next = PACKAGE_SELECTED_FIELDS.filter((name) => (name === field ? on : current.includes(name)));
+  if (next.length > 0) return { ...target, selectedFields: next };
+  const stripped: { -readonly [K in keyof RunTargetSelection]: RunTargetSelection[K] } = { ...target };
+  delete stripped.selectedFields;
+  return stripped;
+}
+
+/** Drop all explicit package-selection markers from *target*. */
+export function clearSelectedFields(target: RunTargetSelection): RunTargetSelection {
+  if (!target.selectedFields) return target;
+  const stripped: { -readonly [K in keyof RunTargetSelection]: RunTargetSelection[K] } = { ...target };
+  delete stripped.selectedFields;
+  return stripped;
+}
+
 /** A rebuilt target keeps the previous options and a switched-on compaction;
  *  model-bound options reset when either the model or route changes. */
 export function carryLaunchOptions(
@@ -192,14 +218,19 @@ export function carryLaunchOptions(
 ): RunTargetSelection {
   const next = previous.compaction === true ? withCompaction(rebuilt, true) : rebuilt;
   if (!previous.options || previous.gateway !== next.gateway) {
-    return carryWithFixed(agent, previous, next);
+    return carryWithFixed(agent, previous, withSelectedField(next, "reasoning", false));
   }
   if (next.gateway) {
     if (previous.providerModelId !== next.providerModelId || previous.credentialId !== next.credentialId) {
-      return carryWithFixed(agent, previous, next);
+      return carryWithFixed(agent, previous, withSelectedField(next, "reasoning", false));
     }
     // Keep a removed level visible until the user replaces it or clears it.
-    if (endpointPick(next)) return withLaunchOption(next, EFFORT_OPTION, previous.options[EFFORT_OPTION]);
+    if (endpointPick(next)) {
+      const kept = withLaunchOption(next, EFFORT_OPTION, previous.options[EFFORT_OPTION]);
+      return previous.options[EFFORT_OPTION] !== undefined
+        ? kept
+        : withSelectedField(kept, "reasoning", false);
+    }
     const carried = next.gatewayCatalogModel ?? previous.gatewayCatalogModel;
     const model = carried ?? (next.credentialId ? pickedCatalogModel(agent, next, true) : undefined);
     const options = model ? offeredLaunchOptions(agent, next, model) :
@@ -210,10 +241,11 @@ export function carryLaunchOptions(
       ),
     );
     const selection = carried ? { ...next, gatewayCatalogModel: carried } : next;
+    const withKept = Object.keys(kept).length ? { ...selection, options: kept } : selection;
     return carryWithFixed(
       agent,
       previous,
-      Object.keys(kept).length ? { ...selection, options: kept } : selection,
+      kept[EFFORT_OPTION] !== undefined ? withKept : withSelectedField(withKept, "reasoning", false),
     );
   }
   const sameModel = previous.providerModelId === next.providerModelId;
@@ -227,10 +259,11 @@ export function carryLaunchOptions(
       ([name]) => sameModel || !bound.has(name),
     ),
   );
+  const withKept = Object.keys(kept).length > 0 ? { ...next, options: kept } : next;
   return carryWithFixed(
     agent,
     previous,
-    Object.keys(kept).length > 0 ? { ...next, options: kept } : next,
+    kept[EFFORT_OPTION] !== undefined ? withKept : withSelectedField(withKept, "reasoning", false),
   );
 }
 

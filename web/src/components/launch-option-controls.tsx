@@ -18,6 +18,7 @@ import {
   launchOptionRequired,
   offeredLaunchOptions,
   withLaunchOption,
+  withSelectedField,
 } from "@/lib/launch-options";
 
 const STYLES = {
@@ -40,6 +41,7 @@ export function LaunchOptionControls({
   model,
   variant = "inline",
   part,
+  trackSelectionIntent = false,
   onChange,
 }: {
   agent: AgentRosterEntry;
@@ -48,6 +50,8 @@ export function LaunchOptionControls({
   variant?: keyof typeof STYLES;
   /** Only the reasoning effort, or everything but it; omitted, every option. */
   part?: "effort" | "rest";
+  /** Marks deliberate reasoning-effort edits for package (`start.sh`) runs. */
+  trackSelectionIntent?: boolean;
   onChange: (target: RunTargetSelection) => void;
 }) {
   const offered = offeredLaunchOptions(agent, target, model);
@@ -66,6 +70,7 @@ export function LaunchOptionControls({
           target={target}
           model={model}
           variant={variant}
+          trackSelectionIntent={trackSelectionIntent}
           onChange={onChange}
         />
       ))}
@@ -99,12 +104,14 @@ function LaunchOptionControl({
   target,
   model,
   variant,
+  trackSelectionIntent,
   onChange,
 }: {
   option: LaunchOption;
   target: RunTargetSelection;
   model?: AgentCatalogModel;
   variant: keyof typeof STYLES;
+  trackSelectionIntent: boolean;
   onChange: (target: RunTargetSelection) => void;
 }) {
   const classes = STYLES[variant];
@@ -126,8 +133,14 @@ function LaunchOptionControl({
         fallbackLabel === undefined ? "" : ` (${fallbackLabel})`
       }`);
   /** Apply or clear this option on the target selection. */
-  const set = (next: LaunchOptionValue | undefined) =>
-    onChange(withLaunchOption(target, option.name, next));
+  const set = (next: LaunchOptionValue | undefined) => {
+    const updated = withLaunchOption(target, option.name, next);
+    onChange(
+      trackSelectionIntent && option.name === EFFORT_OPTION
+        ? withSelectedField(updated, "reasoning", next !== undefined && next !== "")
+        : updated,
+    );
+  };
   const choices =
     option.kind === "bool" ? ["true", "false"] : launchOptionChoices(option, model);
   const required = launchOptionRequired(option, model);

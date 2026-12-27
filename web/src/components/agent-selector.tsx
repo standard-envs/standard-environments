@@ -98,12 +98,14 @@ import {
 } from "@/lib/harness-versions";
 import {
   carryLaunchOptions,
+  clearSelectedFields,
   endpointPick,
   freshPickedModel,
   offersCompaction,
   pickedCatalogModel,
   withCompaction,
   withFixedLaunchOptions,
+  withSelectedField,
 } from "@/lib/launch-options";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { liveModelFromOption, type OpenRouterModelOption } from "@/lib/model-search";
@@ -202,7 +204,7 @@ function targetsOnListedModels(
       if (!nativeListIsFresh(agent)) return target;
       const fallback = firstSelectableNativeModel(agent);
       if (!fallback) return target;
-      candidate = { ...target, providerModelId: fallback };
+      candidate = withSelectedField({ ...target, providerModelId: fallback }, "model", false);
     }
     const resolved = withFixedLaunchOptions(agent, candidate, freshPickedModel(agent, candidate));
     if (resolved !== target) {
@@ -535,6 +537,7 @@ function targetForModel(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
   providerModelId: string,
+  markModelSelected = false,
 ): RunTargetSelection {
   const gatewayModel = gatewayModelId(agent);
   const nativeOffers = agent.modelCatalog.models
@@ -548,12 +551,18 @@ function targetForModel(
       (!nativeOffers || target.gateway === "litellm")) ||
     (gatewayModel === providerModelId &&
       (!nativeOffers || target.gateway === "litellm"));
-  return carryLaunchOptions(agent, target, {
+  const rebuilt: RunTargetSelection = {
     harness: agent.name,
     providerModelId,
     ...(gatewayRouted ? { gateway: "litellm" as const } : {}),
     ...nativeCredential(agent, target, gatewayRouted),
-  });
+    ...(target.selectedFields ? { selectedFields: target.selectedFields } : {}),
+  };
+  return carryLaunchOptions(
+    agent,
+    target,
+    markModelSelected ? withSelectedField(rebuilt, "model", Boolean(providerModelId)) : rebuilt,
+  );
 }
 
 /** A native target keeps the credential the contributor chose across model
@@ -577,6 +586,7 @@ function targetForSelectedOption(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
   option: OpenRouterModelOption,
+  markModelSelected = false,
 ): RunTargetSelection {
   const providerModelId = option.providerModelId;
   const gatewayModel = gatewayModelId(agent);
@@ -586,7 +596,7 @@ function targetForSelectedOption(
     agentOffersSelfHostedModel(agent, providerModelId) ||
     (hasOwnerKeys && (!hasDirect || target.gateway === "litellm")) ||
     (gatewayModel === providerModelId && (!hasDirect || target.gateway === "litellm"));
-  return carryLaunchOptions(agent, target, {
+  const rebuilt: RunTargetSelection = {
     harness: agent.name,
     providerModelId,
     ...(option.credentialId
@@ -605,7 +615,13 @@ function targetForSelectedOption(
     ...(option.sourceFreshness ? { modelFreshness: option.sourceFreshness } : {}),
     ...(gatewayRouted && option.efforts !== undefined
       ? { gatewayCatalogModel: liveModelFromOption(option) } : {}),
-  });
+    ...(target.selectedFields ? { selectedFields: target.selectedFields } : {}),
+  };
+  return carryLaunchOptions(
+    agent,
+    target,
+    markModelSelected ? withSelectedField(rebuilt, "model", Boolean(providerModelId)) : rebuilt,
+  );
 }
 
 /** Every vault credential of the agent's provider and kinds; unusable rows
@@ -703,6 +719,7 @@ export function AgentSelector({
   storedListings = NO_LISTINGS,
   targetLocked = false,
   unpickedLogin,
+  trackSelectionIntent = false,
   onLoadAgentModels: loadAgentModels,
   heldAgentModels,
   rows,
@@ -792,6 +809,8 @@ export function AgentSelector({
   /** Names the route of a card with no login picked, which then takes none by itself: a start.sh
    *  agent runs on its package's own login until the person picks one. */
   unpickedLogin?: string;
+  /** Marks deliberate model and reasoning edits for package (`start.sh`) runs. */
+  trackSelectionIntent?: boolean;
   /** Reads a picked agent in full at `version`, with the list of the sign-in it names; a
    *  target is added or moved from the row this resolves with. */
   onLoadAgentModels: (
@@ -1839,7 +1858,7 @@ export function AgentSelector({
           /** Moves the card, or every gateway card, onto the route `value` names. */
           const pickRoute = (value: string) => {
             if (value === "unpicked") {
-              changeTarget(withoutLogin(target));
+              changeTarget(clearSelectedFields(withoutLogin(target)));
               return;
             }
             if (value.startsWith("byok:")) {
@@ -1983,8 +2002,8 @@ export function AgentSelector({
                     }));
                   }
                   changeTarget(searchable
-                    ? targetForSelectedOption(agent, target, option)
-                    : targetForModel(agent, target, option.providerModelId));
+                    ? targetForSelectedOption(agent, target, option, trackSelectionIntent)
+                    : targetForModel(agent, target, option.providerModelId, trackSelectionIntent));
                 }}
               />
             ) : (
@@ -2001,6 +2020,7 @@ export function AgentSelector({
                   agent={agent}
                   target={target}
                   model={selectedModel}
+                  trackSelectionIntent={trackSelectionIntent}
                   onChange={changeTarget}
                 />
               ),
@@ -2129,6 +2149,7 @@ export function AgentSelector({
                       agent={agent}
                       target={target}
                       model={selectedModel}
+                      trackSelectionIntent={trackSelectionIntent}
                       onChange={changeTarget}
                     />
                   </>
@@ -2175,7 +2196,7 @@ export function AgentSelector({
                         onTargetsChange(
                           targets.map((item, itemIndex) =>
                             itemIndex === index
-                              ? targetForSelectedOption(agent, item, option)
+                              ? targetForSelectedOption(agent, item, option, trackSelectionIntent)
                               : item,
                           ),
                         );
@@ -2186,6 +2207,7 @@ export function AgentSelector({
                       agent={agent}
                       target={target}
                       model={selectedModel}
+                      trackSelectionIntent={trackSelectionIntent}
                       onChange={(next) =>
                         onTargetsChange(
                           targets.map((item, itemIndex) =>
@@ -2213,7 +2235,7 @@ export function AgentSelector({
                         onTargetsChange(
                           targets.map((item, itemIndex) =>
                             itemIndex === index
-                              ? targetForModel(agent, item, event.target.value)
+                              ? targetForModel(agent, item, event.target.value, trackSelectionIntent)
                               : item,
                           ),
                         )
@@ -2271,6 +2293,7 @@ export function AgentSelector({
                       agent={agent}
                       target={target}
                       model={selectedModel}
+                      trackSelectionIntent={trackSelectionIntent}
                       onChange={(next) =>
                         onTargetsChange(
                           targets.map((item, itemIndex) =>
@@ -2300,7 +2323,7 @@ export function AgentSelector({
                         onTargetsChange(
                           targets.map((item, itemIndex) =>
                             itemIndex === index
-                              ? targetForModel(agent, item, event.target.value)
+                              ? targetForModel(agent, item, event.target.value, trackSelectionIntent)
                               : item,
                           ),
                         )
@@ -2339,6 +2362,7 @@ export function AgentSelector({
                       agent={agent}
                       target={target}
                       model={selfHostedTarget ? selectedModel : undefined}
+                      trackSelectionIntent={trackSelectionIntent}
                       onChange={(next) =>
                         onTargetsChange(
                           targets.map((item, itemIndex) =>

@@ -589,6 +589,9 @@ export interface LaunchOption {
   readonly gatewayProviders?: readonly string[];
 }
 
+/** Deliberate fields selectable in package (`start.sh`) runs. */
+export type PackageSelectedField = "model" | "reasoning";
+
 /** One ordered browser intent. Credential fields are metadata identity only. */
 export interface RunTargetSelection {
   readonly harness: string;
@@ -610,6 +613,8 @@ export interface RunTargetSelection {
   readonly compaction?: boolean;
   /** A join to a campaign locked at the CLI's default effort: it names no level. */
   readonly keepsDefaultEffort?: boolean;
+  /** Package-only deliberate selections; absent means nothing was explicitly picked. */
+  readonly selectedFields?: readonly PackageSelectedField[];
 }
 
 /** The releases a harness card may pick, newest first (roster `harness_versions`). */

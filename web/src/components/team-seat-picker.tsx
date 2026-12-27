@@ -88,6 +88,7 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
           unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => chooseTarget(next[0])}
           isLoading={agents.isPending} devUserId={user} credentials={credentials} endpoints={endpoints}
           maxTargets={1} offerCompaction={false} unpickedLogin={strips ? "Task default" : undefined}
+          trackSelectionIntent={strips}
           onLoadAgentModels={strips ? load : agents.loadAgentModels}
           heldAgentModels={strips ? held : agents.heldAgentModels} />
         {!pick && <Button type="button" size="sm" className="justify-self-start"

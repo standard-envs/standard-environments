@@ -170,15 +170,20 @@ it("keeps a picked agent on the package's login until one is picked for it", asy
   // The viewer's own sign-in is not what the package's login is billed to.
   expect(screen.getByRole("combobox", { name: "codex model" })).not.toHaveTextContent("subscription");
   await userEvent.selectOptions(screen.getByLabelText("codex reasoning effort"), "low");
-  expect((await run()).teamSeats).toEqual({ lead: { harness: "codex", providerModelId: "gpt-5", options: { reasoning_effort: "low" } } });
+  expect((await run()).teamSeats).toEqual({
+    lead: { harness: "codex", providerModelId: "gpt-5", options: { reasoning_effort: "low" }, selectedFields: ["reasoning"] },
+  });
 
   await userEvent.selectOptions(route, KEY);
   await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveTextContent("work key"));
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex model" }), "gpt-6");
-  expect((await run()).teamSeats.lead).toMatchObject({ providerModelId: "gpt-6", credentialId: KEY });
+  expect((await run()).teamSeats.lead).toMatchObject({
+    providerModelId: "gpt-6", credentialId: KEY, selectedFields: ["model"],
+  });
 
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex route" }), "Task default");
   expect((await run()).teamSeats.lead).not.toHaveProperty("credentialId");
+  expect((await run()).teamSeats.lead).not.toHaveProperty("selectedFields");
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Task default");
 });
 

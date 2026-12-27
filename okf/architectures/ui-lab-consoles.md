@@ -142,8 +142,16 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   while an agent with a login has no model, or its line is about its effort; the words stand beside Run after the
   agent's name. Its other lines, such as a model list that could not be read, hold nothing, because the launch reads
   that list itself. An agent on the package's own login is not judged. A harness or judge picked before the
-  option went on keeps the login shown beside it, also one the ordinary panel filled in by itself. A harness the viewer
-  has no login for is unavailable, as in an ordinary launch. The panel hides what the launcher could not use:
+  option went on keeps the login shown beside it, also one the ordinary panel filled in by itself. In `start.sh` mode,
+  `TeamSeatPicker` turns on `trackSelectionIntent` so deliberate model (`targetForModel`, `targetForSelectedOption`)
+  and reasoning-effort (`LaunchOptionControls`) edits record `selectedFields` (`"model"`, `"reasoning"`), carried
+  through `startShChoices` while the corresponding value stays present. Autofill (`targetFor`, `targetsOnListedModels`,
+  `withFixedLaunchOptions`), route resets (`pickRoute`, `targetForByokRoute`, `targetForCredential`, `chooseTarget`),
+  harness switches, and `Use task default` leave or clear those markers. When a package start is requested,
+  `startShBody` (`web/src/data/client.ts`) derives optional `start_sh.selected_fields` from `input.teamSeats` through
+  `startShSelectedFields` and omits empty seats and the field itself on ordinary runs; values stay only in `team_lineup`
+  (`wireLineup`). A harness the viewer has no login for is unavailable, as in an ordinary launch. The panel hides what
+  the launcher could not use:
   - every launch option but effort and the platform-funded and self-hosted routes (`startShRow`);
   - for an agent, each login absent from `GET /tasks/{id}/start-env` for its CLI. A saved gateway
     key is offered for a declared seat in `gateway_seats` when the CLI is in the key's `gateway_clis`.
