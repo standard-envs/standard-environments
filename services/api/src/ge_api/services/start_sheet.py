@@ -37,6 +37,7 @@ from ge_api.services.sandbox import (
 )
 from ge_api.services.task_runtime import _has_team, inspect_image_references
 from ge_api.services.team_submission import unusable_team_fields
+from ge_cli_core.harbor.task_identity import qualified_upload_toml
 from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_cli_core.repo_manifest import LAUNCHER, LAUNCHER_LINE
 from ge_cli_core.task_layout import feeds_verifier, step_verifier_separate
@@ -172,7 +173,7 @@ async def unsent_sheet(
         root = ManifestPath(ManifestTree(sent.entries, files), "")
         named = await asyncio.to_thread(named_files, files)
         empty = sorted(name for name in named if files.get(name) == b"")
-        return await start_sheet(session, user_id, root), empty
+        return await start_sheet(session, user_id, root, uploader_id=user_id), empty
     except Exception as exc:
         return _unread(type(exc).__name__), []
 
@@ -185,10 +186,14 @@ def _unread(error: str) -> list[StartLine]:
 
 
 async def start_sheet(
-    session: AsyncSession, user_id: str, root: TaskPath
+    session: AsyncSession,
+    user_id: str,
+    root: TaskPath,
+    *,
+    uploader_id: str | None = None,
 ) -> list[StartLine]:
     """The sheet of the task at *root*; key state is *user_id*'s own."""
-    files = await asyncio.to_thread(_read, root)
+    files = await asyncio.to_thread(_read, root, uploader_id=uploader_id)
     published: list[StartLine] = []
     if files.local_images:
         # Review finding shown invalid (pass the task's id): both site launch paths
@@ -216,11 +221,17 @@ def _line(heading: str, text: str, fix: str | None = None) -> StartLine:
     return StartLine(heading=heading, text=text, fix=fix)
 
 
-def _read(root: TaskPath) -> _Files:
+def _read(root: TaskPath, *, uploader_id: str | None = None) -> _Files:
     """Everything the task's files say; CPU-bound, so callers run it in a thread."""
     launcher = (root / LAUNCHER / "start.sh").is_file()
     try:
-        text = (root / "task.toml").read_text(encoding="utf-8")
+        declaration = root / "task.toml"
+        if uploader_id is not None:
+            original = declaration.read_bytes()
+            qualified = qualified_upload_toml(original, uploader_id)
+            if qualified != original:
+                declaration.write_bytes(qualified)
+        text = declaration.read_text(encoding="utf-8")
         raw = tomllib.loads(text)
         config = TaskConfig.model_validate(raw)
     except ValueError as exc:

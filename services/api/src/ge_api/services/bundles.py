@@ -84,6 +84,7 @@ from ge_api.services.task_taxonomy import (
 )
 from ge_cli_core.harbor.publishable_files import ROOT_FILES, HarborIgnore
 from ge_cli_core.harbor.scaffold import instruction_has_canary
+from ge_cli_core.harbor.task_identity import qualified_upload_toml
 from ge_cli_core.harbor.task_instruction import (
     ROOT_INSTRUCTION,
     has_required_instruction,
@@ -821,10 +822,13 @@ async def _store_plugin_version(
 ) -> StoredObject:
     """Store a changed declaration and its manifest, reusing every plugin file."""
     task = opened.files["task.toml"]
-    versioned = await asyncio.to_thread(version_plugins, task, opened.entries)
+    declaration = opened.root / "task.toml"
+    versioned = await asyncio.to_thread(
+        version_plugins, declaration.read_bytes(), opened.entries
+    )
     if versioned == task:
         return stored
-    (opened.root / "task.toml").write_bytes(versioned)
+    declaration.write_bytes(versioned)
     derived, _ = await derive_bundle(
         storage, opened.entries, opened.changes(), newly_stored=newly_stored
     )
@@ -924,6 +928,7 @@ async def prepare_stored_bundle(
     *,
     unpacked_bytes: int,
     review: ReviewSettings | None = None,
+    uploader_id: str | None = None,
 ) -> PreparedBundle:
     """Parse and hash a bundle already stored as a layer manifest, reading only
     `PARSE_FILES` (and the Dockerfiles its compose names) into memory."""
@@ -933,6 +938,18 @@ async def prepare_stored_bundle(
     )
     try:
         async with parse_view(storage, manifest_digest) as opened:
+            if (
+                uploader_id is not None
+                and (raw := opened.files.get("task.toml")) is not None
+            ):
+                try:
+                    qualified = await asyncio.to_thread(
+                        qualified_upload_toml, raw, uploader_id
+                    )
+                except ValueError as exc:
+                    raise BundleError(f"invalid task.toml: {exc}") from exc
+                if qualified != raw:
+                    (opened.root / "task.toml").write_bytes(qualified)
             metadata = await parse_bundle_off_loop(opened.root, review=review)
             stored = await _store_plugin_version(storage, opened, stored)
             digest = harbor_content_digest(opened.root)

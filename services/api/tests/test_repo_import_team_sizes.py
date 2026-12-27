@@ -19,10 +19,17 @@ from ge_core.bundle import read_bundle_files
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["team", "team-package"])
-@pytest.mark.parametrize("size", [1, 2, 11, 40])
+@pytest.mark.parametrize(
+    ("kind", "size", "bare"),
+    [
+        (kind, size, False)
+        for kind in ("team", "team-package")
+        for size in (1, 2, 11, 40)
+    ]
+    + [("team", 2, True), ("team-package", 2, True)],
+)
 async def test_a_team_of_any_size_is_imported_as_written(
-    tmp_path: Path, kind: str, size: int
+    tmp_path: Path, kind: str, size: int, bare: bool
 ) -> None:
     """The stored task.toml holds every agent and lead its author wrote."""
     lines = ["", "[metadata.team]", f'ends_when = ["bee-{size - 1}"]']
@@ -31,7 +38,11 @@ async def test_a_team_of_any_size_is_imported_as_written(
         lines += ['model = "sol"', 'command = "codex --model {model}"']
     files = task_files(tmp_path, {})
     files["task.toml"] += "\n".join(lines).encode()
+    if bare:
+        files["task.toml"] = files["task.toml"].replace(b'"acme/demo"', b'"demo"')
     written = tomllib.loads(files["task.toml"].decode())
+    if bare:
+        written["task"]["name"] = "user-owner/demo"
     if kind == "team-package":
         files = {f"task/{name}": data for name, data in files.items()}
         files["start.sh"] = b"start\n"

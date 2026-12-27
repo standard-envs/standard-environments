@@ -133,7 +133,10 @@ async def ingest(
         )
         await check_upload_secrets(storage, streamed, allow=allow or ())
         prepared = await prepare_stored_bundle(
-            storage, streamed.manifest.digest, unpacked_bytes=streamed.unpacked_bytes
+            storage,
+            streamed.manifest.digest,
+            unpacked_bytes=streamed.unpacked_bytes,
+            uploader_id=principal.user_id,
         )
         result = await index_prepared_bundle(session, principal, prepared)
         if result.created:

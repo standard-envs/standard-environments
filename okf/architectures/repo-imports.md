@@ -131,6 +131,10 @@ mapping on a new version. It uses the row's UUID and final archive address. An i
 mapping leaves the version unbound. A reused version keeps its existing registration.
 [ADR-0105](../adrs/adr-0105-register-authored-launcher-inputs.md) describes registration.
 
+A folder with a bare `[task].name` is stored under the repository source owner's
+user ID. The import uses the same declaration and content digest as a push
+authenticated as that owner with the same files and modes.
+
 The task page offers to run a stored package's own `start.sh` (STA-1585). It asks
 `GET /tasks/{task_id}/start-env`, only when the viewer added the version, and shows the
 option when that answers. `read_start_env` answers 404 for a version the viewer cannot

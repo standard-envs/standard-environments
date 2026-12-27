@@ -59,6 +59,11 @@ A task's identity is `org/name`, and `org` is the group whose members may publis
 
 > **Task org vs billing organization:** Task orgs (`orgs`, `org_members`, `/orgs`) govern only who may publish under a task's `org/name` namespace. Billing **organizations** (`organizations`, `organization_members`, `okf/architectures/organizations.md`) are a separate concept that groups compute spend and memberships across `personal`, `shared`, and `internal` units; the two never share a table, enum, Batch label, ledger prefix, or URL segment.
 
+For an authenticated upload, a bare `[task].name` uses the pusher's user ID as
+its task org. A GitHub import uses the repository source owner's user ID.
+The stored declaration and digest use the qualified name. A qualified name
+continues directly to the same publication rules.
+
 ## Who may add a version
 
 `org_refusal` in `services/orgs.py` is the one guard. It returns why a write is refused, or nothing, and each caller raises its own existing error. `org_refusals` gives the same answers for a list of names, in list order. It reads each fact once for the whole list, in one statement for which unversioned names' orgs exist and one for which orgs hold the user (`member_orgs`, which `is_member` also asks) however many orgs the list spans, and it decides nothing after the first refusal, so a name later in the list never claims an org:

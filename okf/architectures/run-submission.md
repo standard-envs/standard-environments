@@ -2434,7 +2434,7 @@ the "timeless language" line is a plugin checklist, not a repo rule. -->
 `se push` uploads through an upload session instead of `POST /bundles`, so no task byte
 crosses the web tier; a task whose file list is over the bridge's 1 MiB cap on that list
 (several thousand files) still goes as one packed `POST /bundles`. `POST /uploads` takes the task's file list (path, sha256, size,
-executable; the `org/name` it pushes; `allow` globs), checks it against the bundle caps and
+executable and optional hints for the task name and allowed globs), checks it against the bundle caps and
 path rules, and records it (`upload_sessions`, `upload_session_files`, 24 hours, at most two
 open per user. At the cap a further open replaces a session with no activity for ten
 minutes, longest idle first, so an interrupted push never locks its owner out; activity is
@@ -2495,8 +2495,12 @@ credential check, parse and index as `POST /bundles`, repointing the pusher's be
 as it does (201, or 200 when already indexed; a repeated finalize answers with the same
 task, size and archive digest, the digest being that of the session's prepared file list, which
 differs from the task's when the task was stored earlier with other file modes).
-If plugin versioning rewrites `task.toml`, finalize saves its prepared digest and
-size on the session file after accounting for the original transfer. The client can still write a staged file while finalize runs, so finalize
+Both upload paths qualify a bare `[task].name` with the authenticated user's ID
+before parsing and hashing the stored declaration. The task name hint at session
+open uses the same default for locating the caller's own earlier versions.
+If qualification or plugin versioning edits `task.toml`, finalize saves its
+prepared digest and size on the session file after accounting for the original
+transfer. The client can still write a staged file while finalize runs, so finalize
 publishes the version it read back and no other (`publish_staged(version=...)`): a file
 written again in between is refused (422) and its digest key is never written. Staged
 copies stay until the task is indexed and are then deleted, so a finalize that failed

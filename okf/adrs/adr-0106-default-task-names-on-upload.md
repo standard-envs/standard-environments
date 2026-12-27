@@ -1,0 +1,31 @@
+---
+type: adr
+title: "ADR-0106: Default bare task names on authenticated uploads"
+description: "Authenticated uploads qualify a bare task name before computing the Harbor digest."
+status: stable
+timestamp: "2026-12-27"
+tags: [adr, tasks, authoring, harbor]
+resource: "packages/ge-cli-core/src/ge_cli_core/harbor/task_identity.py"
+sources:
+  - "packages/ge-cli-core/src/ge_cli_core/harbor/task_identity.py"
+  - "services/api/src/ge_api/services/bundles.py"
+  - "services/api/src/ge_api/services/upload_sessions.py"
+  - "services/api/src/ge_api/services/repo_imports.py"
+  - "cli/src/ge_cli/_push.py"
+related:
+  - "okf/architectures/task-orgs.md"
+  - "okf/architectures/repo-imports.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1735"
+---
+
+An authenticated contributor can upload a task whose `[task].name` is a single name.
+An upload session or packed upload uses the caller's user ID as the org.
+A GitHub import uses the connected repository source's owner ID.
+An explicit `org/name` goes through the same publication permissions as before.
+
+Apply the prefix to the captured `task.toml` before parsing the stored version and
+computing its Harbor digest. The resulting CAS manifest supplies the declaration for
+hosted runs and downloads. A retry uses the same prepared identity.
+For `se push --trust`, the local Harbor gate reads a qualified copy of the checked
+pack. The pusher's files and the repository commit retain their original spelling.
