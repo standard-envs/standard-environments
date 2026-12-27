@@ -834,8 +834,9 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   A selected launcher BYOK seat instead freezes a `seat/` gateway route and projects
   the worker's virtual key into the same private payload. An independently graded
   BYOK launcher holds a grader version without those entries. After agent release,
-  Batch binds that version to the runner and removes the entire old agent secret
-  before starting the grader. An in-place run uses one payload.
+  Batch grants the runner access to the grader secret and removes the entire old
+  agent secret before starting the grader on the pinned version. An in-place run
+  uses one payload.
 - With no usable saved token, or two live rows and no default, that job fails before
   `submit` with `failure_reason = task_secret_missing` and an error naming the
   Settings entry; sibling jobs of a run group launch. Both lanes refuse the same way.

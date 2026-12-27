@@ -3093,7 +3093,18 @@ class GcpBatchRunner:
                 held=True,
             )
             if launcher_names:
-                grader_secret_version = held_version
+                resource, _, version = held_version.rpartition("/versions/")
+                if (
+                    not resource.endswith(f"/secrets/{grader_secret_id}")
+                    or not version.isascii()
+                    or not version.isdecimal()
+                ):
+                    raise ValueError("expected a concrete version of the held secret")
+                # Secret Manager can return a project number for a project ID request.
+                grader_secret_version = (
+                    f"projects/{s.project}/secrets/{grader_secret_id}"
+                    f"/versions/{version}"
+                )
             payload = ungraded
         await self._ensure_secret(
             secret_id,
