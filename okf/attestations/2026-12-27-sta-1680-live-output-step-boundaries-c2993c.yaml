@@ -1,0 +1,7 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "antigravity/sta-1680-live-output-step-boundaries"
+  at: "2026-12-27T04:37:05.932812Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1035-1060 (Live publication from the agent VM) against publisher.py (_tail, _tail_agent) and native_tail.py (CodexNativeTailer.read_position, tail); rest of note not re-read."
+  details: "STA-1680: single-step Codex pending-turn recovery on verifier handoff and final=True"

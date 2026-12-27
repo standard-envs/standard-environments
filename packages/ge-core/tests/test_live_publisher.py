@@ -1941,3 +1941,184 @@ def test_verifier_details_written_by_a_non_root_verifier_user_are_read(
 
     assert read is not None
     assert read[1] == {"recall": {"criteria": []}}
+
+
+def _codex_token_count(total: int, *, timestamp: str = "t2") -> str:
+    """One Codex token_count event closing the preceding assistant turn."""
+    return _event(
+        "event_msg",
+        {
+            "type": "token_count",
+            "info": {
+                "total_token_usage": {
+                    "input_tokens": total,
+                    "output_tokens": 0,
+                    "total_tokens": total,
+                }
+            },
+        },
+        timestamp=timestamp,
+    )
+
+
+@pytest.mark.parametrize(
+    "mode", ["final_same", "final_restarted", "live_same", "live_restarted"]
+)
+def test_single_step_codex_pending_final_and_verifier_transition(
+    tmp_path: Path, mode: str
+) -> None:
+    """Single-step Codex flushes a pending final turn and hands off to verifier."""
+    trial, native = _native_trial(tmp_path)
+    native.write_text(
+        "\n".join(
+            [
+                _event("turn_context", {"model": "gpt-5-mini"}, timestamp="t1"),
+                _message("user", "Single step prompt.\n", timestamp="t1"),
+                _message("assistant", "single complete", timestamp="t2"),
+                _codex_token_count(50, timestamp="t2"),
+                _message("assistant", "single pending final", timestamp="t3"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    job_id = uuid4()
+    publisher = LiveTrialPublisher()
+    publisher.drain(trial, job_id=job_id, agent_name="codex")
+    assert [(s["source"], s["message"]) for s in read_steps(trial)] == [
+        ("user", "Single step prompt.\n"),
+        ("agent", "single complete"),
+    ]
+
+    verifier = trial / "verifier"
+    verifier.mkdir()
+    (verifier / "test-stdout.txt").write_text("single ver ok\n", encoding="utf-8")
+    (verifier / "reward-details.json").write_text(
+        json.dumps(
+            {
+                "quality": {
+                    "kind": "llm",
+                    "status": "scored",
+                    "attempts": 1,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    next_publisher = LiveTrialPublisher() if mode.endswith("restarted") else publisher
+    meta = next_publisher.drain(
+        trial,
+        job_id=job_id,
+        agent_name="codex",
+        final=mode.startswith("final_"),
+    )
+    assert meta.state is LiveStreamState.RUNNING
+    assert [(s["source"], s["message"]) for s in read_steps(trial)] == [
+        ("user", "Single step prompt.\n"),
+        ("agent", "single complete"),
+        ("agent", "single pending final"),
+        ("system", "Verifier started."),
+        ("system", "single ver ok\n"),
+        ("system", "Judge quality scored after 1 attempt (0 retries)."),
+    ]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.source == "verifier/test-stdout.txt"
+
+    _authoritative_trajectory(trial, {"steps": [{"message": "authoritative"}]})
+    trial_id = uuid4()
+    sealed = next_publisher.publish_terminal(
+        trial,
+        job_id=job_id,
+        state=LiveStreamState.COMPLETE,
+        trial_id=trial_id,
+    )
+    assert sealed.state is LiveStreamState.COMPLETE
+    assert sealed.last_step_id == 6
+    after = next_publisher.publish(trial, job_id=job_id, agent_name="codex", final=True)
+    assert after.state is LiveStreamState.COMPLETE
+    assert len(read_steps(trial)) == 6
+
+
+def test_single_step_codex_pending_turn_waits_without_verifier_or_spin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pending Codex turns wait until final without looping when no verifier exists."""
+    trial, native = _native_trial(tmp_path)
+    native.write_text(
+        "\n".join(
+            [
+                _message("user", "Prompt.\n", timestamp="t1"),
+                _message("assistant", "done turn", timestamp="t2"),
+                _codex_token_count(20, timestamp="t2"),
+                _message("assistant", "still pending", timestamp="t3"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    job_id = uuid4()
+    publisher = LiveTrialPublisher()
+    real_publish = publisher.publish
+    calls = 0
+
+    def counted_publish(*args: Any, **kwargs: Any) -> LiveStreamMeta:
+        """Count publish calls inside drain to detect any progress loop."""
+        nonlocal calls
+        calls += 1
+        return real_publish(*args, **kwargs)
+
+    monkeypatch.setattr(publisher, "publish", counted_publish)
+
+    publisher.drain(trial, job_id=job_id, agent_name="codex")
+    assert calls == 2
+    assert [s["message"] for s in read_steps(trial)] == ["Prompt.\n", "done turn"]
+
+    calls = 0
+    publisher.drain(trial, job_id=job_id, agent_name="codex")
+    assert calls == 1
+    assert [s["message"] for s in read_steps(trial)] == ["Prompt.\n", "done turn"]
+
+    calls = 0
+    publisher.drain(trial, job_id=job_id, agent_name="codex", final=True)
+    assert calls <= 3
+    assert [s["message"] for s in read_steps(trial)] == [
+        "Prompt.\n",
+        "done turn",
+        "still pending",
+    ]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.offset == native.stat().st_size
+
+    calls = 0
+    publisher.drain(trial, job_id=job_id, agent_name="codex", final=True)
+    assert calls == 1
+    assert len(read_steps(trial)) == 3
+
+
+def test_single_step_codex_unterminated_final_record_waits_then_flushes_at_final(
+    tmp_path: Path,
+) -> None:
+    """An unterminated final Codex JSON line waits when live and flushes on final."""
+    trial, native = _native_trial(tmp_path)
+    native.write_text(
+        _message("user", "Prompt.\n", timestamp="t1")
+        + "\n"
+        + _message("assistant", "unterminated final", timestamp="t2"),
+        encoding="utf-8",
+    )
+    job_id = uuid4()
+    publisher = LiveTrialPublisher()
+    publisher.drain(trial, job_id=job_id, agent_name="codex")
+    assert [s["message"] for s in read_steps(trial)] == ["Prompt.\n"]
+
+    LiveTrialPublisher().drain(trial, job_id=job_id, agent_name="codex", final=True)
+    assert [s["message"] for s in read_steps(trial)] == [
+        "Prompt.\n",
+        "unterminated final",
+    ]
+    batch = read_latest_step_batch(trial)
+    assert batch is not None
+    assert batch.cursor.offset == native.stat().st_size

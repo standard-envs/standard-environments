@@ -426,7 +426,15 @@ class LiveTrialPublisher:
         )
         # Every byte read but a last record with no end yet counts as exhausted here:
         # once the phase has ended, the fold takes that record as it stands.
-        read_all = agent_result.holds_pending and not agent_result.has_unread_input
+        codex_pos = getattr(self._tailer, "read_position", lambda _: None)(trial)
+        codex_pending = (
+            codex_pos is not None
+            and agent_result.cursor is not None
+            and codex_pos[1] == (agent_result.cursor.device, agent_result.cursor.inode)
+            and codex_pos[2] > agent_result.cursor.offset
+        )
+        pending = agent_result.holds_pending or codex_pending
+        read_all = pending and not agent_result.has_unread_input
         if (
             agent_result.projection.steps
             or (
@@ -445,7 +453,7 @@ class LiveTrialPublisher:
         )
         if verifier_result.cursor is None:
             return agent_result
-        if agent_result.holds_pending:
+        if pending:
             folded = self._tail_agent(
                 trial,
                 agent_name=agent_name,
@@ -478,7 +486,7 @@ class LiveTrialPublisher:
         live_log: str | None = None,
     ) -> NativeTailResult:
         """Tail the *live_log* its task names, else the agent's structured source, else
-        its `agent/<name>.txt`; *final* folds what the agent-txt tail still holds."""
+        its `agent/<name>.txt`; *final* folds what the agent tail still holds."""
         profile = None if live_log else live_profile_for(agent_name)
         if profile is not None and profile.source is LiveSource.SESSIONS_DIR:
             # The rollout tree is the structured source; `agent/<name>.txt` is
@@ -487,7 +495,11 @@ class LiveTrialPublisher:
                 "agent/sessions/"
             ):
                 self._raw_tailer.evict(trial)
-                return self._tailer.tail(trial, last_step_id=last_step_id)
+                return (
+                    self._tailer.tail(trial, last_step_id=last_step_id, final=True)
+                    if final
+                    else self._tailer.tail(trial, last_step_id=last_step_id)
+                )
             if (
                 published is not None
                 and published.cursor.source == f"agent/{agent_log_name(agent_name)}"
@@ -501,7 +513,11 @@ class LiveTrialPublisher:
                     scrub=scrub,
                     final=final,
                 )
-            structured = self._tailer.tail(trial, last_step_id=last_step_id)
+            structured = (
+                self._tailer.tail(trial, last_step_id=last_step_id, final=True)
+                if final
+                else self._tailer.tail(trial, last_step_id=last_step_id)
+            )
             if structured.cursor is not None:
                 self._raw_tailer.evict(trial)
                 return structured
