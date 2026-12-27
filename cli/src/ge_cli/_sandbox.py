@@ -515,21 +515,94 @@ def _report_start(row: dict[str, Any], *, as_json: bool, existing: bool = False)
     return code
 
 
+def _carry_in_parts(path: Path) -> tuple[str, list[str]]:
+    """Split *path* into its anchor and non-empty segments, refusing dirs or empty."""
+    raw = os.fspath(path)
+    seps = (os.sep, os.altsep) if os.altsep else (os.sep,)
+    if not raw or raw.endswith(seps):
+        raise _push.PushRefused(f"{path} is not a regular file")
+    raw_parts = path.parts[1:] if path.is_absolute() else path.parts
+    rest = [part for part in raw_parts if part not in ("", ".")]
+    if not rest or rest[-1] in (".", ".."):
+        raise _push.PushRefused(f"{path} is not a regular file")
+    return (path.anchor if path.is_absolute() else "."), rest
+
+
+def _open_carry_in_posix(path: Path) -> int:
+    """Walk every path component with O_NOFOLLOW so no parent or leaf link resolves."""
+    anchor, rest = _carry_in_parts(path)
+    cloexec = getattr(os, "O_CLOEXEC", 0)
+    dir_only = getattr(os, "O_DIRECTORY", 0)
+    dir_flags = os.O_RDONLY | os.O_NOFOLLOW | dir_only | cloexec
+    leaf_flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_NONBLOCK", 0) | cloexec
+    parent_fd: int | None = None
+    try:
+        parent_fd = os.open(anchor, os.O_RDONLY | dir_only | cloexec)
+        for part in rest[:-1]:
+            next_fd = os.open(part, dir_flags, dir_fd=parent_fd)
+            os.close(parent_fd)
+            parent_fd = next_fd
+        fd = os.open(rest[-1], leaf_flags, dir_fd=parent_fd)
+    except OSError as exc:
+        raise _push.PushRefused(f"{path} is not a regular file") from exc
+    finally:
+        if parent_fd is not None:
+            os.close(parent_fd)
+    return fd
+
+
+def _is_link_or_reparse(st: os.stat_result) -> bool:
+    """Return True when *st* is a symlink or a Windows reparse point."""
+    reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    attrs = getattr(st, "st_file_attributes", 0)
+    return stat.S_ISLNK(st.st_mode) or bool(reparse and (attrs & reparse))
+
+
+def _open_carry_in_windows(path: Path) -> int:
+    """Reject symlinks in every component via lstat, then open and re-verify fstat."""
+    anchor, rest = _carry_in_parts(path)
+    cur = Path(anchor)
+    try:
+        for part in rest[:-1]:
+            cur = cur / part
+            st = os.lstat(cur)
+            if _is_link_or_reparse(st) or not stat.S_ISDIR(st.st_mode):
+                raise _push.PushRefused(f"{path} is not a regular file")
+        leaf = cur / rest[-1]
+        leaf_st = os.lstat(leaf)
+        if _is_link_or_reparse(leaf_st) or not stat.S_ISREG(leaf_st.st_mode):
+            raise _push.PushRefused(f"{path} is not a regular file")
+        fd = os.open(leaf, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    except OSError as exc:
+        raise _push.PushRefused(f"{path} is not a regular file") from exc
+    try:
+        fst = os.fstat(fd)
+        same = not leaf_st.st_ino or (
+            fst.st_ino == leaf_st.st_ino and fst.st_dev == leaf_st.st_dev
+        )
+        if not stat.S_ISREG(fst.st_mode) or not same:
+            raise _push.PushRefused(f"{path} is not a regular file")
+    except Exception:
+        os.close(fd)
+        raise
+    return fd
+
+
 @contextmanager
 def _open_carry_in(path: Path | None) -> Iterator[IO[bytes] | None]:
     """Open *path* before launch and keep that descriptor until upload finishes."""
     if path is None:
         yield None
         return
-    # No follow and no block: a symlink is refused, and a FIFO cannot hang this.
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except OSError as exc:
-        raise _push.PushRefused(f"{path} is not a regular file") from exc
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
-        raise _push.PushRefused(f"{path} is not a regular file")
-    os.set_blocking(fd, True)
+    if hasattr(os, "O_NOFOLLOW"):
+        fd = _open_carry_in_posix(path)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            os.close(fd)
+            raise _push.PushRefused(f"{path} is not a regular file")
+        if hasattr(os, "O_NONBLOCK") and hasattr(os, "set_blocking"):
+            os.set_blocking(fd, True)
+    else:
+        fd = _open_carry_in_windows(path)
     with os.fdopen(fd, "rb") as handle:
         yield handle
 

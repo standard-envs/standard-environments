@@ -184,8 +184,10 @@ organization, the caller's own keys that the file names are confirmed once befor
 anything is built; with no terminal the command exits 2 and prints every
 `--secret` to add. `--on-timeout stop|delete` on either is sent only when given,
 so the setup's own choice stands without it. `--carry-in FILE` on either opens
-that file without following a link, refuses anything but a regular file, sends
-`wait_for_carry_in: true` and streams
+that file without following a symlink in any path component (descriptor walk
+with `O_NOFOLLOW` on POSIX; per-component `lstat` plus post-open `fstat`
+identity check when `O_NOFOLLOW` is absent on Windows), refuses anything but a
+regular file, sends `wait_for_carry_in: true` and streams
 its bytes to `POST /sandboxes/{id}/carry-in` before the start is followed; a
 missing file, a path that is not a regular file, or an unreadable one exits 2
 before any call. A failed, interrupted or unreadable upload exits 2 (3 when the

@@ -3916,6 +3916,86 @@ def test_carry_in_symlink_is_refused_before_any_call(
     assert "do-not-upload" not in res.output
 
 
+def test_carry_in_intermediate_symlink_is_refused_before_any_call(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A symlink in any parent directory component is refused before any HTTP call."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "environ"
+    secret.write_bytes(b"SENSITIVE=secret-value")
+    repo_dir = tmp_path / "repo"
+    repo_dir.mkdir()
+    (repo_dir / "proc").symlink_to(outside)
+
+    # Both absolute and relative paths through the intermediate symlink must fail.
+    abs_target = repo_dir / "proc" / "environ"
+    res_abs = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(abs_target)]
+    )
+    assert res_abs.exit_code == 2, res_abs.output
+    assert "not a regular file" in res_abs.stderr
+    assert server.paths == []
+    assert "secret-value" not in res_abs.output
+
+    monkeypatch.chdir(tmp_path)
+    res_rel = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", "repo/proc/environ"]
+    )
+    assert res_rel.exit_code == 2, res_rel.output
+    assert "not a regular file" in res_rel.stderr
+    assert server.paths == []
+    assert "secret-value" not in res_rel.output
+
+
+def test_carry_in_windows_fallback_opens_regular_file_and_refuses_symlinks(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without POSIX O_NOFOLLOW (Windows), regular files upload and symlinks fail."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.bin"
+    secret.write_bytes(b"windows-secret")
+    link_dir = tmp_path / "linkdir"
+    link_dir.symlink_to(outside)
+    leaf_link = tmp_path / "leaf.link"
+    leaf_link.symlink_to(secret)
+    regular = tmp_path / "ok.bin"
+    regular.write_bytes(b"windows-ok")
+
+    # Direct check with every POSIX-only os attribute absent (as on Windows).
+    with monkeypatch.context() as win:
+        for attr in ("O_NOFOLLOW", "O_NONBLOCK", "O_DIRECTORY", "set_blocking"):
+            win.delattr(os, attr, raising=False)
+        for bad in (leaf_link, link_dir / "secret.bin"):
+            with (
+                pytest.raises(_push.PushRefused, match="not a regular file"),
+                _sandbox._open_carry_in(bad),
+            ):
+                pass
+        with _sandbox._open_carry_in(regular) as handle:
+            assert handle is not None
+            assert handle.read() == b"windows-ok"
+
+    # End-to-end CLI check with O_NOFOLLOW absent so `_open_carry_in_windows` runs.
+    monkeypatch.delattr(os, "O_NOFOLLOW", raising=False)
+    for bad in (leaf_link, link_dir / "secret.bin"):
+        res_bad = CliRunner().invoke(
+            app, ["sandbox", "create", str(folder), "--carry-in", str(bad)]
+        )
+        assert res_bad.exit_code == 2, res_bad.output
+        assert "not a regular file" in res_bad.stderr
+        assert server.paths == []
+
+    res_ok = CliRunner().invoke(
+        app, ["sandbox", "create", str(folder), "--carry-in", str(regular)]
+    )
+    assert res_ok.exit_code == 0, res_ok.output
+    assert server.carry_in_calls == [(b"windows-ok", "application/octet-stream")]
+
+
 def test_carry_in_file_is_closed_before_the_start_is_followed(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3928,7 +4008,7 @@ def test_carry_in_file_is_closed_before_the_start_is_followed(
     def _open(file: Any, flags: int, *args: Any, **kwargs: Any) -> int:
         """Remember the carry-in descriptor and open every other path normally."""
         fd = real_open(file, flags, *args, **kwargs)
-        if Path(file) == carry:
+        if Path(file) == carry or (file == carry.name and "dir_fd" in kwargs):
             opened.append(fd)
         return fd
 

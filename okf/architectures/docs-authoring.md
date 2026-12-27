@@ -779,11 +779,12 @@ discovery, duplicate handling, version labels and the private trial links.
 The Agent Control Plane guide (`sandboxes`, `docs_seed/sandboxes.json`, position 10)
 covers what a sandbox is, its sizes, the `se sandbox` check, create, run, attach,
 inspect, ls, ttl, stop, resume, cp, rm, ssh, exec, files, secret, setup, mcp, schedule
-and build commands, the network and privileged options, the `on_timeout` choice and
+and build commands, carrying a file in (`--carry-in FILE`), the network and privileged
+options, the `on_timeout` choice and
 expiry and save behavior, the site's launch form, browser terminal, triggers, Schedules
 tab and its CLI commands, Setups tab and builds, and lost-machine row, as the CLI, the
 sandbox routes and the pages do today. It says that the data a sandbox sends is charged
 and where the price of a GiB is shown. It names no price, machine type, region, private
-repository or ticket, and leaves out the MCP tab page, ports, making or editing a setup
-on the site, and carry-in. Import adds it as a private draft (`import_guides` in
+repository or ticket, and leaves out the MCP tab page, ports, and making or editing a
+setup on the site. Import adds it as a private draft (`import_guides` in
 services/api/src/ge_api/services/docs_seed.py).
