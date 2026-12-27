@@ -107,7 +107,8 @@ def _identity_probe_script(audience: str) -> str:
             "import json, sys, urllib.error, urllib.parse, urllib.request",
             f"aud = {audience.rstrip('/')!r}",
             f"url = {url!r}",
-            f"meta = {meta_url!r} + '?audience=' + urllib.parse.quote(aud, safe='')",
+            f"meta = {meta_url!r} + '?audience='"
+            " + urllib.parse.quote(aud, safe='') + '&format=full'",
             "req = urllib.request.Request(meta, headers={'Metadata-Flavor': 'Google'})",
             "with urllib.request.urlopen(req, timeout=15) as resp:",
             "    token = resp.read().decode('utf-8').strip()",
