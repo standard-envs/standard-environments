@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+IDENTITY_PROBE_USER_AGENT = "se-sandbox-gateway-deploy/1.0"
 INSTANCE_PREFIX = "se-gateway-"
 PROBE_SANDBOX_ID = "00000000-0000-0000-0000-000000000000"
 RETRY_BACKOFF_SECONDS = (5, 10, 20, 30)
@@ -117,6 +118,7 @@ def _identity_probe_script(audience: str) -> str:
             "    headers={",
             "        'Authorization': 'Bearer ' + token,",
             "        'Content-Type': 'application/json',",
+            f"        'User-Agent': {IDENTITY_PROBE_USER_AGENT!r},",
             "    },",
             ")",
             "try:",

@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import subprocess
+import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -850,3 +851,61 @@ def test_every_ssh_call_passes_deployer_account() -> None:
     assert any("/admin/wait-healthy" in cmd for cmd in commands)
     assert "sudo -n docker kill --signal=USR1 sandbox-gateway" in commands
     assert all(f"--account={DEPLOYER}" in args for args in ssh_calls)
+
+
+def test_identity_probe_script_sends_explicit_user_agent(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Generated identity probe sends the explicit User-Agent header on POST."""
+    mod = _load()
+    seen: list[tuple[urllib.request.Request, float | None]] = []
+
+    class _FakeResponse:
+        """Minimal context-managed response returned by fake urlopen."""
+
+        def __init__(self, payload: bytes, status: int = 200) -> None:
+            """Store fake response bytes and HTTP status code."""
+            self._payload = payload
+            self.status = status
+
+        def __enter__(self) -> _FakeResponse:
+            """Return self as the context manager value."""
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            """No-op context exit for fake response."""
+
+        def read(self) -> bytes:
+            """Return the stored fake response payload."""
+            return self._payload
+
+    def fake_urlopen(
+        req: urllib.request.Request, timeout: float | None = None
+    ) -> _FakeResponse:
+        """Capture outbound requests and return canned metadata and API replies."""
+        seen.append((req, timeout))
+        if "metadata.google.internal" in req.full_url:
+            return _FakeResponse(b"fake-id-token\n")
+        return _FakeResponse(b"[]", status=200)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    script = mod._identity_probe_script(AUDIENCE)
+
+    exec(compile(script, "<identity-probe>", "exec"), {})
+
+    assert len(seen) == 2
+    meta_req, meta_timeout = seen[0]
+    assert meta_req.get_header("Metadata-flavor") == "Google"
+    assert meta_timeout == 15
+    probe_req, probe_timeout = seen[1]
+    assert (
+        probe_req.full_url == f"{AUDIENCE}/api/internal/sandbox-gateway/access-changes"
+    )
+    assert probe_req.get_method() == "POST"
+    assert probe_req.data == b"[]"
+    assert probe_req.get_header("Authorization") == "Bearer fake-id-token"
+    assert probe_req.get_header("Content-type") == "application/json"
+    assert probe_req.get_header("User-agent") == "se-sandbox-gateway-deploy/1.0"
+    assert mod.IDENTITY_PROBE_USER_AGENT == "se-sandbox-gateway-deploy/1.0"
+    assert probe_timeout == 30
+    assert capsys.readouterr().out == "ok\n"
