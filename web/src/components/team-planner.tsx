@@ -505,7 +505,7 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
         />
       )}
       <Editor key={id} user={user} members={members} value={choices} change={update} refusals={refusals}
-        keys={confirmed?.tasks[id]?.seat_keys} offer={offer}
+        keys={confirmed && (confirmed.tasks[id]?.seat_keys ?? {})} initialKeys={offer ? undefined : plans[id]?.seat_keys} offer={offer}
         credentials={credentials} credentialOptions={credentialOptions} endpoints={endpoints}
         vaultError={Boolean(vault.error)} vaultLoading={vault.isLoading} />
       <TeamModelSettingsPanel
@@ -619,10 +619,15 @@ function description(member: Seat, pick?: SeatPick, key?: SeatKey, endpoints: re
     const level = unnamed && !effort ? null : seatEffortLabel(member.cli, effort);
     return [pick.harness, servedLabel ?? pick.providerModelId, level].filter(Boolean).join(" · ");
   }
+  return [member.cli, member.model, authoredEffort(member, key)].filter(Boolean).join(" · ");
+}
+
+/** Use the launch's resolved effort when available, including a CLI default. */
+function authoredEffort(member: Seat, key?: SeatKey) {
   const effort = key?.id ? key.effort : member.reasoning;
   // Only the launch's check finds a level written into the model's name, so none is claimed before it.
   const unread = !key?.id && !effort && member.model_in_command && !member.reasoning_in_command;
-  return [member.cli, member.model, !unread && seatEffortLabel(member.cli, effort)].filter(Boolean).join(" · ");
+  return unread ? undefined : seatEffortLabel(member.cli, effort);
 }
 
 /** The server a self-hosted pick runs on, which its seat names where another names a key. */
@@ -715,9 +720,9 @@ function SeatRefusal({ text }: { text?: string | null }) {
 }
 
 /** Keep the whole roster visible while editing just one member. */
-function Editor({ user, members, value, change, refusals, keys, offer, credentials, credentialOptions, endpoints, vaultError, vaultLoading }: {
+function Editor({ user, members, value, change, refusals, keys, initialKeys, offer, credentials, credentialOptions, endpoints, vaultError, vaultLoading }: {
   user: string; members: Seat[]; value: Choices; change: (next: Choices) => void;
-  refusals: Refusals; keys?: Record<string, SeatKey>;
+  refusals: Refusals; keys?: Record<string, SeatKey>; initialKeys?: Record<string, SeatKey>;
   /** Set for a start.sh run, whose agents keep their package's login and effort until one is picked. */
   offer?: StartSh["offer"];
   credentials?: readonly Credential[]; credentialOptions?: readonly CredentialOption[]; endpoints?: readonly ModelEndpoint[];
@@ -728,7 +733,9 @@ function Editor({ user, members, value, change, refusals, keys, offer, credentia
   const seats = value.seats ?? {};
   const credentialPrefix = useId();
   const saved = new Map(credentials?.map((item) => [item.id, item]));
-  const pickedHarness = active && Object.hasOwn(seats, active.name) && "harness" in seats[active.name];
+  const pick = active && pickOf(value, active.name);
+  const resolved = active && (pick ? keys : keys ?? initialKeys)?.[active.name];
+  const taskDefault = active && pick ? initialKeys?.[active.name] : resolved;
 
   /** Only explicit picks travel with the plan. */
   function edit(name: string, pick?: SeatPick) {
@@ -779,17 +786,12 @@ function Editor({ user, members, value, change, refusals, keys, offer, credentia
         })}
       </div>
       {active && <div className="grid min-w-0 gap-4 rounded border border-border bg-elev/30 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h4 className="break-all text-sm font-semibold">{active.name}</h4>
-          <Button size="sm" type="button" disabled={!Object.hasOwn(seats, active.name)}
-            onClick={() => edit(active.name)}>Use task default</Button>
-        </div>
-        <div className="break-all font-mono text-xs text-muted">Task default · {description(active, undefined, pickedHarness ? undefined : keys?.[active.name])}</div>
-        <TeamSeatPicker key={active.name} user={user} credentials={credentials}
+        <TeamSeatPicker key={active.name} user={user} credentials={credentials} seat={active}
+          defaultDescription={description(active, undefined, pick && "harness" in pick ? undefined : taskDefault)}
+          effort={authoredEffort(active, resolved)} resolvedId={resolved?.id}
           credentialOptions={credentialOptions}
           endpoints={endpoints} vaultError={vaultError}
-          pick={Object.hasOwn(seats, active.name) ? seats[active.name] : undefined}
-          startSh={offer && { seat: active, offer }}
+          pick={pick} offer={offer}
           change={(pick) => edit(active.name, pick)} />
       </div>}
     </div>

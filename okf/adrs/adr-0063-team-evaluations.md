@@ -51,6 +51,8 @@ to the task version.
 Treat a lineup as one target. The web editor starts from the task and picks
 one runtime per named seat. A credential reference alone preserves the original
 command. A replacement uses the harness catalog and its supported settings.
+Opening the editor displays the member’s current values without adding a seat
+choice. Browsing replacements keeps the original credential until a pick.
 The roster displays the saved label and provider from the viewer's vault. For a model
 seat with no credential picked it shows the key the preview says the launch would choose.
 A seat that keeps the task's command shows the effort it runs at on its key. Both, and a

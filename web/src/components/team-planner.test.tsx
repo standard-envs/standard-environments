@@ -105,6 +105,11 @@ function setup(tasks = [task], source?: { kind: "custom"; id: string }, live?: Q
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); picker.rows = new Map(); rosterReads.clear(); lanes.state = { ready: true }; });
 
+/** Browse replacement runtimes without committing a pick. */
+function browse() {
+  fireEvent.click(screen.getByRole("button", { name: "Change harness or model" }));
+}
+
 const lacks = "Lab key does not offer vendor/model; pick a model it lists or another key.";
 
 /** A harness on a saved key as `GET /agents` sends it: the key's route lists bare ids, no model objects. */
@@ -123,6 +128,7 @@ it("shows why Run setup refuses a seat's pick on its row and in the preview, and
   picker.rows = new Map([["other", keyed(["vendor/other"])]]);
   setup([task], { kind: "custom", id: "benchmark" });
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   expect(screen.getByLabelText("Configure lead")).toHaveAccessibleDescription(expect.stringContaining(lacks));
   expect(screen.getByLabelText("Configure worker")).not.toHaveTextContent("does not offer");
@@ -135,6 +141,7 @@ it("shows why Run setup refuses a seat's pick on its row and in the preview, and
 it("hands a seat's picker the viewer's own servers", async () => {
   setup();
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  browse();
   expect(screen.getByText("Server studio box")).toBeVisible();
 });
 
@@ -142,6 +149,7 @@ it("names a self-hosted seat's own model and its server on its row and in the pr
   const fetch = setup();
   const row = await screen.findByLabelText("Configure lead");
   fireEvent.click(row);
+  browse();
   fireEvent.click(screen.getByText("Pick self-hosted"));
   expect(within(row).getByText("other · Qwen3-8B-GGUF · default effort")).toBeVisible();
   expect(row).toHaveAccessibleDescription(expect.stringContaining("Unsloth Studio · studio box"));
@@ -155,6 +163,7 @@ it("says nothing about a model a cut roster page does not show", async () => {
   picker.rows = new Map([["other", keyed(["vendor/other"], true)]]);
   setup();
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("does not offer");
 });
@@ -165,6 +174,7 @@ it("re-reads the seats' rows on a listings change with no picker open", async ()
   setup([task], undefined, client);
   const row = await screen.findByLabelText("Configure lead");
   fireEvent.click(row);
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   fireEvent.click(row);
   await waitFor(() => expect(streamSubjects()).toContain("listings:owner"));
@@ -204,15 +214,19 @@ it("starts no roster or catalog read until a seat has a pick, and keeps the open
   const row = await screen.findByLabelText("Configure lead");
   expect([reads.roster.mock.calls.length, reads.catalog.mock.calls.length, rosterReads.size]).toEqual([0, 0, 0]);
   fireEvent.click(row);
+  browse();
   const choose = screen.getByText("Pick alternate");
   expect(rosterReads.size).toBe(0);
   fireEvent.click(choose);
   expect(rosterReads.size).toBe(1);
   expect(row).toHaveTextContent(lacks);
   expect(screen.getByText("Pick alternate")).toBe(choose);
-  fireEvent.click(screen.getByRole("button", { name: "Use task default" }));
+  const reset = screen.getByRole("button", { name: "Use task default" });
+  fireEvent.click(reset);
   expect(row).not.toHaveTextContent("does not offer");
-  expect(screen.getByText("Pick alternate")).toBe(choose);
+  expect(screen.getByText("Use task default")).toBe(reset);
+  expect(screen.getByLabelText("Credential")).toHaveValue("");
+  expect(screen.queryByText("Pick alternate")).toBeNull();
 });
 
 it("reads the roster once for every picked seat of every version", async () => {
@@ -220,6 +234,7 @@ it("reads the roster once for every picked seat of every version", async () => {
   setup(Array.from({ length: 6 }, (_, n) => ({ ...task, id: `v${n}`, title: `Team ${n}` })));
   for (const seat of ["lead", "worker"]) {
     fireEvent.click(await screen.findByLabelText(`Configure ${seat}`));
+    browse();
     fireEvent.click(screen.getByText("Pick alternate"));
   }
   fireEvent.click(screen.getByRole("button", { name: "Apply to 6 matching teams" }));
@@ -240,6 +255,7 @@ it("sends one lookup for six seats on one pick, and keeps its answer through the
   for (const { name } of seats) {
     fireEvent.click(await screen.findByLabelText(`Configure ${name}`));
     vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openrouter", kind: "api_key" }];
+    browse();
     fireEvent.click(screen.getByText("Pick native"));
   }
   expect(search).toHaveBeenCalledTimes(1);
@@ -256,6 +272,7 @@ it("gives each seat its own refusal from the shared roster", async () => {
   setup();
   for (const [seat, choice] of [["lead", "Pick alternate"], ["worker", "Pick listed"]]) {
     fireEvent.click(await screen.findByLabelText(`Configure ${seat}`));
+    browse();
     fireEvent.click(screen.getByText(choice));
   }
   const effort = "other cannot set reasoning effort on this route.";
@@ -269,6 +286,7 @@ it("shows a cut page's other refusals", async () => {
   picker.rows = new Map([["other", keyed(["vendor/model"], true)]]);
   setup();
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent("other cannot set reasoning effort on this route.");
 });
@@ -394,6 +412,7 @@ it("launches the edited seat, judge, rounds and concurrency directly", async () 
     <TeamSetup tasks={[task]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
   </QueryClientProvider>);
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "3" } });
   fireEvent.change(screen.getByLabelText("Max concurrent trials"), { target: { value: "2" } });
@@ -460,6 +479,7 @@ it("opens the exact authored roster and changes one seat without expanding the l
   expect(screen.queryByLabelText("Configure fixed")).toBeNull();
   fireEvent.click(screen.getByLabelText("Configure worker"));
   expect(screen.getAllByText("Download TOML")).toHaveLength(2);
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   expect(screen.queryByText("Download TOML")).toBeNull();
   fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "3" } });
@@ -474,6 +494,7 @@ it("opens the exact authored roster and changes one seat without expanding the l
 it("copies to matching teams and resets one seat independently", async () => {
   const fetch = setup([task, second]);
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   fireEvent.click(screen.getByText("Apply to 2 matching teams"));
   fireEvent.click(screen.getByText("Use task default"));
@@ -495,6 +516,7 @@ it("keeps a task's edited plan when benchmark rows move", async () => {
   );
   const { rerender } = render(view([task, second]));
   fireEvent.click(await screen.findByLabelText("Configure worker"));
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "3" } });
   rerender(view([second, task]));
@@ -503,15 +525,18 @@ it("keeps a task's edited plan when benchmark rows move", async () => {
   expect(screen.getByText("Alpha · v2")).toHaveAttribute("aria-pressed", "true");
 });
 
-it("shows the harness first and clears a command-only credential before switching", async () => {
+it("keeps a custom CLI and its credential until reset even while browsing replacements", async () => {
   const fetch = setup();
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  expect(screen.getByLabelText("CLI")).toHaveValue("cli-one");
+  expect(screen.queryByLabelText("Harness")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  browse();
   expect(screen.getByText("Pick alternate")).toBeVisible();
   expect(screen.queryByLabelText("Credential")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
-  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
-  fireEvent.click(screen.getByRole("button", { name: "Choose another harness" }));
-  expect(screen.queryByLabelText("Credential")).toBeNull();
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Lab key");
+  fireEvent.click(screen.getByText("Use task default"));
+  expect(screen.getByLabelText("Credential")).toHaveValue("");
   expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
   fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "2" } });
   fireEvent.click(screen.getByText("Show details"));
@@ -522,20 +547,17 @@ it("shows the harness first and clears a command-only credential before switchin
 it("keeps the authored harness open when restoring its default credential", async () => {
   setup();
   fireEvent.click(await screen.findByLabelText("Configure lead"));
-  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
   fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
   fireEvent.change(screen.getByLabelText("Credential"), { target: { value: "" } });
   expect(screen.getByLabelText("Credential")).toHaveValue("");
   expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
-  fireEvent.click(screen.getByRole("button", { name: "Choose another harness" }));
+  browse();
   expect(screen.getByText("Pick alternate")).toBeVisible();
 });
 
 it("keeps the authored harness when only the credential changes", async () => {
   const fetch = setup();
   fireEvent.click(await screen.findByLabelText("Configure worker"));
-  expect(screen.queryByRole("combobox", { name: "Credential" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
   expect(screen.queryByText("Pick alternate")).toBeNull();
   const credential = screen.getByRole("combobox", { name: "Credential" });
   expect(credential).toHaveValue("");
@@ -578,6 +600,7 @@ it("names no default effort for a pick Run setup asks a level of, in the editor 
   picker.rows = new Map([["other", tiered()]]);
   setup([task], undefined, undefined, unlevelled);
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  browse();
   fireEvent.click(screen.getByText("Pick unlevelled"));
   const lead = screen.getByLabelText("Configure lead");
   expect(lead).toHaveTextContent(needsLevel);
@@ -595,6 +618,7 @@ it("keeps default effort on a pick refused for another reason", async () => {
   picker.rows = new Map([["other", keyed(["vendor/other"])]]);
   setup([task], undefined, undefined, unlevelled);
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  browse();
   fireEvent.click(screen.getByText("Pick unlevelled"));
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent(lacks);
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent("other · vendor/model · default effort");
@@ -605,6 +629,7 @@ it("keeps default effort where the launch's reason takes the line from Run setup
   const refusal = "a model seat needs a saved credential, and none was picked or could be chosen for it";
   setup([task], undefined, undefined, unlevelled, { lead: { refusal } });
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  browse();
   fireEvent.click(screen.getByText("Pick unlevelled unkeyed"));
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent(needsLevel);
   fireEvent.click(screen.getByText("Show details"));
@@ -618,6 +643,7 @@ it("names the replacement credential when closed and removes it on reset", async
   setup();
   const lead = await screen.findByLabelText("Configure lead");
   fireEvent.click(lead);
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   fireEvent.click(lead);
   expect(lead).toHaveTextContent("Lab key");
@@ -633,7 +659,6 @@ it("links to credential settings when the vault has no usable key", async () => 
   setup();
   vault.credentials = [];
   fireEvent.click(await screen.findByLabelText("Configure lead"));
-  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
   expect(screen.getByRole("link", { name: "Add a credential" })).toHaveAttribute("href", "/settings");
   expect(screen.getByRole("button", { name: "fixed" })).toBeDisabled();
 });
@@ -642,7 +667,6 @@ it("warns when a selected credential stops being usable", async () => {
   setup();
   const lead = await screen.findByLabelText("Configure lead");
   fireEvent.click(lead);
-  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
   fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
   vault.credentials[0].usable = false;
   fireEvent.click(lead);
@@ -766,6 +790,67 @@ it("shows the team machine, peak footprint, and unpriced seats in trial preview"
 const home = { id: "9d0f7a0e-1c55-4a43-9a2f-0f2a9a4b7c61", label: "home", provider: "anthropic", effort: "high", refusal: null };
 const needsKey = "a model seat needs a saved credential, and none was picked or could be chosen for it";
 
+it("opens the resolved member without a pick and sends only the changed credential after browsing replacements", async () => {
+  lanes.supported = true;
+  const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "group" } as runGroups.RunGroup);
+  const lead = { ...member, cli: "claude", harnesses: ["claude-code"], own_command: true, model: "sonnet", reasoning: "medium" };
+  const fetch = setup([task], { kind: "custom", id: "benchmark" }, undefined, [lead], { lead: home });
+  vault.credentials = [
+    { id: home.id, label: "home", usable: true, provider: "anthropic", kind: "api_key" },
+    { id: key, label: "Work", usable: true, provider: "anthropic", kind: "api_key" },
+  ];
+  const row = await screen.findByLabelText("Configure lead");
+  fireEvent.click(row);
+  const credential = screen.getByRole("combobox", { name: "Credential" });
+  expect(credential).toHaveValue(home.id);
+  expect(screen.getByLabelText("Harness")).toHaveValue("claude-code");
+  expect(screen.getByLabelText("Model")).toHaveValue("sonnet");
+  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
+  expect(screen.getByText("Use task default")).toBeDisabled();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.change(credential, { target: { value: key } });
+  fireEvent.click(screen.getByRole("button", { name: "Change harness or model" }));
+  expect(screen.getByText("Pick alternate")).toBeVisible();
+  fireEvent.click(screen.getByText("Keep task harness"));
+  expect(screen.getByLabelText("Credential")).toHaveValue(key);
+  fireEvent.click(row);
+  fireEvent.click(row);
+  expect(screen.getByLabelText("Credential")).toHaveValue(key);
+  fireEvent.click(screen.getByText("Launch"));
+  await screen.findByRole("link", { name: "group" });
+  expect(submit.mock.calls[0][0].run.teamLineup).toEqual({ seats: { lead: { credential_id: key } } });
+  fireEvent.click(screen.getByText("Use task default"));
+  expect(screen.getByLabelText("Credential")).toHaveValue(home.id);
+  expect(screen.getByText("Use task default")).toBeDisabled();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it("uses each task's initial key for the same member name after a sibling edit", async () => {
+  const plan = { members, lineups: "1", trials: "1", experiment: "", compute: null, pricing: null };
+  const work = { ...home, id: key, label: "Work", effort: "low" };
+  vault.credentials = [home, work].map(({ id, label, provider }) => ({ id, label, provider, kind: "api_key", usable: true }));
+  const fetch = vi.fn(async () => Response.json({ trials: "2", tasks: {
+    first: { ...plan, seat_keys: { lead: home } },
+    second: { ...plan, seat_keys: { lead: work } },
+  } }));
+  vi.stubGlobal("fetch", fetch);
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TeamSetup tasks={[task, second]} devUserId="owner">Ordinary</TeamSetup>
+  </QueryClientProvider>);
+  fireEvent.click(await screen.findByLabelText("Configure worker"));
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  for (const [title, expected] of [["Beta · v2", work], ["Alpha · v2", home]] as const) {
+    fireEvent.click(screen.getByText(title));
+    fireEvent.click(screen.getByLabelText("Configure lead"));
+    expect(screen.getByLabelText("Credential")).toHaveValue(expected.id);
+    expect(screen.getByLabelText("Reasoning effort")).toHaveValue(expected.effort);
+    expect(screen.getByText("Use task default")).toBeDisabled();
+  }
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it("names the saved key each untouched seat will use, on its row and in the preview", async () => {
   setup([task], undefined, undefined, members, { lead: home });
   const lead = await screen.findByLabelText("Configure lead");
@@ -776,10 +861,14 @@ it("names the saved key each untouched seat will use, on its row and in the prev
   const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getByText("cli-one · one · high · home · Anthropic")).toBeVisible();
   expect(within(preview).getByText("cli-one · two · high")).toBeVisible();
-  // An edit leaves the preview behind the draft: nothing of it is shown until the next one.
+  // The row hides the stale preview while the editor retains the initial named key.
   fireEvent.click(screen.getByLabelText("Configure worker"));
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   expect(lead).toHaveTextContent("Task default ›");
+  fireEvent.click(lead);
+  expect(screen.getByLabelText("Credential")).toHaveValue(home.id);
+  expect(screen.getByRole("option", { name: "Credential unavailable" })).toBeDisabled();
 });
 
 /** A seat as the preview sends agent9's: its command takes a model and no effort, so the one written is left out. */
@@ -795,11 +884,35 @@ it("shows the effort the launch finds in a model's name, on the row, in the edit
   const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getByText("cli-one · two-high · high · home · Anthropic")).toBeVisible();
   // A harness pick's key says nothing of the command it replaced.
+  browse();
   fireEvent.click(screen.getByText("Pick unkeyed"));
   fireEvent.click(screen.getByText("Show details"));
   await waitFor(() => expect(worker).toHaveTextContent("home · Anthropic ›"));
   expect(worker).toHaveTextContent("other · vendor/model · medium");
   expect(screen.getByText("Task default · cli-one · two-high")).toBeVisible();
+});
+
+it("keeps the task default effort separate from a changed credential's effort", async () => {
+  const fetch = setup([task], undefined, undefined, [levelInModel], { worker: home });
+  vault.credentials.push({ id: home.id, label: home.label, provider: home.provider, kind: "api_key", usable: true });
+  fireEvent.click(await screen.findByLabelText("Configure worker"));
+  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  expect(screen.getByText(/^Task default · /)).toHaveTextContent("cli-one · two-high · high");
+  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("—");
+  expect(fetch).toHaveBeenCalledTimes(1);
+
+  fetch.mockResolvedValueOnce(Response.json({ trials: "1", tasks: { first: {
+    members: [levelInModel], lineups: "1", trials: "1", experiment: "", compute: null, pricing: null,
+    seat_keys: { worker: { id: key, label: "Lab key", provider: "openai", effort: null, refusal: null } },
+  } } }));
+  fireEvent.click(screen.getByText("Show details"));
+  await waitFor(() => expect(screen.getByLabelText("Reasoning effort")).toHaveValue("default effort"));
+  expect(screen.getByText(/^Task default · /)).toHaveTextContent("cli-one · two-high · high");
+  expect(screen.getByLabelText("Credential")).toHaveValue(key);
+  fireEvent.click(screen.getByText("Use task default"));
+  expect(screen.getByLabelText("Credential")).toHaveValue(home.id);
+  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
 });
 
 it("claims no effort for a seat whose command takes none until the launch's check has read it", async () => {
@@ -810,6 +923,8 @@ it("claims no effort for a seat whose command takes none until the launch's chec
 it("says a level the harness cannot take runs at the default effort", async () => {
   setup([task], undefined, undefined, members, { lead: { ...home, effort: null } });
   expect(await screen.findByLabelText("Configure lead")).toHaveTextContent("cli-one · one · default effort");
+  fireEvent.click(screen.getByLabelText("Configure lead"));
+  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("default effort");
 });
 
 it("shows the launch's reason for a seat it would refuse, and still submits", async () => {
@@ -829,8 +944,10 @@ it("shows the launch's reason for a seat it would refuse, and still submits", as
 it("names a picked seat's saved key, and the launch's choice for a pick that names none", async () => {
   setup([task], undefined, undefined, members, { worker: home });
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  browse();
   fireEvent.click(screen.getByText("Pick alternate"));
   fireEvent.click(screen.getByLabelText("Configure worker"));
+  browse();
   fireEvent.click(screen.getByText("Pick unkeyed"));
   expect(screen.getByLabelText("Configure worker")).toHaveTextContent("Harness default ›");
   fireEvent.click(screen.getByText("Show details"));

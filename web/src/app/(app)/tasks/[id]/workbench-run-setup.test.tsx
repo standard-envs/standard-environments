@@ -171,7 +171,6 @@ describe("workbench run actions", () => {
     ] });
     const { taskId, posted, credentialId } = openPackage(["team-harness"]);
     await userEvent.click(await screen.findByLabelText("Configure lead"));
-    await userEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
     expect(screen.queryByText("Preview trials")).toBeNull();
     expect(screen.queryByLabelText("Rounds")).toBeNull();
@@ -189,7 +188,6 @@ describe("workbench run actions", () => {
     const { posted, credentialId } = openPackage(["team-harness"]);
     await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
     await userEvent.click(await screen.findByLabelText("Configure lead"));
-    await userEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
     const run = screen.getByRole("button", { name: "▸ Run start.sh" });
     await waitFor(() => expect(run).toBeEnabled());

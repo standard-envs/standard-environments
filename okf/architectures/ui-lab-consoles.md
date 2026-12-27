@@ -652,9 +652,12 @@ starts a fresh plan. Reordering the same versions keeps edits. Editing the
 plan hides stale counts and downloads.
 The API reports which fields the command uses without exposing its text.
 Each workflow starts with its task defaults. Opening a seat leaves them intact.
-The seat editor opens the ordinary harness selector first. Keep task harness
-opens a credential picker for the original command. Choose another harness
-clears that credential and returns to the harness selector. Each editable row shows the selected credential
+For an authored command the editor shows the harness or CLI, model and effort
+beside a credential picker. An untouched seat uses its initial task and member
+key when another edit hides the preview, except in package mode.
+Changing just the credential keeps the original effort on the Task default
+line when the initial plan resolved it. Change harness
+or model opens the catalog. Keep task harness returns without dropping the login. Each editable row shows the selected credential
 label and provider or the applicable default. An unavailable key stays
 visible. An empty list of usable keys links to Settings. A replacement opens one
 AgentSelector card with the viewer's catalog, model routes and launch options.

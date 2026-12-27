@@ -602,6 +602,7 @@ function renderTeam(tasks = [{ id: TASK_1, title: "Team One", version: 1, tags: 
 /** Open *seat* and select `grok-build` on the given self-hosted route and alias. */
 async function pickSeatModel(seat: string, routeLabel: string, modelAlias: string) {
   fireEvent.click(await screen.findByRole("button", { name: `Configure ${seat}` }));
+  fireEvent.click(screen.getByText("Change harness or model"));
   const harness = await screen.findByRole("combobox", { name: "Harness" });
   fireEvent.change(harness, { target: { value: "grok-build" } });
   const route = await screen.findByRole("combobox", { name: "grok-build route" });
