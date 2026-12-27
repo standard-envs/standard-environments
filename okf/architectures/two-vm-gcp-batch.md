@@ -1039,8 +1039,8 @@ Each wake drains the current bounded transcript input before waiting again; a fu
 read unfinished turn waits for new input rather than repeating projection work.
 An empty exhausted agent source receives one follow-up to select verifier output;
 an empty verifier then waits for its next native change. When verifier output exists
-but the agent-txt tail still holds read lines (a usage waiting for its call, or a turn
-with an unanswered call), that follow-up first folds them into steps as the stored fold
+but the agent tail still holds read lines (a usage waiting for its call, a turn
+with an unanswered call, or a single-step Codex pending turn), that follow-up first folds them into steps as the stored fold
 does, and the poll after it selects verifier output. Phase exit folds them the same
 way with no verifier output: `finish` ticks once more with `final=True`, so held lines
 reach steps before the last push the API builds the final document from. Both folds also
