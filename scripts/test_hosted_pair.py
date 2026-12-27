@@ -16,6 +16,7 @@ ZERO_SHA = "0" * 40
 #: Core source roots placed on MYPYPATH when type-checking the private repo.
 _CORE_MYPY_ROOTS: tuple[str, ...] = (
     "packages/ge-cli-core/src",
+    "packages/ge-cloud-run-identity/src",
     "packages/ge-core/src",
     "services/api/src",
     "services/worker/src",
@@ -24,6 +25,7 @@ _CORE_MYPY_ROOTS: tuple[str, ...] = (
 HOSTED_COUPLED_PREFIXES: tuple[str, ...] = (
     "packages/ge-core/",
     "packages/ge-cli-core/",
+    "packages/ge-cloud-run-identity/",
     "services/api/",
     "services/worker/",
     "services/zero/",
