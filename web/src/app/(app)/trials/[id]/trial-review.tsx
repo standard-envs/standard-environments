@@ -30,6 +30,7 @@ import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { DownloadTrace } from "@/components/download-trace";
+import { StoredLog } from "@/components/live-log";
 import { TeamTranscripts } from "@/components/team-transcripts";
 import { TraceBody } from "@/components/trace-body";
 import { TrialAnalysisControl } from "@/components/trial-analysis-control";
@@ -55,6 +56,7 @@ import { trialReviewLayout } from "@/data/layouts";
 import {
   AGENT_MESSAGE_KINDS,
   fetchTrialTraces,
+  taskLogOf,
   tracesQueryKey,
   type TrialTrace,
 } from "@/data/trial-stream";
@@ -221,6 +223,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
   if (isLoading || (apiTrial && association.isPending)) {
     return <p className="p-4 font-mono text-[11.5px] text-faint">loading trial…</p>;
   }
+  const log = taskLogOf(traces.data);
   const hasSeats = traces.data?.some((row) => seatOfTrace(row.name)) ?? false;
   /** A verifier refusal that blames the task's own reference solution says what that means. */
   const referenceMeaning = referenceFailureMeaning(
@@ -375,6 +378,14 @@ export function TrialReview({ trialId }: { trialId: string }) {
                    where the seats and the hub wrote (`trial_artifacts.agent_phase_source`). */
                 phase={transcript?.agentPhaseFolder ? "agent" : undefined}
               />
+              {log ? (
+                <div className="border-t border-border">
+                  <h3 className="section-label px-3 py-2.5">combined log</h3>
+                  <div className="h-[50vh]">
+                    <StoredLog trialId={trialId} devUserId={identity.userId} name={log.name} />
+                  </div>
+                </div>
+              ) : null}
               {hasSeats ? (
                 <section aria-label="Transcripts" className="border-t border-border">
                   <h3 className="section-label px-3 py-2.5">transcripts</h3>
@@ -393,9 +404,9 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 rows={traces.data?.filter(
                   (row) =>
                     row.kind !== "output-archive" && row.kind !== "output-file" &&
-                    !seatOfTrace(row.name),
+                    row.kind !== "task-log" && !seatOfTrace(row.name),
                 )}
-                shownAbove={hasSeats}
+                shownAbove={hasSeats || log !== undefined}
                 missingSeats={traces.data
                   ? Object.keys(detail.data?.imported?.seats ?? {}).filter(
                       (seat) => !traces.data.some((row) => seatOfTrace(row.name)?.seat === seat),
@@ -539,6 +550,7 @@ const KIND_LABEL: Record<TrialTrace["kind"], string> = {
   "reward-details": "verifier detail",
   "output-archive": "retained output archive",
   "output-file": "retained output",
+  "task-log": "combined log",
 };
 
 /** What a cut row shows: an agent trace loads whole; a retained output its head, any other file its tail. */
@@ -572,7 +584,7 @@ export function Traces({
   rows: readonly TrialTrace[] | undefined;
   /** Seats the import recorded whose `agent/<seat>/trajectory.json` is absent. */
   missingSeats?: readonly string[];
-  /** The page shows the run's agents' transcripts above, so an empty list says nothing. */
+  /** The page shows the run's log or its agents' transcripts, so an empty list says nothing. */
   shownAbove?: boolean;
   isPending: boolean;
   /** Why the list could not be read, when no earlier read of it is shown. */
@@ -584,7 +596,7 @@ export function Traces({
   const [open, setOpen] = useState<string | null>(null);
   const none = (!rows || rows.length === 0) && missingSeats.length === 0;
   // Review finding (this hides a failed read), shown invalid: `error` is set only with nothing
-  // read, when no seat transcript is known, so `shownAbove` is false. A failed re-read keeps
+  // read, when no log or transcript is known, so `shownAbove` is false. A failed re-read keeps
   // everything the page had read, here as in every section.
   if (shownAbove && none) return null;
 

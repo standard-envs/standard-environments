@@ -1,0 +1,91 @@
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:49:43.879900Z"
+  kind: reread
+  status: pass
+  method: "Read Decision, table rows (Which version's name counts, Who may read it, What is masked, What the task page opens on, When the run ends, After the end, A regrade, A run graded on a machine of its own) and What it leaves out against visibility.job_logs_readable_to (L341-346), trial_artifacts.py (_readable_log_trial, _log_trial, trial_task_log, resolve_trial_artifacts, _catalog), routers/trials.py (TaskLogAsked), live-log.tsx (LogOf, StoredLog, StreamedLog), workbench.tsx (regradeFiles, hasLog, opensOnLog), and trial-review.tsx. Publishing and freshness rows were not re-read."
+  details: "STA-1624 part 2: stored combined log reads via task_log=true, original executed version via imported_runs.run_version, non-board run-log ACL (job_logs_readable_to + trial_evidence_allowed) on direct and both regrade legs, 4 MiB preview + Show the whole log."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:49:47.283663Z"
+  kind: reread
+  status: pass
+  method: "Read Live log tab, A team's transcripts, and What a team run shows against live-log.tsx, workbench.tsx, trial-review.tsx, trial-stream.ts, visibility.py (job_logs_readable_to), and trial_artifacts.py (_readable_log_trial, _log_trial, trial_task_log, resolve_trial_artifacts, _catalog). The rest of the note was not re-read."
+  details: "STA-1624 part 2: added What a team run shows table and prose, updated Live log tab and failed team run Retry wait while preserving trial-page autoSelect=false."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:49:49.802179Z"
+  kind: reread
+  status: pass
+  method: "Read The agent phase folder (L1110-1135) against visibility.job_logs_readable_to (L341-346) and trial_artifacts.py (_readable_log_trial, _log_trial, resolve_trial_artifacts). The rest of the note was not re-read."
+  details: "STA-1624 part 2: agent-phase task_log reads require job_logs_readable_to (board=False) and trial_evidence_allowed on direct and both regrade legs."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:49:52.517550Z"
+  kind: reread
+  status: pass
+  method: "Read L95-110 against routers/trials.py (list_trial_artifacts, get_trial_artifact, download_trial_artifact task_log param) and trial_artifacts.py (_catalog). The rest of the note was not re-read."
+  details: "STA-1624 part 2: documented task_log=true opt-in on artifact list, read, and download."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:49:55.073099Z"
+  kind: reread
+  status: pass
+  method: "Read L255-280 against workbench.tsx (opensOnLog, listFirst, retryWaits, initialTabId, reopenKey). The rest of the note was not re-read."
+  details: "STA-1624 part 2: failed run whose task names a log with lines opens on that log, and failed team runs opening on their log hold Retry grading read until file list answers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:49:56.913176Z"
+  kind: reread
+  status: pass
+  method: "Read L530-540 and L715-730 against docs_seed/read-a-trial.json, docs_seed/task-format.json, and docs_seed/workbench.json. The rest of the note was not re-read."
+  details: "STA-1624 part 2: documented task_log=true, Task format trajectory note, Workbench Combined log and 4 MiB truncation, and Read a trial What a team run shows."
+- note: "okf/schemas/task-toml.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:49:58.806702Z"
+  kind: reread
+  status: pass
+  method: "Read Live log paragraph (L131-140) against live-log.tsx (StoredLog), workbench.tsx, and trial-review.tsx. The rest of the note was not re-read."
+  details: "STA-1624 part 2: noted post-run combined log display and linked What a team run shows."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:50:00.686684Z"
+  kind: reread
+  status: pass
+  method: "Read L144-152 against trial-review.tsx and ui-lab-consoles.md#what-a-team-run-shows-and-the-file-each-view-reads. The rest of the note was not re-read."
+  details: "STA-1624 part 2: linked What a team run shows section."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:50:02.531928Z"
+  kind: reread
+  status: pass
+  method: "Read Reading what each agent did (L132-145) against trial-review.tsx and ui-lab-consoles.md#what-a-team-run-shows-and-the-file-each-view-reads. The rest of the note was not re-read."
+  details: "STA-1624 part 2: linked What a team run shows section."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:50:04.395820Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched full body after frontmatter for dataset-loading, agent phase, live_log, combined log, task_log, and job_logs_readable_to; only L259 references dataset-loading-pipeline.md for another passage and zero hits mention agent phase or task logs. The note was not re-read."
+  details: "STA-1624 part 2: dataset-loading-pipeline.md added non-board ACL task_log exception on agent phase folder."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:50:06.450676Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for client.ts, PlatformJob, retry_of_trial_id, retryOfTrialId, and regrade; L694 cites client.ts only for unsloth_studio and regrade hits cover judge routes and load settings, never retry_of_trial_id. The note was not re-read."
+  details: "STA-1624 part 2: client.ts reads existing retry_of_trial_id wire field as PlatformJob.retryOfTrialId."
+- note: "okf/architectures/task-qa.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T07:50:08.544193Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for client.ts, PlatformJob, retry_of_trial_id, retryOfTrialId, and regrade; client.ts appears only in frontmatter sources (L158) and regrade hits (L465-471, L802) cover QA selections/storage, never retry_of_trial_id. The note was not re-read."
+  details: "STA-1624 part 2: client.ts reads existing retry_of_trial_id wire field as PlatformJob.retryOfTrialId."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agent3/sta-1624-stored-log-only"
+  at: "2026-12-27T08:35:01.805976Z"
+  kind: reread
+  status: pass
+  method: "Read L102-106 against services/api/src/ge_api/services/trial_artifacts.py (ResolvedTrialArtifacts.aclose, _attach_task_log, _servable_entry) and services/api/src/ge_api/main.py:689,847 (_lane_output_unavailable). The rest of the note was not re-read."
+  details: "STA-1624 part 2: second-tree LaneOutputUnavailable omits task-log from listings without wrong-tree fallback while direct log reads still raise LaneOutputUnavailable (HTTP 503)."

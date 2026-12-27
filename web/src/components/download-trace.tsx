@@ -12,11 +12,14 @@ export function DownloadTrace({
   name,
   label,
   title,
+  taskLog,
 }: {
   trialId: string;
   name: string;
   label: string;
   title?: string;
+  /** *name* is the log the task names. */
+  taskLog?: boolean;
 }) {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
 
@@ -28,7 +31,7 @@ export function DownloadTrace({
       onClick={async () => {
         setState("busy");
         try {
-          const file = await fetchTrialTraceDownload(trialId, name);
+          const file = await fetchTrialTraceDownload(trialId, name, undefined, { taskLog });
           saveBlob(file.filename, file.blob);
           setState("idle");
         } catch {

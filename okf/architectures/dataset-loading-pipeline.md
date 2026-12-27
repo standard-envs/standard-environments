@@ -1123,7 +1123,11 @@ is a 422, from the routes' `RunFolderPhase` pattern built on `AGENT_PHASE`. A do
 name carries `agent-phase`, because job-level files such as `harbor.log` sit at the same path in
 both trees. Only the run folder's readers (`trial_artifacts.owned_run_folder_trial`:
 `visibility.viewer_owns`) may use it, on the routes and in plugin staging alike, and its files pass
-the same scrubber, which masks the run's exact credentials and then token shapes.
+the same scrubber, which masks the run's exact credentials and then token shapes. The one exception is
+the log a task names: the trace routes read that file from this folder for whoever passes
+`job_logs_readable_to` and `trial_evidence_allowed` on the exact `(job_id, trial_id)` pair (for both the retry and the
+graded or `proven_source_identity`-verified persisted source trial on a regrade, never from retry `external_ref` alone
+and never campaign-board or public-task trace grants; 2026-12-26, STA-1624; "What a team run shows" in [the console note](ui-lab-consoles.md)).
 
 `TrialDetail.agent_phase_folder` is true when the viewer owns the trial, it may be analyzed
 and `agent_phase_source` finds the folder; the trial page and the task workbench's **Outputs**

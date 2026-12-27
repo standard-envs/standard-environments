@@ -338,6 +338,14 @@ def job_readable_to(
     )
 
 
+def job_logs_readable_to(
+    principal: QueryViewer, job_ids: sa.Select[Any]
+) -> sa.ColumnElement[bool]:
+    """Authorize stored run logs by ownership, share or organization only, matching
+    non-board job-log access without campaign-board or public-task trace grants."""
+    return job_readable_to(principal, job_ids, board=False)
+
+
 def _targets_query(viewer: QueryViewer, tasks: bool, jobs: bool) -> sa.Select[Any]:
     """The tasks in `task_ids` and the runs in `job_ids`, each asked for only when its
     flag is set, whose workbench *viewer* may open."""

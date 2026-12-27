@@ -16,6 +16,7 @@ from ge_api.deps import (
     get_artifact_storage,
     get_current_user,
     get_lane_output_storage,
+    get_object_storage,
     get_original_artifact_storage,
     get_services,
     get_session,
@@ -50,6 +51,7 @@ def _make_app(*, session: Any = None) -> FastAPI:
     app.dependency_overrides[get_current_user] = _user
     app.dependency_overrides[get_session] = _db
     app.dependency_overrides[get_services] = lambda: SimpleNamespace(secrets=None)
+    app.dependency_overrides[get_object_storage] = lambda: None
     app.dependency_overrides[get_artifact_storage] = lambda: None
     app.dependency_overrides[get_original_artifact_storage] = lambda: None
     app.dependency_overrides[get_lane_output_storage] = lambda: None
@@ -424,6 +426,7 @@ async def test_cancelled_queued_trajectory_preview_closes_tree(monkeypatch) -> N
             principal=USER,
             session=SimpleNamespace(close=session_close),  # type: ignore[arg-type]
             services=SimpleNamespace(secrets=None),  # type: ignore[arg-type]
+            storage=None,  # type: ignore[arg-type]
             artifact_storage=None,  # type: ignore[arg-type]
             original_artifact_storage=None,  # type: ignore[arg-type]
             lane_outputs=None,  # type: ignore[arg-type]
