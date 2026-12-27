@@ -345,6 +345,9 @@ The API's lease reaper removes the directory when the node exits.
 2. **Copy-on-Write Task Editing**: When a user modifies a task in the Task Authoring Workbench, the system does not mutate the existing task bundle. Instead, it compiles a new bundle, generates a new SHA-256 digest, and creates a draft revision row in Postgres.
 3. **Deduplication**: Identical files across disparate benchmarks (e.g., shared Python utility scripts or benchmark entrypoint shims) share the same underlying CAS blob, minimizing storage costs.
 
+The optional launcher input declaration lives on the platform's task version row.
+It identifies the exact CAS archive it describes. The archive stays in object storage.
+See [ADR-0103](../adrs/adr-0103-launcher-input-declaration.md) for the storage contract.
 
 Skill2Env generations retain every creation and revalidation receipt, including
 intermediate validations after the portfolio origin selects a newer receipt.
