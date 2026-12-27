@@ -6074,6 +6074,9 @@ class PluginOwnPickWrite(PluginPickWrite):
 
     #: A plugin that declares roles is picked by role name, in `roles` and not above.
     roles: dict[str, PluginPickWrite] = Field(default_factory=dict)
+    #: Per service slot: omitted keeps the choice, null clears it, UUID selects it.
+    #: When supplied, only model roles and access explicitly sent are saved.
+    service_credential_picks: dict[str, UUID | None] = Field(default_factory=dict)
 
 
 class PluginSettingsWrite(PluginOwnPickWrite):
@@ -6120,6 +6123,15 @@ class PluginSignInRead(BaseModel):
     title: str
 
 
+class PluginServiceCredentialRead(BaseModel):
+    """One manifest slot and the vault metadata it accepts."""
+
+    name: str
+    title: str
+    provider: CredentialProvider
+    kinds: list[CredentialKind]
+
+
 class PluginSettingsRead(PluginPickWrite):
     """One shipped plugin with its admin settings."""
 
@@ -6128,6 +6140,9 @@ class PluginSettingsRead(PluginPickWrite):
     launch: PluginLaunch = PluginLaunch.EVERYONE
     #: The plugin's declared roles with their picks; empty for a plugin with one pick.
     roles: list[PluginRoleRead] = Field(default_factory=list)
+    service_credentials: list[PluginServiceCredentialRead] = Field(default_factory=list)
+    #: A saved slot can have a null reference when its credential was deleted.
+    service_credential_picks: dict[str, UUID | None] = Field(default_factory=dict)
 
     plugin: str
     conversational: bool = False

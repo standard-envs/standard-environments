@@ -106,7 +106,12 @@ async def test_the_stored_card_names_every_manifest_fact_rest_answers() -> None:
     rest = settings_router._plugin_read(
         found, None, None, roles=settings_router._role_reads(found, {}, {})
     ).model_dump(mode="json")
-    pick = set(PluginPickWrite.model_fields) | {"gateway", "updated_at", "launch"}
+    pick = set(PluginPickWrite.model_fields) | {
+        "gateway",
+        "updated_at",
+        "launch",
+        "service_credential_picks",
+    }
     assert set(stored) == set(rest) - pick
     assert stored.pop("roles") == [
         {"role": role["role"], "clis": role["clis"]} for role in rest["roles"]

@@ -33,6 +33,7 @@ from ge_core.layer_manifest import (
     LayerEntry,
     encode_layer_manifest,
 )
+from ge_core.models.service_providers import SERVICE_PROVIDERS, ServiceProvider
 from ge_core.pinned_clis import plugin_harnesses
 from ge_core.ports.storage import ObjectStorage
 
@@ -311,6 +312,27 @@ class RoleSpec(_Strict):
         return self
 
 
+class ServiceCredentialSpec(_Strict):
+    """A named slot for one of the owner's vault credentials."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]*$")
+    title: str = Field(min_length=1)
+    service: str
+
+    @field_validator("service")
+    @classmethod
+    def known_service(cls, service: str) -> str:
+        """The slot uses a service registered in the vault."""
+        if service not in SERVICE_PROVIDERS:
+            raise ValueError(f"unknown credential service {service!r}")
+        return service
+
+    @property
+    def provider(self) -> ServiceProvider:
+        """The vault definition for this slot."""
+        return SERVICE_PROVIDERS[self.service]
+
+
 class InstructionSpec(_Strict):
     """The agent's instruction template, and how each target kind is named to it."""
 
@@ -511,6 +533,7 @@ class PluginManifest(_Strict):
     #: Each pick a run makes, in order; the first role's CLI runs the plugin. None
     #: declared is one implicit role (`DEFAULT_ROLE`).
     roles: tuple[RoleSpec, ...] = ()
+    service_credentials: tuple[ServiceCredentialSpec, ...] = ()
     trigger: TriggerSpec | None = None
     slack: SlackSpec | None = None
     sign_ins: tuple[SignInSpec, ...] = ()
@@ -541,6 +564,18 @@ class PluginManifest(_Strict):
             )
         if len(self.roles) != 1 and not (self.own_picks and self.roles):
             raise ValueError("an external plugin has one role: its runner's pick")
+        return self
+
+    @model_validator(mode="after")
+    def declared_service_credentials(self) -> PluginManifest:
+        """Each external own-picks credential slot has its own name."""
+        slots = self.service_credentials
+        if slots and not (self.external and self.own_picks):
+            raise ValueError(
+                "service credentials require an external plugin with own picks"
+            )
+        if len({slot.name for slot in slots}) != len(slots):
+            raise ValueError("service credential slot names must be unique")
         return self
 
     @model_validator(mode="after")

@@ -607,6 +607,8 @@ has one for each harness `plugin_settings` and `plugin_role_settings` name, sinc
 open a shared pick. A card is built from its account's own vault, so a shared pick that names
 another admin's key shows nothing of that key.
 
+A service credential choice is stored in `user_plugin_credentials`. The model-card triggers read `user_plugin_picks`, so a Linear selection does not mark the model cards.
+
 A card's model lists are read from storage, an OpenRouter key's included, so building one asks
 no provider. When a card fails to build, the worker logs the error, stores no card for that
 harness and still writes the verdicts and the other cards; that page reads `GET /agents`. A

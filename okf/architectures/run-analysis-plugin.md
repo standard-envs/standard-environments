@@ -117,6 +117,12 @@ A plugin whose `plugin.toml` says `external = true` runs outside the app. The ap
   For an API key order, an invalid explicit port on the configured gateway URL returns `gateway_required`.
 - **What reads it.** The two pull-request workflows, `code-review.yml` and `open-code-review.yml`, at the start of every review ([the code-review plugin](code-review-plugin.md)).
 
+## Service credentials in Settings (STA-1664)
+
+Workflow refinement offers a **Linear key** slot declared by `[[service_credentials]]` in its manifest. Only external plugins with own picks can declare slots. The service registry supplies each slot's vault provider and kinds. The owner can select a usable matching key or choose **None**. Admins see their own service choices, and other users see the card on Everyone.
+
+`user_plugin_credentials` stores one reference per owner, plugin and slot. Clearing deletes the row. Revocation leaves the reference and removes the key from the live vault. Physical deletion leaves the slot with a null reference. The form shows either saved loss as unavailable until the owner chooses a different key or clears it. [ADR-0103](../adrs/adr-0103-plugin-service-credential-choices.md) records the save and publication contract.
+
 ## Roles (2026-11-08)
 
 A one-shot plugin may declare `[[roles]]` in `plugin.toml`: a name and the harnesses it allows, where none listed means any harness that runs plugins. A conversational plugin may not, since a Task QA session freezes one pick. Each role is picked on its own in Settings → Plugins. On Admins only, `plugin_role_settings` keeps the pick (harness, model, options, credential) keyed (plugin, role), and a plugin with no roles keeps its one pick in `plugin_settings` as the implicit role `default`. On Everyone the same columns are rows of `user_plugin_picks`, keyed (user, plugin, role). Until every role is picked the plugin reads `not_set_up` (Admins only) or `not_picked` (Everyone) and a launch is refused.

@@ -617,7 +617,8 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'analyzeBoards.publicSelection', args: {benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.publicState', args: {benchmarkId, groupId: taskId}}, {name: 'viewer.generation', args: {}},
     {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'apiKeys.runs', args: {prefix: 'key-a'}}, {name: 'gatewayCallDeletions.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}}, {name: 'agentPickCards.own', args: {}},
     {name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}, {name: 'vault.endpoints', args: {}},
-    {name: 'plugins.sources', args: {plugin: 'alert-triage'}}, {name: 'plugins.cards', args: {}}, {name: 'plugins.picks', args: {}}, {name: 'plugins.settings', args: {}}, {name: 'plugins.roleSettings', args: {}},
+    {name: 'plugins.sources', args: {plugin: 'alert-triage'}}, {name: 'plugins.cards', args: {}}, {name: 'plugins.picks', args: {}},
+    {name: 'plugins.serviceCredentials', args: {}}, {name: 'plugins.settings', args: {}}, {name: 'plugins.roleSettings', args: {}},
     {name: 'plugins.runs', args: {plugin: 'run-analysis'}}, {name: 'plugins.conversations', args: {plugin: 'run-analysis'}},
     {name: 'harnesses.catalog', args: {}},
     {name: 'leaderboards.page', args: {benchmarkId}}, {name: 'leaderboards.datasetPage', args: {datasetId: taskId, groupId: deniedId}},
@@ -648,7 +649,8 @@ test('a key taken from the stored list between two transforms is gone from the s
   // The own run-group list uses the viewer's own key. The reads below need no permission keys.
   // The Activity tables filter `owner_key` directly; that test is elsewhere, not an EXISTS on a key table.
   const noKeys = ['viewer.generation', 'viewer.profile', 'apiKeys.own', 'apiKeys.runs', 'gatewayCallDeletions.own', 'repoSources.own', 'repoSources.imports', 'people.names', 'agentVerdicts.list', 'agentPickCards.own',
-    'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks', 'plugins.settings', 'plugins.roleSettings',
+    'vault.credentials', 'vault.options', 'vault.endpoints', 'plugins.sources', 'plugins.cards', 'plugins.picks',
+    'plugins.serviceCredentials', 'plugins.settings', 'plugins.roleSettings',
     'plugins.runs', 'plugins.conversations', 'harnesses.catalog', 'datasets.list', 'datasets.get',
     'datasets.facets', 'datasets.facetSummaries', 'datasets.facetCounts', 'datasets.facetState', 'datasets.searchWord', 'datasets.rounds',
     'organizations.named', 'organizations.github', 'githubOrganizations.own',
@@ -667,7 +669,11 @@ test('a key taken from the stored list between two transforms is gone from the s
   let stored = [...kept, `bench:${benchmarkId}`];
   const viewer = {secret: SECRET, held: /** The list as it is stored when a transform reads it. */ async () => ({keys: stored, role: 'contributor'})};
   const opened = /** The keys each keyed query opens its rows to, in one transform. */ async () =>
-    (await runsAsts(asked, undefined, viewer)).asts.map(ast => {
+    (await runsAsts(asked, undefined, viewer)).asts.map((ast, index) => {
+      if (asked[index]?.name === 'plugins.serviceCredentials') {
+        assert.equal(ast.table, 'user_plugin_credentials');
+        requireScalar(ast, 'user_id', '=', ACCOUNT);
+      }
       const viaExists = keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value);
       if (viaExists.length > 0) return viaExists;
       return ['benchmark_facet_viewer_only_counts', 'analyze_board_keys', 'public_analyze_boards', 'public_analyze_states'].includes(ast.table)
@@ -679,6 +685,10 @@ test('a key taken from the stored list between two transforms is gone from the s
   assert.deepEqual(await opened(), expected(stored));
   stored = kept;
   assert.deepEqual(await opened(), expected(kept));
+  stored = [];
+  const revoked = await handleRequest(request('plugins.serviceCredentials', {}), viewer);
+  assert.equal(revoked.status, 401);
+  assert.deepEqual(await revoked.json(), {error: 'Unauthorized'});
 });
 
 /** Every `run_list_parts` subquery a runs query attaches. */

@@ -8,11 +8,11 @@ import { useIdentity } from "@/lib/identity";
 import { addPendingWrite, applyPending, usePendingWrites, useWriteExpired } from "@/lib/pending-writes";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { zeroQueryStatus } from "@/lib/zero-query";
-import { isZeroRevoked, useZeroPluginCards, useZeroPluginPicks, useZeroPluginRoleSettings, useZeroPluginSettings } from "@/lib/zero-reads";
+import { isZeroRevoked, useZeroPluginCards, useZeroPluginPicks, useZeroPluginRoleSettings, useZeroPluginServiceCredentials, useZeroPluginSettings } from "@/lib/zero-reads";
 import { useZeroRestQuery } from "@/lib/zero-revocation-gate";
 
 import { launchOptionsKey } from "./analyses-client";
-import { harborPickFromRows, pluginCardsFromRows, type PluginRows } from "./plugin-cards-zero";
+import { harborPickFromRows, hasPluginServiceCredentials, pluginCardsFromRows, type PluginRows } from "./plugin-cards-zero";
 import {
   fetchHarborChecksPick,
   fetchOwnPluginPicks,
@@ -47,11 +47,16 @@ const harborWriteKey = (userId: string) => `harbor-checks-pick:${userId}`;
 // Review finding (saving A, B, A inside the replica's lag can show B between the commits), kept: B was saved,
 // and every `lib/pending-writes` consumer matches a replica value this way.
 /** What a save writes, the switch and each pick, to tell its commit from the rows before it. */
-function savedFields(card: PluginPick & Pick<PluginSettings, "launch" | "roles" | "gateway">): string {
+function savedFields(card: PluginPick & Pick<PluginSettings, "launch" | "roles" | "gateway" | "serviceCredentialPicks">): string {
   /** One pick's saved columns and its route, in a fixed order. */
   const fields = (pick: PluginPick & Pick<PluginSettings, "gateway">) =>
     [pick.agent, pick.model, pick.credentialId, pick.pickedModel, pick.gateway ?? null, Object.entries(pick.agentOptions).toSorted()];
-  return JSON.stringify([card.launch, fields(card), (card.roles ?? []).map(/** One role's pick. */ (role) => [role.role, fields(role)])]);
+  return JSON.stringify([
+    card.launch,
+    fields(card),
+    (card.roles ?? []).map(/** One role's pick. */ (role) => [role.role, fields(role)]),
+    Object.entries(card.serviceCredentialPicks ?? {}).toSorted(),
+  ]);
 }
 
 /** *cards* with the saved card in place of its earlier self. */
@@ -126,28 +131,31 @@ function useReplicaOrRest<Data>(
 }
 
 /** Every plugin row the viewer's replica holds, once each read it needs has answered. */
-function usePluginRows(admin: boolean, enabled: boolean): PluginRows | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+function usePluginRows(admin: boolean, enabled: boolean, serviceOwner?: string): PluginRows | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const cards = useZeroPluginCards(enabled);
   const picks = useZeroPluginPicks(enabled);
+  const needsServiceCredentials = !!serviceOwner && Array.isArray(cards) && hasPluginServiceCredentials(cards);
+  const credentials = useZeroPluginServiceCredentials(serviceOwner ?? "", enabled && needsServiceCredentials);
   const settings = useZeroPluginSettings(enabled && admin);
   const roles = useZeroPluginRoleSettings(enabled && admin);
   return useMemo(/** One read REST must answer sends the whole join there. */ () => {
     const shared = admin ? [settings, roles] : [];
-    const reads = [cards, picks, ...shared];
+    const serviceCredentials = needsServiceCredentials ? credentials : NONE;
+    const reads = [cards, picks, serviceCredentials, ...shared];
     const revoked = reads.filter(isZeroRevoked);
     if (revoked.length > 0) return { zeroReadRevokedAt: Math.max(...revoked.map(/** Extract each withdrawal timestamp. */ (item) => item.zeroReadRevokedAt)) };
     if (reads.some(/** Failed or off. */ (read) => !Array.isArray(read) && read !== ZERO_PENDING)) return undefined;
-    if (!Array.isArray(cards) || !Array.isArray(picks)) return ZERO_PENDING;
-    if (!admin) return { cards, picks, settings: NONE, roles: NONE };
-    return Array.isArray(settings) && Array.isArray(roles) ? { cards, picks, settings, roles } : ZERO_PENDING;
-  }, [admin, cards, picks, settings, roles]);
+    if (!Array.isArray(cards) || !Array.isArray(picks) || !Array.isArray(serviceCredentials)) return ZERO_PENDING;
+    if (!admin) return { cards, picks, serviceCredentials, settings: NONE, roles: NONE };
+    return Array.isArray(settings) && Array.isArray(roles) ? { cards, picks, serviceCredentials, settings, roles } : ZERO_PENDING;
+  }, [admin, cards, picks, settings, roles, credentials, needsServiceCredentials]);
 }
 
 /** The plugin cards the viewer is listed; `enabled` false reads nothing yet. */
 export function usePluginCards(enabled = true) {
   const { identity, capabilities } = useIdentity();
   const admin = capabilities.isAdmin;
-  const rows = usePluginRows(admin, enabled);
+  const rows = usePluginRows(admin, enabled, identity.userId);
   const revokedAt = isZeroRevoked(rows) ? rows.zeroReadRevokedAt : undefined;
   const replica = useMemo(/** The cards as REST would answer them. */ () => rows && rows !== ZERO_PENDING && !isZeroRevoked(rows)
     ? pluginCardsFromRows(rows, { userId: identity.userId, admin }) : undefined, [rows, identity.userId, admin]);

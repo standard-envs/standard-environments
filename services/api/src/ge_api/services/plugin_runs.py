@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     PluginSettings,
     SkillOverlay,
     UserCredential,
+    UserPluginCredential,
     UserPluginPick,
 )
 from ge_api.db.tables.task_qa import TaskQaSession
@@ -486,6 +487,28 @@ async def own_plugin_picks(
     return picks
 
 
+async def own_plugin_service_credentials(
+    session: AsyncSession, user_id: str, plugins: Sequence[Plugin]
+) -> dict[str, dict[str, UUID | None]]:
+    """Read this account's references for the cards' current service slots."""
+    slots = {
+        found.name: {slot.name for slot in found.manifest.service_credentials}
+        for found in plugins
+        if found.manifest.service_credentials
+    }
+    picks: dict[str, dict[str, UUID | None]] = {name: {} for name in slots}
+    if slots:
+        for row in await session.scalars(
+            sa.select(UserPluginCredential).where(
+                UserPluginCredential.user_id == user_id,
+                UserPluginCredential.plugin.in_(slots),
+            )
+        ):
+            if row.slot in slots[row.plugin]:
+                picks[row.plugin][row.slot] = row.credential_id
+    return picks
+
+
 async def launch_picks(
     session: AsyncSession,
     found: Plugin,
@@ -723,6 +746,8 @@ async def _checked_picks(
     found: Plugin,
     pick: PluginPick,
     roles: Mapping[str, PluginPick] | None,
+    *,
+    targeted: bool = False,
 ) -> dict[str, PluginPick]:
     """The pick a save names for each role, once each credential is *principal*'s own
     and fits its CLI and role. A plugin with roles takes *roles*; others, *pick*."""
@@ -733,7 +758,8 @@ async def _checked_picks(
         )
     if found.manifest.roles and pick != PluginPick(None, None, None):
         raise PluginRunRefused(f"{found.name} is picked role by role", code="role_pick")
-    given = given or {DEFAULT_ROLE: pick}
+    if not targeted:
+        given = given or {DEFAULT_ROLE: pick}
     for role, saved in given.items():
         credential = None
         if saved.credential_id is not None:
@@ -756,11 +782,15 @@ async def _write_own_picks(
     user_id: str,
     found: Plugin,
     given: Mapping[str, PluginPick],
+    *,
+    replace_all: bool = True,
 ) -> None:
     """Save *given* as *user_id*'s own picks, one row per role of the plugin: an upsert,
     since two first saves have no row to lock."""
     moment = datetime.now(UTC)
     for role in found.role_names:
+        if not replace_all and role not in given:
+            continue
         pick = given.get(role, PluginPick(None, None, None))
         values = {
             "agent": pick.agent,
@@ -780,6 +810,64 @@ async def _write_own_picks(
         )
 
 
+async def _save_service_credential_picks(
+    session: AsyncSession,
+    user_id: str,
+    found: Plugin,
+    picks: Mapping[str, UUID | None],
+) -> None:
+    """Validate the owner's vault choices and write or clear the named slots."""
+    slots = {slot.name: slot.provider for slot in found.manifest.service_credentials}
+    if not slots:
+        raise PluginRunRefused(
+            "this plugin has no service credential slots", code="no_service_slots"
+        )
+    if unknown := sorted(picks.keys() - slots.keys()):
+        raise PluginRunRefused(
+            f"{found.name} has no service credential slot {unknown[0]}",
+            code="unknown_service_slot",
+        )
+    for name, credential_id in picks.items():
+        if credential_id is None:
+            continue
+        credential = await read_credential(
+            session, credential_id=credential_id, user_id=user_id
+        )
+        service = slots[name]
+        if (
+            credential.provider != service.credential_provider
+            or credential.kind not in service.credential_kinds
+            or credential_health(credential) not in RUNNABLE_HEALTH
+        ):
+            raise PluginRunRefused(
+                "choose an available credential for this service",
+                code="service_credential_unavailable",
+            )
+    for name, credential_id in sorted(picks.items()):
+        if credential_id is None:
+            await session.execute(
+                sa.delete(UserPluginCredential).where(
+                    UserPluginCredential.user_id == user_id,
+                    UserPluginCredential.plugin == found.name,
+                    UserPluginCredential.slot == name,
+                )
+            )
+        else:
+            await session.execute(
+                insert(UserPluginCredential)
+                .values(
+                    user_id=user_id,
+                    plugin=found.name,
+                    slot=name,
+                    credential_id=credential_id,
+                )
+                .on_conflict_do_update(
+                    index_elements=["user_id", "plugin", "slot"],
+                    set_={"credential_id": credential_id},
+                )
+            )
+
+
 async def save_own_pick(
     session: AsyncSession,
     principal: Principal,
@@ -787,6 +875,7 @@ async def save_own_pick(
     *,
     pick: PluginPick,
     roles: Mapping[str, PluginPick] | None = None,
+    service_credential_picks: Mapping[str, UUID | None] | None = None,
 ) -> None:
     """Save *principal*'s own pick for a plugin open to everyone, the only kind that
     takes one; each credential must be their own."""
@@ -794,9 +883,19 @@ async def save_own_pick(
     launch = plugin_launch(found, await session.get(PluginSettings, name))
     if (refused := own_pick_refused(launch)) is not None:
         raise refused
-    given = await _checked_picks(session, principal, found, pick, roles)
+    targeted = service_credential_picks is not None
+    given = await _checked_picks(
+        session, principal, found, pick, roles, targeted=targeted
+    )
     refuse_keyless_own_picks(given.values())
-    await _write_own_picks(session, principal.user_id, found, given)
+    if service_credential_picks is not None:
+        await _save_service_credential_picks(
+            session, principal.user_id, found, service_credential_picks
+        )
+    if given:
+        await _write_own_picks(
+            session, principal.user_id, found, given, replace_all=not targeted
+        )
 
 
 async def save_settings(
@@ -804,21 +903,35 @@ async def save_settings(
     principal: Principal,
     name: str,
     *,
-    launch: PluginLaunch,
+    launch: PluginLaunch | None,
     pick: PluginPick,
     roles: Mapping[str, PluginPick] | None = None,
-) -> PluginSettings:
+    service_credential_picks: Mapping[str, UUID | None] | None = None,
+) -> PluginSettings | None:
     """An admin's settings for *name*, on credentials of their own. On Everyone, or
     leaving it for Off or with no pick, the pick is theirs and the shared one stays."""
     found = load(name)
-    if launch not in launch_levels(found):
+    if launch is not None and launch not in launch_levels(found):
         raise PluginRunRefused(
             f"{found.manifest.title} cannot be set to {launch.value}",
             code="launch_not_offered",
         )
-    given = await _checked_picks(session, principal, found, pick, roles)
+    targeted = service_credential_picks is not None
+    given = await _checked_picks(
+        session, principal, found, pick, roles, targeted=targeted
+    )
     if found.manifest.own_picks:
         refuse_keyless_own_picks(given.values())
+    if service_credential_picks is not None:
+        await _save_service_credential_picks(
+            session, principal.user_id, found, service_credential_picks
+        )
+    if launch is None:
+        if given:
+            await _write_own_picks(
+                session, principal.user_id, found, given, replace_all=False
+            )
+        return await session.get(PluginSettings, name)
     row = await session.get(PluginSettings, name, with_for_update=True)
     # An Everyone card shows the saver's own pick: Off saves that pick as theirs, and
     # only an actual pick replaces the shared one the card was not showing.
@@ -844,7 +957,10 @@ async def save_settings(
     await mark_access_looks(session, chats=TaskQaSession.plugin == name)
     await session.flush()
     if own:
-        await _write_own_picks(session, principal.user_id, found, given)
+        if given:
+            await _write_own_picks(
+                session, principal.user_id, found, given, replace_all=not targeted
+            )
         return row
     if not found.manifest.roles:
         await _write_pick(session, row, pick)

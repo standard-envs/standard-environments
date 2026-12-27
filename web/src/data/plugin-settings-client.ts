@@ -37,10 +37,20 @@ export interface PluginSettings extends PluginPick {
   readonly gateway?: "litellm" | null;
   /** The plugin's declared roles, each picked on its own; none for a plugin with one pick. */
   readonly roles?: readonly PluginRole[];
+  readonly serviceCredentials?: readonly PluginServiceCredential[];
+  readonly serviceCredentialPicks?: Readonly<Record<string, string | null>>;
   /** The plugin's editable sources, when its manifest declares them. */
   readonly sources?: PluginSources | null;
   /** Sign-ins an admin makes or replaces from the card (`[[sign_ins]]`). */
   readonly signIns?: readonly PluginSignIn[];
+}
+
+/** A service slot and the owner's vault entries it can use. */
+export interface PluginServiceCredential {
+  readonly name: string;
+  readonly title: string;
+  readonly provider: string;
+  readonly kinds: readonly string[];
 }
 
 /** One sign-in: its path name and the button's words. */
@@ -84,12 +94,12 @@ export interface PluginPick {
 }
 
 /** A person's own pick for a plugin open to everyone. */
-export type PluginPickWrite = PluginPick & {
-  /** The pick of each declared role, by role name; left out for a plugin with one pick. */
+export type PluginPickWrite = (PluginPick | { readonly serviceCredentialPicks: Readonly<Record<string, string | null>> }) & {
+  /** The pick of each named role. */
   readonly rolePicks?: Readonly<Record<string, PluginPick>>;
 };
 
-export type PluginSettingsWrite = PluginPickWrite & Pick<PluginSettings, "launch">;
+export type PluginSettingsWrite = PluginPickWrite & Partial<Pick<PluginSettings, "launch">>;
 
 /** Why a plugin cannot run on *request*'s route; null when it can. Only a pick with no
  * credential of the viewer's own (a platform-funded route) is refused. */
@@ -140,6 +150,13 @@ const roleWireSchema = z.object({
   ...pickWire,
 });
 
+export const pluginServiceCredentialSchema = z.object({
+  name: z.string(),
+  title: z.string(),
+  provider: z.string(),
+  kinds: z.array(z.string()),
+});
+
 const launchWire = z.enum(["everyone", "admins", "off"]);
 
 const pluginWireSchema = z.object({
@@ -158,6 +175,8 @@ const pluginWireSchema = z.object({
   updated_at: z.string().nullable(),
   gateway: z.literal("litellm").nullish(),
   roles: z.array(roleWireSchema).default([]),
+  service_credentials: z.array(pluginServiceCredentialSchema).optional(),
+  service_credential_picks: z.record(z.string(), z.string().uuid().nullable()).optional(),
   sign_ins: z.array(z.object({ name: z.string(), title: z.string() })).default([]),
   sources: z
     .object({
@@ -206,6 +225,9 @@ function fromWire(wire: z.infer<typeof pluginWireSchema>): PluginSettings {
       pickedModel: role.picked_model,
       gateway: role.gateway,
     })),
+    ...(wire.service_credentials?.length
+      ? { serviceCredentials: wire.service_credentials, serviceCredentialPicks: wire.service_credential_picks ?? {} }
+      : {}),
     sources: wire.sources ?? null,
     signIns: wire.sign_ins,
   };
@@ -253,7 +275,9 @@ export async function fetchOwnPluginPicks(signal?: AbortSignal): Promise<PluginS
 /** A write's pick, and each declared role's when it names them, as the API takes it. */
 function picksWrite(write: PluginPickWrite) {
   return {
-    ...pickWrite(write),
+    ...("serviceCredentialPicks" in write
+      ? { service_credential_picks: write.serviceCredentialPicks }
+      : pickWrite(write)),
     ...(write.rolePicks
       ? { roles: Object.fromEntries(Object.entries(write.rolePicks).map(([role, pick]) => [role, pickWrite(pick)])) }
       : {}),

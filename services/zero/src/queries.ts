@@ -864,6 +864,8 @@ export const coreQueryDefinitions = {
       ? zql.pluginCards.where(/** Open to everyone, or Harbor checks' card. */ ({or, cmp}) => or(cmp('launch', 'everyone'), cmp('plugin', 'harbor-checks')))
       : zql.pluginCards),
     picks: defineQuery(viewerArgs, /** The viewer's own picks. */ ({ctx}) => zql.userPluginPicks.where('userId', ctx.userId)),
+    serviceCredentials: defineQuery(viewerArgs, /** The viewer's own service credential choices. */ ({ctx}) =>
+      zql.userPluginCredentials.where('userId', ctx.userId)),
     settings: defineQuery(viewerArgs, /** The shared picks, for admins alone. */ ({ctx}) => mayReadAdminRows(ctx) === false
       ? zql.pluginSettings.where(/** No row: an empty OR. */ ({or}) => or()) : zql.pluginSettings),
     roleSettings: defineQuery(viewerArgs, /** The shared role picks, for admins alone. */ ({ctx}) => mayReadAdminRows(ctx) === false

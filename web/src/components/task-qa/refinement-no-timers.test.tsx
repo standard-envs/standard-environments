@@ -6,7 +6,8 @@ import { Refinement } from "./refinement";
 import { mount, preparedRevision, row } from "./refinement-test-helpers";
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
-vi.mock("@/data/plugin-settings-client", () => ({
+vi.mock("@/data/plugin-settings-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/plugin-settings-client")>(),
   fetchPluginSettings: vi.fn().mockResolvedValue([
     { plugin: "skill-refinement", agent: "claude-code", model: "sonnet" },
   ]),

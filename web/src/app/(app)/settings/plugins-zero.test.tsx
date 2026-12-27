@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import type { Credential } from "@/contracts";
 import * as api from "@/data/client";
 import * as pluginsApi from "@/data/plugin-settings-client";
 import * as namesApi from "@/data/person-names-client";
@@ -67,6 +68,7 @@ vi.mock("@/lib/zero-reads", /** The plugin row hooks over `replica`. */ async (i
     useZeroListChange: /** Read the stored grant generation. */ () => useSyncExternalStore(replica.subscribe, /** The current generation. */ () => replica.rows().listGeneration),
     useZeroPluginCards: table("cards"),
     useZeroPluginPicks: table("picks"),
+    useZeroPluginServiceCredentials: table("serviceCredentials"),
     useZeroPluginSettings: table("settings"),
     useZeroPluginRoleSettings: table("roles"),
     /** A page's complete rows, pending sentinel or withdrawal. */
@@ -104,7 +106,7 @@ function show(client = new QueryClient({ defaultOptions: { queries: { retry: fal
 }
 
 beforeEach(() => {
-  replica.commit({ cards: [analysis("everyone"), harbor("everyone")], picks: [], settings: [], roles: [], conversations: {}, runs: {}, listGeneration: undefined });
+  replica.commit({ cards: [analysis("everyone"), harbor("everyone")], picks: [], serviceCredentials: [], settings: [], roles: [], conversations: {}, runs: {}, listGeneration: undefined });
   vi.spyOn(pluginsApi, "fetchPluginSettings").mockReturnValue(new Promise(() => {}));
   vi.spyOn(pluginsApi, "fetchHarborChecksPick").mockReturnValue(new Promise(() => {}));
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
@@ -911,4 +913,112 @@ it("uses the exact microsecond replica cursor if an older run page falls back to
   expect(pluginsApi.fetchPluginRuns).toHaveBeenCalledWith("run-analysis", {
     limit: 51, cursor: `2026-12-07T12:00:00.999949Z|${first[49].analysisId}`,
   }, expect.anything());
+});
+
+const REFINEMENT = "workflow-refinement";
+const LINEAR_SLOT = { name: "linear", title: "Linear key", provider: "linear", kinds: ["api_key"] };
+const OWNER_KEY = "70000000-0000-4000-8000-000000000001";
+const NEXT_KEY = "70000000-0000-4000-8000-000000000002";
+
+/** The Workflow refinement card with its declared model role and service slot. */
+function workflowRefinement() {
+  return {
+    plugin: REFINEMENT,
+    launch: "everyone",
+    card: {
+      ...analysis("everyone").card, plugin: REFINEMENT, title: "Workflow refinement", external: true,
+      own_picks: true, roles: [{ role: "agent", clis: ["codex"] }], service_credentials: [LINEAR_SLOT],
+    },
+  };
+}
+
+/** The live vault metadata the selector reads, without the secret. */
+function linear(id: string, label: string): Credential {
+  return {
+    id, label, provider: "linear", kind: "api_key", credentialSource: "byo_api_key",
+    health: "unknown", usable: true, isDefault: false, createdAt: "2026-12-26T00:00:00Z", hint: "…made",
+  };
+}
+
+it.each([
+  { unavailable: "deleted", credentialId: null },
+  { unavailable: "revoked", credentialId: OWNER_KEY },
+])("shows a draft clear for a $unavailable Linear key over an untouched model", async ({ credentialId }) => {
+  const user = userEvent.setup();
+  const who = identityStore.PRESETS.admin.userId;
+  replica.commit({
+    cards: [workflowRefinement()],
+    serviceCredentials: [{ userId: who, plugin: REFINEMENT, slot: "linear", credentialId }],
+    picks: [{
+      ...NOTHING, userId: who, plugin: REFINEMENT, role: "agent", agent: "codex",
+      model: "old-model", pickedModel: "old-model", credentialId: "70000000-0000-4000-8000-000000000003",
+      viaGateway: false, updatedAt: Date.parse("2026-12-26"),
+    }],
+  });
+  vi.mocked(api.fetchCredentials).mockResolvedValue([
+    linear(NEXT_KEY, "Replacement"),
+    { ...linear(OWNER_KEY, "Revoked"), revokedAt: "2026-12-26", usable: false },
+    { ...linear("70000000-0000-4000-8000-000000000004", "Model key"), provider: "openai" },
+  ]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue({
+    ...NOTHING, plugin: REFINEMENT, title: "Workflow refinement", version: "0.2.0", description: "Refine runs.",
+    launch: "everyone", clis: ["codex"], updatedAt: null, ownPicks: true, external: true,
+    roles: [{ ...NOTHING, role: "agent", clis: ["codex"] }],
+    serviceCredentials: [LINEAR_SLOT], serviceCredentialPicks: {},
+  });
+  nav.go("/settings?section=plugins&plugin=workflow-refinement");
+  show();
+
+  const selector = await screen.findByRole("combobox", { name: "Linear key" });
+  expect(selector).toHaveValue("unavailable");
+  expect(screen.getByText("Choose another key or select None to clear it.")).toBeInTheDocument();
+  expect(await within(selector).findByRole("option", { name: "Replacement" })).toBeInTheDocument();
+  expect(within(selector).queryByRole("option", { name: "Revoked" })).not.toBeInTheDocument();
+  expect(within(selector).queryByRole("option", { name: "Model key" })).not.toBeInTheDocument();
+  await user.selectOptions(selector, "");
+  expect(selector).toHaveValue("");
+  expect(within(selector).queryByRole("option", { name: "Unavailable key" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Choose another key or select None to clear it.")).not.toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(save).toHaveBeenCalledWith(REFINEMENT, { serviceCredentialPicks: { linear: null } });
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+  expect(selector).toHaveValue("");
+});
+
+it("drops a Linear draft when the viewer changes while reads are pending and restores each saved choice", async () => {
+  const user = userEvent.setup();
+  const first = identityStore.PRESETS.admin;
+  const second = identityStore.PRESETS.contributor;
+  const choices = [
+    { userId: first.userId, plugin: REFINEMENT, slot: "linear", credentialId: OWNER_KEY },
+    { userId: second.userId, plugin: REFINEMENT, slot: "linear", credentialId: NEXT_KEY },
+  ];
+  replica.commit({ cards: [workflowRefinement()], serviceCredentials: choices });
+  vi.mocked(api.fetchCredentials).mockImplementation(async () => identityStore.getSnapshot().userId === first.userId
+    ? [linear(OWNER_KEY, "First viewer's key")] : [linear(NEXT_KEY, "Second viewer's key")]);
+  nav.go("/settings?section=plugins&plugin=workflow-refinement");
+  show();
+
+  const initial = await screen.findByRole("combobox", { name: "Linear key" });
+  await waitFor(() => expect(initial).toHaveValue(OWNER_KEY));
+  await user.selectOptions(initial, "");
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+
+  act(() => {
+    replica.commit({ serviceCredentials: ZERO_PENDING });
+    identityStore.setIdentity(second);
+  });
+  expect(screen.queryByRole("combobox", { name: "Linear key" })).not.toBeInTheDocument();
+  act(() => replica.commit({ serviceCredentials: choices }));
+  const next = await screen.findByRole("combobox", { name: "Linear key" });
+  await waitFor(() => expect(next).toHaveValue(NEXT_KEY));
+  expect(within(next).queryByRole("option", { name: "First viewer's key" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  act(() => identityStore.setIdentity(first));
+  const restored = await screen.findByRole("combobox", { name: "Linear key" });
+  await waitFor(() => expect(restored).toHaveValue(OWNER_KEY));
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 });

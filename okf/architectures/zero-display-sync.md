@@ -291,7 +291,11 @@ request that no longer matches the schema is omitted from the display's prefill.
 Since 2026-12-03 (STA-229) the web reads plugin cards and saved picks from
 Zero. `plugins.cards` gives an admin (stored role `admin` or `dev`) every
 card, and anyone else the cards open to everyone plus Harbor checks'.
-`plugins.picks` reads the token owner's `user_plugin_picks`. `plugins.settings`
+`plugins.picks` reads the token owner's `user_plugin_picks`.
+`plugins.serviceCredentials` reads the token owner's service slots, for admins too.
+It publishes the account, plugin, slot and nullable vault UUID. The client joins
+each choice to a slot declared on a listed card and offers usable matching keys
+from the viewer's vault. `plugins.settings`
 and `plugins.roleSettings` give an admin the shared picks and anyone else no
 rows. `updated_by` is not published, and no key's row is published beside another
 account's pick: `via_gateway` says whether the pick runs through the gateway
@@ -309,8 +313,8 @@ since no live event keeps these REST reads current, and until the replica's firs
 answer no cached REST answer is shown, which a form would copy. An open form's
 Access select follows a changed saved switch, as its pickers do; a pick-only save
 elsewhere leaves them as they were. A save stays REST, and its answer is held over
-the replica (`lib/pending-writes`, matched on the switch and picks) until the
-replica shows them or no longer lists the card, a later change supersedes them, or
+the replica (`lib/pending-writes`, matched on the switch, model picks and service
+references) until the replica shows them or no longer lists the card, a later change supersedes them, or
 the one-shot deadline asks REST, with the saved answer cached meanwhile.
 `useFollowPlugins` watches `plugins.cards` and `plugins.picks` for an owner on workflow pages
 and on the overview when it lists an owned workflow. A change invalidates the launch options

@@ -1,7 +1,7 @@
 /** The plugin cards and Harbor checks pick the replica holds, joined as the REST routes answer them. */
 import { z } from "zod";
 
-import { harborPickFromReplica, pluginsFromWire, type HarborChecksPick, type PluginSettings } from "./plugin-settings-client";
+import { harborPickFromReplica, pluginsFromWire, pluginServiceCredentialSchema, type HarborChecksPick, type PluginSettings } from "./plugin-settings-client";
 
 /** One pick's columns, the same in the shared, role and own tables. */
 export interface ZeroPickColumns {
@@ -19,11 +19,18 @@ export type ZeroPluginCard = { readonly plugin: string; readonly launch: string;
 export type ZeroSharedPick = ZeroPickColumns & { readonly plugin: string };
 export type ZeroRolePick = ZeroSharedPick & { readonly role: string };
 export type ZeroOwnPick = ZeroRolePick & { readonly userId: string };
+export type ZeroPluginServiceCredential = {
+  readonly userId: string;
+  readonly plugin: string;
+  readonly slot: string;
+  readonly credentialId?: string | null;
+};
 
 /** Every plugin row one viewer's replica holds. */
 export interface PluginRows {
   readonly cards: readonly ZeroPluginCard[];
   readonly picks: readonly ZeroOwnPick[];
+  readonly serviceCredentials?: readonly ZeroPluginServiceCredential[];
   readonly settings: readonly ZeroSharedPick[];
   readonly roles: readonly ZeroRolePick[];
 }
@@ -42,7 +49,16 @@ const DEFAULT_ROLE = "default";
 const rolesSchema = z.looseObject({
   own_picks: z.boolean().default(false),
   roles: z.array(z.looseObject({ role: z.string(), clis: z.array(z.string()) })),
+  service_credentials: z.array(pluginServiceCredentialSchema).default([]),
 });
+/** A listed card needs its viewer's service choices to complete the join. */
+export function hasPluginServiceCredentials(cards: readonly ZeroPluginCard[]): boolean {
+  return cards.some((row) => {
+    const stored = rolesSchema.safeParse(row.card);
+    return stored.success && stored.data.service_credentials.length > 0;
+  });
+}
+
 const harborSchema = z.object({ clis: z.array(z.string()) });
 
 /** One pick in the REST wire's fields; no row is nothing picked. */
@@ -80,6 +96,12 @@ export function pluginCardsFromRows(rows: PluginRows, viewer: PluginViewer): Plu
       ...pickWire(picked),
       launch: row.launch,
       updated_at: picked ? new Date(picked.updatedAt).toISOString() : null,
+      service_credential_picks: Object.fromEntries(
+        (rows.serviceCredentials ?? []).filter(/** Only this viewer's current slots on this card. */ (pick) =>
+          pick.userId === viewer.userId && pick.plugin === row.plugin &&
+          stored.data.service_credentials.some((slot) => slot.name === pick.slot),
+        ).map((pick) => [pick.slot, pick.credentialId ?? null]),
+      ),
       roles: stored.data.roles.map(/** A declared role with its saved pick, or none. */ (spec) => ({
         ...spec,
         ...pickWire(roles.find(/** This role's row. */ (pick) => pick.role === spec.role)),

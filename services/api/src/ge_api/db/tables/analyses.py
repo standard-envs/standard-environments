@@ -339,6 +339,24 @@ class UserPluginPick(Base):
     updated_at: Mapped[datetime] = created_at()
 
 
+class UserPluginCredential(Base):
+    """An owner's service credential choice. A null reference marks a deleted key."""
+
+    __tablename__ = "user_plugin_credentials"
+    __table_args__ = (
+        sa.Index("ix_user_plugin_credentials_credential_id", "credential_id"),
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    plugin: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    slot: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
+
+
 class AnalysisRolePick(Base):
     """A launch's pick for a role after the first, copied from the plugin's settings at
     the click; the first role's pick is the analysis row's own columns."""

@@ -1322,7 +1322,7 @@ const PROXY_CREDENTIAL: Credential = {
 
 /** A CLI that takes no sign-in, as `GET /agents?plugin_picks=true` answered OpenCode and Pi on
  *  2026-12-22: a CLI API proxy as a credential, an API key as a gateway route. */
-const onProxyOrKey = (name: "opencode" | "pi" | "claude-code"): AgentRosterEntry => ({
+const onProxyOrKey = (name: "opencode" | "pi" | "claude-code" | "codex"): AgentRosterEntry => ({
   ...LANGGRAPH_ROSTER,
   name,
   credentialChoiceRequired: true,
@@ -1490,6 +1490,95 @@ it("keeps the saved pick whole when its harness is picked back before the other 
   expect(save).toHaveBeenCalledWith("open-code-review", expect.objectContaining({
     rolePicks: { reviewer: { agent: "opencode", ...ON_PROXY.pick, agentOptions: { reasoning_effort: "high" } } },
   }));
+});
+
+const REFINEMENT_LINEAR_KEY = "70000000-0000-4000-8000-000000000001";
+
+/** Open the saved Codex pick and hold the first read for the alternate harness. */
+function renderRefinementWithHeldHarness() {
+  const clis = ["claude-code", "codex", "antigravity-cli"];
+  const role = { role: "agent", clis, agent: "codex", agentOptions: { reasoning_effort: "high" }, ...ON_PROXY.pick };
+  const card: pluginsApi.PluginSettings = {
+    ...UNSET, plugin: "workflow-refinement", title: "Workflow refinement", external: true,
+    ownPicks: true, clis, roles: [role],
+    serviceCredentials: [{ name: "linear", title: "Linear key", provider: "linear", kinds: ["api_key"] }],
+    serviceCredentialPicks: {},
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([card]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(card);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([PROXY_CREDENTIAL, {
+    id: REFINEMENT_LINEAR_KEY, provider: "linear", kind: "api_key", label: "linear_main",
+    fingerprint: "linear-fixture", hint: "…made", credentialSource: "byo_api_key", health: "valid",
+    usable: true, isDefault: false, createdAt: "2026-12-26T00:00:00Z",
+  }]);
+  vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(PROXY_LISTING);
+  const roster = stubAgentRoster({ items: [onProxyOrKey("codex"), onProxyOrKey("claude-code"), AGY_ROSTER] });
+  const reply = roster.models.getMockImplementation()!;
+  const { promise: held, resolve: land } = Promise.withResolvers<"loaded" | "failed">();
+  roster.models.mockImplementation(async (name, ...rest) => {
+    if (name === "claude-code" && await held === "failed") throw new Error("roster unavailable");
+    return reply(name, ...rest);
+  });
+  nav.go("/settings?section=plugins&plugin=workflow-refinement");
+  renderPage();
+  return { save, land };
+}
+
+it.each(["Linear key", "access switch"] as const)(
+  "holds an edited %s until the pending refinement harness can be saved with it",
+  async (edit) => {
+    const user = userEvent.setup();
+    const { save, land } = renderRefinementWithHeldHarness();
+    const harness = await screen.findByRole("combobox", { name: "Harness" });
+    await waitFor(() => expect(harness).toHaveValue("codex"));
+    if (edit === "Linear key") {
+      const linear = screen.getByRole("combobox", { name: "Linear key" });
+      await within(linear).findByRole("option", { name: "linear_main" });
+      await user.selectOptions(linear, REFINEMENT_LINEAR_KEY);
+    } else {
+      await user.selectOptions(screen.getByRole("combobox", { name: "Who can use it" }), "admins");
+    }
+    const button = screen.getByRole("button", { name: "Save" });
+    expect(button).toBeEnabled();
+
+    await user.selectOptions(harness, "claude-code");
+    expect(harness).toHaveValue("claude-code");
+    expect(screen.getByText("loading claude-code models…", { selector: '[role="status"]' })).toBeInTheDocument();
+    expect(button).toBeDisabled();
+    await user.click(button);
+    expect(save).not.toHaveBeenCalled();
+
+    await act(async () => land("loaded"));
+    await pickProxyModel(user);
+    await user.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "low");
+    await user.click(button);
+    expect(save).toHaveBeenCalledExactlyOnceWith("workflow-refinement", {
+      ...(edit === "Linear key" ? { serviceCredentialPicks: { linear: REFINEMENT_LINEAR_KEY } }
+        : { launch: "admins", serviceCredentialPicks: {} }),
+      rolePicks: { agent: { agent: "claude-code", ...ON_PROXY.pick, agentOptions: { reasoning_effort: "low" } } },
+    });
+  },
+);
+
+it.each(["cancelled", "failed"] as const)("keeps the saved model when a pending refinement harness is %s", async (result) => {
+  const user = userEvent.setup();
+  const { save, land } = renderRefinementWithHeldHarness();
+  const harness = await screen.findByRole("combobox", { name: "Harness" });
+  await waitFor(() => expect(harness).toHaveValue("codex"));
+  const linear = screen.getByRole("combobox", { name: "Linear key" });
+  await within(linear).findByRole("option", { name: "linear_main" });
+  await user.selectOptions(linear, REFINEMENT_LINEAR_KEY);
+  await user.selectOptions(harness, "claude-code");
+
+  if (result === "cancelled") await user.selectOptions(harness, "codex");
+  await act(async () => land(result === "failed" ? "failed" : "loaded"));
+  if (result === "failed") expect(await screen.findByText("claude-code: roster unavailable")).toBeInTheDocument();
+  expect(harness).toHaveValue("codex");
+  expect(screen.getByRole("combobox", { name: "codex reasoning effort" })).toHaveValue("high");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(save).toHaveBeenCalledExactlyOnceWith("workflow-refinement", {
+    serviceCredentialPicks: { linear: REFINEMENT_LINEAR_KEY },
+  });
 });
 
 /** Harbor refuses a level a key's list doesn't name, so its card must not offer one the plugin cards do. */

@@ -97,3 +97,25 @@ describe("plugin cards from the replica", () => {
     expect(pluginCardsFromRows(broken, { userId: "me", admin: true })).toBeUndefined();
   });
 });
+
+it("keeps a deleted service reference distinct from the next viewer's unset slot", () => {
+  const stored = card("workflow-refinement", "everyone", [{ role: "agent", clis: ["codex"] }]);
+  const replica = {
+    ...rows(),
+    cards: [{ ...stored, card: {
+      ...stored.card,
+      service_credentials: [{ name: "linear", title: "Linear key", provider: "linear", kinds: ["api_key"] }],
+    } }],
+    serviceCredentials: [
+      { userId: "me", plugin: stored.plugin, slot: "linear", credentialId: null },
+      { userId: "me", plugin: stored.plugin, slot: "retired", credentialId: pick("retired").credentialId },
+      { userId: "other", plugin: stored.plugin, slot: "linear", credentialId: pick("other").credentialId },
+    ],
+  };
+
+  expect(pluginCardsFromRows(replica, { userId: "me", admin: false })?.[0].serviceCredentialPicks).toEqual({ linear: null });
+  expect(pluginCardsFromRows(replica, { userId: "other", admin: true })?.[0].serviceCredentialPicks).toEqual({
+    linear: pick("other").credentialId,
+  });
+  expect(pluginCardsFromRows(replica, { userId: "unset", admin: true })?.[0].serviceCredentialPicks).toEqual({});
+});

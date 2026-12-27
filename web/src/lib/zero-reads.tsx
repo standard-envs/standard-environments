@@ -11,7 +11,7 @@ import { queries, REPO_IMPORTS_WINDOW } from "../../../services/zero/src/queries
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
 import type { BoardSource } from "@/data/analyze-board";
 import { isStoredWhole, laterDigest, type BoardPart } from "@/data/board-parts";
-import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
+import type { ZeroOwnPick, ZeroPluginCard, ZeroPluginServiceCredential, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
 import type { ZeroHarnessCatalogRow } from "@/data/agent-catalog-client";
 import type { CampaignTask } from "@/data/campaigns-client";
 import type { RepoSnapshot } from "@/data/repo-sources-client";
@@ -905,6 +905,8 @@ export function useZeroVaultOptions(enabled: boolean) {
 const openPluginCards = (zero: Zero<Schema>) => zero.materialize(queries.plugins.cards({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The viewer's own plugin picks, live. */
 const openPluginPicks = (zero: Zero<Schema>) => zero.materialize(queries.plugins.picks({}), { ttl: ZERO_QUERY_TTL }) as FileView;
+/** The viewer's own service choices, live. */
+const openPluginServiceCredentials = (zero: Zero<Schema>) => zero.materialize(queries.plugins.serviceCredentials({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The shared plugin picks an admin reads, live. */
 const openPluginSettings = (zero: Zero<Schema>) => zero.materialize(queries.plugins.settings({}), { ttl: ZERO_QUERY_TTL }) as FileView;
 /** The shared role picks an admin reads, live. */
@@ -920,6 +922,13 @@ export function useZeroPluginCards(enabled: boolean) {
 /** The viewer's own picks; an empty list is an answer. */
 export function useZeroPluginPicks(enabled: boolean) {
   return useZeroRows<ZeroOwnPick>("plugin-picks", openPluginPicks, pickPluginRow, enabled, { emptyIsAnswer: true, read: "plugins.picks" });
+}
+
+/** The viewer's service choices; an empty list is an answer. */
+export function useZeroPluginServiceCredentials(userId: string, enabled: boolean) {
+  return useZeroRows<ZeroPluginServiceCredential>(userId, openPluginServiceCredentials, pickPluginRow, !!userId && enabled, {
+    emptyIsAnswer: true, read: "plugins.serviceCredentials",
+  });
 }
 
 /** The shared picks; an empty list is an answer. */

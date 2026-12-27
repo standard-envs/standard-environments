@@ -5461,6 +5461,8 @@ lives in `plugin_role_settings`, and a plugin with none keeps its one pick in `p
 [the run-analysis plugin](run-analysis-plugin.md). The execution runs the roles in order, and
 its timeout holds every role's agent limit (`plugin_exec.execution_timeout`).
 
+An external plugin's service slots are settings for the account that chose them. Workflow refinement stores the Linear reference apart from model roles. See [plugin service credentials](run-analysis-plugin.md#service-credentials-in-settings-sta-1664).
+
 Run-analysis 0.4 accepts comparison targets through `analysis_ids` and a member
 `baseline_analysis_id`. `analysis_sources` retains exact membership; queued launch
 reuse includes membership, baseline and previous-analysis context. Comparison

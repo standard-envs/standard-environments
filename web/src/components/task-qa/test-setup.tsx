@@ -33,7 +33,8 @@ vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
 vi.mock("@/app/(app)/tasks/selection-run", () => ({
   SelectionRun: () => null,
 }));
-vi.mock("@/data/plugin-settings-client", () => ({
+vi.mock("@/data/plugin-settings-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/plugin-settings-client")>(),
   fetchPluginSettings: vi.fn().mockResolvedValue([]),
 }));
 vi.mock("@/data/task-qa-client", async (importOriginal) => ({
@@ -45,7 +46,8 @@ vi.mock("@/data/dataset-client", async (importOriginal) => ({
   ...await importOriginal<typeof import("@/data/dataset-client")>(),
   fetchCorpusTask: vi.fn(async (id: string) => ({ id })),
 }));
-vi.mock("@/data/analyses-client", () => ({
+vi.mock("@/data/analyses-client", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/data/analyses-client")>(),
   fetchAnalyses: vi.fn().mockResolvedValue([]),
 }));
 
