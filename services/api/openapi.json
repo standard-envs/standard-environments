@@ -32976,6 +32976,11 @@
             "title": "Agent Logins",
             "type": "array"
           },
+          "judge_env_prefix": {
+            "default": "JUDGE_ENV_",
+            "title": "Judge Env Prefix",
+            "type": "string"
+          },
           "judge_logins": {
             "items": {
               "$ref": "#/components/schemas/StartEnvJudgeLoginRead"
@@ -32995,6 +33000,25 @@
               "$ref": "#/components/schemas/StartEnvNameRead"
             },
             "title": "Names",
+            "type": "array"
+          },
+          "site_grades": {
+            "default": false,
+            "title": "Site Grades",
+            "type": "boolean"
+          },
+          "verifier_in_place_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Verifier In Place Names",
+            "type": "array"
+          },
+          "verifier_required_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Verifier Required Names",
             "type": "array"
           }
         },

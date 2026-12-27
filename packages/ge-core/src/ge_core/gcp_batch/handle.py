@@ -188,6 +188,16 @@ class GcpBatchHandle(BaseModel):
     gpu_shapes: dict[str, list[str]] = Field(default_factory=dict)
     phase: BatchPhase = BatchPhase.AGENT
     secret_id: str | None = None
+    #: Held worker-only secret promoted onto `secret_id` and deleted at grader advance;
+    #: drain in-flight separated `start.sh` agent phases before pre-split rollback.
+    grader_secret_id: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    #: Concrete promoted version name on `secret_id` for GRADER; ignored by pre-split
+    #: workers (which fall back to `secret_id/versions/latest`).
+    grader_secret_version: str | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     #: The dedicated VM account chosen at submission, if this job is a canary.
     # ADR-0036 drains canaries before rollback to workers that ignore this field.
     runner_service_account: str | None = None
@@ -332,7 +342,13 @@ def batch_job_id(job_id: UUID, phase: BatchPhase, attempt: int = 0) -> str:
 
 
 def secret_id_for(job_id: UUID) -> str:
+    """The secret a job's phases read; the IAM grant and the sweep go by its prefix."""
     return f"ge-job-{job_id}"
+
+
+def grader_secret_id_for(job_id: UUID) -> str:
+    """The secret of a grader whose judge's login the agent phase must not hold."""
+    return f"{secret_id_for(job_id)}-grader"
 
 
 def tree_location(trees: CasLocation | None, *, cas: CasLocation | None) -> CasLocation:

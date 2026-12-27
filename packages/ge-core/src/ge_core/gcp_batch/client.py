@@ -331,6 +331,10 @@ class BatchJobMissing(Exception):
     pass
 
 
+class SecretVersionMissing(NotFound):
+    """Secret or version does not exist in Secret Manager."""
+
+
 @runtime_checkable
 class BatchClient(Protocol):
     async def create_job(self, request: BatchJobRequest) -> BatchJobView: ...
@@ -397,14 +401,27 @@ class SecretClient(Protocol):
         secret_id: str,
         payload: bytes,
         *,
-        accessor: str,
+        accessor: str | None,
         labels: dict[str, str],
         allow_version_add: bool = False,
     ) -> str:
-        """Ensure `secret_id` has this payload; return its version resource name.
+        """Ensure *secret_id* has this payload and return its version, an old one only
+        if exactly equal. *accessor* may read it beside the worker, None nobody else."""
+        ...
 
-        An existing latest version is reused only after exact payload proof.
-        """
+    async def read_secret_version(self, name: str) -> bytes:
+        """Read one secret version payload by resource name."""
+        ...
+
+    async def resolve_secret_version(self, name: str) -> tuple[str, bytes]:
+        """Read one secret version and return `(concrete_version_name, payload)`."""
+        ...
+
+    async def promote_secret(
+        self, secret_id: str, payload: bytes, *, expected_prior: bytes
+    ) -> str:
+        """Add *payload* onto existing *secret_id* from *expected_prior* or reuse
+        equal latest; never creates a missing secret or edits IAM policy."""
         ...
 
     async def delete_secret(self, secret_id: str) -> None: ...
@@ -838,7 +855,7 @@ class GoogleSecretClient:
         secret_id: str,
         payload: bytes,
         *,
-        accessor: str,
+        accessor: str | None,
         labels: dict[str, str],
         allow_version_add: bool = False,
     ) -> str:
@@ -860,8 +877,9 @@ class GoogleSecretClient:
                 )
             policy = self._client.get_iam_policy(request={"resource": name})
             members = {
-                f"serviceAccount:{accessor}",
-                f"serviceAccount:{self._worker_email}",
+                f"serviceAccount:{email}"
+                for email in (accessor, self._worker_email)
+                if email is not None
             }
             role = "roles/secretmanager.secretAccessor"
             binding = next((b for b in policy.bindings if b.role == role), None)
@@ -872,7 +890,7 @@ class GoogleSecretClient:
             elif missing := sorted(members - set(binding.members)):
                 binding.members.extend(missing)
                 changed = True
-            if allow_version_add:
+            if allow_version_add and accessor is not None:
                 role = "roles/secretmanager.secretVersionAdder"
                 member = f"serviceAccount:{accessor}"
                 binding = next((b for b in policy.bindings if b.role == role), None)
@@ -908,12 +926,51 @@ class GoogleSecretClient:
         # differs conflicts with or without the retry.
         return await asyncio.to_thread(_SECRET_RETRY(_run))
 
+    async def resolve_secret_version(self, name: str) -> tuple[str, bytes]:
+        """Read one version as the worker and return `(version_name, payload)`."""
+
+        def _run() -> tuple[str, bytes]:
+            """Access *name* and map `NotFound` to `SecretVersionMissing`."""
+            try:
+                result = self._client.access_secret_version(request={"name": name})
+            except NotFound as exc:
+                raise SecretVersionMissing(name) from exc
+            return str(result.name), bytes(result.payload.data)
+
+        return await asyncio.to_thread(_SECRET_RETRY(_run))
+
     async def read_secret_version(self, name: str) -> bytes:
-        """Read a conversion login version for trusted token reconciliation."""
-        result = await asyncio.to_thread(
-            self._client.access_secret_version, request={"name": name}
-        )
-        return bytes(result.payload.data)
+        """Read one version payload as the worker via `resolve_secret_version`."""
+        _, data = await self.resolve_secret_version(name)
+        return data
+
+    async def promote_secret(
+        self, secret_id: str, payload: bytes, *, expected_prior: bytes
+    ) -> str:
+        """Promote an existing job secret from *expected_prior* to *payload* without
+        recreating deleted secrets or modifying IAM policy."""
+        name = f"projects/{self._project}/secrets/{secret_id}"
+        latest_name = f"{name}/versions/latest"
+
+        def _run() -> str:
+            """Verify latest matches *payload* or *expected_prior*, then add version."""
+            try:
+                latest = self._client.access_secret_version(
+                    request={"name": latest_name}
+                )
+            except NotFound as exc:
+                raise SecretVersionMissing(secret_id) from exc
+            current = bytes(latest.payload.data)
+            if hmac.compare_digest(current, payload):
+                return str(latest.name)
+            if not hmac.compare_digest(current, expected_prior):
+                raise ValueError(f"secret {secret_id} payload conflicts")
+            version = self._client.add_secret_version(
+                parent=name, payload=secretmanager.SecretPayload(data=payload)
+            )
+            return str(version.name)
+
+        return await asyncio.to_thread(_SECRET_RETRY(_run))
 
     async def delete_secret(self, secret_id: str) -> None:
         name = f"projects/{self._project}/secrets/{secret_id}"

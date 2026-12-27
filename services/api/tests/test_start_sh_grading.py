@@ -178,3 +178,28 @@ def test_the_names_a_verifier_reads_leave_out_the_agents_own() -> None:
     toml = READS + '[environment.env]\nC = "${AGENTS_ONLY}"\n'
     assert start_env.verifier_vars(toml) == {"GRADER_FLAG", "ANTHROPIC_API_KEY"}
     assert start_env.verifier_vars("not toml [") == set()
+
+
+async def test_required_rewardkit_judge_no_pick_then_pick_then_clear_parity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Server parity for no pick -> pick (including file login) -> clear when
+    `[verifier.env]` requires `REWARDKIT_JUDGE`."""
+    reads = '[verifier.env]\nA = "${REWARDKIT_JUDGE}"\n'
+    # 1. No pick: script grades with its own default judge; no login written.
+    no_pick_env, no_pick_in_place, no_pick_images = await _launch(
+        monkeypatch, {}, judge=None, login=None, reads=reads
+    )
+    assert (no_pick_in_place, no_pick_images, no_pick_env) == (True, False, {})
+
+    # 2. Pick (with file sign-in): site grades; file sign-in stays out of `.env`.
+    pick_env, pick_in_place, pick_images = await _launch(
+        monkeypatch, {}, judge=JUDGE, login=FILE_LOGIN, reads=reads
+    )
+    assert (pick_in_place, pick_images, pick_env) == (False, True, TOLD)
+
+    # 3. Clear back to no pick: returns to script fallback with zero hidden login.
+    clear_env, clear_in_place, clear_images = await _launch(
+        monkeypatch, {}, judge=None, login=None, reads=reads
+    )
+    assert (clear_in_place, clear_images, clear_env) == (True, False, {})

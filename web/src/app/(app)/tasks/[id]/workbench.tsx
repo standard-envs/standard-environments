@@ -758,6 +758,7 @@ export function Workbench({
               start={startTask}
               disabled={runBlocked}
               refusal={taskRunRefusal ?? run.unavailableReason}
+              verifierModes={task.verifierModes}
             >{(startSh) =>
             <TeamSetup devUserId={identity.userId} tasks={[task]} startSh={startSh}
               job={{ start: startTask, disabled: runBlocked, refusal: taskRunRefusal ?? run.unavailableReason }}>

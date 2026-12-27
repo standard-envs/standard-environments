@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import hashlib
+import hmac
 import json
 import re
 from collections.abc import Callable, Sequence
@@ -28,6 +29,7 @@ from ge_core.gcp_batch.client import (
     BatchJobRequest,
     BatchJobView,
     ReservationHold,
+    SecretVersionMissing,
     TaskPreemptions,
 )
 from ge_core.gcp_batch.gpus import GPU_OFFERINGS
@@ -295,8 +297,9 @@ class FakeBatch:
 class FakeSecrets:
     def __init__(self) -> None:
         self.payloads: dict[str, bytes] = {}
-        self.accessors: dict[str, str] = {}
-        self.version_adders: dict[str, str] = {}
+        self.versions: dict[str, list[bytes]] = {}
+        self.accessors: dict[str, str | None] = {}
+        self.version_adders: dict[str, str | None] = {}
         self.deleted: list[str] = []
         self.ensure_calls = 0
         self.version_adds = 0
@@ -307,7 +310,7 @@ class FakeSecrets:
         secret_id: str,
         payload: bytes,
         *,
-        accessor: str,
+        accessor: str | None,
         labels: dict[str, str],
         allow_version_add: bool = False,
     ) -> str:
@@ -316,10 +319,12 @@ class FakeSecrets:
         if allow_version_add:
             self.version_adders[secret_id] = accessor
         if secret_id in self.payloads:
-            if self.payloads[secret_id] != payload:
+            if not hmac.compare_digest(self.payloads[secret_id], payload):
                 raise ValueError("secret payload conflict")
+            self.accessors[secret_id] = accessor
             return f"projects/{PROJECT}/secrets/{secret_id}/versions/latest"
         self.payloads[secret_id] = payload
+        self.versions[secret_id] = [payload]
         self.accessors[secret_id] = accessor
         self.version_adds += 1
         if self.fail_after_version:
@@ -327,9 +332,56 @@ class FakeSecrets:
             raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
         return f"projects/{PROJECT}/secrets/{secret_id}/versions/1"
 
+    async def resolve_secret_version(self, name: str) -> tuple[str, bytes]:
+        """Return `(concrete_version_name, payload)` for *name*."""
+        parts = name.split("/")
+        secret_id, ver = parts[3], parts[5]
+        if secret_id not in self.payloads:
+            raise SecretVersionMissing(name)
+        versions = self.versions.get(secret_id, [self.payloads[secret_id]])
+        if ver == "latest":
+            ver_num = len(versions)
+            return (
+                f"projects/{PROJECT}/secrets/{secret_id}/versions/{ver_num}",
+                self.payloads[secret_id],
+            )
+        idx = int(ver) - 1
+        if idx < 0 or idx >= len(versions):
+            raise SecretVersionMissing(name)
+        return (
+            f"projects/{PROJECT}/secrets/{secret_id}/versions/{idx + 1}",
+            versions[idx],
+        )
+
+    async def read_secret_version(self, name: str) -> bytes:
+        """Return the payload a version's resource name points at."""
+        _, data = await self.resolve_secret_version(name)
+        return data
+
+    async def promote_secret(
+        self, secret_id: str, payload: bytes, *, expected_prior: bytes
+    ) -> str:
+        """Promote an existing secret from *expected_prior* to *payload*."""
+        if secret_id not in self.payloads:
+            raise SecretVersionMissing(secret_id)
+        current = self.payloads[secret_id]
+        versions = self.versions.setdefault(secret_id, [current])
+        if hmac.compare_digest(current, payload):
+            return f"projects/{PROJECT}/secrets/{secret_id}/versions/{len(versions)}"
+        if not hmac.compare_digest(current, expected_prior):
+            raise ValueError("secret payload conflict")
+        self.payloads[secret_id] = payload
+        versions.append(payload)
+        self.version_adds += 1
+        if self.fail_after_version:
+            self.fail_after_version = False
+            raise OSError(errno.EADDRNOTAVAIL, "Can't assign requested address")
+        return f"projects/{PROJECT}/secrets/{secret_id}/versions/{len(versions)}"
+
     async def delete_secret(self, secret_id: str) -> None:
         self.deleted.append(secret_id)
         self.payloads.pop(secret_id, None)
+        self.versions.pop(secret_id, None)
 
     async def list_secret_ids(self, prefix: str) -> list[str]:
         return [s for s in self.payloads if s.startswith(prefix)]

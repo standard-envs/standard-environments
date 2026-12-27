@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import tomllib
 from collections.abc import Callable, Mapping
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, UserCredential
 from ge_api.schemas import (
+    SandboxSelection,
     StartEnvAgentLoginRead,
     StartEnvJudgeLoginRead,
     StartEnvLoginRead,
@@ -32,6 +34,7 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.owner_trust import start_sh_refusal
 from ge_api.services.regrade import stored_task_toml
+from ge_api.services.sandbox import GCPBATCH, ImageLiveness, resolve_sandbox
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.services.task_tree import TaskTreeNotFound, TaskTreeUnavailable
 from ge_api.services.visibility import visible_to
@@ -46,6 +49,7 @@ from ge_core.bundle import (
     LegacyTarballBundle,
     read_bundle_files,
 )
+from ge_core.config import Settings
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.gcp_batch.start_sh import literal_start_sh_args
 from ge_core.harbor.provider_support import (
@@ -81,6 +85,16 @@ _START = f"{LAUNCHER}/start.sh"
 _TASK = "task.toml"
 #: What `judge_login_env` fills a CLI's names with to see which takes what.
 _KEY, _ADDRESS = "key", "https://address"
+logger = logging.getLogger(__name__)
+
+
+def _verifier_rules(toml: str) -> tuple[frozenset[str], frozenset[str]]:
+    """Verifier `.env` names forcing script grading, and required verifier vars
+    outside `JUDGE_FILL_NAMES` and `TASK_SECRET_ENV_NAMES`."""
+    in_place_names = frozenset(verifier_vars(toml) | JOB_ENV_SELECTOR_NAMES)
+    needs = {v.var for v in required_host_vars(toml) if v.section == "verifier"}
+    required = frozenset(needs - (JUDGE_FILL_NAMES | TASK_SECRET_ENV_NAMES))
+    return in_place_names, required
 
 
 def agent_login_env(
@@ -193,15 +207,11 @@ async def start_sh_grading(
         given = {name.removeprefix(JUDGE_ENV_PREFIX) for name in login}
         given |= login.keys() | told.keys()
         toml = await stored_task_toml(task, storage=storage) or ""
-        read = verifier_vars(toml)
+        in_place_names, required = _verifier_rules(toml)
         # A required name an ordinary run leaves unfilled stops our grader; only the
         # script can have a value of its own for it.
-        needs = {v.var for v in required_host_vars(toml) if v.section == "verifier"}
-        filled = given | JUDGE_FILL_NAMES | TASK_SECRET_ENV_NAMES
-        in_place = bool(needs - filled) or any(
-            name in read
-            or name in JOB_ENV_SELECTOR_NAMES
-            or name.startswith(JUDGE_ENV_PREFIX)
+        in_place = bool(required - given) or any(
+            name in in_place_names or name.startswith(JUDGE_ENV_PREFIX)
             for name in env.keys() - given
         )
     env = env | {name: {"value": value} for name, value in told.items()}
@@ -262,8 +272,48 @@ def _judge_logins(
     return offered
 
 
+async def _can_site_grade(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    task: Task,
+    required: frozenset[str],
+    *,
+    settings: Settings | None,
+    image_liveness: ImageLiveness | None,
+) -> bool:
+    """Whether `resolve_sandbox` and static `[verifier.env]` needs allow platform
+    grading for default `start.sh` launches; fails closed on transient errors."""
+    if settings is None or (required - JOB_ENV_SELECTOR_NAMES):
+        return False
+    try:
+        _, kwargs = await resolve_sandbox(
+            SandboxSelection(provider=GCPBATCH),
+            settings=settings,
+            storage=storage,
+            task=task,
+            session=session,
+            image_publisher=None,
+            image_liveness=image_liveness,
+            start_sh=True,
+        )
+    except Exception as exc:  # noqa: BLE001 -- transient/admission errors keep form usable
+        logger.warning(
+            "start-env site_grades probe failed for %s: %s", task.task_id, exc
+        )
+        return False
+    finally:
+        await session.close()
+    return not bool(kwargs.get(GRADED_IN_PLACE))
+
+
 async def read_start_env(
-    session: AsyncSession, storage: ObjectStorage, principal: Principal, task_id: UUID
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    task_id: UUID,
+    *,
+    settings: Settings | None = None,
+    image_liveness: ImageLiveness | None = None,
 ) -> TaskStartEnvRead:
     """What *principal* can fill in for this version's launcher; `TaskTreeNotFound` when
     it has none or another person added it, `TaskTreeUnavailable` when unreadable."""
@@ -301,6 +351,16 @@ async def read_start_env(
     if _START not in files:
         raise TaskTreeNotFound(f"no start.sh to run for task {task_id}")
     example = b"\n".join(files[path] for path in ENV_EXAMPLES if path in files)
+    raw_toml = files.get(_TASK, b"")
+    in_place_names, required = _verifier_rules(raw_toml.decode("utf-8", "replace"))
+    site_grades = await _can_site_grade(
+        session,
+        storage,
+        task,
+        required,
+        settings=settings,
+        image_liveness=image_liveness,
+    )
     return TaskStartEnvRead(
         names=[
             StartEnvNameRead(name=declared.name, optional=declared.optional)
@@ -319,7 +379,9 @@ async def read_start_env(
             if (clis := agent_clis(key))
         ],
         # Off the event loop: its first call imports Harbor's task models.
-        judge_logins=await asyncio.to_thread(
-            _judge_logins, keys, files.get(_TASK, b"")
-        ),
+        judge_logins=await asyncio.to_thread(_judge_logins, keys, raw_toml),
+        site_grades=site_grades,
+        verifier_in_place_names=sorted(in_place_names),
+        verifier_required_names=sorted(required),
+        judge_env_prefix=JUDGE_ENV_PREFIX,
     )

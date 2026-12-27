@@ -26,7 +26,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Task, TaskShare, ValidityGateResult
-from ge_api.deps import ApiConfig, CoreServices, CurrentUser, DbSession, Storage
+from ge_api.deps import (
+    ApiConfig,
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    ImageLivenessDep,
+    Storage,
+)
 
 # The draft tree's page ceiling, imported rather than restated: the two routes
 # page the same manifest through the same limit, and a second literal is a
@@ -586,11 +593,23 @@ async def get_task_file(
     summary="The names and saved logins for a task's own start.sh",
 )
 async def get_task_start_env(
-    principal: CurrentUser, session: DbSession, storage: Storage, task_id: UUID
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    task_id: UUID,
+    services: CoreServices,
+    image_liveness: ImageLivenessDep,
 ) -> TaskStartEnvRead:
     """What the person who added this version may fill in for its launcher."""
     try:
-        return await read_start_env(session, storage, principal, task_id)
+        return await read_start_env(
+            session,
+            storage,
+            principal,
+            task_id,
+            settings=services.settings,
+            image_liveness=image_liveness,
+        )
     except TaskTreeNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)

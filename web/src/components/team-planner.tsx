@@ -32,7 +32,7 @@ import {
 import { EFFORT_OPTION, unsetOptionWords } from "@/lib/launch-options";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cardRow } from "@/lib/harness-versions";
-import { editedChoices, judgeNames, startShChoices, startShJudge, startShRefusal } from "@/lib/start-sh-picks";
+import { editedChoices, judgeNames, startShChoices, startShJudge, startShRefusal, startShUnsetTaskDefault } from "@/lib/start-sh-picks";
 import { configurationModelLabel, findSelfHostedModel, isSelfHostedAlias, selfHostedSourceLabel } from "@/lib/self-hosted";
 import { useModelSettings } from "@/lib/use-model-settings";
 import { useStudioAliasHandoff } from "@/lib/use-studio-alias-handoff";
@@ -40,7 +40,7 @@ import { useStudioModelBindings } from "@/lib/use-studio-model-bindings";
 import { preview, type TeamRequest, type Seat, type Choices, type SeatPick, type SeatKey } from "@/data/team-plans-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { JudgeControls, NO_MODEL_REFUSAL, useJudgeSetup, useTargetPick } from "./run-setup";
-import type { StartSh } from "./start-sh-setup";
+import type { Panel, StartSh } from "./start-sh-setup";
 import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
 import { collectTeamModelSettings, TeamModelSettingsPanel } from "./team-model-settings";
 import { TeamSeatPicker } from "./team-seat-picker";
@@ -66,16 +66,107 @@ export function TeamSetup({ tasks, devUserId, children, source, job, onLaunching
   startSh?: StartSh;
 }) {
   const teams = tasks.filter((task) => task.tags?.includes("team-harness"));
-  if (!teams.length) return <Ordinary startSh={startSh}>{children}</Ordinary>;
+  if (!teams.length) return <Ordinary user={devUserId} startSh={startSh}>{children}</Ordinary>;
   return <Planner key={JSON.stringify([devUserId, tasks.map((task) => task.id).sort(), teams.map((task) => task.id).sort()])}
     versions={teams} user={devUserId} selection={tasks.length} source={source} job={job} onLaunchingChange={onLaunchingChange}
     startSh={startSh}>{children}</Planner>;
 }
 
+type Judge = ReturnType<typeof useJudgeSetup>;
+type StartShMode = { offer: StartSh["offer"]; siteGrades: boolean };
+
+/** Whether the site grades *startSh* given the raw judge selection's supplied names. */
+function resolvedSiteGrades(startSh: StartSh, judge: Judge): boolean {
+  const hidden = judgeNames(judge.judgeSources, startSh.offer);
+  const env = judge.judgeBackend
+    ? judgeSelectionEnvironment(judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort, "")
+    : undefined;
+  if (!env) return startSh.siteGradesFor(hidden);
+  const login = (startSh.offer.judge_logins ?? []).find((item) => item.credential_id === judge.judgeCredentialId);
+  const prefix = startSh.offer.judge_env_prefix ?? "";
+  const loginNames = Object.keys(login?.env ?? {});
+  const supplied = new Set([
+    ...Object.keys(env),
+    ...loginNames,
+    ...(prefix ? loginNames.map((name) => name.startsWith(prefix) ? name.slice(prefix.length) : name) : []),
+  ]);
+  return startSh.siteGradesFor(hidden, supplied);
+}
+
+/** The names a judge picker sends, and why its pick holds Start. */
+function judgeRequest(judge: Judge, startSh?: StartShMode) {
+  const { judgeCredentialId } = judge;
+  const args = [judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort] as const;
+  // A judge the script grades with runs on the package's own login when none is picked, so none is asked for.
+  const login = judgeCredentialId || (startSh && !startSh.siteGrades ? "own" : "");
+  return {
+    refusal: judge.judgeBackend ? judge.judgeCatalogRefusal ?? judgeConfigurationRefusal(...args, login) : null,
+    // Only our gateway takes the prefix a picked key adds, so a start.sh judge names its provider's own route. Where
+    // the site grades, the launch adds that prefix itself.
+    env: judgeSelectionEnvironment(...args, startSh ? "" : judgeCredentialId),
+  };
+}
+
+/** What the judge picker fills of a start.sh run: the ordinary fields where the site grades, else the script's names. */
+function judgePanel(judge: Judge, startSh: StartShMode): Panel {
+  const { env, refusal } = judgeRequest(judge, startSh);
+  const names = judgeNames(judge.judgeSources, startSh.offer);
+  const { judgeCredentialId } = judge;
+  if (startSh.siteGrades) return { names, refusal, judge: env && { env, judgeCredentialId } };
+  return { names, refusal, env: {
+    ...Object.fromEntries(Object.entries(env ?? {}).map(([name, value]) => [name, { value }])),
+    ...startSh.offer.judge_logins.find((login) => login.credential_id === judgeCredentialId)?.env,
+  } };
+}
+
+/** Judge picker under its heading (`taskDefault`: script grades; `judgeTaskDefault`: unset falls back to script). */
+function Grading({ judge, refusal, taskDefault, judgeTaskDefault }: {
+  judge: Judge; refusal: string | null; taskDefault: boolean; judgeTaskDefault?: boolean;
+}) {
+  return <div className="mb-3 grid min-w-0 gap-2 rounded border border-border p-3">
+    <h4 className="text-sm font-semibold">Grading</h4>
+    <div className="grid min-w-0 items-end gap-3 @xl:grid-cols-2 @4xl:grid-cols-4 [&_select]:min-w-0 [&_select]:max-w-full">
+      <JudgeControls
+        {...judge}
+        taskDefault={taskDefault}
+        judgeTaskDefault={judgeTaskDefault}
+        onPickJudgeBackend={judge.pickJudgeBackend}
+        onPickJudgeCredential={judge.setJudgeCredentialId}
+        onPickJudgeModel={judge.pickJudgeModel}
+        onPickJudgeEffort={judge.setJudgeEffort}
+        onRetryJudgeCatalog={judge.retryJudgeCatalog}
+        onRetryJudgeCredentials={judge.retryJudgeCredentials}
+      />
+    </div>
+    {refusal && <p role="status" className="text-warn">{refusal}</p>}
+  </div>;
+}
+
+/** A start.sh run with no team panel: its names, under the judge picker where the site grades. */
+function StartShAlone({ user, startSh }: { user: string; startSh: StartSh }) {
+  const rawJudge = useJudgeSetup(user);
+  const mode: StartShMode = { offer: startSh.offer, siteGrades: resolvedSiteGrades(startSh, rawJudge) };
+  const judge = startShJudge(rawJudge, mode);
+  if (!mode.siteGrades) return startSh.form();
+  const panel = judgePanel(judge, mode);
+  return <div className="@container min-h-0 min-w-0 flex-1 overflow-auto p-4 text-xs">
+    <Grading judge={judge} refusal={panel.refusal} taskDefault={false}
+      judgeTaskDefault={startShUnsetTaskDefault(startSh.offer, mode.siteGrades)} />
+    {startSh.form(panel)}
+  </div>;
+}
+
+/** `StartShAlone` from the first time the option is on, hidden while it is off so its judge stays picked. */
+function StartShKept({ user, startSh }: { user: string; startSh?: StartSh }) {
+  const [last, setLast] = useState(startSh);
+  if (startSh && startSh !== last) setLast(startSh);
+  return last && <Activity mode={startSh ? "visible" : "hidden"}><StartShAlone user={user} startSh={last} /></Activity>;
+}
+
 /** The ordinary launcher, or a start.sh run's names over it while it keeps its state. */
-function Ordinary({ startSh, children }: { startSh?: StartSh; children: ReactNode }) {
+function Ordinary({ user, startSh, children }: { user: string; startSh?: StartSh; children: ReactNode }) {
   return <>
-    {startSh?.form()}
+    <StartShKept user={user} startSh={startSh} />
     <Activity mode={startSh ? "hidden" : "visible"}>{children}</Activity>
   </>;
 }
@@ -89,7 +180,10 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
   const offer = startSh?.offer;
   const queryClient = useQueryClient();
   const modelSettings = useModelSettings();
-  const judge = startShJudge(useJudgeSetup(user), offer);
+  const rawJudge = useJudgeSetup(user);
+  const siteGrades = startSh ? resolvedSiteGrades(startSh, rawJudge) : false;
+  const startShMode = useMemo(() => (offer ? { offer, siteGrades } : undefined), [offer, siteGrades]);
+  const judge = startShJudge(rawJudge, startShMode);
   const vault = useVault(user, { credentialOptions: true });
   const credentials = vault.resources.credentials;
   const credentialOptions = vault.resources.credentialOptions;
@@ -297,11 +391,11 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
     {/* A start.sh run needs none of this read, so its names stay when it fails. Review finding (show
         them while it loads too) declined, PR 4762: the panel fills some of these names, so their
         rows would show and then vanish, and a start before that would carry no picks. */}
-    {initial.isError && startSh?.form()}
+    {initial.isError && <StartShKept user={user} startSh={startSh} />}
   </>;
   const plans = initial.data.tasks;
   const teams = versions.filter(({ id }) => plans[id]);
-  if (!teams.length) return <Ordinary startSh={startSh}>{children}</Ordinary>;
+  if (!teams.length) return <Ordinary user={user} startSh={startSh}>{children}</Ordinary>;
   const id = plans[active] ? active : teams[0].id;
   const members = plans[id]!.members;
   const choices = shown.tasks[id];
@@ -341,13 +435,7 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
       loadNotices = studioLoadNotices([], [], endpoints, judgeAlias).map(studioLoadNoticeText);
     }
   }
-  const judgeArgs = [judge.judgeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort] as const;
-  const refusal = judge.judgeBackend
-    // A start.sh judge with no login picked runs on the package's own, so none is asked for.
-    ? judge.judgeCatalogRefusal ?? judgeConfigurationRefusal(...judgeArgs, judge.judgeCredentialId || (offer ? "own" : ""))
-    : null;
-  // Only our gateway takes the prefix a picked key adds, so a start.sh judge names its provider's own route.
-  const env = judgeSelectionEnvironment(...judgeArgs, offer ? "" : judge.judgeCredentialId);
+  const { env, refusal } = judgeRequest(judge, startShMode);
   const valid = [rounds, parallel].every((value) => Number.isSafeInteger(Number(value)) && Number(value) > 0);
   const body: TeamRequest = {
     ...draft, rounds: Number(rounds), concurrency: Number(parallel),
@@ -401,22 +489,8 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
           );
         })}
       </div>
-      <div className="mb-3 grid min-w-0 gap-2 rounded border border-border p-3">
-        <h4 className="text-sm font-semibold">Grading</h4>
-        <div className="grid min-w-0 items-end gap-3 @xl:grid-cols-2 @4xl:grid-cols-4 [&_select]:min-w-0 [&_select]:max-w-full">
-          <JudgeControls
-            {...judge}
-            taskDefault={Boolean(startSh)}
-            onPickJudgeBackend={judge.pickJudgeBackend}
-            onPickJudgeCredential={judge.setJudgeCredentialId}
-            onPickJudgeModel={judge.pickJudgeModel}
-            onPickJudgeEffort={judge.setJudgeEffort}
-            onRetryJudgeCatalog={judge.retryJudgeCatalog}
-            onRetryJudgeCredentials={judge.retryJudgeCredentials}
-          />
-        </div>
-        {refusal && <p role="status" className="text-warn">{refusal}</p>}
-      </div>
+      <Grading judge={judge} refusal={refusal} taskDefault={Boolean(startShMode && !startShMode.siteGrades)}
+        judgeTaskDefault={startShMode ? startShUnsetTaskDefault(startShMode.offer, startShMode.siteGrades) : false} />
       {picks.length > 0 && (
         <SeatRefusalRead
           user={user}
@@ -444,12 +518,8 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
       />
       {compatible.length > 1 && <Button type="button" size="sm" className="mt-2 mr-2"
         onClick={() => update(choices, compatible.map((task) => task.id))}>Apply to {compatible.length} matching teams</Button>}
-      {startSh ? <div className="mt-3 border-t border-border">{startSh.form({
-        seats: choices.seats, refusal: refusal ?? waits ?? null, names: judgeNames(judge.judgeSources, startSh.offer),
-        env: {
-          ...Object.fromEntries(Object.entries(env ?? {}).map(([name, value]) => [name, { value }])),
-          ...startSh.offer.judge_logins.find((login) => login.credential_id === judge.judgeCredentialId)?.env,
-        },
+      {startSh && startShMode ? <div className="mt-3 border-t border-border">{startSh.form({
+        ...judgePanel(judge, startShMode), seats: choices.seats, refusal: refusal ?? waits ?? null,
       })}</div> : <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
         {!job && <>
         <label className="grid gap-1">Rounds<input className={input + " w-24"} type="number" min={1} value={rounds} onChange={(event) => setRounds(event.target.value)} /></label>

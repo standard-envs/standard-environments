@@ -4,10 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useId, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import type { VerifierModes } from "@/contracts";
 import type { RunLaunchRequest } from "@/data/run-setup";
 import { fetchStartEnv, type StartEnv, type StartEnvOptions } from "@/data/start-env-client";
 import type { Choices } from "@/data/team-plans-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { startShSiteGrades } from "@/lib/start-sh-picks";
 
 /** The page's own way to start a run, and why it cannot right now. */
 type Launch = {
@@ -21,20 +23,40 @@ type Names = { picks: Record<string, Pick>; added: string[]; draft: string };
 type ArgRow = { id: number; value: string };
 /** Exact-argument state: off by default, ordered literal tokens, and next row key. */
 type ArgsState = { exact: boolean; items: ArgRow[]; nextId: number };
-/** What a team's own panel fills: the agents changed, the judge's names, the names the form leaves to it, and why it cannot start. */
-type Panel = { seats?: Choices["seats"]; env: StartEnv; names: ReadonlySet<string>; refusal: string | null };
-/** A start.sh run being set up: what it can take, and the form that starts it. */
-export type StartSh = { offer: StartEnvOptions; form: (panel?: Panel) => ReactNode };
+/** What the panel over the form fills: the agents changed, the judge as the script's names or, where the site grades, as an
+ *  ordinary run sends it, the names the form leaves to it, and why it cannot start. */
+export type Panel = {
+  seats?: Choices["seats"]; env?: StartEnv; judge?: { env: Record<string, string>; judgeCredentialId: string };
+  names: ReadonlySet<string>; refusal: string | null;
+};
+/** A start.sh run being set up: what it can take, whether the site grades it, and its form. */
+export type StartSh = {
+  offer: StartEnvOptions;
+  siteGradesFor: (hiddenJudgeNames: ReadonlySet<string>, suppliedJudgeNames?: ReadonlySet<string>) => boolean;
+  form: (panel?: Panel) => ReactNode;
+};
 
 /** A login's option value: the credential and which part of it the name takes. */
 function loginId({ credential_id, part }: StartEnvOptions["logins"][number]) {
   return `${credential_id}:${part}`;
 }
 
+/** The `.env` names currently filled in the form, excluding declared names hidden by the judge panel. */
+function filledEnvNames(offer: StartEnvOptions, names: Names, hiddenJudgeNames: ReadonlySet<string>): Set<string> {
+  const filled = new Set<string>();
+  const declared = offer.names.filter(({ name }) => !hiddenJudgeNames.has(name) && !names.added.includes(name));
+  for (const name of [...declared.map((row) => row.name), ...names.added]) {
+    const pick = names.picks[name];
+    const hasLogin = Boolean(pick?.login && offer.logins.some((login) => loginId(login) === pick.login));
+    if (hasLogin || pick?.value) filled.add(name);
+  }
+  return filled;
+}
+
 /** The option to run this version's own start.sh, over the setup that shows its form. */
-export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, children, ...launch }: {
+export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, verifierModes, children, ...launch }: {
   taskId: string; contributorId: string; devUserId: string; children: (startSh?: StartSh) => ReactNode;
-  on: boolean; onToggle: (on: boolean) => void;
+  on: boolean; onToggle: (on: boolean) => void; verifierModes?: VerifierModes | null;
 } & Launch) {
   const key = ["start-env", devUserId, taskId];
   const own = contributorId === devUserId;
@@ -55,6 +77,8 @@ export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, c
     </p>}
     {children(options ? {
       offer: options,
+      siteGradesFor: (hidden, supplied) =>
+        startShSiteGrades(options, verifierModes, args.exact, filledEnvNames(options, names, hidden), supplied),
       form: (panel) => <StartEnvForm offer={options} names={names} onNames={setNames} args={args} onArgs={setArgs} panel={panel} {...launch} />,
     } : undefined)}
   </>;
@@ -112,7 +136,7 @@ function StartEnvForm({ offer, names, onNames, args, onArgs, panel, start, disab
     void start({
       selection: "team-harness", sandbox: "gcpbatch", startEnv,
       ...(args.exact && { startArgs: args.items.map((item) => item.value) }),
-      ...(panel?.seats && { teamSeats: panel.seats }),
+      ...panel?.judge, ...(panel?.seats && { teamSeats: panel.seats }),
     }).catch(() => undefined);
   }
 

@@ -1,4 +1,4 @@
-import type { AgentCatalogModel, AgentRosterEntry, Credential, RunTargetSelection } from "@/contracts";
+import type { AgentCatalogModel, AgentRosterEntry, Credential, RunTargetSelection, VerifierModes } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
 import type { StartEnvOptions } from "@/data/start-env-client";
 import type { Choices, Seat, SeatPick } from "@/data/team-plans-client";
@@ -133,12 +133,48 @@ function graderCanCall(source: JudgeSourceCatalog): boolean {
   return source.credentialRequired && !source.judgeRoutePrefix?.includes("/");
 }
 
-/** The judge picker of a start.sh run: the judges its grader can call, the logins its network reaches, none picked by itself. */
-export function startShJudge<Judge extends JudgePick>(judge: Judge, offer?: StartEnvOptions): Judge {
-  if (!offer) return judge;
-  const judgeSources = judge.judgeSources.filter(graderCanCall);
-  const judgeChoices = judge.judgeChoices.filter(({ id }) => offer.judge_logins.some((login) => login.credential_id === id));
+/** Whether a task's verifier mode allows separated platform grading (no `[[steps]]`). */
+export function siteCanGrade(modes?: VerifierModes | null): boolean {
+  return modes?.task === "separate" && !modes.steps.length;
+}
+
+/** Whether the site grades this start.sh run: server admission, verifier mode, default
+ *  args, and no filled `.env` or unmet `[verifier.env]` need forcing script grading. */
+export function startShSiteGrades(
+  offer: StartEnvOptions,
+  modes: VerifierModes | null | undefined,
+  exactArgs: boolean,
+  filledNames: ReadonlySet<string>,
+  suppliedJudgeNames?: ReadonlySet<string>,
+): boolean {
+  if (!offer.site_grades || !siteCanGrade(modes) || exactArgs) return false;
+  const inPlace = new Set(offer.verifier_in_place_names ?? []);
+  const prefix = offer.judge_env_prefix ?? "";
+  for (const name of filledNames) {
+    if (suppliedJudgeNames?.has(name)) continue;
+    if (inPlace.has(name) || (prefix && name.startsWith(prefix))) return false;
+  }
+  const required = offer.verifier_required_names ?? [];
+  if (suppliedJudgeNames?.size && required.some((name) => !suppliedJudgeNames.has(name))) {
+    return false;
+  }
+  return true;
+}
+
+/** Whether leaving judge unset falls back to script grading (`!siteGrades` or required verifier selectors). */
+export function startShUnsetTaskDefault(offer: StartEnvOptions, siteGrades: boolean): boolean {
+  return !siteGrades || (offer.verifier_required_names?.length ?? 0) > 0;
+}
+
+/** The judge picker of a start.sh run. Where the site grades it is the ordinary one, less the judges that take no login.
+ *  Else it holds the judges its grader can call and the logins its network reaches, none picked by itself. */
+export function startShJudge<Judge extends JudgePick>(judge: Judge, startSh?: { offer: StartEnvOptions; siteGrades: boolean }): Judge {
+  if (!startSh) return judge;
+  const { offer, siteGrades } = startSh;
+  const judgeSources = judge.judgeSources.filter(siteGrades ? (source) => source.credentialRequired : graderCanCall);
   const judgeBackend = judgeSources.some(({ id }) => id === judge.judgeBackend) ? judge.judgeBackend : "";
+  if (siteGrades) return { ...judge, judgeSources, judgeBackend };
+  const judgeChoices = judge.judgeChoices.filter(({ id }) => offer.judge_logins.some((login) => login.credential_id === id));
   return {
     ...judge, judgeSources, judgeChoices, judgeBackend,
     judgeCredentialId: judgeBackend && judgeChoices.some(({ id }) => id === judge.judgeCredentialId) ? judge.judgeCredentialId : "",
@@ -154,6 +190,6 @@ export function startShJudge<Judge extends JudgePick>(judge: Judge, offer?: Star
 export function judgeNames(sources: readonly JudgeSourceCatalog[], offer: StartEnvOptions): ReadonlySet<string> {
   return new Set([
     "REWARDKIT_JUDGE", "REWARDKIT_MODEL", ...sources.flatMap((source) => source.effortSelector ?? []),
-    ...offer.judge_logins.flatMap((login) => Object.keys(login.env)),
+    ...(offer.judge_logins ?? []).flatMap((login) => Object.keys(login.env)),
   ]);
 }

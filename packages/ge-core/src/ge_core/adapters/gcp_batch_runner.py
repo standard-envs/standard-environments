@@ -48,6 +48,7 @@ from ge_core.gcp_batch.client import (
     ReservationClient,
     ReservationHold,
     SecretClient,
+    SecretVersionMissing,
     billed_start,
     event_times,
 )
@@ -63,6 +64,7 @@ from ge_core.gcp_batch.handle import (
     PreemptedSliceRecord,
     TerminalFailure,
     batch_job_id,
+    grader_secret_id_for,
     secret_id_for,
     tree_location,
 )
@@ -146,7 +148,11 @@ from ge_core.gcp_batch.shape import (
 from ge_core.gcp_batch.shape import (
     boot_disk_gb as derive_boot_disk_gb,
 )
-from ge_core.gcp_batch.start_sh import START_SH_KEY
+from ge_core.gcp_batch.start_sh import (
+    START_SH_KEY,
+    literal_start_sh_args,
+    start_sh_args,
+)
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.harbor.attempt_outcome import ARTIFACT_COLLECTION_FAILED
 from ge_core.harbor.batch_evidence import PhaseTree, load_phase_tree
@@ -259,6 +265,18 @@ def _foreign_regrade_reference(config: dict[str, Any]) -> _RegradeReference | No
         except ValueError:
             continue
     return None
+
+
+def _graded_in_place(spec: JobSpec, kwargs: Mapping[str, Any]) -> bool:
+    """Whether *spec* grades on the agent machine: explicit flag, literal `start.sh`
+    arguments (including `args: []` with `literal_args: true`), or hosted team job."""
+    chosen = spec.harbor_job_config.get(START_SH_KEY)
+    return (
+        bool(kwargs.get(GRADED_IN_PLACE))
+        or (isinstance(chosen, Mapping) and literal_start_sh_args(chosen) is not None)
+        or is_team_job_config(spec.harbor_job_config)
+        or spec.team_execution is not None
+    )
 
 
 class GcpBatchRefused(ValueError):
@@ -1116,13 +1134,26 @@ class GcpBatchRunner:
         *,
         runner_service_account: str | None,
         labels: dict[str, str],
+        held: bool = False,
     ) -> str:
-        """Bind the job secret to the same identity that Batch launches."""
-        accessor = self._runner_account(runner_service_account)
+        """Bind the job secret to the same identity that Batch launches; *held* keeps
+        it to the worker alone."""
+        accessor = None if held else self._runner_account(runner_service_account)
         return await self._provider_action(
             "secrets.ensure",
             lambda clients: clients.secrets.ensure_secret(
                 secret_id, payload, accessor=accessor, labels=labels
+            ),
+        )
+
+    async def _promote_secret(
+        self, secret_id: str, payload: bytes, *, expected_prior: bytes
+    ) -> str:
+        """Add *payload* onto existing *secret_id* from exact *expected_prior*."""
+        return await self._provider_action(
+            "secrets.promote",
+            lambda clients: clients.secrets.promote_secret(
+                secret_id, payload, expected_prior=expected_prior
             ),
         )
 
@@ -2999,11 +3030,7 @@ class GcpBatchRunner:
             )
 
         digests = self._task_digests(spec.harbor_job_config)
-        graded_in_place = (
-            bool(kwargs.get(GRADED_IN_PLACE))
-            or is_team_job_config(spec.harbor_job_config)
-            or spec.team_execution is not None
-        )
+        graded_in_place = _graded_in_place(spec, kwargs)
         agent_config = self._agent_config(
             spec, digests, graded_in_place=graded_in_place
         )
@@ -3022,11 +3049,32 @@ class GcpBatchRunner:
             )
 
         secret_id = secret_id_for(spec.job_id)
+        labels = {MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)}
+        # A launcher holds its machine's Docker socket, so it can read what the runner
+        # account can. Any other agent phase keeps the judge for the task's Compose.
+        ungraded = payload.model_copy(
+            update={"judge_credential": None, "judge_gateway_runtime": None}
+        )
+        grader_secret_id = None
+        if (
+            start_sh_args(agent_config) is not None
+            and not graded_in_place
+            and payload != ungraded
+        ):
+            grader_secret_id = grader_secret_id_for(spec.job_id)
+            await self._ensure_secret(
+                grader_secret_id,
+                await asyncio.to_thread(payload.stored),
+                runner_service_account=runner_service_account,
+                labels=labels,
+                held=True,
+            )
+            payload = ungraded
         await self._ensure_secret(
             secret_id,
             await asyncio.to_thread(payload.stored),
             runner_service_account=runner_service_account,
-            labels={MANAGED_LABEL: "true", JOB_LABEL: str(spec.job_id)},
+            labels=labels,
         )
         # Deciding (KTD5): no Compute or Batch call yet; `status()` places it.
         typed = GcpBatchHandle(
@@ -3055,6 +3103,7 @@ class GcpBatchRunner:
             run_seconds=shape.run_seconds,
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
+            grader_secret_id=grader_secret_id,
             runner_service_account=runner_service_account,
             agent=PhaseRecord(
                 machine_type=shape.gpu_shapes.get("agent", [shape.machine_type])[0],
@@ -3213,6 +3262,41 @@ class GcpBatchRunner:
             manifest.model_dump_json().encode(),
         )
         assert typed.secret_id is not None
+        promoted_version = typed.grader_secret_version
+        if typed.grader_secret_id is not None:
+            # Agent job succeeded with done.json; promote held payload onto `secret_id`
+            # and delete `-grader` so the runner SA never receives access to `-grader`.
+            held_name = self._latest_version(typed, typed.grader_secret_id)
+            try:
+                raw_grader = await self._provider_read(
+                    "secrets.read",
+                    lambda clients: clients.secrets.read_secret_version(held_name),
+                )
+            except SecretVersionMissing:
+                # Interrupted after deleting `grader_secret_id` before handle write:
+                # continue only if `secret_id` already holds a promoted payload.
+                main_name = self._latest_version(typed, typed.secret_id)
+                promoted_version, raw_main = await self._provider_read(
+                    "secrets.resolve",
+                    lambda clients: clients.secrets.resolve_secret_version(main_name),
+                )
+                current = SecretPayload.from_stored(raw_main)
+                if (
+                    current.judge_credential is None
+                    and current.judge_gateway_runtime is None
+                ):
+                    raise
+            else:
+                grader_payload = SecretPayload.from_stored(raw_grader)
+                expected_prior = await asyncio.to_thread(
+                    grader_payload.model_copy(
+                        update={"judge_credential": None, "judge_gateway_runtime": None}
+                    ).stored
+                )
+                promoted_version = await self._promote_secret(
+                    typed.secret_id, raw_grader, expected_prior=expected_prior
+                )
+                await self._delete_secret_id(typed.grader_secret_id)
         grader = PhaseRecord(
             machine_type=self._machine_type_of(typed, BatchPhase.GRADER),
             region=typed.agent.region,
@@ -3222,6 +3306,8 @@ class GcpBatchRunner:
         return typed.model_copy(
             update={
                 "phase": BatchPhase.GRADER,
+                "grader_secret_id": None,
+                "grader_secret_version": promoted_version,
                 "grader": grader,
                 "grader_boot_disk_gb": await self._grader_disk(typed),
                 "advance_pending": None,
@@ -3230,10 +3316,15 @@ class GcpBatchRunner:
         )
 
     async def _secret_version(self, typed: GcpBatchHandle) -> str:
-        """The trusted VM resolves `latest` to the version created at submit.
-        The worker no longer holds the payload and cannot re-add it.
-        """
-        return f"projects/{typed.project}/secrets/{typed.secret_id}/versions/latest"
+        """Exact promoted version for GRADER when recorded, else `latest`."""
+        if typed.phase is BatchPhase.GRADER and typed.grader_secret_version:
+            return typed.grader_secret_version
+        return self._latest_version(typed, typed.secret_id)
+
+    @staticmethod
+    def _latest_version(typed: GcpBatchHandle, secret_id: str | None) -> str:
+        """The resource name of a job secret's latest version."""
+        return f"projects/{typed.project}/secrets/{secret_id}/versions/latest"
 
     async def _launch_images(self, kwargs: Mapping[str, Any]) -> dict[str, str]:
         """The job's sandbox images over the platform's; a map that is not str -> str,
@@ -3531,7 +3622,7 @@ class GcpBatchRunner:
                 host_kernel_min=declared.host_kernel_min,
             )
         team_job = is_team_job_config(spec.harbor_job_config)
-        in_place = bool(kwargs.get(GRADED_IN_PLACE)) or team_job
+        in_place = _graded_in_place(spec, kwargs)
         trials = trial_count(spec.harbor_job_config)
         at_once = (
             1
@@ -4124,6 +4215,8 @@ class GcpBatchRunner:
         if typed.secret_deleted or typed.secret_id is None:
             return typed
         await self._delete_secret_id(typed.secret_id)
+        if typed.grader_secret_id is not None:
+            await self._delete_secret_id(typed.grader_secret_id)
         return typed.model_copy(update={"secret_deleted": True})
 
     def _phases_payload(self, typed: GcpBatchHandle) -> dict[str, Any]:
@@ -4744,7 +4837,7 @@ class GcpBatchRunner:
         return json.loads(await asyncio.to_thread(result_path.read_text))
 
     async def discard_secrets(self, job_id: UUID) -> EvidenceCleanupResult:
-        """The only secret the lane holds is in Secret Manager; it is deleted
+        """The only secrets the lane holds are in Secret Manager; they are deleted
         on every terminal path, and here once more for the never-launched case."""
         typed = await self.read_typed_handle(job_id)
         if typed is None or typed.secret_deleted or typed.secret_id is None:
@@ -4895,14 +4988,31 @@ class GcpBatchRunner:
                 await self._release_reservation(name, zone=zone)
                 report.released_reservations.append(name)
         secret_ids = await self._list_secret_ids("ge-job-")
-        await resolve(secret_id.removeprefix("ge-job-") for secret_id in secret_ids)
+        await resolve(
+            job_id
+            for secret_id in secret_ids
+            if (job_id := _secret_job_id(secret_id)) is not None
+        )
         for secret_id in secret_ids:
-            job_id = secret_id.removeprefix("ge-job-")
-            if job_id in active or job_id not in known:
+            job_id = _secret_job_id(secret_id)
+            if job_id is None or job_id in active or job_id not in known:
                 continue
             await self._delete_secret_id(secret_id)
             report.deleted_secrets.append(secret_id)
         return report
+
+
+def _secret_job_id(secret_id: str) -> str | None:
+    """Canonical job UUID for exact managed secret names `ge-job-<uuid>` or
+    `ge-job-<uuid>-grader`; None for any other suffix or UUID formatting."""
+    if not secret_id.startswith("ge-job-"):
+        return None
+    raw = secret_id.removeprefix("ge-job-").removesuffix("-grader")
+    try:
+        parsed = UUID(raw)
+    except ValueError:
+        return None
+    return raw if str(parsed) == raw else None
 
 
 def _unchecked_uuids(

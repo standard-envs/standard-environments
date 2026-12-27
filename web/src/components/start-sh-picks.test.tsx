@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry, Credential } from "@/contracts";
+import type { AgentRosterEntry, Credential, VerifierModes } from "@/contracts";
 import type { StartEnvOptions } from "@/data/start-env-client";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 
@@ -39,6 +39,10 @@ const OFFER: StartEnvOptions = {
     { credential_id: TOKEN, env: { JUDGE_ENV_CLAUDE_CODE_OAUTH_TOKEN: { credential: TOKEN, part: "key" } } },
     { credential_id: ROUTER, env: { JUDGE_ENV_OPENROUTER_API_KEY: { credential: ROUTER, part: "key" } } },
   ],
+  site_grades: true,
+  verifier_in_place_names: ["REWARDKIT_JUDGE", "REWARDKIT_MODEL", "CLAUDE_CODE_MODEL_EFFORT"],
+  verifier_required_names: [],
+  judge_env_prefix: "JUDGE_ENV_",
 };
 
 /** A direct login's list carries no price (191). */
@@ -75,7 +79,7 @@ function judge(id: string, more: object = {}) {
 const JUDGES = [
   judge("claude-code", { credentialProvider: "anthropic", credentialKinds: ["oauth_subscription"], effortSelector: "CLAUDE_CODE_MODEL_EFFORT",
     effortValues: ["medium"], defaultEffort: "medium" }),
-  judge("codex", { credentialProvider: "openai" }),
+  judge("codex", { credentialProvider: "openai", credentialKinds: ["oauth_subscription", "api_key"] }),
   judge("self-hosted", { credentialRequired: false, credentialKinds: [], judgeRoutePrefix: "openai" }),
   judge("deepseek", { judgeRoutePrefix: "openai/byok/deepseek" }),
   judge("openrouter", { judgeRoutePrefix: "openrouter", ownKeyRoutePrefix: "openai/byok/openrouter" }),
@@ -109,18 +113,18 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-/** The page around the option, which holds whether it is on. */
-function Page() {
+/** The page around the option, which holds whether it is on. *modes* are what its task.toml says of the verifier. */
+function Page({ modes, tags = ["team-harness"] }: { modes?: VerifierModes; tags?: string[] }) {
   const [on, setOn] = useState(false);
   return <StartShSetup taskId={TASK} contributorId="me" devUserId="me" on={on} onToggle={setOn}
-    start={start} disabled={false} refusal={null}>
+    start={start} disabled={false} refusal={null} verifierModes={modes}>
     {(startSh) => <TeamSetup devUserId="me" startSh={startSh}
-      tasks={[{ id: TASK, title: "Team", version: 1, tags: ["team-harness"] }]}>Ordinary</TeamSetup>}
+      tasks={[{ id: TASK, title: "Team", version: 1, tags }]}>Ordinary</TeamSetup>}
   </StartShSetup>;
 }
 /** A team package's setup as its own page shows it. */
-async function show() {
-  render(<Page />, { wrapper: liveWrapper().Wrapper });
+async function show(modes?: VerifierModes) {
+  render(<Page modes={modes} />, { wrapper: liveWrapper().Wrapper });
   await screen.findByRole("region", { name: "Team lineup" });
 }
 /** Switch the option on or off. */
@@ -528,4 +532,283 @@ it("preserves credentials, judge and team picks when toggling exact arguments on
     teamSeats: { worker: { credentialId: TOKEN } },
   });
   expect(backToDefault).not.toHaveProperty("startArgs");
+});
+
+/** A task our own grader can grade. */
+const SEPARATE: VerifierModes = { task: "separate", steps: [] };
+const NONE = "none — judge-graded runs finish unscored";
+/** Pick a judge and its one model. */
+async function pickJudge(id: string) {
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge" }), id);
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: /^judge model/ }), "m1");
+}
+
+it("fills in a judge's login as an ordinary run does where the site grades, and sends it as one", async () => {
+  await show(SEPARATE);
+  await toggle();
+  // Only a judge that takes no login of its own is left out.
+  expect(options("judge")).toEqual([NONE, "Judge claude-code", "Judge codex", "Judge deepseek", "Judge openrouter"]);
+  expect(await run()).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: {} });
+
+  await pickJudge("claude-code");
+  // The site's grader reads these, not the script, so none of them goes among its names.
+  expect(await run()).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch", startEnv: {}, judgeCredentialId: TOKEN,
+    env: { REWARDKIT_JUDGE: "claude-code", REWARDKIT_MODEL: "m1", CLAUDE_CODE_MODEL_EFFORT: "medium" },
+  });
+});
+
+it("holds Start until a judge the site grades with has a login, a file sign-in included", async () => {
+  await show(SEPARATE);
+  await toggle();
+  await pickJudge("codex");
+  expect(screen.getAllByText("Choose a judge credential.")[0]).toBeVisible();
+  expect(startButton()).toBeDisabled();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge credential" }), FILE);
+  expect(startButton()).toBeEnabled();
+  expect(await run()).toMatchObject({ judgeCredentialId: FILE, startEnv: {} });
+});
+
+it.each([
+  { what: "a verifier that shares the agents' environment", modes: { task: "shared", steps: [] } },
+  { what: "steps", modes: { task: "separate", steps: ["separate"] } },
+] as const)("keeps the script's own judge picker for a task with $what", async ({ modes }) => {
+  await show(modes);
+  await toggle();
+  await pickJudge("claude-code");
+  expect(options("judge credential")).toEqual(["Task default", expect.stringContaining("claude token")]);
+  const sent = await run();
+  expect(sent.startEnv).toMatchObject({ REWARDKIT_JUDGE: { value: "claude-code" } });
+  expect(sent).not.toHaveProperty("env");
+});
+
+it.each([
+  { what: "a package with no team", tags: [], ready: "Run the package's start.sh" },
+  { what: "a team the panel cannot read", tags: ["team-harness"], ready: "Retry team setup" },
+])("shows the same judge picker for $what where the site grades", async ({ tags, ready }) => {
+  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/start-env")
+    ? Response.json(OFFER) : Response.json({ detail: "unreadable" }, { status: 409 }));
+  render(<Page modes={SEPARATE} tags={tags} />, { wrapper: liveWrapper().Wrapper });
+  await toggle();
+  await screen.findByText(ready);
+  expect(screen.getByRole("heading", { name: "Grading" })).toBeVisible();
+  expect(screen.queryByLabelText("REWARDKIT_JUDGE value")).toBeNull();
+  await userEvent.type(screen.getByLabelText("PROXY value"), "x");
+  await pickJudge("openrouter");
+  const sent = {
+    selection: "team-harness", sandbox: "gcpbatch", startEnv: { PROXY: { value: "x" } },
+    env: { REWARDKIT_JUDGE: "openrouter/m1" }, judgeCredentialId: ROUTER,
+  };
+  expect(await run()).toEqual(sent);
+
+  // The option off and on again loses the judge no more than the names.
+  await toggle();
+  expect(screen.queryByRole("heading", { name: "Grading" })).toBeNull();
+  await toggle();
+  expect(await run()).toEqual(sent);
+});
+
+it("switches a site-graded team run to script judge setup on exact arguments and restores ordinary mode", async () => {
+  await show(SEPARATE);
+  await toggle();
+  // Distinct agent credential (KEY on lead) and judge credential (FILE on codex).
+  await edit("lead");
+  await userEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Credential" }), KEY);
+  await pickJudge("codex");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge credential" }), FILE);
+  expect(await run()).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch", startEnv: {},
+    env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "m1" }, judgeCredentialId: FILE,
+    teamSeats: { lead: { credentialId: KEY } },
+  });
+
+  // Literal zero arguments force script grading and never pass FILE sign-in to the script.
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  expect(options("judge")).toEqual(["Task default", "Judge claude-code", "Judge codex", "Judge openrouter"]);
+  expect(screen.queryByRole("combobox", { name: "judge credential" })).toBeNull();
+  expect(startButton()).toBeEnabled();
+  const literalZero = await run();
+  expect(literalZero).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch",
+    startEnv: { REWARDKIT_JUDGE: { value: "codex" }, REWARDKIT_MODEL: { value: "m1" } },
+    startArgs: [], teamSeats: { lead: { credentialId: KEY } },
+  });
+  expect(literalZero).not.toHaveProperty("env");
+  expect(literalZero).not.toHaveProperty("judgeCredentialId");
+
+  // Nonempty exact arguments also stay on script grading.
+  await userEvent.click(screen.getByRole("button", { name: "Add argument" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Argument 1" }), { target: { value: "--preflight" } });
+  expect(await run()).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch",
+    startEnv: { REWARDKIT_JUDGE: { value: "codex" }, REWARDKIT_MODEL: { value: "m1" } },
+    startArgs: ["--preflight"], teamSeats: { lead: { credentialId: KEY } },
+  });
+
+  // Toggling exact arguments off restores ordinary site-graded mode with FILE sign-in.
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  const restored = await run();
+  expect(restored).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch", startEnv: {},
+    env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "m1" }, judgeCredentialId: FILE,
+    teamSeats: { lead: { credentialId: KEY } },
+  });
+  expect(restored).not.toHaveProperty("startArgs");
+});
+
+it.each([
+  { what: "a package with no team", tags: [], ready: "Run the package's start.sh" },
+  { what: "a team the panel cannot read", tags: ["team-harness"], ready: "Retry team setup" },
+])("hides Grading on exact arguments for $what and restores without leaking hidden values", async ({ tags, ready }) => {
+  const siteOffer: StartEnvOptions = {
+    ...OFFER, site_grades: true, verifier_in_place_names: ["REWARDKIT_JUDGE", "GRADER_FLAG"],
+    verifier_required_names: [], judge_env_prefix: "JUDGE_ENV_",
+  };
+  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/start-env")
+    ? Response.json(siteOffer) : Response.json({ detail: "unreadable" }, { status: 409 }));
+  render(<Page modes={SEPARATE} tags={tags} />, { wrapper: liveWrapper().Wrapper });
+  await toggle();
+  await screen.findByText(ready);
+  await pickJudge("openrouter");
+
+  // Turn exact arguments on: Grading hides, REWARDKIT_JUDGE row appears in form.
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  expect(screen.queryByRole("heading", { name: "Grading" })).toBeNull();
+  await userEvent.type(screen.getByLabelText("REWARDKIT_JUDGE value"), "codex");
+  const exactSent = await run();
+  expect(exactSent).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch",
+    startEnv: { REWARDKIT_JUDGE: { value: "codex" } }, startArgs: [],
+  });
+  expect(exactSent).not.toHaveProperty("env");
+  expect(exactSent).not.toHaveProperty("judgeCredentialId");
+
+  // Turn exact arguments off: Grading returns, and hidden REWARDKIT_JUDGE value does not leak.
+  await userEvent.click(screen.getByRole("checkbox", { name: "Pass exact arguments" }));
+  expect(screen.getByRole("heading", { name: "Grading" })).toBeVisible();
+  expect(screen.queryByLabelText("REWARDKIT_JUDGE value")).toBeNull();
+  const restored = await run();
+  expect(restored).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch", startEnv: {},
+    env: { REWARDKIT_JUDGE: "openrouter/m1" }, judgeCredentialId: ROUTER,
+  });
+  expect(restored).not.toHaveProperty("startArgs");
+});
+
+it("falls back to script judge setup when server reports site_grades false (JDjim) or verifier env is filled", async () => {
+  const jdJimOffer: StartEnvOptions = {
+    ...OFFER, site_grades: false, verifier_in_place_names: ["GRADER_FLAG", "REWARDKIT_JUDGE"],
+    verifier_required_names: [], judge_env_prefix: "JUDGE_ENV_",
+  };
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(
+    String(url).endsWith("/start-env") ? jdJimOffer : { tasks: { [TASK]: PLAN }, trials: "1" },
+  ));
+  render(<Page modes={SEPARATE} />, { wrapper: liveWrapper().Wrapper });
+  await toggle();
+  await screen.findByText("Team lineup");
+  expect(options("judge")).toEqual(["Task default", "Judge claude-code", "Judge codex", "Judge openrouter"]);
+  await pickJudge("codex");
+  expect(screen.queryByRole("combobox", { name: "judge credential" })).toBeNull();
+  const sent = await run();
+  expect(sent.startEnv).toEqual({ REWARDKIT_JUDGE: { value: "codex" }, REWARDKIT_MODEL: { value: "m1" } });
+  expect(sent).not.toHaveProperty("env");
+  expect(sent).not.toHaveProperty("judgeCredentialId");
+});
+
+it("falls back to script judge setup when a verifier env or added JUDGE_ENV_* name is filled, then restores", async () => {
+  const verifierOffer: StartEnvOptions = {
+    ...OFFER,
+    names: [...OFFER.names, { name: "GRADER_FLAG", optional: false }],
+    site_grades: true,
+    verifier_in_place_names: ["GRADER_FLAG", "REWARDKIT_JUDGE"],
+    verifier_required_names: [],
+    judge_env_prefix: "JUDGE_ENV_",
+  };
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(
+    String(url).endsWith("/start-env") ? verifierOffer : { tasks: { [TASK]: PLAN }, trials: "1" },
+  ));
+  render(<Page modes={SEPARATE} />, { wrapper: liveWrapper().Wrapper });
+  await toggle();
+  await screen.findByText("Team lineup");
+  await pickJudge("codex");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge credential" }), FILE);
+
+  // Filling a verifier env var drops FILE and switches to script grading.
+  const flag = screen.getByLabelText("GRADER_FLAG value");
+  await userEvent.type(flag, "1");
+  expect(screen.queryByRole("combobox", { name: "judge credential" })).toBeNull();
+  const inPlaceSent = await run();
+  expect(inPlaceSent.startEnv).toEqual({
+    GRADER_FLAG: { value: "1" }, REWARDKIT_JUDGE: { value: "codex" }, REWARDKIT_MODEL: { value: "m1" },
+  });
+  expect(inPlaceSent).not.toHaveProperty("judgeCredentialId");
+
+  // Clearing restores ordinary mode with FILE sign-in.
+  await userEvent.clear(flag);
+  expect(await run()).toMatchObject({ judgeCredentialId: FILE, startEnv: {} });
+
+  // Adding and filling JUDGE_ENV_CUSTOM also switches to script grading, and clearing restores.
+  await userEvent.type(screen.getByLabelText("Add a name"), "JUDGE_ENV_CUSTOM");
+  await userEvent.click(screen.getByRole("button", { name: "Add" }));
+  const custom = screen.getByLabelText("JUDGE_ENV_CUSTOM value");
+  await userEvent.type(custom, "v");
+  expect(screen.queryByRole("combobox", { name: "judge credential" })).toBeNull();
+  await userEvent.clear(custom);
+  expect(await run()).toMatchObject({ judgeCredentialId: FILE, startEnv: {} });
+});
+
+it.each([
+  { what: "team setup", tags: ["team-harness"], ready: "Team lineup" },
+  { what: "solo setup", tags: [], ready: "Run the package's start.sh" },
+])("keeps picker usable with truthful Task default for required REWARDKIT_JUDGE on $what: no pick -> pick -> clear", async ({ tags, ready }) => {
+  const reqOffer: StartEnvOptions = {
+    ...OFFER,
+    site_grades: true,
+    verifier_in_place_names: ["REWARDKIT_JUDGE"],
+    verifier_required_names: ["REWARDKIT_JUDGE"],
+    judge_env_prefix: "JUDGE_ENV_",
+  };
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(
+    String(url).endsWith("/start-env") ? reqOffer : { tasks: { [TASK]: PLAN }, trials: "1" },
+  ));
+  render(<Page modes={SEPARATE} tags={tags} />, { wrapper: liveWrapper().Wrapper });
+  await toggle();
+  await screen.findByText(ready);
+
+  // 1. No pick: picker is visible and offers ordinary site-graded judges (including gateway-only deepseek),
+  //    and the empty option truthfully reads "Task default" (server falls back to script grading).
+  expect(screen.getByRole("heading", { name: "Grading" })).toBeVisible();
+  expect(options("judge")).toEqual(["Task default", "Judge claude-code", "Judge codex", "Judge deepseek", "Judge openrouter"]);
+  expect(screen.getByRole("combobox", { name: "judge" })).toHaveDisplayValue("Task default");
+  expect(startButton()).toBeEnabled();
+  const noPick = await run();
+  expect(noPick).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: {} });
+  expect(noPick).not.toHaveProperty("env");
+  expect(noPick).not.toHaveProperty("judgeCredentialId");
+
+  // 2. Picking a routed judge before selecting a model keeps the site-graded picker open.
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge" }), "openrouter");
+  expect(screen.getByRole("heading", { name: "Grading" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: /^judge model/ })).toBeVisible();
+
+  // 3. Pick codex + FILE sign-in: site grades, requires a judge credential (not "Task default").
+  await pickJudge("codex");
+  expect(options("judge credential")[0]).toBe("choose a judge credential…");
+  expect(startButton()).toBeDisabled();
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge credential" }), FILE);
+  expect(startButton()).toBeEnabled();
+  expect(await run()).toEqual({
+    selection: "team-harness", sandbox: "gcpbatch", startEnv: {},
+    env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "m1" }, judgeCredentialId: FILE,
+  });
+
+  // 4. Clear back to Task default: picker stays usable, no hidden judge/login leaked in payload.
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge" }), "");
+  expect(screen.getByRole("combobox", { name: "judge" })).toHaveDisplayValue("Task default");
+  expect(startButton()).toBeEnabled();
+  const cleared = await run();
+  expect(cleared).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: {} });
+  expect(cleared).not.toHaveProperty("env");
+  expect(cleared).not.toHaveProperty("judgeCredentialId");
 });

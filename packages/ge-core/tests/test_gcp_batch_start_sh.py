@@ -10,6 +10,13 @@ from uuid import uuid4
 import pytest
 
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.gcp_batch.client import (
+    FAILED,
+    RUNNING,
+    SUCCEEDED,
+    SecretVersionMissing,
+)
+from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import (
     GRADED_IN_PLACE,
     TASK_PATH_SCHEME,
@@ -32,7 +39,9 @@ from ge_core.gcp_batch.start_sh import (
 from ge_core.gcp_batch.testing import Harness
 from ge_core.live import vm
 from ge_core.live_relay import LiveRelayReader
-from ge_core.ports.runner import RunStatus
+from ge_core.models.credential import CredentialMaterial, CredentialSource
+from ge_core.ports.gateway_route import GatewayRuntime
+from ge_core.ports.runner import JobSpec, RunStatus
 
 CONTAINER = "a" * 64
 #: `create` keeps its argv; `start` does what a launcher does in the created folder.
@@ -635,9 +644,452 @@ async def test_an_ordinary_harbor_job_without_start_sh_keeps_normal_two_phase_la
     assert [source["action"] for source in grader["source_jobs"]] == ["regrade"]
 
 
+def _judged(h: Harness, login: str, **kwargs: object) -> JobSpec:
+    """A `start.sh` job whose picked judge has a login of this kind."""
+    spec = h.spec(**kwargs)
+    spec.harbor_job_config["start_sh"] = {"args": []}
+    spec.task_secrets = {"TEAM_SEAT_A_KEY": "seat"}
+    if login == "gateway key":
+        spec.judge_gateway_runtime = GatewayRuntime(
+            key="made-up-judge", base_url="https://gw.test"
+        )
+        return spec
+    # A sign-in that is a file travels as one variable that holds its text.
+    name = "CODEX_AUTH_JSON" if login == "file sign-in" else "OPENAI_API_KEY"
+    spec.judge_credential = CredentialMaterial(
+        env={name: "made-up-judge"}, source=CredentialSource.BYO_API_KEY
+    )
+    return spec
+
+
+@pytest.mark.parametrize("login", ["key", "file sign-in", "gateway key"])
+async def test_the_judges_login_is_closed_to_the_launchers_machine_until_it_ended(
+    tmp_path: Path, login: str
+) -> None:
+    """The script controls its machine, which reads whatever the runner account may."""
+    h = Harness(tmp_path)
+    spec = _judged(h, login)
+    first, held = f"ge-job-{spec.job_id}", f"ge-job-{spec.job_id}-grader"
+    runner = h.settings.runner_service_account
+
+    handle = await h.launch(spec)
+    [agent] = h.batch.requests
+    assert agent.plain_env["GE_BATCH_SECRET_VERSION"].split("/")[3] == first
+    opened = {name for name, who in h.secrets.accessors.items() if who == runner}
+    assert opened == {first}
+    assert b"made-up-judge" not in h.secrets.payloads[first]
+    assert b"seat" in h.secrets.payloads[first]
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), RUNNING)
+    handle = await h.runner.status(handle)
+    assert h.secrets.accessors[held] is None
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    grader = h.batch.requests[1]
+    grader_ver = grader.plain_env["GE_BATCH_SECRET_VERSION"]
+    assert grader_ver.split("/")[3] == first
+    assert not grader_ver.endswith("/versions/latest")
+    # Held `-grader` is promoted onto `ge-job-<uuid>` and deleted; runner never reads.
+    assert held not in h.secrets.payloads
+    assert held in h.secrets.deleted
+    assert h.secrets.accessors[held] is None
+    assert h.secrets.accessors[first] == runner
+    assert b"made-up-judge" in await h.secrets.read_secret_version(grader_ver)
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None
+    assert typed.grader_secret_id is None
+    assert typed.grader_secret_version == grader_ver
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.SUCCEEDED
+    assert h.secrets.payloads == {}
+
+
+async def test_a_run_that_stops_before_grading_leaves_no_judge_login(
+    tmp_path: Path,
+) -> None:
+    """A failed launcher ends the job, and the login nobody read goes with it."""
+    h = Harness(tmp_path)
+    spec = _judged(h, "key")
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), FAILED)
+    handle = await h.runner.status(handle)
+    assert handle.status is RunStatus.FAILED
+    assert h.secrets.payloads == {}
+
+
+async def test_the_sweep_removes_a_lost_jobs_judge_login(tmp_path: Path) -> None:
+    """A job that ended here with its secrets left behind loses only exact names."""
+    h = Harness(tmp_path)
+    ended, live = _judged(h, "key"), _judged(h, "key")
+    unknown = uuid4()
+    await h.launch(ended)
+    await h.launch(live)
+    # Unrelated suffixes on a known inactive UUID and non-canonical UUIDs must stay.
+    unrelated = [
+        f"ge-job-{ended.job_id}-other",
+        f"ge-job-{ended.job_id}-grader-extra",
+        f"ge-job-{ended.job_id.hex}",
+        f"ge-job-{unknown}-grader",
+    ]
+    for name in unrelated:
+        h.secrets.payloads[name] = b"keep"
+    report = await h.runner.reconcile(
+        active_job_ids=[live.job_id], known_job_ids=[live.job_id, ended.job_id]
+    )
+    names = {f"ge-job-{ended.job_id}", f"ge-job-{ended.job_id}-grader"}
+    assert set(report.deleted_secrets) == names
+    assert set(h.secrets.payloads) == {
+        f"ge-job-{live.job_id}",
+        f"ge-job-{live.job_id}-grader",
+        *unrelated,
+    }
+
+
+def _old_worker_reconcile(
+    payloads: dict[str, bytes], *, active: set[str], known: set[str]
+) -> list[str]:
+    """Simulate an `origin/main` worker's secret sweep (`removeprefix('ge-job-')`)."""
+    deleted = []
+    for secret_id in list(payloads):
+        if not secret_id.startswith("ge-job-"):
+            continue
+        job_id = secret_id.removeprefix("ge-job-")
+        if job_id in active or job_id not in known:
+            continue
+        del payloads[secret_id]
+        deleted.append(secret_id)
+    return deleted
+
+
+async def test_old_worker_rollback_cleanup_across_promotion_states(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify old-worker cleanup before promotion, during interrupted advance,
+    and after durable GRADER transition."""
+    # 1. Before promotion (during AGENT): `-grader` is strictly worker-only; an old
+    #    worker deletes only `ge-job-<uuid>` and never gets runner access to `-grader`.
+    h1 = Harness(tmp_path / "before")
+    s1 = _judged(h1, "key")
+    await h1.launch(s1)
+    first1, held1 = f"ge-job-{s1.job_id}", f"ge-job-{s1.job_id}-grader"
+    assert h1.secrets.accessors[held1] is None
+    assert _old_worker_reconcile(
+        h1.secrets.payloads, active=set(), known={str(s1.job_id)}
+    ) == [first1]
+    assert set(h1.secrets.payloads) == {held1}
+    assert h1.secrets.accessors[held1] is None
+
+    # 2. Interrupted after promoting v2 before deleting `-grader`: retry reuses v2
+    #    without adding v3 and deletes `-grader`; runner never reads `-grader`.
+    h2 = Harness(tmp_path / "interrupted_delete")
+    s2 = _judged(h2, "key")
+    handle2 = await h2.launch(s2)
+    first2, held2 = f"ge-job-{s2.job_id}", f"ge-job-{s2.job_id}-grader"
+    h2.batch.set_state(h2.job_name(s2.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h2.ship_done(s2.job_id, BatchPhase.AGENT)
+    real_delete = h2.secrets.delete_secret
+    failed_once = False
+
+    async def fail_first_delete(secret_id: str) -> None:
+        """Fail the first delete of `-grader` to simulate an interrupted advance."""
+        nonlocal failed_once
+        if secret_id == held2 and not failed_once:
+            failed_once = True
+            raise RuntimeError("interrupted before deleting held grader secret")
+        await real_delete(secret_id)
+
+    monkeypatch.setattr(h2.secrets, "delete_secret", fail_first_delete)
+    with pytest.raises(RuntimeError, match="interrupted before deleting"):
+        await h2.runner.status(handle2)
+    assert b"made-up-judge" in h2.secrets.payloads[first2]
+    assert h2.secrets.accessors[held2] is None
+    adds_after_promote = h2.secrets.version_adds
+    # Retry reuses v2 without adding v3, deletes `-grader`, places GRADER (never AGENT).
+    handle2 = await h2.runner.status(handle2)
+    assert h2.secrets.version_adds == adds_after_promote
+    assert held2 not in h2.secrets.payloads
+    assert len(h2.secrets.versions[first2]) == 2
+    v1 = await h2.secrets.read_secret_version(
+        f"projects/proj/secrets/{first2}/versions/1"
+    )
+    latest = await h2.secrets.read_secret_version(
+        f"projects/proj/secrets/{first2}/versions/latest"
+    )
+    assert b"made-up-judge" not in v1
+    assert b"made-up-judge" in latest
+    assert [r.job_id for r in h2.batch.requests] == [
+        batch_job_id(s2.job_id, BatchPhase.AGENT),
+        batch_job_id(s2.job_id, BatchPhase.GRADER),
+    ]
+
+    # 3. Interrupted after deleting `-grader` before saving GRADER handle: retry
+    #    finishes with concrete version and old worker leaves zero orphans.
+    h3 = Harness(tmp_path / "interrupted_handle")
+    s3 = _judged(h3, "key")
+    handle3 = await h3.launch(s3)
+    first3, held3 = f"ge-job-{s3.job_id}", f"ge-job-{s3.job_id}-grader"
+    h3.batch.set_state(h3.job_name(s3.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h3.ship_done(s3.job_id, BatchPhase.AGENT)
+    real_write = h3.runner._write_handle
+    wrote_failed = False
+
+    async def fail_grader_handle_write(typed: object) -> None:
+        """Fail the first GRADER handle write after `-grader` was deleted."""
+        nonlocal wrote_failed
+        if getattr(typed, "phase", None) is BatchPhase.GRADER and not wrote_failed:
+            wrote_failed = True
+            raise RuntimeError("interrupted before writing grader handle")
+        await real_write(typed)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(h3.runner, "_write_handle", fail_grader_handle_write)
+    with pytest.raises(RuntimeError, match="interrupted before writing grader handle"):
+        await h3.runner.status(handle3)
+    assert held3 not in h3.secrets.payloads
+    assert b"made-up-judge" in h3.secrets.payloads[first3]
+    adds_before_retry3 = h3.secrets.version_adds
+    handle3 = await h3.runner.status(handle3)
+    assert h3.secrets.version_adds == adds_before_retry3
+    assert [r.job_id for r in h3.batch.requests] == [
+        batch_job_id(s3.job_id, BatchPhase.AGENT),
+        batch_job_id(s3.job_id, BatchPhase.GRADER),
+    ]
+    # 4. Durable GRADER transition: old worker reads `ge-job-<uuid>/versions/latest`
+    #    and cleans up `ge-job-<uuid>` leaving zero orphans.
+    typed3 = await h3.runner.read_typed_handle(s3.job_id)
+    assert typed3 is not None and typed3.grader_secret_id is None
+    assert typed3.grader_secret_version is not None
+    assert not typed3.grader_secret_version.endswith("/versions/latest")
+    assert _old_worker_reconcile(
+        h3.secrets.payloads, active=set(), known={str(s3.job_id)}
+    ) == [first3]
+    assert h3.secrets.payloads == {}
+
+
+async def test_grader_pins_exact_promoted_version_across_alias_lag_and_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Grader requests carry the exact promoted version across durable retries and
+    missing-held recovery even when `/versions/latest` lags behind promotion."""
+    h = Harness(tmp_path / "lag")
+    spec = _judged(h, "key")
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    selected = h.batch.requests[1].plain_env["GE_BATCH_SECRET_VERSION"]
+    secret_key = selected.split("/")[3]
+    assert not selected.endswith("/versions/latest")
+
+    async def lagging_read(name: str) -> bytes:
+        """Simulate transient alias lag where `/versions/latest` still reads v1."""
+        return await h.secrets.read_secret_version(
+            name.replace("/versions/latest", "/versions/1")
+        )
+
+    assert await lagging_read(selected) == h.secrets.versions[secret_key][-1]
+    assert b"made-up-judge" in await lagging_read(selected)
+
+    # Durable retry: a fresh runner reading the persisted GRADER handle re-places with
+    # the exact same pinned version rather than `/versions/latest`.
+    typed = await h.runner.read_typed_handle(spec.job_id)
+    assert typed is not None and typed.grader_secret_version == selected
+    assert await h.runner._secret_version(typed) == selected
+    reloaded = typed.model_copy(
+        update={
+            "grader": typed.grader.model_copy(update={"job_name": None, "attempt": 1})  # type: ignore[union-attr]
+        }
+    )
+    await h.runner._write_handle(reloaded)
+    await h.runner.status(handle)
+    assert h.batch.requests[2].plain_env["GE_BATCH_SECRET_VERSION"] == selected
+
+    # Missing-held recovery under alias lag refuses unpromoted v1 instead of advancing.
+    h2 = Harness(tmp_path / "lag_recovery")
+    s2 = _judged(h2, "key")
+    handle2 = await h2.launch(s2)
+    held2 = f"ge-job-{s2.job_id}-grader"
+    h2.batch.set_state(h2.job_name(s2.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h2.ship_done(s2.job_id, BatchPhase.AGENT)
+    real_write = h2.runner._write_handle
+    wrote_once = False
+
+    async def fail_handle_once(item: object) -> None:
+        """Abort right after deleting `-grader` before saving the GRADER handle."""
+        nonlocal wrote_once
+        if getattr(item, "phase", None) is BatchPhase.GRADER and not wrote_once:
+            wrote_once = True
+            raise RuntimeError("interrupted before handle write")
+        await real_write(item)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(h2.runner, "_write_handle", fail_handle_once)
+    with pytest.raises(RuntimeError, match="interrupted before handle write"):
+        await h2.runner.status(handle2)
+    assert held2 not in h2.secrets.payloads
+    real_resolve = h2.secrets.resolve_secret_version
+
+    async def stale_alias(name: str) -> tuple[str, bytes]:
+        """Return v1 for `/versions/latest` to simulate stale alias during recovery."""
+        return await real_resolve(name.replace("/versions/latest", "/versions/1"))
+
+    monkeypatch.setattr(h2.secrets, "resolve_secret_version", stale_alias)
+    with pytest.raises(SecretVersionMissing):
+        await h2.runner.status(handle2)
+    assert len(h2.batch.requests) == 1
+
+    # Once the alias catches up, recovery pins the exact concrete version and advances.
+    monkeypatch.setattr(h2.secrets, "resolve_secret_version", real_resolve)
+    await h2.runner.status(handle2)
+    recovered_ver = h2.batch.requests[1].plain_env["GE_BATCH_SECRET_VERSION"]
+    assert not recovered_ver.endswith("/versions/latest")
+    typed2 = await h2.runner.read_typed_handle(s2.job_id)
+    assert typed2 is not None and typed2.grader_secret_version == recovered_ver
+
+
+async def test_promotion_refuses_unrelated_payload_and_never_recreates_cancelled_secret(
+    tmp_path: Path,
+) -> None:
+    """Promotion enforces exact expected-prior equality and refuses missing secrets."""
+    # Unrelated payload in `ge-job-<uuid>` conflicts and leaves `-grader` intact.
+    h1 = Harness(tmp_path / "conflict")
+    s1 = _judged(h1, "key")
+    handle1 = await h1.launch(s1)
+    first1, held1 = f"ge-job-{s1.job_id}", f"ge-job-{s1.job_id}-grader"
+    h1.secrets.payloads[first1] = b'{"unrelated":"payload"}'
+    h1.batch.set_state(h1.job_name(s1.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h1.ship_done(s1.job_id, BatchPhase.AGENT)
+    with pytest.raises(ValueError, match="conflict"):
+        await h1.runner.status(handle1)
+    assert h1.secrets.payloads[first1] == b'{"unrelated":"payload"}'
+    assert held1 in h1.secrets.payloads
+
+    # Missing `ge-job-<uuid>` after cancellation is never recreated.
+    h2 = Harness(tmp_path / "cancelled")
+    s2 = _judged(h2, "key")
+    handle2 = await h2.launch(s2)
+    first2 = f"ge-job-{s2.job_id}"
+    await h2.secrets.delete_secret(first2)
+    h2.batch.set_state(h2.job_name(s2.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h2.ship_done(s2.job_id, BatchPhase.AGENT)
+    with pytest.raises(SecretVersionMissing):
+        await h2.runner.status(handle2)
+    assert first2 not in h2.secrets.payloads
+
+    # Missing `-grader` while `ge-job-<uuid>` is still ungraded fails loudly.
+    h3 = Harness(tmp_path / "unpromoted_missing")
+    s3 = _judged(h3, "key")
+    handle3 = await h3.launch(s3)
+    held3 = f"ge-job-{s3.job_id}-grader"
+    await h3.secrets.delete_secret(held3)
+    h3.batch.set_state(h3.job_name(s3.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h3.ship_done(s3.job_id, BatchPhase.AGENT)
+    with pytest.raises(SecretVersionMissing):
+        await h3.runner.status(handle3)
+    assert len(h3.batch.requests) == 1
+
+    # Transport fault right after promote writes v2: retry reuses v2 cleanly.
+    h4 = Harness(tmp_path / "retry_after_v2")
+    s4 = _judged(h4, "key")
+    handle4 = await h4.launch(s4)
+    first4, held4 = f"ge-job-{s4.job_id}", f"ge-job-{s4.job_id}-grader"
+    h4.batch.set_state(h4.job_name(s4.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h4.ship_done(s4.job_id, BatchPhase.AGENT)
+    h4.secrets.fail_after_version = True
+    with pytest.raises(OSError):
+        await h4.runner.status(handle4)
+    assert len(h4.secrets.versions[first4]) == 2
+    assert held4 in h4.secrets.payloads
+    adds_before_retry4 = h4.secrets.version_adds
+    handle4 = await h4.runner.status(handle4)
+    assert h4.secrets.version_adds == adds_before_retry4
+    assert held4 not in h4.secrets.payloads
+    assert len(h4.secrets.versions[first4]) == 2
+
+
+def test_secret_payload_from_stored_round_trips_uncompressed_and_lzma() -> None:
+    """`SecretPayload.from_stored` decodes plain JSON and lzma-packed team payloads
+    deterministically so `_advance_to_grader` computes the exact `expected_prior`."""
+    from ge_core.gcp_batch.manifest import COMPRESSED_PREFIX
+    from ge_core.ports.runner import TeamRolePayload
+
+    job_id = uuid4()
+    plain_team = SecretPayload(
+        team_roles=TeamRolePayload(
+            schema_version=1,
+            job_id=job_id,
+            roster={"members": []},
+            seats={},
+        ),
+        judge_credential=CredentialMaterial(
+            env={"OPENAI_API_KEY": "k"}, source=CredentialSource.BYO_API_KEY
+        ),
+    )
+    packed = plain_team.stored()
+    assert packed.startswith(COMPRESSED_PREFIX)
+    unpacked = SecretPayload.from_stored(packed)
+    assert unpacked == plain_team
+    ungraded_a = plain_team.model_copy(
+        update={"judge_credential": None, "judge_gateway_runtime": None}
+    ).stored()
+    ungraded_b = unpacked.model_copy(
+        update={"judge_credential": None, "judge_gateway_runtime": None}
+    ).stored()
+    assert ungraded_a == ungraded_b
+    plain_json = SecretPayload(
+        judge_credential=CredentialMaterial(
+            env={"OPENAI_API_KEY": "k"}, source=CredentialSource.BYO_API_KEY
+        ),
+    )
+    assert not plain_json.stored().startswith(COMPRESSED_PREFIX)
+    assert SecretPayload.from_stored(plain_json.stored()) == plain_json
+
+
+@pytest.mark.parametrize(
+    "why",
+    [
+        "an ordinary run",
+        "the script grades",
+        "literal empty args",
+        "nonempty args",
+        "no judge login",
+    ],
+)
+async def test_a_run_whose_agent_phase_needs_the_judge_keeps_one_secret(
+    tmp_path: Path, why: str
+) -> None:
+    """A task's Compose service, literal-arg in-place launcher, or unjudged run keeps
+    one secret without a distinct held grader secret."""
+    h = Harness(tmp_path)
+    in_place = {GRADED_IN_PLACE: True} if why == "the script grades" else {}
+    spec = _judged(h, "key", **in_place)
+    if why == "an ordinary run":
+        del spec.harbor_job_config["start_sh"]
+    elif why == "literal empty args":
+        spec.harbor_job_config["start_sh"] = {"args": [], "literal_args": True}
+    elif why == "nonempty args":
+        spec.harbor_job_config["start_sh"] = {"args": ["--preflight"]}
+    elif why == "no judge login":
+        spec.judge_credential = None
+        spec.judge_gateway_runtime = None
+    await h.launch(spec)
+    assert set(h.secrets.payloads) == {f"ge-job-{spec.job_id}"}
+    if why == "no judge login":
+        assert b"made-up-judge" not in h.secrets.payloads[f"ge-job-{spec.job_id}"]
+        assert await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+    else:
+        assert b"made-up-judge" in h.secrets.payloads[f"ge-job-{spec.job_id}"]
+    if why in ("literal empty args", "nonempty args"):
+        with pytest.raises(NamedObjectMissing):
+            await h.named.read(manifest_object(spec.job_id, BatchPhase.GRADER))
+
+
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
 def test_a_launchers_logins_never_reach_the_grader(phase: BatchPhase) -> None:
-    """Both phases read one secret; the grader keeps the task's own names alone."""
+    """The grader's secret holds them too; it keeps the task's own names alone."""
     saved = {"HF_TOKEN": "hf", "TEAM_SEAT_A_KEY": "k", "JUDGE_ENV_OPENAI_API_KEY": "j"}
     manifest = PhaseManifest(
         job_id=uuid4(),

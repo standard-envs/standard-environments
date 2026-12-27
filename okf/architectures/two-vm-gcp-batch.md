@@ -1580,9 +1580,30 @@ makes the agent phase run the task package's `start.sh` in place of Harbor.
   `None` (omitted `args`, empty `args: []` with `literal_args` unset or `false`, or a
   legacy saved empty `args: []` row) its default arguments end in
   `--disable-verification`. Nonempty arguments, and `args: []` with
-  `literal_args: true`, are passed as they are without adding Harbor flags. Both phases read one
-  secret, and `_build_spec` leaves the grader only the `task_secrets` that
-  `TASK_SECRET_ENV_NAMES` lists, not the launcher's logins.
+  `literal_args: true`, are passed as they are without adding Harbor flags and stay
+  `graded_in_place`. When a two-phase launcher job's picked judge has a login
+  (`judge_credential` or `judge_gateway_runtime`), `submit` stores the full payload in
+  `ge-job-<uuid>-grader` with the worker as its only reader (`held=True`, never granted to the
+  runner account), and `ge-job-<uuid>` holds it without that login (`ungraded`, version 1).
+  `_advance_to_grader`, which runs only once the agent phase's Batch job has succeeded with
+  `done.json` (so the agent phase cannot resume), promotes that payload onto `ge-job-<uuid>`
+  as the next version via `promote_secret` (enforcing exact equality against the prior ungraded
+  payload, reusing an equal latest version on retry, and never recreating a missing secret),
+  deletes `ge-job-<uuid>-grader` immediately, clears `GcpBatchHandle.grader_secret_id`, and
+  persists the concrete returned version resource name in `GcpBatchHandle.grader_secret_version`
+  (or recovers it via `resolve_secret_version` if interrupted after deleting `-grader`,
+  STA-1597). `_secret_version` returns that pinned version for `BatchPhase.GRADER` across
+  durable retries rather than `/versions/latest`, while `AGENT` (and rolled-back pre-split
+  workers, which ignore `grader_secret_version` and therefore remain subject to any Secret
+  Manager `latest` alias lag) read `ge-job-<uuid>/versions/latest`. After promotion a
+  rolled-back pre-split worker deletes `ge-job-<uuid>` normally; before promotion, drain
+  in-flight separated `start.sh` agent phases before rolling back to a pre-split worker (same drain rule as ADR-0036), as any leftover `-grader` secret remains
+  worker-only until a newer worker reconciles. Every terminal path deletes `secret_id` and any
+  held `grader_secret_id`, and `reconcile` matches only exact canonical `ge-job-<uuid>` and
+  `ge-job-<uuid>-grader` names (`_secret_job_id`), preserving any unrelated suffix on a known
+  inactive UUID. With no judge login both phases read one secret. Either way `_build_spec`
+  leaves the grader only the `task_secrets` that `TASK_SECRET_ENV_NAMES` lists, not the
+  launcher's logins.
 - **What is skipped.** The launcher's phase approves, pulls and tags no image for the task,
   and its `done.json` carries no `harbor_commit`.
 - **Refused.** `run_phase` raises `PhaseSetupError` for a grader phase, for more

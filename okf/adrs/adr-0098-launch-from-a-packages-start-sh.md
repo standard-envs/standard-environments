@@ -117,13 +117,35 @@ name with another is written by its own name. So Cursor picked for a Grok agent 
 package calls `cursor-agent` arrives as `cursor-cli`, with no command. A login becomes entries of `start_sh.env`,
 so it travels as every other login there does. The machine sets the fields in the run's
 own copy of `task/task.toml` before `start.sh` starts. With no `members` it does not open
-that file, and the stored version never changes. The page writes the judge to
-`start_sh.env`, so a launch from it that names a judge is graded in place. An agent nobody changed keeps the package's CLI, model, effort and
-login.
+that file, and the stored version never changes. An agent nobody changed keeps the
+package's CLI, model, effort and login.
 
 [ADR-0104](adr-0104-read-declared-launcher-inputs.md) defines how to read declared
 JSON or TOML roster files and prepare a private copy before package restoration.
 The launcher receives changes through the ordinary member path described above.
+
+When `GET /tasks/{id}/start-env` reports `site_grades: true` (from `resolve_sandbox` with
+`image_publisher=None` and `_verifier_rules` on `task.toml`, failing closed on transient
+errors), `task.toml` has a separate verifier and no `[[steps]]` (`siteCanGrade`), **Pass exact
+arguments** is off, no filled `.env` name outside the picked judge's supplied names matches
+`verifier_in_place_names` or starts with `judge_env_prefix`, and any complete picked judge
+satisfies `verifier_required_names`, the page uses the ordinary judge picker and sends the
+judge in `env` and `judge_credential_id`, for a package with no team too. When
+`verifier_required_names` is non-empty (such as `REWARDKIT_JUDGE`), the picker stays usable to
+choose an ordinary judge (including a file sign-in or gateway-only judge), and the unset judge
+option reads **Task default** (`startShUnsetTaskDefault`) because leaving it unset falls back
+to running the package's script for grading (`start_sh_grading`, without assuming the script
+provides a default judge); picking a judge switches to site grading, fills in the
+default login, and holds Start while the picked judge has none, and clearing restores the unset
+**Task default** state without sending hidden judge or login entries. Self-hosted judges are
+left out, as they take no login. Otherwise the script grades: the page offers what a script can
+take, asks for no login, and writes the judge to `start_sh.env` (hiding the standalone judge
+picker when there is no team or an unreadable team). Clearing **Pass exact arguments** or a
+verifier `.env` input restores the ordinary picker without sending hidden judge names. If a
+direct API launch or an admission change between page load and submit still makes the launcher
+grade, the API writes the picked login into `.env`. A sign-in that is a file does not fit
+there, nor does a Codex judge's API proxy, whose address needs `/v1` added. A judge only our
+gateway serves cannot be reached from there. None of these three judges can run then.
 
 Such a job has no `job_team_seats` rows, since only the changed agents are in its config. When
 its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's
@@ -154,8 +176,27 @@ anyone else. A retry is open to the job's submitter alone, who is that person.
   give the launcher.
 - No image or Compose file refuses the launch, since the launcher builds and pulls its
   own. Submit asks what an ordinary launch would, and freezes the images for our grader.
-- Both phases read one secret, so the picked judge's login is on the agents' machine too,
-  outside `.env`, as in every two-phase run. The grader drops the launcher's logins.
+- When our grader grades, the picked judge's login is not on the launcher's machine, since
+  the script can read all that machine can. It waits in `ge-job-<uuid>-grader` with only the
+  worker as reader (never granted to the runner account). Once the agent phase's Batch job has
+  succeeded (`done.json` written, so the agent phase cannot resume), `_advance_to_grader`
+  promotes that payload onto `ge-job-<uuid>` as the next version (`promote_secret`, checking
+  exact match against the prior ungraded payload, reusing an equal latest version on retry, and
+  never recreating a missing secret), deletes `ge-job-<uuid>-grader` immediately, clears
+  `grader_secret_id`, and persists the exact returned version resource name in
+  `GcpBatchHandle.grader_secret_version` (recovering the concrete version via
+  `resolve_secret_version` if interrupted after deleting `-grader`, STA-1597). The grader phase
+  requests that exact version across retries rather than `/versions/latest`. After promotion, a
+  rolled-back pre-split worker ignores `grader_secret_version`, falls back to reading
+  `ge-job-<uuid>/versions/latest` (subject to any Secret Manager `latest` alias lag on
+  pre-split workers), and cleans up `ge-job-<uuid>` normally; before promotion, drain
+  in-flight separated `start.sh` agent phases before rolling back to a pre-split worker (same
+  drain rule as ADR-0036), as any leftover `-grader` secret stays worker-only until a newer
+  worker reconciles. Another run's launcher could still read `ge-job-<uuid>` while the grader
+  runs, as could an access token that this one copied off its machine and that has not expired:
+  every running job on the shared account is open that way (TM-27). An ordinary run keeps one
+  secret: its agent has no such reach, and a task's Compose services may use the judge's login
+  in both phases. The grader drops the launcher's logins.
 - `task.toml` sizes the task's own containers and not what the launcher starts beside
   them. A launch that names no machine type gets 8 vCPUs and 16 GB
   (`e2-custom-8-16384`), and one that names no disk gets 100 GB. A task that declares

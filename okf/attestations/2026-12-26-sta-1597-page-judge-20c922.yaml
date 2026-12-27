@@ -1,0 +1,217 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:31:43.527231Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for start.sh, start_sh, siteCanGrade, judge picker and team-planner; no hit speaks of a start.sh run or the task page's picker. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says in which request fields the task page sends a start.sh run's judge."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:31:46.103504Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for start.sh, start_sh, siteCanGrade, judge picker and team-planner; no hit speaks of a start.sh run or the task page's picker. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says in which request fields the task page sends a start.sh run's judge."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:31:49.197418Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for start.sh, start_sh, siteCanGrade, judge picker and team-planner; no hit speaks of a start.sh run or the task page's picker. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says in which request fields the task page sends a start.sh run's judge."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:31:53.448010Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for start.sh, start_sh, siteCanGrade, judge picker and team-planner; no hit speaks of a start.sh run or the task page's picker. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says in which request fields the task page sends a start.sh run's judge."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:31:55.992528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for start.sh, start_sh, siteCanGrade, judge picker and team-planner; no hit speaks of a start.sh run or the task page's picker. The rest of the note was not read."
+  details: "No note text changes: run-submission.md, which this note depends on, now says in which request fields the task page sends a start.sh run's judge."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:32:27.192610Z"
+  kind: reread
+  status: pass
+  method: "Read the start.sh launch section's changed sentence against siteCanGrade (web/src/lib/start-sh-picks.ts) and judgePanel (web/src/components/team-planner.tsx). The rest of the note was not re-read."
+  details: "The task page sends a start.sh run's judge in env and judge_credential_id when the task has a separate verifier and no steps."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:32:30.039783Z"
+  kind: reread
+  status: pass
+  method: "Read the two start.sh bullets against start-sh-setup.tsx, team-planner.tsx and start-sh-picks.ts, and walked the task page of three made-up packages on this worktree's servers. The rest of the note was not re-read."
+  details: "Where the site can grade, the start.sh judge picker is the ordinary one, for a package with no team too, and its judge goes in the ordinary fields."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:32:33.198695Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the Import from GitHub guide against the guide's start.sh sections as changed. The rest of the note was not re-read."
+  details: "Names siteCanGrade, which decides whether the guide's judge picker text is an ordinary run's."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:32:35.901438Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs on the page against siteCanGrade, startShJudge, judgeRequest, judgePanel and StartShAlone, and against start_env.start_sh_grading for what the API writes when the script grades. The rest was not re-read."
+  details: "Says which judge picker the page shows, where the judge goes, and which picks cannot run when the launcher grades after all."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T03:32:40.745645Z"
+  kind: reread
+  status: pass
+  method: "Searched the note for judge and planner and read those lines against team-planner.tsx. The rest of the note was not re-read."
+  details: "A start.sh run's judge goes to our grader when the site grades it."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T04:01:50.972344Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the changed sentence: hand-written, no limits, no steps, no internal host. Its claims on the build, the Worker and the tests were not checked again."
+  details: "No note text changes: llms.txt now says where a start.sh run's judge is picked for a package with no team."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T04:01:52.738368Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for llms; its one mention says the file is a hand-written description, which still holds. The rest was not read."
+  details: "No note text changes: one sentence of llms.txt changed."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T06:04:59.187951Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the page's judge picker against start_env.judge_login_env, and printed the names gateway_channel_for gives a Claude and a Codex judge's proxy. The rest of the ADR was not re-read."
+  details: "Names the third pick that cannot run when the script grades: a Codex judge on an API proxy."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1597-page-judge"
+  at: "2026-12-26T06:05:03.952310Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on the Import from GitHub guide's start.sh sections against the guide's judge item. It says the guide covers the ordinary picker and what is not offered, not which picks fail. The rest of the note was not re-read."
+  details: "No note text changes: the guide's judge item names a third pick that works only when the platform grades."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T22:29:16.845314Z"
+  kind: reread
+  status: pass
+  method: "Read changed start.sh judge picker and grading sections against read_start_env, _verifier_rules, _can_site_grade (start_env.py), startShSiteGrades (start-sh-picks.ts), StartShSetup (start-sh-setup.tsx), and resolvedSiteGrades (team-planner.tsx). Rest of ADR not re-read."
+  details: "Documents server-resolved site_grades, verifier_in_place_names, verifier_required_names, judge_env_prefix, Pass exact arguments, and verifier .env fallback/restore."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T22:29:18.709101Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh launch section against read_start_env, _verifier_rules, _can_site_grade (start_env.py), startShSiteGrades (start-sh-picks.ts), and _graded_in_place (gcp_batch_runner.py). Rest of note not re-read."
+  details: "Documents GET /tasks/{id}/start-env server-resolved site_grades and verifier rules shared with start_sh_grading."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T22:29:20.604004Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh workbench bullets against start-sh-setup.tsx, team-planner.tsx, start-sh-picks.ts, and start-env-client.ts. Rest of note not re-read."
+  details: "Documents startShSiteGrades combining server site_grades, verifierModes, Pass exact arguments, and verifier .env inputs with restore and no leaked hidden values."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T22:29:22.413455Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh Grading bullet against _graded_in_place and submit in gcp_batch_runner.py and literal_start_sh_args in start_sh.py. Rest of note not re-read."
+  details: "Documents literal_args in-place guard alongside two-secret judge-login isolation on distinct judge payload."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:29.353485Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for SecretPayload, from_stored, promote_secret, grader_secret_id, and stored(; zero hits. The rest of the note was not read."
+  details: "No note text changes: manifest.py added SecretPayload.from_stored for start.sh grader secret promotion."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:29.353485Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for SecretPayload, from_stored, promote_secret, grader_secret_id, and stored(; zero hits. The rest of the note was not read."
+  details: "No note text changes: manifest.py added SecretPayload.from_stored for start.sh grader secret promotion."
+- note: "okf/architectures/source-image-approval.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:29.353485Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for SecretPayload, from_stored, promote_secret, grader_secret_id, and stored(; zero hits. The rest of the note was not read."
+  details: "No note text changes: manifest.py added SecretPayload.from_stored for start.sh grader secret promotion."
+- note: "okf/architectures/platform-gateway.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:30.983497Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for SecretPayload, from_stored, promote_secret, grader_secret_id, and stored(; four SecretPayload hits cover gateway_runtime and budget propagation, unchanged. The rest of the note was not read."
+  details: "No note text changes: manifest.py added SecretPayload.from_stored for start.sh grader secret promotion."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:32.704030Z"
+  kind: reread
+  status: pass
+  method: "Read changed start.sh judge picker and secret-promotion sections against startShUnsetTaskDefault (start-sh-picks.ts), JudgeControls (run-setup.tsx), resolvedSiteGrades/StartShAlone/Planner (team-planner.tsx), promote_secret (client.py), and _advance_to_grader/_secret_job_id (gcp_batch_runner.py). Rest of ADR not re-read."
+  details: "Documents Task default unset label for required REWARDKIT_JUDGE and promoted-version ge-job-<uuid> secret lifecycle with ADR-0036-style pre-promotion drain note."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:34.432210Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh Grading bullet against SecretPayload.from_stored (manifest.py), GoogleSecretClient.promote_secret (client.py), GcpBatchHandle.grader_secret_id (handle.py), and _advance_to_grader/_secret_version/_secret_job_id (gcp_batch_runner.py). Rest of note not re-read."
+  details: "Documents held worker-only -grader promotion onto ge-job-<uuid> v2 with exact prior check, immediate -grader deletion, exact reconcile matching, and pre-promotion rollback drain."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:36.113269Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh launch section against startShSiteGrades/startShUnsetTaskDefault (start-sh-picks.ts), resolvedSiteGrades (team-planner.tsx), and start_sh_grading (start_env.py). Rest of note not re-read."
+  details: "Documents Task default unset label for required verifier selectors while keeping site-graded picker usable."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:23:37.765840Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh workbench bullet against startShUnsetTaskDefault (start-sh-picks.ts), JudgeControls.judgeTaskDefault (run-setup.tsx), and resolvedSiteGrades/StartShAlone/Planner (team-planner.tsx). Rest of note not re-read."
+  details: "Documents truthful Task default vs unscored unset label, incomplete routed-judge handling, and required credential on pick."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:42:38.583497Z"
+  kind: reread
+  status: pass
+  method: "Read updated start.sh judge fallback and secret-promotion paragraphs against startShUnsetTaskDefault (start-sh-picks.ts), GcpBatchHandle.grader_secret_version (handle.py), resolve_secret_version/promote_secret (client.py), and _advance_to_grader/_secret_version (gcp_batch_runner.py). Rest of ADR not re-read."
+  details: "Clarifies unset script fallback without assuming a script default judge, concrete grader_secret_version pinning across retries, and pre-split worker latest-alias caveat."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:42:40.241014Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh Grading bullet against GcpBatchHandle.grader_secret_version (handle.py), resolve_secret_version/promote_secret (client.py), and _advance_to_grader/_secret_version (gcp_batch_runner.py). Rest of note not re-read."
+  details: "Documents concrete grader_secret_version pinning across retries, missing-held recovery via resolve_secret_version, and pre-split worker latest-alias caveat."
+- note: "okf/architectures/run-submission.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:42:41.854273Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh unset judge fallback sentence against startShUnsetTaskDefault (start-sh-picks.ts), JudgeControls.judgeTaskDefault (run-setup.tsx), and start_sh_grading (start_env.py). Rest of notes not re-read."
+  details: "Clarifies unset fallback runs the package script without assuming a default judge exists in the script."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-26T23:42:41.854273Z"
+  kind: reread
+  status: pass
+  method: "Read start.sh unset judge fallback sentence against startShUnsetTaskDefault (start-sh-picks.ts), JudgeControls.judgeTaskDefault (run-setup.tsx), and start_sh_grading (start_env.py). Rest of notes not re-read."
+  details: "Clarifies unset fallback runs the package script without assuming a default judge exists in the script."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "gemini/sta-1597-page-judge"
+  at: "2026-12-27T05:54:03.072913Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0004-two-vm-isolated-execution.md in full (lines 1-103) against the gcp_batch_runner.py diff (_graded_in_place, _ensure_secret held, _promote_secret, _advance_to_grader, _secret_version, _secret_job_id, submit, discard_secrets, reconcile)."
+  details: "No body change: two-VM isolation invariant for start.sh is preserved and strengthened by holding the judge login in worker-only ge-job-<uuid>-grader until agent phase success; literal_start_sh_args stays graded_in_place per ADR-0098."
