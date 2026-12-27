@@ -163,6 +163,7 @@ from ge_core.harbor.team_contract import is_team_harness_contract
 from ge_core.harbor.team_environment import is_team_job_config, team_sizing_inputs
 from ge_core.layer_manifest import manifest_logical_bytes, read_layer_manifest
 from ge_core.metering.shapes import machine_shape
+from ge_core.models.start_env import launcher_gateway_env_names
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import (
     JobSpec,
@@ -1135,6 +1136,7 @@ class GcpBatchRunner:
         runner_service_account: str | None,
         labels: dict[str, str],
         held: bool = False,
+        existing_version: str | None = None,
     ) -> str:
         """Bind the job secret to the same identity that Batch launches; *held* keeps
         it to the worker alone."""
@@ -1142,7 +1144,11 @@ class GcpBatchRunner:
         return await self._provider_action(
             "secrets.ensure",
             lambda clients: clients.secrets.ensure_secret(
-                secret_id, payload, accessor=accessor, labels=labels
+                secret_id,
+                payload,
+                accessor=accessor,
+                labels=labels,
+                existing_version=existing_version,
             ),
         )
 
@@ -3056,19 +3062,49 @@ class GcpBatchRunner:
             update={"judge_credential": None, "judge_gateway_runtime": None}
         )
         grader_secret_id = None
+        grader_secret_version = None
+        launcher_names = launcher_gateway_env_names(
+            agent_config.get(START_SH_KEY) or {}
+        )
         if (
             start_sh_args(agent_config) is not None
             and not graded_in_place
-            and payload != ungraded
+            and (launcher_names or payload != ungraded)
         ):
             grader_secret_id = grader_secret_id_for(spec.job_id)
-            await self._ensure_secret(
+            grader_payload = (
+                payload.model_copy(
+                    update={
+                        "task_secrets": {
+                            k: v
+                            for k, v in payload.task_secrets.items()
+                            if k not in launcher_names
+                        },
+                    }
+                )
+                if launcher_names
+                else payload
+            )
+            held_version = await self._ensure_secret(
                 grader_secret_id,
-                await asyncio.to_thread(payload.stored),
+                await asyncio.to_thread(grader_payload.stored),
                 runner_service_account=runner_service_account,
                 labels=labels,
                 held=True,
             )
+            if launcher_names:
+                resource, _, version = held_version.rpartition("/versions/")
+                if (
+                    not resource.endswith(f"/secrets/{grader_secret_id}")
+                    or not version.isascii()
+                    or not version.isdecimal()
+                ):
+                    raise ValueError("expected a concrete version of the held secret")
+                # Secret Manager can return a project number for a project ID request.
+                grader_secret_version = (
+                    f"projects/{s.project}/secrets/{grader_secret_id}"
+                    f"/versions/{version}"
+                )
             payload = ungraded
         await self._ensure_secret(
             secret_id,
@@ -3104,6 +3140,7 @@ class GcpBatchRunner:
             phase=BatchPhase.AGENT,
             secret_id=secret_id,
             grader_secret_id=grader_secret_id,
+            grader_secret_version=grader_secret_version,
             runner_service_account=runner_service_account,
             agent=PhaseRecord(
                 machine_type=shape.gpu_shapes.get("agent", [shape.machine_type])[0],
@@ -3262,8 +3299,25 @@ class GcpBatchRunner:
             manifest.model_dump_json().encode(),
         )
         assert typed.secret_id is not None
+        secret_id = typed.secret_id
         promoted_version = typed.grader_secret_version
-        if typed.grader_secret_id is not None:
+        if typed.grader_secret_id is not None and promoted_version is not None:
+            held_version = promoted_version
+            raw_grader = await self._provider_read(
+                "secrets.read",
+                lambda clients: clients.secrets.read_secret_version(held_version),
+            )
+            await self._ensure_secret(
+                typed.grader_secret_id,
+                raw_grader,
+                runner_service_account=typed.runner_service_account,
+                labels={MANAGED_LABEL: "true", JOB_LABEL: str(typed.job_id)},
+                existing_version=held_version,
+            )
+            # The grader must not be able to read any version of the agent's key.
+            await self._delete_secret_id(secret_id)
+            secret_id = typed.grader_secret_id
+        elif typed.grader_secret_id is not None:
             # Agent job succeeded with done.json; promote held payload onto `secret_id`
             # and delete `-grader` so the runner SA never receives access to `-grader`.
             held_name = self._latest_version(typed, typed.grader_secret_id)
@@ -3306,6 +3360,7 @@ class GcpBatchRunner:
         return typed.model_copy(
             update={
                 "phase": BatchPhase.GRADER,
+                "secret_id": secret_id,
                 "grader_secret_id": None,
                 "grader_secret_version": promoted_version,
                 "grader": grader,

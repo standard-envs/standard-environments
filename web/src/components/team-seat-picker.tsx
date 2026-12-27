@@ -14,12 +14,12 @@ import type { Seat, SeatPick } from "@/data/team-plans-client";
 import { isModelSeatCredential, KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { selectorVerdictsWithCatalog } from "@/lib/harness-routing";
 import { cardRowKey } from "@/lib/harness-versions";
-import { loginGoesTo, startShRow } from "@/lib/start-sh-picks";
+import { gatewayLoginGoesTo, loginGoesTo, startShRow } from "@/lib/start-sh-picks";
 
 /** Offer one ordinary harness card or a credential for the authored command. */
 export function TeamSeatPicker({ user, credentials: saved, credentialOptions, endpoints, vaultError, pick, change, startSh }: {
   /** A start.sh run: this agent as its package starts it, and the agents each login can go to. */
-  startSh?: { seat: Seat; logins: StartEnvOptions["agent_logins"] };
+  startSh?: { seat: Seat; offer: StartEnvOptions };
   credentials?: readonly Credential[]; credentialOptions?: readonly CredentialOption[];
   endpoints?: readonly ModelEndpoint[]; vaultError: boolean;
   user: string; pick?: SeatPick; change: (next?: SeatPick) => void;
@@ -31,21 +31,31 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
   const catalog = useAgentCatalog(user);
   const options = selectorVerdictsWithCatalog(agents, catalog.data?.items);
   const credentials = startSh
-    ? saved?.filter(({ id }) => loginGoesTo(startSh.logins, id, authored ? startSh.seat.cli : targets[0]?.harness))
+    ? saved?.filter(({ id }) => loginGoesTo(startSh.offer.agent_logins, id, authored ? startSh.seat.cli : targets[0]?.harness) ||
+      (authored && gatewayLoginGoesTo(startSh.offer, startSh.seat.name, id, startSh.seat.cli)))
     : saved?.filter((credential) => isModelSeatCredential(credential, credentialOptions));
   const strips = Boolean(startSh);
   const seat = startSh?.seat;
+  const offer = startSh?.offer;
   const rows = useMemo(() => seat ? new Map([...agents.rows].map(([key, row]) => {
     const own = targets.find((target) => cardRowKey(target) === key);
-    return [key, startShRow(row, own, seat)];
-  })) : agents.rows, [agents.rows, seat, targets]);
+    return [key, startShRow(row, own, seat, offer)];
+  })) : agents.rows, [agents.rows, seat, offer, targets]);
   /** A harness read in full, as start.sh can use it. */
-  const load: typeof agents.loadAgentModels = async (...args) => startShRow(await agents.loadAgentModels(...args));
+  const load: typeof agents.loadAgentModels = async (...args) => startShRow(await agents.loadAgentModels(...args), undefined, seat, offer);
   /** The same for one already read. */
   const held: typeof agents.heldAgentModels = (...args) => {
     const row = agents.heldAgentModels(...args);
-    return row && startShRow(row);
+    return row && startShRow(row, undefined, seat, offer);
   };
+  /** A route uses the task login until the user picks a credential. */
+  function chooseTarget(target?: SeatPick) {
+    if (strips && target && "harness" in target && target.gateway && !target.credentialId) {
+      change({ harness: target.harness });
+      return;
+    }
+    change(target);
+  }
 
   return <div className="@container min-w-0">
     <div className="grid min-w-0 gap-3">
@@ -75,7 +85,7 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
           <Link className="text-accent hover:underline" href={settingsSectionHref("credentials")}>Add a credential</Link>}
       </div> : <>
         <AgentSelector agents={options} rows={rows} rowErrors={agents.rowErrors}
-          unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => change(next[0])}
+          unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => chooseTarget(next[0])}
           isLoading={agents.isPending} devUserId={user} credentials={credentials} endpoints={endpoints}
           maxTargets={1} offerCompaction={false} unpickedLogin={strips ? "Task default" : undefined}
           onLoadAgentModels={strips ? load : agents.loadAgentModels}

@@ -232,6 +232,7 @@ from ge_core.harbor.provider_support import (
     compaction_lands,
     compaction_setting_for,
     direct_route_records_no_provider,
+    harness_admits_model,
 )
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
@@ -2612,6 +2613,18 @@ async def retry_agent_job(
             admission=model_admission,
             refusal=JobSubmissionRefused,
         )
+    elif (source.harbor_job_config.get(START_SH_KEY) or {}).get("gateway_seats"):
+        from ge_api.services.team_submission import freeze_launcher_seats
+
+        await freeze_launcher_seats(
+            session,
+            replacement,
+            lifecycle=gateway_route_lifecycle,
+            catalogs=catalogs,
+            admission=model_admission,
+            own_keys=get_settings().cheaperinference_byok_enabled,
+            retry=True,
+        )
     if draft_run is not None:
         try:
             session.add(
@@ -3805,7 +3818,11 @@ async def validate_models_for_selected_credential(
     if credential.kind is CredentialKind.API_PROXY:
         catalog = proxy_catalog(credential)
         row = proxy_provider(credential)
-        if set(models) - _listed_names(catalog, by_id=by_id):
+        if set(models) - _listed_names(catalog, by_id=by_id) or any(
+            not harness_admits_model(agent, model)
+            for agent in agents
+            for model in models
+        ):
             raise JobSubmissionRefused("models not allowed for this API proxy")
         return {
             row.id: catalog,
@@ -6060,6 +6077,17 @@ async def submit_task_job(
     # here, no caller reads a server default before the flush, and RETURNING fills it.
     flush = flush or prepared_route is not None or draft_revision_id is not None
     try:
+        if start_sh and start_sh.get("gateway_seats"):
+            from ge_api.services.team_submission import freeze_launcher_seats
+
+            await freeze_launcher_seats(
+                session,
+                job,
+                lifecycle=gateway_lifecycle,
+                catalogs=catalogs,
+                admission=model_admission,
+                own_keys=cheaperinference_byok_enabled,
+            )
         if flush:
             await session.flush()
     except BaseException:

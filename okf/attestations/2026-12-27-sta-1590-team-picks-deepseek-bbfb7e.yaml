@@ -1,0 +1,77 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:21.325154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against be49e58bd and searched these notes for start_sh, launcher, SecretPayload and the per-job secret name. Their other sections were not re-read."
+  details: "The changed run-submission passages describe GCP Batch launcher gateway bindings and the separate grader secret."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:21.325154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against be49e58bd and searched these notes for start_sh, launcher, SecretPayload and the per-job secret name. Their other sections were not re-read."
+  details: "The changed run-submission passages describe GCP Batch launcher gateway bindings and the separate grader secret."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:21.325154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against be49e58bd and searched these notes for start_sh, launcher, SecretPayload and the per-job secret name. Their other sections were not re-read."
+  details: "The changed run-submission passages describe GCP Batch launcher gateway bindings and the separate grader secret."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:21.325154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against be49e58bd and searched these notes for start_sh, launcher, SecretPayload and the per-job secret name. Their other sections were not re-read."
+  details: "The changed run-submission passages describe GCP Batch launcher gateway bindings and the separate grader secret."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:21.325154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md against be49e58bd and searched these notes for start_sh, launcher, SecretPayload and the per-job secret name. Their other sections were not re-read."
+  details: "The changed run-submission passages describe GCP Batch launcher gateway bindings and the separate grader secret."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:23.981173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Located gcp_batch/client.py in these notes and searched their text for ensure_secret, SecretPayload and start_sh. Compared that client diff against be49e58bd. Other sections were not re-read."
+  details: "The Batch client gains a held-version-only IAM binding path for launcher grading. The charging and review runner notes name the same module."
+- note: "okf/architectures/review-runners.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T06:44:23.981173Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Located gcp_batch/client.py in these notes and searched their text for ensure_secret, SecretPayload and start_sh. Compared that client diff against be49e58bd. Other sections were not re-read."
+  details: "The Batch client gains a held-version-only IAM binding path for launcher grading. The charging and review runner notes name the same module."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T07:52:15.458006Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read this ADR\u2019s retry identity and judge selection passages against credentials.py:1483-1502 and 1632-1676 at 413789258. Compared the credential selection diff with d301d1621. Historical validations and other sections were not re-verified."
+  details: "The changed ordinary explicit agent proxy predicate applies harness compatibility. Original retry binding validation, no substitution and judge-only selection retain their existing paths."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T07:52:17.333152Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the hosted job and agent sign-in passages. Compared the team submission diff with d301d1621 and read the hosted submit, row and grant path at team_submission.py:1031-1069,1120-1159,1373-1436 and the package path at 1483-1640. Container execution and historical measurements were not re-verified."
+  details: "Hosted jobs still freeze lineup and seat bindings through the same job path. The new launcher selection and late private payload follow ADR-0098. Shared proxy and model admission follows the native catalog rule in ADR-0082."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T07:52:19.187947Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Muse credential, catalog, effort and gateway passages against model_providers.py:93-99,471-476,688-721 and provider_support.py:317-338,2814-2834 at 413789258. Compared the model registry diff with d301d1621. Provider API behavior and installation were not re-verified."
+  details: "The registry restricts Antigravity model choices. Muse retains its Meta key and sign-in, account model listing and gateway blocker."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/sta-1590-team-picks-deepseek"
+  at: "2026-12-27T13:33:16.823083Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the decision for proxy refresh, rotation, and retry. Compared the credentials.py diff with 178ab873e and read select_credentials_for_job at 1638\u20131677. Historical provider behavior and other sections were not re-verified."
+  details: "The PR changes ordinary API_PROXY admission by harness and provider. The OAuth rotation and retry re-resolution functions have no diff."

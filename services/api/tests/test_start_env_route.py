@@ -13,7 +13,7 @@ from fastapi import HTTPException
 
 from ge_api.db.tables import Task
 from ge_api.routers.tasks import get_task_start_env
-from ge_core.config import Settings
+from ge_core.config import MeterSettings, Settings
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
@@ -141,6 +141,58 @@ async def test_each_login_names_the_agents_it_can_go_to(bundle_storage: Any) -> 
     # Only our own gateway serves another provider's key to these.
     assert not {"claude", "claude-code"} & clis[key.credential_id]
     assert not {"claude", "claude-code", "codex"} & clis[router.credential_id]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "origin, declared",
+    [
+        ("https://inference.example", True),
+        ("https://inference.example/v1", False),
+        ("http://inference.example", False),
+        ("https://localhost", False),
+    ],
+)
+async def test_a_gateway_offer_needs_declared_names_and_a_vm_origin(
+    bundle_storage: Any, origin: str, declared: bool
+) -> None:
+    """Offer BYOK only for a complete seat declaration and compatible origin."""
+    version = await _version(
+        bundle_storage,
+        {
+            START: b"#!/bin/sh\n",
+            "task.toml": (
+                b'[[metadata.team.members]]\nname="lead"\n'
+                b'[[metadata.team.members]]\nname="other"'
+            ),
+            ".env.example": (
+                b"TEAM_SEAT_LEAD_URL=\nTEAM_SEAT_LEAD_KEY=\n"
+                b"# TEAM_SEAT_LEAD_AUTH=\nTEAM_SEAT_OTHER_URL=\n"
+            ),
+        },
+    )
+    key = stored_key(CredentialProvider.DEEPSEEK, secret_ref="unused-vault-ref")
+    session = PageSession(version, key)
+    settings = Settings(
+        cheaperinference_byok_enabled=True,
+        meter=MeterSettings(litellm_runtime_base_url=origin),
+    )
+    answer = await get_task_start_env(
+        OWNER,
+        session.session,
+        bundle_storage,
+        version.task_id,
+        SimpleNamespace(settings=settings, gateway_route_lifecycle=object()),  # type: ignore[arg-type]
+        None,
+    )
+    assert answer.gateway_seats == (["lead"] if declared else [])
+    if declared:
+        [offer] = answer.agent_logins
+        assert offer.credential_id == key.credential_id
+        assert "codex" in offer.gateway_clis
+        assert "antigravity-cli" not in offer.gateway_clis
+    else:
+        assert not answer.agent_logins
 
 
 ALLOWLIST = """

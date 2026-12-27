@@ -404,6 +404,7 @@ class SecretClient(Protocol):
         accessor: str | None,
         labels: dict[str, str],
         allow_version_add: bool = False,
+        existing_version: str | None = None,
     ) -> str:
         """Ensure *secret_id* has this payload and return its version, an old one only
         if exactly equal. *accessor* may read it beside the worker, None nobody else."""
@@ -858,23 +859,38 @@ class GoogleSecretClient:
         accessor: str | None,
         labels: dict[str, str],
         allow_version_add: bool = False,
+        existing_version: str | None = None,
     ) -> str:
-        """Ensure exact payloads and optional rotation rights on this secret."""
+        """Ensure exact payloads, or grant access to one existing version in place."""
         parent = f"projects/{self._project}"
         name = f"{parent}/secrets/{secret_id}"
 
         def _run() -> str:
-            with contextlib.suppress(AlreadyExists):
-                self._client.create_secret(
-                    parent=parent,
-                    secret_id=secret_id,
-                    secret=secretmanager.Secret(
-                        replication=secretmanager.Replication(
-                            automatic=secretmanager.Replication.Automatic()
-                        ),
-                        labels=labels,
-                    ),
+            """Check a held version before changing IAM, without recreating it."""
+            if existing_version is not None:
+                prefix = f"{name}/versions/"
+                if (
+                    not existing_version.startswith(prefix)
+                    or not existing_version.removeprefix(prefix).isdigit()
+                ):
+                    raise ValueError("expected a concrete version of the held secret")
+                held = self._client.access_secret_version(
+                    request={"name": existing_version}
                 )
+                if not hmac.compare_digest(bytes(held.payload.data), payload):
+                    raise ValueError(f"secret {secret_id} payload conflicts")
+            else:
+                with contextlib.suppress(AlreadyExists):
+                    self._client.create_secret(
+                        parent=parent,
+                        secret_id=secret_id,
+                        secret=secretmanager.Secret(
+                            replication=secretmanager.Replication(
+                                automatic=secretmanager.Replication.Automatic()
+                            ),
+                            labels=labels,
+                        ),
+                    )
             policy = self._client.get_iam_policy(request={"resource": name})
             members = {
                 f"serviceAccount:{email}"
@@ -890,7 +906,7 @@ class GoogleSecretClient:
             elif missing := sorted(members - set(binding.members)):
                 binding.members.extend(missing)
                 changed = True
-            if allow_version_add and accessor is not None:
+            if existing_version is None and allow_version_add and accessor is not None:
                 role = "roles/secretmanager.secretVersionAdder"
                 member = f"serviceAccount:{accessor}"
                 binding = next((b for b in policy.bindings if b.role == role), None)
@@ -904,6 +920,8 @@ class GoogleSecretClient:
                 self._client.set_iam_policy(
                     request={"resource": name, "policy": policy}
                 )
+            if existing_version is not None:
+                return existing_version
             latest_name = f"{name}/versions/latest"
             try:
                 latest = self._client.access_secret_version(
@@ -924,7 +942,12 @@ class GoogleSecretClient:
         # re-read so its etag is fresh, and an equal latest payload is reused, so a
         # pass after a 503 that had written finds that version; a payload that
         # differs conflicts with or without the retry.
-        return await asyncio.to_thread(_SECRET_RETRY(_run))
+        try:
+            return await asyncio.to_thread(_SECRET_RETRY(_run))
+        except NotFound as exc:
+            if existing_version is None:
+                raise
+            raise SecretVersionMissing(existing_version) from exc
 
     async def resolve_secret_version(self, name: str) -> tuple[str, bytes]:
         """Read one version as the worker and return `(version_name, payload)`."""

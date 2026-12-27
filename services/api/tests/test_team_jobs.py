@@ -1480,6 +1480,42 @@ async def test_shared_key_freezes_one_route_per_seat(pi_launch: Launch) -> None:
     assert launch.session.rows == []
 
 
+async def test_launcher_retries_freeze_fresh_seat_roles(
+    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch
+) -> None:
+    """The stored selection survives replay without copying private key material."""
+    launch = pi_launch
+    binding = {
+        "provider": "deepseek",
+        "kind": "api_key",
+        "route": "byok",
+        "protocol": "chat_completions",
+        "harness": "pi",
+        "version": "1.10.0",
+        "model": "deepseek/deepseek-flash",
+        "effort": None,
+    }
+    source = await launch.submit(_body())
+    old = launch.session.of(PluginRunGatewayRoute)
+    source.harbor_job_config = source.harbor_job_config | {
+        "start_sh": {
+            "gateway_seats": {
+                name: {"credential_id": str(WORKER_KEY), "binding": binding}
+                for name in ("worker-1", "worker-2")
+            }
+        }
+    }
+    launch.services.model_gateway = None
+    session = _retried(monkeypatch, launch, source)
+    replacement = await _retry(launch, session, source)
+    routes = session.of(PluginRunGatewayRoute)
+    assert {route.run_id for route in routes} == {replacement.job_id}
+    assert {route.role for route in routes} == {"seat/worker-1", "seat/worker-2"}
+    assert {route.secret_ref for route in routes}.isdisjoint(r.secret_ref for r in old)
+    assert all(route.token_id is None for route in routes)
+    assert not session.of(JobSeatCredential)
+
+
 async def test_a_retry_prices_new_seat_routes(
     monkeypatch: pytest.MonkeyPatch, pi_launch: Launch
 ) -> None:

@@ -114,11 +114,28 @@ is refused. A harness, model or effort becomes that agent's changed
 fields in the job config's `start_sh.members`. An agent keeps the package's command only when
 the pick is the harness that its CLI and model mean, and a harness that shares its program's
 name with another is written by its own name. So Cursor picked for a Grok agent that the
-package calls `cursor-agent` arrives as `cursor-cli`, with no command. A login becomes entries of `start_sh.env`,
-so it travels as every other login there does. The machine sets the fields in the run's
+package calls `cursor-agent` arrives as `cursor-cli`, with no command. A native login or
+CLI proxy becomes entries of `start_sh.env`. The machine sets the fields in the run's
 own copy of `task/task.toml` before `start.sh` starts. With no `members` it does not open
 that file, and the stored version never changes. An agent nobody changed keeps the
 package's CLI, model, effort and login.
+An effort fallback keeps the explicit model, credential route and other options.
+
+For a saved API key on the [BYOK route](adr-0082-team-credentials.md), the owner can
+pick a compatible harness when the package declares all three `TEAM_SEAT_*` names for
+that seat, those names are distinct, and Batch has a reachable HTTPS inference origin.
+The job freezes the named binding under `start_sh.gateway_seats` and stores a gateway
+route per selected role. Retry freezes fresh routes from that binding. A credential-only
+pick writes a model change when the gateway's served ID requires one. The package's own
+command must be able to send that ID. A retained command's grant records an effort
+when that command passes the bound level with the served model. The agent gets its
+scoped key through its private `.env`. For separate grading, the worker holds a grader
+payload without the gateway seat material and retires the full agent secret before launching the grader with its
+own pinned secret version. Drain these separated launches before rolling back to a
+worker that predates this handoff.
+This route delivers the named environment tuple to the existing package reader and
+applies the model to `task/task.toml`. Separate roster readers need the declared-input
+integration in ADR-0104 before they can apply the same model.
 
 [ADR-0104](adr-0104-read-declared-launcher-inputs.md) defines how to read declared
 JSON or TOML roster files and prepare a private copy before package restoration.

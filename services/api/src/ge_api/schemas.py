@@ -1020,11 +1020,10 @@ class JobSubmitRequest(BaseModel):
                     ignored.append(f"override of agent {agent!r}")
                 if isinstance(seat, SeatTarget):
                     named = seat.options.keys() - {EFFORT_OPTION}
-                    named |= {
-                        name
-                        for name in ("gateway", "compaction")
-                        if getattr(seat, name) is not None
-                    }
+                    if seat.compaction is not None:
+                        named.add("compaction")
+                    if seat.gateway and seat.credential_id is None:
+                        named.add("gateway")
                     ignored += [f"{name} of agent {agent!r}" for name in named]
             if ignored:
                 raise ValueError(f"start.sh never sees {', '.join(sorted(ignored))}")
@@ -2960,6 +2959,7 @@ class StartEnvAgentLoginRead(BaseModel):
 
     credential_id: UUID
     clis: list[str]
+    gateway_clis: list[str] = Field(default_factory=list)
 
 
 class StartEnvJudgeLoginRead(BaseModel):
@@ -2975,6 +2975,7 @@ class TaskStartEnvRead(BaseModel):
     names: list[StartEnvNameRead]
     logins: list[StartEnvLoginRead]
     agent_logins: list[StartEnvAgentLoginRead]
+    gateway_seats: list[str] = Field(default_factory=list)
     judge_logins: list[StartEnvJudgeLoginRead]
     site_grades: bool = False
     verifier_in_place_names: list[str] = Field(default_factory=list)

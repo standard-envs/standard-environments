@@ -78,6 +78,7 @@ from ge_core.harbor.provider_support import (
     OPENROUTER_API_KEY_ENV,
     compaction_setting_for,
     harness_accepts_provider,
+    harness_admits_model,
     harness_is_credentialless,
     harness_key_path_is_reachable,
     offers_proxy,
@@ -321,7 +322,14 @@ async def _native_catalog_for(
     unavailability shown); a `USER_LISTED` row reads its list at `harness_version`."""
     if selected.kind is CredentialKind.API_PROXY:
         snapshot = proxy_catalog(selected)
-        return _live_catalog(snapshot, list(snapshot.models))
+        return _live_catalog(
+            snapshot,
+            [
+                model
+                for model in snapshot.models
+                if harness_admits_model(definition.name, model.provider_model_id)
+            ],
+        )
     row = catalogs.provider_for_harness(definition.name)
     if (
         row is not None
@@ -750,6 +758,7 @@ async def list_agent_roster(
         gateway_model = (
             None
             if definition.discovery_fallback
+            or (listed_row and listed_row.native_models_only)
             else harness_registry.retained_platform_litellm_model(definition.name)
         )
         native_credential_path = provider is not None and bool(
@@ -1038,6 +1047,7 @@ async def list_agent_roster(
             definition.error is None
             and platform_gateway_available
             and registry_row.self_hosted_smoke_proven
+            and not (listed_row and listed_row.native_models_only)
             and self_hosted_catalog is not None
             and self_hosted_catalog.models
         ):

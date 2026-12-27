@@ -430,6 +430,48 @@ it("offers an agent kept on its own CLI only the logins that can go to that CLI"
   expect((await run()).teamSeats).toEqual({ worker: { credentialId: TOKEN } });
 });
 
+it("offers a gateway key for a declared seat and launches a credential-only choice", async () => {
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url).endsWith("/start-env") ? {
+    ...OFFER, gateway_seats: ["lead"], agent_logins: [
+      ...OFFER.agent_logins, { credential_id: ROUTER, clis: [], gateway_clis: ["codex", "claude"] },
+    ],
+  } : { tasks: { [TASK]: PLAN }, trials: "1" }));
+  await show();
+  await toggle();
+  await edit("worker");
+  await userEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+  expect(options("Credential")).not.toContain(expect.stringContaining("router key"));
+  await edit("lead");
+  await userEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+  expect(options("Credential")).toContainEqual(expect.stringContaining("router key"));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Credential" }), ROUTER);
+  expect((await run()).teamSeats).toEqual({ lead: { credentialId: ROUTER } });
+  await userEvent.click(screen.getByRole("button", { name: "Use task default" }));
+  expect((await run()).teamSeats).toBeUndefined();
+});
+
+it("keeps the saved gateway route on an explicit launcher model pick", async () => {
+  const selection = "openrouter/openai/gpt-5";
+  roster = selectorRoster([{ ...CODEX, modelRoutes: [{
+    credentialId: ROUTER, credentialLabel: "router key", provider: "openrouter", gateway: "litellm",
+    catalog: { ...listed, choices: [selection], models: [model(selection)] },
+  }] }]);
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url).endsWith("/start-env") ? {
+    ...OFFER, gateway_seats: ["lead"], agent_logins: [
+      ...OFFER.agent_logins, { credential_id: ROUTER, clis: [], gateway_clis: ["codex"] },
+    ],
+  } : { tasks: { [TASK]: PLAN }, trials: "1" }));
+  await show();
+  await toggle();
+  await edit("lead");
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), `byok:${ROUTER}`);
+  await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveTextContent("router key"));
+  expect((await run()).teamSeats).toEqual({
+    lead: expect.objectContaining({ harness: "codex", credentialId: ROUTER, gateway: "litellm", providerModelId: selection }),
+  });
+});
+
 it("carries over what was picked before the option went on, without what start.sh cannot take", async () => {
   await show();
   await edit("lead");

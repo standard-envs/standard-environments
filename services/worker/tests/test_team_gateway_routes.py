@@ -958,6 +958,45 @@ async def test_a_launch_delivers_owner_paid_seats_and_names_who_pays(
     assert refreshed == ([{UUID(int=1): "alice"}] if user == "login" else [])
 
 
+async def test_launcher_delivers_each_gateway_seats_private_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Launcher jobs use their frozen grants without a hosted roster or raw API key."""
+    attempt = Launch(monkeypatch)
+    attempt.job.environment = "gcpbatch"
+    attempt.job.harbor_job_config["start_sh"] = {
+        "gateway_seats": {
+            seat.seat_name: {
+                "credential_id": str(seat.credential_id),
+                "binding": seat.binding,
+            }
+            for seat in attempt.grants[:2]
+        }
+    }
+    meter = attempt.service._services.settings.meter
+    meter.runtime_base_url_for = lambda lane: "https://inference.example"
+    meter.cloud_unreachable_host = lambda lane: None
+    monkeypatch.setattr("ge_worker.service.wake_gateway_at_launch", lambda origin: None)
+    attempt.service._task_secrets.return_value = ({"OTHER_LOGIN": "stand-in"}, ())
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch(approved=False)
+    spec = attempt.runner.submit.await_args.args[0]
+    assert spec.team_execution is spec.team_roles is None
+    assert spec.task_secrets == {
+        "OTHER_LOGIN": "stand-in",
+        "TEAM_SEAT_A_KEY": f"sk-{attempt.routes[0].route_id}",
+        "TEAM_SEAT_A_URL": "https://inference.example",
+        "TEAM_SEAT_A_AUTH": "bearer",
+        "TEAM_SEAT_B_KEY": f"sk-{attempt.routes[1].route_id}",
+        "TEAM_SEAT_B_URL": "https://inference.example",
+        "TEAM_SEAT_B_AUTH": "bearer",
+    }
+    assert "sk-" not in json.dumps(spec.harbor_job_config)
+    assert [req.model for req in attempt.gateway.prepared] == [
+        "deepseek/deepseek-flash"
+    ] * 2
+
+
 async def test_openai_gateway_seat_keeps_client_model_and_lane_root(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -965,15 +1004,15 @@ async def test_openai_gateway_seat_keeps_client_model_and_lane_root(
     attempt = Launch(monkeypatch)
     attempt.keys[1].provider = CredentialProvider.OPENAI
     seat, grant, route = attempt.seats[2], attempt.grants[2], attempt.routes[2]
-    seat.cli, seat.model = "agy", "gpt-6-luna"
+    seat.cli, seat.model = "pi", "gpt-6-luna"
     attempt.lineup.effective_team["members"][2].update(cli=seat.cli, model=seat.model)
     assert grant.binding
     grant.binding.update(
         provider="openai",
-        harness="antigravity-cli",
-        version="1.4.2",
+        harness="pi",
+        version="1.10.0",
         model="openai/gpt-6-luna",
-        protocol="openai",
+        protocol="chat_completions",
     )
     route.provider = CredentialProvider.OPENAI
     route.model = route.cli_model = route.upstream_model = "openai/gpt-6-luna"
@@ -982,12 +1021,13 @@ async def test_openai_gateway_seat_keeps_client_model_and_lane_root(
     attempt.service._services.settings.meter.runtime_base_url_for = lambda _: (
         "https://lane.test/"
     )
+    monkeypatch.setattr("ge_worker.service.wake_gateway_at_launch", lambda origin: None)
     with pytest.raises(store.StaleRun, match="submitted"):
         await attempt.launch()
     spec = attempt.runner.submit.await_args.args[0]
     wire = json.loads(spec.team_roles.model_dump_json())
     assert wire["seats"]["c"].get("binding") == {
-        "protocol": "openai",
+        "protocol": "chat_completions",
         "allowed_model": "gpt-6-luna",
         "served_model": "openai/gpt-6-luna",
         "channel_kind": "byok",

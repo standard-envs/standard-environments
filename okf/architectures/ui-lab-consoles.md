@@ -144,10 +144,10 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   that list itself. An agent on the package's own login is not judged. A harness or judge picked before the
   option went on keeps the login shown beside it, also one the ordinary panel filled in by itself. A harness the viewer
   has no login for is unavailable, as in an ordinary launch. The panel hides what the launcher could not use:
-  - every launch option but effort, and every route our own gateway serves (`startShRow`), so a harness whose only model
-    list is that gateway's, such as pi for the owner, offers no model. An agent put on such a route before the option
-    went on shows Task default;
-  - for an agent, each login `GET /tasks/{id}/start-env` does not list for its CLI (`agent_logins`);
+  - every launch option but effort and the platform-funded and self-hosted routes (`startShRow`);
+  - for an agent, each login absent from `GET /tasks/{id}/start-env` for its CLI. A saved gateway
+    key is offered for a declared seat in `gateway_seats` when the CLI is in the key's `gateway_clis`.
+    The author can keep the task harness or choose a compatible gateway model on the card;
   - each judge that needs no saved login, such as a self-hosted one, and where the script grades each other one only our
     gateway serves, whose route prefix holds a `/` (`graderCanCall`);
   - for the judge, where the script grades, each login the same answer does not list (`judge_logins`), because the

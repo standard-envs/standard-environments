@@ -30965,6 +30965,13 @@
             "format": "uuid",
             "title": "Credential Id",
             "type": "string"
+          },
+          "gateway_clis": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gateway Clis",
+            "type": "array"
           }
         },
         "required": [
@@ -32979,6 +32986,13 @@
               "$ref": "#/components/schemas/StartEnvAgentLoginRead"
             },
             "title": "Agent Logins",
+            "type": "array"
+          },
+          "gateway_seats": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Gateway Seats",
             "type": "array"
           },
           "judge_env_prefix": {

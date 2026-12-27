@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
@@ -17,7 +18,7 @@ from ge_core.gcp_batch.client import (
     SUCCEEDED,
     SecretVersionMissing,
 )
-from ge_core.gcp_batch.handle import batch_job_id
+from ge_core.gcp_batch.handle import GcpBatchHandle, batch_job_id
 from ge_core.gcp_batch.manifest import (
     GRADED_IN_PLACE,
     TASK_PATH_SCHEME,
@@ -98,6 +99,7 @@ async def _phase(
     task_toml: str = 'schema_version = "1.4"\n',
     members: dict[str, dict[str, str | None]] | None = None,
     verifier: dict[str, bool] | None = None,
+    gateway_seats: dict[str, Any] | None = None,
 ) -> tuple[PhaseManifest, PhaseDone, list[str]]:
     """Run one stored package's phase; its manifest, result and shipped paths."""
     view = tmp_path / "view"
@@ -129,7 +131,8 @@ async def _phase(
             "start_sh": {"args": args}
             | ({"literal_args": True} if literal_args else {})
             | ({"env": env} if env else {})
-            | ({"members": members} if members else {}),
+            | ({"members": members} if members else {})
+            | ({"gateway_seats": gateway_seats} if gateway_seats else {}),
         }
         | ({"verifier": verifier} if verifier else {}),
         task_archive_digests=[digest],
@@ -210,18 +213,30 @@ async def test_the_picked_names_reach_the_launcher_in_a_private_env_file(
             "PROXY_KEY": {"credential": str(uuid4()), "part": "key"},
             "JUDGE": {"value": "claude-code"},
         },
-        secret=SecretPayload(task_secrets={"PROXY_KEY": "made-up-login"}),
+        gateway_seats={"seat-1": {}},
+        secret=SecretPayload(
+            task_secrets={
+                "PROXY_KEY": "made-up-login",
+                "TEAM_SEAT_SEAT_1_URL": "https://inference.example",
+                "TEAM_SEAT_SEAT_1_KEY": "made-up-gateway-key",
+                "TEAM_SEAT_SEAT_1_AUTH": "bearer",
+            }
+        ),
     )
     assert done.status is RunStatus.SUCCEEDED
     assert (state / "dotenv").read_text().splitlines() == [
         "-rw-------",
         "PROXY_KEY=made-up-login",
         "JUDGE=claude-code",
+        "TEAM_SEAT_SEAT_1_AUTH=bearer",
+        "TEAM_SEAT_SEAT_1_KEY=made-up-gateway-key",
+        "TEAM_SEAT_SEAT_1_URL=https://inference.example",
     ]
     assert "made-up-login" not in (state / "argv").read_text()
     assert not [p for p in paths if ".env" in p]
     shipped = [p for p in (tmp_path / "shipped").rglob("*") if p.is_file()]
     assert not [p for p in shipped if b"made-up-login" in p.read_bytes()]
+    assert all(b"made-up-gateway-key" not in p.read_bytes() for p in shipped)
 
 
 def test_an_env_the_version_already_holds_is_replaced_and_made_private(
@@ -673,6 +688,83 @@ def _judged(h: Harness, login: str, **kwargs: object) -> JobSpec:
     return spec
 
 
+@pytest.mark.parametrize("judge, cancel", [(False, False), (True, False), (True, True)])
+async def test_the_grader_cannot_read_the_launchers_gateway_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge: bool, cancel: bool
+) -> None:
+    """Move to the held grader secret even when there is no judge to isolate."""
+    h = Harness(tmp_path)
+    ensure = h.secrets.ensure_secret
+
+    async def ensure_with_canonical_project(*args: Any, **kwargs: Any) -> str:
+        """Secret Manager can return a project number for a project ID request."""
+        version = await ensure(*args, **kwargs)
+        if kwargs.get("existing_version") is not None:
+            return version
+        return version.replace("projects/proj/", "projects/123456789012/", 1)
+
+    monkeypatch.setattr(h.secrets, "ensure_secret", ensure_with_canonical_project)
+    spec = _judged(h, "key")
+    if not judge:
+        spec.judge_credential = None
+    spec.harbor_job_config["start_sh"]["gateway_seats"] = {"a": {}}
+    spec.task_secrets |= {
+        "TEAM_SEAT_A_KEY": "made-up-launcher-key",
+        "TEAM_SEAT_A_URL": "https://inference.example",
+        "TEAM_SEAT_A_AUTH": "bearer",
+        "HF_TOKEN": "made-up-task-key",
+    }
+    first, held = f"ge-job-{spec.job_id}", f"ge-job-{spec.job_id}-grader"
+    agent_version = f"projects/proj/secrets/{first}/versions/1"
+    handle = await h.launch(spec)
+    assert h.secrets.accessors[held] is None
+    assert b"made-up-launcher-key" not in h.secrets.payloads[held]
+    assert b"made-up-task-key" in h.secrets.payloads[held]
+    assert (b"made-up-judge" in h.secrets.payloads[held]) is judge
+    assert b"made-up-judge" not in h.secrets.payloads[first]
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    write = h.runner._write_handle
+    interrupted = False
+
+    async def fail_once(typed: GcpBatchHandle) -> None:
+        """Stop after retiring the agent secret, before the grader can launch."""
+        nonlocal interrupted
+        if typed.phase is BatchPhase.GRADER and not interrupted:
+            interrupted = True
+            raise RuntimeError("interrupted at grader handoff")
+        await write(typed)
+
+    monkeypatch.setattr(h.runner, "_write_handle", fail_once)
+    with pytest.raises(RuntimeError, match="interrupted at grader handoff"):
+        await h.runner.status(handle)
+    assert len(h.batch.requests) == 1
+    assert first not in h.secrets.versions
+    assert h.secrets.accessors[held] == h.batch.requests[0].service_account
+    with pytest.raises(SecretVersionMissing):
+        await h.secrets.resolve_secret_version(agent_version)
+
+    if cancel:
+        assert (await h.runner.cancel(handle)).status is RunStatus.CANCELLED
+        assert len(h.batch.requests) == 1
+        assert h.secrets.payloads == {}
+        return
+    adds = h.secrets.version_adds
+    handle = await h.runner.status(handle)
+    assert h.secrets.version_adds == adds
+    grader_version = h.batch.requests[1].plain_env["GE_BATCH_SECRET_VERSION"]
+    assert grader_version == f"projects/proj/secrets/{held}/versions/1"
+    assert b"made-up-launcher-key" not in await h.secrets.read_secret_version(
+        grader_version
+    )
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.GRADER), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.GRADER)
+    assert (await h.runner.status(handle)).status is RunStatus.SUCCEEDED
+    assert h.secrets.payloads == {}
+
+
 @pytest.mark.parametrize("login", ["key", "file sign-in", "gateway key"])
 async def test_the_judges_login_is_closed_to_the_launchers_machine_until_it_ended(
     tmp_path: Path, login: str
@@ -720,12 +812,16 @@ async def test_the_judges_login_is_closed_to_the_launchers_machine_until_it_ende
     assert h.secrets.payloads == {}
 
 
+@pytest.mark.parametrize("gateway", [False, True])
 async def test_a_run_that_stops_before_grading_leaves_no_judge_login(
     tmp_path: Path,
+    gateway: bool,
 ) -> None:
     """A failed launcher ends the job, and the login nobody read goes with it."""
     h = Harness(tmp_path)
     spec = _judged(h, "key")
+    if gateway:
+        spec.harbor_job_config["start_sh"]["gateway_seats"] = {"a": {}}
     handle = await h.launch(spec)
     h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), FAILED)
     handle = await h.runner.status(handle)
@@ -1081,6 +1177,7 @@ async def test_a_run_whose_agent_phase_needs_the_judge_keeps_one_secret(
         del spec.harbor_job_config["start_sh"]
     elif why == "literal empty args":
         spec.harbor_job_config["start_sh"] = {"args": [], "literal_args": True}
+        spec.harbor_job_config["start_sh"]["gateway_seats"] = {"a": {}}
     elif why == "nonempty args":
         spec.harbor_job_config["start_sh"] = {"args": ["--preflight"]}
     elif why == "no judge login":

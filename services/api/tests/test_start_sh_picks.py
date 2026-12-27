@@ -302,6 +302,57 @@ async def test_a_pick_the_agent_could_not_run_is_still_refused(
     assert refusal in refused.value.detail
 
 
+@pytest.mark.parametrize("model", ["deepseek-pro", "deepseek/deepseek-pro"])
+async def test_effort_fallback_keeps_explicit_gateway_agreement(
+    checked: Any,
+    launch: Launch,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    model: str,
+) -> None:
+    """A named model and key still need an agreeing route when effort is omitted."""
+    key = saved(UUID(int=75), "deepseek", API_KEY)
+    monkeypatch.setitem(SAVED, key.credential_id, key)
+    catalog = listing(key, {"deepseek-pro": ("low", "high")})
+    monkeypatch.setattr(
+        team_submission, "credential_models_catalog", AsyncMock(return_value=catalog)
+    )
+    monkeypatch.setattr(jobs_service, "list_credentials", AsyncMock(return_value=[key]))
+    monkeypatch.setattr(
+        jobs_service, "credential_requirements_for_agents", lambda _: [None]
+    )
+    launch.services.gateway_route_lifecycle = object()
+    launch.services.settings.cheaperinference_byok_enabled = True
+    launch.services.settings.meter = SimpleNamespace(
+        runtime_base_url_for=lambda lane: "https://inference.example",
+        cloud_unreachable_host=lambda lane: None,
+    )
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(
+            return_value={
+                "task.toml": LEVELS,
+                ".env.example": (
+                    b"TEAM_SEAT_UNNAMED_URL=\nTEAM_SEAT_UNNAMED_KEY=\n"
+                    b"TEAM_SEAT_UNNAMED_AUTH=\n"
+                ),
+            }
+        ),
+    )
+    with pytest.raises(HTTPException) as refused:
+        await checked(
+            "unnamed",
+            "claude-code",
+            provider_model_id=model,
+            credential_id=str(key.credential_id),
+        )
+    assert refused.value.status_code == 409
+    assert (
+        refused.value.detail
+        == "seat 'unnamed': seat gateway and credential route disagree"
+    )
+
+
 async def test_a_pick_reaches_the_launcher_and_the_others_keep_its_own(
     started: Any,
 ) -> None:
@@ -347,6 +398,149 @@ async def test_a_model_picked_with_no_login_stays_on_the_packages_own(
         "env": FORM,
         "members": {"worker-1": {"model": "anything"}},
     }
+
+
+@pytest.mark.parametrize(
+    "old, prefix, patch",
+    [
+        ("deepseek-flash", "", {"in-command": {"model": "deepseek/deepseek-flash"}}),
+        ("deepseek/deepseek-flash", "", {}),
+        ("deepseek-flash", "deepseek/", {}),
+    ],
+)
+async def test_gateway_credential_only_uses_the_served_model(
+    old: str,
+    prefix: str,
+    patch: dict[str, Any],
+    launch: Launch,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The gateway's model reaches the command even with a credential-only choice."""
+    launch.task.contributor_id = "alice"
+    start = _submitting(monkeypatch, launch)
+    launch.services.gateway_route_lifecycle = object()
+    launch.services.settings.cheaperinference_byok_enabled = True
+    launch.services.settings.meter = SimpleNamespace(
+        runtime_base_url_for=lambda lane: "https://inference.example",
+        cloud_unreachable_host=lambda lane: None,
+    )
+    fixture = LEVELS.replace(b"gpt-6.1-terra", old.encode(), 1).replace(
+        b"-m {model}", f"-m {prefix}{{model}}".encode(), 1
+    )
+    read = AsyncMock(
+        return_value={
+            "task.toml": fixture,
+            ".env.example": (
+                b"TEAM_SEAT_IN_COMMAND_URL=\nTEAM_SEAT_IN_COMMAND_KEY=\n"
+                b"TEAM_SEAT_IN_COMMAND_AUTH=\n"
+            ),
+        }
+    )
+    monkeypatch.setattr(team_submission, "read_bundle_files", read)
+    binding = {
+        "route": "byok",
+        "model": "deepseek/deepseek-flash",
+        "harness": "codex",
+        "effort": "high",
+    }
+    monkeypatch.setattr(
+        team_submission, "_login_binding", AsyncMock(return_value=binding)
+    )
+    chosen = await start(
+        _body(
+            {"in-command": {"credential_id": str(PROXY_KEY)}},
+            env=FORM | {"TEAM_SEAT_IN_COMMAND_KEY": {"value": "unused"}},
+        )
+    )
+    assert chosen["env"] == FORM
+    assert chosen["gateway_seats"] == {
+        "in-command": {"credential_id": str(PROXY_KEY), "binding": binding},
+    }
+    assert chosen.get("members", {}) == patch
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("takes_effort", [False, True])
+async def test_a_gateway_binding_records_the_effort_its_command_passes(
+    explicit: bool,
+    takes_effort: bool,
+    launch: Launch,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The served model cannot stand in for a selected level on a kept command."""
+    launch.task.contributor_id = "alice"
+    start = _submitting(monkeypatch, launch)
+    launch.services.gateway_route_lifecycle = object()
+    launch.services.settings.cheaperinference_byok_enabled = True
+    launch.services.settings.meter = SimpleNamespace(
+        runtime_base_url_for=lambda lane: "https://inference.example",
+        cloud_unreachable_host=lambda lane: None,
+    )
+    key = saved(UUID(int=75), "deepseek", API_KEY)
+    monkeypatch.setitem(SAVED, key.credential_id, key)
+    catalog = listing(key, {"deepseek-v4-pro": ("low", "high", "max")})
+    monkeypatch.setattr(
+        team_submission, "credential_models_catalog", AsyncMock(return_value=catalog)
+    )
+    monkeypatch.setattr(jobs_service, "list_credentials", AsyncMock(return_value=[key]))
+    monkeypatch.setattr(
+        jobs_service, "credential_requirements_for_agents", lambda _: [None]
+    )
+    model = "deepseek/deepseek-v4-pro"
+    monkeypatch.setattr(
+        team_submission.TeamLaunch,
+        "_gateway_intent",
+        AsyncMock(
+            return_value=SimpleNamespace(plan=SimpleNamespace(gateway_model=model))
+        ),
+    )
+    monkeypatch.setattr(
+        team_submission, "gateway_option_models", AsyncMock(return_value=catalog.models)
+    )
+    fixture = LEVELS.replace(
+        b'model = "deepseek-pro"\nreasoning = "max"',
+        b'model = "deepseek-v4-pro-high"\nreasoning = "high"',
+    )
+    if not takes_effort:
+        fixture = fixture.replace(b" --thinking {reasoning}", b"")
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(
+            return_value={
+                "task.toml": fixture,
+                ".env.example": (
+                    b"TEAM_SEAT_OWN_LIST_URL=\nTEAM_SEAT_OWN_LIST_KEY=\n"
+                    b"TEAM_SEAT_OWN_LIST_AUTH=\n"
+                ),
+            }
+        ),
+    )
+    seat: dict[str, Any] = {"credential_id": str(key.credential_id)}
+    if explicit:
+        seat.update(
+            harness="pi",
+            provider_model_id=model,
+            gateway="litellm",
+            options={"reasoning_effort": "low"},
+        )
+    pick = _body({"own-list": seat})
+    if explicit and not takes_effort:
+        with pytest.raises(HTTPException) as refused:
+            await start(pick)
+        assert refused.value.status_code == 409
+        assert refused.value.detail == (
+            "seat 'own-list': the command cannot pass the selected reasoning effort"
+        )
+        router.submit_task_job.assert_not_awaited()
+        return
+    chosen = await start(pick)
+    member = {"model": model}
+    if explicit:
+        member["reasoning"] = "low"
+    assert chosen["members"] == {"own-list": member}
+    expected = member.get("reasoning", "high") if takes_effort else None
+    assert chosen["gateway_seats"]["own-list"]["binding"]["effort"] == expected
 
 
 @pytest.mark.parametrize("seats", [None, {}])
@@ -572,8 +766,7 @@ def test_a_picked_agent_starts_the_way_its_package_starts_it(
             "provider",
         ),
         ("codex", "openai", PROXY, None, "bearer"),
-        # Neither has an address to write, so the worker refuses it by this name.
-        ("claude", "openrouter", API_KEY, None, "provider"),
+        # The native key has no address for this launcher to write.
         ("cursor-agent", "cursor", API_KEY, None, "provider"),
     ],
 )
@@ -591,6 +784,14 @@ def test_a_login_is_written_with_its_address_and_how_it_is_sent(
         "TEAM_SEAT_AGENT_1_B_KEY": part | {"part": "key"},
         "TEAM_SEAT_AGENT_1_B_AUTH": {"value": sent},
     }
+
+
+def test_a_gateway_key_cannot_be_materialized_as_a_raw_launcher_login() -> None:
+    """A named gateway route must deliver its run key through worker activation."""
+    with pytest.raises(ValueError, match="run-scoped login"):
+        agent_login_env(
+            "lead", "claude", uuid4(), CredentialProvider.OPENROUTER, API_KEY
+        )
 
 
 def test_package_keeps_its_profile_and_script_rules() -> None:
@@ -611,4 +812,4 @@ def test_package_keeps_its_profile_and_script_rules() -> None:
     with pytest.raises(ValueError, match="unknown or scripted seats"):
         team_submission.plan_lineups(PI_PAIR, scripted, {})
     with pytest.raises(ValidationError, match="start.sh never sees override"):
-        _body({"blue": {"override": {"model": "openai/new"}}})
+        _body({"blue": {"override": {"model": "openai/new", "reasoning": "low"}}})

@@ -609,6 +609,8 @@ async def get_task_start_env(
             task_id,
             settings=services.settings,
             image_liveness=image_liveness,
+            gateway_available=getattr(services, "gateway_route_lifecycle", None)
+            is not None,
         )
     except TaskTreeNotFound as exc:
         raise HTTPException(

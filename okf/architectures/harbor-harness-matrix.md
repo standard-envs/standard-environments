@@ -480,6 +480,8 @@ say **metered by the provider**; other unpriced options say **pricing unavailabl
 rather than assuming a subscription. For a run of a package's own `start.sh`, a team
 agent's card starts on the **Task default** route, which names no saved login
 (`unpickedLogin`), and an unpriced model on it says nothing about who bills it.
+A launcher seat can select a saved gateway key when the task's start-env response
+offers it for that seat and harness. Antigravity choices use the native model family.
 A usable alternate route suppresses a
 refusal left over from a failed route; disabled rows retain their current reason.
 Priced rows convert the server's per-token decimals to USD per million tokens,

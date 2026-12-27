@@ -258,8 +258,10 @@ from ge_api.services.skill_refinement import (
     collect_finished,
     uncollected_refinements,
 )
+from ge_api.services.start_env import launcher_gateway_origin
 from ge_api.services.studio_control import cancel_loads
 from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_api.services.team_submission import launcher_seat_grants
 from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
     configure_runner_publications,
@@ -390,6 +392,7 @@ from ge_core.models.credential import (
     provider_display_name,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.models.start_env import seat_login_names
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugin_trigger import google_token
@@ -2032,6 +2035,48 @@ class JobService:
             raise
         return True
 
+    async def _commit_launcher_seats(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        run_id: str,
+        spec: JobSpec,
+        seats: Sequence[JobSeatCredential],
+    ) -> bool:
+        """Activate launcher seats under the same handoff fence as hosted seats."""
+        await self._require_launch_owner(session, job, run_id, lock=True)
+        if await self._stopped_before_launch(session, job):
+            return False
+        origin = launcher_gateway_origin(self._services.settings)
+        if origin is None:
+            raise GatewayUnreachableFromLane(
+                "launcher gateway needs a reachable HTTPS origin"
+            )
+        try:
+            async with self._team_gateway_activation(session, job, seats) as runtimes:
+                for name, (_, runtime) in runtimes.items():
+                    if runtime.base_url != origin:
+                        raise GatewayUnreachableFromLane(
+                            "launcher gateway origin changed"
+                        )
+                    url, key, auth = seat_login_names(name)
+                    spec.task_secrets.update(
+                        {
+                            url: runtime.base_url,
+                            key: runtime.key,
+                            auth: "provider"
+                            if runtime.protocol is GatewayProtocol.ANTHROPIC_COMPATIBLE
+                            else "bearer",
+                        }
+                    )
+                job.credential_source = CredentialSource.BYO_API_KEY
+                await session.commit()
+        except BaseException:
+            await session.rollback()
+            await session.refresh(job)
+            raise
+        return True
+
     async def _plain_team(
         self,
         session: AsyncSession,
@@ -2285,6 +2330,7 @@ class JobService:
     ) -> list[GatewayRoute]:
         """A hosted team's seat keys, or none unless the gateway meters every model
         seat: part of a team's calls would read as all of its cost."""
+        # A package can start model callers beyond the seats with gateway grants.
         if not runs_team(job.harbor_job_config):
             return []
         seats = await session.scalars(
@@ -3510,6 +3556,7 @@ class JobService:
 
         credentials: dict[CredentialRole, CredentialMaterial] = {}
         seat_grants: list[JobSeatCredential] = []
+        launcher_grants = launcher_seat_grants(job)
         seat_materials: dict[str, TeamSeatPayload] = {}
         if team_job:
             try:
@@ -3749,8 +3796,12 @@ class JobService:
         )
 
         def launch_error(exc: Exception) -> str:
-            """Scrub team runner diagnostics against the private phase inputs."""
-            return Scrubber(scrub_materials(spec))(str(exc)) if team_job else str(exc)
+            """Scrub runner diagnostics against private seat inputs."""
+            return (
+                Scrubber(scrub_materials(spec))(str(exc))
+                if team_job or launcher_grants
+                else str(exc)
+            )
 
         # Terminal ingest uses the committed tier. A hosted team records it
         # with its seat grants once the worker has activated the gateway keys.
@@ -3783,6 +3834,7 @@ class JobService:
             # Finish the registry check before activation takes credential row locks.
             injection_ids = set(task_secret_ids)
             injection_ids.update(_saved_keys(seat_grants))
+            injection_ids.update(_saved_keys(launcher_grants))
             if team_job and gateway_judge_credential is not None:
                 injection_ids.add(gateway_judge_credential)
             await self._capture_log_redaction_context(session, job, spec, injection_ids)
@@ -3798,6 +3850,10 @@ class JobService:
                 team_execution is not None or plain_team
             ) and not await self._commit_team_seats(
                 session, job, run_id, spec, seat_grants, seat_materials
+            ):
+                return job
+            if launcher_grants and not await self._commit_launcher_seats(
+                session, job, run_id, spec, launcher_grants
             ):
                 return job
             # Batch can still park an unstarted trial on its next status look.
@@ -3922,7 +3978,7 @@ class JobService:
             return job
         except Exception as exc:  # noqa: BLE001 -- a launch failure is a nack
             job.terminalization_attempts = 0
-            if team_job:
+            if team_job or launcher_grants:
                 logger.error("failed to launch team job %s", job.job_id)
                 detail = f"team launch failed: {type(exc).__name__}"
             else:

@@ -831,6 +831,12 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   the judge is an entry there like any other. A login that cannot be used
   fails the job as `task_secret_missing`, naming the line. Plain values alone read no
   vault, so this step refuses a job with no submitter only when it needs a saved value.
+  A selected launcher BYOK seat instead freezes a `seat/` gateway route and projects
+  the worker's virtual key into the same private payload. An independently graded
+  BYOK launcher holds a grader version without those entries. After agent release,
+  Batch grants the runner access to the grader secret and removes the entire old
+  agent secret before starting the grader on the pinned version. An in-place run
+  uses one payload.
 - With no usable saved token, or two live rows and no default, that job fails before
   `submit` with `failure_reason = task_secret_missing` and an error naming the
   Settings entry; sibling jobs of a run group launch. Both lanes refuse the same way.
@@ -3599,6 +3605,10 @@ on the trial and in the runs lists, and the task's graded run and trial counts c
 
 ## Where run files live (2026-10-05, #710)
 
+The GCP Batch launcher reads temporary gateway seat keys from its private per-job
+secret and writes them to `.env` on the agent VM. A separate grader payload excludes
+those names. The agent secret is retired on phase advance.
+
 The [private workflow bucket](gcp-control-plane.md#live-workflow-traces)
 `<project>-workflow-traces` is reserved for external agents' live runs.
 The API in #4293 names each batch under its workflow, lane and dated run folder,
@@ -6223,8 +6233,13 @@ model picked with no effort replaces the whole name, so the old effort goes with
 another CLI it is named by
 the program that starts, or by its harness when others run that program too (Cursor, Kimi Code and
 Kimi CLI today), without the old command, image and Dockerfile. Each agent picked with a saved login is admitted as in any team launch, so a
-login that does not serve its model is a 409 before a machine starts, and gets the entries of
-`agent_login_env` in `start_sh.env`. Admission is asked with the pick as it stands. When it
+login that does not serve its model is a 409 before a machine starts. Native logins and CLI
+proxies use `agent_login_env` in `start_sh.env`. A saved gateway key uses the named
+binding in `start_sh.gateway_seats`, per-role gateway rows and the exact served model.
+With a saved gateway key, a retained package command must pass any explicit
+catalog-picked effort after the served name is substituted. A mismatch is a 409
+naming the seat (`start_sh_picks`, `used_reasoning`).
+Admission keeps the explicit pick even during effort fallback. When it
 refuses that for want of an effort (`EffortUnnamed`), an agent on its own CLI is asked for
 again (`_login_binding`): without an effort when the model lists no levels, which a CLI with
 levels of its own is refused for otherwise, and else with the effort it keeps, so one the model
