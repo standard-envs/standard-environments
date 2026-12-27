@@ -26,3 +26,17 @@
   status: unknown
   method: "Dependency-only: searched full body after frontmatter (L250+) uncut for dataset-loading, agent phase, live_log, combined log, task_log, proven_source_identity, job_logs_readable_to, and _log_trial; only L259 cites dataset-loading-pipeline.md and zero hits mention task logs or _log_trial. The note was not re-read."
   details: "GROUP-RETRY-LOG (STA-1624): dataset-loading-pipeline.md updated agent-phase task_log sentence for proven persisted automatic retry lookup."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "agent3/sta-1624-retry-authorized-log"
+  at: "2026-12-27T13:53:27.744435Z"
+  kind: reread
+  status: pass
+  method: "Read A regrade row (L76-78) against workbench.tsx (L269-273, L684), live-log.tsx (L86-99), trial-review.tsx (L167-171, L217), trial_artifacts.py (L824-961), and run_group_retries.py (L2826-2885). Other rows were not re-read."
+  details: "Qualified manual regrade tab after file list settles, automatic retry tab gated on own task.liveLog, and trial page task_log=true on apiTrial only (preview excluded)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-1624-retry-authorized-log"
+  at: "2026-12-27T13:53:31.218027Z"
+  kind: reread
+  status: pass
+  method: "Read Live log and What a team run shows summary paragraph (L723-733) against docs_seed/read-a-trial.json (L25) and docs_seed/workbench.json (L59). The rest of the note was not re-read."
+  details: "Verified docs-authoring.md summary stays accurate after aligning read-a-trial-team-log and workbench-live-log-after prose."
