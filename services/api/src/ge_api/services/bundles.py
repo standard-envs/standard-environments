@@ -91,6 +91,7 @@ from ge_cli_core.harbor.task_instruction import (
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
 from ge_cli_core.repo_manifest import LAUNCHER, authored_package_task, package_version
+from ge_cli_core.secret_scan import task_toml_refusal
 from ge_cli_core.team import TEAM_HARNESS, linked_path, plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import (
@@ -823,9 +824,10 @@ async def _store_plugin_version(
     """Store a changed declaration and its manifest, reusing every plugin file."""
     task = opened.files["task.toml"]
     declaration = opened.root / "task.toml"
-    versioned = await asyncio.to_thread(
-        version_plugins, declaration.read_bytes(), opened.entries
-    )
+    qualified = declaration.read_bytes()
+    versioned = await asyncio.to_thread(version_plugins, qualified, opened.entries)
+    if qualified != task and (refusal := task_toml_refusal(len(versioned))):
+        raise BundleError(f"after qualifying [task] name: {refusal}")
     if versioned == task:
         return stored
     declaration.write_bytes(versioned)

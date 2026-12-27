@@ -16,6 +16,7 @@ from harbor.publisher.packager import Packager
 
 from ge_api.routers import bundles
 from ge_api.services.bundles import PreparedBundle
+from ge_cli_core.secret_scan import MAX_TASK_TOML_BYTES
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import bundle_entries, materialise_bundle, read_bundle_files
 from ge_core.ports.identity import Principal, Role
@@ -122,3 +123,36 @@ async def test_malformed_bare_upload_stops_before_index(
         await packed(b"[task]\nname = " + name + b"\n", "publisher", bundle_dir)
     assert exc.value.status_code == 422
     assert "[task] name" in exc.value.detail or "task identity" in exc.value.detail
+
+
+@pytest.mark.parametrize(
+    ("extra_bytes", "plugin"),
+    [(0, False), (1, False), (0, True)],
+    ids=["fits", "name-overflow", "stamp-overflow"],
+)
+async def test_packed_bare_name_keeps_stored_toml_in_upload_limit(
+    packed, bundle_dir: Path, bundle_storage: LocalFileStorage, extra_bytes, plugin
+) -> None:
+    """Check the same declaration-size rule on the qualified and stamped bytes."""
+    source = b'[task]\nname = "widget"\n'
+    if plugin:
+        source += b'[[metadata.team.plugins]]\nsource = "team/plugins/sample"\n'
+        files = bundle_dir / "team/plugins/sample"
+        files.mkdir(parents=True)
+        (files / "worker.txt").write_text("Offline fixture.\n")
+    target = MAX_TASK_TOML_BYTES - len(b"publisher/") + extra_bytes
+    source += b"#" + b" " * (target - len(source) - 2) + b"\n"
+
+    if extra_bytes or plugin:
+        with pytest.raises(HTTPException) as exc:
+            await packed(source, "publisher", bundle_dir)
+        assert exc.value.status_code == 422
+        assert f"task.toml is past {MAX_TASK_TOML_BYTES} bytes" in exc.value.detail
+    else:
+        prepared = await packed(source, "publisher", bundle_dir)
+        held = await read_bundle_files(
+            bundle_storage, prepared.archive_digest, ["task.toml"]
+        )
+        assert len(held["task.toml"]) == MAX_TASK_TOML_BYTES
+        repeated = await packed(held["task.toml"], "publisher", bundle_dir)
+        assert repeated.archive_digest == prepared.archive_digest

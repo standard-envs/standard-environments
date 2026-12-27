@@ -2496,8 +2496,10 @@ as it does (201, or 200 when already indexed; a repeated finalize answers with t
 task, size and archive digest, the digest being that of the session's prepared file list, which
 differs from the task's when the task was stored earlier with other file modes).
 Both upload paths qualify a bare `[task].name` with the authenticated user's ID
-before parsing and hashing the stored declaration. The task name hint at session
-open uses the same default for locating the caller's own earlier versions.
+before parsing and hashing the stored declaration. When an upload adds the org,
+the stored declaration and any plugin or package stamp must fit the 256 KiB upload
+limit. The task name hint at session open uses the same default for locating the
+caller's own earlier versions.
 If qualification or plugin versioning edits `task.toml`, finalize saves its
 prepared digest and size on the session file after accounting for the original
 transfer. The client can still write a staged file while finalize runs, so finalize
