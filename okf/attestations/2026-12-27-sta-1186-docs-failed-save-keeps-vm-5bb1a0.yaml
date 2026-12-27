@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1186-docs-failed-save-keeps-vm"
+  at: "2026-12-27T19:14:36.512052Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md lines 820-832 against the updated sandboxes-end-save (line 125) and sandboxes-trouble-lost (line 201) blocks in services/api/src/ge_api/docs_seed/sandboxes.json and the new test in services/api/tests/test_docs_seed_content.py (lines 1734-1751); also read okf/adrs/adr-0090-sandboxes.md lines 95-115. Not read: other sections of docs-authoring.md and adr-0090-sandboxes.md."
+  details: "Updated sandboxes-end-save and sandboxes-trouble-lost for failed-save stop-and-keep behavior"
