@@ -330,6 +330,8 @@ The plan guide also explains the saved round details, who sees a draft goal,
 when report counts appear and how to retry a failed patch download (STA-1653).
 Its versions paragraph explains the saved version count and approval summary
 and how they relate to the version selected in Show (STA-1709).
+It explains how owners and shared readers open Saved Markdown for a readable
+version and see its filename and UTF-8 byte count (STA-1713).
 It identifies the original repository, subfolder and short commit on the plan page (STA-1641).
 Its build paragraph (`tasks-agent-traces-plan-page-build-p`, STA-1401) covers
 the steps and pull request above an approved plan, when GitHub is asked about it, the owner's
