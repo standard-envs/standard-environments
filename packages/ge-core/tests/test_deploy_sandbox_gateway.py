@@ -585,3 +585,203 @@ def test_default_ports_match_terraform_locals() -> None:
     assert rc == 0
     assert captured["inside_port"] == expected_inside
     assert captured["outside_port"] == expected_outside
+
+
+def _extract_metadata_from_file_values(args: list[str]) -> list[str]:
+    """Collect every --metadata-from-file value in either flag syntax."""
+    values: list[str] = []
+    idx = 0
+    while idx < len(args):
+        arg = args[idx]
+        if arg == "--metadata-from-file":
+            values.append(args[idx + 1])
+            idx += 2
+            continue
+        if arg.startswith("--metadata-from-file="):
+            values.append(arg.removeprefix("--metadata-from-file="))
+        idx += 1
+    return values
+
+
+def test_create_instance_passes_all_metadata_in_one_flag() -> None:
+    """Emit one --metadata-from-file flag preserving all keys and file contents."""
+    mod = _load()
+    startup_script = '#!/usr/bin/env bash\necho "a,b,c"\nprintf \'%s\\n\' "x,y"\n'
+    template_metadata = {
+        "enable-oslogin": "TRUE",
+        "block-project-ssh-keys": "TRUE",
+        "se-gateway-audience": AUDIENCE,
+        "se-gateway-outside-port": "8080",
+        "se-gateway-inside-port": "8443",
+        "se-gateway-proxy-port": "8444",
+        "se-gateway-proxy-ca-secret": "projects/p/secrets/ge-sandbox-proxy-ca",
+        "startup-script": startup_script,
+    }
+    expected = {**template_metadata, "se-gateway-image": IMAGE}
+    recorded_args: list[list[str]] = []
+    file_contents: dict[str, str] = {}
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Return template metadata and snapshot temp files before deletion."""
+        if args[:4] == ["gcloud", "compute", "instance-templates", "describe"]:
+            items = [{"key": k, "value": v} for k, v in template_metadata.items()]
+            return _proc(
+                args,
+                stdout=json.dumps({"properties": {"metadata": {"items": items}}}),
+            )
+        recorded_args.append(args)
+        for value in _extract_metadata_from_file_values(args):
+            for entry in value.split(","):
+                key, path = entry.split("=", 1)
+                file_contents[key] = Path(path).read_text(encoding="utf-8")
+        return _proc(args)
+
+    mod._create_instance(
+        run, "sandboxes-test", "us-east1-b", "se-gateway-tpl-1", "se-gateway-1", IMAGE
+    )
+
+    assert len(recorded_args) == 1
+    meta_values = _extract_metadata_from_file_values(recorded_args[0])
+    assert len(meta_values) == 1
+    parsed_keys = [entry.split("=", 1)[0] for entry in meta_values[0].split(",")]
+    assert parsed_keys == sorted(expected)
+    assert file_contents == expected
+
+
+def test_create_instance_uses_custom_delimiter_when_path_has_comma(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Switch to ^@^ delimiter when a temp file path contains a comma."""
+    mod = _load()
+    comma_home = tmp_path / "home,with,comma"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: comma_home))
+    template_metadata = {
+        "enable-oslogin": "TRUE",
+        "startup-script": "echo 'a,b'\n",
+    }
+    expected = {**template_metadata, "se-gateway-image": IMAGE}
+    captured_values: list[str] = []
+    file_contents: dict[str, str] = {}
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Return template metadata and parse ^@^ entries before temp cleanup."""
+        if args[:4] == ["gcloud", "compute", "instance-templates", "describe"]:
+            items = [{"key": k, "value": v} for k, v in template_metadata.items()]
+            return _proc(
+                args,
+                stdout=json.dumps({"properties": {"metadata": {"items": items}}}),
+            )
+        meta_values = _extract_metadata_from_file_values(args)
+        captured_values.extend(meta_values)
+        for value in meta_values:
+            assert value.startswith("^@^")
+            for entry in value.removeprefix("^@^").split("@"):
+                key, path = entry.split("=", 1)
+                file_contents[key] = Path(path).read_text(encoding="utf-8")
+        return _proc(args)
+
+    mod._create_instance(
+        run, "sandboxes-test", "us-east1-b", "se-gateway-tpl-1", "se-gateway-1", IMAGE
+    )
+
+    assert len(captured_values) == 1
+    assert file_contents == expected
+
+
+def test_create_instance_uses_custom_delimiter_for_leading_caret() -> None:
+    """Prefix ^@^ when the first metadata entry begins with a caret."""
+    mod = _load()
+    template_metadata = {"^caret^key": "val"}
+    expected = {**template_metadata, "se-gateway-image": IMAGE}
+    captured_values: list[str] = []
+    file_contents: dict[str, str] = {}
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Return caret-prefixed key and verify ^@^ encoding preserves it."""
+        if args[:4] == ["gcloud", "compute", "instance-templates", "describe"]:
+            items = [{"key": k, "value": v} for k, v in template_metadata.items()]
+            return _proc(
+                args,
+                stdout=json.dumps({"properties": {"metadata": {"items": items}}}),
+            )
+        meta_values = _extract_metadata_from_file_values(args)
+        captured_values.extend(meta_values)
+        for value in meta_values:
+            assert value.startswith("^@^")
+            for entry in value.removeprefix("^@^").split("@"):
+                key, path = entry.split("=", 1)
+                file_contents[key] = Path(path).read_text(encoding="utf-8")
+        return _proc(args)
+
+    mod._create_instance(
+        run, "sandboxes-test", "us-east1-b", "se-gateway-tpl-1", "se-gateway-1", IMAGE
+    )
+
+    assert len(captured_values) == 1
+    assert file_contents == expected
+
+
+def test_create_instance_raises_when_no_safe_delimiter_exists(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Raise DeployError if every delimiter candidate appears in metadata paths."""
+    mod = _load()
+    bad_home = tmp_path / "a,b@c|d:e;f~g"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: bad_home))
+    called_create = False
+
+    def run(
+        args: list[str],
+        *,
+        input_text: str | None = None,
+        check: bool = True,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Return template metadata and fail if instances create is invoked."""
+        nonlocal called_create
+        if args[:4] == ["gcloud", "compute", "instance-templates", "describe"]:
+            return _proc(
+                args,
+                stdout=json.dumps(
+                    {
+                        "properties": {
+                            "metadata": {
+                                "items": [
+                                    {"key": "se-gateway-audience", "value": AUDIENCE}
+                                ]
+                            }
+                        }
+                    }
+                ),
+            )
+        called_create = True
+        return _proc(args)
+
+    with pytest.raises(mod.DeployError, match="delimiter"):
+        mod._create_instance(
+            run,
+            "sandboxes-test",
+            "us-east1-b",
+            "se-gateway-tpl-1",
+            "se-gateway-1",
+            IMAGE,
+        )
+    assert not called_create
