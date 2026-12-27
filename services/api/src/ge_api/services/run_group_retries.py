@@ -110,6 +110,7 @@ from ge_api.services.owner_trust import raw_judge_credential_admitted_for_job
 from ge_api.services.regrade import (
     NO_STORED_BUNDLE,
     PackageCopySpec,
+    PackageDigests,
     RegradeEligibilityUnavailable,
     RegradeRoot,
     has_provenance_decision,
@@ -2357,6 +2358,7 @@ async def _prefetch_source_provenance(
     job_ids: Sequence[UUID],
     storage: ObjectStorage | None,
     *,
+    package_digests: PackageDigests | None = None,
     reason_codes: tuple[SystemErrorKind, ...] | None = None,
 ) -> dict[UUID, _SourceProvenanceSnapshot]:
     """Verify candidate no-Trial Batch sources before retry locks are acquired; the
@@ -2390,6 +2392,8 @@ async def _prefetch_source_provenance(
         # Every caller prefetches before its first write, so the close loses no work.
         await session.close()
     snapshots: dict[UUID, _SourceProvenanceSnapshot] = {}
+    if package_digests is None:
+        package_digests = {}
     for job_id, state in states.items():
         try:
             outcome = await retained_agent_provenance(
@@ -2399,6 +2403,7 @@ async def _prefetch_source_provenance(
                 state.task_digest,
                 storage,
                 package_copy=state.package_copy,
+                package_digests=package_digests,
             )
             snapshots[job_id] = _SourceProvenanceSnapshot(state, outcome)
         except TaskStorageUnreachable as exc:
@@ -3985,6 +3990,7 @@ async def _operator_source_snapshots(
                 session, visible_group, job_ids=job_ids, reason_codes=reason_codes
             )
             budgeted_source_ids = set()
+            package_digests: PackageDigests = {}
             # Review finding shown invalid: a press reads each source at most once, as
             # every press did before #2596, and each pass queries and reads only newly
             # kept sources; its rescan took 44 ms at 500 refusals and 0.7 s at 2,000.
@@ -4007,7 +4013,11 @@ async def _operator_source_snapshots(
                     break
                 budgeted_source_ids.update(unread)
                 source_snapshots |= await _prefetch_source_provenance(
-                    session, unread, regrade.storage, reason_codes=reason_codes
+                    session,
+                    unread,
+                    regrade.storage,
+                    reason_codes=reason_codes,
+                    package_digests=package_digests,
                 )
     return source_snapshots, budgeted_source_ids
 

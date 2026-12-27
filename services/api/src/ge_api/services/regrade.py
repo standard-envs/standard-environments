@@ -252,10 +252,17 @@ def source_package_copy(
     return PackageCopySpec(True, archive_digest, ref_digest, encoded)
 
 
+type _DigestKey = tuple[asyncio.AbstractEventLoop, int, str, PackageCopySpec]
+type PackageDigests = dict[_DigestKey, str | None]
+_inflight_package_digests: dict[_DigestKey, asyncio.Task[str | None]] = {}
+
+
 async def expected_source_task_digest(
     task_digest: str | None,
     package_copy: PackageCopySpec | None,
     storage: ObjectStorage | None,
+    *,
+    package_digests: PackageDigests | None = None,
 ) -> str | None:
     """Expected agent lock digest: published for ordinary runs,
     or rebuilt from the pinned archive for `start_sh`."""
@@ -268,14 +275,32 @@ async def expected_source_task_digest(
         or package_copy.archive_digest is None
     ):
         return None
+    key = (asyncio.get_running_loop(), id(storage), task_digest, package_copy)
+    if package_digests is not None and key in package_digests:
+        return package_digests[key]
+    task = _inflight_package_digests.get(key)
     try:
         with task_storage_reachable(storage):
-            return await restored_package_digest(
-                storage,
-                package_copy.archive_digest,
-                expected_stored_digest=task_digest,
-                members=package_copy.members(),
-            )
+            if task is None or task.done():
+                task = asyncio.create_task(
+                    restored_package_digest(
+                        storage,
+                        package_copy.archive_digest,
+                        expected_stored_digest=task_digest,
+                        members=package_copy.members(),
+                    )
+                )
+                _inflight_package_digests[key] = task
+
+                def forget(finished: asyncio.Task[str | None]) -> None:
+                    """Release the rebuild even if every waiter has left."""
+                    if _inflight_package_digests.get(key) is finished:
+                        del _inflight_package_digests[key]
+                    if not finished.cancelled():
+                        finished.exception()
+
+                task.add_done_callback(forget)
+            digest = await asyncio.shield(task)
     except (
         OSError,
         ValueError,
@@ -288,7 +313,10 @@ async def expected_source_task_digest(
         TooLarge,
         TOMLKitError,
     ):
-        return None
+        digest = None
+    if package_digests is not None:
+        package_digests[key] = digest
+    return digest
 
 
 async def source_agent_provenance(
@@ -354,6 +382,7 @@ async def retained_agent_provenance(
     storage: ObjectStorage,
     *,
     package_copy: PackageCopySpec | None = None,
+    package_digests: PackageDigests | None = None,
 ) -> dict[str, Any]:
     """Classify a no-Trial Batch source's agent phase from storage alone, so a caller
     can read its rows, end the transaction, then wait on the tree."""
@@ -370,7 +399,7 @@ async def retained_agent_provenance(
         ):
             return {"outcome": "unknown", "trial_id": None}
         expected_digest = await expected_source_task_digest(
-            task_digest, package_copy, storage
+            task_digest, package_copy, storage, package_digests=package_digests
         )
         if expected_digest is None:
             return {"outcome": "unknown", "trial_id": None}

@@ -1284,7 +1284,11 @@ since in production they were mostly quotas that reset hours later.
   `Task.archive_digest`, `team/launcher/start.sh` must exist as a file, `team/launcher/task/`
   overrides must not collide with base files or directories or sit under a non-directory
   `team/launcher/task`, `authored_package_task` strips package stamps, and
-  `start_sh._write_members` applies `start_sh.members` in its saved key order. Ingest
+  `start_sh._write_members` applies `start_sh.members` in its saved key order.
+  Concurrent reads on one event loop share an active rebuild for the same storage
+  instance, task digest and frozen package inputs. Cancelling a waiter leaves that
+  rebuild running. A retry request reuses the digest across its slots and checks
+  each job’s retained output separately. Ingest
   computes that `start_sh` digest before taking `FOR NO KEY UPDATE` on `job_submissions`
   (`with_for_update(key_share=True)`, stored in `_SourceTaskSnapshot`) and re-reads the
   source's relevant copy inputs (`JobSubmission.task_id`, `Task.digest`, and

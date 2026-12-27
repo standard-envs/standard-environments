@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 from datetime import UTC, datetime
@@ -17,7 +18,7 @@ from harbor.publisher.packager import Packager
 from sqlalchemy.ext.asyncio import AsyncSession
 from test_team_ingest_and_rubrics import _MockIngestSession
 
-from ge_api.db.tables import JobSubmission, RunnerHandle, Task, Trial
+from ge_api.db.tables import JobSubmission, RunGroup, RunnerHandle, Task, Trial
 from ge_api.services import bundles, regrade, results
 from ge_api.services.bundles import (
     PreparedBundle,
@@ -32,9 +33,11 @@ from ge_api.services.regrade import (
     source_package_copy,
 )
 from ge_api.services.run_group_retries import (
+    GradingRegrade,
     SourceChangedDuringRead,
     _agent_failed,
     _checked_source_provenance,
+    _operator_source_snapshots,
     _prefetch_source_provenance,
     _source_only_regrade_refusal,
     _source_provenance_state,
@@ -54,6 +57,7 @@ from ge_core.harbor.regrade_policy import (
 )
 from ge_core.layer_manifest import put_run_tree
 from ge_core.models.market import CredentialSource
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 PACKAGE_TASK_TOML = """schema_version = "1.4"
@@ -1352,3 +1356,190 @@ async def test_ambiguous_failed_launcher_mutated_ordinary_and_outage_cases(
         storage,
         package_copy=None,
     ) == {"outcome": "succeeded", "trial_id": str(ord_trial)}
+
+
+async def test_concurrent_package_digests_preserve_order_and_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Identical copies share a rebuild, but key order, version and storage matter."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    prepared = await _store_package(storage, tmp_path)
+    archive = prepared.stored.digest
+    configs = [
+        {
+            "tasks": [{"path": task_reference(archive)}],
+            START_SH_KEY: {"args": [], "members": {"agent1": fields}},
+        }
+        for fields in ({"b": "1", "aa": "2"}, {"aa": "2", "b": "1"}, {"model": "m"})
+    ]
+    a, b, c = [source_package_copy(prepared.digest, archive, cfg) for cfg in configs]
+    expected = [
+        await _vm_copy_digest(storage, tmp_path, archive, cfg) for cfg in configs
+    ]
+    assert len(set(expected)) == 3
+    rebuild = AsyncMock(wraps=restored_package_digest)
+    monkeypatch.setattr(regrade, "restored_package_digest", rebuild)
+    other = LocalFileStorage(tmp_path / "other")
+    read = expected_source_task_digest
+    values = await asyncio.gather(
+        read(prepared.digest, a, storage),
+        read(prepared.digest, a, storage),
+        read(prepared.digest, b, storage),
+        read(prepared.digest, c, storage),
+        read(prepared.digest, a, other),
+        read(expected[0], a, storage),
+    )
+    assert values == [expected[0], *expected, None, None]
+    assert rebuild.await_count == 5
+    assert await read(prepared.digest, a, storage) == expected[0]
+    assert rebuild.await_count == 6
+
+
+async def test_package_digest_rejoins_after_cancellation_and_retries_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancelled waiter leaves active work available, and failures expire."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    prepared = await _store_package(storage, tmp_path)
+    archive = prepared.stored.digest
+    config = {"tasks": [{"path": task_reference(archive)}], START_SH_KEY: {"args": []}}
+    spec = source_package_copy(prepared.digest, archive, config)
+    expected = await _vm_copy_digest(storage, tmp_path, archive, config)
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed(*args: Any, **kwargs: Any) -> str | None:
+        """Pause the underlying read until the first waiter has cancelled."""
+        started.set()
+        await release.wait()
+        return await restored_package_digest(*args, **kwargs)
+
+    async def read() -> str | None:
+        """Request the same package copy."""
+        return await expected_source_task_digest(prepared.digest, spec, storage)
+
+    rebuild = AsyncMock(side_effect=delayed)
+    monkeypatch.setattr(regrade, "restored_package_digest", rebuild)
+    async with asyncio.timeout(1):
+        waiter = asyncio.create_task(read())
+        await started.wait()
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        release.set()
+        assert await read() == expected
+    assert rebuild.await_count == 1
+    monkeypatch.setattr(
+        storage, "is_transient", lambda exc: isinstance(exc, ConnectionError)
+    )
+    rebuild.side_effect = ConnectionError()
+    errors = await asyncio.gather(read(), read(), return_exceptions=True)
+    assert all(isinstance(item, TaskStorageUnreachable) for item in errors)
+    assert rebuild.await_count == 2
+    rebuild.side_effect = ValueError()
+    assert await asyncio.gather(read(), read()) == [None, None]
+    assert rebuild.await_count == 3
+    rebuild.side_effect = delayed
+    assert await read() == expected
+    assert rebuild.await_count == 4
+
+
+@pytest.mark.parametrize("operator", [False, True])
+async def test_regrade_prefetch_shares_digest_but_checks_each_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operator: bool
+) -> None:
+    """Share the copy digest across retries while checking each trial separately."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    prepared = await _store_package(storage, tmp_path)
+    archive = prepared.stored.digest
+    group = RunGroup(group_id=uuid4(), submitted_by="owner", owner_only=True)
+    task = SimpleNamespace(digest=prepared.digest, archive_digest=archive)
+    sources, rows = [], []
+    expected = {}
+    task_id = uuid4()
+    for model in ("m-a", "m-a", "m-b"):
+        config = {
+            "tasks": [{"path": task_reference(archive)}],
+            "agents": [{"name": "team-harness"}],
+            "n_attempts": 1,
+            START_SH_KEY: {"args": [], "members": {"agent1": {"model": model}}},
+        }
+        digest = await _vm_copy_digest(storage, tmp_path, archive, config)
+        job_id, trial_id = uuid4(), uuid4()
+        handle, ref, _ = await _stage_agent_phase(
+            storage, tmp_path, job_id, trial_id, digest
+        )
+        sources.append(
+            JobSubmission(
+                job_id=job_id,
+                task_id=task_id,
+                environment="gcpbatch",
+                failure_stage="grader",
+                failure_reason="startup_timeout",
+                retained_output_ref=ref,
+                harbor_job_config=config,
+            )
+        )
+        rows.extend(
+            [
+                task,
+                SimpleNamespace(provider="gcpbatch", handle=handle.model_dump_json()),
+            ]
+        )
+        expected[job_id] = {"outcome": "succeeded", "trial_id": str(trial_id)}
+
+    async def press(*, replay: bool = False, limit: int = 3) -> None:
+        """Read the selected jobs in a new session."""
+        session = AsyncMock(spec=AsyncSession)
+        session.scalars.return_value = sources
+        session.scalar.return_value = replay
+        session.get.return_value = group
+        session.execute.side_effect = [
+            SimpleNamespace(one_or_none=lambda row=row: row) for row in rows
+        ]
+        if operator:
+            snapshots, budget = await _operator_source_snapshots(
+                session,
+                group.group_id,
+                Principal(user_id="owner", role=Role.CONTRIBUTOR),
+                idempotency_key="same-key",
+                reason_codes=None,
+                max_replacements=limit,
+                may_spend_owner_keys=True,
+                job_ids=None,
+                regrade=GradingRegrade(
+                    meter=cast(Any, SimpleNamespace()),
+                    storage=storage,
+                    estimated_tokens_per_trial=1,
+                    blended_usd_per_million_tokens=1.0,
+                    may_spend_owner_keys=True,
+                    lane_refusal=lambda lane: None,
+                ),
+            )
+            if replay:
+                assert (snapshots, budget) == ({}, None)
+                session.scalars.assert_not_called()
+                return
+        else:
+            snapshots = await _prefetch_source_provenance(
+                session, list(expected), storage
+            )
+        assert {job: snapshot.outcome for job, snapshot in snapshots.items()} == dict(
+            list(expected.items())[:limit]
+        )
+
+    monkeypatch.setattr(
+        "ge_api.services.run_group_retries._regrade_source_slot_counts",
+        AsyncMock(return_value=dict.fromkeys(expected, 1)),
+    )
+    rebuild = AsyncMock(wraps=restored_package_digest)
+    monkeypatch.setattr(regrade, "restored_package_digest", rebuild)
+    await press()
+    assert rebuild.await_count == 2
+    if operator:
+        await press(replay=True)
+        assert rebuild.await_count == 2
+    await press()
+    assert rebuild.await_count == 4
+    if operator:
+        await asyncio.gather(press(limit=1), press(limit=1))
+        assert rebuild.await_count == 5
