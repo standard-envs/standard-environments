@@ -2871,8 +2871,9 @@ class _Bindings(list):
         self.append(SimpleNamespace(role=role, members=list(members)))
 
 
-async def test_binding_an_existing_held_version_cannot_restore_a_deleted_secret():
-    """Cleanup can delete the resource between version validation and IAM access."""
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_binding_an_existing_held_version_uses_the_requested_resource(deleted):
+    """A numeric response root leaves the requested IAM resource and version intact."""
     from google.api_core.exceptions import NotFound
 
     from ge_core.gcp_batch.client import SecretVersionMissing
@@ -2882,23 +2883,47 @@ async def test_binding_an_existing_held_version_cannot_restore_a_deleted_secret(
     client._worker_email = "worker@example.test"
     raw = Mock()
     client._client = raw
-    version = f"projects/{PROJECT}/secrets/ge-job-test-grader/versions/1"
+    secret_id = "ge-job-test-grader"
+    resource = f"projects/{PROJECT}/secrets/{secret_id}"
+    version = f"{resource}/versions/7"
     raw.access_secret_version.return_value = SimpleNamespace(
-        name=version, payload=SimpleNamespace(data=b"grader payload")
+        name=f"projects/123456789012/secrets/{secret_id}/versions/7",
+        payload=SimpleNamespace(data=b"grader payload"),
     )
-    raw.get_iam_policy.side_effect = NotFound("cleanup removed the secret")
-    with pytest.raises(SecretVersionMissing):
-        await client.ensure_secret(
-            "ge-job-test-grader",
+    policy = SimpleNamespace(bindings=_Bindings())
+    raw.get_iam_policy.return_value = policy
+    if deleted:
+        raw.get_iam_policy.side_effect = NotFound("cleanup removed the secret")
+
+    async def bind() -> str:
+        """Grant the runner access to the held resource."""
+        return await client.ensure_secret(
+            secret_id,
             b"grader payload",
             accessor="runner@example.test",
             labels={},
             existing_version=version,
         )
+
+    if deleted:
+        with pytest.raises(SecretVersionMissing):
+            await bind()
+        raw.set_iam_policy.assert_not_called()
+    else:
+        assert await bind() == version
+        [binding] = policy.bindings
+        assert binding.role == "roles/secretmanager.secretAccessor"
+        assert set(binding.members) == {
+            "serviceAccount:worker@example.test",
+            "serviceAccount:runner@example.test",
+        }
+        raw.set_iam_policy.assert_called_once_with(
+            request={"resource": resource, "policy": policy}
+        )
     raw.access_secret_version.assert_called_once_with(request={"name": version})
+    raw.get_iam_policy.assert_called_once_with(request={"resource": resource})
     raw.create_secret.assert_not_called()
     raw.add_secret_version.assert_not_called()
-    raw.set_iam_policy.assert_not_called()
 
 
 async def test_google_secret_ensure_reuses_only_an_exact_existing_payload() -> None:

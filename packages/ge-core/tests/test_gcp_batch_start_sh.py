@@ -683,6 +683,16 @@ async def test_the_grader_cannot_read_the_launchers_gateway_key(
 ) -> None:
     """Move to the held grader secret even when there is no judge to isolate."""
     h = Harness(tmp_path)
+    ensure = h.secrets.ensure_secret
+
+    async def ensure_with_canonical_project(*args: Any, **kwargs: Any) -> str:
+        """Secret Manager can return a project number for a project ID request."""
+        version = await ensure(*args, **kwargs)
+        if kwargs.get("existing_version") is not None:
+            return version
+        return version.replace("projects/proj/", "projects/123456789012/", 1)
+
+    monkeypatch.setattr(h.secrets, "ensure_secret", ensure_with_canonical_project)
     spec = _judged(h, "key")
     if not judge:
         spec.judge_credential = None
