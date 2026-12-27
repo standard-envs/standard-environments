@@ -18,7 +18,7 @@ import {
 import { DatasetRequestError } from "@/data/dataset-client";
 import { accessFailure } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
-import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
+import { type LiveEvents, liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { RoundChip } from "./workflow-round";
@@ -91,9 +91,32 @@ class ListVisit {
   constructor(readonly key: ReturnType<typeof refinementKeys.workflow>) {}
 }
 
+// 2026-12-27, STA-1729: starting before admission left a row at 7 runs instead of 9. Use ADR-0049's opening deadline.
+const LIST_READY_DEADLINE_MS = 1_000;
+
+/** Allow one shared batch to proceed on admission, omission, disconnect or the opening deadline. */
+// polling-allowed: blocking waitForListStream One deadline releases a single read if the stream never answers.
+async function waitForListStream(live: LiveEvents, subjects: string[], signal: AbortSignal) {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  const stop = live.whenSubjectsSettle(subjects, resolve);
+  const deadline = setTimeout(resolve, LIST_READY_DEADLINE_MS);
+  /** Release a cancelled batch without starting HTTP. */
+  const abort = () => resolve();
+  signal.addEventListener("abort", abort);
+  try {
+    await promise;
+    signal.throwIfAborted();
+  } finally {
+    clearTimeout(deadline);
+    signal.removeEventListener("abort", abort);
+    stop();
+  }
+}
+
 /** Once a folder allows refinement, share its batch of documents and the mounted rows' starting counts. */
 function useRefinementList(userId: string, enabled: boolean, visit?: ListVisit) {
   const client = useQueryClient();
+  const live = useLiveEvents();
   return useQuery({
     queryKey: refinementKeys.list(userId),
     meta: { visit, enabled },
@@ -101,67 +124,56 @@ function useRefinementList(userId: string, enabled: boolean, visit?: ListVisit) 
       // The first enabled observer can start the read before its siblings subscribe.
       await Promise.resolve();
       signal.throwIfAborted();
-      const readOrder = ++readSequence;
-      const rows = new Map<ListVisit, BatchStart>();
       const query = client.getQueryCache().find({ queryKey });
+      const mounted = new Map<ListVisit, string>();
       for (const observer of query?.observers ?? []) {
         const row = observer.options.meta?.visit;
         if (row instanceof ListVisit) {
-          row.waitingAtStart = !observer.options.meta?.enabled;
-          rows.set(row, { notices: row.notices, readOrder });
+          const subject = liveSubject.refinement(row.key[2]);
+          if (subject) mounted.set(row, subject);
         }
+      }
+      if (live) await waitForListStream(live, [...mounted.values()], signal);
+      signal.throwIfAborted();
+      const readOrder = ++readSequence;
+      const rows = new Map<ListVisit, BatchStart>();
+      for (const observer of query?.observers ?? []) {
+        const row = observer.options.meta?.visit;
+        if (!(row instanceof ListVisit)) continue;
+        const subject = mounted.get(row);
+        if (!subject) continue;
+        row.waitingAtStart = !observer.options.meta?.enabled;
+        rows.set(row, { notices: row.notices, revision: live?.heardRevision(subject) ?? 0, readOrder });
       }
       return { rows, documents: await fetchRefinementList(signal) };
     },
-    enabled: /** Late folders share the failed batch's recovery. */ (query) => enabled && !(visit?.waitingAtStart && query.state.status === "error"),
+    enabled: /** A late folder takes over heartbeat recovery if the original readers have left. */ (query) => {
+      if (!enabled || !visit?.waitingAtStart || query.state.status !== "error") return enabled;
+      return !query.observers.some(({ options: { meta } }) =>
+        meta?.enabled && meta.visit instanceof ListVisit && !meta.visit.waitingAtStart);
+    },
     staleTime: /** Reuse this visit's batch. */ (query) => visit && query.state.data?.rows.has(visit) ? Infinity : 0,
   });
 }
 
-type BatchStart = { notices: number; readOrder: number };
+type BatchStart = { notices: number; revision: number; readOrder: number };
 
-/** Hear changes before the folder and batch finish, then let the detail key own refreshes and heartbeat retries. */
+/** Listen during setup, then hand coverage to the detail key once, even across later list refreshes. */
 function useListNotices(visit: ListVisit, listening: boolean, start: BatchStart | undefined) {
   const live = useLiveEvents();
-  const client = useQueryClient();
   const seeded = start !== undefined;
-  // Keep the keyed listener across later batches. Reattaching the initial callback replays old frames.
-  const missed = useEffectEvent(/** Check the current batch when handing off. */ () => visit.notices !== start?.notices);
-  useEffect(/** Listen until the first batch hands off to the workflow key. */ () => {
+  const coverage = useEffectEvent(/** Admission can follow the deadline without a change frame. */ () =>
+    start && { revision: start.revision, notified: visit.notices !== start.notices });
+  useEffect(/** Keep the same keyed subscription while the row remains seeded. */ () => {
     if (!live || !listening) return;
     const subject = liveSubject.refinement(visit.key[2]);
     if (!subject) return;
-    const subjects = [subject];
-    let stopped = false;
-    let stopKey: (() => void) | undefined;
-    /** A keyed subscription replays missed frames. A gap or readmission can have no frame to replay. */
-    function handoff() {
-      if (!live || stopped || stopKey || !seeded) return;
-      stopCold();
-      // LiveEvents queues a missed frame behind a running detail read. An idle key can also need gap recovery.
-      stopKey = live.add(subjects, visit.key);
-      if (missed() && client.getQueryState(visit.key)?.fetchStatus === "idle") {
-        void client.invalidateQueries({ queryKey: visit.key });
-      }
-    }
-    // add can replay an old frame synchronously on remount. The keyed listener checks that frame against its last read.
-    let registered = false;
-    const stopCold = live.add(subjects, /** Keep changes during setup. */ () => {
-      if (!registered) return;
+    if (seeded) return live.add([subject], visit.key, undefined, true, coverage());
+    // Frames and reconnects have revisions. A fresh admission can cover a gap without either.
+    return live.add([subject], /** Record changes and fresh admissions during setup. */ () => {
       visit.notices++;
-      queueMicrotask(handoff);
-    }, undefined, false);
-    registered = true;
-    // Avoid a second read on first admission. A changed row need not wait for ready.
-    const cancel = seeded ? live.whenSubjectsSettle(subjects, handoff) : undefined;
-    if (seeded && missed()) handoff();
-    return () => {
-      stopped = true;
-      cancel?.();
-      stopCold();
-      stopKey?.();
-    };
-  }, [client, live, visit, listening, seeded]);
+    });
+  }, [live, visit, listening, seeded]);
 }
 
 /** One workflow's own read, in the shape both the list card and the workflow's page cache. */

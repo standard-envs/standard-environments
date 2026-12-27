@@ -81,14 +81,21 @@ export class LiveEvents {
 
   /** Register one query's subjects; the returned function removes them again. A
    *  subscriber that read before a change its stream already delivered re-reads now. */
-  add(subjects: readonly string[], key: QueryKey | (() => void), since?: number, catchUp = true): () => void {
+  add(
+    subjects: readonly string[], key: QueryKey | (() => void), since?: number, catchUp = true,
+    coverage?: { revision: number; notified: boolean },
+  ): () => void {
     const subscription = { subjects: new Set(subjects), key, since, catchUp, added: Date.now() };
     this.stopCache ??= this.client.getQueryCache().subscribe((event) => {
       if (event.type === "updated" && event.action.type === "fetch") this.fetchedAt.set(event.query.queryHash, Date.now());
       else if (event.type === "removed") this.fetchedAt.delete(event.query.queryHash);
     });
     this.subscriptions.add(subscription);
-    if (this.missed(subscription)) {
+    // A batch can seed a query without starting its own fetch. Use the batch's coverage for that handoff.
+    const missed = coverage
+      ? coverage.notified || subjects.some((subject) => this.heardRevision(subject) > coverage.revision)
+      : this.missed(subscription);
+    if (missed) {
       if (this.hidden) this.heldReads.add(subscription);
       else this.rerun(() => true, subscription);
     }

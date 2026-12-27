@@ -8,7 +8,7 @@ import { refinementKeys, type WorkflowRecords } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
-import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { WorkflowLaneView } from "./lanes/[lane]/lane-page";
 import { WorkflowPageView } from "./workflow-page";
@@ -297,8 +297,9 @@ it("keeps the level-one seed usable before a refusal and hides it after the deta
   const { response, Wrapper } = setup();
   const { result } = renderHook(/** Observe the same refinement cache as the workflow list. */ () =>
     useWorkflowRefinement(WF, OWNER, true), { wrapper: Wrapper });
-  await waitFor(() => expect(result.current?.records.rounds).toBeNull());
   await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
+  act(() => markReady());
+  await waitFor(() => expect(result.current?.records.rounds).toBeNull());
   response.status = 404;
   act(() => emitChange([`refinement:${WF}`]));
   await waitFor(() => expect(result.current).toBeNull());
