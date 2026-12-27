@@ -393,7 +393,10 @@ it.each([401, 403, 404])("keeps a %i hidden through a remount and 503 until an a
   expect(await screen.findByText(/9 runs/, {}, { timeout: 400 })).toBeVisible();
 }, 950);
 
-it("uses the new batch on return and replaces it when the detail matches a prior visit", async () => {
+it.each([true, false])("uses the new batch on return when the detail matches a prior visit (starts %s)", async (starts) => {
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+    plugin: "", version: "", targets: [], refusal: starts ? null : "admins_only",
+  });
   folders();
   const made = answering({});
   const { Wrapper } = liveWrapper();
@@ -503,6 +506,35 @@ it("does not replay a prior notice when the list remounts on a retained stream",
   expect(made.calls.map(({ path }) => path)).toEqual([
     "/refinement/workflows", `/refinement/workflows/${FIRST}`, "/refinement/workflows",
   ]);
+}, 950);
+
+it.each(["detail", "batch"])("keeps a newer batch whichever read finishes first (%s first)", async (first) => {
+  folders([FIRST, SECOND]);
+  const all = await tracesApi.fetchTraceFolders();
+  vi.mocked(tracesApi.fetchTraceFolders).mockResolvedValueOnce(all.slice(0, 1));
+  const batch = Promise.withResolvers<Answer>();
+  const detail = Promise.withResolvers<Answer>();
+  const made = answering({}, { one: { [FIRST]: detail.promise } });
+  const { Wrapper, client } = liveWrapper();
+  render(<AgentTraces />, { wrapper: Wrapper });
+  await screen.findByText(/12 runs/);
+  act(() => emitChange([`refinement:${FIRST}`]));
+  await waitFor(() => expect(made.calls).toHaveLength(2));
+  made.list = batch.promise;
+  await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folders(USER) }); });
+  await waitFor(() => expect(made.calls).toHaveLength(3));
+  const answer = { body: [{ format: 1, workflows: [workflow({ runs: 14 }), workflow({ id: SECOND, runs: 8 })], lanes: [] }] };
+  if (first === "detail") {
+    await act(async () => detail.resolve(detailCount(13)));
+    await screen.findByText(/13 runs/);
+  }
+  await act(async () => batch.resolve(answer));
+  await screen.findByText(/8 runs/);
+  if (first === "batch") {
+    await act(async () => detail.resolve(detailCount(13)));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+  }
+  expect(screen.getByText(/14 runs/)).toBeVisible();
 }, 950);
 
 it("leaves out a workflow's refinement and stops hearing its changes while a delete runs, and brings both back on a refusal", async () => {

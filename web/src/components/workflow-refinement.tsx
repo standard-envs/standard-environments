@@ -78,6 +78,10 @@ export interface WorkflowRefinement {
   readonly retry: () => void;
 }
 
+// A batch and a detail can start in the same millisecond and finish in either order.
+let readSequence = 0;
+type WorkflowRead = WorkflowRecords & { readOrder?: number };
+
 /** One mounted row, including the time its folder is still loading. */
 class ListVisit {
   notices = 0;
@@ -97,13 +101,14 @@ function useRefinementList(userId: string, enabled: boolean, visit?: ListVisit) 
       // The first enabled observer can start the read before its siblings subscribe.
       await Promise.resolve();
       signal.throwIfAborted();
+      const readOrder = ++readSequence;
       const rows = new Map<ListVisit, BatchStart>();
       const query = client.getQueryCache().find({ queryKey });
       for (const observer of query?.observers ?? []) {
         const row = observer.options.meta?.visit;
         if (row instanceof ListVisit) {
           row.waitingAtStart = !observer.options.meta?.enabled;
-          rows.set(row, { notices: row.notices, updates: client.getQueryState(row.key)?.dataUpdateCount ?? 0 });
+          rows.set(row, { notices: row.notices, readOrder });
         }
       }
       return { rows, documents: await fetchRefinementList(signal) };
@@ -113,7 +118,7 @@ function useRefinementList(userId: string, enabled: boolean, visit?: ListVisit) 
   });
 }
 
-type BatchStart = { notices: number; updates: number };
+type BatchStart = { notices: number; readOrder: number };
 
 /** Hear changes before the folder and batch finish, then let the detail key own refreshes and heartbeat retries. */
 function useListNotices(visit: ListVisit, listening: boolean, start: BatchStart | undefined) {
@@ -133,6 +138,7 @@ function useListNotices(visit: ListVisit, listening: boolean, start: BatchStart 
     function handoff() {
       if (!live || stopped || stopKey || !seeded) return;
       stopCold();
+      // LiveEvents queues a missed frame behind a running detail read. An idle key can also need gap recovery.
       stopKey = live.add(subjects, visit.key);
       if (missed() && client.getQueryState(visit.key)?.fetchStatus === "idle") {
         void client.invalidateQueries({ queryKey: visit.key });
@@ -159,8 +165,9 @@ function useListNotices(visit: ListVisit, listening: boolean, start: BatchStart 
 }
 
 /** One workflow's own read, in the shape both the list card and the workflow's page cache. */
-async function readWorkflow(workflowId: string, signal: AbortSignal): Promise<WorkflowRecords> {
-  return recordsOf([await fetchWorkflowRefinement(workflowId, signal)], workflowId);
+async function readWorkflow(workflowId: string, signal: AbortSignal): Promise<WorkflowRead> {
+  const readOrder = ++readSequence;
+  return { ...recordsOf([await fetchWorkflowRefinement(workflowId, signal)], workflowId), readOrder };
 }
 
 /** The shared workflow detail cache, with refused records hidden until an authorized read succeeds. */
@@ -199,8 +206,12 @@ export function useWorkflowRefinement(workflowId: string, userId: string, setUp:
   useEffect(/** Include folders that mounted during an older batch. */ () => {
     if (setUp && isSuccess && !start && !isFetching) void refetch({ cancelRefetch: false });
   }, [setUp, isSuccess, start, isFetching, refetch]);
-  const seed = start && list.data && recordsOf(list.data.documents, workflowId);
+  const documents = list.data?.documents;
+  const seed = useMemo(/** Resolve this visit's workflow. */ () =>
+    start && documents && recordsOf(documents, workflowId), [start, documents, workflowId]);
   const starts = useSwitchedOn("workflow-refinement", setUp);
+  const visibleSeed = useMemo(/** Apply the same action policy as the detail. */ () =>
+    seed && !starts ? withoutStarts(seed) : seed, [seed, starts]);
   const one = useWorkflowDetail(visit.key, starts, {
     enabled: setUp && !!seed,
     initialData: seed,
@@ -209,9 +220,9 @@ export function useWorkflowRefinement(workflowId: string, userId: string, setUp:
   });
   useListNotices(visit, setUp || pending, setUp ? start : undefined);
   if (!setUp || !one.data) return null;
-  // A remount can find an earlier visit's detail. A detail received during the batch wins over it.
-  const useSeed = seed && client.getQueryState(visit.key)?.dataUpdateCount === start?.updates;
-  const records = useSeed ? (starts ? seed : withoutStarts(seed)) : one.data;
+  // Compare successful reads by start order, even if the older one answered last.
+  const detailOrder = client.getQueryData<WorkflowRead>(visit.key)?.readOrder ?? 0;
+  const records = visibleSeed && start && start.readOrder > detailOrder ? visibleSeed : one.data;
   return { records, stale: one.isError, retry: () => void one.refetch() };
 }
 
@@ -277,7 +288,11 @@ export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRef
             {counted(workflow.lanesOn, "lane")} on · {counted(workflow.runs, "run")}
           </span>
           {workflow.lanes !== null ? <span className="font-mono text-[10.5px] text-faint">{counted(workflow.lanes, "lane")} total</span> : null}
-          {workflow.open !== null ? <span className="font-mono text-[10.5px] text-warn">{workflow.open} waiting for a round</span> : null}
+          {workflow.open !== null ? (
+            <span className={`font-mono text-[10.5px] ${workflow.open ? "text-warn" : "text-faint"}`}>
+              {workflow.open} waiting for a round
+            </span>
+          ) : null}
         </p>
       ) : lanes.length === 0 ? (
         <p className="font-mono text-[11px] text-faint">No refinement records yet.</p>
