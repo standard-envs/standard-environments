@@ -464,6 +464,47 @@ it("refreshes a folder mounted after the first batch started", async () => {
   expect(made.calls.map(({ path }) => path)).toEqual(["/refinement/workflows", "/refinement/workflows"]);
 }, 950);
 
+it("does not replay a handled change when a new folder refreshes the batch", async () => {
+  folders([FIRST, SECOND]);
+  const all = await tracesApi.fetchTraceFolders();
+  vi.mocked(tracesApi.fetchTraceFolders).mockResolvedValueOnce(all.slice(0, 1));
+  const made = answering({});
+  const { Wrapper, client } = liveWrapper();
+  render(<AgentTraces />, { wrapper: Wrapper });
+  await screen.findByText(/12 runs/);
+  made.one[FIRST] = detailCount(9);
+  act(() => emitChange([`refinement:${FIRST}`]));
+  await screen.findByText(/9 runs/);
+
+  made.list = { body: [{ format: 1, workflows: [workflow({ runs: 9 }), workflow({ id: SECOND, runs: 14 })], lanes: [] }] };
+  await act(async () => { await client.invalidateQueries({ queryKey: tracesApi.traceKeys.folders(USER) }); });
+  await screen.findByText(/14 runs/);
+  expect(screen.getByText(/9 runs/)).toBeVisible();
+  expect(made.calls.map(({ path }) => path)).toEqual([
+    "/refinement/workflows", `/refinement/workflows/${FIRST}`, "/refinement/workflows",
+  ]);
+  made.one[FIRST] = detailCount(11);
+  act(() => emitChange([`refinement:${FIRST}`]));
+  expect(await screen.findByText(/11 runs/)).toBeVisible();
+}, 950);
+
+it("does not replay a prior notice when the list remounts on a retained stream", async () => {
+  folders();
+  const made = answering({});
+  const { Wrapper } = liveWrapper();
+  const view = render(<AgentTraces key="before" />, { wrapper: Wrapper });
+  await screen.findByText(/12 runs/);
+  made.one[FIRST] = detailCount(9);
+  act(() => emitChange([`refinement:${FIRST}`]));
+  await screen.findByText(/9 runs/);
+  made.list = { body: [{ format: 1, workflows: [workflow({ runs: 10 })], lanes: [] }] };
+  view.rerender(<AgentTraces key="after" />);
+  await screen.findByText(/10 runs/, {}, { timeout: 400 });
+  expect(made.calls.map(({ path }) => path)).toEqual([
+    "/refinement/workflows", `/refinement/workflows/${FIRST}`, "/refinement/workflows",
+  ]);
+}, 950);
+
 it("leaves out a workflow's refinement and stops hearing its changes while a delete runs, and brings both back on a refusal", async () => {
   folders();
   answering({ workflows: [workflow({ lanes_on: 1, runs: 3 })] });
