@@ -902,6 +902,10 @@ class StartShLaunchRequest(BaseModel):
     literal_args: bool = Field(default=False, exclude_if=lambda value: not value)
     #: The names of its `.env`, each a saved login of the caller's or a plain value.
     env: StartEnv = Field(default_factory=dict)
+    #: Deliberate seat choices for declared launcher inputs, kept out of job dumps.
+    selected_fields: dict[str, list[Literal["model", "reasoning"]]] = Field(
+        default_factory=dict, exclude=True
+    )
 
 
 class JobSubmitRequest(BaseModel):

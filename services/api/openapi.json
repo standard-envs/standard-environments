@@ -31122,6 +31122,20 @@
             "default": false,
             "title": "Literal Args",
             "type": "boolean"
+          },
+          "selected_fields": {
+            "additionalProperties": {
+              "items": {
+                "enum": [
+                  "model",
+                  "reasoning"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Selected Fields",
+            "type": "object"
           }
         },
         "title": "StartShLaunchRequest",

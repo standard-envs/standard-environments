@@ -123,11 +123,16 @@ from ge_cli_core.team import (
 from ge_cli_core.team import TeamJudge as JudgeSelection
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.bundle import LegacyTarballBundle, read_bundle_files
+from ge_core.bundle import LegacyTarballBundle, open_bundle, read_bundle_files
 from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.launch_options import EFFORT_OPTION
+from ge_core.harbor.launcher_inputs import (
+    LauncherInputDeclaration,
+    MemberPick,
+    resolve_launcher_inputs,
+)
 from ge_core.harbor.provider_support import (
     PINNED_HARNESS_PROVIDER_SUPPORT,
     TeamCatalogUnread,
@@ -1545,6 +1550,58 @@ async def _login_binding(
     return admitted.seats[0].binding
 
 
+async def _native_inputs(
+    storage: ObjectStorage, task: Task, selected: dict[str, dict[str, str]]
+) -> dict[str, Any] | None:
+    """Freeze the admitted fields bound to this archive's native roster files."""
+    digest = task.archive_digest
+    if not digest or not task.launcher_input_declaration:
+        return None
+    try:
+        declaration = LauncherInputDeclaration.model_validate(
+            task.launcher_input_declaration
+        )
+    except ValidationError:
+        return None
+    if declaration.task_id != task.task_id or declaration.archive_digest != digest:
+        return None
+
+    sources = {}
+    members: dict[str, dict[str, str]] = {}
+    for source in declaration.inputs:
+        if source.path == "task.toml":
+            continue
+        for roster in source.rosters:
+            for name, member in roster.members.items():
+                fields = selected.get(name, {})
+                for key in fields.keys() & member.fields:
+                    members.setdefault(name, {})[key] = fields[key]
+                    sources[source.path] = source
+    if not members:
+        return None
+    declaration = declaration.model_copy(update={"inputs": tuple(sources.values())})
+    paths = {
+        path for source in sources.values() for path in (source.path, *source.mirrors)
+    }
+    picks = {name: MemberPick(frozenset(values)) for name, values in members.items()}
+    try:
+        with task_storage_reachable(storage):
+            async with open_bundle(
+                storage, digest, ("task.toml",), expand=lambda _: paths
+            ) as opened:
+                await asyncio.to_thread(
+                    resolve_launcher_inputs,
+                    opened.root,
+                    declaration,
+                    task_id=task.task_id,
+                    archive_digest=digest,
+                    picks=picks,
+                )
+    except (ValueError, FileNotFoundError):
+        return None
+    return {"declaration": declaration.model_dump(mode="json"), "members": members}
+
+
 async def start_sh_picks(
     context: TeamLaunch, launch: JobSubmitRequest, task: Task
 ) -> dict[str, Any]:
@@ -1556,6 +1613,8 @@ async def start_sh_picks(
     _, [stored] = await _read_lineups(*source, authored, context.versions)
     [target], [team] = await _read_lineups(*source, launch, context.versions)
     chosen, members, grants = launch.start_sh.model_dump(), {}, {}
+    selected: dict[str, dict[str, str]] = {}
+    choices = launch.team_lineup.seats if launch.team_lineup else {}
     gateway_seats: list[str] | None = None
     for seat, old, new in zip(
         target.seats, stored["members"], team["members"], strict=True
@@ -1577,6 +1636,14 @@ async def start_sh_picks(
             )
         if seat.is_override:
             changed = _launcher_member(old, new, binding)
+            marked = launch.start_sh.selected_fields.get(seat.seat_name)
+            if marked and isinstance(choices.get(seat.seat_name), SeatTarget):
+                for key in marked:
+                    value = changed.get(key)
+                    if key == "model" and binding and binding["route"] == "byok":
+                        value = binding["model"]
+                    if new.get(key) and isinstance(value, str):
+                        selected.setdefault(seat.seat_name, {})[key] = value
             members[seat.seat_name] = {
                 name: changed.get(name)
                 for name in old.keys() | changed.keys()
@@ -1637,6 +1704,10 @@ async def start_sh_picks(
             for name, value in chosen["env"].items()
             if name not in gateway_names
         }
+    if selected:
+        native = await _native_inputs(context.services.storage, task, selected)
+        if native:
+            chosen["launcher_inputs"] = native
     return chosen | ({"members": members} if members else {})
 
 

@@ -30,6 +30,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1565"
   - "https://linear.app/standard-environments/issue/STA-1585"
   - "https://linear.app/standard-environments/issue/STA-1597"
+  - "https://linear.app/standard-environments/issue/STA-1683"
 ---
 
 # ADR-0098: Launch a team package from its own start.sh
@@ -138,7 +139,12 @@ integration in ADR-0104 before they can apply the same model.
 
 [ADR-0104](adr-0104-read-declared-launcher-inputs.md) defines how to read declared
 JSON or TOML roster files and prepare a private copy before package restoration.
-The launcher receives changes through the ordinary member path described above.
+[Package submission](../architectures/run-submission.md#a-launch-from-the-packages-own-startsh-2026-12-24)
+freezes explicitly selected native model and reasoning inputs separately from
+`start_sh.members`. The ordinary writer retains `task.toml`. Its declared mirrors
+are outside this handoff. A native gateway model field must consume the full served
+identifier directly. The ordinary command's prefix applies to its own model alone.
+Saving this binding does not establish that the launcher uses the field.
 
 When `GET /tasks/{id}/start-env` reports `site_grades: true` (from `resolve_sandbox` with
 `image_publisher=None` and `_verifier_rules` on `task.toml`, failing closed on transient

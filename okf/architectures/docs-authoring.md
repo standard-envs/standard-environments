@@ -700,7 +700,8 @@ leaves" (STA-1590) lists the files the page reads of such a run, which are those
 what it shows without the optional ones. A change to what `parse_team_evidence` reads updates it, and
 `test_docs_seed_content.py` runs its example files through that reader. The `start_sh` request of
 `POST /jobs` has its own heading: who may send it, where it runs, what `args` and `env`
-hold, what may stand beside it, and that a regrade of a run its script graded checks the task's images first and what its 409
+hold, how to mark deliberate roster picks with `selected_fields`, what may stand beside it,
+and that a regrade of a run its script graded checks the task's images first and what its 409
 names (`approved_source_images`, STA-1597). A change to that check, `start_sh_grading`, `read_start_env`, `login_parts`,
 `start_env_text`, `StartShLaunchRequest`, the checks beside it, `_start_sh_machine`,
 `start_sh_picks`, `agent_login_env`, `judge_login_env`, `start_sh_judge_env`,

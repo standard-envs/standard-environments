@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -12,6 +13,7 @@ import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
 from test_harness_route_matrix import registry_view  # noqa: F401
+from test_start_env_route import _version
 from test_team_jobs import Launch, launch, listed  # noqa: F401
 from test_team_run_groups import (
     LEAD_KEY,
@@ -29,9 +31,13 @@ from ge_api.services import jobs as jobs_service
 from ge_api.services import start_env, team_submission
 from ge_api.services.api_proxy import proxy_catalog
 from ge_api.services.start_env import agent_login_env
+from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.team_submission import _launcher_member
+from ge_core.bundle import read_bundle_files
 from ge_core.cli_listing import model_to_json
+from ge_core.harbor.launcher_inputs import LauncherInputDeclaration
 from ge_core.harbor.provider_support import provider_for_harness
+from ge_core.layer_manifest import digest_bytes
 from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
@@ -724,3 +730,239 @@ def test_package_keeps_its_profile_and_script_rules() -> None:
         team_submission.plan_lineups(PI_PAIR, scripted, {})
     with pytest.raises(ValidationError, match="start.sh never sees override"):
         _body({"blue": {"override": {"model": "openai/new"}}})
+
+
+def _marked(fields: list[str], **choice: Any) -> JobSubmitRequest:
+    """Submit the same model and a new effort, marking only deliberate picks."""
+    pick = choice or {
+        "harness": "pi",
+        "provider_model_id": "openai/old",
+        "options": {"reasoning_effort": "high"},
+    }
+    wire = _body({"blue": pick}).model_dump(mode="json")
+    wire["start_sh"]["selected_fields"] = {"blue": fields}
+    return JobSubmitRequest.model_validate_json(json.dumps(wire))
+
+
+def test_package_field_names_are_input_only() -> None:
+    """Only the request accepts a marker, and the caller cannot set a binding."""
+    schema = JobSubmitRequest.model_json_schema()["$defs"]["StartShLaunchRequest"]
+    assert "selected_fields" in schema["properties"]
+    body = _marked(["model"])
+    assert body.start_sh and body.start_sh.model_dump() == {"args": [], "env": FORM}
+    with pytest.raises(ValidationError):
+        _marked(["command"])
+    with pytest.raises(ValidationError):
+        JobSubmitRequest.model_validate(
+            body.model_dump() | {"start_sh": {"launcher_inputs": {}}}
+        )
+
+
+_NATIVE = b'{"b":{"model":"other"},"g":{"model":"other"}}'
+_LIST = b'[[project.people]]\nid="b"\n'
+
+
+@pytest.fixture
+def package(
+    launch: Launch,  # noqa: F811
+    bundle_storage: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Any:
+    """Store an inert package and bind its native alias alongside task.toml."""
+    launch.services.storage = bundle_storage
+    monkeypatch.setattr(team_submission, "read_bundle_files", read_bundle_files)
+
+    async def bind(
+        raw: bytes = _NATIVE, *, prefix: str = "", mismatch: bool = False
+    ) -> dict[str, Any]:
+        """Exercise a JSON map or nested TOML list with a declared mirror."""
+        member = {"name": "b", "fields": ["model", "reasoning"]}
+        roster: dict[str, Any] = {"members": {"blue": member}}
+        path, copy = "crew[1].json", "copy[1].json"
+        if raw != _NATIVE:
+            path, copy = "x/one.toml", "x/two.toml"
+            roster.update(location=["project", "people"], name_key="id")
+        files = {
+            "task.toml": PI_PAIR.replace(
+                b"-m {model}", f"-m {prefix}{{model}}".encode()
+            ),
+            "team/launcher/start.sh": b"# inert",
+            ".env.example": (
+                b"TEAM_SEAT_BLUE_URL=\nTEAM_SEAT_BLUE_KEY=\nTEAM_SEAT_BLUE_AUTH=\n"
+            ),
+            path: raw,
+            copy: b"" if mismatch else raw,
+            "crew1.json": b"decoy",
+            "copy1.json": b"decoy",
+        }
+        stored = await _version(bundle_storage, files)
+        launch.task.archive_digest = stored.archive_digest
+        ordinary = {
+            "location": ["metadata", "team", "members"],
+            "name_key": "name",
+            "members": {"blue": {"name": "blue", "fields": ["model"]}},
+        }
+        inputs = [
+            {"path": "task.toml", "mirrors": ["absent.toml"], "rosters": [ordinary]},
+            {"path": path, "mirrors": [copy], "rosters": [roster]},
+        ]
+        binding = dict(
+            task_id=TASK_ID, archive_digest=stored.archive_digest, inputs=inputs
+        )
+        declaration = LauncherInputDeclaration.model_validate(binding)
+        launch.task.launcher_input_declaration = declaration.model_dump(mode="json")
+        return launch.task.launcher_input_declaration
+
+    return bind
+
+
+@pytest.mark.parametrize(
+    "selected, expected",
+    [
+        (["model", "reasoning"], {"model": "openai/old", "reasoning": "high"}),
+        (["reasoning"], {"reasoning": "high"}),
+        (["model"], {"model": "openai/old"}),
+    ],
+)
+async def test_freeze_deliberate_fields_before_subtracting_the_ordinary_model(
+    package: Any,
+    started: Any,
+    launch: Launch,  # noqa: F811
+    selected: list[str],
+    expected: dict[str, str],
+) -> None:
+    """A restated model must reach the native alias, while an autofill stays out."""
+    declaration = await package()
+    storage = launch.services.storage
+    storage.get_prefix = AsyncMock(wraps=storage.get_prefix)
+    kept = await started(_marked(selected))
+    assert kept["members"] == {"blue": {"reasoning": "high"}}
+    assert kept.get("launcher_inputs") == {
+        "declaration": declaration | {"inputs": declaration["inputs"][1:]},
+        "members": {"blue": expected},
+    }
+    assert "selected_fields" not in kept
+    reads = [call.args[0] for call in storage.get_prefix.await_args_list]
+    assert digest_bytes(b"decoy") not in reads
+    assert "launcher_input_declaration" in str(
+        launch.session.scalar.await_args.args[0].compile()
+    )
+
+
+@pytest.mark.parametrize(
+    "prefix, served, expected",
+    [
+        ("", "openai/served", "openai/served"),
+        ("openai/", "openai/served", "served"),
+        ("", "openai/old", None),
+    ],
+)
+async def test_native_list_uses_the_final_gateway_model(
+    package: Any,
+    started: Any,
+    launch: Launch,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    prefix: str,
+    served: str,
+    expected: str | None,
+) -> None:
+    """Only the ordinary command adds its own prefix to the gateway model."""
+    await package(_LIST, prefix=prefix)
+    binding = dict(route="byok", model=served, kind="api_key", effort=None)
+    monkeypatch.setattr(
+        team_submission, "_login_binding", AsyncMock(return_value=binding)
+    )
+    monkeypatch.setattr(
+        team_submission,
+        "launcher_gateway_origin",
+        lambda _: "https://inference.example",
+    )
+    launch.services.gateway_route_lifecycle = object()
+    pick = dict(
+        harness="pi",
+        provider_model_id=served if expected is None else "other",
+        credential_id=str(PROXY_KEY),
+    )
+    kept = await started(_marked(["model"], **pick))
+    assert kept["members"]["blue"].get("model") == expected
+    assert kept.get("launcher_inputs", {}).get("members") == {"blue": {"model": served}}
+    assert "launcher_inputs" not in await started(_body({"blue": pick}))
+    login = _marked(["model"], credential_id=str(PROXY_KEY))
+    assert "launcher_inputs" not in await started(login)
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "absent",
+        "task-only",
+        "version",
+        "archive",
+        "invalid",
+        "missing",
+        "ambiguous",
+        "mirror",
+    ],
+)
+async def test_no_partial_binding_for_unresolved_inputs(
+    package: Any,
+    started: Any,
+    launch: Launch,  # noqa: F811
+    problem: str,
+) -> None:
+    """Invalid native metadata leaves ordinary picks intact."""
+    raw = {"missing": b"[project]", "ambiguous": _LIST * 2}.get(problem, _LIST)
+    binding = await package(raw, mismatch=problem == "mirror")
+    if problem == "absent":
+        launch.task.launcher_input_declaration = None
+    elif problem == "task-only":
+        binding["inputs"].pop()
+    elif problem == "version":
+        binding["task_id"] = str(uuid4())
+    elif problem == "archive":
+        binding["archive_digest"] = digest_bytes(b"old")
+    elif problem == "invalid":
+        binding["inputs"] = []
+    kept = await started(_marked(["model", "reasoning"]))
+    assert kept == {"args": [], "env": FORM, "members": {"blue": {"reasoning": "high"}}}
+
+
+async def test_only_marked_picks_need_native_storage(
+    package: Any,
+    started: Any,
+    launch: Launch,  # noqa: F811
+) -> None:
+    """Omission needs no extra reads. A transient native file outage propagates."""
+    await package()
+    storage = launch.services.storage
+    read = storage.get_prefix
+
+    async def unavailable(digest: str, size: int) -> bytes:
+        """Simulate an outage only for the native file."""
+        if digest == digest_bytes(_NATIVE):
+            raise TimeoutError
+        return await read(digest, size)
+
+    storage.get_prefix = unavailable
+    storage.is_transient = lambda e: isinstance(e, TimeoutError)
+    kept = await started(
+        _body({"blue": {"harness": "pi", "provider_model_id": "other"}})
+    )
+    assert kept == {"args": [], "env": FORM, "members": {"blue": {"model": "other"}}}
+    assert "launcher_input_declaration" not in str(
+        launch.session.scalar.await_args.args[0].compile()
+    )
+    with pytest.raises(TaskStorageUnreachable):
+        await started(_marked(["model"]))
+
+
+async def test_harness_change_does_not_clear_native_effort(
+    package: Any,
+    started: Any,
+) -> None:
+    """A swap can clear ordinary reasoning without selecting a native change."""
+    await package()
+    request = _marked(["model", "reasoning"], harness="codex", provider_model_id="sol")
+    kept = await started(request)
+    assert kept["members"]["blue"]["reasoning"] is None
+    assert kept.get("launcher_inputs", {}).get("members") == {"blue": {"model": "sol"}}

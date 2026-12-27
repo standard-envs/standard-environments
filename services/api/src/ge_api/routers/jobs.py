@@ -29,6 +29,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Response, status
+from sqlalchemy.orm import undefer
 
 from ge_api.async_tasks import await_without_cancelling
 from ge_api.db.tables import (
@@ -281,10 +282,13 @@ async def _submitted_subject(
 ) -> Task | DraftRunSubject:
     """Read the runnable task or the caller's pinned draft revision."""
     if body.task_id is not None:
+        query = sa.select(Task).where(
+            Task.task_id == body.task_id, runnable_to(principal)
+        )
+        if body.start_sh and body.start_sh.selected_fields and body.team_lineup:
+            query = query.options(undefer(Task.launcher_input_declaration))
         subject: Task | DraftRunSubject | None = await session.scalar(
-            sa.select(Task)
-            .where(Task.task_id == body.task_id, runnable_to(principal))
-            .execution_options(populate_existing=True)
+            query.execution_options(populate_existing=True)
         )
         if subject is None:
             raise HTTPException(

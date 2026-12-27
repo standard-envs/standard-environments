@@ -27,8 +27,10 @@ from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.gcp_batch.start_sh import literal_start_sh_args
+from ge_core.harbor.launcher_inputs import LauncherInputDeclaration
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+from ge_core.ports.storage import ObjectStorage
 
 START_SH = {"team/launcher/start.sh": "#!/bin/sh\n"}
 #: An image an ordinary gcpbatch launch refuses: a build from an unapproved source.
@@ -46,7 +48,7 @@ async def _resolve(selection: SandboxSelection | None) -> tuple[str, dict[str, o
     return await resolve_sandbox(
         selection,
         settings=_settings(),
-        storage=object(),
+        storage=Mock(spec_set=ObjectStorage),
         task=SimpleNamespace(task_id=None, archive_digest="sha256:a", org="o"),
         session=AsyncMock(),
         start_sh=True,
@@ -72,7 +74,7 @@ async def test_a_task_our_grader_can_grade_freezes_that_graders_images(
     ordinary = await resolve_sandbox(
         SELECTION,
         settings=_settings(),
-        storage=object(),
+        storage=Mock(spec_set=ObjectStorage),
         task=SimpleNamespace(task_id=None, archive_digest="sha256:a", org="o"),
         session=AsyncMock(),
     )
@@ -109,7 +111,7 @@ async def test_a_launcher_gets_a_machine_that_is_never_rerun_unless_spot_is_aske
     _, kwargs = await resolve_sandbox(
         SELECTION.model_copy(update={"provisioning_model": asked}),
         settings=settings,
-        storage=object(),
+        storage=Mock(spec_set=ObjectStorage),
         task=SimpleNamespace(task_id=None, archive_digest="sha256:a", org="o"),
         session=AsyncMock(),
         start_sh=start_sh,
@@ -151,7 +153,7 @@ async def test_a_launcher_that_names_no_machine_gets_room_for_what_it_starts(
     _, kwargs = await resolve_sandbox(
         SELECTION.model_copy(update=asked),
         settings=_settings(),
-        storage=object(),
+        storage=Mock(spec_set=ObjectStorage),
         task=SimpleNamespace(task_id=None, archive_digest="sha256:a", org="o"),
         session=AsyncMock(),
         start_sh=start_sh,
@@ -233,6 +235,7 @@ async def test_only_the_person_who_added_the_version_may_launch_it(
     assert refused.value.status_code == 409
     if allowed:
         assert refused.value.detail == "reached the sandbox"
+        assert reached.await_args is not None
         assert reached.await_args.kwargs["start_sh"] is True
     else:
         assert "only the person who added" in refused.value.detail
@@ -277,6 +280,7 @@ async def test_the_route_stores_what_the_grading_choice_returns(
             image_publisher=Mock(),
             image_liveness=Mock(),
         )
+    assert chosen.await_args is not None
     assert chosen.await_args.args[2:] == (
         task,
         {"args": [], "env": {}},
@@ -287,6 +291,7 @@ async def test_the_route_stores_what_the_grading_choice_returns(
         "judge_credential_id": login,
         "user_id": "author",
     }
+    assert submitted.await_args is not None
     job = submitted.await_args.kwargs
     assert job["start_sh"] == {"args": [], "env": {"X": 1}}
     assert job["environment_kwargs"] == {"images": {}}
@@ -394,6 +399,7 @@ async def test_the_route_forwards_start_sh_literal_args_to_grading(
             image_publisher=Mock(),
             image_liveness=Mock(),
         )
+    assert chosen.await_args is not None
     assert chosen.await_args.args[3] == expected
 
 
@@ -456,14 +462,31 @@ async def test_the_job_keeps_the_arguments_only_when_asked(
     assert job.harbor_job_config["agents"] == [{"name": "team-harness"}]
 
 
+def _frozen_inputs() -> dict[str, object]:
+    """A failed package job with a version-bound native model selection."""
+    roster = {"members": {"blue": {"name": "b", "fields": ["model"]}}}
+    declaration = LauncherInputDeclaration.model_validate(
+        {
+            "task_id": UUID(int=3),
+            "archive_digest": "sha256:" + "a" * 64,
+            "inputs": [{"path": "crew.json", "rosters": [roster]}],
+        }
+    )
+    return {
+        "declaration": declaration.model_dump(mode="json"),
+        "members": {"blue": {"model": "sol"}},
+    }
+
+
 @pytest.mark.parametrize(
     ("stored_start_sh", "in_place", "expected_literal"),
     [
         ({"args": [], "env": {}}, False, None),
+        ({"args": [], "env": {}, "launcher_inputs": _frozen_inputs()}, False, None),
         ({"args": [], "env": {}, "literal_args": True}, True, []),
         ({"args": ["--preflight"], "env": {}}, True, ["--preflight"]),
     ],
-    ids=["legacy-omitted", "explicit-empty", "nonempty"],
+    ids=["legacy-omitted", "native", "explicit-empty", "nonempty"],
 )
 async def test_retry_agent_job_preserves_legacy_and_explicit_start_sh_args(
     monkeypatch: pytest.MonkeyPatch,
@@ -527,7 +550,7 @@ async def test_retry_agent_job_preserves_legacy_and_explicit_start_sh_args(
         session,
         source.job_id,
         meter=MagicMock(),
-        principal=SimpleNamespace(user_id="alice"),
+        principal=Principal(user_id="alice", role=Role.CONTRIBUTOR),
         may_spend_owner_keys=False,
     )
     cloned = constructor.call_args.kwargs["harbor_job_config"]["start_sh"]

@@ -1,0 +1,30 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T09:24:59.095441Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md with be2952851 and searched these notes for start.sh, start_sh, launcher inputs, team_lineup, declared roster, selected_fields, import-from-github and launcher_input_declaration. No matches. Did not reread the full notes or check unrelated code."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T09:24:59.095441Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md with be2952851 and searched these notes for start.sh, start_sh, launcher inputs, team_lineup, declared roster, selected_fields, import-from-github and launcher_input_declaration. No matches. Did not reread the full notes or check unrelated code."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T09:24:59.095441Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md with be2952851 and searched these notes for start.sh, start_sh, launcher inputs, team_lineup, declared roster, selected_fields, import-from-github and launcher_input_declaration. No matches. Did not reread the full notes or check unrelated code."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T09:24:59.095441Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md with be2952851 and searched these notes for start.sh, start_sh, launcher inputs, team_lineup, declared roster, selected_fields, import-from-github and launcher_input_declaration. No matches. Did not reread the full notes or check unrelated code."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1683-read"
+  at: "2026-12-27T09:24:59.095441Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared run-submission.md with be2952851 and searched these notes for start.sh, start_sh, launcher inputs, team_lineup, declared roster, selected_fields, import-from-github and launcher_input_declaration. No matches. Did not reread the full notes or check unrelated code."

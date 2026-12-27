@@ -6247,6 +6247,20 @@ an effort, and the package names none. An agent with no login picked runs on the
 so none is chosen for it. A lineup that makes more than one team is a 409 too. The job still
 has no lineup row.
 
+For a package lineup, `start_sh.selected_fields` can mark `model`, `reasoning` or both
+by seat name. The marker stays out of the job. `start_sh_picks` takes the normalized
+strings for marked, supplied fields on a named harness pick before subtracting
+unchanged values. A gateway model keeps its full served identifier for native inputs.
+A credential alone selects no native fields.
+
+`_native_inputs` matches the version UUID and archive address, then uses
+[ADR-0104](../adrs/adr-0104-read-declared-launcher-inputs.md) to resolve the marked
+fields declared on native sources and their exact mirrors. The job keeps these source
+declarations and member values under `start_sh.launcher_inputs` for replay. A missing,
+invalid or stale declaration, no matching fields or a failed row or mirror check leaves
+that key absent. A transient store outage still returns 503. Without the marker, the
+declaration stays deferred and submission reads no extra files.
+
 ## Multi-agent team submission (2026-12-08, STA-571)
 
 `POST /jobs` (`JobSubmitRequest`, `services/api/src/ge_api/schemas.py`, `services/api/src/ge_api/services/jobs.py`) admits `agents=["team-agent"]` on `gateway="litellm"` (`POST /run-groups` support for `team-agent` is deferred to the run-group/UI phase):
