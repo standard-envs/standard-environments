@@ -304,4 +304,47 @@ describe("LaunchOptionControls fixed single effort", () => {
     const optionalSelect = screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" });
     expect(within(optionalSelect).getByRole("option", { name: "model default" })).toBeTruthy();
   });
+
+  it("shows a removed stale level disabled on a gateway fixed effort and lets selecting low correct it", () => {
+    const gwModel: AgentCatalogModel = {
+      ...grokModel,
+      providerModelId: "openrouter/openai/gpt-6-low",
+      harborModelName: "openrouter/openai/gpt-6-low",
+      displayName: "openrouter/openai/gpt-6-low",
+      provider: "openrouter",
+      efforts: ["low"],
+      defaultEffort: undefined,
+    };
+    const gwAgent: AgentRosterEntry = {
+      ...grokAgent,
+      name: "codex",
+      launchOptions: [{ ...effortOption, catalogField: "efforts", gatewayProviders: ["openrouter"] }],
+    };
+    const target: RunTargetSelection = {
+      harness: "codex",
+      providerModelId: gwModel.providerModelId,
+      gateway: "litellm",
+      options: { reasoning_effort: "high" },
+    };
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <LaunchOptionControls agent={gwAgent} target={target} model={gwModel} onChange={onChange} />,
+    );
+    const select = screen.getByRole("combobox", { name: "codex reasoning effort" });
+    expect(select).toHaveValue("high");
+    expect(within(select).getByRole("option", { name: "high (no longer offered)" })).toBeDisabled();
+
+    fireEvent.change(select, { target: { value: "low" } });
+    expect(onChange).toHaveBeenCalledWith({ ...target, options: { reasoning_effort: "low" } });
+
+    rerender(
+      <LaunchOptionControls
+        agent={gwAgent}
+        target={{ ...target, options: { reasoning_effort: "low" } }}
+        model={gwModel}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.queryByRole("combobox", { name: "codex reasoning effort" })).toBeNull();
+  });
 });

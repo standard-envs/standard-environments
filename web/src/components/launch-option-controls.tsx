@@ -133,7 +133,9 @@ function LaunchOptionControl({
   const required = launchOptionRequired(option, model);
   /** A catalog-bound value the refresh removed; kept so it can be seen and cleared. */
   const removed =
-    (option.catalogField !== undefined || (target.gateway && endpointPick(target))) &&
+    (option.catalogField !== undefined ||
+      fixed !== undefined ||
+      (target.gateway && endpointPick(target))) &&
     value !== undefined &&
     !choices.includes(String(value))
       ? String(value)
