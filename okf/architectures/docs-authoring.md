@@ -296,9 +296,10 @@ shows only where the refinement service is turned on and that only the workflow'
 changes it. It covers picking a folder or the whole repository, a file list GitHub cuts
 short, what removes the link, the reasons shown when folders cannot be listed, and the
 `PUT` and `DELETE` requests. STA-1637 adds the optional lane query and explains which
-repository fields folder detail returns to owners and shared viewers, and STA-1639 adds
+repository fields folder detail returns to owners and shared viewers. STA-1639 adds
 owner lane Target controls in Loop settings (`"None linked for this lane."` when absent,
-no workflow fallback) and notes that `se` uploads stay independent and a link alone does not grant GitHub PR permission.
+no workflow fallback). It notes that `se` uploads stay independent and a saved link does
+not grant GitHub PR permission.
 `test_docs_seed_content.py` holds its labels and messages to
 the page's and the API's code.
 Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
@@ -365,8 +366,8 @@ mounted on workflow and lane pages (read-only defaults before switch-on with
 Target/Database; live service settings after switch-on, with inline Sign-in or key summaries
 only for saved overrides) and on the standalone settings route, when it starts open, how to
 retry a failed read while closed, who sees controls, owner link/change/unlink controls and
-read-only viewer display for scope-only app-linked Target with `"None linked for this lane."`
-and no workflow fallback on a lane, `Skills and plugins to bundle` (`extras` repository-root-relative folders,
+read-only viewer display for scope-only app-linked Target (`"None linked for this lane."`
+with no workflow fallback on a lane), `Skills and plugins to bundle` (`extras` repository-root-relative folders,
 independent of Target's link scope), how setting lists, repository/legacy pickers and typed boxes
 save and report refusal sentences on the bottom status line, linked `Agent CLI`/`Model`/`Effort`
 ordering and refusal handling (with legacy combined agent reset support), and placeholder or

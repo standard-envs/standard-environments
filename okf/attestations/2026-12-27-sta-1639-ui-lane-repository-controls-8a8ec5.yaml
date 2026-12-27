@@ -26,3 +26,31 @@
   status: unknown
   method: "Dependency-only: searched zero-display-sync.md with rg for recordWriteRefusal, useKeyRefusal, keyRefusal, WorkflowRepository, LoopSettings (only line 556 mentions keyRefusal for useZeroRevocationGate); body outside line 556 was not re-read."
   details: "STA-1639-UI keeps default recordWriteRefusal unchanged and adds opt-in persistWhenAbsent and useKeyRefusal for workflow repository/settings consumers."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1639-ui-lane-repository-controls"
+  at: "2026-12-27T08:21:44.276549Z"
+  kind: reread
+  status: pass
+  method: "Read Loop settings Target paragraph (lines 1025-1060) against zero-revocation-gate.ts, workflow-setting-field.tsx, workflow-repository.tsx, loop-settings.tsx, and agent-traces.tsx; rest of trace-data.md was not re-read."
+  details: "Split dense WorkflowRepository clause for noslop clarity and added unconditional originating-view saving cleanup in finally."
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "agent4/sta-1639-ui-lane-repository-controls"
+  at: "2026-12-27T08:21:46.149979Z"
+  kind: reread
+  status: pass
+  method: "Read full ADR-0088 (lines 1-127) against web/src/components/workflow-repository.tsx and web/src/components/loop-settings.tsx."
+  details: "Verified ADR-0088 Status wording against owner lane controls and read-only shared display."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent4/sta-1639-ui-lane-repository-controls"
+  at: "2026-12-27T08:21:47.863051Z"
+  kind: reread
+  status: pass
+  method: "Read Linked repository and Loop settings subsections (lines 293-375) against services/api/src/ge_api/docs_seed/tasks.json; rest of docs-authoring.md was not re-read."
+  details: "Tightened Linked repository and Loop settings summary prose for noslop clarity."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent4/sta-1639-ui-lane-repository-controls"
+  at: "2026-12-27T08:21:49.733933Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched zero-display-sync.md with rg for recordWriteRefusal, useKeyRefusal, keyRefusal, WorkflowRepository, LoopSettings (only line 556 matched keyRefusal for useZeroRevocationGate); body outside line 556 was not re-read."
+  details: "No changes to zero-revocation-gate.ts in this commit; opt-in persistWhenAbsent and useKeyRefusal remain isolated from useZeroRevocationGate."

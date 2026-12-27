@@ -278,9 +278,9 @@ function enqueueRepositoryWrite(
       queue.pending = Math.max(0, queue.pending - 1);
       if (queue.pending === 0) queue.chain = Promise.resolve();
       const state = originStateRef.deref()?.current;
-      if (state?.mounted && queue.generation === generation) {
+      if (state) {
         state.saving = false;
-        state.setSaving(false);
+        if (state.mounted) state.setSaving(false);
       }
       pruneScope(scopeKey, queue);
     });

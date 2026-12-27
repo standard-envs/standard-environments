@@ -1042,10 +1042,23 @@ The embedded picker offers Retry for repository list and tree read failures, inc
 a failed refresh with a cached list. Each setting draws from its record's type, label, help,
 placeholder and choices, so a new setting of a known type needs no change here; shared readers
 get no control and make zero writes. Target uses app-owned repository links at the requested scope only. Both workflow and lane cards embed
-`WorkflowRepository` for owner link, change and unlink controls and read-only shared display, using `repositoryForLane` on lane scopes with `"None linked for this lane."` when absent and no workflow fallback (STA-1639). `linkWorkflowRepository` and `unlinkWorkflowRepository`
+`WorkflowRepository` for owner link, change and unlink controls and read-only shared display. Lane
+scopes read `repositoryForLane`, show `"None linked for this lane."` when absent, and do not fall
+back to the workflow link (STA-1639). `linkWorkflowRepository` and `unlinkWorkflowRepository`
 (`web/src/data/workflow-runs-client.ts`) accept an optional `lane`, trim it with `trimLane`, refuse blank
 values locally before calling `fetch`, and percent-encode non-blank values as `?lane=` while leaving
-server `clean_lane` validation to the API. `WorkflowRepository` serializes writes per `(userId, workflowId, lane)` across remounts and retired viewer clients via module-scoped queues using `WeakRef` handles without retaining retired caches, keeps missing-source `404` (`PUT` with detail other than `"Workflow not found"`), `422` and tree `409` errors inline, drops disconnected sources in `activeSourceId` (disabling new tree fetches on an empty source list while keeping prior tree failures retryable), and persists `401`/`403`/workflow-`404` refusals into `zero-revocation-gate` via `recordWriteRefusal(..., { persistWhenAbsent: true })` (observed via `useKeyRefusal` in both `WorkflowRepository` and `LoopSettingsScope`, plus folder refusal masking in `TraceFolderRow` before L1 summary and refinement subscriptions) so refusals survive outages, manual cache patches, partial recovery and repeated remounts until fresh REST `200` reads succeed. `extras` (`folders`, "Skills and plugins to bundle") takes multiline
+server `clean_lane` validation to the API. `WorkflowRepository` serializes writes per
+`(userId, workflowId, lane)` across remounts and retired viewer clients through module-scoped queues
+backed by `WeakRef` handles so retired caches are not retained. Each write clears its originating
+control's saving state in `finally`, while reconciliation, picker close and error display remain gated
+on the latest queue generation. Missing-source `404` (`PUT` with detail other than `"Workflow not found"`),
+`422` and tree `409` errors stay inline. `activeSourceId` drops disconnected sources and disables new
+tree fetches on an empty source list while keeping prior tree failures retryable. `401`, `403` and
+workflow `404` refusals persist in `zero-revocation-gate` via
+`recordWriteRefusal(..., { persistWhenAbsent: true })`. `WorkflowRepository` and `LoopSettingsScope`
+observe them with `useKeyRefusal`, and `TraceFolderRow` masks refused folder data before rendering L1
+summary or refinement subscriptions. Refusals survive outages, manual cache patches, partial recovery
+and repeated remounts until fresh REST `200` reads succeed. `extras` (`folders`, "Skills and plugins to bundle") takes multiline
 repository-root-relative folders independently of Target's link scope with withheld/Replace
 and own-scope reset handling, refusal draft preservation and clear-to-reset. `WorkflowRepository` (`key="target"`)
 and `WorkflowDatabase` (`key="database"`, after `linear` or at the foot) render as direct keyed

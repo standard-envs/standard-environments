@@ -23,7 +23,7 @@ import { announceAccountChange } from "@/lib/early-mint";
 import { IdentityProvider } from "@/lib/identity";
 import * as identityStore from "@/lib/identity-store";
 import { LiveEventsProvider } from "@/lib/live-events";
-import { emitChange, installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 import { createQueryClient } from "@/lib/query-client";
 import { ViewerQueryClient } from "@/lib/viewer-cache";
 import { keyRefusal } from "@/lib/zero-revocation-gate";
@@ -504,6 +504,7 @@ it("keeps direct LoopSettingsCard refused during reverse partial recovery (setti
 it("keeps standalone WorkflowRepository refused across multiple remounts, repeated 503s, and simultaneous mounts until real folder 200", async () => {
   const user = userEvent.setup();
   let folderStatus = 503;
+  let folder503Count = 0;
 
   vi.stubGlobal(
     "fetch",
@@ -513,7 +514,10 @@ it("keeps standalone WorkflowRepository refused across multiple remounts, repeat
         return Response.json({ detail: "Denied" }, { status: 403 });
       }
       if (path === `/trace-folders/${WORKFLOW}`) {
-        if (folderStatus !== 200) return Response.json({ detail: "Unavailable" }, { status: folderStatus });
+        if (folderStatus !== 200) {
+          folder503Count += 1;
+          return Response.json({ detail: "Unavailable" }, { status: folderStatus });
+        }
         return Response.json(folderWire({ laneRepositories: { alpha: ALPHA_OWN_LINK } }));
       }
       return Response.json({ detail: `unplanned ${path}` }, { status: 500 });
@@ -543,11 +547,26 @@ it("keeps standalone WorkflowRepository refused across multiple remounts, repeat
   });
   expect(screen.queryByText("acme/alpha · skills")).toBeNull();
 
-  // Remount twice after 503 and manual cache write -> stays refused.
+  // Manual cache write and two real mocked 503 refetches across two remounts must stay refused.
   act(() => {
     client.setQueryData(traceKeys.folder(OWNER, WORKFLOW), folderDetail({ laneRepositories: { alpha: ALPHA_OWN_LINK } }));
   });
   for (let i = 0; i < 2; i += 1) {
+    const failed = await client
+      .fetchQuery({
+        queryKey: traceKeys.folder(OWNER, WORKFLOW),
+        staleTime: 0,
+        retry: false,
+        queryFn: async () => {
+          const res = await fetch(`${API_BASE_URL}/trace-folders/${WORKFLOW}`);
+          if (!res.ok) throw Object.assign(new Error("Unavailable"), { status: res.status });
+          return res.json();
+        },
+      })
+      .then(() => null)
+      .catch((err: unknown) => err);
+    expect(failed).toMatchObject({ status: 503 });
+    expect(folder503Count).toBe(i + 1);
     view.rerender(<div />);
     view.rerender(<WorkflowRepository workflowId={WORKFLOW} userId={OWNER} lane="alpha" repository={ALPHA_OWN_LINK} owned />);
     expect(await screen.findByText("You don't have access to this workflow.")).toBeInTheDocument();
@@ -1145,7 +1164,7 @@ it("keeps workflow and lane write scopes isolated across workflows and drops buf
   expect(within(other).getByText("acme/beta · whole repository")).toBeInTheDocument();
 });
 
-it("does not strongly retain a retired QueryClient while an in-flight write settles and buffers an outcome", async () => {
+it("skips retired-client cancellation while an in-flight write settles and delivers the buffered 403 to a replacement client", async () => {
   let releaseDelete: ((res: Response) => void) | undefined;
   const captured: { ref: WeakRef<QueryClient> | null } = { ref: null };
   let retiredCancelCalls = 0;
@@ -1240,5 +1259,75 @@ it("does not strongly retain a retired QueryClient while an in-flight write sett
   );
   expect(screen.getByText("You don't have access to this workflow.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
-  expect(emitChange).toBeTypeOf("function");
+});
+
+it("clears the earlier mounted control's saving state when a second mounted control queues an overlapping write on the same scope", async () => {
+  const user = userEvent.setup();
+  const resolvers: Array<(res: Response) => void> = [];
+  let deleteCalls = 0;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL, init: RequestInit = {}) => {
+      const path = String(input).slice(API_BASE_URL.length);
+      if (init.method === "DELETE" && path === `/workflows/${WORKFLOW}/repository?lane=alpha`) {
+        deleteCalls += 1;
+        return new Promise<Response>((resolve) => {
+          resolvers.push(resolve);
+        });
+      }
+      if (path === `/trace-folders/${WORKFLOW}`) {
+        return Promise.resolve(Response.json(folderWire({ laneRepositories: { alpha: ALPHA_OWN_LINK } })));
+      }
+      return Promise.resolve(Response.json({ detail: `unplanned ${path}` }, { status: 500 }));
+    }),
+  );
+
+  const client = createQueryClient();
+  const Wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  render(
+    <div>
+      <div data-testid="mount-a">
+        <WorkflowRepository workflowId={WORKFLOW} userId={OWNER} lane="alpha" repository={ALPHA_OWN_LINK} owned />
+      </div>
+      <div data-testid="mount-b">
+        <WorkflowRepository workflowId={WORKFLOW} userId={OWNER} lane="alpha" repository={ALPHA_OWN_LINK} owned />
+      </div>
+    </div>,
+    { wrapper: Wrapper },
+  );
+
+  const unlinkA = within(screen.getByTestId("mount-a")).getByRole("button", { name: "Unlink" });
+  const unlinkB = within(screen.getByTestId("mount-b")).getByRole("button", { name: "Unlink" });
+
+  await user.click(unlinkA);
+  await waitFor(() => expect(deleteCalls).toBe(1));
+  expect(unlinkA).toBeDisabled();
+
+  await user.click(unlinkB);
+  expect(unlinkB).toBeDisabled();
+
+  // Settle first write while second is queued, then settle second write.
+  await act(async () => {
+    resolvers.shift()?.(new Response(null, { status: 204 }));
+  });
+  await waitFor(() => expect(deleteCalls).toBe(2));
+  await act(async () => {
+    resolvers.shift()?.(new Response(null, { status: 204 }));
+  });
+
+  await waitFor(() => {
+    expect(unlinkA).toBeEnabled();
+    expect(unlinkB).toBeEnabled();
+  });
+
+  // Earlier control can submit a new write after both settle.
+  await user.click(unlinkA);
+  await waitFor(() => expect(deleteCalls).toBe(3));
+  await act(async () => {
+    resolvers.shift()?.(new Response(null, { status: 204 }));
+  });
+  await waitFor(() => expect(unlinkA).toBeEnabled());
 });
