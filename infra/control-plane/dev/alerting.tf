@@ -387,7 +387,7 @@ resource "google_monitoring_alert_policy" "cost_line_jump" {
     auto_close = "1800s"
   }
   documentation {
-    content   = "A service and SKU on the bill reached the floor and the multiple of its own prior seven-day average (GE_WORKER_COST_JUMP_FLOOR_USD, GE_WORKER_COST_JUMP_MULTIPLE). The log line lists each one with its day, cost and average. Find the change that made the line appear: a jump can be the first sign of work that repeats, as the KMS line of 2026-11-16 was. ${local.runbook}"
+    content   = "A service and SKU on the bill reached the configured floor and multiple of its own prior seven-day average. The log line lists each one with its day, cost and average. Find the change that made the line appear: a jump can be the first sign of work that repeats, as the KMS line of 2026-11-16 was. ${local.runbook}"
     mime_type = "text/markdown"
   }
   depends_on = [google_project_service.required]

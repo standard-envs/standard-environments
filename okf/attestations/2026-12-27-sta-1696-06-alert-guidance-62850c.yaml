@@ -1,0 +1,28 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1696-06-alert-guidance"
+  at: "2026-12-27T15:47:11.795627Z"
+  kind: reread
+  status: pass
+  method: "Read the spend and bill-line alert entries at main-vm.md:1886 and 1901 against alerting.tf:390 and local.runbook at alerting.tf:33. The public repository has no spend-warning producer; other runbook sections were not re-read."
+  details: "Updated the alert guidance to describe configured thresholds and defaults while retaining the public environment fallback wording."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1696-06-alert-guidance"
+  at: "2026-12-27T15:50:32.678383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named these notes against the changed billing_job.tftest.hcl path. Searched each note for that path, cost_line_jump, bill line jumped, cost lines jumped, and the two threshold environment names. compute-usage lines 332-336 and gcp-control-plane line 371 describe unchanged behavior; cloud-sql-database-cutover has no matching body text. The rest of these note bodies was not re-read."
+  details: "The billing_job test now checks public cost-jump alert documentation; the searched note content remains unchanged."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1696-06-alert-guidance"
+  at: "2026-12-27T15:50:32.678383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named these notes against the changed billing_job.tftest.hcl path. Searched each note for that path, cost_line_jump, bill line jumped, cost lines jumped, and the two threshold environment names. compute-usage lines 332-336 and gcp-control-plane line 371 describe unchanged behavior; cloud-sql-database-cutover has no matching body text. The rest of these note bodies was not re-read."
+  details: "The billing_job test now checks public cost-jump alert documentation; the searched note content remains unchanged."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "codex/sta-1696-06-alert-guidance"
+  at: "2026-12-27T15:50:32.678383Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named these notes against the changed billing_job.tftest.hcl path. Searched each note for that path, cost_line_jump, bill line jumped, cost lines jumped, and the two threshold environment names. compute-usage lines 332-336 and gcp-control-plane line 371 describe unchanged behavior; cloud-sql-database-cutover has no matching body text. The rest of these note bodies was not re-read."
+  details: "The billing_job test now checks public cost-jump alert documentation; the searched note content remains unchanged."
