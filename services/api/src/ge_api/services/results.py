@@ -113,6 +113,8 @@ from ge_api.services.live_changes import notify_leaderboard_pages
 from ge_api.services.payload_patch import patch_payload
 from ge_api.services.reasoning_effort_backfill import source_trial_id
 from ge_api.services.regrade import (
+    PackageCopySpec,
+    expected_source_task_digest,
     has_provenance_decision,
     proven_source_identity,
     provenance_failure,
@@ -122,6 +124,7 @@ from ge_api.services.regrade import (
     source_agent_trial_failure,
     source_agent_trial_payloads,
     source_job_trial_counts,
+    source_package_copy,
     unknown_source_agent_failure,
 )
 from ge_api.services.replacement_failure import (
@@ -1613,6 +1616,7 @@ async def ingest_job_result(
     # forge the platform-owned evidence channel.
     raw_trial_results: list[object] = result.get("trial_results") or []
     n_unreadable = 0
+    source_lock_job_id: UUID | None | object = _SOURCE_LOCK_UNSET
     if _trial_candidates is not None:
         trial_candidates = _trial_candidates
     elif raw_trial_results:
@@ -1627,6 +1631,7 @@ async def ingest_job_result(
         expected_task_digests = await _configured_task_digests(
             session, job_id, task_storage
         )
+        source_lock_job_id = await _agent_lock_source_job_id(session, job_id)
         batch = await asyncio.to_thread(
             _read_trial_results,
             output_dir,
@@ -1636,7 +1641,7 @@ async def ingest_job_result(
             task_trees=task_trees,
             task_bundle_root=task_bundle_root,
             expected_task_digests=expected_task_digests,
-            read_agent_lock=await _checks_agent_lock(session, job_id),
+            read_agent_lock=source_lock_job_id is not None,
         )
         trial_candidates = batch.candidates
         n_unreadable = batch.unreadable
@@ -1647,6 +1652,17 @@ async def ingest_job_result(
         if task_storage is not None and _any_team_harness_trial(trial_candidates)
         else _roster
     )
+    source_task_snapshot: _SourceTaskSnapshot | None = None
+    if any(candidate.evidence.batch_tree for candidate in trial_candidates):
+        if source_lock_job_id is _SOURCE_LOCK_UNSET:
+            source_lock_job_id = await _agent_lock_source_job_id(session, job_id)
+        if isinstance(source_lock_job_id, UUID):
+            identity = await _read_source_task_identity(session, source_lock_job_id)
+            if identity is not None and identity.package_copy is not None:
+                expected_digest = await expected_source_task_digest(
+                    identity.task_digest, identity.package_copy, task_storage
+                )
+                source_task_snapshot = _SourceTaskSnapshot(identity, expected_digest)
 
     # Serialize the compare-and-write boundary even for the first relational
     # ingest, when no Job/Trial row exists yet to lock. Worker leases prevent
@@ -1996,6 +2012,7 @@ async def ingest_job_result(
                     _job_team_seats=job_team_seats,
                     _job_roster=job_roster,
                     _team_operator=team_operator,
+                    _source_task_snapshot=source_task_snapshot,
                 )
         except (TypeError, ValueError, OverflowError) as exc:
             # A refused trial's observed level rolled back with its savepoint.
@@ -2115,9 +2132,28 @@ async def _route_default_efforts(
     return (default,) if default else ()
 
 
-async def _checks_agent_lock(session: AsyncSession, job_id: UUID) -> bool:
-    """Whether `_regrade_source_failure` reads the agent lock: a source-only regrade
-    with no provenance decision, a decision stored only when the regrade is made."""
+_SOURCE_LOCK_UNSET = object()
+
+
+@dataclass(frozen=True, slots=True)
+class _SourceTaskIdentity:
+    """The stored source job task identity checked for agent-lock verification."""
+
+    task_id: UUID | None
+    task_digest: str | None
+    package_copy: PackageCopySpec | None
+
+
+@dataclass(frozen=True, slots=True)
+class _SourceTaskSnapshot:
+    """A pre-lock `start_sh` expected digest tied to its verified source identity."""
+
+    identity: _SourceTaskIdentity
+    expected_digest: str | None
+
+
+async def _agent_lock_source_job_id(session: AsyncSession, job_id: UUID) -> UUID | None:
+    """The source agent job id when `_regrade_source_failure` checks its lock."""
     lineage = (
         await session.execute(
             sa.select(
@@ -2127,11 +2163,46 @@ async def _checks_agent_lock(session: AsyncSession, job_id: UUID) -> bool:
             ).where(JobSubmission.job_id == job_id)
         )
     ).one_or_none()
-    return (
+    if (
         lineage is not None
         and lineage.retry_of_trial_id is None
         and lineage.source_agent_job_id is not None
         and not has_provenance_decision(lineage.source_agent_provenance)
+    ):
+        return lineage.source_agent_job_id
+    return None
+
+
+async def _checks_agent_lock(session: AsyncSession, job_id: UUID) -> bool:
+    """Whether `_regrade_source_failure` reads the agent lock: a source-only regrade
+    with no provenance decision, a decision stored only when the regrade is made."""
+    return await _agent_lock_source_job_id(session, job_id) is not None
+
+
+async def _read_source_task_identity(
+    session: AsyncSession, source_agent_job_id: UUID
+) -> _SourceTaskIdentity | None:
+    """Read the source job's task version and optional `start_sh` copy inputs."""
+    row = (
+        await session.execute(
+            sa.select(
+                JobSubmission.task_id,
+                Task.digest,
+                Task.archive_digest,
+                JobSubmission.harbor_job_config,
+            )
+            .outerjoin(Task, Task.task_id == JobSubmission.task_id)
+            .where(JobSubmission.job_id == source_agent_job_id)
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return _SourceTaskIdentity(
+        task_id=row.task_id,
+        task_digest=row.digest,
+        package_copy=source_package_copy(
+            row.digest, row.archive_digest, row.harbor_job_config
+        ),
     )
 
 
@@ -2148,6 +2219,7 @@ async def _regrade_source_failure(
     scored_error: bool,
     source_counts: Mapping[UUID, int] | None = None,
     proof_job_id: UUID | None = None,
+    source_task_snapshot: _SourceTaskSnapshot | None = None,
 ) -> AttemptFailure | None:
     """Resolve the retained source failure before classifying a new grade; the caller
     may pass the validated counts it already read for the same source."""
@@ -2259,15 +2331,22 @@ async def _regrade_source_failure(
         )
         if failure is None and agent.batch_tree:
             # As admission does, a Batch answer must be read and its lock must name the
-            # source's task (a source with no task fails); the grader's task may differ.
-            source_digest = await session.scalar(
-                sa.select(Task.digest)
-                .join(JobSubmission, JobSubmission.task_id == Task.task_id)
-                .where(JobSubmission.job_id == source_agent_job_id)
-            )
+            # source's task (or verified `start_sh` copy); the grader's task may differ.
+            current = await _read_source_task_identity(session, source_agent_job_id)
+            if source_task_snapshot is not None:
+                source_digest = (
+                    source_task_snapshot.expected_digest
+                    if current is not None and source_task_snapshot.identity == current
+                    else None
+                )
+            elif current is None or current.package_copy is not None:
+                source_digest = None
+            else:
+                source_digest = current.task_digest
             if (
                 agent.record is None
                 or agent.lock_digest is None
+                or source_digest is None
                 or agent.lock_digest != source_digest
             ):
                 failure = unknown_source_agent_failure()
@@ -2363,6 +2442,7 @@ async def ingest_trial_result(
     _job_team_seats: tuple[JobTeamSeat, ...] | object = _JOB_TEAM_SEATS_UNSET,
     _job_roster: Mapping[str, PlannedSeatSpec] | None = None,
     _team_operator: TeamClasses | None = None,
+    _source_task_snapshot: _SourceTaskSnapshot | None = None,
 ) -> tuple[int, bool]:
     """Write TrialResult; return (reward count, cost recorded).
     Missing durable launch credential ownership is unknown (SPEC 5.3c, D14)."""
@@ -2555,6 +2635,7 @@ async def ingest_trial_result(
             scored_error=scored_error,
             source_counts=reused_counts,
             proof_job_id=lineage.source_agent_job_id or lineage.source_job_id,
+            source_task_snapshot=_source_task_snapshot,
         )
         if grading_only and lineage is not None
         else None
@@ -3684,6 +3765,7 @@ async def ingest_trial_result(
                     trial_result=scrubbed_trial,
                     reward_errors=reward_errors,
                     scored_error=scored_error,
+                    source_task_snapshot=_source_task_snapshot,
                 ),
             ),
         )

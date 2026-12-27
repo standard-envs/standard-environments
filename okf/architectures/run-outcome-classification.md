@@ -774,8 +774,12 @@ Rules that keep it honest:
   under the source job's id (`regrade_source_job_id`), and ingest reads the source
   agent trial there (#2524): the stored trial takes that run's window, token usage and
   retained metrics. The agent trial's `lock.json` task digest is read only to check,
-  for a source-only regrade, that it names the source job's task; `Trial.task_digest`
-  keeps the grader lock's digest, which may differ (#2563). A failed grader phase stays
+  for a source-only regrade, that it matches the source job's task digest (or, when
+  `harbor_job_config["start_sh"]` is not `None`, the expected digest rebuilt from its
+  pinned archive and frozen `start_sh.members` by `expected_source_task_digest`, verified
+  against a fresh DB read of the source's task and copy inputs under lock and on
+  post-commit recheck, STA-1727); `Trial.task_digest` keeps the grader lock's digest,
+  which may differ (#2563). A failed grader phase stays
   `batch_phase_not_succeeded`. `verifier-details-backfill` stores the criteria of scored regrades
   ingested under the older stamp. Any stdout with a line left after box decoration
   is named; a tab-only line is not. The detail prefers an ERROR line, then a

@@ -109,6 +109,7 @@ from ge_api.services.owner_key_spend import (
 from ge_api.services.owner_trust import raw_judge_credential_admitted_for_job
 from ge_api.services.regrade import (
     NO_STORED_BUNDLE,
+    PackageCopySpec,
     RegradeEligibilityUnavailable,
     RegradeRoot,
     has_provenance_decision,
@@ -124,6 +125,7 @@ from ge_api.services.regrade import (
     source_agent_trial_payloads,
     source_agent_trial_refusal,
     source_job_trial_counts,
+    source_package_copy,
     stored_task_toml,
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
@@ -2166,6 +2168,7 @@ class _SourceProvenanceState(NamedTuple):
     retry_of_trial_id: UUID | None
     task_digest: str | None
     handle: tuple[str, str] | None
+    package_copy: PackageCopySpec | None = None
 
     def compared(self) -> tuple[_SourceProvenanceState, tuple[object, ...] | None]:
         """What the locked check compares: the handle cut to its provider and what the
@@ -2204,9 +2207,19 @@ async def _source_provenance_state(
     """Read the source ref, task and handle without taking a new lock."""
     # Review: the group task's (task_id, task_digest) FK pins a slot's task, so its
     # digest cannot change in place while the slot exists.
-    digest = await session.scalar(
-        sa.select(Task.digest).where(Task.task_id == source.task_id)
+    task_row = (
+        (
+            await session.execute(
+                sa.select(Task.digest, Task.archive_digest).where(
+                    Task.task_id == source.task_id
+                )
+            )
+        ).one_or_none()
+        if source.task_id is not None
+        else None
     )
+    digest = task_row.digest if task_row is not None else None
+    archive_digest = task_row.archive_digest if task_row is not None else None
     handle = (
         await session.execute(
             sa.select(RunnerHandle.provider, RunnerHandle.handle).where(
@@ -2222,6 +2235,9 @@ async def _source_provenance_state(
         retry_of_trial_id=source.retry_of_trial_id,
         task_digest=digest,
         handle=(handle.provider, handle.handle) if handle is not None else None,
+        package_copy=source_package_copy(
+            digest, archive_digest, source.harbor_job_config
+        ),
     )
 
 
@@ -2382,6 +2398,7 @@ async def _prefetch_source_provenance(
                 state.handle,
                 state.task_digest,
                 storage,
+                package_copy=state.package_copy,
             )
             snapshots[job_id] = _SourceProvenanceSnapshot(state, outcome)
         except TaskStorageUnreachable as exc:
