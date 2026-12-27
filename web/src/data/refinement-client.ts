@@ -9,6 +9,7 @@ import { DatasetRequestError, datasetJson } from "./dataset-client";
 // Review note: a field is required here only where the service's record format requires it, and takes null where
 // it does; version 1 has required them from the start, so a document missing one is broken and reads as unavailable.
 
+const countSchema = z.number().int().nonnegative();
 const noteSchema = z.object({ summary: z.string(), code: z.string().optional() }).nullable();
 const actionInputSchema = z.object({
   name: z.unknown().optional(),
@@ -41,16 +42,24 @@ const groupSchema = z.object({
   note: noteSchema,
   last: z.object({ number: z.number(), round: z.string().nullable(), note: noteSchema }).nullable(),
 });
+/** One active work item on a workflow: a live round, importing run, or pending master. */
+const workflowActivitySchema = z.object({ kind: z.string(), lane: z.string().nullable(), phase: z.string() });
+/** One plan awaiting review on a workflow. */
+const workflowReviewSchema = z.object({ kind: z.string(), lane: z.string().nullable() });
 const workflowSchema = z.object({
   id: z.string(),
   status: z.string(),
   problem: noteSchema,
+  lanes: countSchema.optional(),
   lanes_on: z.number(),
   runs: z.number(),
+  open: countSchema.optional(),
   hide_off: z.boolean().optional(),
   // Review note: the service's record format has required these since its first version, as it has a round's
   // `kind`, `group` and `sources`. A default would pass a broken answer off as a workflow with no group.
   master_due: z.boolean(),
+  active: z.array(workflowActivitySchema).optional(),
+  review: z.array(workflowReviewSchema).optional(),
   group: groupSchema.nullable(),
   actions: z.array(actionSchema),
 });
@@ -224,7 +233,6 @@ export interface EventSearch {
 }
 
 const detailId = z.string().regex(/^[a-z0-9][a-z0-9_.-]*$/u);
-const countSchema = z.number().int().nonnegative();
 const reportIndexSchema = z.object({ entries: countSchema, items: countSchema, missing: countSchema });
 
 // One round with its plan, its comments and their words. Older records omit both detail lists.
@@ -551,15 +559,36 @@ export interface ReplanAction extends RefinementAction {
   readonly roundIds: readonly string[] | null;
 }
 
+/** One active work item on a workflow: a live round, importing run, or pending master. */
+export interface WorkflowActivity {
+  readonly kind: string;
+  readonly lane: string | null;
+  readonly phase: string;
+}
+
+/** One plan awaiting review on a workflow. */
+export interface WorkflowReview {
+  readonly kind: string;
+  readonly lane: string | null;
+}
+
 /** The page's record for one refinement workflow. */
 export interface RefinementWorkflow {
   readonly status: string;
   readonly problem: string | null;
+  /** Total lanes on the workflow; null when omitted by an older record. */
+  readonly lanes: number | null;
   readonly lanesOn: number;
   readonly runs: number;
+  /** Unrefined runs across enabled lanes; null when omitted by an older record. */
+  readonly open: number | null;
   readonly hideOff: boolean;
   /** Whether every grouped lane is in and the master starts on its own. */
   readonly masterDue: boolean;
+  /** Active work items in service order; null when omitted by an older record, empty when idle. */
+  readonly active: readonly WorkflowActivity[] | null;
+  /** Plans awaiting review in service order; null when omitted by an older record, empty when none wait. */
+  readonly review: readonly WorkflowReview[] | null;
   /** Null for a workflow that never grouped a lane. */
   readonly group: RefinementGroup | null;
   /** Null to someone who may not act. */
@@ -900,10 +929,14 @@ export function recordsOf(documents: readonly RefinementDocument[], workflowId: 
       ? {
           status: workflow.status,
           problem: workflow.problem?.summary ?? null,
+          lanes: workflow.lanes ?? null,
           lanesOn: workflow.lanes_on,
           runs: workflow.runs,
+          open: workflow.open ?? null,
           hideOff: workflow.hide_off ?? false,
           masterDue: workflow.master_due,
+          active: workflow.active ? workflow.active.map(({ kind, lane, phase }) => ({ kind, lane, phase })) : null,
+          review: workflow.review ? workflow.review.map(({ kind, lane }) => ({ kind, lane })) : null,
           group: groupOf(workflow.group),
           masterNow: actionOf(workflow.actions, "master_now"),
           replan: replanActionOf(workflow.actions),

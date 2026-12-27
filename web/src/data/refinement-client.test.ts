@@ -1088,3 +1088,204 @@ it("parses optional lane ordering with exact saved_at strings, maps omitted orde
     await expect(fetchWorkflowRefinement(WF)).rejects.toThrow();
   }
 });
+
+it("parses workflow counts, active phases, and review lists across index, detail, legacy, shared, and malformed payloads", async () => {
+  const sevenRun = workflow({
+    id: WF,
+    status: "working",
+    lanes: 5,
+    lanes_on: 4,
+    runs: 7,
+    open: 3,
+    extra_workflow_key: "ignored",
+    active: [{ kind: "lane", lane: "evals-prod", phase: "build_queued", future_item: true }],
+    review: [],
+  });
+  const reviewAlongsideWork = workflow({
+    id: OTHER,
+    status: "working",
+    lanes: 2,
+    lanes_on: 2,
+    runs: 2,
+    open: 0,
+    active: [{ kind: "lane", lane: "api", phase: "build_queued" }],
+    review: [{ kind: "lane", lane: "web", extra_review: "ignored" }],
+  });
+  const masterPendingOnly = workflow({
+    id: "f0000000-0000-4000-8000-000000000003",
+    status: "working",
+    lanes: 1,
+    lanes_on: 1,
+    runs: 1,
+    open: 0,
+    master_due: true,
+    active: [{ kind: "master", lane: null, phase: "master_due" }],
+    review: [],
+  });
+  const richMixed = workflow({
+    id: "f0000000-0000-4000-8000-000000000004",
+    own: false,
+    status: "working",
+    lanes: 6,
+    lanes_on: 6,
+    runs: 8,
+    open: 1,
+    active: [
+      { kind: "lane", lane: "master", phase: "plan_queued" },
+      { kind: "master", lane: null, phase: "planning" },
+      { kind: "master", lane: null, phase: "master_due" },
+      { kind: "custom", lane: "alpha", phase: "building" },
+      { kind: "lane", lane: "epsilon", phase: "importing" },
+      { kind: "future_kind", lane: null, phase: "future_phase" },
+    ],
+    review: [
+      { kind: "lane", lane: "alpha", extra: 1 },
+      { kind: "master", lane: null },
+      { kind: "custom", lane: null },
+    ],
+    actions: [],
+  });
+  const idleNoLinkNoPr = workflow({
+    id: "f0000000-0000-4000-8000-000000000005",
+    status: "idle",
+    lanes: 3,
+    lanes_on: 3,
+    runs: 3,
+    open: 0,
+    active: [],
+    review: [],
+  });
+
+  mockFetch(200, [{ format: 1, workflows: [sevenRun, reviewAlongsideWork, masterPendingOnly, richMixed, idleNoLinkNoPr], lanes: [] }]);
+  const listed = await fetchRefinementList();
+  const first = recordsOf(listed, WF);
+  const second = recordsOf(listed, OTHER);
+  const third = recordsOf(listed, masterPendingOnly.id);
+  const fourth = recordsOf(listed, richMixed.id);
+  const fifth = recordsOf(listed, idleNoLinkNoPr.id);
+
+  expect(first.workflow).toEqual({
+    status: "working",
+    problem: null,
+    lanes: 5,
+    lanesOn: 4,
+    runs: 7,
+    open: 3,
+    hideOff: false,
+    masterDue: false,
+    active: [{ kind: "lane", lane: "evals-prod", phase: "build_queued" }],
+    review: [],
+    group: null,
+    masterNow: null,
+    replan: null,
+  });
+  expect(second.workflow).toMatchObject({
+    status: "working",
+    lanes: 2,
+    lanesOn: 2,
+    runs: 2,
+    open: 0,
+    active: [{ kind: "lane", lane: "api", phase: "build_queued" }],
+    review: [{ kind: "lane", lane: "web" }],
+  });
+  expect(Object.keys(second.workflow?.review?.[0] ?? {})).toEqual(["kind", "lane"]);
+  expect(Object.keys(first.workflow?.active?.[0] ?? {})).toEqual(["kind", "lane", "phase"]);
+  expect(third.workflow).toMatchObject({
+    status: "working",
+    lanes: 1,
+    lanesOn: 1,
+    runs: 1,
+    open: 0,
+    masterDue: true,
+    active: [{ kind: "master", lane: null, phase: "master_due" }],
+    review: [],
+  });
+  expect(fourth.workflow).toMatchObject({
+    status: "working",
+    lanes: 6,
+    lanesOn: 6,
+    runs: 8,
+    open: 1,
+    active: [
+      { kind: "lane", lane: "master", phase: "plan_queued" },
+      { kind: "master", lane: null, phase: "planning" },
+      { kind: "master", lane: null, phase: "master_due" },
+      { kind: "custom", lane: "alpha", phase: "building" },
+      { kind: "lane", lane: "epsilon", phase: "importing" },
+      { kind: "future_kind", lane: null, phase: "future_phase" },
+    ],
+    review: [
+      { kind: "lane", lane: "alpha" },
+      { kind: "master", lane: null },
+      { kind: "custom", lane: null },
+    ],
+    masterNow: null,
+    replan: null,
+  });
+  expect(fifth.workflow).toMatchObject({
+    status: "idle",
+    lanes: 3,
+    lanesOn: 3,
+    runs: 3,
+    open: 0,
+    active: [],
+    review: [],
+  });
+  expect(withoutStarts(first).workflow).toEqual(first.workflow);
+
+  // Zero counts and explicit empty active/review stay distinct from omitted legacy fields.
+  mockFetch(200, {
+    format: 1,
+    workflows: [workflow({ status: "idle", lanes: 0, lanes_on: 0, runs: 0, open: 0, active: [], review: [] })],
+    lanes: [],
+    runs: [],
+    rounds: [],
+  });
+  const zeros = recordsOf([await fetchWorkflowRefinement(WF)], WF);
+  expect(zeros.workflow).toMatchObject({ lanes: 0, lanesOn: 0, runs: 0, open: 0, active: [], review: [] });
+
+  // Legacy payloads omitting lanes, open, active, and review map omitted fields to null.
+  const legacyWf = workflow({ status: "working" }) as Record<string, unknown>;
+  delete legacyWf.lanes;
+  delete legacyWf.open;
+  mockFetch(200, [{ format: 1, workflows: [legacyWf], lanes: [] }]);
+  const legacy = recordsOf(await fetchRefinementList(), WF);
+  expect(legacy.workflow).toMatchObject({ lanes: null, lanesOn: 1, runs: 1, open: null, active: null, review: null });
+  expect(withoutStarts(legacy).workflow).toMatchObject({ lanes: null, open: null, active: null, review: null });
+
+  // switchLane preserves workflow counts, active phases, and review lists from its detail reply.
+  mockFetch(200, { format: 1, workflows: [sevenRun], lanes: [lane("evals-prod")], runs: [], rounds: [] });
+  const switched = recordsOf([await switchLane(WF, "evals-prod", true)], WF);
+  expect(switched.workflow).toEqual(first.workflow);
+
+  // Existing lanes_on and runs fields preserve z.number() wire acceptance.
+  mockFetch(200, [{ format: 1, workflows: [workflow({ lanes_on: -1, runs: 1.5 })], lanes: [] }]);
+  const existingNumeric = recordsOf(await fetchRefinementList(), WF);
+  expect(existingNumeric.workflow).toMatchObject({ lanesOn: -1, runs: 1.5 });
+
+  // Malformed optional counts, active items, and review items are rejected.
+  const malformed: Record<string, unknown>[] = [
+    { lanes: -1 },
+    { lanes: 1.5 },
+    { lanes: null },
+    { lanes: "5" },
+    { open: -1 },
+    { open: 0.5 },
+    { open: null },
+    { active: null },
+    { active: "bad" },
+    { active: [{ kind: "lane", lane: "web" }] },
+    { active: [{ kind: "lane", lane: 42, phase: "building" }] },
+    { active: [{ kind: 1, lane: "web", phase: "building" }] },
+    { active: [{ kind: "lane", lane: "web", phase: 1 }] },
+    { review: null },
+    { review: "bad" },
+    { review: [{ kind: "lane" }] },
+    { review: [{ kind: "lane", lane: 42 }] },
+    { review: [{ kind: 1, lane: "web" }] },
+  ];
+  for (const over of malformed) {
+    mockFetch(200, [{ format: 1, workflows: [workflow(over)], lanes: [] }]);
+    await expect(fetchRefinementList()).rejects.toThrow();
+  }
+});

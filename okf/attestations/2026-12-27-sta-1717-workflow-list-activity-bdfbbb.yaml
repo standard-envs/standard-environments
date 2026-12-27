@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1717-workflow-list-activity"
+  at: "2026-12-27T07:19:51.371866Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/trace-data.md:1612-1632 against web/src/data/refinement-client.ts:12-65,562-596,746-754,928-944,1194-1207; other sections not re-read."
+  details: "Documented STA-1717 workflowSchema optional lanes/open countSchema, preserved z.number() lanes_on/runs, optional active/review schemas, recordsOf null vs []/0 projection, and withoutStarts/switchLane preservation."
