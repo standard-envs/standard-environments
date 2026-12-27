@@ -17,6 +17,7 @@ const KEY = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
 const FILE = "c44d6bba-372d-4645-be3d-1867299e9067";
 const TOKEN = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const ROUTER = "5f0c1f0e-6d0b-4c39-9d5e-2f6a0f1f7f11";
+const AGY_PROXY = "00000000-0000-4000-8000-0000000000e1";
 
 /** One saved login as the vault lists it. */
 function login(id: string, label: string, provider: string, kind: string): Credential {
@@ -27,6 +28,7 @@ const VAULT = [
   login(FILE, "codex sign-in", "openai", "oauth_subscription"),
   login(TOKEN, "claude token", "anthropic", "oauth_subscription"),
   login(ROUTER, "router key", "openrouter", "api_key"),
+  login(AGY_PROXY, "agy proxy", "antigravity", "api_proxy"),
 ];
 /** The API sends a login only for the agents and judges it can go to: the sign-in file has neither. */
 const OFFER: StartEnvOptions = {
@@ -869,17 +871,17 @@ function agyRow(models = [{ ...model("gemini-3.8-flash-low"), harborModelName: "
   return {
     ...openRouterAgent("antigravity-cli", []),
     credentialProvider: "antigravity", credentialKinds: ["oauth_subscription", "api_proxy"],
-    satisfyingCredentialId: TOKEN, satisfyingCredentialSource: "byo_api_key",
+    satisfyingCredentialId: AGY_PROXY, satisfyingCredentialSource: "byo_api_key",
     routing: { classification: "subscription-cli", acceptedProviders: ["antigravity"], credentialChannel: "harbor_env", evidenceFreshness: "fresh" },
     modelRoutes: [], modelCatalog: catalog,
-    credentialChoices: [{ credentialId: TOKEN, label: "agy proxy", kind: "api_proxy", source: "byo_api_key", preferred: true, modelCatalog: catalog }],
+    credentialChoices: [{ credentialId: AGY_PROXY, label: "agy proxy", kind: "api_proxy", source: "byo_api_key", preferred: true, modelCatalog: catalog }],
     launchOptions: [{ name: "reasoning_effort", kind: "enum", source: "agent_option", catalogField: "efforts", choices: ["low", "medium", "high"], required }],
   };
 }
 
 it("hides the second Low dropdown on AGY Task default initially and after returning from an explicit proxy", async () => {
-  const agyPlan = { ...PLAN, members: [{ ...PLAN.members[0]!, cli: "agy", harnesses: ["antigravity-cli"], model: "gemini-helium-high", reasoning: "high" }] };
-  const agyOffer = { ...OFFER, agent_logins: [{ credential_id: TOKEN, clis: ["antigravity-cli"] }] };
+  const agyPlan = { ...PLAN, members: [{ ...PLAN.members[0]!, cli: "agy", harnesses: ["antigravity-cli"], model: "gemini-helium-high", reasoning: "high", reasoning_in_command: false }] };
+  const agyOffer = { ...OFFER, agent_logins: [{ credential_id: AGY_PROXY, clis: ["antigravity-cli"] }] };
   roster = selectorRoster([agyRow()]);
   vi.mocked(fetch).mockImplementation(async (url) => Response.json(
     String(url).endsWith("/start-env") ? agyOffer : { tasks: { [TASK]: agyPlan }, trials: "1" },
@@ -897,11 +899,11 @@ it("hides the second Low dropdown on AGY Task default initially and after return
     lead: { harness: "antigravity-cli", providerModelId: "gemini-3.8-flash-low", options: { reasoning_effort: "low" }, selectedFields: ["model"] },
   });
 
-  await userEvent.selectOptions(route, TOKEN);
-  await waitFor(() => expect(route).toHaveValue(TOKEN));
+  await userEvent.selectOptions(route, AGY_PROXY);
+  await waitFor(() => expect(route).toHaveValue(AGY_PROXY));
   expect(screen.queryByRole("combobox", { name: "antigravity-cli reasoning effort" })).toBeNull();
   expect((await run()).teamSeats).toEqual({
-    lead: { harness: "antigravity-cli", providerModelId: "gemini-3.8-flash-low", credentialId: TOKEN, options: { reasoning_effort: "low" }, selectedFields: ["model"] },
+    lead: { harness: "antigravity-cli", providerModelId: "gemini-3.8-flash-low", credentialId: AGY_PROXY, options: { reasoning_effort: "low" }, selectedFields: ["model"] },
   });
 
   await userEvent.selectOptions(route, "unpicked");
@@ -913,7 +915,7 @@ it("hides the second Low dropdown on AGY Task default initially and after return
 });
 
 it("keeps optional, multi-effort, stale, and unavailable options relaxed in startShRow", () => {
-  const seat = { ...PLAN.members[0]!, cli: "agy", harnesses: ["antigravity-cli"], model: "gemini-helium", reasoning: "high" };
+  const seat = { ...PLAN.members[0]!, cli: "agy", harnesses: ["antigravity-cli"], model: "gemini-helium", reasoning: "high", reasoning_in_command: false };
   const fixedPick = { harness: "antigravity-cli", providerModelId: "gemini-3.8-flash-low" };
   const multi = [{ ...model("gemini-3.8-flash"), harborModelName: "antigravity/gemini-3.8-flash", provider: "antigravity", price: null, efforts: ["low", "medium", "high"] }];
   const unavailable = [{ ...model("gemini-3.8-flash-low", { available: false }), harborModelName: "antigravity/gemini-3.8-flash-low", provider: "antigravity", price: null, efforts: ["low"] }];
@@ -924,7 +926,7 @@ it("keeps optional, multi-effort, stale, and unavailable options relaxed in star
   expect(startShRow(agyRow(unavailable, "fresh", true), fixedPick, seat).launchOptions?.[0]).toMatchObject({ required: false, unset: "Task default (high)" });
 
   // Explicit login whose package model does not encode `-high` still keeps required fixed effort.
-  const kept = startShRow(agyRow(), { ...fixedPick, credentialId: TOKEN }, seat).launchOptions?.[0];
+  const kept = startShRow(agyRow(), { ...fixedPick, credentialId: AGY_PROXY }, seat).launchOptions?.[0];
   expect(kept?.required).toBe(true);
   expect(kept?.unset).toBeUndefined();
 });
