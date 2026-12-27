@@ -177,6 +177,7 @@ const settingSchema = z.object({
   label: z.string(),
   help: z.string(),
   placeholder: z.string().nullable().optional().default(null),
+  cleared_value: countSchema.optional().catch(undefined),
   choices: z
     .array(
       z.object({
@@ -485,6 +486,8 @@ export interface RefinementSetting {
   readonly help: string;
   /** Empty-box placeholder from the service, or null where none is sent. */
   readonly placeholder: string | null;
+  /** The number the service would use after clearing this setting at this level. */
+  readonly clearedValue?: number;
   readonly choices: readonly SettingChoice[];
   readonly value: unknown;
   /** Replacement model the engine runs in place of a cross-CLI model, or null. */
@@ -1174,6 +1177,7 @@ export function parseRefinementSettings(payload: unknown, lane?: string): Refine
         label: setting.label,
         help: setting.help,
         placeholder: setting.placeholder ?? null,
+        clearedValue: setting.type === "number" ? setting.cleared_value : undefined,
         choices: setting.choices ?? [],
         value: setting.value,
         instead: setting.instead ?? null,

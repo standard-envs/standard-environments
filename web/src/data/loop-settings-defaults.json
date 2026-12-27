@@ -137,7 +137,8 @@
       "value": 0,
       "set": true,
       "inherited_from": "default",
-      "withheld": null
+      "withheld": null,
+      "cleared_value": 0
     },
     {
       "workflow": "new",
@@ -151,7 +152,8 @@
       "value": 0,
       "set": true,
       "inherited_from": "default",
-      "withheld": null
+      "withheld": null,
+      "cleared_value": 0
     },
     {
       "workflow": "new",
@@ -308,7 +310,8 @@
       "value": 80,
       "set": true,
       "inherited_from": "default",
-      "withheld": null
+      "withheld": null,
+      "cleared_value": 80
     },
     {
       "workflow": "new",
@@ -316,13 +319,14 @@
       "name": "planners",
       "type": "number",
       "label": "Planner helpers",
-      "help": "How many helper agents a round's planner may start to read the run's agents, a whole seat each. With 0 it reads them all itself.",
+      "help": "How many helper agents a round's planner may start to read the run's agents, a whole seat each. 1 by default on Claude Code and Antigravity (agy), 0 by default on Codex. With 0 it reads them all itself.",
       "placeholder": "1",
       "choices": null,
       "value": 1,
       "set": true,
       "inherited_from": "default",
-      "withheld": null
+      "withheld": null,
+      "cleared_value": 1
     },
     {
       "workflow": "new",
@@ -336,7 +340,8 @@
       "value": 0,
       "set": true,
       "inherited_from": "default",
-      "withheld": null
+      "withheld": null,
+      "cleared_value": 0
     },
     {
       "workflow": "new",
@@ -465,7 +470,7 @@
       "name": "stop_at",
       "type": "choice",
       "label": "Stop at",
-      "help": "Where a separate lane's round stops. A lane in the group stops at its plan, and the master's Stop at applies.",
+      "help": "",
       "placeholder": null,
       "choices": [
         {
@@ -664,7 +669,8 @@
       "value": 80,
       "set": true,
       "inherited_from": "default",
-      "withheld": null
+      "withheld": null,
+      "cleared_value": 80
     },
     {
       "workflow": "new",
@@ -672,13 +678,14 @@
       "name": "planners",
       "type": "number",
       "label": "Planner helpers",
-      "help": "How many helper agents a round's planner may start to read the run's agents, a whole seat each. With 0 it reads them all itself.",
+      "help": "How many helper agents a round's planner may start to read the run's agents, a whole seat each. 1 by default on Claude Code and Antigravity (agy), 0 by default on Codex. With 0 it reads them all itself.",
       "placeholder": null,
       "choices": null,
       "value": 1,
       "set": true,
       "inherited_from": "default",
-      "withheld": null
+      "withheld": null,
+      "cleared_value": 1
     },
     {
       "workflow": "new",
@@ -692,7 +699,8 @@
       "value": 0,
       "set": true,
       "inherited_from": "default",
-      "withheld": null
+      "withheld": null,
+      "cleared_value": 0
     },
     {
       "workflow": "new",

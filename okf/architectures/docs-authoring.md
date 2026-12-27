@@ -382,6 +382,8 @@ unusable one stops, and what a public CLI proxy sends to the refinement's machin
 one does not. Since STA-1431 it also covers the database embedded right after Linear: saving,
 changing and removing it, what others see, a login that can only read it, and both ways to reach
 the server.
+The inheritance paragraph (`tasks-agent-traces-loop-settings-inherit-p`, STA-1703)
+explains the preview when clearing a number, a missing preview and a refused save.
 The saves paragraph (`tasks-agent-traces-loop-settings-save-p`, STA-1694) covers
 model list updates on an open page and when the settings can correct a saved choice on load.
 The `Your models` paragraph (`tasks-agent-traces-loop-settings-models-p`, STA-1633) covers
