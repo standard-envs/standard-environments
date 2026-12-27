@@ -1762,18 +1762,46 @@ def test_sandboxes_guide_says_failed_save_stops_and_keeps_the_sandbox():
     assert "machine's time limit ended it before it could be stopped" in lost
 
 
+def _unknown_guide_flags(line: str) -> set[str]:
+    """Check each prose segment against its own CLI group, defaulting to sandbox."""
+    unknown = set()
+    for segment in re.split(r"(?=\bse [a-z-]+\b)", line):
+        flags = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", segment))
+        if not flags:
+            continue
+        match = re.match(r"se ([a-z-]+)\b", segment)
+        group = match[1] if match else "sandbox"
+        unknown.update(flags - _option_names(_se_root(), {group}))
+    return unknown
+
+
+def test_mixed_guide_commands_do_not_share_flags():
+    """A later auth example cannot justify --url on GitHub Docker."""
+    assert _unknown_guide_flags("se github docker --url example and se auth") == {
+        "--url"
+    }
+    assert not _unknown_guide_flags("se auth --url example and se github docker --push")
+
+
+def test_github_guide_prose_checks_subcommands():
+    """Catch a misspelt GitHub command in the inline example."""
+    command = "se github pr create"
+    block = _block("sandboxes", "sandboxes-local-github-pr")
+    assert command in [i["text"] for i in block["content"] if i["styles"].get("code")]
+    assert command in _sandboxes_command_lines()
+    assert _unregistered_command_words(command.replace("create", "typo")) == ["typo"]
+
+
 def test_every_option_the_sandboxes_guide_shows_is_one_the_cli_registers():
     """Check flags against the named CLI groups, defaulting to sandbox in prose."""
-    root = _se_root()
-    checked = set()
-    for line in _sandboxes_guide_text().splitlines():
-        shown = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", line))
-        if not shown:
-            continue
-        names = set(re.findall(r"\bse ([a-z-]+)\b", line)) or {"sandbox"}
-        assert shown <= _option_names(root, names), line
-        checked.update(shown)
-    assert checked
+    lines = [
+        line
+        for line in _sandboxes_guide_text().splitlines()
+        if re.search(r"(?<![\w-])--[a-z]", line)
+    ]
+    assert lines
+    for line in lines:
+        assert not _unknown_guide_flags(line), line
 
 
 def test_sandboxes_guide_sizes_are_the_reader_sizes_with_their_disks():

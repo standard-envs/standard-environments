@@ -148,6 +148,37 @@ def _environment(site: str, repo: str) -> dict[str, str]:
     return env
 
 
+def _run_docker(args: list[str], children: ExitStack) -> int:
+    """Defer termination until Docker can be signalled, then reap after revocation."""
+    handled = _signals_to_handle()
+    pending = None
+    child = None
+
+    def defer(signum: int, frame: object) -> None:
+        """Record the first signal without blocking signals in the child."""
+        nonlocal pending
+        pending = pending or signum
+
+    try:
+        with ExitStack() as launch:
+            for sig in handled:
+                previous = signal.signal(sig, defer)
+                launch.callback(signal.signal, sig, previous)
+            try:
+                child = subprocess.Popen(args)
+            except FileNotFoundError:
+                raise _push.PushRefused("Docker executable not found.") from None
+        if pending is not None:
+            signal.raise_signal(pending)
+        return child.wait()
+    except SystemExit as exc:
+        if child is not None:
+            children.callback(child.wait)
+            if isinstance(exc.code, int) and exc.code - 128 in handled:
+                child.send_signal(exc.code - 128)
+        raise
+
+
 @app.command()
 def docker(
     command: Annotated[list[str], typer.Argument(metavar="IMAGE COMMAND...")],
@@ -185,18 +216,7 @@ def docker(
         ]
         for key, value in _environment(site, repo).items():
             args.extend(["--env", f"{key}={value}"])
-        try:
-            child = subprocess.Popen([*args, "--", *command])
-        except FileNotFoundError:
-            raise _push.PushRefused("Docker executable not found.") from None
-        try:
-            code = child.wait()
-        except SystemExit as exc:
-            # Revoke even if Docker is slow to finish handling the signal.
-            children.callback(child.wait)
-            if isinstance(exc.code, int):
-                child.send_signal(exc.code - 128)
-            raise
+        code = _run_docker([*args, "--", *command], children)
     raise typer.Exit(code if code >= 0 else 128 - code)
 
 

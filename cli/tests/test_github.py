@@ -278,3 +278,28 @@ def test_interrupted_issuance(
     assert result.exit_code == 143
     launch.assert_not_called()
     assert [r.method for r in calls] == ["POST", "DELETE"]
+
+
+def test_interrupted_launch(
+    calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A signal during launch reaches the child before revocation and reaping."""
+    child = Mock()
+
+    def launch(*args: object) -> Mock:
+        """Deliver TERM before returning the new child."""
+        assert signal.SIGTERM not in signal.pthread_sigmask(signal.SIG_BLOCK, [])
+        signal.raise_signal(signal.SIGTERM)
+        return child
+
+    def reap() -> int:
+        """Check that the grant has already been revoked."""
+        assert [r.method for r in calls] == ["POST", "DELETE"]
+        return -signal.SIGTERM
+
+    child.wait.side_effect = reap
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    result = runner.invoke(app, [*DOCKER, *COMMAND])
+    assert result.exit_code == 143
+    child.send_signal.assert_called_once_with(signal.SIGTERM)
+    child.wait.assert_called_once_with()
