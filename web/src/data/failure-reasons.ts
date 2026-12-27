@@ -7,6 +7,7 @@
 const FAILURE_REASON_LABEL: Readonly<Record<string, string>> = {
   agent_environment_error: "The agent environment failed before a score could be recorded.",
   agent_execution: "The agent stopped before grading completed.",
+  agent_no_model_calls: "No successful model call was recorded.",
   artifact_collection_failed:
     "The agent finished, but its files could not be copied off its machine, so no grader could score them.",
   batch_job_failed: "The phase's Batch VM exited with an error before finishing.",
