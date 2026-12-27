@@ -72,7 +72,7 @@ from ge_api.services.fork_admission import admit_fork
 from ge_api.services.orgs import fork_org
 from ge_api.services.task_access import is_published, public_benchmark
 from ge_api.services.task_images import inherit_image_bindings
-from ge_api.services.visibility import forkable_to
+from ge_api.services.visibility import runnable_to
 from ge_core.bundle import (
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -421,7 +421,7 @@ async def lock_fork_sources(
     *,
     benchmark_id: UUID | None = None,
 ) -> dict[UUID, Task]:
-    """Lock source tasks, granting/target benchmarks, and recheck fork access."""
+    """Lock source tasks, granting/target benchmarks, and recheck runnable access."""
     parents = {
         task.task_id: task
         for task in await session.scalars(
@@ -450,11 +450,11 @@ async def lock_fork_sources(
     # Lock the source/target union in one id order (per-task order can invert in bulk);
     # a source reached only through publication is share-locked, so launches go on.
     await lock_in_id_order(session, source_benchmarks, exclusive)
-    # A fork creates an owned copy; View shares and run returns cannot authorize it.
+    # A fork creates an owned runnable copy; benchmark View alone cannot authorize it.
     visible = set(
         await session.scalars(
             sa.select(Task.task_id).where(
-                Task.task_id.in_(list(parents)), forkable_to(principal)
+                Task.task_id.in_(list(parents)), runnable_to(principal)
             )
         )
     )

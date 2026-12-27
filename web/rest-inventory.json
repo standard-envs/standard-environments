@@ -188,7 +188,7 @@
     {"method":"GET","path":"/drafts/{draft_id}/tree","tag":"authoring","summary":"Browse the current draft tree","kind":"api-read","files":[]},
     {"method":"POST","path":"/drafts/{draft_id}/versions","tag":"authoring","summary":"Save an edited private task as its next version, without review","kind":"write","files":["src/data/authoring-client.ts"]},
     {"method":"GET","path":"/drafts/{draft_id}/workspace","tag":"authoring","summary":"Read one coherent visible draft workspace","kind":"page-read","files":["src/data/authoring-client.ts","src/data/fork-comparison-client.ts"]},
-    {"method":"POST","path":"/forks","tag":"forks","summary":"Fork runnable tasks or published forks into private copies","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},
+    {"method":"POST","path":"/forks","tag":"forks","summary":"Fork execution-authorized tasks into private copies","kind":"write","files":["src/data/custom-benchmarks-client.ts"]},
     {"method":"PUT","path":"/forks/{fork_task_id}/follow-origin","tag":"forks","summary":"Set or clear a fork's explicit follow-origin mode","kind":"write","files":[]},
     {"method":"POST","path":"/forks/{fork_task_id}/return-runs","tag":"forks","summary":"Count an unedited fork's runs on its source benchmark (admins)","kind":"write","files":[]},
     {"method":"DELETE","path":"/forks/{fork_task_id}/return-runs","tag":"forks","summary":"Stop counting a fork's runs on its source benchmark (admins)","kind":"write","files":[]},

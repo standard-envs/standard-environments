@@ -44,8 +44,8 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.forks import ForkRefused, fork_state, renamed_task_toml
 from ge_api.services.task_access import (
     benchmark_grant,
-    forkable_to,
     public_benchmark,
+    runnable_to,
     visible_to,
 )
 from ge_api.services.task_images import inherit_image_bindings
@@ -351,11 +351,11 @@ async def _sources(
         await lock_in_id_order(session, *_update_benchmarks(fork, target, principal))
     if not await session.scalar(
         sa.select(
-            sa.exists().where(Task.task_id == target.task_id, forkable_to(principal))
+            sa.exists().where(Task.task_id == target.task_id, runnable_to(principal))
         )
     ):
         raise ForkUpdateRefused(
-            f"you may read version {target.version} of the origin but not fork it, so "
+            f"you may read version {target.version} of the origin but not run it, so "
             "it cannot be copied into your fork"
         )
     return fork, base, target

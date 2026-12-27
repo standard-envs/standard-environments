@@ -51,3 +51,10 @@
   status: pass
   method: "Read okf/adrs/adr-0082-team-credentials.md (lines 1-419, full) against services/api/src/ge_api/services/team_submission.py (lines 1100-1145) and services/api/tests/test_team_jobs.py. team_submission._team_judge now awaits async require_judge_key(context.session, ...) so ADR-0066 fork-lineage raw-judge checks run on team launches; ADR-0082 already delegates raw judge credentials to ADR-0066 (lines 199-203)."
   details: "Verified ADR-0082 remains accurate after making require_judge_key async for ADR-0066 fork-lineage enforcement."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "antigravity/fork-e-publish"
+  at: "2026-12-27T15:14:54.960355Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0033-hand-written-llms-txt.md (lines 1-72, full) and landing/public/llms.txt (lines 75-100) after narrowing PR #4886 to restore read-only public_fork visibility."
+  details: "Restored Custom benchmarks wording to state that running or forking a published fork version requires separate execution rights."

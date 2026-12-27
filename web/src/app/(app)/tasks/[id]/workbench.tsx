@@ -55,7 +55,7 @@ import { Button } from "@/components/ui/button";
 import { HarborChecks } from "@/components/harbor-checks";
 import { Chip } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
-import { canForkTask, type AuthorRunStatus, type GateCheck } from "@/contracts";
+import type { AuthorRunStatus, GateCheck } from "@/contracts";
 import type { PlatformJob } from "@/data/client";
 import { queryKeys, useWorkspace } from "@/data/hooks";
 import { workbenchLayout, trialReviewLayout } from "@/data/layouts";
@@ -458,7 +458,7 @@ export function Workbench({
         <StateChip state={task.state} provenance={task.provenance} />
         <ForkOriginChip origin={task.forkOrigin} />
         <ForkUpdateButton task={task} />
-        {task.isFork && task.contributorId === identity.userId &&
+        {capabilities.canWrite && task.isFork && task.contributorId === identity.userId &&
           (task.visibility === "private" || task.visibility === "public_fork") ? (
             <ForkPublication key={task.id} taskId={task.id} published={task.visibility === "public_fork"} />
           ) : null}
@@ -570,7 +570,7 @@ export function Workbench({
             {openingDraft ? "Opening…" : "Edit"}
           </Button>
         ) : null}
-        {capabilities.canWrite && canForkTask(task.visibility, task.canRun) && !ownsPrivately && !offersSubmit ? (
+        {capabilities.canWrite && task.canRun !== false && !ownsPrivately && !offersSubmit ? (
           <ForkToEditButton taskId={task.id} />
         ) : null}
         {!offersSubmit ? null : (

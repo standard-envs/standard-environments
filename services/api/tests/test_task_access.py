@@ -13,7 +13,6 @@ from sqlalchemy.sql.elements import BooleanClauseList
 from ge_api.db.tables import CustomBenchmark, Task
 from ge_api.services.task_access import (
     benchmark_grant,
-    forkable_to,
     is_published,
     may_run_task,
     public_benchmark,
@@ -285,24 +284,3 @@ def test_public_fork_of_a_reference_does_not_grant_gate_spend() -> None:
     )
     assert not may_run_task(Principal(user_id="viewer", role=Role.CONTRIBUTOR), task)
     assert may_run_task(Principal(user_id="owner", role=Role.CONTRIBUTOR), task)
-
-
-def test_forkable_to_admits_public_fork_without_run_or_returned_fork() -> None:
-    """Published forks are forkable by signed-in users without granting direct runs."""
-    contrib = Principal(user_id="contrib-1", role=Role.CONTRIBUTOR)
-    fork_clause = forkable_to(contrib)
-    assert isinstance(fork_clause, BooleanClauseList)
-    assert fork_clause.operator is operators.or_
-    fork_branches = [_compile(part) for part in fork_clause.clauses]
-    assert len(fork_branches) == 8
-    assert "tasks.visibility = 'public_fork'" in fork_branches
-    scoped = ", ".join(f"'{value}'" for value in sorted(SHARE_SCOPED))
-    _assert_contributor_common_branches(fork_branches, scoped)
-    assert any(
-        "custom_benchmark_shares.user_id = 'contrib-1'" in branch
-        and "custom_benchmark_shares.can_edit IS true" in branch
-        and "custom_benchmarks.archived_at IS NULL" in branch
-        for branch in fork_branches
-    )
-    assert not any("task_run_returns" in branch for branch in fork_branches)
-    assert _compile(forkable_to(Principal(user_id="op", role=Role.ADMIN))) == "true"

@@ -95,12 +95,12 @@ def _update_error(exc: Exception) -> HTTPException:
         409: {"description": "A fork or the benchmark change was refused"},
         422: {"description": "The new benchmark's fields are invalid"},
     },
-    summary="Fork runnable tasks or published forks into private copies",
+    summary="Fork execution-authorized tasks into private copies",
 )
 async def create_forks(
     body: ForkRequest, principal: Contributor, session: DbSession, storage: Storage
 ) -> ForkResult:
-    """Forks up to 50 runnable tasks or published forks as private copies.
+    """Forks up to 50 execution-authorized tasks as private copies.
     They may join an existing benchmark or a new one."""
     try:
         batch = await fork_for_user(

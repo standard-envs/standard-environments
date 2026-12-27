@@ -785,13 +785,6 @@ export const TASK_VISIBILITIES = [
 ] as const;
 export type TaskVisibility = (typeof TASK_VISIBILITIES)[number];
 
-/** Whether a writer may fork a version: runnable tasks and published forks. */
-export function canForkTask(
-  visibility: TaskVisibility | undefined,
-  canRun: boolean | undefined,
-): boolean {
-  return canRun !== false || visibility === "public_fork";
-}
 export type AuthorRunStatus =
   | "not_applicable"
   | "not_run"

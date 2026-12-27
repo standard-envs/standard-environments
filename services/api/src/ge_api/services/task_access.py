@@ -223,17 +223,11 @@ def runnable_to(principal: Principal) -> sa.ColumnElement[bool]:
     return _task_access(principal, benchmark_edit=True)
 
 
-def forkable_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Allow forking runnable tasks or forks published to signed-in readers."""
-    return _task_access(principal, benchmark_edit=True, include_public_fork=True)
-
-
 def _task_access(
     principal: QueryViewer | None,
     *,
     benchmark_edit: bool,
     benchmark_id: Any | None = None,
-    include_public_fork: bool = False,
 ) -> sa.ColumnElement[bool]:
     """Combine existing task access with the required benchmark grant level."""
     # Generated imports commit their private task and origin in one transaction.
@@ -275,13 +269,11 @@ def _task_access(
         public_member(),
         member_task(principal),
     ]
-    # Run returns stay read-only; published forks allow signed-in reads and forks.
+    # Neither a run return nor an owner's publication grants execution.
     if not benchmark_edit:
         readable.extend(
             (returned_fork(), Task.visibility == TaskVisibility.PUBLIC_FORK)
         )
-    elif include_public_fork:
-        readable.append(Task.visibility == TaskVisibility.PUBLIC_FORK)
     return sa.or_(*readable)
 
 

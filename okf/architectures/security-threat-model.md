@@ -1038,9 +1038,8 @@ Benchmark-derived authoring writes lock the task family identity, task/draft row
 ## Owner-published forks
 
 Only the contributor can publish or withdraw a fork version under the task row lock.
-Publication opens the version and its files to signed-in readers on every lane and
-lets signed-in writers fork it (`forkable_to`, subject to `admit_fork`). It grants
-no direct run, gate or edit rights. The generated-task security check applies
+Publication opens the version and its files to signed-in readers on every lane.
+It grants no run, gate, fork or edit rights. The generated-task security check applies
 before publication. [Private forks](../adrs/adr-0065-private-forks.md) lists the
 independent grants that survive withdrawal.
 

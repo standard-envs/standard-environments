@@ -18,7 +18,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import ForkOriginRead, TaskRead, TaskTaxonomyAssignmentRead
 from ge_api.services.run_admission import run_readiness
-from ge_api.services.task_access import forkable_to, visible_to
+from ge_api.services.task_access import runnable_to, visible_to
 from ge_core.models.review import ReviewState
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
@@ -198,7 +198,7 @@ def followed_origin() -> sa.ColumnElement[str | None]:
 def fork_origins_query(
     principal: Principal, parents: sa.Select, *, retain_ids: bool = False
 ) -> sa.Select:
-    """Project visible origins with their newest accepted and forkable versions."""
+    """Project visible origins with their newest accepted and runnable versions."""
     # Origin visibility depends on the reader; a line's immutable identity is
     # (org, name), and the fork-parent digest remains fixed for each version.
     origin = (
@@ -210,7 +210,7 @@ def fork_origins_query(
         sa.select(
             origin.c.digest,
             sa.func.max(Task.version).label("latest"),
-            sa.func.max(Task.version).filter(forkable_to(principal)).label("runnable"),
+            sa.func.max(Task.version).filter(runnable_to(principal)).label("runnable"),
         )
         .select_from(origin)
         .join(

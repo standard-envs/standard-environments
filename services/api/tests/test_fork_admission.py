@@ -1128,8 +1128,8 @@ def test_openapi_names_the_contributor_fork_402_on_review_decision() -> None:
     assert "contributor's fork was refused" in response["description"].lower()
 
 
-async def test_fork_source_checks_admit_published_forks_not_returned_forks() -> None:
-    """Both one-step forks and fork drafts authorize public_fork without run returns."""
+async def test_fork_source_checks_exclude_public_fork_and_returned_forks() -> None:
+    """Fork creation, fork drafts, origin reads and updates require runnable_to."""
     from sqlalchemy.dialects import postgresql
 
     parent = _task("alpha", visibility=TaskVisibility.PUBLIC_FORK)
@@ -1169,7 +1169,7 @@ async def test_fork_source_checks_admit_published_forks_not_returned_forks() -> 
         cast(AsyncSession, session), _principal(), [parent.task_id]
     )
     fork_sql = compiled[-1]
-    assert "tasks.visibility = 'public_fork'" in fork_sql
+    assert "public_fork" not in fork_sql
     assert "task_run_returns" not in fork_sql
 
     draft_session = _CaptureSession(scalar=[parent])
@@ -1177,7 +1177,7 @@ async def test_fork_source_checks_admit_published_forks_not_returned_forks() -> 
         cast(AsyncSession, draft_session), _principal(), parent.task_id
     )
     draft_sql = compiled[-1]
-    assert "tasks.visibility = 'public_fork'" in draft_sql
+    assert "public_fork" not in draft_sql
     assert "task_run_returns" not in draft_sql
 
     from ge_api.services.task_reads import fork_origins_query
@@ -1192,7 +1192,9 @@ async def test_fork_source_checks_admit_published_forks_not_returned_forks() -> 
         ).split()
     )
     assert "FILTER (WHERE" in origin_sql
-    assert "tasks.visibility = 'public_fork'" in origin_sql
+    filter_sql = origin_sql.split("FILTER (WHERE", 1)[1].split("AS runnable", 1)[0]
+    assert "public_fork" not in filter_sql
+    assert "task_run_returns" not in filter_sql
 
     from ge_api.services import fork_updates
 
@@ -1209,30 +1211,5 @@ async def test_fork_source_checks_admit_published_forks_not_returned_forks() -> 
         cast(AsyncSession, update_session), _principal(), fork_row.task_id, lock=False
     )
     update_sql = compiled[-1]
-    assert "tasks.visibility = 'public_fork'" in update_sql
+    assert "public_fork" not in update_sql
     assert "task_run_returns" not in update_sql
-
-
-async def test_forking_a_published_fork_still_enforces_billing_admission(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A denying billing policy blocks forking a public_fork before any copy."""
-    parent = _task("alpha", visibility=TaskVisibility.PUBLIC_FORK)
-    session = _Session(scalars=[[parent], [], [parent], [parent.task_id]])
-    policy = AsyncMock(side_effect=_refusal())
-    monkeypatch.setattr(
-        forks,
-        "fork_task",
-        AsyncMock(side_effect=AssertionError("copied despite denied billing")),
-    )
-    with (
-        fork_admission_scope(policy),
-        pytest.raises(SpendRefused, match="billing setup required"),
-    ):
-        await forks.fork_for_user(
-            cast(AsyncSession, session),
-            _storage(),
-            _principal(),
-            [parent.task_id],
-        )
-    policy.assert_awaited_once_with(session, user_id="user-1")

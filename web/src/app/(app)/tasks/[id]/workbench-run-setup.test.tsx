@@ -18,6 +18,7 @@ import * as startEnvApi from "@/data/start-env-client";
 import * as teamPlansApi from "@/data/team-plans-client";
 import * as trialApi from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
+import { IdentityProvider } from "@/lib/identity";
 import { emitChange, installFakeEventSource, LiveQueryProvider, markReady } from "@/lib/live-events.test-support";
 import { createQueryClient } from "@/lib/query-client";
 
@@ -641,17 +642,42 @@ describe("editing a private fork", () => {
     { isFork: true, contributorId: "another-owner", canSavePrivate: true },
     { isFork: true, visibility: "private" as const, contributorId: "another-owner", canRun: false },
     { isFork: true, visibility: "public_fork" as const, contributorId: "another-owner", canRun: false },
-  ])("withholds publication controls for %j", /** Editing rights alone cannot publish; published forks stay forkable. */ async (overrides) => {
+  ])("withholds publication controls for %j", /** Editing rights alone cannot publish; unrunnable forks stay non-forkable. */ async (overrides) => {
     renderTask(forkTask(overrides));
     await screen.findAllByText(/apex-0001-fork/);
     expect(screen.queryByRole("button", { name: /^(un)?publish fork$/i })).not.toBeInTheDocument();
-    if (overrides.visibility === "public_fork") {
-      expect(screen.getByRole("button", { name: "Fork to edit" })).toBeEnabled();
-      expect(screen.getAllByRole("button", { name: "▸ Run" })[0]).toBeDisabled();
-    } else if (overrides.canRun === false) {
+    if (overrides.canRun === false) {
       expect(screen.queryByRole("button", { name: "Fork to edit" })).not.toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "▸ Run" })[0]).toBeDisabled();
     }
   });
+
+  it.each(["private", "public_fork"] as const)(
+    "withholds publication controls for a read-only lab owner on %s fork",
+    /** A lab identity owns no write capability even on its own fork. */ async (visibility) => {
+      const task = forkTask({ isFork: true, contributorId: "dev-contributor", visibility });
+      vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+        task,
+        criteria: { aggregation: "weighted_mean", criteria: [] },
+      });
+      vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+      vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(task.id);
+      vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+      stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
+      vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
+      vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <IdentityProvider initialIdentity={{ userId: "dev-contributor", displayName: "Dev Lab", role: "lab", canReview: false }}>
+          <QueryClientProvider client={client}>
+            <Workbench taskId={task.id} />
+          </QueryClientProvider>
+        </IdentityProvider>,
+      );
+      await screen.findAllByText(/apex-0001-fork/);
+      expect(screen.queryByRole("button", { name: /^(un)?publish fork$/i })).not.toBeInTheDocument();
+    },
+  );
 
   it("opens the owner's draft of their private task", async () => {
     const open = vi
