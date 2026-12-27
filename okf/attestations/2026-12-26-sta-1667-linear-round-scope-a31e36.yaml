@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1667-linear-round-scope"
+  at: "2026-12-26T21:27:07.858665Z"
+  kind: reread
+  status: pass
+  method: "Checked decision 18 and the new service credential paragraph against JobAdmission, admit_job, _ended_run, _linear_choice, _start_round, _repeated, AdmittedJob and the vault reference registries and migration loop. Did not reverify either note in full."
+  details: "Documented the optional Linear list, replay rules and comparison copy of the selected vault version."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/sta-1667-linear-round-scope"
+  at: "2026-12-26T21:27:07.858665Z"
+  kind: reread
+  status: pass
+  method: "Checked decision 18 and the new service credential paragraph against JobAdmission, admit_job, _ended_run, _linear_choice, _start_round, _repeated, AdmittedJob and the vault reference registries and migration loop. Did not reverify either note in full."
+  details: "Documented the optional Linear list, replay rules and comparison copy of the selected vault version."

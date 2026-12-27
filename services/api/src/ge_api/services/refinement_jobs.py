@@ -15,7 +15,14 @@ from uuid import UUID
 
 import anyio
 import sqlalchemy as sa
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    MISSING,
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -29,9 +36,12 @@ from ge_api.db.tables import (
     RepoSource,
     TraceFolder,
     TraceRun,
+    UserCredential,
+    UserPluginCredential,
     WorkflowLaneRepository,
     WorkflowRepository,
 )
+from ge_api.services.credentials import credential_health
 from ge_api.services.gateway_cleanup import end_refinement_routes
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.launch_admission import admit_launch
@@ -43,7 +53,11 @@ from ge_api.services.plugin_runs import (
     parties_active,
 )
 from ge_api.services.refinement_collected import end_collected
-from ge_api.services.refinement_credentials import choose_credentials, plugin_of
+from ge_api.services.refinement_credentials import (
+    REFINEMENT_PLUGIN,
+    choose_credentials,
+    plugin_of,
+)
 from ge_api.services.refinement_roles import (
     RefinementRefused,
     RoleName,
@@ -80,6 +94,8 @@ from ge_core.github_app import (
     OneCallApp,
     Repository,
 )
+from ge_core.models.credential import RUNNABLE_HEALTH
+from ge_core.models.service_providers import SERVICE_PROVIDERS
 from ge_core.ports.meter import SpendRefused
 
 logger = logging.getLogger(__name__)
@@ -187,6 +203,24 @@ class JobAdmission(BaseModel):
     roles: dict[RoleName, RolePick]
     #: The ended run whose steps the job reads; left out for a job that reads none.
     run: NamedRun | None = None
+    #: Presence asserts initial planning. These references grant no Linear access.
+    linear_targets: list[Text] | MISSING = Field(default=MISSING, repr=False)  # type: ignore[valid-type]
+
+    @property
+    def initial_plan(self) -> bool:
+        """Whether this request has the shape of a lane, custom or master plan."""
+        if self.may_write or self.roles.keys() != {"planner"}:
+            return False
+        if self.run is None:
+            return self.lane == ""
+        return self.run.lane == self.lane
+
+    @model_validator(mode="after")
+    def planning_references(self) -> JobAdmission:
+        """Keep legacy requests unchanged, including plans that omitted the field."""
+        if self.linear_targets is not MISSING and not self.initial_plan:
+            raise ValueError("only an initial plan can supply Linear references")
+        return self
 
 
 class AdmittedJob(BaseModel):
@@ -385,7 +419,12 @@ async def admit_job(
         ask,
         _check_admission,
     )
-    if new_round is not None:
+    if new_round is not None and seen.started is None:
+        if asked.initial_plan:
+            new_round["linear_job_id"] = asked.job_id
+            if asked.linear_targets is not MISSING:
+                new_round["linear_targets"] = asked.linear_targets
+                await _linear_choice(session, new_round)
         await _start_round(session, new_round)
     with _naming_what_is_gone():
         stored = await _start_job(session, asked, seen)
@@ -526,6 +565,27 @@ async def _new_round(
         "folder": folder,
         "commit_sha": commit,
     }
+
+
+async def _linear_choice(session: AsyncSession, new_round: dict[str, Any]) -> None:
+    """Copy the owner's usable Linear selection and its vault version in one read."""
+    service = SERVICE_PROVIDERS["linear"]
+    pick = UserPluginCredential
+    key = await session.scalar(
+        sa.select(UserCredential)
+        .join(pick, pick.credential_id == UserCredential.credential_id)
+        .where(
+            pick.user_id == new_round["user_id"],
+            pick.plugin == REFINEMENT_PLUGIN,
+            pick.slot == service.id,
+            UserCredential.user_id == pick.user_id,
+            UserCredential.provider == service.credential_provider,
+            UserCredential.kind.in_(service.credential_kinds),
+        )
+    )
+    if key is not None and credential_health(key) in RUNNABLE_HEALTH:
+        new_round["linear_credential_id"] = key.credential_id
+        new_round["linear_secret_ref"] = key.secret_ref
 
 
 async def _start_round(session: AsyncSession, new_round: dict[str, Any]) -> None:
@@ -674,6 +734,7 @@ async def _repeated(
     """The answer the job was first given, unless it ended or *asked* differs; a round
     whose workflow was deleted names none to compare."""
     job, started = known.job, known.round
+    targets = started.linear_targets if started.linear_job_id == job.job_id else None
     roles = {
         row.role: RolePick(cli=row.cli, model=row.model)
         for row in await session.scalars(
@@ -691,6 +752,7 @@ async def _repeated(
         job.key_sha256,
         started.user_id,
         started.lane,
+        targets,
         roles,
     ) != (
         asked.round_id,
@@ -703,6 +765,7 @@ async def _repeated(
         asked.key_sha256,
         asked.user_id,
         asked.lane,
+        None if asked.linear_targets is MISSING else asked.linear_targets,
         asked.roles,
     ) or not await _same_workflow_and_run(session, known, asked):
         raise RefinementRefused("job_taken", "this job was admitted with other details")

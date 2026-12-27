@@ -49,6 +49,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1646"
   - "https://linear.app/standard-environments/issue/STA-1431"
   - "https://linear.app/standard-environments/issue/STA-1637"
+  - "https://linear.app/standard-environments/issue/STA-1667"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
@@ -455,6 +456,23 @@ another: every job's machine runs as the same Google account.
     The password goes to the vault and never comes back to a page. It has to be typed again
     for every change, since one kept from before would go to whatever server the new address
     names. Anyone the workflow is shared with sees only that there is a database.
+
+18. **The first plan fixes the round’s Linear references** ([STA-1667](https://linear.app/standard-environments/issue/STA-1667)).
+    On `POST /jobs` the service can supply `linear_targets` to identify an initial
+    planning request. The job must have just the planner role and no push permission.
+    A lane or custom plan names an ended run in the same lane. A master names
+    no run and uses the empty lane.
+
+    The winning round keeps the planner job ID and the exact list, including order
+    and duplicates. Omission differs from an empty list. Null is invalid. A retry
+    must match the original submission, even when two requests race to start the
+    round. Revisions and other jobs omit the field. Older rounds cannot acquire a list.
+
+    With the field present, the app records the owner’s usable Linear selection
+    as described in [Vaulting](../architectures/oidc-byok-vaulting.md#service-credentials-sta-1644).
+    Without one, planning continues. The admission reply still describes the job
+    and its repository pin. The list alone cannot prove who chose it and grants
+    no Linear access.
 
 ## Alternatives considered
 

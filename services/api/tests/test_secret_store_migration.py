@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -23,6 +24,7 @@ from ge_api.db.tables import (
     JobLogRedactionContext,
     ModelEndpoint,
     PluginRunGatewayRoute,
+    RefinementRound,
     UserCredential,
     WorkflowDatabase,
 )
@@ -41,6 +43,7 @@ NONE_MOVED = {
     "plugin_run_gateway_routes.secret_ref": 0,
     "job_log_redaction_contexts.secret_ref": 0,
     "refinement_job_roles.secret_ref": 0,
+    "refinement_rounds.linear_secret_ref": 0,
     "model_endpoints.connector_secret_ref": 0,
     "model_endpoints.upstream_key_secret_ref": 0,
     "workflow_databases.secret_ref": 0,
@@ -271,7 +274,7 @@ async def test_each_secret_is_copied_and_read_back_before_every_reference_moves(
         ref for role, ref in refs.items() if role != "unminted"
     )
     assert tables.log[0] == "ge:secret-reference-registry"
-    assert tables.log[-13:] == ["update"] * 13
+    assert tables.log[-len(NONE_MOVED) :] == ["update"] * len(NONE_MOVED)
 
 
 async def test_a_live_reference_with_no_material_refuses_before_anything_moves(
@@ -327,3 +330,29 @@ async def test_a_secret_that_reads_back_wrong_stops_before_any_reference_moves(
     assert len(target.held) == 1
     assert _refs(tables) == before
     assert "update" not in tables.log
+
+
+async def test_round_version_moves_without_keeping_old_material_alive(
+    source: LocalFileSecretStore,
+) -> None:
+    """A comparison copy follows the vault prefix even after its old key is gone."""
+    saved = RefinementRound(
+        round_id=UUID(int=1),
+        user_id="owner",
+        lane="",
+        github_repo_id=22,
+        full_name="org/repo",
+        folder="",
+        commit_sha="a" * 40,
+        linear_job_id=UUID(int=2),
+        linear_targets=["EX-2"],
+        linear_credential_id=UUID(int=3),
+        linear_secret_ref="file:" + "a" * 32,
+    )
+    target = Kms()
+    moved = await migrate_secret_store(
+        RefTables(saved).session, source, cast(Any, target)
+    )
+    assert saved.linear_secret_ref == "kms:" + "a" * 32
+    assert moved.rewritten["refinement_rounds.linear_secret_ref"] == 1
+    assert target.held == {}

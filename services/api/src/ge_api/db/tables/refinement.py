@@ -45,6 +45,12 @@ class RefinementRound(Base):
     lane: Mapped[str] = mapped_column(sa.Text, nullable=False, server_default="")
     #: The default branch's newest commit when the round's first job was admitted.
     commit_sha: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The first planning job. A null list means omitted, distinct from an empty list.
+    linear_job_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    linear_targets: Mapped[list[str] | None] = mapped_column(sa.ARRAY(sa.Text))
+    #: For comparison only. Replacing or deleting the key leaves this pair intact.
+    linear_credential_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    linear_secret_ref: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
 
 
