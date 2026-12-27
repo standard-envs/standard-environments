@@ -26,3 +26,10 @@
   status: pass
   method: "Read L525-528 against services/api/src/ge_api/docs_seed/read-a-trial.json (read-a-trial-team-why). The rest of the note was not re-read."
   details: "STA-1624 narrowed split: updated read-a-trial-team-why description after removing raw hub message list while keeping agent/hub/messages.json in run folder."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent3/sta-1624-trial-page-log"
+  at: "2026-12-27T07:21:53.554222Z"
+  kind: reread
+  status: pass
+  method: "Read A team's transcripts (L184) against web/src/components/team-transcripts.tsx (autoSelect default true, scope keyed to trialId:devUserId) and web/src/app/(app)/trials/[id]/trial-review.tsx (autoSelect={false}). The rest of the note was not re-read."
+  details: "STA-1624 JQtG9: trial page waits for an explicit agent button click (autoSelect=false) keyed to trial and viewer before rendering TraceBody or download."

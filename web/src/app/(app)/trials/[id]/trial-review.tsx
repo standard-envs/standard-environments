@@ -383,6 +383,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
                     devUserId={identity.userId}
                     runStatus={transcript?.status}
                     capabilities={capabilities}
+                    autoSelect={false}
                   />
                 </section>
               ) : null}
