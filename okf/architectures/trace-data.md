@@ -1049,6 +1049,17 @@ workflow or lane override exists for the active CLI (both split and legacy agent
 mixed lane-own and workflow-inherited scopes with direct `workflowSettingsHref` edit/clear links;
 `401`/`403`/outage errors route through `SettingFailure`).
 
+On level 3 (`workflow-page-run.tsx`), an ended run (`run.ended_at !== null`) displays
+`formatViewerTimestamp(run.ended_at)` in a `<time dateTime={run.ended_at}>` element with no
+relative `ended ... ago` label; an open run keeps `formatViewerDate(run.started_at)`, the
+`running` chip, and `updated ${formatViewerTimestamp(run.last_event_at)}`. The row passes
+`isNext={lane?.nextRun === run.folder}` into `RunStatus`, which replaces only the normal
+`Waiting` chip with `Next to refine` so importing, round, skipped, marked done, saving, and
+`Lane off` states keep precedence and `Waiting` never appears beside `Next to refine`.
+`record.waiting` still renders below the row. Because hosted `saved_at` stores the first
+recorded end time (`outside/hosted/runs.py`), a run reopened and ended again can have a newer
+app `run.ended_at`; when `run.ended_at !== null`, the row displays app `run.ended_at`.
+
 On level 3 (`workflow-page-run.tsx`), `Grades` renders any supplied `record.outcomes` as a
 collapsible summary opening to the seat table. When all seven counts are zero, the summary
 reads `"0 graded events"` (`counted(0, "graded event")`) and still opens to the ten column
