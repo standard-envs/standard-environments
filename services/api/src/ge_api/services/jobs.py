@@ -232,6 +232,7 @@ from ge_core.harbor.provider_support import (
     compaction_lands,
     compaction_setting_for,
     direct_route_records_no_provider,
+    harness_admits_model,
 )
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
@@ -3817,7 +3818,11 @@ async def validate_models_for_selected_credential(
     if credential.kind is CredentialKind.API_PROXY:
         catalog = proxy_catalog(credential)
         row = proxy_provider(credential)
-        if set(models) - _listed_names(catalog, by_id=by_id):
+        if set(models) - _listed_names(catalog, by_id=by_id) or any(
+            not harness_admits_model(agent, model)
+            for agent in agents
+            for model in models
+        ):
             raise JobSubmissionRefused("models not allowed for this API proxy")
         return {
             row.id: catalog,

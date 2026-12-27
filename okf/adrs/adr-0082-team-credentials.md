@@ -137,8 +137,9 @@ ordinary run takes no saved credential for them either.
 `test_a_team_seat_refuses_nothing_an_ordinary_run_takes` compares the two rules
 for every harness row, so a harness that gains an ordinary route needs a team one.
 Antigravity uses its native model catalog on both its sign-in and its own CLI proxy.
-Its Google API key route takes supported Gemini models. Team and group seats exclude
-foreign proxy and platform gateway routes for this harness.
+Its Google API key route takes supported Gemini models. Ordinary launches, team
+seats and run groups exclude foreign proxy credentials and proxy models outside
+the harness's native catalog. Team seats also exclude platform gateway routes.
 
 Match a fresh catalog without a reported failure to the selected provider
 and credential ID. When several logins share a stored listing, the API
