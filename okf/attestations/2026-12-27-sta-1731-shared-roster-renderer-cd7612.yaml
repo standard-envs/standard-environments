@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0104-read-declared-launcher-inputs.md"
+  by: "codex/sta-1731-shared-roster-renderer"
+  at: "2026-12-27T08:45:41.846568Z"
+  kind: reread
+  status: pass
+  method: "Read the changed renderer and preparation paragraph against launcher_inputs.py confined reads, resolution, value checks, mirror rendering and private copy. Other ADR sections were outside this reread."
