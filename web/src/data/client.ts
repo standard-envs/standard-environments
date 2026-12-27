@@ -141,11 +141,12 @@ export type StartRunInput = RunSubject & {
   readonly compaction?: Readonly<Record<string, true>>;
   /** GCP Batch boot disk in GB (415); the worker default applies when absent. */
   readonly sandboxDiskGb?: number;
+  readonly sandboxProvisioningModel?: ProvisioningModel;
   /** The `.env` of a run of the version's own start.sh; absent for an ordinary run. */
   readonly startEnv?: StartEnv;
   /** Exact arguments for `start.sh`; omitted for default Harbor flags. */
   readonly startArgs?: readonly string[];
-  /** The agents of that start.sh run's roster changed for it, by name. */
+  /** Named overrides for a team job or start.sh. An empty map keeps the authored lineup. */
   readonly teamSeats?: Choices["seats"];
 };
 
@@ -894,14 +895,14 @@ function startShBody(
   };
 }
 
-/** Launch one legacy pair or one exact ordered live-catalog target matrix. */
+/** Launch a single agent, an ordered target matrix or a team lineup. */
 export async function startRun(input: StartRunInput): Promise<PlatformJob> {
   const startSh = startShBody(input.startEnv, input.startArgs);
   const hasTargets = Boolean(input.targets?.length);
   if (hasTargets && !input.credentialId && input.gateway !== "litellm") {
     throw new Error("An ordered target matrix requires one credential.");
   }
-  if (!hasTargets && !input.agent) {
+  if (!hasTargets && !input.agent && !input.teamSeats) {
     throw new Error("A legacy run requires one agent.");
   }
   const subject =
@@ -925,7 +926,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
               provider_model_id: target.providerModelId,
             })),
           }
-        : {
+        : input.agent && {
             agents: [input.agent],
             ...(input.model ? { models: [input.model] } : {}),
           }),
@@ -939,7 +940,7 @@ export async function startRun(input: StartRunInput): Promise<PlatformJob> {
         : {}),
       ...(input.env ? { env: input.env } : {}),
       ...(input.sandbox
-        ? { sandbox: sandboxBody(input.sandbox, input.sandboxDiskGb) }
+        ? { sandbox: sandboxBody(input.sandbox, input.sandboxDiskGb, input.sandboxProvisioningModel) }
         : {}),
       ...(input.compaction && Object.keys(input.compaction).length > 0
         ? { compaction: input.compaction }

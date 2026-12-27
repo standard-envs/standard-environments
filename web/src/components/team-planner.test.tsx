@@ -126,10 +126,10 @@ it("shows why Run setup refuses a seat's pick on its row and in the preview, and
   fireEvent.click(screen.getByText("Pick alternate"));
   expect(screen.getByLabelText("Configure lead")).toHaveAccessibleDescription(expect.stringContaining(lacks));
   expect(screen.getByLabelText("Configure worker")).not.toHaveTextContent("does not offer");
-  fireEvent.click(screen.getByText("Preview trials"));
-  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByText("Show details"));
+  const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getByText(lacks)).toBeVisible();
-  expect(screen.getByRole("button", { name: /^submit/i })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Launch" })).toBeEnabled();
 });
 
 it("hands a seat's picker the viewer's own servers", async () => {
@@ -145,8 +145,8 @@ it("names a self-hosted seat's own model and its server on its row and in the pr
   fireEvent.click(screen.getByText("Pick self-hosted"));
   expect(within(row).getByText("other · Qwen3-8B-GGUF · default effort")).toBeVisible();
   expect(row).toHaveAccessibleDescription(expect.stringContaining("Unsloth Studio · studio box"));
-  fireEvent.click(screen.getByText("Preview trials"));
-  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByText("Show details"));
+  const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getByText("other · Qwen3-8B-GGUF · default effort · Unsloth Studio · studio box")).toBeVisible();
   expect(fetch.mock.lastCall?.[1].body).toContain('"provider_model_id":"sh-1a2b3c4d-qwen3-8b-gguf"');
 });
@@ -223,8 +223,8 @@ it("reads the roster once for every picked seat of every version", async () => {
     fireEvent.click(screen.getByText("Pick alternate"));
   }
   fireEvent.click(screen.getByRole("button", { name: "Apply to 6 matching teams" }));
-  fireEvent.click(screen.getByText("Preview trials"));
-  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByText("Show details"));
+  const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getAllByText(lacks)).toHaveLength(12);
   expect(rosterReads.size).toBe(1);
 });
@@ -289,7 +289,7 @@ it("keeps a team prompt comparison preview-only in a selection run", async () =>
   </QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: /configure run/i }));
   expect(await screen.findByText("Preview only")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /submit team/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Launch" })).toBeNull();
   expect(submit).not.toHaveBeenCalled();
   expect(onLaunched).not.toHaveBeenCalled();
 });
@@ -307,7 +307,7 @@ it("still launches a normal team selection on a supported lane", async () => {
   </QueryClientProvider>);
   fireEvent.click(screen.getByRole("button", { name: /configure run/i }));
   await screen.findByText("1 trial");
-  fireEvent.click(screen.getByRole("button", { name: /submit team/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   expect(await screen.findByRole("link", { name: "team-group" })).toBeVisible();
   expect(submit.mock.calls[0][0].selection).toEqual({ mode: "subset", taskIds: [teamTask.id] });
 });
@@ -320,7 +320,7 @@ it("blocks a team launch when the selected lane lacks team support", async () =>
     <TeamSetup tasks={[task]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
   </QueryClientProvider>);
   expect(await screen.findByText(/does not support team/i)).toBeVisible();
-  expect(screen.getByRole("button", { name: /submit/i })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Launch" })).toBeDisabled();
   expect(submit).not.toHaveBeenCalled();
   submit.mockRestore();
 });
@@ -332,10 +332,10 @@ it("submits a team on a lane whose runner image only needs preparing", async () 
   setup([task], { kind: "custom", id: "benchmark" });
   await screen.findByText("1 trial");
   fireEvent.change(screen.getByRole("combobox", { name: "Execution lane" }), { target: { value: "gcpbatch" } });
-  expect(screen.getByRole("button", { name: /^submit team/i })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Launch" })).toBeEnabled();
   expect(screen.getByText("GCP Batch prepares automatically")).toBeVisible();
   expect(screen.queryByText(/runner_image_behind_contract/)).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: /^submit team/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   expect(await screen.findByRole("link", { name: "team-group" })).toBeVisible();
   expect(submit.mock.calls.map(([body]) => body.run.sandbox)).toEqual(["gcpbatch"]);
 });
@@ -351,7 +351,7 @@ it.each([
   fireEvent.change(screen.getByRole("combobox", { name: "Execution lane" }), { target: { value: "gcpbatch" } });
   expect(screen.getByText(notice)).toBeVisible();
   expect(screen.queryByText(/prepares automatically/)).toBeNull();
-  expect(screen.getByRole("button", { name: /^submit team/i })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Launch" })).toBeDisabled();
 });
 
 it("submits each team's frozen choices and retries only failed tasks", async () => {
@@ -368,7 +368,7 @@ it("submits each team's frozen choices and retries only failed tasks", async () 
     <TeamSetup tasks={[task, second]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
   </QueryClientProvider>);
   await screen.findByText("2 trials");
-  fireEvent.click(screen.getByRole("button", { name: /^submit/i }));
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   expect(await screen.findByText(/lane refused/)).toBeVisible();
   expect(screen.getByRole("link", { name: /first-group/i })).toBeVisible();
   expect(submit).toHaveBeenCalledTimes(2);
@@ -383,7 +383,7 @@ it("submits each team's frozen choices and retries only failed tasks", async () 
   submit.mockRestore();
 });
 
-it("submits the reviewed seat, judge, rounds and concurrency", async () => {
+it("launches the edited seat, judge, rounds and concurrency directly", async () => {
   lanes.supported = true;
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "first-group" } as runGroups.RunGroup);
@@ -400,9 +400,8 @@ it("submits the reviewed seat, judge, rounds and concurrency", async () => {
   fireEvent.change(screen.getByRole("combobox", { name: "judge" }), { target: { value: "codex" } });
   fireEvent.change(screen.getByLabelText(/^judge model/), { target: { value: "gpt-5.4" } });
   fireEvent.change(screen.getByLabelText(/^judge effort/), { target: { value: "high" } });
-  fireEvent.click(screen.getByText("Preview trials"));
-  await screen.findByRole("region", { name: "Trial preview" });
-  fireEvent.click(screen.getByRole("button", { name: /^submit/i }));
+  expect(screen.queryByText("Preview trials")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Launch" }));
   await screen.findByRole("link", { name: /first-group/i });
   expect(submit.mock.calls[0][0].run).toEqual(expect.objectContaining({
     teamLineup: { seats: { lead: wire } }, nAttempts: 3, maxConcurrency: 2,
@@ -426,7 +425,7 @@ it("sends the picked VM provisioning only on a lane that takes one", async () =>
     fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
   /** Submit once and return the run body of that launch. */
   const launch = async (calls: number) => {
-    fireEvent.click(await screen.findByRole("button", { name: /^submit team/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Launch" }));
     await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(calls));
     return submit.mock.calls[calls - 1][0].run;
   };
@@ -464,7 +463,7 @@ it("opens the exact authored roster and changes one seat without expanding the l
   fireEvent.click(screen.getByText("Pick alternate"));
   expect(screen.queryByText("Download TOML")).toBeNull();
   fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "3" } });
-  fireEvent.click(screen.getByText("Preview trials"));
+  fireEvent.click(screen.getByText("Show details"));
   await screen.findByText("2 trials");
   expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/ge/tasks/team-plans", "/api/ge/tasks/team-plans"]);
   expect(JSON.parse(fetch.mock.calls[1][1].body as string)).toEqual({
@@ -478,7 +477,7 @@ it("copies to matching teams and resets one seat independently", async () => {
   fireEvent.click(screen.getByText("Pick alternate"));
   fireEvent.click(screen.getByText("Apply to 2 matching teams"));
   fireEvent.click(screen.getByText("Use task default"));
-  fireEvent.click(screen.getByText("Preview trials"));
+  fireEvent.click(screen.getByText("Show details"));
   await screen.findByText("2 trials");
   expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: {}, second: { seats: { lead: wire } } });
 });
@@ -515,7 +514,7 @@ it("shows the harness first and clears a command-only credential before switchin
   expect(screen.queryByLabelText("Credential")).toBeNull();
   expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
   fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "2" } });
-  fireEvent.click(screen.getByText("Preview trials"));
+  fireEvent.click(screen.getByText("Show details"));
   await screen.findByText("1 trial");
   expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: {} });
 });
@@ -544,7 +543,7 @@ it("keeps the authored harness when only the credential changes", async () => {
   fireEvent.click(screen.getByLabelText("Configure worker"));
   expect(screen.getByLabelText("Configure worker")).toHaveTextContent("Lab key");
   expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
-  fireEvent.click(screen.getByText("Preview trials"));
+  fireEvent.click(screen.getByText("Show details"));
   await screen.findByText("1 trial");
   expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: { seats: { worker: { credential_id: key } } } });
   expect(screen.getByLabelText("Configure worker")).toHaveTextContent("cli-one · two · high");
@@ -554,8 +553,8 @@ it("says a member with no level runs at the default effort, in the editor and th
   setup([task], undefined, undefined, [{ ...members[0], reasoning: null }, members[2]]);
   expect(await screen.findByLabelText("Configure lead")).toHaveTextContent("cli-one · one · default effort");
   expect(screen.getByLabelText("fixed")).not.toHaveTextContent("default effort");
-  fireEvent.click(screen.getByText("Preview trials"));
-  expect(await screen.findByRole("region", { name: "Trial preview" })).toHaveTextContent("cli-one · one · default effort");
+  fireEvent.click(screen.getByText("Show details"));
+  expect(await screen.findByRole("region", { name: "Run details" })).toHaveTextContent("cli-one · one · default effort");
 });
 
 const needsLevel = "vendor/model needs a reasoning effort; pick one of its tiers.";
@@ -586,8 +585,8 @@ it("names no default effort for a pick Run setup asks a level of, in the editor 
   expect(lead).not.toHaveTextContent("default effort");
   expect(screen.getByText(/^Task default · /)).toHaveTextContent("cli-one · one · default effort");
   expect(screen.getByLabelText("Configure worker")).toHaveTextContent("cli-one · two · default effort");
-  fireEvent.click(screen.getByText("Preview trials"));
-  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByText("Show details"));
+  const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getByText(needsLevel).closest("dd")).not.toHaveTextContent("default effort");
   expect(preview).toHaveTextContent("cli-one · two · default effort");
 });
@@ -608,8 +607,8 @@ it("keeps default effort where the launch's reason takes the line from Run setup
   fireEvent.click(await screen.findByLabelText("Configure lead"));
   fireEvent.click(screen.getByText("Pick unlevelled unkeyed"));
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent(needsLevel);
-  fireEvent.click(screen.getByText("Preview trials"));
-  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByText("Show details"));
+  const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getByText(refusal).closest("dd")).toHaveTextContent("other · vendor/model · default effort");
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent("other · vendor/model · default effort");
   expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent(needsLevel);
@@ -724,8 +723,8 @@ it("splits oversized override requests at task boundaries and stops at one task"
 
 it("reviews the unchanged plan on the first click without launching", async () => {
   const fetch = setup();
-  fireEvent.click(await screen.findByText("Preview trials"));
-  const review = await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(await screen.findByText("Show details"));
+  const review = await screen.findByRole("region", { name: "Run details" });
   expect(review).toHaveTextContent("Alpha");
   expect(review).toHaveTextContent("cli-one · one · high");
   expect(review).toHaveTextContent("No judge");
@@ -736,12 +735,12 @@ it("keeps one judge across tasks independently from seat changes", async () => {
   const fetch = setup([task, second]);
   fireEvent.change(await screen.findByRole("combobox", {name: "judge"}), { target: { value: "codex" } });
   expect(screen.queryByText("Download TOML")).toBeNull();
-  expect(screen.getByText("Preview trials")).toBeDisabled();
+  expect(screen.getByText("Show details")).toBeDisabled();
   fireEvent.change(screen.getByLabelText(/^judge model/), { target: { value: "gpt-5.4" } });
   fireEvent.change(screen.getByLabelText(/^judge effort/), { target: { value: "high" } });
   fireEvent.click(screen.getByText("Beta · v2"));
-  fireEvent.click(screen.getByText("Preview trials"));
-  const review = await screen.findByRole("region", {name:"Trial preview"});
+  fireEvent.click(screen.getByText("Show details"));
+  const review = await screen.findByRole("region", {name:"Run details"});
   expect(review).toHaveTextContent("gpt-5.4");
   expect(review).toHaveTextContent("Beta");
   expect(JSON.parse(fetch.mock.calls[1][1].body as string)).toEqual({
@@ -749,15 +748,15 @@ it("keeps one judge across tasks independently from seat changes", async () => {
     judge: { credential_id: key, env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.4", CODEX_MODEL_EFFORT: "high" } },
   });
   fireEvent.change(screen.getByRole("combobox", {name:"judge"}), { target: {value: ""} });
-  expect(screen.queryByRole("region", {name:"Trial preview"})).toBeNull();
+  expect(screen.queryByRole("region", {name:"Run details"})).toBeNull();
 });
 
 
 it("shows the team machine, peak footprint, and unpriced seats in trial preview", async () => {
   setup();
   await screen.findByText("1 trial");
-  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
-  const panel = within(await screen.findByRole("region", { name: "Trial preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show details" }));
+  const panel = within(await screen.findByRole("region", { name: "Run details" }));
   expect(panel.getByText(/e2-standard-16.*16 vCPUs.*64 GiB/)).toBeVisible();
   expect(panel.getByText(/2 VMs.*32 vCPUs.*128 GiB/)).toBeVisible();
   expect(panel.getByText(/1 priced.*2 unpriced/)).toBeVisible();
@@ -773,8 +772,8 @@ it("names the saved key each untouched seat will use, on its row and in the prev
   expect(lead).toHaveTextContent("home · Anthropic ›");
   expect(lead).not.toHaveTextContent("Task default");
   expect(screen.getByLabelText("Configure worker")).toHaveTextContent("Task default ›");
-  fireEvent.click(screen.getByText("Preview trials"));
-  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByText("Show details"));
+  const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getByText("cli-one · one · high · home · Anthropic")).toBeVisible();
   expect(within(preview).getByText("cli-one · two · high")).toBeVisible();
   // An edit leaves the preview behind the draft: nothing of it is shown until the next one.
@@ -792,12 +791,12 @@ it("shows the effort the launch finds in a model's name, on the row, in the edit
   expect(worker).toHaveTextContent("cli-one · two-high · high");
   fireEvent.click(worker);
   expect(screen.getByText("Task default · cli-one · two-high · high")).toBeVisible();
-  fireEvent.click(screen.getByText("Preview trials"));
-  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByText("Show details"));
+  const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getByText("cli-one · two-high · high · home · Anthropic")).toBeVisible();
   // A harness pick's key says nothing of the command it replaced.
   fireEvent.click(screen.getByText("Pick unkeyed"));
-  fireEvent.click(screen.getByText("Preview trials"));
+  fireEvent.click(screen.getByText("Show details"));
   await waitFor(() => expect(worker).toHaveTextContent("home · Anthropic ›"));
   expect(worker).toHaveTextContent("other · vendor/model · medium");
   expect(screen.getByText("Task default · cli-one · two-high")).toBeVisible();
@@ -821,10 +820,10 @@ it("shows the launch's reason for a seat it would refuse, and still submits", as
   expect(lead).toHaveAccessibleDescription(expect.stringContaining(needsKey));
   expect(within(lead).getByText(needsKey)).toHaveClass("text-warn");
   expect(lead).toHaveTextContent("Task default ›");
-  fireEvent.click(screen.getByText("Preview trials"));
-  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByText("Show details"));
+  const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getByText(needsKey)).toBeVisible();
-  expect(screen.getByRole("button", { name: /^submit/i })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Launch" })).toBeEnabled();
 });
 
 it("names a picked seat's saved key, and the launch's choice for a pick that names none", async () => {
@@ -834,8 +833,8 @@ it("names a picked seat's saved key, and the launch's choice for a pick that nam
   fireEvent.click(screen.getByLabelText("Configure worker"));
   fireEvent.click(screen.getByText("Pick unkeyed"));
   expect(screen.getByLabelText("Configure worker")).toHaveTextContent("Harness default ›");
-  fireEvent.click(screen.getByText("Preview trials"));
-  const preview = await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByText("Show details"));
+  const preview = await screen.findByRole("region", { name: "Run details" });
   expect(within(preview).getByText("other · vendor/model · medium · Lab key · OpenAI")).toBeVisible();
   expect(within(preview).getByText("other · vendor/model · medium · home · Anthropic")).toBeVisible();
   const worker = screen.getByLabelText("Configure worker");

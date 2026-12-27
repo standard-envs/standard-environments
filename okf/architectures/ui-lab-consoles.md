@@ -99,8 +99,8 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   its checkbox, off by default, only when that answers; a 404 leaves the page as it was. Turned on, it shows a form with
   one row per `.env` name (a saved login or a typed value, the commented names folded, and an added name), and the
   header's Run is disabled so it cannot start an agent beside it. A task with a team keeps its one team panel
-  (`TeamSetup`) over the form, which takes the place of Rounds, Max concurrent trials and Preview trials; the Preview only
-  chip, the trial count and Download TOML go too. A task with no team shows the form in place of the agent, judge and
+  (`TeamSetup`) over the form, which takes the place of the team lane and Launch controls.
+  Show details, the trial count and Download TOML go too. A task with no team shows the form in place of the agent, judge and
   lane pickers. The form's Run sends `team-harness` on `gcpbatch` with `start_sh.env`, leaving out empty names, and the
   agents changed as `team_lineup`. Pass exact arguments (STA-1669) is off by default, omitting `args` and
   `literal_args`; turning it on sends one literal one-row textarea per token with no trimming or splitting
@@ -611,7 +611,7 @@ visible. An empty list of usable keys links to Settings. A replacement opens one
 AgentSelector card with the viewer's catalog, model routes and launch options.
 Use task default removes just that seat's override. Scripts stay fixed.
 The page plans one trial per team version per round. Grids remain CLI-only.
-Grading uses the standard judge picker once for the selection. Preview trials
+Grading uses the standard judge picker once for the selection. Show details
 opens a review of the judge, rounds, concurrency and rosters even when the plan
 has not changed. Each task shows its estimated per-trial machine and per-task peak
 concurrent footprint when available, or an unavailable-shape notice otherwise.
@@ -621,14 +621,15 @@ metadata or a machine family that cannot fit the request leave no estimate.
 Available seat and judge token rates are shown per million input and output
 tokens; unavailable seats are counted as unpriced. In a custom benchmark or a
 normal selection prepared as a custom benchmark, Team lineup offers a lane and an
-automatic retry toggle. Submit team tasks creates one run group per team task
-with the confirmed seat choices, judge, rounds and concurrency. A lane must
+automatic retry toggle. Launch creates one run group per team task
+with the current seat choices, judge, rounds and concurrency. A lane must
 advertise team support and be ready or able to prepare its runner image, which the
 form shows as "prepares automatically". GCP Batch and local Docker advertise team support
 when the release includes the team package. Each task
 shows its group link or error; Retry failed tasks reuses the failed requests' keys.
-Edit setup discards that batch. Task QA comparisons opened from a task selection
-and the standalone task workbench remain preview-only for team tasks.
+Edit setup discards that batch. The standalone workbench uses the same lane and provisioning controls,
+then Launch starts one trial via the existing job callback. Neither path requires opening run details.
+Task QA comparisons opened from a task selection remain preview-only for team tasks.
 The published dataset launch form is unchanged.
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom

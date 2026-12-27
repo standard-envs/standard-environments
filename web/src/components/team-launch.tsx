@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import type { RunLaunchRequest } from "@/data/run-setup";
 import type { ProvisioningModel } from "@/data/client";
 import { sourceHref, submitRunGroup, type BenchmarkSource, type SubmitRunGroupInput } from "@/data/run-groups-client";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
@@ -11,12 +12,19 @@ import { wireLineup, type TeamRequest } from "@/data/team-plans-client";
 type Task = { id: string; title: string };
 type Result = { groupId?: string; error?: string };
 
-/** Launch each task separately so its reviewed seat choices remain independent. */
+/** One job tracked by the task workbench. */
+export type TeamJob = {
+  start: (request: RunLaunchRequest) => Promise<void>;
+  disabled: boolean;
+  refusal: string | null;
+};
+
+/** Share lane selection and preparation across single jobs and benchmark groups. */
 export function TeamLaunch({
-  source, user, tasks, request, confirmed, onLockChange, onLaunchingChange,
+  destination, user, tasks, request, valid, onLockChange, onLaunchingChange,
   launchRefusal = null, loadNotices = [], beforeLaunch,
 }: {
-  source: BenchmarkSource; user: string; tasks: readonly Task[]; request: TeamRequest; confirmed: boolean;
+  destination: BenchmarkSource | TeamJob; user: string; tasks: readonly Task[]; request: TeamRequest; valid: boolean;
   onLockChange: (locked: boolean) => void; onLaunchingChange?: (launching: boolean) => void;
   launchRefusal?: string | null; loadNotices?: readonly string[];
   beforeLaunch?: (tasks: readonly Task[]) => Promise<boolean>;
@@ -35,58 +43,68 @@ export function TeamLaunch({
     mounted.current = true;
     return () => { mounted.current = false; onLaunchingChange?.(false); };
   }, [onLaunchingChange]);
-  const selected = readiness.data?.lanes.find((lane) => lane.provider === (provider || readiness.data?.lanes[0]?.provider));
+  const lanes = readiness.data?.lanes;
+  const selected = provider
+    ? lanes?.find((lane) => lane.provider === provider)
+    : lanes?.find((lane) => lane.supportsTeamHarness && (lane.ready || lane.canPrepare)) ?? lanes?.[0];
+  const job = "start" in destination ? destination : undefined;
   const failures = Object.values(results).some((result) => result.error);
   const available = Boolean((selected?.ready || selected?.canPrepare) && selected.supportsTeamHarness);
 
+  const disabled = busy || !available || !valid || Boolean(launchRefusal || job?.disabled);
+
   /** Keep successful groups visible and retry failed requests with their original keys. */
   async function submit() {
-    if (inFlight.current || !available || !confirmed || !selected || launchRefusal) return;
+    if (inFlight.current || disabled || !selected) return;
     const newBatch = !batch.current;
     inFlight.current = true;
     setBusy(true);
     setBatchError(null);
     onLockChange(true);
     onLaunchingChange?.(true);
-    if (newBatch && beforeLaunch) {
-      try {
-        const verified = await beforeLaunch(tasks);
-        if (!verified || !mounted.current) {
-          inFlight.current = false;
-          if (mounted.current) {
-            setBusy(false);
-            onLockChange(false);
-            onLaunchingChange?.(false);
-          }
-          return;
-        }
-      } catch (error) {
-        inFlight.current = false;
-        if (!mounted.current) return;
-        setBatchError(error instanceof Error ? error.message : "Could not verify model settings.");
-        setBusy(false);
-        onLockChange(false);
-        onLaunchingChange?.(false);
+    const options = {
+      sandbox: selected.provider,
+      ...(selected.takesProvisioningModel && provisioning && { sandboxProvisioningModel: provisioning }),
+      ...(request.judge && { env: request.judge.env, judgeCredentialId: request.judge.credential_id }),
+    };
+    try {
+      if (newBatch && beforeLaunch && (!await beforeLaunch(tasks) || !mounted.current)) return;
+      if ("start" in destination) {
+        // The workbench already displays the job submission error beside its run.
+        await destination.start({ selection: [], teamSeats: request.tasks[tasks[0].id].seats ?? {}, ...options })
+          .catch(() => undefined);
         return;
       }
+      await submitGroups(destination, options);
+    } catch (error) {
+      if (mounted.current) setBatchError(error instanceof Error ? error.message : "Could not launch the team.");
+    } finally {
+      inFlight.current = false;
+      if (mounted.current) {
+        setBusy(false);
+        onLockChange(Boolean(batch.current));
+        onLaunchingChange?.(false);
+      }
     }
+  }
+
+  /** Freeze each group's request on the first attempt, including the retry key. */
+  async function submitGroups(source: BenchmarkSource, options: Pick<SubmitRunGroupInput["run"], "sandbox" | "sandboxProvisioningModel" | "env" | "judgeCredentialId">) {
+    const next = batch.current ? { ...results } : {};
     if (!batch.current) {
       batch.current = Object.fromEntries(tasks.map((task) => {
         const seats = request.tasks[task.id]?.seats ?? {};
         const input: SubmitRunGroupInput = {
           source, selection: { mode: "subset", taskIds: [task.id] }, idempotencyKey: crypto.randomUUID(),
           run: {
-            teamLineup: wireLineup(seats),
-            nAttempts: request.rounds, maxConcurrency: request.concurrency, sandbox: selected.provider,
+            ...options, teamLineup: wireLineup(seats),
+            nAttempts: request.rounds, maxConcurrency: request.concurrency,
             automaticRetryMaxRetries: retry ? 1 : 0,
-            ...(selected.takesProvisioningModel && provisioning && { sandboxProvisioningModel: provisioning }),
-            ...(request.judge && { env: request.judge.env, judgeCredentialId: request.judge.credential_id }),
           },
         };
         return [task.id, input];
       }));
     }
-    const next = newBatch ? {} : { ...results };
     for (const task of tasks) {
       if (next[task.id]?.groupId) continue;
       try {
@@ -98,13 +116,7 @@ export function TeamLaunch({
       if (!mounted.current) break;
       setResults({ ...next });
     }
-    inFlight.current = false;
-    if (!mounted.current) return;
-    const hasFailures = Object.values(next).some((result) => result.error);
-    setBusy(false);
-    onLockChange(hasFailures);
-    onLaunchingChange?.(false);
-    if (!hasFailures) batch.current = null;
+    if (!Object.values(next).some((result) => result.error)) batch.current = null;
   }
 
   return <div className="mt-3 grid gap-2 border-t border-border pt-3">
@@ -126,14 +138,15 @@ export function TeamLaunch({
           <option value="SPOT">Spot</option>
         </select>
       </label>}
-      <label><input type="checkbox" checked={retry} disabled={busy || failures}
-        onChange={(event) => setRetry(event.target.checked)} /> Automatic retry</label>
-      <Button type="button" variant="primary" disabled={busy || !available || !confirmed || Boolean(launchRefusal)} onClick={() => void submit()}>
-        {busy ? "Submitting…" : failures ? "Retry failed tasks" : "Submit team tasks"}
+      {"kind" in destination && <label><input type="checkbox" checked={retry} disabled={busy || failures}
+        onChange={(event) => setRetry(event.target.checked)} /> Automatic retry</label>}
+      <Button type="button" variant="primary" disabled={disabled} onClick={() => void submit()}>
+        {busy ? "Submitting…" : failures ? "Retry failed tasks" : "Launch"}
       </Button>
       {failures && <Button type="button" disabled={busy} onClick={() => { batch.current = null; setResults({}); setBatchError(null); onLockChange(false); }}>Edit setup</Button>}
     </div>
     {loadNotices.length > 0 && <p role="status" className="text-muted">{loadNotices.join(" ")}</p>}
+    {job?.refusal && <p role="status" className="text-warn">{job.refusal}</p>}
     {launchRefusal && <p role="status" className="text-warn">{launchRefusal}</p>}
     {batchError && <p role="alert" className="text-err">{batchError}</p>}
     {readiness.error && <p role="alert" className="text-err">Could not load execution lanes. <Button type="button" size="sm" onClick={() => void readiness.refetch()}>Retry lanes</Button></p>}
@@ -141,9 +154,9 @@ export function TeamLaunch({
     {selected && selected.supportsTeamHarness && !selected.ready && <p role="status" className="text-warn">
       {selected.canPrepare ? `${selected.label} prepares automatically` : selected.reason ?? "This lane is not ready."}
     </p>}
-    {tasks.map((task) => results[task.id] && <p key={task.id}>
+    {"kind" in destination && tasks.map((task) => results[task.id] && <p key={task.id}>
       {task.title}: {results[task.id].groupId
-        ? <a className="text-accent underline" href={`${sourceHref(source)}?view=runs&group=${results[task.id].groupId}`}>{results[task.id].groupId}</a>
+        ? <a className="text-accent underline" href={`${sourceHref(destination)}?view=runs&group=${results[task.id].groupId}`}>{results[task.id].groupId}</a>
         : <span role="alert" className="text-err">{results[task.id].error}</span>}
     </p>)}
   </div>;

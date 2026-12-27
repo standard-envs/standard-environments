@@ -44,7 +44,7 @@ import type { StartSh } from "./start-sh-setup";
 import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
 import { collectTeamModelSettings, TeamModelSettingsPanel } from "./team-model-settings";
 import { TeamSeatPicker } from "./team-seat-picker";
-import { TeamLaunch } from "./team-launch";
+import { TeamLaunch, type TeamJob } from "./team-launch";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 
 type Version = { id: string; title: string; version: number | string; tags?: readonly string[] };
@@ -59,8 +59,8 @@ const caption = "font-mono text-[11px] text-muted";
 const NO_KEY_LISTS = new Map<string, never>();
 
 /** Avoid any extra requests for ordinary tasks. The tag is a discovery hint only. */
-export function TeamSetup({ tasks, devUserId, children, source, onLaunchingChange, startSh }: {
-  tasks: readonly Version[]; devUserId: string; children: ReactNode; source?: BenchmarkSource;
+export function TeamSetup({ tasks, devUserId, children, source, job, onLaunchingChange, startSh }: {
+  tasks: readonly Version[]; devUserId: string; children: ReactNode; source?: BenchmarkSource; job?: TeamJob;
   onLaunchingChange?: (launching: boolean) => void;
   /** The one task's own start.sh is what runs: its form takes the place of rounds, concurrency and the preview. */
   startSh?: StartSh;
@@ -68,7 +68,7 @@ export function TeamSetup({ tasks, devUserId, children, source, onLaunchingChang
   const teams = tasks.filter((task) => task.tags?.includes("team-harness"));
   if (!teams.length) return <Ordinary startSh={startSh}>{children}</Ordinary>;
   return <Planner key={JSON.stringify([devUserId, tasks.map((task) => task.id).sort(), teams.map((task) => task.id).sort()])}
-    versions={teams} user={devUserId} selection={tasks.length} source={source} onLaunchingChange={onLaunchingChange}
+    versions={teams} user={devUserId} selection={tasks.length} source={source} job={job} onLaunchingChange={onLaunchingChange}
     startSh={startSh}>{children}</Planner>;
 }
 
@@ -80,11 +80,12 @@ function Ordinary({ startSh, children }: { startSh?: StartSh; children: ReactNod
   </>;
 }
 
-/** Keep edits separate from the last server-confirmed choices. */
-function Planner({ versions, user, children, selection, source, onLaunchingChange, startSh }: {
-  versions: Version[]; user: string; children: ReactNode; selection: number; source?: BenchmarkSource;
+/** Launch the current edits. Only estimates and downloads depend on the last plan read. */
+function Planner({ versions, user, children, selection, source, job, onLaunchingChange, startSh }: {
+  versions: Version[]; user: string; children: ReactNode; selection: number; source?: BenchmarkSource; job?: TeamJob;
   onLaunchingChange?: (launching: boolean) => void; startSh?: StartSh;
 }) {
+  const destination = source ?? job;
   const offer = startSh?.offer;
   const queryClient = useQueryClient();
   const modelSettings = useModelSettings();
@@ -256,11 +257,11 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
       applyEndpointDetail,
     });
 
-  /** Save mounted Studio editors and verify alias refreshes before creating any team run group. */
+  /** Save mounted Studio editors and verify alias refreshes before launching the selected teams. */
   async function verifyTeamLaunch(tasksToLaunch: readonly { id: string; title: string }[]) {
     if (offer) return true;
     const groups = tasksToLaunch.map((task) =>
-      Object.values(submitted.tasks[task.id]?.seats ?? {}).filter(
+      Object.values(draft.tasks[task.id]?.seats ?? {}).filter(
         (pick): pick is RunTargetSelection => "harness" in pick,
       ),
     );
@@ -270,8 +271,8 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
     try {
       return await verifyLaunchStudioRefreshes({
         groups,
-        judgeBackend: submitted.judge ? judge.judgeBackend : "",
-        judgeModel: submitted.judge ? judge.judgeModel : "",
+        judgeBackend: body.judge ? judge.judgeBackend : "",
+        judgeModel: body.judge ? judge.judgeModel : "",
         endpoints: endpoints ?? [],
         freshRestEndpoints,
         saveModelSettings: modelSettings.save,
@@ -321,12 +322,7 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
     for (const alias of entry.aliases) activeStudioLoads.add(alias);
   }
   const judgeAlias = !offer && judge.judgeBackend && judge.judgeModel ? judge.judgeModel : undefined;
-  const submittedTargets = Object.values(submitted.tasks).flatMap((choices) =>
-    Object.values(choices.seats ?? {}).filter((pick): pick is RunTargetSelection => "harness" in pick),
-  );
-  const pendingTargets = judgeAlias
-    ? [...submittedTargets, { harness: "", providerModelId: judgeAlias }]
-    : submittedTargets;
+  const pendingTargets = judgeAlias ? [...picks, { harness: "", providerModelId: judgeAlias }] : picks;
   const judgeReloadRefusal = judgeAlias && activeStudioLoads.has(judgeAlias) ? STUDIO_RELOAD_REFUSAL : null;
   // Review finding declined (PR 4891): studioLoadRefusal covers seat picks only (same as
   // benchmark-run-launcher.tsx:474 and run-setup.tsx:743). When endpoints is undefined,
@@ -383,9 +379,9 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
       <fieldset disabled={launchLocked} className="contents">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="font-semibold text-text">Team lineup</h3>
-        {!source && !startSh && <Chip tone="accent">Preview only</Chip>}
-        {!startSh && <span className="ml-auto font-mono text-ok" aria-live="polite">
-          {confirmed ? `${confirmed.trials} trial${confirmed.trials === "1" ? "" : "s"}` : "Unconfirmed"}
+        {!destination && !startSh && <Chip tone="accent">Preview only</Chip>}
+        {confirmed && <span className="ml-auto font-mono text-ok" aria-live="polite">
+          {`${confirmed.trials} trial${confirmed.trials === "1" ? "" : "s"}`}
         </span>}
       </div>
       {selection !== teams.length && <p className="mt-2 text-warn">Only the {teams.length} team tasks are included. Select ordinary tasks separately to run them.</p>}
@@ -455,25 +451,27 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
           ...startSh.offer.judge_logins.find((login) => login.credential_id === judge.judgeCredentialId)?.env,
         },
       })}</div> : <div className="mt-3 flex flex-wrap items-end gap-3 border-t border-border pt-3">
+        {!job && <>
         <label className="grid gap-1">Rounds<input className={input + " w-24"} type="number" min={1} value={rounds} onChange={(event) => setRounds(event.target.value)} /></label>
         <label className="grid gap-1">Max concurrent trials<input className={input + " w-32"} type="number" min={1} value={parallel} onChange={(event) => setParallel(event.target.value)} /></label>
-        <Button type="button" variant="primary" disabled={!valid || !!refusal || (current && result.isFetching)}
+        </>}
+        <Button type="button" disabled={!valid || !!refusal || (current && result.isFetching)}
           onClick={() => {
             setReview((n) => n + 1);
             if (current && result.isError) void result.refetch();
             else setSubmitted(body);
-          }}>{current && result.isFetching ? "Preparing preview…" : "Preview trials"}</Button>
-        {!source && <span className="text-muted">Team launches are unavailable here. Preview and download the plan without using credits.</span>}
+          }}>{current && result.isFetching ? "Loading details…" : "Show details"}</Button>
+        {!destination && <span className="text-muted">Team launches are unavailable here. Preview and download the plan without using credits.</span>}
       </div>}
       {review > 0 && confirmed && (
-        <section key={review} aria-label="Trial preview" tabIndex={-1}
+        <section key={review} aria-label="Run details" tabIndex={-1}
           ref={focusReview} className="mt-3 grid gap-3 rounded border border-accent bg-elev p-3">
           <div className="flex flex-wrap items-center gap-3">
-            <h4 className="text-sm font-semibold">Trial preview</h4>
+            <h4 className="text-sm font-semibold">Run details</h4>
             <span className="font-mono text-ok">Total trials · {confirmed.trials}</span>
             <span>Rounds · {submitted.rounds}</span>
             <span>Concurrency · {submitted.concurrency}</span>
-            <Button className="ml-auto" type="button" size="sm" onClick={() => setReview(0)}>Close preview</Button>
+            <Button className="ml-auto" type="button" size="sm" onClick={() => setReview(0)}>Close details</Button>
           </div>
           <p className="break-words text-model">{submitted.judge
             ? ["Judge", judge.judgeBackend, judge.judgeModel, judge.judgeEffort,
@@ -526,10 +524,10 @@ function Planner({ versions, user, children, selection, source, onLaunchingChang
       {!startSh && !valid && <p role="alert" className="mt-2 text-err">Enter positive whole numbers for rounds and concurrency.</p>}
       {!startSh && current && result.error && <p role="alert" className="mt-2 text-err">{result.error.message}</p>}
       </fieldset>
-      {source && <TeamLaunch source={source} user={user} tasks={teams} request={submitted}
-        confirmed={Boolean(confirmed)} onLockChange={setLaunchLocked} onLaunchingChange={onLaunchingChange}
+      {!startSh && destination && <TeamLaunch destination={destination} user={user} tasks={teams} request={body}
+        valid={valid && !refusal} onLockChange={setLaunchLocked} onLaunchingChange={onLaunchingChange}
         launchRefusal={launchRefusal} loadNotices={loadNotices}
-        beforeLaunch={startSh ? undefined : verifyTeamLaunch} />}
+        beforeLaunch={verifyTeamLaunch} />}
     </section>
   );
 }

@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/sta-1704-team-job"
+  at: "2026-12-27T00:33:44.698778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for team lineup, team-harness, /jobs, /run-groups and llms.txt. No changes to campaign, QA, relay, worker, temporal, publishing or review contracts. Did not reread the complete notes."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1704-team-job"
+  at: "2026-12-27T00:33:44.698778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for team lineup, team-harness, /jobs, /run-groups and llms.txt. No changes to campaign, QA, relay, worker, temporal, publishing or review contracts. Did not reread the complete notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1704-team-job"
+  at: "2026-12-27T00:33:44.698778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for team lineup, team-harness, /jobs, /run-groups and llms.txt. No changes to campaign, QA, relay, worker, temporal, publishing or review contracts. Did not reread the complete notes."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1704-team-job"
+  at: "2026-12-27T00:33:44.698778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for team lineup, team-harness, /jobs, /run-groups and llms.txt. No changes to campaign, QA, relay, worker, temporal, publishing or review contracts. Did not reread the complete notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1704-team-job"
+  at: "2026-12-27T00:33:44.698778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for team lineup, team-harness, /jobs, /run-groups and llms.txt. No changes to campaign, QA, relay, worker, temporal, publishing or review contracts. Did not reread the complete notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1704-team-job"
+  at: "2026-12-27T00:33:44.698778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for team lineup, team-harness, /jobs, /run-groups and llms.txt. No changes to campaign, QA, relay, worker, temporal, publishing or review contracts. Did not reread the complete notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1704-team-job"
+  at: "2026-12-27T00:33:44.698778Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for team lineup, team-harness, /jobs, /run-groups and llms.txt. No changes to campaign, QA, relay, worker, temporal, publishing or review contracts. Did not reread the complete notes."

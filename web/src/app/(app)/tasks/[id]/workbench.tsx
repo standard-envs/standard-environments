@@ -262,8 +262,8 @@ export function Workbench({
   const [loggedJob, setLoggedJob] = useState<string>();
   const markLogged = useCallback(() => setLoggedJob(run.job?.id), [run.job?.id]);
   const launch = run.start;
-  /** Start the version's own start.sh; a refused start leaves the setup and its picks open. */
-  const startPackage = useCallback(async (request: RunLaunchRequest) => {
+  /** Start a team or the version's own start.sh; a refused start leaves the setup and its picks open. */
+  const startTask = useCallback(async (request: RunLaunchRequest) => {
     await launch(request);
     setStartShTask(null);
     setConfiguring(false);
@@ -755,11 +755,12 @@ export function Workbench({
               devUserId={identity.userId}
               on={startShPicked}
               onToggle={(on) => setStartShTask(on ? taskId : null)}
-              start={startPackage}
+              start={startTask}
               disabled={runBlocked}
               refusal={taskRunRefusal ?? run.unavailableReason}
             >{(startSh) =>
-            <TeamSetup devUserId={identity.userId} tasks={[task]} startSh={startSh}>
+            <TeamSetup devUserId={identity.userId} tasks={[task]} startSh={startSh}
+              job={{ start: startTask, disabled: runBlocked, refusal: taskRunRefusal ?? run.unavailableReason }}>
               <EmptyRun
                 picker={picker}
                 agentsLoading={agentsLoading}
