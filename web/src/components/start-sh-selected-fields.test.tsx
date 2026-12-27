@@ -18,15 +18,21 @@ import { TeamSetup } from "@/components/team-planner";
 import { TeamSeatPicker } from "@/components/team-seat-picker";
 
 const TASK = "00000000-0000-4000-8000-0000000000a1";
+const ANTH_A = "00000000-0000-4000-8000-0000000000c1";
+const ANTH_B = "00000000-0000-4000-8000-0000000000c2";
 const KEY_A = "00000000-0000-4000-8000-0000000000d1";
 const KEY_B = "00000000-0000-4000-8000-0000000000d2";
 const AGY_PROXY = "00000000-0000-4000-8000-0000000000e1";
+const CLAUDE_SONNET = "claude-sonnet-5";
+const CLAUDE_OPUS = "claude-opus-5-6";
 const FLASH_ID = "deepseek/deepseek-flash";
 const REASONER_ID = "deepseek/deepseek-reasoner";
 const ROUTE_A = "DeepSeek · key A";
 const ROUTE_B = "DeepSeek · key B";
 
 const VAULT: Credential[] = [
+  { id: ANTH_A, label: "anthropic key A", provider: "anthropic", kind: "api_key", usable: true } as Credential,
+  { id: ANTH_B, label: "anthropic key B", provider: "anthropic", kind: "api_key", usable: true } as Credential,
   { id: KEY_A, label: "key A", provider: "deepseek", kind: "api_key", usable: true } as Credential,
   { id: KEY_B, label: "key B", provider: "deepseek", kind: "api_key", usable: true } as Credential,
   { id: AGY_PROXY, label: "agy proxy", provider: "antigravity", kind: "api_proxy", usable: true } as Credential,
@@ -37,6 +43,8 @@ const OFFER: StartEnvOptions = {
   logins: [],
   gateway_seats: ["agent1", "agent2"],
   agent_logins: [
+    { credential_id: ANTH_A, clis: ["claude", "claude-code"] },
+    { credential_id: ANTH_B, clis: ["claude", "claude-code"] },
     { credential_id: KEY_A, clis: ["claude", "claude-code", "pi"], gateway_clis: ["claude", "claude-code", "pi"] },
     { credential_id: KEY_B, clis: ["claude", "claude-code", "pi"], gateway_clis: ["claude", "claude-code", "pi"] },
     { credential_id: AGY_PROXY, clis: ["antigravity-cli"] },
@@ -44,14 +52,16 @@ const OFFER: StartEnvOptions = {
   judge_logins: [],
 };
 
+/** Build a synthetic catalog model row with effort tiers. */
 const mkModel = (id: string, provider = "deepseek", efforts = ["low", "medium", "high"], harbor = id) => ({
   ...model(id), providerModelId: id, harborModelName: harbor, provider, price: null, efforts,
 });
 const BYOK_MODELS = [mkModel(FLASH_ID), mkModel(REASONER_ID)];
-const NATIVE_MODELS = [mkModel("deepseek-flash"), mkModel("deepseek-reasoner")];
+const NATIVE_MODELS = [mkModel(CLAUDE_SONNET, "anthropic"), mkModel(CLAUDE_OPUS, "anthropic")];
 const AGY_BASE = mkModel("gemini-3.8-flash", "antigravity", ["low", "medium", "high"], "antigravity/gemini-3.8-flash");
 const AGY_LOW = mkModel("gemini-3.8-flash-low", "antigravity", ["low"], "antigravity/gemini-3.8-flash-low");
 
+/** Build a BYOK DeepSeek roster entry for the given harness. */
 function makeByok(name = "claude-code", twoKeys = true): AgentRosterEntry {
   const routes = (twoKeys ? [[KEY_A, "key A", BYOK_MODELS], [KEY_B, "key B", BYOK_MODELS]] : [[KEY_A, "key A", BYOK_MODELS]]) as [string, string, typeof BYOK_MODELS][];
   return {
@@ -68,6 +78,7 @@ function makeByok(name = "claude-code", twoKeys = true): AgentRosterEntry {
   };
 }
 
+/** Build a native Anthropic roster entry for Claude Code. */
 function makeNative(opts: { twoCreds?: boolean; satisfying?: boolean; fresh?: boolean; models?: typeof NATIVE_MODELS } = {}): AgentRosterEntry {
   const models = opts.models ?? NATIVE_MODELS;
   const catalog = {
@@ -76,17 +87,18 @@ function makeNative(opts: { twoCreds?: boolean; satisfying?: boolean; fresh?: bo
   };
   return {
     ...makeByok("claude-code", false),
-    credentialProvider: "deepseek", modelRoutes: [], modelCatalog: catalog,
-    satisfyingCredentialId: opts.satisfying ? KEY_A : undefined,
+    credentialProvider: "anthropic", modelRoutes: [], modelCatalog: catalog,
+    satisfyingCredentialId: opts.satisfying ? ANTH_A : undefined,
     satisfyingCredentialSource: opts.satisfying ? "byo_api_key" : undefined,
     credentialChoices: opts.twoCreds ? [
-      { credentialId: KEY_A, label: "key A", kind: "api_key", source: "byo_api_key", preferred: true, modelCatalog: catalog },
-      { credentialId: KEY_B, label: "key B", kind: "api_key", source: "byo_api_key", preferred: false, modelCatalog: catalog },
+      { credentialId: ANTH_A, label: "anthropic key A", kind: "api_key", source: "byo_api_key", preferred: true, modelCatalog: catalog },
+      { credentialId: ANTH_B, label: "anthropic key B", kind: "api_key", source: "byo_api_key", preferred: false, modelCatalog: catalog },
     ] : undefined,
     launchOptions: [{ name: "reasoning_effort", kind: "enum", choices: ["low", "medium", "high"], source: "cli_flag" }],
   };
 }
 
+/** Build a native AGY roster entry with fixed-effort model tiers. */
 function makeAgy(models = [AGY_BASE, AGY_LOW]): AgentRosterEntry {
   return {
     ...openRouterAgent("antigravity-cli", []),
@@ -98,15 +110,19 @@ function makeAgy(models = [AGY_BASE, AGY_LOW]): AgentRosterEntry {
   };
 }
 
-const PLAN = {
+/** Build a two-member package plan with the given default model. */
+const makePlan = (defaultModel: string) => ({
   members: ["agent1", "agent2"].map((name, i) => ({
     name, role: `worker-${i + 1}`, cli: "claude", harnesses: ["claude-code"],
-    model: "deepseek-flash", start: "now", reasoning: "xhigh" as string | null,
+    model: defaultModel, start: "now", reasoning: "xhigh" as string | null,
     own_command: true, model_in_command: true, reasoning_in_command: false,
   })),
   lineups: "1", trials: "1", experiment: "", compute: null, pricing: null,
-};
+});
+const BYOK_PLAN = makePlan("deepseek-flash");
+const NATIVE_PLAN = makePlan(CLAUDE_SONNET);
 
+let activePlan = BYOK_PLAN;
 let roster = selectorRoster([makeByok()]);
 let lastPanelSeats: Choices["seats"] | undefined;
 let lastPanelRefusal: string | null = null;
@@ -127,6 +143,7 @@ vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => ({}) }));
 
 beforeEach(() => {
   installFakeEventSource();
+  activePlan = BYOK_PLAN;
   roster = selectorRoster([makeByok()]);
   lastPanelSeats = undefined;
   lastPanelRefusal = null;
@@ -138,7 +155,7 @@ beforeEach(() => {
     if (u.endsWith("/start-env")) return Response.json(OFFER);
     if (u.endsWith("/tasks/team-plans")) {
       planPosts.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
-      return Response.json({ tasks: { [TASK]: PLAN }, trials: "1" });
+      return Response.json({ tasks: { [TASK]: activePlan }, trials: "1" });
     }
     if (u.endsWith(`/tasks/${TASK}`)) return Response.json({ task_id: TASK });
     if (u.endsWith("/jobs") && init?.method === "POST") {
@@ -151,6 +168,7 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+/** Render `StartShSetup` wrapping `TeamSetup` and record the latest panel state. */
 function Page() {
   const [on, setOn] = useState(false);
   return (
@@ -167,12 +185,14 @@ function Page() {
   );
 }
 
+/** Mount `Page` and optionally enable package `start.sh` mode. */
 async function openStartSh(toggleOn = true) {
   render(<Page />, { wrapper: liveWrapper().Wrapper });
   await screen.findByRole("region", { name: "Team lineup" });
   if (toggleOn) await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
 }
 
+/** Select a model through the rendered native `<select>` or combobox control. */
 async function pickModel(harness: string, modelId: string) {
   const el = await screen.findByRole("combobox", { name: `${harness} model` });
   if (el.tagName === "SELECT") await userEvent.selectOptions(el, modelId);
@@ -182,6 +202,7 @@ async function pickModel(harness: string, modelId: string) {
   }
 }
 
+/** Assert Run is enabled, click it, and serialize the actual `start` callback request. */
 async function captureEnabledSubmit() {
   const btn = screen.getByRole("button", { name: "▸ Run start.sh" });
   await act(async () => { await Promise.resolve(); });
@@ -213,11 +234,13 @@ async function captureEnabledSubmit() {
   };
 }
 
+/** Assert Run is disabled and clicking it does not invoke the `start` callback. */
 async function captureDisabledState() {
   const btn = screen.getByRole("button", { name: "▸ Run start.sh" });
   await act(async () => { await Promise.resolve(); });
   const callsBefore = start.mock.calls.length;
   expect(btn).toBeDisabled();
+  await userEvent.click(btn);
   expect(start).toHaveBeenCalledTimes(callsBefore);
   return {
     enabled: false as const,
@@ -260,7 +283,8 @@ it("M3a/M3b BYOK & model-switch drop stale reasoning while keeping wireLineup id
   expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
 });
 
-it("M4a/M4b native & clearing effort preserves deliberate model", async () => {
+it("M4a/M4b native Anthropic & clearing effort preserves deliberate model", async () => {
+  activePlan = NATIVE_PLAN;
   roster = selectorRoster([makeNative()]);
   await openStartSh();
   await userEvent.click(screen.getByLabelText("Configure agent1"));
@@ -272,8 +296,8 @@ it("M4a/M4b native & clearing effort preserves deliberate model", async () => {
   await openStartSh();
   await userEvent.click(screen.getByLabelText("Configure agent1"));
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "claude-code");
-  await pickModel("claude-code", "deepseek-reasoner");
-  await pickModel("claude-code", "deepseek-flash");
+  await pickModel("claude-code", CLAUDE_OPUS);
+  await pickModel("claude-code", CLAUDE_SONNET);
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
   const m4b = await captureEnabledSubmit();
 
@@ -286,12 +310,13 @@ it("M4a/M4b native & clearing effort preserves deliberate model", async () => {
 });
 
 it("A1/A2 preserve deliberate picks made before toggling start.sh ON without extra plan requests or selectedFields in query", async () => {
+  activePlan = NATIVE_PLAN;
   roster = selectorRoster([makeNative({ twoCreds: true, satisfying: true })]);
   await openStartSh(false);
   const initialPlanCalls = planPosts.length;
   await userEvent.click(screen.getByLabelText("Configure agent1"));
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "claude-code");
-  await pickModel("claude-code", "deepseek-reasoner");
+  await pickModel("claude-code", CLAUDE_OPUS);
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
   expect(planPosts.length).toBe(initialPlanCalls);
   expect(JSON.stringify(planPosts)).not.toContain("selected");
@@ -299,6 +324,7 @@ it("A1/A2 preserve deliberate picks made before toggling start.sh ON without ext
   expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
 
   cleanup();
+  activePlan = BYOK_PLAN;
   roster = selectorRoster([makeByok()]);
   await openStartSh(false);
   await userEvent.click(screen.getByLabelText("Configure agent1"));
@@ -311,24 +337,26 @@ it("A1/A2 preserve deliberate picks made before toggling start.sh ON without ext
 });
 
 it("B1/B2/B3 retain markers only when exact model/effort is kept, and drop them on fallback or real reset", async () => {
+  activePlan = NATIVE_PLAN;
   roster = selectorRoster([makeNative({ twoCreds: true, satisfying: true })]);
   await openStartSh();
   await userEvent.click(screen.getByLabelText("Configure agent1"));
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "claude-code");
-  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), KEY_A);
-  await pickModel("claude-code", "deepseek-reasoner");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), ANTH_A);
+  await pickModel("claude-code", CLAUDE_OPUS);
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
-  // B1: native KEY_A -> KEY_B retains exact model and effort.
-  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), KEY_B);
-  await waitFor(() => expect(screen.getByRole("combobox", { name: "claude-code route" })).toHaveValue(KEY_B));
+  // B1: native ANTH_A -> ANTH_B retains exact Claude model and effort.
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), ANTH_B);
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "claude-code route" })).toHaveValue(ANTH_B));
   expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
-  // B2: native KEY_B -> Task default retains exact model and effort.
+  // B2: native ANTH_B -> Task default retains exact Claude model and effort.
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), "unpicked");
   await waitFor(() => expect(screen.getByRole("combobox", { name: "claude-code route" })).toHaveValue("unpicked"));
   expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
 
   // B3: BYOK KEY_A -> KEY_B retains exact model, genuinely resets effort (Run disabled until effort picked).
   cleanup();
+  activePlan = BYOK_PLAN;
   roster = selectorRoster([makeByok()]);
   await openStartSh();
   await userEvent.click(screen.getByLabelText("Configure agent1"));
@@ -345,7 +373,7 @@ it("B1/B2/B3 retain markers only when exact model/effort is kept, and drop them 
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
   expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
 
-  // Fallback replacement on native->BYOK and native->native switch must NOT retain "model".
+  // Fallback replacement on native->BYOK and BYOK->native switch must NOT retain "model".
   const onlyFlash = makeByok("claude-code", true);
   const keyBRouteFallback = {
     ...onlyFlash.modelRoutes![1]!,
@@ -353,23 +381,23 @@ it("B1/B2/B3 retain markers only when exact model/effort is kept, and drop them 
   };
   const fallbackByok = targetForByokRoute(
     { ...onlyFlash, modelRoutes: [onlyFlash.modelRoutes![0]!, keyBRouteFallback] },
-    { harness: "claude-code", providerModelId: "deepseek-reasoner", selectedFields: ["model", "reasoning"] },
+    { harness: "claude-code", providerModelId: CLAUDE_OPUS, selectedFields: ["model", "reasoning"] },
     keyBRouteFallback,
   );
   expect(fallbackByok.providerModelId).toBe(FLASH_ID);
   expect(fallbackByok.selectedFields).toBeUndefined();
 
   const nativeOther = makeNative({ twoCreds: true, satisfying: true });
-  const credBOnlyFlash = {
+  const credBOnlySonnet = {
     ...nativeOther.credentialChoices![1]!,
-    modelCatalog: { state: "credential_derived" as const, freshness: "fresh" as const, userListed: true, choices: ["deepseek-flash"], models: [mkModel("deepseek-flash")] },
+    modelCatalog: { state: "credential_derived" as const, freshness: "fresh" as const, userListed: true, choices: [CLAUDE_SONNET], models: [mkModel(CLAUDE_SONNET, "anthropic")] },
   };
   const fallbackNative = targetForCredential(
-    { ...nativeOther, credentialChoices: [nativeOther.credentialChoices![0]!, credBOnlyFlash] },
+    { ...nativeOther, credentialChoices: [nativeOther.credentialChoices![0]!, credBOnlySonnet] },
     { harness: "claude-code", providerModelId: REASONER_ID, gateway: "litellm", credentialId: KEY_A, options: { reasoning_effort: "high" }, selectedFields: ["model", "reasoning"] },
     VAULT[1],
   );
-  expect(fallbackNative.providerModelId).toBe("deepseek-flash");
+  expect(fallbackNative.providerModelId).toBe(CLAUDE_SONNET);
   expect(fallbackNative.selectedFields).toBeUndefined();
 });
 
@@ -445,10 +473,11 @@ it("keeps AGY fixed effort unmarked, drops orphan markers, and keeps ordinary mo
   roster = selectorRoster([makeAgy([])]);
   const change = vi.fn<(pick?: SeatPick) => void>();
   const first: RunTargetSelection = { harness: "antigravity-cli", providerModelId: AGY_LOW.providerModelId, credentialId: AGY_PROXY, credentialSource: "byo_api_key" };
+  /** Hold AGY seat pick state across re-renders. */
   function AgySeat() {
     const [pick, setPick] = useState<SeatPick | undefined>(first);
     return <TeamSeatPicker user="me" credentials={VAULT} endpoints={[]} vaultError={false} pick={pick}
-      startSh={{ seat: PLAN.members[0], offer: OFFER }} change={(next) => { change(next); setPick(next); }} />;
+      startSh={{ seat: NATIVE_PLAN.members[0], offer: OFFER }} change={(next) => { change(next); setPick(next); }} />;
   }
   const { rerender } = render(<AgySeat />, { wrapper: liveWrapper().Wrapper });
   roster = selectorRoster([makeAgy()]);
@@ -462,25 +491,26 @@ it("keeps AGY fixed effort unmarked, drops orphan markers, and keeps ordinary mo
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "antigravity-cli model" }), AGY_LOW.providerModelId);
   expect((change.mock.lastCall?.[0] as RunTargetSelection).selectedFields).toEqual(["model"]);
 
-  const orphan = startShChoices({ seats: { agent1: { harness: "claude-code", selectedFields: ["model", "reasoning"] } } }, PLAN.members, OFFER, VAULT);
+  const orphan = startShChoices({ seats: { agent1: { harness: "claude-code", selectedFields: ["model", "reasoning"] } } }, NATIVE_PLAN.members, OFFER, VAULT);
   expect(startShSelectedFields(orphan.seats)).toBeUndefined();
 
   // Standalone ordinary TeamSeatPicker emits zero selectedFields; ordinary startRun omits start_sh.
   cleanup();
   roster = selectorRoster([makeNative()]);
   const ordChange = vi.fn<(pick?: SeatPick) => void>();
+  /** Hold ordinary native seat pick state across re-renders. */
   function OrdinarySeat() {
-    const [pick, setPick] = useState<SeatPick | undefined>({ harness: "claude-code", providerModelId: "deepseek-flash" });
+    const [pick, setPick] = useState<SeatPick | undefined>({ harness: "claude-code", providerModelId: CLAUDE_SONNET });
     return <TeamSeatPicker user="me" credentials={VAULT} endpoints={[]} vaultError={false} pick={pick} change={(next) => { ordChange(next); setPick(next); }} />;
   }
   render(<OrdinarySeat />, { wrapper: liveWrapper().Wrapper });
-  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code model" }), "deepseek-reasoner");
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code model" }), CLAUDE_OPUS);
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
   expect(ordChange.mock.lastCall?.[0]).not.toHaveProperty("selectedFields");
 
-  await startRun({ taskId: TASK, agent: "team-harness", sandbox: "gcpbatch", startArgs: [], teamSeats: { agent1: { harness: "claude-code", providerModelId: "deepseek-reasoner", options: { reasoning_effort: "high" }, selectedFields: ["model", "reasoning"] } } });
+  await startRun({ taskId: TASK, agent: "team-harness", sandbox: "gcpbatch", startArgs: [], teamSeats: { agent1: { harness: "claude-code", providerModelId: CLAUDE_OPUS, options: { reasoning_effort: "high" }, selectedFields: ["model", "reasoning"] } } });
   expect(capturedPosts.at(-1)?.start_sh).toEqual({ args: [], literal_args: true, selected_fields: { agent1: ["model", "reasoning"] } });
 
-  await startRun({ taskId: TASK, agent: "team-harness", sandbox: "gcpbatch", teamSeats: { agent1: { harness: "claude-code", providerModelId: "deepseek-reasoner", options: { reasoning_effort: "high" }, selectedFields: ["model", "reasoning"] } } });
+  await startRun({ taskId: TASK, agent: "team-harness", sandbox: "gcpbatch", teamSeats: { agent1: { harness: "claude-code", providerModelId: CLAUDE_OPUS, options: { reasoning_effort: "high" }, selectedFields: ["model", "reasoning"] } } });
   expect(capturedPosts.at(-1)).not.toHaveProperty("start_sh");
 });
