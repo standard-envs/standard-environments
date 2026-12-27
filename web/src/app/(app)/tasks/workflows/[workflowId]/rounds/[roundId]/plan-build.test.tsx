@@ -271,13 +271,13 @@ it("says why a build was not published, and offers its patch only where one is k
   const made = app({ status: "not_published", steps: ["done", "done", "skipped"], pull: { state: "not_published", url: null, files: [".github/workflows/ci.yml"] } });
   const build = await card();
   expect(screen.getByText("Not published")).toBeInTheDocument();
-  expect(within(build).getByText("It changes workflow files, which the app may not push. Nothing was pushed.")).toBeInTheDocument();
+  expect(within(build).getByText("It changes workflow files, which the app may not push. The final build was not pushed.")).toBeInTheDocument();
   expect(within(build).getByText(".github/workflows/ci.yml")).toBeInTheDocument();
   expect(within(build).queryByRole("button", { name: "Download the change" })).toBeNull();
 
   made.doc = roundDoc({ status: "not_published", steps: ["done", "done", "skipped"], pull: { state: "not_published", url: null, files: [] }, kept: { branch: true, patch: true } });
   await notice(made);
-  expect(await within(build).findByText("Workflow files changed in the repository since the build, and the app may not push them. Nothing was pushed.")).toBeInTheDocument();
+  expect(await within(build).findByText("Workflow files changed in the repository since the build, and the app may not push them. The final build was not pushed.")).toBeInTheDocument();
 
   await userEvent.click(within(build).getByRole("button", { name: "Download the change" }));
   await waitFor(() => expect(saveBlob).toHaveBeenCalledWith(`${ROUND}.patch`, expect.anything()));

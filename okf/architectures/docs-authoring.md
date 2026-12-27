@@ -345,9 +345,13 @@ version and see its filename and UTF-8 byte count (STA-1713).
 It identifies the original repository, subfolder and short commit on the plan page (STA-1641).
 It directs workflow owners to Settings → Repositories to check GitHub App access
 for repository failures and explains that shared readers see the failure message alone (STA-1714).
-Its build paragraph (`tasks-agent-traces-plan-page-build-p`, STA-1401) covers
+Its build paragraph (`tasks-agent-traces-plan-page-build-p`, STA-1401, updated in STA-1746) covers
 the steps and pull request above an approved plan, when GitHub is asked about it, the owner's
-retry buttons, what Not published means and the change's download. Its eval paragraph
+retry buttons, Not published scoping refusal to the final build, and the change's download.
+Its recovery paragraph (`tasks-agent-traces-plan-page-recovery-p`, STA-1746) explains how to
+find best-effort hosted recovery branches (`trace-to-skill/recover-<Plan ID>-`) using the
+round's Plan ID, noting they stay in the linked repository without auto-merging and are
+separate from the final pull request. Its eval paragraph
 (`tasks-agent-traces-plan-page-eval-p`, STA-1399) covers the card's Make an eval, what the eval form
 asks, what each role starts on, when Start eval stays off and what an eval costs.
 Its subsection "The master plan" (`tasks-agent-traces-master`, STA-1402, updated in STA-1725) shows only
