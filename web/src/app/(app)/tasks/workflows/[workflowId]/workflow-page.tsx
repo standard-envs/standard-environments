@@ -13,7 +13,7 @@ import { WorkflowDownloadButton } from "@/components/workflow-download";
 import { hideable, HideOffLanes, isOn } from "@/components/workflow-lane-controls";
 import { WorkflowLaneRow } from "@/components/workflow-lane-row";
 import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
-import { Failure, UNAVAILABLE, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
+import { Failure, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import type { WorkflowRecords } from "@/data/refinement-client";
@@ -27,6 +27,7 @@ import { workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow
 import { CustomRefinements } from "./custom-refinements";
 import { MasterPlan } from "./master-plan";
 import { WorkflowEvents } from "./workflow-events";
+import { WorkflowTracker } from "./workflow-tracker";
 
 /** A page of one workflow: *children* once its folder is read, or why there is no page. */
 export function WorkflowFolder({ workflowId, requireRefinement = true, children }: {
@@ -176,9 +177,10 @@ function RefinedLanes({ workflowId, userId, owned, refinement, groups }: {
       {held ? (
         <WorkflowRefinementLine refinement={{ records: held, stale: records.isError, retry }} />
       ) : records.isError ? (
-        <Failure text={UNAVAILABLE} onRetry={retry} />
+        <Failure text={records.failureText} onRetry={retry} />
       ) : null}
       <CustomRefinements workflowId={workflowId} userId={userId} owned={owned} refinement={refinement} />
+      {held ? <WorkflowTracker workflowId={workflowId} records={held} /> : null}
       {/* Records the list card cached hold no runs or rounds, so no lane's full status is read from them. */}
       <LaneList
         workflowId={workflowId}

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { LoopSettingsCard } from "@/components/loop-settings";
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
-import { Failure, UNAVAILABLE, useWorkflowRecords } from "@/components/workflow-refinement";
+import { Failure, useWorkflowRecords } from "@/components/workflow-refinement";
 import { useRunPages } from "@/components/workflow-runs";
 import type { WorkflowRecords } from "@/data/refinement-client";
 import { repositoryForLane } from "@/data/traces-client";
@@ -98,7 +98,7 @@ function RefinedLaneRuns({
   const retry = () => void records.refetch();
   return (
     <>
-      {records.isError ? <Failure text={UNAVAILABLE} onRetry={retry} /> : null}
+      {records.isError ? <Failure text={records.failureText} onRetry={retry} /> : null}
       <LaneRunList
         workflowId={workflowId}
         lane={lane}

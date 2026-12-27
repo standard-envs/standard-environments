@@ -17,6 +17,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1641"
   - "https://linear.app/standard-environments/issue/STA-1651"
   - "https://linear.app/standard-environments/issue/STA-1653"
+  - "https://linear.app/standard-environments/issue/STA-1652"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -96,6 +97,12 @@ access before sending a card-list notice on the existing stream (decisions 2–3
 round document for the plan page's saved details and report index. The service
 selects the display text and supplies counts when the newest version has visible
 text (decisions 2–3).
+
+[STA-1652](https://linear.app/standard-environments/issue/STA-1652) draws Saved rounds
+on the workflow's Runs view from the service's tracker selection in the signed detail.
+The app groups the supplied rows by viewer-local date and keeps their service order.
+It reads lanes separately and refreshes the tracker through the existing refinement
+notice (decisions 2–3). Live traces still load on the run page.
 
 ## Context
 

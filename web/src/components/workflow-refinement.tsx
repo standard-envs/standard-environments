@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
@@ -16,8 +16,10 @@ import {
   type WorkflowRecords,
 } from "@/data/refinement-client";
 import { DatasetRequestError } from "@/data/dataset-client";
+import { accessFailure } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 export const UNAVAILABLE = "Refinement is unavailable. Try again later.";
 const STALE = "Could not refresh refinement results.";
@@ -88,16 +90,38 @@ async function readWorkflow(workflowId: string, signal: AbortSignal): Promise<Wo
   return recordsOf([await fetchWorkflowRefinement(workflowId, signal)], workflowId);
 }
 
+/** The shared workflow detail cache, with refused records hidden until an authorized read succeeds. */
+function useWorkflowDetail(
+  key: ReturnType<typeof refinementKeys.workflow>,
+  starts: boolean | null,
+  options: Pick<UseQueryOptions<WorkflowRecords>, "enabled" | "initialData" | "initialDataUpdatedAt" | "staleTime">,
+) {
+  const client = useQueryClient();
+  useObserveQueryRefusals();
+  const refused = keyRefusal(client, key);
+  const one = useQuery({
+    ...options,
+    queryKey: key,
+    queryFn: ({ signal }) => readWorkflow(key[2], signal),
+    select: starts ? undefined : withoutStarts,
+    notifyOnChangeProps: refused ? "all" : undefined,
+  });
+  const refusal = accessFailure(one.error) ? one.error : refused;
+  const failed = refusal !== undefined || one.isError;
+  let failureText = UNAVAILABLE;
+  if (refusal instanceof DatasetRequestError) {
+    failureText = refusal.status === 404 ? "Refinement results were not found." : "You don't have access to these refinement results.";
+  }
+  return { data: refusal === undefined ? one.data : undefined, isError: failed, failureText, refetch: one.refetch };
+}
+
 /** The records of one workflow, seeded from the list and re-read on its own notices; null until there are some. */
 export function useWorkflowRefinement(workflowId: string, userId: string, setUp: boolean): WorkflowRefinement | null {
   const list = useRefinementList(userId, setUp);
   const seed = list.data && recordsOf(list.data, workflowId);
   const key = refinementKeys.workflow(userId, workflowId);
   const starts = useSwitchedOn("workflow-refinement", setUp);
-  const one = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => readWorkflow(workflowId, signal),
-    select: starts ? undefined : withoutStarts,
+  const one = useWorkflowDetail(key, starts, {
     enabled: setUp && seed !== undefined,
     initialData: seed,
     initialDataUpdatedAt: list.dataUpdatedAt,
@@ -113,10 +137,7 @@ export function useWorkflowRefinement(workflowId: string, userId: string, setUp:
 export function useWorkflowRecords(workflowId: string, userId: string) {
   const key = refinementKeys.workflow(userId, workflowId);
   const starts = useSwitchedOn("workflow-refinement");
-  const one = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => readWorkflow(workflowId, signal),
-    select: starts ? undefined : withoutStarts,
+  const one = useWorkflowDetail(key, starts, {
     // The list card may have cached the workflow with no runs or rounds, which this page shows.
     // Review note: Infinity leaves no return visit stale. The page subscribes anew, and a newly ready stream
     // re-reads what it newly hears (LiveEvents.onReady; the test "on coming back").

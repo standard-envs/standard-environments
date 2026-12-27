@@ -1548,6 +1548,26 @@ the owner gets controls. "Hide the lanes that are off" keeps a lane with a run s
 going, a round still working or a plan waiting for review, and hides nothing before the
 rounds are read. While the service does not answer, no lane reads off and the runs stay.
 
+### Saved rounds on a workflow (STA-1652)
+
+On the workflow's Runs view, `RefinedLanes` passes the existing detail records to
+`WorkflowTracker` without waiting for the app's lane query. `resolvedTrackerOf` supplies the
+rows in service order. The card groups consecutive `at` dates in the viewer's time zone, with
+an Undated group for null times. Run saved uses the matched run's `runSavedAt`. The round kind
+identifies a master. Each row uses its round status, safe stages and failure summary, the
+supplied phase, the existing plan route and the filtered tracker PR URL when present.
+
+An omitted tracker leaves the card absent. A supplied empty tracker shows No rounds to show.
+Hide off applies to the separate lane list. The Master plan card keeps its controls and
+history. Shared viewers can read the tracker, which has links and no action controls.
+
+`useWorkflowDetail` masks the exact viewer and workflow's cached signed records after a
+401, 403 or 404, including on the workflow list, the workflow page and the lane run list.
+A later temporary failure or cache seed cannot lift the refusal. A successful detail read
+restores access. A temporary failure without a refusal keeps any held records. The
+existing `refinement:<id>` notice refreshes the detail independently of the app's stored
+lanes and runs.
+
 ## Live workflow runs (STA-1139)
 
 A workflow is a trace folder: its id is the `folder_id`. A user's own agents send their

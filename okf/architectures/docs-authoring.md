@@ -364,6 +364,9 @@ The API names paragraph (`tasks-agent-traces-loop-settings-api-names`, STA-1634)
 the workflow scope for reads and saves, the lane name rule and the setting path format.
 The direct links paragraph (`tasks-agent-traces-loop-settings-links-p`, STA-1650) covers
 empty, repeated, whitespace-only and padded `?lane=` links and encoding examples for spaces, `+` and `%2F`.
+The Saved rounds subsection (`tasks-agent-traces-saved-rounds`, STA-1652) explains
+the workflow's local date groups, saved-run times, plan and pull request links, and
+what shared access, an empty selection, or a failed refresh shows.
 Its subsection "A workflow's event log" (`tasks-agent-traces-event-log`, STA-1421) shows only
 where the refinement service is turned on. It covers the Runs and Event log views, which calls
 write an event and which do not, each line a row can show, the search by run, outcome and days,
