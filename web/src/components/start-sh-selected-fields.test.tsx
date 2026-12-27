@@ -182,21 +182,47 @@ async function pickModel(harness: string, modelId: string) {
   }
 }
 
-async function captureRun() {
+async function captureEnabledSubmit() {
   const btn = screen.getByRole("button", { name: "▸ Run start.sh" });
   await act(async () => { await Promise.resolve(); });
-  let teamSeats = lastPanelSeats;
-  if (!btn.hasAttribute("disabled")) {
-    await userEvent.click(btn);
-    teamSeats = start.mock.lastCall?.[0]?.teamSeats as Choices["seats"] | undefined;
-  }
-  await startRun({ taskId: TASK, agent: "team-harness", sandbox: "gcpbatch", startEnv: {}, teamSeats });
+  expect(btn).toBeEnabled();
+  const callsBefore = start.mock.calls.length;
+  await userEvent.click(btn);
+  expect(start).toHaveBeenCalledTimes(callsBefore + 1);
+  const startArg = start.mock.lastCall![0] as {
+    selection: string; sandbox: "gcpbatch"; startEnv: Record<string, never>;
+    startArgs?: readonly string[]; teamSeats?: Choices["seats"];
+  };
+  await startRun({
+    taskId: TASK,
+    agent: startArg.selection,
+    sandbox: startArg.sandbox,
+    startEnv: startArg.startEnv,
+    ...(startArg.startArgs !== undefined ? { startArgs: startArg.startArgs } : {}),
+    ...(startArg.teamSeats ? { teamSeats: startArg.teamSeats } : {}),
+  });
   const post = capturedPosts.at(-1)!;
   return {
-    teamSeats,
-    wire: teamSeats ? wireLineup(teamSeats) : undefined,
+    enabled: true as const,
+    startArg,
+    teamSeats: startArg.teamSeats,
+    wire: startArg.teamSeats ? wireLineup(startArg.teamSeats) : undefined,
+    rawPost: post,
     postStartSh: post.start_sh as Record<string, unknown> | undefined,
     postTeamLineup: post.team_lineup as Record<string, unknown> | undefined,
+  };
+}
+
+async function captureDisabledState() {
+  const btn = screen.getByRole("button", { name: "▸ Run start.sh" });
+  await act(async () => { await Promise.resolve(); });
+  const callsBefore = start.mock.calls.length;
+  expect(btn).toBeDisabled();
+  expect(start).toHaveBeenCalledTimes(callsBefore);
+  return {
+    enabled: false as const,
+    refusal: lastPanelRefusal,
+    panelSeats: lastPanelSeats,
   };
 }
 
@@ -206,7 +232,7 @@ it("M3a/M3b BYOK & model-switch drop stale reasoning while keeping wireLineup id
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "claude-code");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), ROUTE_A);
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
-  const m3a = await captureRun();
+  const m3a = await captureEnabledSubmit();
 
   cleanup();
   await openStartSh();
@@ -216,7 +242,7 @@ it("M3a/M3b BYOK & model-switch drop stale reasoning while keeping wireLineup id
   await pickModel("claude-code", REASONER_ID);
   await pickModel("claude-code", FLASH_ID);
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
-  const m3b = await captureRun();
+  const m3b = await captureEnabledSubmit();
 
   expect(m3a.wire).toEqual(m3b.wire);
   expect(m3a.postTeamLineup).toEqual(m3b.postTeamLineup);
@@ -224,10 +250,14 @@ it("M3a/M3b BYOK & model-switch drop stale reasoning while keeping wireLineup id
   expect(m3b.postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
   expect(JSON.stringify(m3b.postTeamLineup)).not.toContain("selected");
 
+  // Switching gateway model drops effort, so Run stays disabled until an effort is re-picked.
   await pickModel("claude-code", REASONER_ID);
-  const switched = await captureRun();
-  expect((switched.teamSeats?.agent1 as RunTargetSelection).options).toBeUndefined();
-  expect(switched.postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model"] } });
+  const switched = await captureDisabledState();
+  expect(switched.refusal).toMatch(/reasoning_effort/i);
+  expect((switched.panelSeats?.agent1 as RunTargetSelection).options).toBeUndefined();
+  expect((switched.panelSeats?.agent1 as RunTargetSelection).selectedFields).toEqual(["model"]);
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
+  expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
 });
 
 it("M4a/M4b native & clearing effort preserves deliberate model", async () => {
@@ -236,7 +266,7 @@ it("M4a/M4b native & clearing effort preserves deliberate model", async () => {
   await userEvent.click(screen.getByLabelText("Configure agent1"));
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "claude-code");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
-  const m4a = await captureRun();
+  const m4a = await captureEnabledSubmit();
 
   cleanup();
   await openStartSh();
@@ -245,14 +275,14 @@ it("M4a/M4b native & clearing effort preserves deliberate model", async () => {
   await pickModel("claude-code", "deepseek-reasoner");
   await pickModel("claude-code", "deepseek-flash");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
-  const m4b = await captureRun();
+  const m4b = await captureEnabledSubmit();
 
   expect(m4a.wire).toEqual(m4b.wire);
   expect(m4a.postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["reasoning"] } });
   expect(m4b.postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
 
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "");
-  expect((await captureRun()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model"] } });
+  expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model"] } });
 });
 
 it("A1/A2 preserve deliberate picks made before toggling start.sh ON without extra plan requests or selectedFields in query", async () => {
@@ -266,7 +296,7 @@ it("A1/A2 preserve deliberate picks made before toggling start.sh ON without ext
   expect(planPosts.length).toBe(initialPlanCalls);
   expect(JSON.stringify(planPosts)).not.toContain("selected");
   await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
-  expect((await captureRun()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
+  expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
 
   cleanup();
   roster = selectorRoster([makeByok()]);
@@ -277,7 +307,7 @@ it("A1/A2 preserve deliberate picks made before toggling start.sh ON without ext
   await pickModel("claude-code", REASONER_ID);
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
   await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
-  expect((await captureRun()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
+  expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
 });
 
 it("B1/B2/B3 retain markers only when exact model/effort is kept, and drop them on fallback or real reset", async () => {
@@ -291,13 +321,13 @@ it("B1/B2/B3 retain markers only when exact model/effort is kept, and drop them 
   // B1: native KEY_A -> KEY_B retains exact model and effort.
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), KEY_B);
   await waitFor(() => expect(screen.getByRole("combobox", { name: "claude-code route" })).toHaveValue(KEY_B));
-  expect((await captureRun()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
+  expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
   // B2: native KEY_B -> Task default retains exact model and effort.
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), "unpicked");
   await waitFor(() => expect(screen.getByRole("combobox", { name: "claude-code route" })).toHaveValue("unpicked"));
-  expect((await captureRun()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
+  expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
 
-  // B3: BYOK KEY_A -> KEY_B retains exact model, genuinely resets effort.
+  // B3: BYOK KEY_A -> KEY_B retains exact model, genuinely resets effort (Run disabled until effort picked).
   cleanup();
   roster = selectorRoster([makeByok()]);
   await openStartSh();
@@ -308,9 +338,12 @@ it("B1/B2/B3 retain markers only when exact model/effort is kept, and drop them 
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), ROUTE_B);
   await waitFor(() => expect(screen.getByRole("combobox", { name: "claude-code route" })).toHaveValue(`byok:${KEY_B}`));
-  const b3 = await captureRun();
-  expect((b3.teamSeats?.agent1 as RunTargetSelection).options).toBeUndefined();
-  expect(b3.postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model"] } });
+  const b3Disabled = await captureDisabledState();
+  expect(b3Disabled.refusal).toMatch(/reasoning_effort/i);
+  expect((b3Disabled.panelSeats?.agent1 as RunTargetSelection).options).toBeUndefined();
+  expect((b3Disabled.panelSeats?.agent1 as RunTargetSelection).selectedFields).toEqual(["model"]);
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code reasoning effort" }), "high");
+  expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent1: ["model", "reasoning"] } });
 
   // Fallback replacement on native->BYOK and native->native switch must NOT retain "model".
   const onlyFlash = makeByok("claude-code", true);
@@ -342,12 +375,12 @@ it("B1/B2/B3 retain markers only when exact model/effort is kept, and drop them 
 
 it("keeps markers absent on untouched, cred-only, autofill, late native listing, and clears on real resets", async () => {
   await openStartSh();
-  expect((await captureRun()).postStartSh).toEqual({ env: {} });
+  expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {} });
 
   await userEvent.click(screen.getByLabelText("Configure agent1"));
   await userEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Credential" }), KEY_A);
-  expect((await captureRun()).postStartSh).toEqual({ env: {} });
+  expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {} });
 
   cleanup();
   await openStartSh();
@@ -355,7 +388,9 @@ it("keeps markers absent on untouched, cred-only, autofill, late native listing,
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "claude-code");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), ROUTE_A);
   await waitFor(() => expect(lastPanelRefusal).toMatch(/reasoning_effort/));
-  expect((await captureRun()).postStartSh).toEqual({ env: {} });
+  const autofillDisabled = await captureDisabledState();
+  expect(autofillDisabled.refusal).toMatch(/reasoning_effort/);
+  expect((autofillDisabled.panelSeats?.agent1 as RunTargetSelection).selectedFields).toBeUndefined();
 
   // Late native targetsOnListedModels autofill must not mark "model".
   cleanup();
@@ -390,18 +425,20 @@ it("keeps markers absent on untouched, cred-only, autofill, late native listing,
   }
   await userEvent.click(screen.getByLabelText("Configure agent1"));
   await userEvent.click(screen.getByRole("button", { name: "Use task default" }));
-  expect((await captureRun()).postStartSh).toEqual({ env: {}, selected_fields: { agent2: ["model", "reasoning"] } });
+  expect((await captureEnabledSubmit()).postStartSh).toEqual({ env: {}, selected_fields: { agent2: ["model", "reasoning"] } });
 
   await userEvent.click(screen.getByLabelText("Configure agent2"));
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), "Task default");
-  const resetByok = await captureRun();
+  const resetByok = await captureEnabledSubmit();
   expect(resetByok.teamSeats?.agent2).toEqual({ harness: "claude-code" });
   expect(resetByok.postStartSh).toEqual({ env: {} });
 
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "claude-code route" }), ROUTE_A);
   await pickModel("claude-code", REASONER_ID);
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "pi");
-  expect((await captureRun()).postStartSh).toEqual({ env: {} });
+  const switchedPi = await captureDisabledState();
+  expect(switchedPi.refusal).toMatch(/needs a reasoning effort/i);
+  expect((switchedPi.panelSeats?.agent2 as RunTargetSelection).selectedFields).toBeUndefined();
 });
 
 it("keeps AGY fixed effort unmarked, drops orphan markers, and keeps ordinary mode unchanged", async () => {

@@ -1,0 +1,42 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent6/sta-1683-pick-integrated"
+  at: "2026-12-27T09:52:26.695297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for selectedFields, selected_fields, startShBody, start_sh, startShChoices, trackSelectionIntent, and TeamSeatPicker (zero matches); notes were not re-read in full."
+  details: "Package-only selectedFields intent tracking and start_sh.selected_fields serialization; ordinary runs, query keys, identity, and wireLineup unchanged."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent6/sta-1683-pick-integrated"
+  at: "2026-12-27T09:52:26.695297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for selectedFields, selected_fields, startShBody, start_sh, startShChoices, trackSelectionIntent, and TeamSeatPicker (zero matches); notes were not re-read in full."
+  details: "Package-only selectedFields intent tracking and start_sh.selected_fields serialization; ordinary runs, query keys, identity, and wireLineup unchanged."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "agent6/sta-1683-pick-integrated"
+  at: "2026-12-27T09:52:26.695297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for selectedFields, selected_fields, startShBody, start_sh, startShChoices, trackSelectionIntent, and TeamSeatPicker (zero matches); notes were not re-read in full."
+  details: "Package-only selectedFields intent tracking and start_sh.selected_fields serialization; ordinary runs, query keys, identity, and wireLineup unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "agent6/sta-1683-pick-integrated"
+  at: "2026-12-27T09:52:26.695297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for selectedFields, selected_fields, startShBody, start_sh, startShChoices, trackSelectionIntent, and TeamSeatPicker (zero matches); notes were not re-read in full."
+  details: "Package-only selectedFields intent tracking and start_sh.selected_fields serialization; ordinary runs, query keys, identity, and wireLineup unchanged."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "agent6/sta-1683-pick-integrated"
+  at: "2026-12-27T09:52:26.695297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for selectedFields, selected_fields, startShBody, start_sh, startShChoices, trackSelectionIntent, and TeamSeatPicker (zero matches); notes were not re-read in full."
+  details: "Package-only selectedFields intent tracking and start_sh.selected_fields serialization; ordinary runs, query keys, identity, and wireLineup unchanged."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "agent6/sta-1683-pick-integrated"
+  at: "2026-12-27T09:52:26.695297Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all six notes for selectedFields, selected_fields, startShBody, start_sh, startShChoices, trackSelectionIntent, and TeamSeatPicker (zero matches); notes were not re-read in full."
+  details: "Package-only selectedFields intent tracking and start_sh.selected_fields serialization; ordinary runs, query keys, identity, and wireLineup unchanged."
