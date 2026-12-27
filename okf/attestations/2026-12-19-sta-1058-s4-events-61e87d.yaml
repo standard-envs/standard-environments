@@ -376,3 +376,10 @@
   status: pass
   method: "Checked ADR-0011 131\u2013135, main-vm 165, 210\u2013214, 829\u2013833 and 858\u2013864, live-events 1809\u20131814 against ge-release.sh 54\u201384, 207\u2013245 and 409\u2013464, set-release.sh 64\u2013115, set-zero-release.sh 64\u201387, mise.toml 239\u2013256, deploy.yml 184\u2013188 and release_report_wait.py 22\u201359. Other sections outside this check."
   details: "Main retries a lost append and failed send in memory. A lone container uses HTTP retries. A later manual release can supersede a pending write. A late match cannot change the outcome during shutdown."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-27T01:01:51.404836Z"
+  kind: reread
+  status: pass
+  method: "Checked ADR-0011 116\u2013118 and 130\u2013133 against ge-release.sh 53\u201394, 125\u2013143, 388\u2013389, 402\u2013417, 424\u2013436 and 447\u2013450, startup.sh 93\u201396, main-vm.md 588\u2013594 and ge-zero-release.sh 50\u201360, 720\u2013722, 739\u2013741 and 841\u2013853. Other sections outside this check."
+  details: "Main skips saving the healthy generation if the report remains in memory after apply. A restart can then reapply the current release."

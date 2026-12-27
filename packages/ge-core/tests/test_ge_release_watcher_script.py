@@ -1510,6 +1510,33 @@ def test_a_report_that_cannot_be_kept_is_still_sent(watcher: Watcher) -> None:
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
 
 
+def test_restart_cannot_resume_a_generation_with_a_report_only_in_memory(
+    watcher: Watcher,
+) -> None:
+    """A restart must reread the release if its healthy report would be lost."""
+    watcher.env.update(GE_SWAPS=" ", GE_HEALTH_TIMEOUT_SECONDS="0")
+    (watcher.root / "release.owed").mkdir()
+    functions, entry, _ = SCRIPT.read_text().rpartition('\nmain "$@"')
+    assert entry
+    run = """
+docker() { return 0; }
+healthy_within() { return 0; }
+publish() { return 1; }
+generation=42
+apply "$1"
+resumed_generation
+"""
+    done = subprocess.run(
+        ["bash", "-c", functions + run, "bash", json.dumps(RELEASE)],
+        env=watcher.env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "could not keep the report" in done.stderr
+    assert done.stdout.splitlines() == [f"ge-release: {RELEASE['commit']} healthy", "0"]
+
+
 @pytest.mark.skipif(not Path("/dev/full").exists(), reason="Linux's /dev/full")
 def test_failed_append_and_publish_retry_without_another_apply(
     watcher: Watcher, tmp_path: Path

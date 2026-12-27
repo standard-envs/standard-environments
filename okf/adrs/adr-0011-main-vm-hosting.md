@@ -113,10 +113,9 @@ nightly window this ADR first set.
    setters give each curl request a deadline. A held pull gets 120 s, intended to outlast
    Pub/Sub's unmeasured hold. An empty answer or curl timeout on that pull starts another
    pull immediately. Other pull failures and unfinished passes retry after 30 s.
-   The main VM saves the generation of its last healthy apply alongside copies of
-   `release.conf` and `compose.yaml`. On restart it resumes from a numeric generation if both
-   files match. Boot removes that record. Manual env rotation invalidates the generation
-   under the pass lock (see the [runbook](../runbooks/main-vm.md)).
+   Main saves a healthy generation if it queued or sent the report during apply. A restart resumes
+   a numeric generation if `release.conf` and `compose.yaml` match the saved copies. Boot clears
+   the record. [Manual env rotation](../runbooks/main-vm.md) invalidates it under the pass lock.
    A container sharing the VM's account can take a notification. To ensure a startup read,
    `set-release.sh` and `set-zero-release.sh` try to stop the agent before writing and restart
    it afterwards. They use the caller's IAP SSH login and take the agent's lock for each
@@ -128,11 +127,10 @@ nightly window this ADR first set.
    Each VM publishes to its own topic (`ge-dev-<vm>-release-reports`). Terraform grants
    publication there to that VM's account. Main shares its runtime account with the
    `ge-billing` job, which can acknowledge main's notifications and publish main's reports.
-   Main queues reports with their generations in `release.owed`. It sends batches of up
-   to 1,000 messages through curl's stdin, retaining a failed batch and later reports
-   for the next pass (2026-12-26, PR 4210). If append and direct publication both fail,
-   main retains the report in memory for retry. Zero retries the pass after a failed
-   publish and reports the current running attempt again when it reconciles that image.
+   Main sends up to 1,000 reports with generations from `release.owed` via curl's stdin per batch
+   and keeps a failed batch and later reports for retry (2026-12-26, PR 4210). If append and direct
+   publish both fail, main retries from memory and a restart can reapply the release. Zero schedules
+   another pass on publish failure and reports the running attempt when it reconciles that image.
    Deploy reads each VM's report subscription from metadata before writing. Its
    `scripts/release_report_wait.py` acknowledges even unrelated reports, so hand releases
    skip the shared reader. Deploy waits for the main generation or Zero's exact running

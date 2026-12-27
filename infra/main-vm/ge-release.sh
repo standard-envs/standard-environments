@@ -17,8 +17,7 @@ readonly HEALTH_CHECKS="${GE_HEALTH_CHECKS:-api=http://127.0.0.1:8001/health/rea
 # Services whose new container starts beside the old one on its port (SO_REUSEPORT), in order.
 readonly SWAPS="${GE_SWAPS:-api=8001 web=3000}"
 readonly APPLIED="${ROOT}/release.applied"
-# The last healthy apply's generation beside the release.conf and compose.yaml it ran with;
-# startup.sh removes it, so a boot applies the release again.
+# startup.sh removes the saved generation and inputs so a boot applies the release again.
 readonly HEALTHY="${ROOT}/release.healthy"
 # Each pass sends the queued reports first and runs again while any remain.
 readonly OWED="${ROOT}/release.owed"
@@ -132,8 +131,7 @@ remember_healthy() {
     || echo "ge-release: could not record the healthy generation; a restart applies it again" >&2
 }
 
-# The generation a restart resumes from: the last healthy one while release.conf and compose.yaml
-# are unchanged, else 0, so the start pass applies release.json again.
+# Resume the saved healthy generation if release.conf and compose.yaml still match, else reapply from 0.
 resumed_generation() {
   local saved
   if saved="$(cat "${HEALTHY}/generation" 2>/dev/null)" && [[ "${saved}" =~ ^[0-9]+$ ]] \
@@ -275,8 +273,7 @@ stop() {
   report "none stopped"
 }
 
-# Apply release JSON $1, or `none`, which stops the stack: validate, pull, swap, start,
-# check health and report.
+# Apply release JSON $1 and report its health, or stop the stack for `none`.
 apply() {
   local release="$1" commit registry image repository ref sql temporal sidecar refs=()
   local plugin_project plugin_account plugin_job plugin_region
@@ -391,7 +388,7 @@ apply() {
       echo "ge-release: skipping harness catalog update: HEALTH_TIMEOUT (${HEALTH_TIMEOUT}) must be a positive integer" >&2
     fi
     report "${commit} healthy"
-    remember_healthy
+    if [[ -z "${pending}" ]]; then remember_healthy; fi
     # Old digests are never run again here; a rollback pulls by digest.
     docker image prune -af >/dev/null || echo "ge-release: image prune failed" >&2
   else
