@@ -5,17 +5,3 @@
   status: pass
   method: "Read ADR-0072 lines 1-67 in full and checked against tasks-nav-shell.tsx, tasks-surface.tsx, workflows/layout.tsx, workflows-nav-shell.tsx, traces/[groupId]/page.tsx, trace-group.tsx, workflow-run.tsx, and layout-frames.test.ts; docs-context.tsx only read lines 1-120."
   details: "Recorded TasksNavShell extraction, WorkflowsNavShell active-section logic, trace group rail wrap, and h-full viewer sizing for STA-1750."
-- note: "okf/architectures/trace-data.md"
-  by: "agent6/sta-1750-workflows-left-nav"
-  at: "2026-12-28T00:44:24.201923Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read targeted ranges only (lines 60-95, 910-995, 1180-1215, 1285-1310, 1430-1455); rest of trace-data.md not re-read. Verified updated sentences against plan-page.tsx, refine-form.tsx, eval-form.tsx, workflow-run.tsx, trace-group.tsx, traces/[groupId]/page.tsx, and workflows-nav-shell.tsx."
-  details: "Updated header breadcrumb, rail wrapper, and h-full viewer descriptions for STA-1750."
-- note: "okf/architectures/ui-lab-consoles.md"
-  by: "agent6/sta-1750-workflows-left-nav"
-  at: "2026-12-28T00:44:26.520924Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read lines 550-570 only; rest of ui-lab-consoles.md not re-read."
-  details: "Added tasks-nav-shell.tsx beside tasks-sections.ts and tasks-surface.tsx."
