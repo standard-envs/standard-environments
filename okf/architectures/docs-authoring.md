@@ -73,6 +73,19 @@ It also explains when comparison verdicts update in an open Runs tab or Analyze 
 Its `runs-section-0-trial-privacy` paragraph says which readers a run group's values are blank for, and that its submitter sees them in full in the Runs list (STA-1516).
 Its `runs-p` paragraph says a task page's run rows appear and take a regrade with no reload, and what shows only after one: gate runs, and others' runs where live updates are unavailable (STA-1539).
 Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
+Quickstart is the single setup page (STA-1799): it tells invite-only visitors to request access at
+`https://standardenvs.com/#access`, pins `standardenvs==0.2.5` for `uv tool install`, checks
+`se --help`, and walks through Settings → Profile, Settings → API keys,
+`se auth --url https://dev.standardenvs.com/api/ge`, Settings → Credentials, then Benchmarks → Run →
+Trial with `se trace trial`. Its Next links are workflow-setup and task-format;
+`test_docs_seed_content.py` holds those phrases, links and the CLI pin.
+Billing (STA-1799) is the public customer FAQ registered last (30 non-admin core guides): it
+covers model calls versus platform compute and outbound sandbox data, Personal versus shared
+payer, in-flight charges and accrued usage, the prepaid refusal with no amount, owner-only Stripe
+Checkout top-up with the $5 minimum, and sandbox and paid-download credit. It carries no
+unpublished rates or private hosted owner guides, and `run-setup.json` is the only other
+guide linking it.
+`test_docs_seed_content.py` checks those points and that the stale unbilled-compute lines are gone.
 Read a trial and Retry and rerun explain the replacement workbench action and its access recheck.
 The Runs guide says a failed workbench recheck shows its message once, and that the message is gone when the group is opened again after the read succeeds.
 Its `runs-row-updates-p-4` paragraph says Tokens and Cost for a table's first four group rows fill first, and the remaining rows fill as their reads finish.
