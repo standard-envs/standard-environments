@@ -51,13 +51,22 @@ export function useWorkflowLaneDeletion(
       queryClient.setQueryData<WorkflowLane[]>(workflowKeys.lanes(userId, workflowId), (rows) =>
         rows?.filter((row) => row.name !== name),
       );
+      if (onDeleted) {
+        // The lane page navigates away before any mounted lane read can refetch it.
+        onDeleted();
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: workflowKeys.lanes(userId, workflowId), refetchType: "none" }),
+          queryClient.invalidateQueries({ queryKey: traceKeys.folder(userId, workflowId), refetchType: "none" }),
+          queryClient.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId), refetchType: "none" }),
+        ]);
+        return;
+      }
       queryClient.removeQueries({ queryKey: workflowKeys.runs(userId, workflowId, name) });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: workflowKeys.lanes(userId, workflowId) }),
         queryClient.invalidateQueries({ queryKey: traceKeys.folder(userId, workflowId) }),
         queryClient.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
       ]);
-      onDeleted?.();
     } catch (cause) {
       setDeleting(false);
       setError(errorText(cause, "Could not delete lane."));
