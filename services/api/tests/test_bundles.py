@@ -736,6 +736,9 @@ def test_team_launcher_tag_comes_from_frozen_roster(tmp_path: Path) -> None:
     with (root / "task.toml").open("a") as stream:
         stream.write('\n[[metadata.team.members]]\nname = "lead"\ncli = "agent"\n')
     assert "team-harness" in parse_bundle(root).tags
+    with (root / "task.toml").open("a") as stream:
+        stream.write('\n[metadata.ge]\nlauncher = "agent"\n')
+    assert "team-harness" not in parse_bundle(root).tags
 
 
 @pytest.mark.parametrize("script", [True, False])

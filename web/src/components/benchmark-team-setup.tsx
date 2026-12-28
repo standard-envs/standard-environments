@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueries } from "@tanstack/react-query";
-import { type ComponentProps, type ReactNode, useRef, useState } from "react";
+import { type ComponentProps, type ReactNode, useCallback, useRef, useState } from "react";
 
 import type { VerifierModes } from "@/contracts";
 import { sourceHref, submitRunGroup, type BenchmarkSource } from "@/data/run-groups-client";
@@ -19,7 +19,7 @@ type Version = ComponentProps<typeof TeamSetup>["tasks"][number] & {
 type Shared = { devUserId: string; onLaunchingChange?: (launching: boolean) => void };
 
 /** A benchmark selection's setup: each package the person added runs its own start.sh, the rest launch as before. */
-export function BenchmarkTeamSetup({ tasks, source, children, ...shared }: {
+export function BenchmarkTeamSetup({ tasks, source, children, onLaunchingChange, ...shared }: {
   tasks: readonly Version[]; children: ReactNode;
   /** Absent for a prompt comparison, whose arms share one launch, so no package runs by its script there. */
   source?: BenchmarkSource;
@@ -30,12 +30,19 @@ export function BenchmarkTeamSetup({ tasks, source, children, ...shared }: {
   const reading = reads.some((read) => read.isPending);
   const rest = tasks.filter((task) => !own.includes(task) || reads[own.indexOf(task)].data === null);
   const teams = rest.some((task) => task.tags?.includes(TEAM_HARNESS));
+  const launching = useRef(new Set<string>());
+  /** Hold the selection until every setup that started a launch has its answer. Stable, as `TeamLaunch` resets on a new one. */
+  const hold = useCallback((setup: string, busy: boolean) => {
+    launching.current[busy ? "add" : "delete"](setup);
+    onLaunchingChange?.(launching.current.size > 0);
+  }, [onLaunchingChange]);
+  const holdRest = useCallback((busy: boolean) => hold("rest", busy), [hold]);
   return <>
-    {source && packages.map((task) => <PackageSetup key={`${shared.devUserId}:${task.id}`} task={task} source={source} {...shared} />)}
+    {source && packages.map((task) => <PackageSetup key={`${shared.devUserId}:${task.id}`} task={task} source={source} hold={hold} {...shared} />)}
     {reading && <p className="p-3 text-xs text-muted">Reading team workflows…</p>}
     {/* The ordinary launcher runs the whole selection, so it stays away from one that holds a package. Beside a team,
         `TeamSetup` never mounts it, so a package and a team started here each launch alone. */}
-    {teams || (!packages.length && !reading) ? <TeamSetup tasks={rest} source={source} {...shared}>{children}</TeamSetup>
+    {teams || (!packages.length && !reading) ? <TeamSetup tasks={rest} source={source} onLaunchingChange={holdRest} {...shared}>{children}</TeamSetup>
       : rest.length > 0 && packages.length > 0 && <p className="p-3 text-xs text-warn">
         Only the {packages.length} tasks above are included. Select ordinary tasks separately to run them.
       </p>}
@@ -43,7 +50,10 @@ export function BenchmarkTeamSetup({ tasks, source, children, ...shared }: {
 }
 
 /** One package's start.sh setup; Run submits it as a run group of its own. */
-function PackageSetup({ task, devUserId, source, onLaunchingChange }: { task: Version; source: BenchmarkSource } & Shared) {
+function PackageSetup({ task, devUserId, source, hold }: {
+  task: Version; devUserId: string; source: BenchmarkSource; hold: (setup: string, busy: boolean) => void;
+}) {
+  const onLaunchingChange = useCallback((launching: boolean) => hold(task.id, launching), [hold, task.id]);
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
   const [busy, setBusy] = useState(false);
@@ -67,7 +77,7 @@ function PackageSetup({ task, devUserId, source, onLaunchingChange }: { task: Ve
     if (attempt.current?.sent !== sent) attempt.current = { sent, key: crypto.randomUUID() };
     setBusy(true);
     setError(null);
-    onLaunchingChange?.(true);
+    onLaunchingChange(true);
     try {
       const group = await submitRunGroup({
         source, selection: { mode: "subset", taskIds: [task.id] }, idempotencyKey: attempt.current.key, run,
@@ -78,7 +88,7 @@ function PackageSetup({ task, devUserId, source, onLaunchingChange }: { task: Ve
       setError(reason instanceof Error ? reason.message : "Could not submit this task.");
     } finally {
       setBusy(false);
-      onLaunchingChange?.(false);
+      onLaunchingChange(false);
     }
   }
 

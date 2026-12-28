@@ -484,11 +484,11 @@ def parse_bundle(
     except InvalidHostKernelMin as exc:
         raise BundleError(str(exc)) from exc
     tags = _string_list(metadata.get("tags"), task_table.get("keywords"))
-    if runtime.has_team:
+    holds_start_sh = (root / LAUNCHER / "start.sh").is_file()
+    launcher = task_launcher(raw, holds_start_sh=holds_start_sh)
+    if runtime.has_team and launcher != "agent":
         tags = [*tags, TEAM_HARNESS]
-    elif (root / LAUNCHER / "start.sh").is_file() and (
-        task_launcher(raw, holds_start_sh=True) == "package"
-    ):
+    elif holds_start_sh and launcher == "package":
         tags = [*tags, PACKAGE_TAG]
     launcher_inputs = metadata.get("launcher_inputs")
     if launcher_inputs is not None and not (
