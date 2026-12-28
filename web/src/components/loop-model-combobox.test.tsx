@@ -63,6 +63,18 @@ it("matches credential labels and provider names while searching", async () => {
   expect(screen.getByRole("group", { name: /Personal/ })).toBeVisible();
 });
 
+it("does not match credential kind words while searching", async () => {
+  render(<Picker credentials={offerModels().credentials} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  await screen.findByRole("option", { name: /gpt-6\.2-sol/ });
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "deepseek" } });
+  expect(await screen.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
+  fireEvent.change(search, { target: { value: "key" } });
+  expect(screen.queryByRole("option", { name: "deepseek-v4-pro" })).toBeNull();
+  expect(await screen.findByText("No models match.")).toBeVisible();
+});
+
 it("switches the credential filter and pins it until the popover closes", async () => {
   render(<Picker credentials={offerModels().credentials} />, { wrapper: liveWrapper().Wrapper });
   const trigger = screen.getByRole("button", { name: "Model: initial" });

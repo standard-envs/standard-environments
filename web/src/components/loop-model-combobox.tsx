@@ -157,7 +157,7 @@ function matches(model: Model, query: string, credential?: CredentialRead) {
   if (!query) return true;
   const names = [model.value, model.display];
   if (credential) {
-    names.push(credentialLabel(credential), credential.label);
+    names.push(credential.label);
     if (credential.provider) names.push(providerLabel(credential.provider as CredentialProvider));
   }
   return names.some((name) => name?.toLowerCase().includes(query));
