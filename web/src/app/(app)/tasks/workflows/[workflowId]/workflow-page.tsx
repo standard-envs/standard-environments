@@ -11,7 +11,7 @@ import { useWorkflowLanes } from "@/components/use-workflow-lanes";
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { WorkflowDownloadButton } from "@/components/workflow-download";
 import { hideable, HideOffLanes, isOn } from "@/components/workflow-lane-controls";
-import { WorkflowLaneRow } from "@/components/workflow-lane-row";
+import { LaneLegend, WorkflowLaneRow } from "@/components/workflow-lane-row";
 import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
 import { Failure, useSwitchedOn, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -291,6 +291,7 @@ function LaneList({
       {hideOff || anyOff ? (
         <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} count={hidden.size} />
       ) : null}
+      {shown.length > 0 ? <LaneLegend /> : null}
       {shown.length > 0 ? (
         <ul className="space-y-2">
           {shown.map(({ name, lane }) => (

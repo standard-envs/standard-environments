@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { Chip } from "@/components/ui/chip";
+import { Chip, type ChipProps } from "@/components/ui/chip";
 import { isOver, isWorking, type Reason, type RefinementRound, type RefinementStage } from "@/data/refinement-client";
 import { formatRelative } from "@/lib/utils";
 
@@ -22,17 +22,28 @@ const ROUND_WORDS: Readonly<Record<string, string>> = {
   pr_failed: "PR failed",
 };
 
-/**
- * A round's status as a chip: blue at work, green or failed red once over, else amber as it waits on a person.
- * A status this page doesn't know shows as its plain word.
- */
+type RoundState = "working" | "failed" | "done" | "waiting";
+
+/** Each state's mark, name and color, shared by a round's chip, a lane's mark and the legend. */
+export const STATE_MARKS = {
+  done: { glyph: "✓", label: "Done", tone: "ok", color: "text-ok" },
+  working: { glyph: "●", label: "Working", tone: "accent", color: "text-accent" },
+  failed: { glyph: "✕", label: "Failed", tone: "err", color: "text-err" },
+  waiting: { glyph: "○", label: "Waiting", tone: "warn", color: "text-warn" },
+} as const satisfies Readonly<Record<RoundState, { glyph: string; label: string; tone: ChipProps["tone"]; color: string }>>;
+
+/** Where a round stands. Not published is over and still the owner's to act on, so it waits; so does a status added later. */
+export function roundState(status: string): RoundState {
+  if (isWorking(status)) return "working";
+  if (!isOver(status) || status === "not_published") return "waiting";
+  return status.endsWith("_failed") ? "failed" : "done";
+}
+
+/** A round's status as a chip in its state's color. A status this page doesn't know shows as its plain word. */
 export function RoundChip({ status }: { status: string }) {
   const words = ROUND_WORDS[status];
   if (words === undefined) return <Chip>{status}</Chip>;
-  // Not published is over and still the owner's to act on, so it is not green.
-  // Review finding shown invalid: the repository's rules (CLAUDE.md) don't forbid a chained conditional.
-  const ended = status.endsWith("_failed") ? "err" : status === "not_published" ? "warn" : "ok";
-  return <Chip tone={isWorking(status) ? "accent" : isOver(status) ? ended : "warn"}>{words}</Chip>;
+  return <Chip tone={STATE_MARKS[roundState(status)].tone}>{words}</Chip>;
 }
 
 const STAGE_NAMES: Readonly<Record<string, string>> = { plan: "Plan", build: "Build", pull_request: "Pull request" };

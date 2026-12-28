@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { RoundChip, RoundSteps, WorkflowRound } from "./workflow-round";
+import { RoundChip, roundState, RoundSteps, WorkflowRound } from "./workflow-round";
 
 afterEach(() => {
   cleanup();
@@ -38,6 +38,15 @@ it.each([
   const { container } = render(<RoundChip status={status} />);
   expect(screen.getByText(label)).toHaveClass(tone);
   expect(container).not.toHaveTextContent("Opening the PR");
+});
+
+it.each([
+  ["working", ["starting", "plan_queued", "planning", "build_queued", "building", "pr_opening"]],
+  ["failed", ["plan_failed", "build_failed", "pr_failed"]],
+  ["done", ["plan_in_master", "built", "pr_opened"]],
+  ["waiting", ["plan_ready", "not_published", "future_status", "future_failed"]],
+])("sorts round statuses into %s", (state, statuses) => {
+  expect(statuses.map(roundState)).toEqual(statuses.map(() => state));
 });
 
 it("labels a running pull request step as unconfirmed across valid stage sequences", () => {

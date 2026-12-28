@@ -102,6 +102,103 @@ function mountRow(aDoc: RefinementDocument | null, app: WorkflowLane | null = la
   return screen.getByRole("listitem", { name: "evals-prod lane" });
 }
 
+/** The row's status mark, by the name a screen reader says. */
+function markOf(row: HTMLElement) {
+  const mark = within(row).getByRole("img");
+  return [mark.textContent, mark.getAttribute("aria-label")];
+}
+
+it.each([
+  ["plan_ready", "Plan ready for review"],
+  ["not_published", "Not published"],
+])("marks a done lane as waiting while its matched round is %s, without a Done chip", (status, words) => {
+  const doc = detail();
+  doc.lanes[0].status = "done";
+  doc.rounds![0].status = status;
+  const row = mount(doc);
+  expect(markOf(row)).toEqual(["○", "Waiting"]);
+  expect(within(row).getByRole("img")).toHaveClass("text-warn");
+  expect(within(row).getByText(words)).toBeVisible();
+  expect(within(row).queryByText("Done")).toBeNull();
+});
+
+it.each([
+  ["starting", "working", "●", "Working", "text-accent"],
+  ["plan_queued", "working", "●", "Working", "text-accent"],
+  ["planning", "working", "●", "Working", "text-accent"],
+  ["build_queued", "working", "●", "Working", "text-accent"],
+  ["building", "working", "●", "Working", "text-accent"],
+  ["pr_opening", "working", "●", "Working", "text-accent"],
+  ["plan_failed", "failed", "✕", "Failed", "text-err"],
+  ["build_failed", "failed", "✕", "Failed", "text-err"],
+  ["pr_failed", "failed", "✕", "Failed", "text-err"],
+  ["plan_in_master", "done", "✓", "Done", "text-ok"],
+  ["built", "done", "✓", "Done", "text-ok"],
+  ["pr_opened", "done", "✓", "Done", "text-ok"],
+])("marks a matched %s round and keeps the lane's own chip", (status, laneStatus, glyph, name, color) => {
+  const doc = detail();
+  doc.lanes[0].status = laneStatus;
+  doc.rounds![0].status = status;
+  const row = mount(doc);
+  expect(markOf(row)).toEqual([glyph, name]);
+  expect(within(row).getByRole("img")).toHaveClass(color);
+  expect(within(row).getByText(name)).toBeVisible();
+});
+
+it.each([
+  ["marked by hand", (doc) => { doc.runs![0].round = null; doc.runs![0].refined_by = "user"; }],
+  ["mismatched", (doc) => { doc.lanes[0].ordering!.run_id = "00000000-0000-4000-8000-000000000004"; }],
+  ["on a round status this page doesn't know", (doc) => { doc.rounds![0].status = "future_status"; }],
+] satisfies [string, (doc: RefinementDocument) => void][])("calls a done lane %s unconfirmed and keeps its Done chip", (_, change) => {
+  const doc = detail();
+  doc.lanes[0].status = "done";
+  doc.rounds![0].status = "pr_opened";
+  change(doc);
+  const row = mount(doc);
+  expect(markOf(row)).toEqual(["○", "Result unconfirmed"]);
+  expect(within(row).getByText("Done")).toBeVisible();
+});
+
+it.each([
+  ["working", "●", "Working"],
+  ["importing", "●", "Importing"],
+  ["failed", "✕", "Failed"],
+  ["waiting", "○", "Waiting"],
+  ["skipped", "○", "Skipped"],
+  ["saving", "○", "Being saved"],
+  ["no_runs", "○", "No runs yet"],
+])("marks a %s lane with no matched round in its chip's own word", (status, glyph, name) => {
+  const doc = detail();
+  doc.lanes[0].status = status;
+  doc.runs![0].round = null;
+  const row = mount(doc);
+  expect(markOf(row)).toEqual([glyph, name]);
+  expect(within(row).getByText(name)).toBeVisible();
+});
+
+it("marks a lane off when its switch is off or the service has no record of it", () => {
+  const off = detail();
+  off.lanes[0].on = false;
+  off.lanes[0].status = "off";
+  expect(markOf(mount(off))).toEqual(["○", "Off"]);
+  cleanup();
+  const absent = detail();
+  absent.lanes = [];
+  expect(markOf(mount(absent))).toEqual(["○", "Off"]);
+});
+
+it("says a lane's refinement status is unknown with no records or a status this page doesn't know", () => {
+  const open = { ...lane, newest: { ...lane.newest, ended_at: null } };
+  const row = mountRow(null, open, true, false);
+  expect(markOf(row)).toEqual(["○", "Refinement status unknown"]);
+  expect(within(row).getByText("newest running")).toBeVisible();
+  cleanup();
+  const doc = detail();
+  doc.lanes[0].status = "future_status";
+  doc.runs![0].round = null;
+  expect(markOf(mount(doc))).toEqual(["○", "Refinement status unknown"]);
+});
+
 it("lets only the owner open the lane delete confirmation and Keep closes it without a request", async () => {
   const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response(null, { status: 204 }));
   vi.stubGlobal("fetch", fetchMock);

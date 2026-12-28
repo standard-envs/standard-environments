@@ -587,6 +587,26 @@ it("keeps a saved hide preference reversible when no lanes are hideable", async 
   expect(screen.getByRole("listitem", { name: "running lane" })).toBeVisible();
 });
 
+const LEGEND = "✓ done · ● working · ✕ failed · ○ waiting, off or unknown";
+
+it.each([true, false])("explains the lane marks above the rows with refinement set up %s", async (setUp) => {
+  app({ setUp, lanes: [laneRow("mac")] });
+  service(doc({ lanes: [laneRecord("mac")] }));
+  renderPage();
+  const row = await screen.findByRole("listitem", { name: "mac lane" });
+  expect(within(row).getByRole("img")).toBeVisible();
+  const legend = screen.getByText((_, element) => element?.tagName === "P" && element.textContent === LEGEND);
+  expect(legend.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("shows no legend while every lane is hidden", async () => {
+  app({ lanes: [laneRow("mac", 1, { ended_at: ago(10) }, false)] });
+  service(doc({ workflows: [workflowRecord({ hide_off: true })], lanes: [laneRecord("mac", { on: false, status: "off" })] }));
+  renderPage();
+  await screen.findByText("Every lane is off: untick Hide to see them.");
+  expect(screen.queryByText(/waiting, off or unknown/)).toBeNull();
+});
+
 it("shows the workflow's problem on level 2", async () => {
   app();
   service(doc({

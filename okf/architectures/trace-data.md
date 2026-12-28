@@ -1017,6 +1017,14 @@ open run is never hidden behind an ended newest run),
 any service-only lane when refinement is set, and uploaded `TraceGroupRow`s at the foot (still
 rendered while lanes load or fail). When shown, the owner's checkbox counts lanes `hideable`
 would remove, with a generic label when that count is zero; the same predicate filters the list.
+Each level 2 row starts with a status mark, and one legend line explains the marks while any row
+shows. `roundState` (`workflow-round.tsx`) sorts a round status into working, failed, done or
+waiting for both `RoundChip`'s color and the mark; `plan_ready` and `not_published` are waiting. `laneMark`
+(`workflow-lane-row.tsx`) uses the matched round described below. Without one it takes the word and
+color of the lane's own chip, except that a `done` lane reads `○` `Result unconfirmed`, because the
+service also answers `done` for unpublished rounds and runs marked by hand. An off lane, or one the
+service has no record of, reads `Off`; missing workflow detail or an unknown lane status reads
+`Refinement status unknown`. A `done` lane whose matched round is waiting shows that round's chip without `Done`.
 The workflow overview, lane, settings, plan, custom refine, eval and
 both run pages use `canonicalUuid` (`workflow-addresses.ts`) on the workflow route UUID before building cache
 keys and live subjects (STA-1728). Both run pages also apply it to the run UUID. The helper preserves

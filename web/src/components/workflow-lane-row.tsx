@@ -20,9 +20,9 @@ import type { WorkflowLane } from "@/data/workflow-runs-client";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { WorkflowLaneDeleteMenu, useWorkflowLaneDeletion } from "./workflow-lane-delete";
-import { LaneHeading } from "./workflow-lane-controls";
+import { LANE_CHIPS, LaneHeading } from "./workflow-lane-controls";
 import { counted } from "./workflow-refinement";
-import { RoundChip } from "./workflow-round";
+import { RoundChip, roundState, STATE_MARKS } from "./workflow-round";
 
 /** Format one explicit lane setting override with its label and safe value, omitting withheld null. */
 function formatLaneOverride(entry: RefinementLaneOverride): string {
@@ -65,21 +65,23 @@ function runActivity(
     const since = run.importingSince;
     return {
       saved,
+      status: null,
       detail: parseExactInstant(since) ? (
         <span>Import started <time dateTime={since}>{formatViewerTimestamp(since)}</time></span>
       ) : null,
     };
   }
-  if (run.round === null) return { saved, detail: null };
+  if (run.round === null) return { saved, status: null, detail: null };
   if (!run.rounds.includes(run.round)) return null;
   const round = records.rounds?.find((item) =>
     item.id === run.round && item.kind === "lane" && item.lane === name && item.run === run.folder
   );
   if (!round) return null;
   const { status } = round;
-  if (!isWorking(status) && !isOver(status) && status !== "plan_ready") return { saved, detail: null };
+  if (!isWorking(status) && !isOver(status) && status !== "plan_ready") return { saved, status: null, detail: null };
   return {
     saved,
+    status,
     detail: (
       <>
         {status !== "pr_opening" || linked ? <RoundChip status={status} /> : null}
@@ -87,6 +89,38 @@ function runActivity(
       </>
     ),
   };
+}
+
+const UNKNOWN = "Refinement status unknown";
+
+/** A circle for a lane with no confirmed result, named *label*. */
+function openMark(label: string) {
+  return { glyph: STATE_MARKS.waiting.glyph, label, color: "text-muted" };
+}
+
+/** A lane's mark: from *roundStatus*, its matched round's, else from the lane's own chip. */
+function laneMark(records: WorkflowRecords | null, record: RefinementLane | undefined, roundStatus: string | null | undefined) {
+  if (!records) return openMark(UNKNOWN);
+  if (!record?.on) return openMark("Off");
+  if (roundStatus) return STATE_MARKS[roundState(roundStatus)];
+  // The service also says done for an unpublished round and a run marked by hand, so this is no tick.
+  if (record.status === "done") return openMark("Result unconfirmed");
+  const chip = LANE_CHIPS[record.status];
+  if (!chip) return openMark(UNKNOWN);
+  const [label, tone] = chip;
+  const mark = Object.values(STATE_MARKS).find((each) => each.tone === tone);
+  return mark ? { ...mark, label } : openMark(label);
+}
+
+/** What the lane marks mean, in one line above the rows. */
+export function LaneLegend() {
+  const { done, working, failed, waiting } = STATE_MARKS;
+  return (
+    <p className="text-xs leading-snug text-muted">
+      <span className={done.color}>{done.glyph}</span> done · <span className={working.color}>{working.glyph}</span> working ·{" "}
+      <span className={failed.color}>{failed.glyph}</span> failed · {waiting.glyph} waiting, off or unknown
+    </p>
+  );
 }
 
 /** One lane row on level 2 linking to level 3; uses service records when present and app counts otherwise. */
@@ -120,10 +154,15 @@ export function WorkflowLaneRow({
   const activity = records && record ? runActivity(workflowId, lane, record, records, linked) : null;
   // LaneHeading always shows Grouping when record exists, so keep that as the single Grouping display.
   const overrides = (record?.overrides ?? []).filter((entry) => entry.name !== "group");
+  const mark = laneMark(records, record, activity?.status);
+  const roundWaits = activity?.status ? roundState(activity.status) === "waiting" : false;
   const title = (
-    <Link className="min-w-0 break-words text-sm font-semibold text-accent hover:underline" href={laneHref}>
-      {name}
-    </Link>
+    <>
+      <span role="img" aria-label={mark.label} className={cn("text-sm", mark.color)}>{mark.glyph}</span>
+      <Link className="min-w-0 break-words text-sm font-semibold text-accent hover:underline" href={laneHref}>
+        {name}
+      </Link>
+    </>
   );
   const serviceSettings =
     owned && serviceOn ? (
@@ -187,6 +226,7 @@ export function WorkflowLaneRow({
             extra={serviceSettings}
             trailing={deleteMenu ? <span className="[&>span>button]:h-8">{deleteMenu}</span> : null}
             details={details}
+            hideStatus={record?.status === "done" && roundWaits}
             compact
             disabled={deleting}
           />
