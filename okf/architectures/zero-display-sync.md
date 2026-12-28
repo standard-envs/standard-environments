@@ -518,6 +518,10 @@ A refusal also hides replica rows until REST succeeds. When an enabled replica r
 goes from unanswered to answered for the same refused key outside a reset, the hook
 rechecks REST once, sharing any in-flight request. Another refusal or a repeated row
 does not trigger another check.
+When `observeQueryCacheRefusals` records a new `QueryCache` access refusal, `useKeyRefusal`
+defers exposing it until the scheduled `notifyManager` batch flushes (`pendingRefusalNotifyByClient`)
+so an unrelated child state update cannot render a child refusal ahead of its parent `useQuery`
+unmount, while synchronous `keyRefusal` and `recordWriteRefusal` remain immediate (STA-1777).
 
 `zero-query-ttl.test.tsx` covers remounts, withdrawal of a picker card or its credential
 coverage, replacement cards, reader history expiry and REST recovery for billing

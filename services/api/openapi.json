@@ -57595,6 +57595,16 @@
               "title": "Lane",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "all_lanes",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "All Lanes",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -57622,7 +57632,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "The Loop settings staged for the caller's workflow and one of its lanes",
+        "summary": "The Loop settings staged for the caller's workflow and one or all lanes",
         "tags": [
           "refinement"
         ]

@@ -52,7 +52,9 @@ service address kept their routes closed.
    deletes its row. The app checks neither the name nor the value against a list: the service's
    registry decides, when it is given them.
 2. **Only the owner, and only before the service is there.** The owner reads them with
-   `GET /refinement/workflows/{id}/staged-settings` and saves one with `PUT` on `.../{name}`. A save
+   `GET /refinement/workflows/{id}/staged-settings` (with optional `lane` for workflow plus one lane,
+   or `all_lanes=true` for workflow plus every lane; combining both returns 422) and saves one with
+   `PUT` on `.../{name}`. A save
    takes a signed-in browser, so an API key gets 403. Anyone else gets 404. A save for a lane that
    is being deleted gets 409. Once the app has a service address a value gets 409 too, so there is
    one place to save. Clearing still works, or a setting the service never takes could not be

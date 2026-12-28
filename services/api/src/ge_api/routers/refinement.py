@@ -1811,18 +1811,26 @@ async def delete_workflow_database(
 @app_owned_router.get(
     "/workflows/{workflow_id}/staged-settings",
     responses=_WORKFLOW_NOT_FOUND,
-    summary="The Loop settings staged for the caller's workflow and one of its lanes",
+    summary="The Loop settings staged for the caller's workflow and one or all lanes",
 )
 async def get_staged_settings(
     workflow_id: UUID,
     principal: CurrentUser,
     session: DbSession,
     lane: Annotated[Lane, Query()] = "",
+    all_lanes: Annotated[bool, Query()] = False,
 ) -> StagedSettingsRead:
     """What its owner saved while the refinement service is not there, and what the
     service did not take since."""
+    if all_lanes and lane:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "Cannot combine lane and all_lanes.",
+        )
     try:
-        return await read_staged_settings(session, principal, workflow_id, lane)
+        return await read_staged_settings(
+            session, principal, workflow_id, lane, all_lanes=all_lanes
+        )
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
 
