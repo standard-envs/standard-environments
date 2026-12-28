@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agy/sta-1772-workflow-export-skip-live"
+  at: "2026-12-28T17:04:10.489960Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6 archive bullet (lines 271-277) and verified against read_ended_sessions, _covered_for_run, _live_batch, skip_covered_live and download_workflow. Other decisions were not re-read."
+  details: "Updated GET /workflows/{workflow_id}/archive rule for STA-1772 skipping covered live/ batches while keeping open, unsaved, without_atif, and newer-batch live/ files."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "agy/sta-1772-workflow-export-skip-live"
+  at: "2026-12-28T17:04:12.469265Z"
+  kind: reread
+  status: pass
+  method: "Read decision 9 (lines 181-189) and verified against read_ended_sessions, skip_covered_live and download_workflow. Other decisions were not re-read."
+  details: "Updated decision 9 for STA-1772 omitting covered live/ batches when an ended run's run.json and atif/ match last_batch."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1772-workflow-export-skip-live"
+  at: "2026-12-28T17:04:14.440537Z"
+  kind: reread
+  status: pass
+  method: "Read line 1623 and Downloading a workflow (lines 2301-2342) and verified against read_ended_sessions, _covered_for_run, _live_batch, skip_covered_live, _run_forms, WorkflowArchive.readme, download_workflow, workflow-download.tsx and workflow-manage.tsx. Other sections were not re-read."
+  details: "Updated STA-1417 archive section and link line for STA-1772 covered live/ skip, per-run README form, and Export workflow (.zip) label."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1772-workflow-export-skip-live"
+  at: "2026-12-28T17:04:16.396828Z"
+  kind: reread
+  status: pass
+  method: "Read lines 280-300 and verified the STA-1417/STA-1772 sentence against services/api/src/ge_api/docs_seed/tasks.json (tasks-agent-traces-p, tasks-agent-traces-folders-p). Other sections were not re-read."
+  details: "Updated STA-1772 summary for Export workflow (.zip) label and omitted covered live/ raw step batches in tasks.json."

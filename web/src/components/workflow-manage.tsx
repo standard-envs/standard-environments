@@ -313,7 +313,7 @@ export function WorkflowManage({
                 setSharing(true);
               },
             },
-            { label: "Download", disabled: download.running, onSelect: () => void download.start() },
+            { label: "Export workflow (.zip)", disabled: download.running, onSelect: () => void download.start() },
             { label: "Delete…", tone: "danger", onSelect: deletion.ask },
           ]}
         />

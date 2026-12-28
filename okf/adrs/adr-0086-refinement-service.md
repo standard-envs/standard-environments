@@ -178,12 +178,15 @@ processes that serve every page.
    `"Refinement is not switched on yet."`; that card makes no refinement service calls and
    shows no refinement errors while unconfigured. The app's database connection controls
    remain available for workflows and lanes without the refinement service.
-9. **One download.** A workflow's owner can download everything kept of it, the service's
-   part included, as one zip (STA-1417). The app asks for that part with the call of
-   decision 3 and stores none of it. When the service gives no answer there is no download,
-   since a zip without its part would look whole. What the admins keep of the workflow's
-   refinement jobs ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)) is not in
-   it, and is deleted with the workflow.
+9. **One download.** A workflow's owner can export the workflow, the service's part
+   included, as one zip (STA-1417); since STA-1772 it omits covered `live/` raw step
+   batches when an ended run's `run.json` and saved `atif/` match `last_batch`, while
+   keeping `live/` for open, unsaved, `without_atif` and newer-batch sessions. The app
+   asks for that part with the call of decision 3 and stores none of it. When the
+   service gives no answer there is no download, since a zip without its part would look
+   whole. What the admins keep of the workflow's refinement jobs
+   ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)) is not in it, and
+   is deleted with the workflow.
 
 ## Alternatives
 

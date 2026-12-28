@@ -1621,7 +1621,7 @@ Rename… opens an inline Workflow name form, updates the cached row and re-read
 folder, since the workflow's own page takes its name from that read. Share… opens the
 Share workflow dialog, which says what the person will be able to read, reads
 `GET /trace-folders/{id}/shares`, shares by exact email and removes a recipient.
-Download saves the workflow's zip ([below](#downloading-a-workflow-sta-1417)).
+Export workflow (.zip) saves the workflow's zip ([below](#downloading-a-workflow-sta-1417)).
 Delete… asks in the row, naming the workflow and saying that it leaves the list now, that
 its runs and saved traces are deleted 30 days later, that stored files of uploaded traces are
 removed later by cleanup and that its keys stop at once. A test reads the number from
@@ -2303,18 +2303,28 @@ the job's rows, and `add_batch` stores the batch as it stores any other.
 
 ### Downloading a workflow (STA-1417)
 
-`GET /workflows/{workflow_id}/archive` gives a workflow's owner everything kept of it as one zip:
+`GET /workflows/{workflow_id}/archive` gives a workflow's owner its runs, uploads and
+refinement as one zip (STA-1772 skips covered `live/` raw step batches):
 
 | In `workflow-<id>/` | From |
 | -- | -- |
-| `README.md` | what is in the zip, and which uploads are left out because they are still being converted |
-| `traces/<lane>/<run>/` | the run’s `live/` files, and `atif/` and `run.json` once saved |
+| `README.md` | what is in the zip, the packed form of each run (`saved atif/`, `saved atif/ and live/ raw batches`, `live/ raw batches`, or `run.json`), and which uploads are left out because they are still being converted |
+| `traces/<lane>/<run>/` | `atif/` and `run.json` when saved; `live/` raw step batches are omitted for ended-run sessions listed in `run.json` (not under `without_atif`) with an existing `atif/` file and `batches` equal to `trace_sessions.last_batch` (any batch numbered past `batches` stays) |
 | `uploads/<group>/` | `group.json`, and each lane's masked `native.log` and `trajectory.json` |
 | `refinement/` | the refinement service's own tar, unpacked; left out when it holds nothing |
 
 - **Who:** the owner, signed in with a browser. Anyone else gets a 404, and an API key a 403.
 - **Made while it is sent.** Nothing is stored, no job runs and nothing is charged or metered.
-  The database session is closed before the first byte.
+  The database session is closed before the first byte, after reading uploads and ended runs'
+  sessions in one `trace_sessions` query.
+- **Covered `live/` skip (STA-1772).** Before streaming the first byte, the app reads `run.json`
+  for each ended run that has both `run.json` and `live/` files in the listing. It skips a
+  session's `live/<session_id>/batches/<n>.jsonl` files (for `1 <= n <= batches`) only when the
+  run has ended (`ended_at IS NOT NULL`), `(cli, cli_session_id)` is listed under `seats` (not
+  under `without_atif`) with a safe existing `atif/` path, and `batches` equals the session's
+  current `last_batch`. Open runs, missing or unreadable `run.json`, `without_atif` sessions,
+  sessions whose `last_batch` moved past `batches`, and batches numbered past `batches` keep
+  their `live/` files.
 - **Whole or broken off.** A missing file, an uploaded trace that isn't its stored size, an unsafe
   name, or a service tar that stops before its end raises, and the server cuts the connection. So
   the web client (`fetchWorkflowArchive`) reads the zip to its end in memory before it saves it.
@@ -2326,8 +2336,8 @@ the job's rows, and `add_batch` stores the batch as it stores any other.
   workflow's refinement jobs is not in the zip.
 - An upload still `uploaded` or `converting` has only its unmasked original, so it is left out.
 
-Download is in the Actions menu and in the header of the workflow's own page, both through
-`useWorkflowDownload` (`web/src/components/workflow-download.tsx`).
+Export workflow (.zip) is in the Actions menu and in the header of the workflow's own page, both
+through `useWorkflowDownload` (`web/src/components/workflow-download.tsx`).
 
 ## Live updates
 
