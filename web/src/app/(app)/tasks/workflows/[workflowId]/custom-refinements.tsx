@@ -3,7 +3,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
 import { Chip } from "@/components/ui/chip";
@@ -52,6 +52,18 @@ export function CustomRefinements(place: Place) {
 
   const visibleRows = [...shown, ...(opened ? rest : [])];
   const hasTryAgain = starts && visibleRows.some((row) => Boolean(row.tryAgain));
+  let listContent: ReactNode = null;
+  if (!list.data && !list.isError) {
+    listContent = <p className="font-mono text-[11px] text-faint">Loading refinements…</p>;
+  } else if (list.data && visibleRows.length > 0) {
+    listContent = (
+      <ul aria-label="Refinements" className="divide-y divide-border-soft">
+        {visibleRows.map((row) => (
+          <Row key={row.id} row={row} starts={starts} {...place} />
+        ))}
+      </ul>
+    );
+  }
 
   return (
     <section aria-label="Custom refinements" className="surface-card overflow-hidden">
@@ -62,15 +74,7 @@ export function CustomRefinements(place: Place) {
         {list.isError ? (
           <Failure text={list.data ? "Could not refresh refinements." : "Could not load refinements."} onRetry={/** Read the list again. */ () => void list.refetch()} />
         ) : null}
-        {!list.data ? (
-          list.isError ? null : <p className="font-mono text-[11px] text-faint">Loading refinements…</p>
-        ) : visibleRows.length > 0 ? (
-          <ul aria-label="Refinements" className="divide-y divide-border-soft">
-            {visibleRows.map((row) => (
-              <Row key={row.id} row={row} starts={starts} {...place} />
-            ))}
-          </ul>
-        ) : null}
+        {listContent}
         {earlier > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className="button-secondary" aria-expanded={opened} onClick={/** Show or hide the older ones. */ () => setOpened(!opened)}>

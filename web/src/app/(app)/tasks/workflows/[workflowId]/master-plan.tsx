@@ -195,15 +195,13 @@ export function MasterStatus({ owned, workflow, group, lanes, rounds, named }: {
   if (group.note) {
     statusLine = <p className="text-[11px] text-warn">{group.note}</p>;
   } else if (starting) {
-    statusLine = (
-      <p role="status" className="text-[11px] text-muted">
-        {group.picked.length > 0
-          ? pickedLabels
-            ? `Starting a master plan from ${pickedSubject}: ${pickedLabels.join(", ")}…`
-            : `Starting a master plan from ${pickedSubject}…`
-          : "Starting a master plan…"}
-      </p>
-    );
+    let startingText = "Starting a master plan…";
+    if (group.picked.length > 0) {
+      startingText = pickedLabels
+        ? `Starting a master plan from ${pickedSubject}: ${pickedLabels.join(", ")}…`
+        : `Starting a master plan from ${pickedSubject}…`;
+    }
+    statusLine = <p role="status" className="text-[11px] text-muted">{startingText}</p>;
   } else if (allIn) {
     if (!grouped) {
       statusLine = (

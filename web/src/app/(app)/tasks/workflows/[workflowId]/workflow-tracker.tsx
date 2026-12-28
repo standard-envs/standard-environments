@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { counted } from "@/components/workflow-refinement";
 import { reasonText, RoundChip } from "@/components/workflow-round";
@@ -215,6 +215,23 @@ function TrackerCardBody({ workflowId, userId, owned, records, trackerRows, runs
     (round) => !shownMasterIds.has(round.id) && round.id !== featuredMaster?.id,
   );
   const hasReplan = Boolean(owned && replan);
+  let trackerSection: ReactNode = null;
+  if (trackerRows !== null && trackerRows.length > 0) {
+    trackerSection = (
+      <TrackerRows
+        workflowId={workflowId}
+        userId={userId}
+        owned={owned}
+        rows={trackerRows}
+        named={named}
+        refinement={refinement}
+        hasReplan={hasReplan}
+        picker={useTrackerPicker ? { offered, ticked, tick } : undefined}
+      />
+    );
+  } else if (trackerRows !== null && !featuredMaster) {
+    trackerSection = <p className="font-mono text-[11px] text-muted">No rounds to show.</p>;
+  }
 
   return (
     <>
@@ -224,22 +241,7 @@ function TrackerCardBody({ workflowId, userId, owned, records, trackerRows, runs
           <MasterStatus owned={owned} workflow={workflow} group={group} lanes={records.lanes} rounds={rounds} named={named} />
         </div>
       ) : null}
-      {trackerRows !== null ? (
-        trackerRows.length > 0 ? (
-          <TrackerRows
-            workflowId={workflowId}
-            userId={userId}
-            owned={owned}
-            rows={trackerRows}
-            named={named}
-            refinement={refinement}
-            hasReplan={hasReplan}
-            picker={useTrackerPicker ? { offered, ticked, tick } : undefined}
-          />
-        ) : !featuredMaster ? (
-          <p className="font-mono text-[11px] text-muted">No rounds to show.</p>
-        ) : null
-      ) : null}
+      {trackerSection}
       {featuredMaster ? (
         <div className="border-t border-border-soft pt-1">
           <FallbackMasterRow
