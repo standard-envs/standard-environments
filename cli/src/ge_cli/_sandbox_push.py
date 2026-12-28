@@ -30,8 +30,8 @@ _ACCEPT = ", ".join(
 )
 
 
-class _AnonymousDenied(_push.PushRefused):
-    """The registry refused an anonymous pull that a credential could allow."""
+class _NeedsCredential(_push.PushRefused):
+    """The anonymous check did not pass, and a pull credential would skip it."""
 
 
 def _repository(reference: str) -> tuple[str, str, str]:
@@ -130,20 +130,41 @@ def _check_pushed(target: str, image: str) -> None:
         )
 
 
-def _check_hop(request: httpx.Request, registry: httpx.URL) -> None:
+def _not_anonymous(server: str, reason: str, instead: str) -> _push.PushRefused:
+    """Refuse for *reason*: save a credential, or *instead* where none can apply."""
+    if urlsplit(f"//{server}").port is not None:
+        return _push.PushRefused(
+            f"{reason}, and registry credentials require a host without a port. "
+            f"{instead}"
+        )
+    return _NeedsCredential(
+        f"{reason}. Save a pull credential with "
+        f"`{COMMAND} sandbox secret set-registry` first."
+    )
+
+
+def _check_hop(request: httpx.Request, server: str) -> None:
     """Refuse a hop off the named registry unless it is HTTPS to a public address.
     Matches `address_is_public` in ge_core, which this package cannot import."""
+    # Review, shown invalid: pinning the checked address needs a direct connection,
+    # which proxy-only networks refuse. TLS already stops DNS rebinding: a server
+    # reached under a rebound name failed the hostname check (2026-12-28). Accepted
+    # gap: a proxy that resolves a public name to an internal host.
     url = request.url
     if url.scheme == "https":
-        if url.netloc == registry.netloc:
+        if url.netloc == httpx.URL(f"https://{server}").netloc:
             return
         try:
             records = socket.getaddrinfo(
                 url.host, url.port or 443, type=socket.SOCK_STREAM
             )
         except socket.gaierror:
-            # A proxy may resolve this name; without one the request itself fails.
-            return
+            raise _not_anonymous(
+                server,
+                "The registry sent the anonymous check to "
+                f"{_sandbox._cell(url.host)}, which does not resolve here",
+                "Retry where that name resolves.",
+            ) from None
         found = [ipaddress.ip_address(str(record[4][0])) for record in records]
         if all(address.is_global and not address.is_multicast for address in found):
             return
@@ -183,7 +204,7 @@ def _anonymous(server: str, path: str, digest: str) -> None:
     """Verify an OCI manifest is anonymously readable, including Bearer challenges."""
     url = httpx.URL(f"https://{server}/v2/{path}/manifests/{digest}")
     # Hooks run on every redirect too.
-    hooks = {"request": [lambda request: _check_hop(request, url)]}
+    hooks = {"request": [lambda request: _check_hop(request, server)]}
     with httpx.Client(follow_redirects=True, event_hooks=hooks) as client:
         response = client.head(url, headers={"Accept": _ACCEPT})
         challenge = response.headers.get("www-authenticate", "")
@@ -203,14 +224,10 @@ def _anonymous(server: str, path: str, digest: str) -> None:
         # Review, shown invalid: a 404 is a missing image. Docker Hub, ghcr.io, GitLab,
         # Quay, Google and ECR answered 401 or 403 for a hidden one (2026-12-28).
         if response.status_code in (401, 403):
-            if urlsplit(f"//{server}").port is not None:
-                raise _push.PushRefused(
-                    "The image is not anonymously readable, and registry credentials "
-                    "require a host without a port. Allow anonymous pulls first."
-                )
-            raise _AnonymousDenied(
-                "The image is not anonymously readable. Save a pull credential with "
-                f"`{COMMAND} sandbox secret set-registry` first."
+            raise _not_anonymous(
+                server,
+                "The image is not anonymously readable",
+                "Allow anonymous pulls first.",
             )
         if not response.is_success:
             raise _push.PushRefused(
@@ -373,18 +390,18 @@ def push(
                     json=body,
                 )
             except Exception as exc:
-                denied = isinstance(exc, _AnonymousDenied)
-                if published is None or denied:
+                unsaved = isinstance(exc, _NeedsCredential)
+                if published is None or unsaved:
                     retry = _retry(
                         image,
                         name,
                         size=size,
                         org=organization,
-                        registry_secret="NAME" if denied else registry_secret,
+                        registry_secret="NAME" if unsaved else registry_secret,
                         as_json=as_json,
                     )
                     lead = "Image was pushed; retry" if published is None else "Retry"
-                    how = " with a pull credential" if denied else ""
+                    how = " with a pull credential" if unsaved else ""
                     typer.echo(f"{lead} registration{how}: {retry}", err=True)
                 raise
         if as_json:

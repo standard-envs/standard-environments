@@ -395,7 +395,7 @@ def test_hop_addresses_follow_the_shared_public_rule(
     allowed = True
     try:
         _sandbox_push._check_hop(
-            httpx.Request("GET", "https://auth.example/t"), httpx.URL("https://ghcr.io")
+            httpx.Request("GET", "https://auth.example/t"), "ghcr.io"
         )
     except _push.PushRefused:
         allowed = False
@@ -407,13 +407,13 @@ def test_hop_addresses_follow_the_shared_public_rule(
     ("image", "realm"),
     [
         (f"registry.example:5000/rex-lane@{DIGEST}", "https://registry.example:5000/t"),
-        (IMAGE, "https://proxied.example/token"),
+        (IMAGE, "https://ghcr.io/token"),
     ],
 )
-def test_check_allows_the_named_registry_and_unresolved_names(
+def test_check_allows_the_named_registry_to_issue_its_own_token(
     monkeypatch: pytest.MonkeyPatch, image: str, realm: str
 ) -> None:
-    """A private registry may issue its own token, and a proxy may resolve names."""
+    """The host the user named may be private, or resolve only at a proxy."""
 
     def registry(request: httpx.Request) -> httpx.Response:
         """Exchange a token at *realm* for the manifest."""
@@ -426,6 +426,49 @@ def test_check_allows_the_named_registry_and_unresolved_names(
     result, saved = _push_cli(monkeypatch, ["--published", image], registry=registry)
     assert result.exit_code == 0, result.output
     assert [body["image"] for body in saved] == [image]
+
+
+@pytest.mark.parametrize(
+    ("source", "image", "lead", "secret"),
+    [
+        (LOCAL, IMAGE, "Image was pushed; retry", " --registry-secret NAME"),
+        (["--published", IMAGE], IMAGE, "Retry", " --registry-secret NAME"),
+        (
+            ["local", "--to", "registry.example:443/rex-lane:latest"],
+            f"registry.example:443/rex-lane@{DIGEST}",
+            "Image was pushed; retry",
+            "",
+        ),
+    ],
+)
+@pytest.mark.parametrize("redirect", [False, True])
+def test_unresolved_host_is_refused_with_a_retry_that_can_work(
+    monkeypatch: pytest.MonkeyPatch,
+    source: list[str],
+    image: str,
+    lead: str,
+    secret: str,
+    redirect: bool,
+) -> None:
+    """A name only a proxy might resolve is never asked for a token."""
+    seen: list[str] = []
+
+    def registry(request: httpx.Request) -> httpx.Response:
+        """Send the check to a name that does not resolve here."""
+        seen.append(request.url.host)
+        if redirect:
+            return httpx.Response(307, headers={"Location": "https://proxied.example"})
+        return _challenge("https://proxied.example/token")
+
+    result, saved = _push_cli(monkeypatch, source, digests=(image,), registry=registry)
+    assert result.exit_code == 2, result.output
+    assert "proxied.example" not in seen
+    assert "proxied.example, which does not resolve here" in result.stderr
+    assert f"{lead} registration" in result.stderr
+    assert _retries(result) == [
+        f"se sandbox push --published {image} --name rex-lane --size small{secret}"
+    ]
+    assert saved == []
 
 
 def test_check_follows_a_redirect_to_a_public_registry(
