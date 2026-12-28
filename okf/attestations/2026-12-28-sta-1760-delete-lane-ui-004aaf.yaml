@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read after rebase onto origin/main: okf/architectures/docs-authoring.md lines 335-345 against services/api/src/ge_api/docs_seed/tasks.json:95-100 and web/src/components/workflow-lane-delete.tsx:245-359; other sections not re-read."
   details: "Refreshed docs-authoring.md line refs (338-341) after rebase onto origin/main and tasks.json merge."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1760-delete-lane-ui"
+  at: "2026-12-28T06:51:35.475627Z"
+  kind: reread
+  status: pass
+  method: "Read edited okf/architectures/trace-data.md lines 1002-1010 against web/src/components/workflow-lane-delete.tsx:205-260, web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx:1-247, web/src/app/(app)/tasks/workflows/[workflowId]/workflow-page-run.tsx:25-100, web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.tsx:80-235, and web/src/components/workflow-runs.tsx:235-305; other sections not re-read."
+  details: "Documented scoped evalFormPrefix removal + invalidation and disabling mounted level-3 lane settings and run actions while deletion runs."

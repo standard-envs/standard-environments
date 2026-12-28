@@ -1454,3 +1454,58 @@ it("lets an owner delete a lane on a refinement-off lane page", async () => {
   await waitFor(() => expect(made.deleted).toEqual([`/api/ge/workflows/${WF}/lanes?lane=control-plane`]));
   await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
 });
+
+it("disables mounted lane content actions while lane deletion is pending and restores them on refusal", async () => {
+  const made = service(doc({
+    runs: [record("nightly", { rounds: ["r1"], round: "r1", actions: buttons("Refine again") })],
+    rounds: [round("r1", { status: "build_failed", actions: [action("retry_build", "Retry the build")] })],
+  }));
+  made.settings = catalog();
+  let finishDelete!: (response: Response) => void;
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/lanes?lane=") && init?.method === "DELETE") {
+      return new Promise<Response>((resolve) => { finishDelete = resolve; });
+    }
+    return origFetch(input, init);
+  }));
+  const firstPage = [
+    makeLaneRun("r-open", "live-run", { ended_at: null }),
+    makeLaneRun("r-1", "nightly"),
+    ...Array.from({ length: 48 }, (_, index) => makeLaneRun(`r-pad-${index}`, `pad-${index}`)),
+  ];
+  setup({ setUp: true, runs: firstPage });
+
+  const openRow = await screen.findByRole("listitem", { name: "live-run" });
+  const endedRow = screen.getByRole("listitem", { name: "nightly" });
+  const endRun = within(openRow).getByRole("button", { name: "End run" });
+  const refine = await within(endedRow).findByRole("button", { name: "Refine again" });
+  const mark = within(endedRow).getByRole("button", { name: "Mark as refined" });
+  const retryBuild = within(endedRow).getByRole("button", { name: "Retry the build" });
+  const showMore = screen.getByRole("button", { name: "Show more" });
+  const stopAt = screen.getByRole("combobox", { name: "Stop at" });
+  const settings = screen.getByRole("link", { name: "Settings" });
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+  expect(await screen.findByText("Deleting…")).toBeInTheDocument();
+  expect(settings).toHaveAttribute("aria-disabled", "true");
+  expect(endRun).toBeDisabled();
+  expect(refine).toBeDisabled();
+  expect(mark).toBeDisabled();
+  expect(retryBuild).toBeDisabled();
+  expect(showMore).toBeDisabled();
+  expect(stopAt).toBeDisabled();
+
+  finishDelete(Response.json({ detail: "This lane is being deleted. Try again once cleanup finishes." }, { status: 409 }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This lane is being deleted. Try again once cleanup finishes.");
+  expect(settings).not.toHaveAttribute("aria-disabled", "true");
+  expect(endRun).toBeEnabled();
+  expect(refine).toBeEnabled();
+  expect(mark).toBeEnabled();
+  expect(retryBuild).toBeEnabled();
+  expect(showMore).toBeEnabled();
+  expect(stopAt).toBeEnabled();
+});

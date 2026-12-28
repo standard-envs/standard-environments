@@ -2,15 +2,20 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import type { ReactNode } from "react";
 
 import { LoopSettingsCard } from "@/components/loop-settings";
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
-import { WorkflowLaneDeleteMenu, useWorkflowLaneDeletion } from "@/components/workflow-lane-delete";
+import {
+  WorkflowLaneDeleteMenu,
+  useWorkflowLaneDeletion,
+  type WorkflowLaneDeletion,
+} from "@/components/workflow-lane-delete";
 import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
 import { Failure, useWorkflowRecords } from "@/components/workflow-refinement";
 import { useRunPages } from "@/components/workflow-runs";
 import type { WorkflowRecords } from "@/data/refinement-client";
-import { repositoryForLane } from "@/data/traces-client";
+import { repositoryForLane, type TraceFolderDetail } from "@/data/traces-client";
 import { cn } from "@/lib/utils";
 
 import { tasksSectionHref } from "../../../../tasks-sections";
@@ -28,42 +33,72 @@ export function WorkflowLaneView({
 }) {
   return (
     <WorkflowFolder workflowId={workflowId} requireRefinement={false}>
-      {(folder, userId, failed) => {
-        const owned = folder.owner_id === userId;
-        const serviceOn = Boolean(folder.refinement);
-        const runProps = { workflowId, lane, userId, owned };
-        return (
-          <div className="mx-auto w-full max-w-4xl">
-            <header className="space-y-1.5 border-b border-border px-4 py-3">
-              <WorkflowCrumbs
-                items={[
-                  { label: "Workflows", href: tasksSectionHref("workflows") },
-                  { label: folder.name, href: workflowHref(workflowId) },
-                ]}
-              />
-              <LaneHeader
-                workflowId={workflowId}
-                lane={lane}
-                userId={userId}
-                owned={owned}
-                serviceOn={serviceOn}
-              />
-              <WorkflowProxyLine owned={owned} />
-            </header>
-            <div className="space-y-3 p-4">
-              {failed}
-              <LoopSettingsCard folder={folder} userId={userId} lane={lane} credentialMode="summary">
-                {serviceOn ? (
-                  <RefinedLaneRuns {...runProps} linked={Boolean(repositoryForLane(folder.refinement, lane))} />
-                ) : (
-                  <LaneRunList {...runProps} linked={false} records={null} />
-                )}
-              </LoopSettingsCard>
-            </div>
-          </div>
-        );
-      }}
+      {(folder, userId, failed) => (
+        <LanePageContent
+          workflowId={workflowId}
+          lane={lane}
+          folder={folder}
+          userId={userId}
+          failed={failed}
+        />
+      )}
     </WorkflowFolder>
+  );
+}
+
+/** Mounted lane header and body sharing deletion state so content actions disable while deleting. */
+function LanePageContent({
+  workflowId,
+  lane,
+  folder,
+  userId,
+  failed,
+}: {
+  readonly workflowId: string;
+  readonly lane: string;
+  readonly folder: TraceFolderDetail;
+  readonly userId: string;
+  readonly failed: ReactNode;
+}) {
+  const router = useRouter();
+  const owned = folder.owner_id === userId;
+  const serviceOn = Boolean(folder.refinement);
+  const deletion = useWorkflowLaneDeletion(userId, workflowId, lane, () => {
+    router.push(workflowHref(workflowId));
+  });
+  const deleting = deletion.deleting;
+  const runProps = { workflowId, lane, userId, owned, disabled: deleting };
+  return (
+    <div className="mx-auto w-full max-w-4xl">
+      <header className="space-y-1.5 border-b border-border px-4 py-3">
+        <WorkflowCrumbs
+          items={[
+            { label: "Workflows", href: tasksSectionHref("workflows") },
+            { label: folder.name, href: workflowHref(workflowId) },
+          ]}
+        />
+        <LaneHeader
+          workflowId={workflowId}
+          lane={lane}
+          owned={owned}
+          serviceOn={serviceOn}
+          deletion={deletion}
+        />
+        <WorkflowProxyLine owned={owned} />
+      </header>
+      <div className="space-y-3 p-4">
+        {failed}
+        <fieldset disabled={deleting} className="min-w-0 space-y-3 border-0 p-0">
+          <LoopSettingsCard folder={folder} userId={userId} lane={lane} credentialMode="summary">
+            {serviceOn ? (
+              <RefinedLaneRuns {...runProps} linked={Boolean(repositoryForLane(folder.refinement, lane))} />
+            ) : (
+              <LaneRunList {...runProps} linked={false} records={null} />
+            )}
+          </LoopSettingsCard>
+        </fieldset>
+      </div>
+    </div>
   );
 }
 
@@ -71,20 +106,16 @@ export function WorkflowLaneView({
 function LaneHeader({
   workflowId,
   lane,
-  userId,
   owned,
   serviceOn,
+  deletion,
 }: {
   readonly workflowId: string;
   readonly lane: string;
-  readonly userId: string;
   readonly owned: boolean;
   readonly serviceOn: boolean;
+  readonly deletion: WorkflowLaneDeletion;
 }) {
-  const router = useRouter();
-  const deletion = useWorkflowLaneDeletion(userId, workflowId, lane, () => {
-    router.push(workflowHref(workflowId));
-  });
   const deleting = deletion.deleting;
   return (
     <div className="space-y-1.5">
@@ -123,12 +154,14 @@ function RefinedLaneRuns({
   userId,
   owned,
   linked,
+  disabled,
 }: {
   workflowId: string;
   lane: string;
   userId: string;
   owned: boolean;
   linked: boolean;
+  disabled: boolean;
 }) {
   const records = useWorkflowRecords(workflowId, userId);
   const held = records.data;
@@ -143,6 +176,7 @@ function RefinedLaneRuns({
         owned={owned}
         linked={linked}
         records={held?.runs && held.rounds ? held : null}
+        disabled={disabled}
       />
     </>
   );
@@ -156,6 +190,7 @@ function LaneRunList({
   owned,
   linked,
   records,
+  disabled,
 }: {
   workflowId: string;
   lane: string;
@@ -163,6 +198,7 @@ function LaneRunList({
   owned: boolean;
   linked: boolean;
   records: WorkflowRecords | null;
+  disabled: boolean;
 }) {
   const list = useRunPages(workflowId, userId, owned, lane);
   const retry = () => void list.refetch();
@@ -189,6 +225,7 @@ function LaneRunList({
               owned={owned}
               userId={userId}
               linked={linked}
+              disabled={disabled}
             />
           ))}
         </ul>
@@ -199,7 +236,7 @@ function LaneRunList({
         <button
           type="button"
           className="button-secondary"
-          disabled={list.isFetchingNextPage}
+          disabled={disabled || list.isFetchingNextPage}
           onClick={() => void list.fetchNextPage()}
         >
           Show more

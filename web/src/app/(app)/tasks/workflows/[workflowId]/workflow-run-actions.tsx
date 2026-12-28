@@ -83,7 +83,17 @@ function Refused({ error, on }: { error: unknown; on: "run" | "round" }) {
 }
 
 /** The owner's buttons on one finished run. */
-export function RunActions({ userId, run, record }: { userId: string; run: WorkflowRun; record: RefinementRun | undefined }) {
+export function RunActions({
+  userId,
+  run,
+  record,
+  disabled = false,
+}: {
+  userId: string;
+  run: WorkflowRun;
+  record: RefinementRun | undefined;
+  disabled?: boolean;
+}) {
   const submitting = useRef(false);
   const markPending = useRef(false);
   const pressed = { lane: run.lane, run: run.folder };
@@ -97,9 +107,9 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
   const starts = useSwitchedOn("workflow-refinement");
   const unknown = starts ? { label: "Refine this run", enabled: true, whyNot: null } : null;
   const offer = record ? record.refine : unknown;
-  const disabled = refine.isPending || !offer?.enabled;
+  const refineDisabled = disabled || refine.isPending || !offer?.enabled;
   // The owner's catalog is not a Refine offer. Unknown runs and older actions keep the three-argument press.
-  const { fields, agent } = useRunAgent(record?.refine?.acceptsAgent === true, disabled);
+  const { fields, agent } = useRunAgent(record?.refine?.acceptsAgent === true, refineDisabled);
   const marking = record?.mark;
   if (!offer && !marking) return null;
   const reasons = [...new Set([offer?.whyNot, marking?.whyNot])].filter(Boolean);
@@ -107,7 +117,7 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
 
   /** Block a second click before the pending render and through the workflow refresh. */
   function submit() {
-    if (submitting.current) return;
+    if (disabled || submitting.current) return;
     submitting.current = true;
     if (!markPending.current && mark.isError) mark.reset();
     refine.mutate({ seen: record?.rounds.at(-1) ?? record?.round ?? null, agent }, {
@@ -126,7 +136,7 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
           <button
             type="button"
             className="button-secondary"
-            disabled={disabled}
+            disabled={refineDisabled}
             onClick={submit}
           >
             {refine.isPending ? "Sending…" : offer.label}
@@ -136,9 +146,9 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
           <button
             type="button"
             className="button-secondary"
-            disabled={mark.isPending || !marking.enabled}
+            disabled={disabled || mark.isPending || !marking.enabled}
             onClick={() => {
-              if (markPending.current) return;
+              if (disabled || markPending.current) return;
               markPending.current = true;
               if (!submitting.current && refine.isError) refine.reset();
               mark.mutate(!record.refined, {
@@ -159,10 +169,11 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
 }
 
 /** The owner's buttons on a round whose build or pull request can be tried again, sharing one cost line when both show. */
-export function RetryBuild({ userId, workflowId, round }: {
+export function RetryBuild({ userId, workflowId, round, disabled = false }: {
   userId: string;
   workflowId: string;
   round: Pick<RefinementRound, "id" | "retryBuild" | "retryPullRequest">;
+  disabled?: boolean;
 }) {
   const buildRetry = usePress<void>(userId, workflowId, () => retryBuild(workflowId, round.id), { roundId: round.id });
   const prRetry = usePress<void>(userId, workflowId, () => retryPullRequest(workflowId, round.id), { roundId: round.id });
@@ -193,12 +204,22 @@ export function RetryBuild({ userId, workflowId, round }: {
         <>
           <div className="flex flex-wrap items-center gap-2">
             {buildShown ? (
-              <button type="button" className="button-secondary" disabled={buildRetry.isPending} onClick={() => buildRetry.mutate()}>
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={disabled || buildRetry.isPending}
+                onClick={() => { if (!disabled) buildRetry.mutate(); }}
+              >
                 {buildRetry.isPending ? "Sending…" : round.retryBuild?.label}
               </button>
             ) : null}
             {prShown ? (
-              <button type="button" className="button-secondary" disabled={prRetry.isPending} onClick={() => prRetry.mutate()}>
+              <button
+                type="button"
+                className="button-secondary"
+                disabled={disabled || prRetry.isPending}
+                onClick={() => { if (!disabled) prRetry.mutate(); }}
+              >
                 {prRetry.isPending ? "Sending…" : round.retryPullRequest?.label}
               </button>
             ) : null}

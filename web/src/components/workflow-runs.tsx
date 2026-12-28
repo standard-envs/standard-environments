@@ -238,11 +238,13 @@ export function EndRun({
   lane,
   name,
   onEnded,
+  disabled = false,
 }: {
   workflowId: string;
   lane: string;
   name: string;
   onEnded?: () => void;
+  disabled?: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -250,6 +252,7 @@ export function EndRun({
 
   /** Ask the server to end the run. One that already ended answers with its first time. */
   async function confirm() {
+    if (disabled || busy) return;
     setBusy(true);
     setFailed(false);
     try {
@@ -265,7 +268,14 @@ export function EndRun({
 
   if (!confirming) {
     return (
-      <button type="button" className="button-secondary ml-auto" onClick={() => setConfirming(true)}>
+      <button
+        type="button"
+        className="button-secondary ml-auto"
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setConfirming(true);
+        }}
+      >
         End run
       </button>
     );
@@ -278,7 +288,7 @@ export function EndRun({
       <button
         type="button"
         className="button-secondary"
-        disabled={busy}
+        disabled={busy || disabled}
         onClick={() => {
           setConfirming(false);
           setFailed(false);
@@ -286,7 +296,7 @@ export function EndRun({
       >
         Cancel
       </button>
-      <button type="button" className="button-danger" disabled={busy} onClick={() => void confirm()}>
+      <button type="button" className="button-danger" disabled={busy || disabled} onClick={() => void confirm()}>
         End run
       </button>
       {failed ? <span role="alert" className="text-[11px] text-err">Could not end this run.</span> : null}

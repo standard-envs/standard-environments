@@ -422,6 +422,7 @@ it("removes the lane row after the owner confirms deletion on the workflow page"
   const otherRoundKey = refinementApi.refinementKeys.round(viewer.userId, workflow, "round-other");
   const customEarlierKey = [...refinementApi.refinementKeys.custom(viewer.userId, workflow), "earlier", "c1"];
   const evalFormKey = refinementApi.refinementKeys.evalForm(viewer.userId, workflow, "round-ep-queued");
+  const otherEvalFormKey = refinementApi.refinementKeys.evalForm(viewer.userId, workflow, "round-other");
   const listKey = refinementApi.refinementKeys.list(viewer.userId);
   const cardsKey = refinementCardsKey(viewer.userId);
   const traceGroupKey = tracesApi.traceKeys.group(viewer.userId, "group-1");
@@ -466,6 +467,7 @@ it("removes the lane row after the owner confirms deletion on the workflow page"
   client.setQueryData(otherRoundKey, { id: "round-other", lane: "other" });
   client.setQueryData(customEarlierKey, { pages: [{ rows: [], earlier: 0 }], pageParams: ["c1"] });
   client.setQueryData(evalFormKey, { source: { repository: null, commit: null } });
+  client.setQueryData(otherEvalFormKey, { source: { repository: "acme/other", commit: "abc" } });
   client.setQueryData(listKey, { readOrder: 1, rows: new Map(), documents: [] });
   client.setQueryData(cardsKey, { revision: 0, rows: [] });
   client.setQueryData(traceGroupKey, { group_id: "group-1" });
@@ -501,6 +503,8 @@ it("removes the lane row after the owner confirms deletion on the workflow page"
   expect(client.getQueryState(otherRoundKey)?.isInvalidated).toBe(true);
   expect(client.getQueryData(customEarlierKey)).toBeUndefined();
   expect(client.getQueryData(evalFormKey)).toBeUndefined();
+  expect(client.getQueryData(otherEvalFormKey)).toBeDefined();
+  expect(client.getQueryState(otherEvalFormKey)?.isInvalidated).toBe(true);
   expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
   expect(client.getQueryState(cardsKey)?.isInvalidated).toBe(true);
   expect(client.getQueryState(traceGroupKey)?.isInvalidated).toBe(false);

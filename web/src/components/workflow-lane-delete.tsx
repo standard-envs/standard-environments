@@ -213,7 +213,10 @@ export async function dropDeletedLaneCaches(
     queryKey: refinementKeys.roundPrefix(userId, workflowId),
     predicate: (query) => typeof query.queryKey[3] === "string" && deletedRoundIds.has(query.queryKey[3]),
   });
-  queryClient.removeQueries({ queryKey: refinementKeys.evalFormPrefix(userId, workflowId) });
+  queryClient.removeQueries({
+    queryKey: refinementKeys.evalFormPrefix(userId, workflowId),
+    predicate: (query) => typeof query.queryKey[3] === "string" && deletedRoundIds.has(query.queryKey[3]),
+  });
 
   // Skip mounted lane-page ancestor updates while redirecting so child lane hooks do not refetch.
   if (refetchType !== "none") {
@@ -247,6 +250,7 @@ export async function dropDeletedLaneCaches(
     queryClient.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId), ...invalidation }),
     queryClient.invalidateQueries({ queryKey: refinementKeys.database(userId, workflowId), ...invalidation }),
     queryClient.invalidateQueries({ queryKey: refinementKeys.roundPrefix(userId, workflowId), ...invalidation }),
+    queryClient.invalidateQueries({ queryKey: refinementKeys.evalFormPrefix(userId, workflowId), ...invalidation }),
     queryClient.invalidateQueries({ queryKey: refinementKeys.custom(userId, workflowId), ...invalidation }),
     queryClient.invalidateQueries({ queryKey: refinementCardsKey(userId), ...invalidation }),
   ]);
