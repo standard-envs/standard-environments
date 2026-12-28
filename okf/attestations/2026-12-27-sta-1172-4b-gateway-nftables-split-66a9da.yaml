@@ -2,34 +2,48 @@
   by: "codex/sta-1172-4b"
   at: "2026-12-27T23:50:45.531495Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read ADR-0090 Web proxy and Release placement and main-vm Sandbox gateway rollouts against gateway.tf, gateway-startup.sh, deploy_sandbox_gateway.py, deploy.yml and last-release.sh. Other sections and live enforcement unverified."
-  details: "Documented separate UIDs, firewall exceptions, proxy challenge, startup hashing and rollback prerequisites."
+  details: "Documented separate UIDs, firewall exceptions, proxy challenge, startup hashing and rollback prerequisites.\nRetraction: Scope narrowed to proxy isolation and readiness. Superseded by the final reread."
 - note: "okf/runbooks/main-vm.md"
   by: "codex/sta-1172-4b"
   at: "2026-12-27T23:50:45.531495Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read ADR-0090 Web proxy and Release placement and main-vm Sandbox gateway rollouts against gateway.tf, gateway-startup.sh, deploy_sandbox_gateway.py, deploy.yml and last-release.sh. Other sections and live enforcement unverified."
-  details: "Documented separate UIDs, firewall exceptions, proxy challenge, startup hashing and rollback prerequisites."
+  details: "Documented separate UIDs, firewall exceptions, proxy challenge, startup hashing and rollback prerequisites.\nRetraction: Scope narrowed to proxy isolation and readiness. Superseded by the final reread."
 - note: "okf/runbooks/main-vm.md"
   by: "codex/sta-1172-4b"
   at: "2026-12-28T00:41:02.953633Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read Sandbox gateway rollouts and Terraform apply steps against deploy.yml, terraform_apply_root.sh, outputs.tf and last-release.sh. Other sections and live Actions unverified."
-  details: "The Terraform success status records the managed template name digest when available. Both decisions use the repository override when set."
+  details: "The Terraform success status records the managed template name digest when available. Both decisions use the repository override when set.\nRetraction: Scope narrowed to proxy isolation and readiness. Superseded by the final reread."
 - note: "okf/adrs/adr-0090-sandboxes.md"
   by: "codex/sta-1172-4b"
   at: "2026-12-28T01:11:19.879787Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read ADR-0090 Web proxy and main-vm Sandbox gateway rollouts changes against gateway-startup.sh, gateway.tf, build-images.yml, deploy.yml and last-release.sh. Live firewall and Actions unverified."
-  details: "Documented the reply direction and original listener port, reuse of a deployed image for startup changes on normal releases, and the dual-role image prerequisite."
+  details: "Documented the reply direction and original listener port, reuse of a deployed image for startup changes on normal releases, and the dual-role image prerequisite.\nRetraction: Scope narrowed to proxy isolation and readiness. Superseded by the final reread."
 - note: "okf/runbooks/main-vm.md"
   by: "codex/sta-1172-4b"
   at: "2026-12-28T01:11:19.879787Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read ADR-0090 Web proxy and main-vm Sandbox gateway rollouts changes against gateway-startup.sh, gateway.tf, build-images.yml, deploy.yml and last-release.sh. Live firewall and Actions unverified."
-  details: "Documented the reply direction and original listener port, reuse of a deployed image for startup changes on normal releases, and the dual-role image prerequisite."
+  details: "Documented the reply direction and original listener port, reuse of a deployed image for startup changes on normal releases, and the dual-role image prerequisite.\nRetraction: Scope narrowed to proxy isolation and readiness. Superseded by the final reread."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1172-4b"
+  at: "2026-12-28T01:37:28.701818Z"
+  kind: reread
+  status: pass
+  method: "Compared ADR-0090 Web proxy and main-vm Sandbox gateway rollouts edits with gateway-startup.sh, gateway.tf, accounts.tf, deploy.yml and deploy_sandbox_gateway.py. Other sections and live enforcement unverified."
+  details: "Separate UIDs and proxy firewall, HTTP 407 before joining, and pre-split rollback guidance. Rollout still requires a changed image."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1172-4b"
+  at: "2026-12-28T01:37:28.701818Z"
+  kind: reread
+  status: pass
+  method: "Compared ADR-0090 Web proxy and main-vm Sandbox gateway rollouts edits with gateway-startup.sh, gateway.tf, accounts.tf, deploy.yml and deploy_sandbox_gateway.py. Other sections and live enforcement unverified."
+  details: "Separate UIDs and proxy firewall, HTTP 407 before joining, and pre-split rollback guidance. Rollout still requires a changed image."

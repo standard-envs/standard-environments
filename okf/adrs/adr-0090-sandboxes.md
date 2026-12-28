@@ -232,8 +232,7 @@ public release builds, migrates and deploys the two repositories together. Each 
 an Alembic migration chain with one tip; dependencies can change the effective heads.
 The gateway has its own small image and is deployed by the public release after the main
 application. The release workflow assembles the publication from both repositories,
-migrates before deployment and checks the gateway image and startup files for
-[rollout changes](../runbooks/main-vm.md#sandbox-gateway-rollouts).
+migrates before deployment and deploys the gateway when its image changes.
 
 ## Alternatives considered
 

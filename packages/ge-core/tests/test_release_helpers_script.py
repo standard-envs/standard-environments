@@ -3,7 +3,6 @@ workflow's lookups and beast's half of a release."""
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -907,66 +906,6 @@ def test_sandbox_gateway_digest_returns_newest_successful_image(
 
     assert _last(github, "sandbox-gateway-digest").stdout.strip() == digest
     assert _last(github, "sandbox-gateway-sha").stdout.strip() == "f" * 40
-    legacy = _last(github, "sandbox-gateway-startup-hash")
-    assert legacy.returncode == 0 and legacy.stdout == ""
-    _api(
-        tmp_path,
-        f"{repo}/deployments/50",
-        {"id": 50, "payload": {"image": digest, "startup_hash": "b" * 64}},
-    )
-    assert _last(github, "sandbox-gateway-startup-hash").stdout.strip() == "b" * 64
-
-
-@pytest.mark.parametrize(
-    ("template", "managed"),
-    [
-        ("", "a" * 64),
-        ("", "b" * 64),
-        ("se-gateway-previous", "a" * 64),
-        ("", ""),
-    ],
-)
-def test_gateway_hash_uses_selected_or_successfully_applied_files(
-    github: dict[str, str], tmp_path: Path, template: str, managed: str
-) -> None:
-    """Hash the template inputs in order, ignoring failed Terraform attempts."""
-    repo = "repos/davidbzyk/general-environments"
-    sha = subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
-    ).strip()
-    _api(
-        tmp_path,
-        f"{repo}/deployments",
-        [
-            {
-                "id": i,
-                "sha": commit,
-                "environment": "production",
-                "task": "terraform-release",
-            }
-            for i, commit in ((2, FAILED), (1, sha))
-        ],
-    )
-    _api(tmp_path, f"{repo}/deployments/2/statuses", [{"state": "failure"}])
-    success = {"state": "success"}
-    if managed:
-        success["description"] = f"gateway-template={managed}"
-    statuses = [success] if managed == "b" * 64 else [{"state": "inactive"}, success]
-    _api(tmp_path, f"{repo}/deployments/1/statuses", statuses)
-    inputs = b"".join(
-        subprocess.check_output(
-            ["git", "show", f"{sha}:infra/sandboxes/{name}"], cwd=ROOT
-        )
-        for name in ("gateway-startup.sh", "gateway.tf")
-    )
-    github["SANDBOX_GATEWAY_TEMPLATE"] = template
-    for args in ((sha,), ()):
-        result = _last(github, "sandbox-gateway-input-hash", *args, cwd=ROOT)
-        assert result.returncode == 0, result.stderr
-        assert (
-            result.stdout.strip()
-            == hashlib.sha256(inputs + (template or managed).encode()).hexdigest()
-        )
 
 
 def test_a_failed_terraform_attempt_names_its_commit_so_a_tick_reapplies_it(

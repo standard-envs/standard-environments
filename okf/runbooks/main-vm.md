@@ -1984,40 +1984,9 @@ The switch is `sandbox_settings_enabled = true` in `infra/control-plane/dev/dev.
 4. Trigger a release (or wait for the next release) so `ge-release.sh` refreshes `/opt/ge/deploy.env` and recreates `api` and `worker`. Check with `sudo grep '^GE_SANDBOX_' /opt/ge/deploy.env` and `docker inspect` (or `docker exec <api|worker> env | grep '^GE_SANDBOX_'`) that only the configured keys are present and `score-worker`, `finish-worker`, and `web` have none. No code in this repository reads the two subscriptions yet.
 ### Sandbox gateway rollouts
 
-Deploy serializes the `sandbox-gateway` job under `sandbox-gateway-apply`.
-A normal release checks for superseding main and gateway releases. A dispatch
-takes the rollback payload even during a pause and skips the gateway rollout
-if that payload has no `sandbox_gateway` image.
+Deploy's `sandbox-gateway` job runs after `apply` and `terraform` under concurrency group `sandbox-gateway-apply` and signs in as the release deployer account. On `workflow_dispatch` rollbacks it reads `pending.rollback` (even while `DEPLOY_PAUSED=true`), returning the gateway to that release's recorded `sandbox_gateway` digest when present and different. On `workflow_run` it runs the shared supersession check against `main-vm-release` (even when `apply` is skipped) and also compares `COMMIT` against `infra/main-vm/last-release.sh sandbox-gateway-sha` (the newest successful Deployment with task `sandbox-gateway-release`), then compares the selected payload's `sandbox_gateway` digest against `infra/main-vm/last-release.sh sandbox-gateway-digest`, and skips when superseded, absent, or unchanged.
 
-The job compares the image and `startup_hash` against the newest successful
-`sandbox-gateway-release` Deployment. The hash covers the bytes of
-`infra/sandboxes/gateway-startup.sh` followed by `infra/sandboxes/gateway.tf`
-at the selected infrastructure commit. Dispatch skips Terraform and uses the last
-successful `terraform-release` commit, omitting file bytes if there is no such record.
-
-After an empty plan or a verified apply of `infra/sandboxes`, Deploy reads
-`gateway_instance_template` from Terraform outputs. When present, the SHA-256
-of that name goes in the `terraform-release` success status description as
-`gateway-template=<digest>`. Both rollout decisions append that digest from the
-latest successful apply before hashing the startup inputs. This tracks template
-replacements caused by changes outside the two files, such as a new audience.
-Older statuses without the digest and disabled gateways contribute no template
-digest. A configured override contributes its name instead of the managed digest.
-With neither a revision nor an override, the hash is empty.
-
-On a normal release, a changed image or startup hash triggers replacement.
-If the optional gateway build omits the image, a startup change reuses the image
-from the last successful gateway deployment. With no image from either source,
-the job skips rollout. The scheduled no-op check uses the same comparison when
-the sandbox gateway project is configured, so a failed replacement can retry
-after Terraform has succeeded.
-
-Deploy an image supporting both roles before rolling out the split template.
-After a legacy rollback, keep the compatible template override until a release
-includes a dual-role image. An omitted image could otherwise pair the legacy
-image with the split template.
-
-During replacement, the job runs `scripts/deploy_sandbox_gateway.py`, which creates a `se-gateway-` VM from the template, grants the deployer `roles/compute.osAdminLogin` on that VM, reads its internal IP, waits until `/healthz` on the VM itself returns `200`, requires HTTP `407` for a deliberately invalid Basic login through the local proxy (`--proxy-port`, default `8444`), verifies the VM's metadata Google ID token passes `POST {audience}/api/internal/sandbox-gateway/access-changes` with `[]` returning `200 []`, verifies `POST http://127.0.0.1:8443/v1/boot` with an invalid sandbox token returns `401`, then adds the VM to the zone's unmanaged instance group and waits on `/admin/wait-healthy` (which waits for the load balancer's own probes) within one shared deadline. A failure before joining deletes only the new VM without touching the group; a failure after joining removes it from the group and deletes only the new VM, leaving DNS and older gateways untouched. After those checks pass, it updates the private `A` record and reads it back to confirm the new VM's internal IP. If the DNS update or readback fails, it re-reads the record once: if the record holds the new IP, cutover continues to retiring older gateways; if it holds another IP, the new VM is removed from the group and deleted; if the record cannot be read, nothing is deleted and the error names the VM and record to inspect. It then sends `SIGUSR1` (via `sudo -n docker kill`) to older running `sandbox-gateway` containers and deletes older terminated VMs.
+When a new digest arrives, the job runs `scripts/deploy_sandbox_gateway.py`, which creates a `se-gateway-` VM from the template, grants the deployer `roles/compute.osAdminLogin` on that VM, reads its internal IP, waits until `/healthz` on the VM itself returns `200`, requires HTTP `407` for a deliberately invalid Basic login through the local proxy (`--proxy-port`, default `8444`), verifies the VM's metadata Google ID token passes `POST {audience}/api/internal/sandbox-gateway/access-changes` with `[]` returning `200 []`, verifies `POST http://127.0.0.1:8443/v1/boot` with an invalid sandbox token returns `401`, then adds the VM to the zone's unmanaged instance group and waits on `/admin/wait-healthy` (which waits for the load balancer's own probes) within one shared deadline. A failure before joining deletes only the new VM without touching the group; a failure after joining removes it from the group and deletes only the new VM, leaving DNS and older gateways untouched. After those checks pass, it updates the private `A` record and reads it back to confirm the new VM's internal IP. If the DNS update or readback fails, it re-reads the record once: if the record holds the new IP, cutover continues to retiring older gateways; if it holds another IP, the new VM is removed from the group and deleted; if the record cannot be read, nothing is deleted and the error names the VM and record to inspect. It then sends `SIGUSR1` (via `sudo -n docker kill`) to older running `sandbox-gateway` containers and deletes older terminated VMs.
 
 `infra/sandboxes/identity.auto.tfvars` sets `gateway_enabled = true`, `gateway_domain = "sandboxes.standardenvs.com"` and `gateway_audience = "https://dev.standardenvs.com"`. To roll out the gateway, in order:
 
@@ -2034,13 +2003,11 @@ During replacement, the job runs `scripts/deploy_sandbox_gateway.py`, which crea
 The deploy script resolves the newest `se-gateway-` instance template automatically unless optional `SANDBOX_GATEWAY_TEMPLATE` overrides it.
 
 Before rolling back to an image without core and proxy roles, set
-the **repository** variable `SANDBOX_GATEWAY_TEMPLATE` to a compatible pre-split
-template. Verify it still exists or restore it, and verify the deployer has access
-to that template.
-Terraform replaces the managed template and scopes its use grant to the managed name.
-Remove the override when returning to a dual-role image. The `pending` job reads
-the repository variable and forwards it to the gateway job for hashing and template
-selection. A production environment variable alone has no effect.
+`SANDBOX_GATEWAY_TEMPLATE` to a compatible pre-split template. Verify it still
+exists or restore it, and verify the deployer has access. Terraform replaces
+the managed template and scopes its use grant to the managed name.
+Remove the override when returning to a dual-role image. Changing the override
+alone does not trigger a rollout.
 
 With `gateway_enabled = true`, the deployer can read and change IAM policies on `se-gateway-` instances in the sandbox project. Deploy passes `GCP_DEPLOYER_SERVICE_ACCOUNT` as `--deployer-account`. The script leaves the VM's OS Admin Login grant in place so the deployer can signal the gateway during a later rollout.
 
