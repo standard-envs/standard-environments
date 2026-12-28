@@ -232,9 +232,20 @@ export function PlanActions({
   const blockers = [...new Set([reviseBlocker, sendAction ? sendBlocker : approveBlocker])].filter(
     (blocker): blocker is string => Boolean(blocker),
   );
+  const serviceReasons = [...new Set([reviseTooltip, editTooltip, sendAction ? sendTooltip : approveTooltip])].filter(
+    (reason): reason is string => reason !== null && reason !== "" && !blockers.includes(reason),
+  );
+  /** Return the id of an inline blocker or compact service reason. */
+  const reasonId = (reason: string | null) => {
+    if (!reason) return undefined;
+    const blockerAt = blockers.indexOf(reason);
+    if (blockerAt >= 0) return `${id}-${blockerAt}`;
+    const serviceAt = serviceReasons.indexOf(reason);
+    return serviceAt >= 0 ? `${id}-s-${serviceAt}` : undefined;
+  };
   /** The ids of what a button is described by. */
-  const described = (blocker: string | null, ...more: string[]) =>
-    [...(blocker ? [`${id}-${blockers.indexOf(blocker)}`] : []), ...more].join(" ") || undefined;
+  const described = (blocker: string | null, tooltip: string | null, ...more: string[]) =>
+    [...new Set([reasonId(blocker), reasonId(tooltip), ...more].filter(Boolean))].join(" ") || undefined;
   const cost = `${id}-cost`;
   let editLabel = edit ? `${editAction?.label} (not saved)` : editAction?.label;
   if (editing) editLabel = "Back to reading";
@@ -259,7 +270,7 @@ export function PlanActions({
                     className="button-secondary disabled:opacity-50"
                     disabled={press.isPending || !revisable?.enabled || edit !== null}
                     title={reviseTooltip ?? undefined}
-                    aria-describedby={described(reviseBlocker, cost)}
+                    aria-describedby={described(reviseBlocker, reviseTooltip, cost)}
                     onClick={revise}
                   >
                     {pressed === "revise" ? "Sending…" : reviseAction.label}
@@ -271,6 +282,7 @@ export function PlanActions({
                     className="button-secondary disabled:opacity-50"
                     disabled={!editing && !edit && editAction.enabled === false}
                     title={editTooltip ?? undefined}
+                    aria-describedby={described(null, editTooltip)}
                     onClick={() => {
                       setAsked(!editing);
                       setOpen(!editing);
@@ -285,7 +297,7 @@ export function PlanActions({
                     className="button-primary disabled:opacity-50"
                     disabled={press.isPending || !sendAction.enabled || behind}
                     title={sendTooltip ?? undefined}
-                    aria-describedby={described(sendBlocker, cost)}
+                    aria-describedby={described(sendBlocker, sendTooltip, cost)}
                     onClick={toMaster}
                   >
                     {pressed === "send" ? "Sending…" : sendAction.label}
@@ -297,7 +309,7 @@ export function PlanActions({
                     className="button-primary disabled:opacity-50"
                     disabled={press.isPending || !approveAction.enabled || unsent > 0 || behind}
                     title={approveTooltip ?? undefined}
-                    aria-describedby={described(approveBlocker, cost)}
+                    aria-describedby={described(approveBlocker, approveTooltip, cost)}
                     onClick={approve}
                   >
                     {approveLabel}
@@ -311,6 +323,16 @@ export function PlanActions({
               {blockers.map((blocker, at) => (
                 <p key={blocker} id={`${id}-${at}`} className="text-[11px] text-faint">{blocker}</p>
               ))}
+              {serviceReasons.length > 0 ? (
+                <p className="text-[11px] text-muted">
+                  {serviceReasons.map((reason, at) => (
+                    <span key={reason}>
+                      {at > 0 ? " · " : null}
+                      <span id={`${id}-s-${at}`}>{reason}</span>
+                    </span>
+                  ))}
+                </p>
+              ) : null}
               <MachineCost id={cost} what={sendAction ? "Revising or starting a master" : "Revising or building"} />
             </>
           ) : null}

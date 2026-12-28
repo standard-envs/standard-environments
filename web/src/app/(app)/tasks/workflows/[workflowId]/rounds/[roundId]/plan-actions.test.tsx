@@ -418,8 +418,15 @@ it.each([
   expect(within(said).queryByRole("link")?.getAttribute("href") ?? null).toBe(href);
 });
 
-it("keeps version controls, Saved Markdown, and actions in one sticky bar with tooltip whyNot reasons", async () => {
-  app({ actions: offered({ revise: "There are no comments to send" }) });
+it("keeps version controls, Saved Markdown, and actions in one sticky bar with accessible whyNot reasons", async () => {
+  app({
+    actions: [
+      button("approve", "Approve and build"),
+      button("revise", "Send comments", "There are no comments to send"),
+      button("edit", "Edit the text", "A revision is running."),
+      button("comment", "Comment"),
+    ],
+  });
   open();
 
   const bar = await screen.findByRole("region", { name: "Review bar" });
@@ -429,8 +436,13 @@ it("keeps version controls, Saved Markdown, and actions in one sticky bar with t
   const revise = within(bar).getByRole("button", { name: "Send comments" });
   expect(revise).toBeDisabled();
   expect(revise).toHaveAttribute("title", "There are no comments to send");
-  expect(screen.queryByText("There are no comments to send")).not.toBeInTheDocument();
-  expect(within(bar).getByRole("button", { name: "Edit the text" })).toBeEnabled();
+  expect(within(bar).getByText("There are no comments to send")).toBeVisible();
+  expect(revise).toHaveAccessibleDescription(/There are no comments to send/);
+  const edit = within(bar).getByRole("button", { name: "Edit the text" });
+  expect(edit).toBeDisabled();
+  expect(edit).toHaveAttribute("title", "A revision is running.");
+  expect(within(bar).getByText("A revision is running.")).toBeVisible();
+  expect(edit).toHaveAccessibleDescription(/A revision is running\./);
   expect(within(bar).getByRole("button", { name: "Approve and build" })).toBeEnabled();
 });
 
