@@ -1768,12 +1768,14 @@ const evalFormSchema = z.object({
     folders: z.array(z.string()),
     cut: z.boolean(),
     rubric: z.object({ available: z.boolean(), default: z.boolean() }),
+    counts: z.object({ findings: z.number(), causes: z.number(), worked: z.number(), sessions: z.number() }).optional(),
     fields: z.array(
       z.object({
         name: z.string(),
         type: z.string(),
         label: z.string(),
         help: z.string(),
+        placeholder: z.string().optional(),
         choices: z.array(z.object({ value: z.string(), label: z.string() })).nullable(),
         default: z.union([z.string(), z.number(), z.boolean(), z.null()]),
         minimum: z.number().optional(),
@@ -1781,6 +1783,7 @@ const evalFormSchema = z.object({
         only_with: z.object({ field: z.string(), value: z.string() }).optional(),
       }),
     ),
+    time_limits_help: z.string().optional(),
     roles: z.array(
       z.object({
         role: z.string(),

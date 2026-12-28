@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useId, useState } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
@@ -39,7 +39,7 @@ import { workflowHref, workflowRoundHref } from "../../../../workflow-addresses"
 import { WorkflowFolder } from "../../../workflow-page";
 import { pressFailure } from "../../../workflow-run-actions";
 import { planTitle } from "../plan-group";
-import { EvalRoleField, signInOf, type RoleAgent } from "./eval-role-field";
+import { EvalRoleField, MODEL_EFFORT_GRID, ROLE_ROW_GRID, signInOf, type RoleAgent } from "./eval-role-field";
 
 const LEAVE = "What you typed stays in this tab until you close it. Leave the form?";
 const MAP = "Map the workflow";
@@ -49,11 +49,37 @@ const JUDGE_HELP =
   "The judge runs in the grader's container. If a task's check runs the agent's code, that code can read the judge's login. A key ends with the eval; a sign-in or a public proxy's key stays valid.";
 /** The gates that are each a run of the review role. */
 const REVIEWED = ["check", "analyze"];
+/** Stage timeout fields that share the builder-and-review inheritance hint. */
+const STAGE_LIMITS = ["plan_timeout_minutes", "create_timeout_minutes", "repair_timeout_minutes", "review_timeout_minutes"];
+/** Brief textareas shown side-by-side in a responsive 2-column row. */
+const BRIEF_PAIR = ["scenarios", "success_criteria"];
 /** What only a task has: a map reads the team and writes none. */
 const TASK_ONLY = ["max_tasks", "repair_rounds", "lint", "check", "analyze"];
 /** Whether a map takes this field; of the time limits it takes the builder's and the team's. */
 const mapUses = (name: string) =>
   name.endsWith("_timeout_minutes") ? name === "builder_timeout_minutes" || name === "team_timeout_minutes" : !TASK_ONLY.includes(name);
+
+/** Pluralize a prefill count from the service's `counts` record. */
+function countLabel(value: number, singular: string): string {
+  return `${value} ${value === 1 ? singular : `${singular}s`}`;
+}
+
+/** Compact prefill summary matching dev's findings and worked-note line. */
+function prefillSummary(counts: EvalForm["counts"]): string | null {
+  if (!counts) return null;
+  return `${countLabel(counts.findings, "finding")} · ${countLabel(counts.worked, "worked note")}`;
+}
+
+/** Pick the single stage-limit inheritance hint from `time_limits_help` or identical per-field help. */
+function stageLimitsHint(form: EvalForm, limits: readonly EvalField[]): { hint: string | null; hoisted: boolean } {
+  if (form.time_limits_help) return { hint: form.time_limits_help, hoisted: true };
+  const stageFields = limits.filter((field) => STAGE_LIMITS.includes(field.name));
+  if (stageFields.length >= 2) {
+    const first = stageFields[0].help;
+    if (first && stageFields.every((field) => field.help === first)) return { hint: first, hoisted: true };
+  }
+  return { hint: null, hoisted: false };
+}
 
 /** What a person changed on the form, kept for one browser tab so it is there again. */
 interface Kept {
@@ -106,7 +132,7 @@ export function EvalFormView({ workflowId, draftWorkflowId, roundId }: {
   return (
     <WorkflowFolder workflowId={workflowId}>
       {(folder, userId, failed) => (
-        <div className="mx-auto w-full max-w-3xl">
+        <div className="mx-auto w-full max-w-5xl">
           {failed}
           {folder.owner_id === userId ? (
             <SwitchedOn plugin="eval-creator">
@@ -260,6 +286,9 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   credentials: RefinementCredentials;
 }) {
   const slot = `ge.eval-form.v1:${userId}:${draftWorkflowId}:${roundId}`;
+  const briefId = useId();
+  const agentsId = useId();
+  const shapeId = useId();
   const [kept, setKept] = useState(() => restore(slot));
   // Review note: React may run this updater twice, and `restore` as an initializer. The updater writes the
   // same text to the same key again, and a second `restore` reads what the first one stored.
@@ -374,19 +403,25 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   }
 
   /** A field's own control, by the type its record names. */
-  const control = (field: EvalField) => (
+  const control = (field: EvalField, hideHelp = false) => (
     <FieldControl
       key={field.name}
       field={field}
       value={valueOf(field.name)}
+      hideHelp={hideHelp}
       onValue={(value) => change({ values: { ...kept.values, [field.name]: value } })}
     />
   );
   const texts = visible.filter((field) => field.type === "long_text");
+  const pairTexts = texts.filter((field) => BRIEF_PAIR.includes(field.name));
+  const soloTexts = texts.filter((field) => !BRIEF_PAIR.includes(field.name));
   // A limit the start needs is shown with the other fields, not under "Time limits".
   const limits = visible.filter((field) => field.name.endsWith("_timeout_minutes") && !(needsLimit && field.name === "team_timeout_minutes"));
+  const limitHint = stageLimitsHint(form, limits);
   const gates = visible.filter((field) => field.type === "boolean");
   const rest = visible.filter((field) => !texts.includes(field) && !limits.includes(field) && !gates.includes(field));
+  const countsText = prefillSummary(form.counts);
+  const hasSource = Boolean(form.source.repository && form.source.commit);
   const startable = form.actions.some((action) => action.id === "start");
   const error = start.error;
   let failed: string | null = null;
@@ -428,10 +463,16 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         </div>
       </header>
       <div className="space-y-4 p-4">
-        {form.source.repository && form.source.commit ? (
+        {hasSource || countsText ? (
           <p className="break-words text-[12.5px]">
-            <span className="text-muted">Source</span> {form.source.repository} · commit{" "}
-            <span className="font-mono">{form.source.commit.slice(0, 7)}</span>
+            {hasSource ? (
+              <>
+                <span className="text-muted">Source</span> {form.source.repository} · commit{" "}
+                <span className="font-mono">{form.source.commit!.slice(0, 7)}</span>
+              </>
+            ) : null}
+            {hasSource && countsText ? <span className="text-faint"> · </span> : null}
+            {countsText ? <span className="text-muted">{countsText}</span> : null}
           </p>
         ) : null}
         {form.newer_round ? (
@@ -440,70 +481,98 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
             <Link className="underline" href={workflowRoundHref(workflowId, form.newer_round)}>Open its plan</Link>. This form starts the one you opened.
           </p>
         ) : null}
-        {team ? null : (
-          <Skills form={form} folder={picked} extra={kept.extra} onFolder={(next) => change({ folder: next, extra: "" })} onExtra={(extra) => change({ extra, folder: "" })} />
-        )}
         {form.running.length ? (
           <p className="text-[12px] text-warn">
             An eval of this refinement is running. <Link className="underline" href={evalHref(form.running[0])}>Open it</Link>
           </p>
         ) : null}
-        {texts.map(control)}
-        <div className="space-y-1">
-          <label className="flex items-start gap-2 text-[12.5px]">
-            <input type="checkbox" checked={rubric} disabled={!form.rubric.available} onChange={(event) => change({ rubric: event.target.checked })} />
-            Use the approved refinement as the rubric
-          </label>
-          {form.rubric.available ? null : (
-            <p className="text-[11.5px] text-muted">Not available: the approved plan has no numbered list of changes.</p>
+        <section aria-labelledby={briefId} className="surface-card space-y-3 p-4">
+          <h2 id={briefId} className="text-[12.5px] font-medium">Evaluation brief</h2>
+          {team ? null : (
+            <Skills form={form} folder={picked} extra={kept.extra} onFolder={(next) => change({ folder: next, extra: "" })} onExtra={(extra) => change({ extra, folder: "" })} />
           )}
-        </div>
-        <div className="divide-y divide-border">
-          {roles.map(({ role, sameable, same, agent, key, signIn, credential }) => (
-            <div key={role.role}>
-              {sameable ? (
-                <label className="flex items-center gap-2 pt-2.5 text-[12.5px]">
-                  <input type="checkbox" checked={same} onChange={(event) => change({ sameSolver: event.target.checked })} />
-                  Solver: same as builder
-                </label>
-              ) : null}
-              {same ? null : (
-                <EvalRoleField
-                  userId={userId}
-                  setting={setupOf(role, agentSetting)}
-                  agent={agent}
-                  onAgent={(next) => change({ agents: { ...kept.agents, [role.role]: next } })}
-                  onCli={(cli) => change({ agents: { ...kept.agents, [role.role]: onCli(role, cli) } })}
-                  signIn={signIn}
-                  picked={credential}
-                  onPick={(id) => change({
-                    picks: { ...kept.picks, [key]: id },
-                    ...(agent.credentialId ? { agents: { ...kept.agents, [role.role]: { ...agent, credentialId: undefined } } } : {}),
-                  })}
-                  help={role.role === "judge" ? JUDGE_HELP : undefined}
-                />
-              )}
+          {soloTexts.map((field) => control(field))}
+          {pairTexts.length ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              {pairTexts.map((field) => control(field))}
             </div>
-          ))}
-        </div>
-        {team ? <Team team={team} clis={form.roles.flatMap((role) => role.clis)} /> : null}
-        <div className="grid gap-3 sm:grid-cols-2">
-          {rest.map(control)}
-          {form.team?.reason ? <p className="text-[11.5px] text-muted sm:col-span-2">{form.team.reason.summary}</p> : null}
-        </div>
-        {gates.length ? (
-          <fieldset className="flex flex-wrap gap-4">
-            <legend className="mb-1 text-[12px] text-muted">Gates</legend>
-            {gates.map(control)}
-          </fieldset>
-        ) : null}
-        {/* Review note: the page's notes are kept on purpose. The ticket asks why a switch is off, and the
-            4 hours is a limit a person would otherwise meet by surprise. */}
-        <details>
-          <summary className="cursor-pointer text-[12px] text-muted">Time limits</summary>
-          <p className="py-2 text-[11.5px] text-muted">Blank: no limit of its own. The whole eval stops at 4 hours.</p>
-          <div className="grid gap-3 sm:grid-cols-2">{limits.map(control)}</div>
-        </details>
+          ) : null}
+          <div className="space-y-1">
+            <label className="flex items-start gap-2 text-[12.5px]">
+              <input type="checkbox" checked={rubric} disabled={!form.rubric.available} onChange={(event) => change({ rubric: event.target.checked })} />
+              Use the approved refinement as the rubric
+            </label>
+            {form.rubric.available ? null : (
+              <p className="text-[11.5px] text-muted">Not available: the approved plan has no numbered list of changes.</p>
+            )}
+          </div>
+        </section>
+        <section aria-labelledby={agentsId} className="surface-card space-y-1 p-4">
+          <h2 id={agentsId} className="text-[12.5px] font-medium">Agents</h2>
+          <div aria-hidden="true" className={`hidden pb-1 font-mono text-[10.5px] text-faint lg:grid ${ROLE_ROW_GRID}`}>
+            <span>Role</span>
+            <span>CLI</span>
+            <div className={`grid gap-2 ${MODEL_EFFORT_GRID}`}>
+              <span>Model</span>
+              <span>Effort</span>
+            </div>
+            <span>Sign-in or key</span>
+          </div>
+          <div className="divide-y divide-border">
+            {roles.map(({ role, sameable, same, agent, key, signIn, credential }) => (
+              <div key={role.role}>
+                {sameable ? (
+                  <label className="flex items-center gap-2 pt-2.5 text-[12.5px]">
+                    <input type="checkbox" checked={same} onChange={(event) => change({ sameSolver: event.target.checked })} />
+                    Solver: same as builder
+                  </label>
+                ) : null}
+                {same ? null : (
+                  <EvalRoleField
+                    userId={userId}
+                    setting={setupOf(role, agentSetting)}
+                    agent={agent}
+                    onAgent={(next) => change({ agents: { ...kept.agents, [role.role]: next } })}
+                    onCli={(cli) => change({ agents: { ...kept.agents, [role.role]: onCli(role, cli) } })}
+                    signIn={signIn}
+                    picked={credential}
+                    onPick={(id) => change({
+                      picks: { ...kept.picks, [key]: id },
+                      ...(agent.credentialId ? { agents: { ...kept.agents, [role.role]: { ...agent, credentialId: undefined } } } : {}),
+                    })}
+                    help={role.role === "judge" ? JUDGE_HELP : undefined}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+        <section aria-labelledby={shapeId} className="surface-card space-y-3 p-4">
+          <h2 id={shapeId} className="text-[12.5px] font-medium">Shape &amp; gates</h2>
+          {team ? <Team team={team} clis={form.roles.flatMap((role) => role.clis)} /> : null}
+          <div className="grid gap-3 sm:grid-cols-2">
+            {rest.map((field) => control(field))}
+            {form.team?.reason ? <p className="text-[11.5px] text-muted sm:col-span-2">{form.team.reason.summary}</p> : null}
+          </div>
+          {gates.length ? (
+            <fieldset className="flex flex-wrap gap-4">
+              <legend className="mb-1 text-[12px] text-muted">Gates</legend>
+              {gates.map((field) => control(field))}
+            </fieldset>
+          ) : null}
+          {/* Review note: the page's notes are kept on purpose. The ticket asks why a switch is off, and the
+              4 hours is a limit a person would otherwise meet by surprise. */}
+          <details>
+            <summary className="cursor-pointer text-[12px] text-muted">Time limits</summary>
+            <div className="space-y-1 py-2 text-[11.5px] text-muted">
+              <p>Blank: no limit of its own. The whole eval stops at 4 hours.</p>
+              {limitHint.hint ? <p>{limitHint.hint}</p> : null}
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {limits.map((field) => control(field, limitHint.hoisted && STAGE_LIMITS.includes(field.name)))}
+            </div>
+          </details>
+        </section>
         {form.refused ? <p className="text-[12.5px] text-err">{form.refused.summary}</p> : null}
         {startable ? (
           <div className="space-y-2">
@@ -590,8 +659,13 @@ function Skills({ form, folder, extra, onFolder, onExtra }: {
   );
 }
 
-/** One field of the form, drawn by its type, with its help under it. */
-function FieldControl({ field, value, onValue }: { field: EvalField; value: string | number | boolean; onValue: (value: string | boolean) => void }) {
+/** One field of the form, drawn by its type, with its placeholder or help text. */
+function FieldControl({ field, value, hideHelp = false, onValue }: {
+  field: EvalField;
+  value: string | number | boolean;
+  hideHelp?: boolean;
+  onValue: (value: string | boolean) => void;
+}) {
   if (field.type === "boolean") {
     return (
       <label className="flex items-center gap-1.5 text-[12.5px]">
@@ -602,8 +676,19 @@ function FieldControl({ field, value, onValue }: { field: EvalField; value: stri
   }
   const shared = { value: String(value), "aria-label": field.label };
   let control;
+  let shownHelp = hideHelp ? "" : field.help;
   if (field.type === "long_text") {
-    control = <textarea {...shared} className="input min-h-16 w-full text-[12px]" onChange={(event) => onValue(event.target.value)} />;
+    const hasPlaceholder = Boolean(field.placeholder);
+    const placeholder = hasPlaceholder ? field.placeholder : (field.help || undefined);
+    if (!hasPlaceholder && field.help) shownHelp = "";
+    control = (
+      <textarea
+        {...shared}
+        placeholder={placeholder}
+        className="input min-h-16 w-full text-[12px]"
+        onChange={(event) => onValue(event.target.value)}
+      />
+    );
   } else if (field.type === "choice") {
     control = (
       <select {...shared} className="input w-full text-[12px]" onChange={(event) => onValue(event.target.value)}>
@@ -630,7 +715,7 @@ function FieldControl({ field, value, onValue }: { field: EvalField; value: stri
     <div className="grid content-start gap-1">
       <span className="text-[12px] text-muted">{field.label}</span>
       {control}
-      {field.help ? <span className="text-[11px] text-faint">{field.help}</span> : null}
+      {shownHelp ? <span className="text-[11px] text-faint">{shownHelp}</span> : null}
     </div>
   );
 }

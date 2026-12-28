@@ -28,6 +28,39 @@ export function agentText(setting: RefinementSetting, pick: AgentPick): string {
   return [cli, modelText(pick), pick.effort].filter(Boolean).join(" · ");
 }
 
+/** CLI selector shared between stacked Loop settings and horizontal eval role rows. */
+export function HarnessSelect({ setting, value, savedCli, onChange, labelClassName, selectClassName }: {
+  setting: RefinementSetting;
+  value: string;
+  savedCli: string;
+  onChange: (cli: string) => void;
+  labelClassName?: string;
+  selectClassName?: string;
+}) {
+  const harnessId = useId();
+  return (
+    <div className="grid min-w-0 gap-1">
+      <label htmlFor={harnessId} className={labelClassName ?? "font-mono text-[10.5px] text-faint"}>
+        Harness
+      </label>
+      <select
+        id={harnessId}
+        className={selectClassName ?? "h-7 max-w-[280px] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {setting.choices.map((choice) => (
+          <option key={choice.value} value={choice.value}>{choice.label}</option>
+        ))}
+        {/* A saved CLI the list lacks would otherwise show as another one. */}
+        {setting.choices.some((choice) => choice.value === savedCli) ? null : (
+          <option value={savedCli} disabled>{savedCli ? `${savedCli} — not offered` : "Choose a CLI"}</option>
+        )}
+      </select>
+    </div>
+  );
+}
+
 /** The Harness box for the CLI, then one drop-down for its model with the effort beside it, from the record's choices. */
 export function AgentSettingField({ setting, draft, onDraft, onPick, children }: {
   setting: RefinementSetting;
@@ -38,7 +71,6 @@ export function AgentSettingField({ setting, draft, onDraft, onPick, children }:
   /** A whole agent, to save. */
   onPick: (pick: AgentPick) => void;
 }) {
-  const harnessId = useId();
   // The service's format makes an agent's value an object, never null.
   const saved = setting.value as AgentPick;
   const pick = draft ?? saved;
@@ -49,29 +81,13 @@ export function AgentSettingField({ setting, draft, onDraft, onPick, children }:
   const efforts = pick.model === null ? [] : effortsOf(pick.model);
   return (
     <div className="grid min-w-0 gap-2">
-      <div className="grid gap-1">
-        <label htmlFor={harnessId} className="font-mono text-[10.5px] text-faint">
-          Harness
-        </label>
-        <select
-          id={harnessId}
-          className="h-7 max-w-[280px] rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted"
-          value={pick.cli}
-          // Another CLI takes neither the model nor the effort; the saved one brings back the saved agent.
-          onChange={(event) => {
-            const cli = event.target.value;
-            onDraft(cli === saved.cli ? null : { cli, model: null, effort: "" });
-          }}
-        >
-          {setting.choices.map((choice) => (
-            <option key={choice.value} value={choice.value}>{choice.label}</option>
-          ))}
-          {/* A saved CLI the list lacks would otherwise show as another one. */}
-          {setting.choices.some((choice) => choice.value === saved.cli) ? null : (
-            <option value={saved.cli} disabled>{saved.cli ? `${saved.cli} — not offered` : "Choose a CLI"}</option>
-          )}
-        </select>
-      </div>
+      <HarnessSelect
+        setting={setting}
+        value={pick.cli}
+        savedCli={saved.cli}
+        // Another CLI takes neither the model nor the effort; the saved one brings back the saved agent.
+        onChange={(cli) => onDraft(cli === saved.cli ? null : { cli, model: null, effort: "" })}
+      />
       {children ?? <AgentDropdown
         summary={modelText(pick)}
         names={MODEL_NAMES}

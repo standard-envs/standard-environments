@@ -17,12 +17,16 @@ import { formatRelative } from "@/lib/utils";
 import { tasksSectionHref } from "../../../tasks-sections";
 import { workflowHref } from "../../workflow-addresses";
 import { WorkflowFolder } from "../workflow-page";
-import { keepDraft, type RefinementDraft, restoreDraft } from "./refine-draft";
+import { keepDraft, type RefinementDraft, restoreDraft, untouched } from "./refine-draft";
 
 const LEAVE = "What you typed stays in this tab until you close it. Leave the form?";
 
-/** The typed fields, in the order the form shows them. */
-const FIELDS = [["wrong", "What went wrong"], ["goal", "Goal"], ["notes", "Notes"]] as const;
+/** The typed fields, in the order the form shows them, with example placeholders. */
+const FIELDS = [
+  ["wrong", "What went wrong", "the lead gave lanes tasks that were too hard; lanes stopped without reporting back"],
+  ["goal", "Goal", "refine the plugin from this run's failures"],
+  ["notes", "Notes", "Optional context or constraints"],
+] as const;
 
 /** The page that starts a custom refinement of one workflow, for its owner. */
 export function RefineFormView({ workflowId, draftWorkflowId }: {
@@ -87,6 +91,7 @@ function Form({ userId, workflowId, draftWorkflowId, refinement }: {
   refinement: TraceFolderDetail["refinement"];
 }) {
   const [draft, setDraft] = useState(/** What the tab kept. */ () => restoreDraft(userId, draftWorkflowId));
+  const [interacted, setInteracted] = useState(false);
   /** Change what is kept. */
   const change = (patch: Partial<RefinementDraft>) => setDraft((was) => keepDraft(userId, draftWorkflowId, { ...was, ...patch }));
   const list = useRunPages(workflowId, userId, true);
@@ -121,17 +126,36 @@ function Form({ userId, workflowId, draftWorkflowId, refinement }: {
     start.reset();
   }
 
+  /** Reset the run, typed fields, error, and draft id back to an untouched form. */
+  function startOver() {
+    if (starting) return;
+    start.reset();
+    setInteracted(false);
+    setDraft(keepDraft(userId, draftWorkflowId, untouched()));
+  }
+
   const runs = (list.data?.pages.flatMap((page) => page.runs) ?? []).filter((run) => run.ended_at !== null);
   // A run picked from a row of the list may be on a page not read yet.
   const listed = runs.some((run) => run.lane === picked?.lane && run.folder === picked.folder);
   const asked = draft.wrong.trim() !== "" || draft.goal.trim() !== "";
   const ready = repository !== null && picked !== null && asked;
+  let hint = null;
+  if (picked && repository === null) {
+    hint = <p className="text-[11.5px] text-warn">Link a repository to this lane first.</p>;
+  } else if (!asked) {
+    hint = (
+      <p className={interacted ? "text-[11.5px] text-warn" : "text-[11.5px] text-muted"}>
+        Say what went wrong, or give a goal.
+      </p>
+    );
+  }
 
   return (
     <form
       className="surface-card space-y-3 p-4"
       onSubmit={/** Start, once the form is ready. */ (event) => {
         event.preventDefault();
+        if (!asked) setInteracted(true);
         if (ready && !starting) start.mutate();
       }}
     >
@@ -187,10 +211,18 @@ function Form({ userId, workflowId, draftWorkflowId, refinement }: {
           </dd>
         </dl>
       ) : null}
-      {FIELDS.map(([field, label]) => (
+      {FIELDS.map(([field, label, placeholder]) => (
         <label key={field} className="block space-y-1 text-[12px] text-muted">
           <span className="block">{label}</span>
-          <textarea className="input min-h-20 w-full text-[12px]" value={draft[field]} onChange={/** Keep what is typed. */ (event) => change({ [field]: event.target.value })} />
+          <textarea
+            className="input min-h-20 w-full text-[12px]"
+            placeholder={placeholder}
+            value={draft[field]}
+            onChange={/** Keep what is typed. */ (event) => {
+              setInteracted(true);
+              change({ [field]: event.target.value });
+            }}
+          />
         </label>
       ))}
       <MachineCost id="refine-cost" what="Starting a refinement" />
@@ -199,16 +231,15 @@ function Form({ userId, workflowId, draftWorkflowId, refinement }: {
         <button type="submit" className="button-primary" disabled={!ready || starting} aria-describedby="refine-cost">
           {starting ? "Starting…" : "Start"}
         </button>
+        <button type="button" className="button-secondary" disabled={starting} onClick={startOver}>
+          Start over
+        </button>
         {conflict ? (
           <button type="button" className="button-secondary" disabled={starting} onClick={startAgain}>
             Start again
           </button>
         ) : null}
-        {picked && repository === null ? (
-          <p className="text-[11.5px] text-warn">Link a repository to this lane first.</p>
-        ) : asked ? null : (
-          <p className="text-[11.5px] text-warn">Say what went wrong, or give a goal.</p>
-        )}
+        {hint}
       </div>
     </form>
   );

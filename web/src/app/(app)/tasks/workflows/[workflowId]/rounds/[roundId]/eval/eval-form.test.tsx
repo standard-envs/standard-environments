@@ -44,7 +44,15 @@ function teamDoc(why: string | null = null) {
 /** The form of a refinement that changed one skill, in the service's record format. */
 function formDoc({ folders = ["skills/deploy"], rubric = true, team = undefined as ReturnType<typeof teamDoc> | undefined } = {}) {
   /** One field as the service lists it. */
-  const field = (name: string, type: string, label: string, fallback: unknown, extra: object = {}) => ({ name, type, label, help: "", choices: null as object[] | null, default: fallback, ...extra });
+  const field = (name: string, type: string, label: string, fallback: unknown, extra: object = {}) => ({
+    name,
+    type,
+    label,
+    help: "",
+    choices: null as object[] | null,
+    default: fallback,
+    ...(extra as { placeholder?: string }),
+  });
   const mac = team && !team.reason;
   return {
     format: 1,
@@ -844,4 +852,70 @@ it("starts the builder from separate cli, model and effort records, and falls ba
   await startButton();
   expect(part("Builder").getByLabelText("Harness")).toHaveValue("claude-code");
   expect(part("Builder").getByRole("button", { name: "Model: picked-builder" })).toBeVisible();
+});
+
+it("groups sections, shows prefill counts beside Source, and uses STA-1762 placeholders and time_limits_help", async () => {
+  const doc = formDoc();
+  const stageHint = "In minutes. Empty: the limit of builder and review calls. 0: no limit.";
+  doc.form.fields = [
+    { name: "must_do", type: "long_text", label: "Evaluation objective (optional)", help: "", placeholder: "Which outcome or decision should the evaluation measure?", choices: null, default: null },
+    { name: "scenarios", type: "long_text", label: "Scenarios", help: "", placeholder: "Concrete situations, failure modes, edge cases", choices: null, default: null },
+    { name: "success_criteria", type: "long_text", label: "What success looks like", help: "Observable artifacts note", placeholder: "Observable artifacts, invariants, quality bar", choices: null, default: null },
+    { name: "builder_timeout_minutes", type: "number", label: "Builder and review calls", help: "In minutes, for each call. Empty: no limit.", choices: null, default: null },
+    { name: "plan_timeout_minutes", type: "number", label: "Plan", help: "", choices: null, default: null },
+    { name: "create_timeout_minutes", type: "number", label: "Create task", help: "", choices: null, default: null },
+    ...doc.form.fields.filter((f) => f.name !== "scenarios"),
+  ];
+  Object.assign(doc.form, { time_limits_help: stageHint });
+  app(doc);
+  renderForm();
+  await startButton();
+
+  expect(screen.getByText("6 findings · 4 worked notes")).toBeVisible();
+  expect(screen.getByRole("region", { name: "Evaluation brief" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Agents" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Shape & gates" })).toBeVisible();
+
+  expect(screen.getByLabelText("Evaluation objective (optional)")).toHaveAttribute(
+    "placeholder",
+    "Which outcome or decision should the evaluation measure?",
+  );
+  const scenarios = screen.getByLabelText("Scenarios");
+  expect(scenarios).toHaveAttribute("placeholder", "Concrete situations, failure modes, edge cases");
+  expect(screen.queryByText("Concrete situations, failure modes, edge cases")).toBeNull();
+  const success = screen.getByLabelText("What success looks like");
+  expect(success).toHaveAttribute("placeholder", "Observable artifacts, invariants, quality bar");
+  expect(screen.getByText("Observable artifacts note")).toBeVisible();
+
+  const limitsDetails = screen.getByText("Time limits").closest("details")!;
+  await userEvent.click(screen.getByText("Time limits"));
+  expect(within(limitsDetails).getAllByText(stageHint)).toHaveLength(1);
+});
+
+it("falls back to help text as placeholder and hoists repeated stage time-limit help for older responses", async () => {
+  const doc = formDoc();
+  const stageHint = "In minutes. Empty: the limit of builder and review calls. 0: no limit.";
+  doc.form.fields = [
+    { name: "scenarios", type: "long_text", label: "Scenarios", help: "Concrete situations", choices: null, default: null },
+    { name: "success_criteria", type: "long_text", label: "What success looks like", help: "Observable artifacts", choices: null, default: null },
+    { name: "plan_timeout_minutes", type: "number", label: "Plan", help: stageHint, choices: null, default: null },
+    { name: "create_timeout_minutes", type: "number", label: "Create task", help: stageHint, choices: null, default: null },
+    { name: "repair_timeout_minutes", type: "number", label: "Repair task", help: stageHint, choices: null, default: null },
+    { name: "review_timeout_minutes", type: "number", label: "Review, check or analyze", help: stageHint, choices: null, default: null },
+    ...doc.form.fields.filter((f) => f.name !== "scenarios"),
+  ];
+  delete (doc.form as { counts?: unknown }).counts;
+  app(doc);
+  renderForm();
+  await startButton();
+
+  expect(screen.queryByText(/findings/)).toBeNull();
+  expect(screen.getByLabelText("Scenarios")).toHaveAttribute("placeholder", "Concrete situations");
+  expect(screen.queryByText("Concrete situations")).toBeNull();
+  expect(screen.getByLabelText("What success looks like")).toHaveAttribute("placeholder", "Observable artifacts");
+  expect(screen.queryByText("Observable artifacts")).toBeNull();
+
+  const limitsDetails = screen.getByText("Time limits").closest("details")!;
+  await userEvent.click(screen.getByText("Time limits"));
+  expect(within(limitsDetails).getAllByText(stageHint)).toHaveLength(1);
 });
