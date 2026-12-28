@@ -1,11 +1,11 @@
 "use client";
 
-import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { AgentDropdown, DropdownGroup, useDropdownList } from "@/components/agent-dropdown";
 import type { AgentCatalogModel, AgentModelCatalog, CredentialKind, CredentialProvider } from "@/contracts";
-import { fetchCredentialModels, fetchOpenRouterModelSearch } from "@/data/client";
+import { fetchCredentialModels } from "@/data/client";
 import { usePickerRoster } from "@/data/hooks";
 import { cliEfforts } from "@/data/loop-settings-defaults";
 import { appCli, type CredentialRead, type SettingModel } from "@/data/refinement-client";
@@ -30,7 +30,6 @@ interface Model {
 interface Group {
   credential: CredentialRead;
   models: Model[];
-  preview?: Model[];
   complete: boolean;
 }
 
@@ -113,14 +112,8 @@ function CredentialModels({ props, harness, credentials }: {
     else if (full) models = listed(listing.items);
     else if (catalog?.freshness === "unavailable") models = [];
     else models = listed(catalog?.models ?? [], catalog?.choices);
-    // The embedded page can omit valid choices. Use the account list to check matches beyond it.
-    let preview: Model[] | undefined;
-    if (credential.provider === "openrouter" && models.length && (!catalog || catalog.truncated)) {
-      const first = new Set(listed(catalog?.models ?? [], catalog?.choices).map((item) => item.value));
-      preview = models.filter((item) => first.has(item.value));
-    }
     const complete = !unavailable && Boolean(full || (catalog?.freshness === "fresh" && !catalog.truncated));
-    return { credential, models, preview, complete };
+    return { credential, models, complete };
   });
   /** Put the active account first, then sign-ins and proxies before API keys. */
   const order = ({ credential }: Group) => {
@@ -151,55 +144,6 @@ function Option({ model, selected, onPick }: { model: Model; selected: boolean; 
   );
 }
 
-/** Share OpenRouter pages by viewer and query, then keep each key's own matches. */
-function RouterGroup({ userId, group, render }: { userId: string; group: Group; render: (model: Model) => ReactNode }) {
-  const list = useDropdownList()!;
-  const query = list.query.trim();
-  const [expanded, setExpanded] = useState(false);
-  const pages = useInfiniteQuery({
-    queryKey: ["loop-models", userId, "openrouter-search", query],
-    enabled: list.open && Boolean(query || expanded),
-    initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) => fetchOpenRouterModelSearch({ q: query, offset: pageParam }, signal),
-    getNextPageParam: (last) => last.offset + last.limit < last.total ? last.offset + last.limit : undefined,
-  });
-  let models = query ? [] : group.preview ?? [];
-  if (pages.data) {
-    const offered = new Map(group.models.map((model) => [model.value, model]));
-    models = listed(pages.data.pages.flatMap((page) => page.items)).flatMap((item) => {
-      const match = offered.get(item.value);
-      if (!match) return [];
-      offered.delete(item.value);
-      return [match];
-    });
-    // An account can list models missing from the public search, including ones without public prices.
-    if (!pages.hasNextPage) {
-      models.push(...[...offered.values()].filter((model) => matches(model, query.toLowerCase())));
-    }
-  }
-  let label = "Show more";
-  if (pages.isFetching) label = "Searching…";
-  else if (pages.isError) label = "Retry search";
-  return (
-    <>
-      {models.map(render)}
-      {!pages.data || pages.hasNextPage || pages.isError ? (
-        <button
-          type="button" disabled={pages.isFetching}
-          className="px-1.5 py-1 text-left text-xs text-accent"
-          onClick={() => {
-            if (pages.hasNextPage) void pages.fetchNextPage();
-            else if (pages.isError) void pages.refetch();
-            else setExpanded(true);
-          }}
-        >
-          {label}
-        </button>
-      ) : null}
-    </>
-  );
-}
-
 /** Match the model id or distinct display name. */
 function matches(model: Model, query: string) {
   return !query || [model.value, model.display].some((name) => name?.toLowerCase().includes(query));
@@ -225,16 +169,8 @@ function Results({ props, groups, pick }: {
           const render = (model: Model) => (
             <Option key={model.value} model={model} selected={id === props.active && model.value === props.model} onPick={() => pick(model, id)} />
           );
-          if (!group.preview) {
-            const rows = group.models.filter((model) => matches(model, query));
-            return rows.length ? <DropdownGroup key={id} title={title}>{rows.map(render)}</DropdownGroup> : null;
-          }
-          return (
-            <div key={id} role="group" aria-label={title} className="grid min-w-0 gap-0.5 [&:not(:has(button))]:hidden">
-              <div aria-hidden className="px-1.5 pt-1.5 pb-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-faint">{title}</div>
-              <RouterGroup userId={props.userId} group={group} render={render} />
-            </div>
-          );
+          const rows = group.models.filter((model) => matches(model, query));
+          return rows.length ? <DropdownGroup key={id} title={title}>{rows.map(render)}</DropdownGroup> : null;
         })}
         <div className="min-w-0 text-muted">
           <DropdownGroup title="Built-in and custom models">

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -79,7 +79,7 @@ it("checks active and split keys before opening and loads other lists only in th
   expect(client.getQueryState([...cache, planner.credential_id])?.isInvalidated).toBe(false);
 });
 
-it("keeps shared OpenRouter results on the gateway keys that offer them, including beyond a cut page", async () => {
+it("searches each OpenRouter key’s own list beyond the embedded roster page", async () => {
   const keys = [login, key].map((item) => ({ ...item, provider: "openrouter", kind: "api_key" }));
   const row = openRouterAgent("codex", []);
   stubAgentRoster({ items: [{
@@ -90,25 +90,24 @@ it("keeps shared OpenRouter results on the gateway keys that offer them, includi
     })),
   }] });
   vi.spyOn(api, "fetchCredentialModels").mockImplementation(async (id) => ({
-    freshness: "fresh", total: 2, items: [model("vendor/first"), model(id === key.credential_id ? "vendor/lab" : "vendor/home")],
+    freshness: "fresh", total: 3, items: [
+      model("vendor/first"), model(id === key.credential_id ? "vendor/lab" : "vendor/home"), model("vendor/gone", { available: false }),
+    ],
   }));
-  vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
-    items: [model("vendor/lab"), model("vendor/home"), model("vendor/gone")], offset: 0, limit: 50, total: 3, providerTotal: 4,
-  });
   render(<Picker credentials={keys} />, { wrapper: liveWrapper().Wrapper });
   fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
   await screen.findAllByRole("option", { name: /vendor\/first/ });
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "vendor" } });
   const lab = within(screen.getByRole("group", { name: /Lab/ }));
-  const option = await lab.findByRole("option", { name: /vendor\/lab/ });
+  await waitFor(() => expect(lab.queryByRole("option", { name: /vendor\/lab/ })).toBeVisible(), { timeout: 400 });
   expect(screen.queryAllByRole("option", { name: /vendor\/gone/ })).toHaveLength(0);
   expect(lab.queryByRole("option", { name: /vendor\/home/ })).toBeNull();
   expect(screen.getAllByRole("option", { name: /vendor\/home/ })).toHaveLength(1);
-  fireEvent.click(option);
+  fireEvent.click(lab.getByRole("option", { name: /vendor\/lab/ }));
   expect(screen.getByRole("status")).toHaveTextContent(key.credential_id);
 });
 
-it("searches a truncated OpenRouter catalog on demand and keeps the query when showing more", async () => {
+it("filters the full OpenRouter account list immediately by display name and id", async () => {
   const router = { ...key, provider: "openrouter" };
   const row = openRouterAgent("codex", [model("vendor/first")], key.credential_id);
   stubAgentRoster({ items: [{ ...row, modelCatalog: { ...row.modelCatalog, truncated: true, providerTotal: 3 } }] });
@@ -117,18 +116,16 @@ it("searches a truncated OpenRouter catalog on demand and keeps the query when s
       ...model(`vendor/needle-${i}`), displayName: "A friendly name",
     }))],
   });
-  const search = vi.spyOn(api, "fetchOpenRouterModelSearch").mockImplementation(async ({ q, offset = 0 } = {}) => ({
-    items: [{ ...model(`vendor/${q}-${offset}`), displayName: "A friendly name" }],
-    offset, limit: 1, total: 2, providerTotal: 3,
-  }));
   render(<Picker credentials={[router]} />, { wrapper: liveWrapper().Wrapper });
   fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
   expect(await screen.findByRole("option", { name: /vendor\/first/ })).toBeVisible();
-  expect(search).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "needle" } });
-  await screen.findByRole("option", { name: "vendor/needle-0 A friendly name" });
-  fireEvent.click(screen.getByRole("button", { name: "Show more" }));
-  fireEvent.click(await screen.findByRole("option", { name: "vendor/needle-1 A friendly name" }));
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "FRIENDLY" } });
+  expect(screen.queryAllByRole("option", { name: /A friendly name/ })).toHaveLength(2);
+  expect(screen.queryByRole("option", { name: /vendor\/first/ })).toBeNull();
+  fireEvent.change(search, { target: { value: "needle-1" } });
+  expect(screen.queryByRole("option", { name: /vendor\/needle-0/ })).toBeNull();
+  fireEvent.click(screen.getByRole("option", { name: "vendor/needle-1 A friendly name" }));
   expect(screen.getByRole("button", { name: "Model: vendor/needle-1" })).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent(key.credential_id + " high");
   expect(screen.getByRole("option", { name: "minimal" })).toBeVisible();
@@ -156,24 +153,20 @@ it("keeps effort editable when a saved OpenRouter model is beyond the embedded p
   expect(screen.queryByRole("option", { name: "low" })).toBeVisible();
 });
 
-it("shares one OpenRouter search across keys and selects the key from the chosen group", async () => {
+it("keeps an OpenRouter model selectable under both keys and uses the chosen group", async () => {
   const row = openRouterAgent("codex", [model("vendor/first")]);
   stubAgentRoster({ items: [{ ...row, modelCatalog: { ...row.modelCatalog, truncated: true } }] });
   vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({
     freshness: "fresh", total: 2, items: [model("vendor/first"), model("vendor/shared")],
   });
-  const search = vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
-    items: [model("vendor/shared")], offset: 0, limit: 50, total: 1, providerTotal: 2,
-  });
   const routers = [login, key].map((item) => ({ ...item, provider: "openrouter", kind: "api_key" }));
   render(<Picker credentials={routers} />, { wrapper: liveWrapper().Wrapper });
   fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "shared" } });
-  const results = await screen.findAllByRole("option", { name: /vendor\/shared/ });
-  expect(results).toHaveLength(2);
-  fireEvent.click(results[1]);
+  await waitFor(() => expect(screen.queryAllByRole("option", { name: /vendor\/shared/ })).toHaveLength(2), { timeout: 400 });
+  fireEvent.click(within(screen.getByRole("group", { name: /Lab/ })).getByRole("option", { name: /vendor\/shared/ }));
   expect(screen.getByRole("status")).toHaveTextContent(key.credential_id);
-  expect(search).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Model: vendor/shared" })).toBeVisible();
 });
 
 it("clears and disables effort for an unfolded Antigravity slug", async () => {

@@ -1146,9 +1146,9 @@ For owners, `LoopModelCombobox` (STA-1759) groups models by the credentials the
 workflow API offers for that CLI. It reads the plugin roster with their IDs.
 The picker requests account lists for the active API key and keys used for role
 checks on mount. Opening Model loads the other API key lists.
-OpenRouter keys share search pages by viewer and query. Each group shows matches
-from its own list, including local matches after the last search page.
-Each result selects the key of its group. Built-in and custom choices in Loop settings leave role
+The picker filters each loaded list locally by model ID or display name, including
+OpenRouter lists. Selecting a match selects the credential of its group.
+Built-in and custom choices in Loop settings leave role
 credentials unchanged. Catalog efforts take precedence over the service list.
 A saved model missing from both lists uses CLI levels. When a custom entry
 shadows a built-in, the defaults snapshot supplies that built-in's levels for

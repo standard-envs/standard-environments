@@ -395,7 +395,7 @@ explains the preview when clearing a number, a missing preview and a refused sav
 The saves paragraph (`tasks-agent-traces-loop-settings-save-p`, STA-1694) covers
 model list updates on an open page and when the settings can correct a saved choice on load.
 The picker paragraph (`tasks-agent-traces-loop-settings-picker-p`, STA-1759) explains
-search, role credential changes and effort for saved models outside the loaded lists.
+search within each key's own list, role credential changes and effort for saved models outside the loaded lists.
 The Refine and Eval paragraphs explain the warnings for missing models.
 The `Custom models` paragraph
 (`tasks-agent-traces-loop-settings-models-p`) covers adding and removing models,

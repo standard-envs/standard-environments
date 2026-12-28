@@ -173,3 +173,31 @@
   status: pass
   method: "Reread ADR-0092:428-441, docs-authoring:393-398, trace-data:1141-1157 and harbor-harness-matrix:968-970 against tasks.json:128,141, agent-dropdown.tsx:3-25,34-95,132-162,178-195, loop-model-combobox.tsx:29-37,68-133,154-207,220-248,255-296,309-316, loop-settings.tsx:162-169,415-427,574-584, workflow-setting-field.tsx:96-102,592-607, workflow-run-agent.tsx:29-57,68-81, eval-role-field.tsx:72-91 and eval-form.tsx:315-331,364-370,471-485. Other sections outside this reread."
   details: "Active and checked API keys load before opening Model. OpenRouter groups restrict shared results to their own lists. Eval checks the paired credential and manual pick separately, including for a Solver sharing Builder."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:48:18.145144Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-395, trace-data:1141-1149, harbor-harness-matrix:970 against tasks.json:141, agent-dropdown.tsx:17-26,34-48,63-78,185-190, loop-model-combobox.tsx:1-13,30-35,67-126,146-183,207-224,240-252 and loop-model-combobox.test.tsx:82-171 after removing public paging. Other sections outside this reread."
+  details: "The picker filters each credential group locally by model ID or display name. OpenRouter uses the same account reads and matching as other API keys."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:48:18.145144Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-395, trace-data:1141-1149, harbor-harness-matrix:970 against tasks.json:141, agent-dropdown.tsx:17-26,34-48,63-78,185-190, loop-model-combobox.tsx:1-13,30-35,67-126,146-183,207-224,240-252 and loop-model-combobox.test.tsx:82-171 after removing public paging. Other sections outside this reread."
+  details: "The picker filters each credential group locally by model ID or display name. OpenRouter uses the same account reads and matching as other API keys."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:48:18.145144Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-395, trace-data:1141-1149, harbor-harness-matrix:970 against tasks.json:141, agent-dropdown.tsx:17-26,34-48,63-78,185-190, loop-model-combobox.tsx:1-13,30-35,67-126,146-183,207-224,240-252 and loop-model-combobox.test.tsx:82-171 after removing public paging. Other sections outside this reread."
+  details: "The picker filters each credential group locally by model ID or display name. OpenRouter uses the same account reads and matching as other API keys."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:48:18.145144Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-395, trace-data:1141-1149, harbor-harness-matrix:970 against tasks.json:141, agent-dropdown.tsx:17-26,34-48,63-78,185-190, loop-model-combobox.tsx:1-13,30-35,67-126,146-183,207-224,240-252 and loop-model-combobox.test.tsx:82-171 after removing public paging. Other sections outside this reread."
+  details: "The picker filters each credential group locally by model ID or display name. OpenRouter uses the same account reads and matching as other API keys."

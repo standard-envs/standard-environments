@@ -16,7 +16,6 @@ import { cn } from "@/lib/utils";
 
 /** What the list inside the drop-down reads and calls. */
 interface DropdownList {
-  readonly open: boolean;
   /** The search box's text. */
   readonly query: string;
   /** After a pick that leaves more to choose: the search empties and keeps the keyboard. */
@@ -186,7 +185,7 @@ export function AgentDropdown({
             onChange={(event) => setQuery(event.target.value)}
           />
           <div id={listId} className="min-w-0">
-            <DropdownContext.Provider value={{ open, query, next, close }}>{children}</DropdownContext.Provider>
+            <DropdownContext.Provider value={{ query, next, close }}>{children}</DropdownContext.Provider>
           </div>
         </div>
       </div>
