@@ -101,23 +101,29 @@ it.each([undefined, "build"])("keeps the selected model and effort after catalog
   mount(lane);
   const model = await screen.findByRole("button", { name: /^Model:/ });
   const effort = screen.getByRole("combobox", { name: "Effort" });
+  /** Read the saved effort, default and available levels in menu order. */
+  const levels = () => within(effort).getAllByRole("option").map((option) => option.getAttribute("value"));
   expect(model).toHaveTextContent("shared-model");
   expect(effort).toHaveValue("medium");
   expect(service.writes).toEqual([]);
 
   service.data = settings("cross-cli", lane);
   await catalogNotice();
-  await within(effort).findByRole("option", { name: "high" });
+  await waitFor(() => expect(levels()).toEqual(["medium", "", "high"]));
   expect(service.writes).toEqual([]);
   expect(model).toHaveTextContent("shared-model");
   expect(effort).toHaveValue("medium");
 
   service.data = settings("gone", lane);
   await catalogNotice();
-  await waitFor(() => expect(within(effort).queryByRole("option", { name: "high" })).toBeNull());
+  await waitFor(() => expect(levels()).toEqual(["", "none", "minimal", "high", "medium"]));
+  expect(model).toHaveTextContent("shared-model");
+  expect(effort).toHaveValue("medium");
+  expect(service.writes).toEqual([]);
+
   service.data = settings("cross-cli", lane);
   await catalogNotice();
-  await within(effort).findByRole("option", { name: "high" });
+  await waitFor(() => expect(levels()).toEqual(["medium", "", "high"]));
   expect(service.writes).toEqual([]);
 });
 
