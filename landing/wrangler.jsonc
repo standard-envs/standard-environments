@@ -7,7 +7,7 @@
     "directory": "./dist",
     "binding": "ASSETS",
     "not_found_handling": "404-page",
-    "run_worker_first": ["/", "/benchmarks/", "/api/*", "/blog/drafts", "/blog/drafts/*"]
+    "run_worker_first": ["/", "/benchmarks/", "/404", "/404/", "/404.html", "/api/*", "/blog/drafts", "/blog/drafts/*"]
   },
   "vars": {
     // The company name and public origin; pages read them through src/lib/brand.ts.

@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseHTML } from "linkedom";
 import { buildSite, readBuilt } from "./build-fixture.mjs";
+import { serializeJsonLd } from "../src/lib/json-ld.ts";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 
@@ -109,6 +110,44 @@ describe("a blog with published posts and drafts", () => {
     for (const page of ["index.html", "blog/index.html", "blog/published-post/index.html"]) {
       assert.doesNotMatch(readBuilt(site.out, page), /href="\/blog\/drafts\//, page);
     }
+  });
+
+  test("published articles and notes emit valid BlogPosting JSON-LD; drafts and the drafts index omit it", () => {
+    const articleDoc = parseHTML(readBuilt(site.out, "blog/published-post/index.html")).document;
+    const articleScripts = [...articleDoc.querySelectorAll('script[type="application/ld+json"]')];
+    assert.equal(articleScripts.length, 1);
+    const article = JSON.parse(articleScripts[0].textContent);
+    assert.equal(article["@context"], "https://schema.org");
+    assert.equal(article["@type"], "BlogPosting");
+    assert.equal(article.headline, "Published post");
+    assert.equal(article.description, "A short dek for Published post.");
+    assert.equal(article.url, "https://standardenvs.com/blog/published-post/");
+    assert.deepEqual(article.mainEntityOfPage, { "@type": "WebPage", "@id": "https://standardenvs.com/blog/published-post/" });
+    assert.equal(article.datePublished, "2026-09-20T00:00:00.000Z");
+    assert.equal(article.dateModified, "2026-10-02T00:00:00.000Z");
+    assert.equal(article.image, "https://standardenvs.com/assets/og-image.png");
+    assert.deepEqual(article.author, [{ "@type": "Person", name: "David Bednarczyk" }]);
+    assert.equal(article.publisher["@type"], "Organization");
+    assert.equal(article.publisher["@id"], "https://standardenvs.com/#organization");
+
+    const noteDoc = parseHTML(readBuilt(site.out, "blog/notes/cache-bug/index.html")).document;
+    const noteScripts = [...noteDoc.querySelectorAll('script[type="application/ld+json"]')];
+    assert.equal(noteScripts.length, 1);
+    const note = JSON.parse(noteScripts[0].textContent);
+    assert.equal(note["@type"], "BlogPosting");
+    assert.equal(note.headline, "The cache bug");
+    assert.equal(note.url, "https://standardenvs.com/blog/notes/cache-bug/");
+    assert.equal(note.datePublished, "2026-10-05T00:00:00.000Z");
+    assert.equal("dateModified" in note, false);
+
+    for (const path of ["blog/drafts/draft-post/index.html", "blog/drafts/harness-draft/index.html", "blog/drafts/index.html"]) {
+      const doc = parseHTML(readBuilt(site.out, path)).document;
+      assert.equal(doc.querySelectorAll('script[type="application/ld+json"]').length, 0, `${path} must omit JSON-LD`);
+    }
+
+    const escaped = serializeJsonLd({ headline: "</script><script>alert(1)" });
+    assert.ok(!escaped.includes("</script>"));
+    assert.deepEqual(JSON.parse(escaped), { headline: "</script><script>alert(1)" });
   });
 });
 

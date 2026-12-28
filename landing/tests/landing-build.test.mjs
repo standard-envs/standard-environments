@@ -575,6 +575,35 @@ test("the 404 page names no canonical URL and asks not to be indexed", () => {
   assert.match(html, /<meta name="robots" content="noindex"/);
 });
 
+test("the landing page emits valid Organization and WebSite JSON-LD, and 404 omits it", () => {
+  const { document } = parseHTML(readBuilt(site.out, "index.html"));
+  const scripts = [...document.querySelectorAll('script[type="application/ld+json"]')];
+  assert.equal(scripts.length, 1, "expected one JSON-LD block on /");
+  const data = JSON.parse(scripts[0].textContent);
+  assert.equal(data["@context"], "https://schema.org");
+  const vars = workerVars();
+  const origin = vars.SITE_ORIGIN;
+  const org = data["@graph"].find(/** Finds the Organization graph node. */ (node) => node["@type"] === "Organization");
+  const website = data["@graph"].find(/** Finds the WebSite graph node. */ (node) => node["@type"] === "WebSite");
+  assert.deepEqual(org, {
+    "@type": "Organization",
+    "@id": `${origin}/#organization`,
+    name: vars.SITE_NAME,
+    url: `${origin}/`,
+    email: vars.CONTACT_TO,
+  });
+  assert.deepEqual(website, {
+    "@type": "WebSite",
+    "@id": `${origin}/#website`,
+    name: vars.SITE_NAME,
+    url: `${origin}/`,
+    description: document.querySelector('meta[name="description"]').getAttribute("content"),
+    publisher: { "@id": `${origin}/#organization` },
+  });
+  const notFound = parseHTML(readBuilt(site.out, "404.html")).document;
+  assert.equal(notFound.querySelectorAll('script[type="application/ld+json"]').length, 0, "404 must omit JSON-LD");
+});
+
 /** Checks the built robots.txt allows every crawler to read every page and names the sitemap at the site's own origin. */
 test("robots.txt allows every crawler and names the sitemap at the site origin", () => {
   const lines = (readBuilt(site.out, "robots.txt") ?? "").split("\n");

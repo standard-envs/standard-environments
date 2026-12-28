@@ -42,6 +42,7 @@ test("a draft request with no cookie is sent to the app to sign in, and nothing 
   const res = await handleDrafts(get("/blog/drafts/evaluation-refinement-loops/"), env, at(ISSUED + 60));
   assert.equal(res.status, 302);
   assert.equal(res.headers.get("location"), "https://dev.standardenvs.com/blog/draft-access?return=%2Fblog%2Fdrafts%2Fevaluation-refinement-loops%2F");
+  assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.deepEqual(served, []);
 });
 
@@ -52,6 +53,7 @@ test("the access page holds no token: the app puts it after the #, which never r
   assert.equal(res.headers.get("set-cookie"), null);
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.equal(res.headers.get("referrer-policy"), "same-origin");
+  assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow");
   const page = await res.text();
   assert.match(page, /<form method="post"/);
   assert.match(page, /location\.hash/);
@@ -63,6 +65,7 @@ test("posting the token sets a scoped, HttpOnly cookie that lasts until the toke
   const res = await handleDrafts(post("/blog/drafts/_access?return=%2Fblog%2Fdrafts%2Fnotes%2Fa%2F", TOKEN), env, at(ISSUED + 60));
   assert.equal(res.status, 303);
   assert.equal(res.headers.get("location"), "/blog/drafts/notes/a/");
+  assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow");
   const cookie = res.headers.get("set-cookie");
   assert.match(cookie, new RegExp(`^ge_drafts=${RegExp.escape(TOKEN)};`));
   for (const part of ["Path=/blog/drafts", "HttpOnly", "Secure", "SameSite=Lax", `Max-Age=${EXPIRES - ISSUED - 60}`]) assert.ok(cookie.includes(part), part);
@@ -80,6 +83,7 @@ test("a valid cookie serves the draft privately", async () => {
   assert.equal(res.status, 200);
   assert.deepEqual(served, ["/blog/drafts/"]);
   assert.equal(res.headers.get("cache-control"), "private, no-store");
+  assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow");
 });
 
 test("an expired, tampered or wrong-key token opens nothing", async () => {
@@ -110,6 +114,7 @@ test("without a secret or app origin, drafts say they are not switched on", asyn
     const { env, served } = envWith(overrides);
     const res = await handleDrafts(get("/blog/drafts/x/", `ge_drafts=${TOKEN}`), env, at(ISSUED + 60));
     assert.equal(res.status, 503);
+    assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow");
     assert.deepEqual(served, []);
   }
 });
@@ -136,7 +141,87 @@ test("an access POST from another site is refused and sets no cookie; reading th
     const res = await handleDrafts(post("/blog/drafts/_access?return=%2Fblog%2Fdrafts%2F", TOKEN, site), env, at(ISSUED + 60));
     assert.equal(res.status, 403, site);
     assert.equal(res.headers.get("set-cookie"), null);
+    assert.equal(res.headers.get("x-robots-tag"), "noindex, nofollow");
   }
   const page = new Request(`${SITE}/blog/drafts/_access`, { headers: { "sec-fetch-site": "cross-site" } });
-  assert.equal((await handleDrafts(page, env, at(ISSUED + 60))).status, 200);
+  const pageRes = await handleDrafts(page, env, at(ISSUED + 60));
+  assert.equal(pageRes.status, 200);
+  assert.equal(pageRes.headers.get("x-robots-tag"), "noindex, nofollow");
+});
+
+test("authenticated draft JSON carries noindex, nofollow without adding it to public routes", async () => {
+  const { env } = envWith({
+    ASSETS: {
+      /** Serves a JSON draft manifest, a stand-in landing page, and 404 for unknown posts. */
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/blog/drafts/_review-assets.json") {
+          return new Response("[]", { headers: { "content-type": "application/json; charset=utf-8" } });
+        }
+        if (path === "/") return new Response("<h1>Home</h1>", { headers: { "content-type": "text/html" } });
+        return new Response("missing", { status: 404 });
+      },
+    },
+  });
+  const jsonRes = await handleDrafts(get("/blog/drafts/_review-assets.json", `ge_drafts=${TOKEN}`), env, at(ISSUED + 60));
+  assert.equal(jsonRes.status, 200);
+  assert.equal(jsonRes.headers.get("content-type"), "application/json; charset=utf-8");
+  assert.equal(jsonRes.headers.get("cache-control"), "private, no-store");
+  assert.equal(jsonRes.headers.get("x-robots-tag"), "noindex, nofollow");
+
+  const home = await worker.fetch(get("/"), env);
+  assert.equal(home.status, 200);
+  assert.equal(home.headers.get("x-robots-tag"), null);
+
+  const comments = await worker.fetch(get("/api/blog-comments?post=/blog/missing/"), env);
+  assert.equal(comments.status, 404);
+  assert.equal(comments.headers.get("x-robots-tag"), null);
+});
+
+test("direct /404, /404/, and /404.html return HTTP 404 while preserving missing-path 404s", async () => {
+  const config = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8").replace(/^\s*\/\/.*$/gm, ""));
+  for (const path of ["/404", "/404/", "/404.html"]) {
+    assert.ok(config.assets.run_worker_first.includes(path), `run_worker_first missing ${path}`);
+  }
+  const calls = [];
+  const env = envWith({
+    ASSETS: {
+      /** Records asset requests and answers 200 for /404 or 404 for missing paths. */
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        calls.push({ path, method: request.method, ifNoneMatch: request.headers.get("if-none-match") });
+        if (path === "/404") {
+          return new Response('<meta name="robots" content="noindex"><h1>Page not found</h1>', {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" },
+          });
+        }
+        return new Response('<meta name="robots" content="noindex"><h1>Page not found</h1>', {
+          status: 404,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      },
+    },
+  }).env;
+
+  for (const path of ["/404", "/404/", "/404.html"]) {
+    calls.length = 0;
+    const req = new Request(`${SITE}${path}`, { headers: { "if-none-match": '"old-200"' } });
+    const res = await worker.fetch(req, env);
+    assert.equal(res.status, 404, path);
+    assert.match(await res.text(), /<meta name="robots" content="noindex">/, path);
+    assert.deepEqual(calls, [{ path: "/404", method: "GET", ifNoneMatch: null }], path);
+
+    calls.length = 0;
+    const head = await worker.fetch(new Request(`${SITE}${path}`, { method: "HEAD" }), env);
+    assert.equal(head.status, 404, `HEAD ${path}`);
+    assert.equal(await head.text(), "", `HEAD ${path}`);
+    assert.deepEqual(calls, [{ path: "/404", method: "HEAD", ifNoneMatch: null }], `HEAD ${path}`);
+  }
+
+  calls.length = 0;
+  const missing = await worker.fetch(get("/this-does-not-exist"), env);
+  assert.equal(missing.status, 404);
+  assert.match(await missing.text(), /<meta name="robots" content="noindex">/);
+  assert.deepEqual(calls, [{ path: "/this-does-not-exist", method: "GET", ifNoneMatch: null }]);
 });

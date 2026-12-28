@@ -1,6 +1,7 @@
 ---
-import { SITE_NAME } from "../lib/brand";
+import { CONTACT_EMAIL, SITE_NAME, SITE_ORIGIN } from "../lib/brand";
 /** Page frame for one article or lab note: header, body, end matter (R5–R10, R19, R20). */
+import { blogPostingJsonLd, serializeJsonLd } from "../lib/json-ld";
 import SiteFooter from "../components/SiteFooter.astro";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import CopyCode from "../components/CopyCode.astro";
 import SortTables from "../components/SortTables.astro";
 import EndBlock from "../components/EndBlock.astro";
 import Header from "../components/Header.astro";
+import JsonLd from "../components/JsonLd.astro";
 import PostCard from "../components/PostCard.astro";
 import PostComments from "../components/PostComments.astro";
 import PostMeta from "../components/PostMeta.astro";
@@ -51,6 +53,22 @@ const sectionTree = headings.reduce<{ heading: MarkdownHeading; children: Markdo
 /** Articles with four or more sections get a table of contents; this one value sets both the list and the grid. */
 const tocSections = isArticle && h2s.length >= 4 ? sectionTree : [];
 const hasToc = tocSections.length > 0;
+const structuredData = isDraft
+  ? null
+  : serializeJsonLd(
+      blogPostingJsonLd(
+        { name: SITE_NAME, origin: SITE_ORIGIN, email: CONTACT_EMAIL },
+        {
+          title: data.title,
+          dek: data.dek,
+          href: post.href,
+          date: post.date,
+          updated: post.updated,
+          ogImage: data.ogImage,
+          authors: authors.map(/** Passes author fields needed for BlogPosting JSON-LD. */ (a) => a.data),
+        },
+      ),
+    );
 ---
 <Base title={`${data.title} · ${SITE_NAME}`} description={data.dek} ogType="article" ogImage={data.ogImage} ogImageAlt={data.title} canonical={isDraft ? false : post.href}>
   <Fragment slot="head">
@@ -59,6 +77,7 @@ const hasToc = tocSections.length > 0;
     {authors.map((a) => <meta name="author" content={a.data.name} />)}
     {isDraft && <meta name="ge-draft-source" content={sourceSha256(post.entry.filePath ?? "")} />}
     {isDraft && <meta name="ge-build-commit" content={BUILD_COMMIT} />}
+    {structuredData && <JsonLd json={structuredData} />}
   </Fragment>
   <Header />
   <main id="main" class:list={["post", "blogPost", { hasToc }]}>

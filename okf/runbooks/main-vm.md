@@ -420,14 +420,14 @@ re-mints every client.
   `/robots.txt` lets
   every crawler read every page and names `/sitemap.xml`, a copy of the sitemap index the build writes; the index
   lists `sitemap-0.xml`, which leaves out blog drafts. `/llms.txt` is `landing/public/llms.txt`, a hand-written description of
-  the product and its features for agents, copied into the build as written (ADR-0033). All three are static files, so the Worker does not run for them. `landing/public/_headers` serves every file under `/_astro/` (each named with a content hash) with `Cache-Control: public, max-age=31536000, immutable`; pages keep their own headers, and a missing `/_astro/` path's 404 page carries the header too. The Worker's script answers
+  the product and its features for agents, copied into the build as written (ADR-0033). All three are static files, so the Worker does not run for them. The homepage emits `Organization` and `WebSite` JSON-LD, published articles and lab notes emit `BlogPosting` JSON-LD, and drafts and `/404` omit JSON-LD (`landing/src/lib/json-ld.ts`). `landing/public/_headers` serves every file under `/_astro/` (each named with a content hash) with `Cache-Control: public, max-age=31536000, immutable`; pages keep their own headers, and a missing `/_astro/` path's 404 page carries the header too. The Worker's script answers `GET` and `HEAD` on `/404`, `/404/`, and `/404.html` with HTTP 404 using the built 404 page (stripping conditional headers), and answers
   `POST /api/contact`, which verifies Turnstile and sends one email over SMTP through the
   `dave@standardenvs.com` Google mailbox, whose alias `info@` is the sender and inbox
   (an alias cannot sign in; `landing/worker/smtp.ts`), storing nothing, and
   returns 503 until the Worker secrets `TURNSTILE_SECRET` and `SMTP_PASSWORD` are set
   (`landing/README.md`). A 5xx reply from the mail server, such as a rejected login, also
   returns 503 and tells the visitor to email `CONTACT_TO`; a 4xx reply or a dropped connection
-  returns 502 with a retry. It also gates `/blog/drafts/`: a draft is served only with a `ge_drafts` cookie holding
+  returns 502 with a retry. It also gates `/blog/drafts/`, stamping `X-Robots-Tag: noindex, nofollow` on every response from that route (`landing/worker/drafts.ts`): a draft is served only with a `ge_drafts` cookie holding
   a token the API signed for an admin or dev, checked against the Worker secret
   `BLOG_DRAFT_SECRET`; anyone else is sent to `dev.standardenvs.com/blog/draft-access`
   to sign in. That secret and the API's `GE_API_BLOG_DRAFT_SIGNING_SECRET` hold one value, and
