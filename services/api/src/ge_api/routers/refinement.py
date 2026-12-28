@@ -137,12 +137,21 @@ def _filter_workflow_document(
             else:
                 kept_lanes.append(lane)
         document["lanes"] = kept_lanes
+    dropped_runs_by_workflow: dict[str, dict[str, int]] = {}
     if isinstance(document.get("runs"), list):
-        document["runs"] = [
-            run
-            for run in document["runs"]
-            if run.get("lane") not in deleting_by_workflow.get(run.get("workflow"), ())
-        ]
+        kept_runs: list[dict[str, Any]] = []
+        for run in document["runs"]:
+            wf_id = run.get("workflow")
+            lane_name = run.get("lane")
+            if isinstance(wf_id, str) and lane_name in deleting_by_workflow.get(
+                wf_id, ()
+            ):
+                if isinstance(lane_name, str):
+                    by_lane = dropped_runs_by_workflow.setdefault(wf_id, {})
+                    by_lane[lane_name] = by_lane.get(lane_name, 0) + 1
+            else:
+                kept_runs.append(run)
+        document["runs"] = kept_runs
     dropped_rounds: set[str] = set()
     if isinstance(document.get("rounds"), list):
         kept_rounds: list[dict[str, Any]] = []
@@ -170,33 +179,40 @@ def _filter_workflow_document(
             if not deleting:
                 continue
             gone = removed_lanes.get(wf_id, [])
-            if gone:
-                if isinstance(wf.get("lanes"), int):
-                    wf["lanes"] = max(0, wf["lanes"] - len(gone))
-                if isinstance(wf.get("lanes_on"), int):
-                    wf["lanes_on"] = max(
-                        0, wf["lanes_on"] - sum(1 for item in gone if item.get("on"))
-                    )
+            gone_names = {
+                item["name"] for item in gone if isinstance(item.get("name"), str)
+            }
+            extra_dropped_runs = sum(
+                count
+                for lane_name, count in dropped_runs_by_workflow.get(wf_id, {}).items()
+                if lane_name not in gone_names
+            )
+            if gone or extra_dropped_runs:
+                if gone:
+                    if isinstance(wf.get("lanes"), int):
+                        wf["lanes"] = max(0, wf["lanes"] - len(gone))
+                    if isinstance(wf.get("lanes_on"), int):
+                        wf["lanes_on"] = max(
+                            0,
+                            wf["lanes_on"] - sum(1 for item in gone if item.get("on")),
+                        )
+                    if isinstance(wf.get("open"), int):
+                        wf["open"] = max(
+                            0,
+                            wf["open"]
+                            - sum(
+                                item["open"]
+                                for item in gone
+                                if item.get("on") and isinstance(item.get("open"), int)
+                            ),
+                        )
                 if isinstance(wf.get("runs"), int):
-                    wf["runs"] = max(
-                        0,
-                        wf["runs"]
-                        - sum(
-                            item["runs"]
-                            for item in gone
-                            if isinstance(item.get("runs"), int)
-                        ),
+                    lane_runs = sum(
+                        item["runs"]
+                        for item in gone
+                        if isinstance(item.get("runs"), int)
                     )
-                if isinstance(wf.get("open"), int):
-                    wf["open"] = max(
-                        0,
-                        wf["open"]
-                        - sum(
-                            item["open"]
-                            for item in gone
-                            if item.get("on") and isinstance(item.get("open"), int)
-                        ),
-                    )
+                    wf["runs"] = max(0, wf["runs"] - lane_runs - extra_dropped_runs)
             for key in ("active", "review"):
                 if isinstance(wf.get(key), list):
                     wf[key] = [
@@ -562,11 +578,17 @@ async def get_refinement_settings(
     workflow_id: UUID,
     workflow: OneWorkflow,
     principal: CurrentUser,
+    session: DbSession,
     refinement: Refinement,
     lane: Annotated[Lane, Query()] = "",
 ) -> dict[str, Any]:
     """The service's settings records, *lane*'s after the workflow's. Only the owner is
     sent the models to choose from."""
+    if lane:
+        deleting = await has_blocking_lane_removal(session, workflow_id, (lane,))
+        await session.commit()
+        if deleting:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Lane not found")
     document = await refinement.read(
         principal.user_id,
         workflow,

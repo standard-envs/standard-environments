@@ -934,6 +934,16 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
                 attempts=0,
                 created_at=NOW,
             ),
+            DataRemoval(
+                removal_id=UUID(int=92),
+                scope="lane",
+                owner_id=OWNER.user_id,
+                workflow_id=WORKFLOW,
+                lane="orphan-lane",
+                remove_at=NOW,
+                attempts=0,
+                created_at=NOW,
+            ),
         ]
     )
     wf_id = str(WORKFLOW)
@@ -944,7 +954,7 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
                 "status": "on",
                 "lanes": 3,
                 "lanes_on": 2,
-                "runs": 6,
+                "runs": 7,
                 "open": 3,
                 "active": [
                     {"kind": "round", "lane": "mac", "phase": "plan"},
@@ -974,6 +984,7 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
         ],
         "runs": [
             {"workflow": wf_id, "lane": "mac", "name": "r1"},
+            {"workflow": wf_id, "lane": "orphan-lane", "name": "r-orphan"},
             {"workflow": wf_id, "lane": "linux", "name": "r2"},
         ],
         "rounds": [
@@ -1112,9 +1123,15 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
     visible = await world.get(OWNER, f"{ONE}/rounds/r-linux")
     assert visible.status_code == 200
 
-    # Pull-request and eval-form reads also 404 when the round's lane is deleting.
+    # Pull-request, eval-form, and lane-scoped settings reads also 404 while deleting.
     world.answer = lambda _r: httpx.Response(200, json={"rounds": [rounds_list[0]]})
     assert (
         await world.get(OWNER, f"{ONE}/rounds/r-mac/pull-request")
     ).status_code == 404
     assert (await world.get(OWNER, f"{ONE}/rounds/r-mac/eval-form")).status_code == 404
+    world.calls.clear()
+    settings_hidden = await world.get(OWNER, f"{ONE}/settings?lane=mac")
+    assert (settings_hidden.status_code, world.calls) == (404, [])
+    world.answer = lambda _r: httpx.Response(200, json={"settings": []})
+    assert (await world.get(OWNER, f"{ONE}/settings?lane=linux")).status_code == 200
+    assert (await world.get(OWNER, f"{ONE}/settings")).status_code == 200

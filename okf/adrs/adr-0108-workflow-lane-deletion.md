@@ -88,9 +88,10 @@ can be reused after deletion.
    never affect 30-day workflow retention.
 4. **In-flight guards during the cleanup window.** While an open lane removal exists
    (`scope = 'lane' AND removed_at IS NULL`), refinement workflow/card/custom reads hide that lane
-   (including master rounds sourcing it, and subtracting removed lane `open` from workflow `open`
-   only for enabled lanes where `on` is true), round reads (`rounds/{id}`, `pull-request`,
-   `patch`, `eval-form`) return `404`, lane-targeting presses, workflow-wide `/master` and
+   (including master rounds sourcing it, subtracting removed lane `open` from workflow `open`
+   only for enabled lanes where `on` is true, and subtracting dropped runs even when no lane
+   summary entry is present), lane-scoped `settings?lane=<name>` and round reads (`rounds/{id}`,
+   `pull-request`, `patch`, `eval-form`) return `404`, lane-targeting presses, workflow-wide `/master` and
    `/replan` presses, round-scoped writes (`revise`, `plan`,
    `approve`, `send`, `comments`, `build/retry`, `pull-request/retry`, `evals`), and lane
    repository/database/credential writes return `409`, `admit_job` refuses lane-targeting and

@@ -131,3 +131,10 @@
   status: pass
   method: "Read okf/adrs/adr-0108-workflow-lane-deletion.md lines 1-111 before editing and lines 45-114 after editing against traces.py:400-490, trace_ingest.py:285-315, refinement_jobs.py:445-545, data_removals.py:108-142, and routers/refinement.py:170-210,800-865,1135-1165."
   details: "Documented FOR SHARE in _check_owned, files_owner in GCS run cleanup, enabled-only workflow open count adjustment, and workflow-wide /master, /replan, and Master admission blocking."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T04:22:29.727599Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0108-workflow-lane-deletion.md lines 85-105 after editing against services/api/src/ge_api/routers/refinement.py lines 140-235 and 555-605."
+  details: "Documented 404 on lane-scoped settings?lane=<name> during open lane removal and orphan dropped-run subtraction from wf.runs."
