@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { Credential } from "@/contracts";
@@ -148,6 +148,26 @@ it("retries only the teams that did not start, under the same key", async () => 
   expect(calls[2]).toEqual(calls[1]);
   expect(onLaunched.mock.calls.map(([groups]) => groups.length)).toEqual([1, 1]);
   expect(await screen.findByText(/Submitted 2 run groups/)).toBeVisible();
+});
+
+it("replays the part that landed when a partly failed launch is repeated after a reload", async () => {
+  submit().mockResolvedValueOnce({ groupId: "group-a" } as runGroupsApi.RunGroup).mockRejectedValueOnce(new api.ApiRequestError("refused", 409));
+  await open([ROLL, SPRINT]);
+  await screen.findByLabelText("Configure lead");
+  await launch(2);
+  await screen.findByText("Sprint: refused");
+  cleanup();
+
+  await open([ROLL, SPRINT]);
+  await screen.findByLabelText("Configure lead");
+  const [first, refused, again, retried] = await launch(4);
+  // The API answers a key it has seen with the group it made, so the roll call does not run twice.
+  expect(again).toEqual(first);
+  expect(retried!.idempotencyKey).not.toBe(refused!.idempotencyKey);
+  await screen.findByText(/Submitted 2 run groups/);
+  // Once the whole launch is in, the same setup starts new runs.
+  const calls = await launch(6);
+  expect(calls[4]!.idempotencyKey).not.toBe(first!.idempotencyKey);
 });
 
 it("lets a finished launch run again once a seat changes, and clears its message", async () => {

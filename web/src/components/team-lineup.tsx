@@ -188,6 +188,8 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
   const unread = tagged.filter(({ id }) => plans.data?.tasks[id] === undefined && !teams.some((team) => team.task.id === id));
   // An untagged version keeps the ordinary form while it is asked, as nearly every one of them has no launcher.
   const asking = own.filter((task, index) => mayRunStartSh(task.tags) && setups[index]?.isPending);
+  // Without this answer a version that starts its own agents looks like any other, so its launch waits for it too.
+  const unanswered = own.filter((task, index) => mayRunStartSh(task.tags) && setups[index]?.isError);
   const reading = asking.length > 0 || (unread.length > 0 && !plans.isError);
   const failed = plans.isError || setups.some((setup) => setup.isError);
 
@@ -239,7 +241,7 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
   }))[0];
   const judgeRefusal = teams.map((team) => judgeFor(judge, team.offer, byId.get(team.task.id)!).refusal).find(Boolean);
   const refusal = reading ? "Reading team workflows…"
-    : unread.length ? "Retry reading the selected teams before launching."
+    : unread.length || unanswered.length ? "Retry reading the selected teams before launching."
       : misfit ?? waits ?? studio.refusal ?? judgeRefusal ?? null;
 
   /** Change the shown lineup; a task given its own starts from the one it had. */
@@ -291,7 +293,7 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
     /** The task whose lineup is shown, or none for the shared one. */
     scope: several && alone ? alone.task.id : "",
     /** Versions whose answer is not in, so no launcher may treat them as ordinary yet. */
-    unread: new Set([...unread, ...asking].map(({ id }) => id)),
+    unread: new Set([...unread, ...asking, ...unanswered].map(({ id }) => id)),
     hasPackage: packages.length > 0,
     /** Whether an unpicked judge leaves the grading to the task, as the judge picker words it. */
     judgeDefaults: everyOffer
@@ -333,6 +335,8 @@ export type Lineup = ReturnType<typeof useTeamLineup>;
 export function teamJob({ seats, startEnv, env, judgeCredentialId }: TeamLaunch): RunLaunchRequest {
   return {
     // Names for the version's own launcher, or no roster to send, need the team's harness said outright.
+    // Review finding (this runs our team in place of its start.sh) shown invalid: for a launch that names
+    // only this harness, `job_as_its_task_runs` reads task.toml and starts the version's own launcher.
     selection: seats && !startEnv ? [] : TEAM_HARNESS,
     ...(seats && { teamSeats: seats }), ...(startEnv && { startEnv }), ...(env && { env }),
     ...(judgeCredentialId && { judgeCredentialId }),

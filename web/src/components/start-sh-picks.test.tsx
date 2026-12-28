@@ -504,6 +504,19 @@ it("holds the launch and names the task when one added later cannot take a share
     .toEqual([[[TASK], ["lead"]], [[other], ["worker"]]]);
 });
 
+it.each([["a team", ["team-harness"]], ["no team", ["start-sh"]]])("holds a version with %s until its own launcher's settings are read", async (_what, tags) => {
+  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/start-env")
+    ? new Response(null, { status: 503 }) : Response.json({ tasks: { [TASK]: PLAN }, trials: "1" }));
+  render(<Page tags={tags} />, { wrapper: liveWrapper().Wrapper });
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(startButton()).toBeDisabled();
+  expect(screen.queryByText("Agent and judge")).toBeNull();
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    Response.json(String(url).endsWith("/start-env") ? OFFER : { tasks: { [TASK]: PLAN }, trials: "1" }));
+  await userEvent.click(retry);
+  await waitFor(() => expect(startButton()).toBeEnabled());
+});
+
 it("says which tasks one answer goes to when several ask for the same name", async () => {
   const other = "0b6f7c1e-3f0a-4c55-8a3d-3a7f5f0f2c11";
   render(<LineupHost user="me" start={start} tasks={[TASK, other].map((id) => ({

@@ -914,19 +914,20 @@ function BenchmarkRunLauncherIntent({
         const fingerprint = await partFingerprint(part);
         try {
           const groups = started.current.get(fingerprint) ?? await submitPart(part, fingerprint);
-          if (groups) {
-            if (!started.current.has(fingerprint)) created.push(...groups);
-            landed.set(fingerprint, groups);
-          }
+          if (!started.current.has(fingerprint)) created.push(...groups);
+          landed.set(fingerprint, groups);
         } catch (cause) {
           failures.push({ part, cause: cause instanceof Error ? cause : new Error("Run group launch failed") });
         }
-        if (stale()) return;
+        if (stale()) break;
       }
+      // A part that landed keeps its key until every part has, so a launch repeated after a reload replays it.
+      if (landed.size === parts.length) for (const fingerprint of landed.keys()) forget(fingerprint);
+      if (stale()) return;
       for (const group of created) {
         queryClient.setQueryData(["run-group", devUserId, group.groupId], group);
       }
-      setLaunched([...landed.values()].map((groups) => groups[0]!.groupId));
+      setLaunched([...landed.values()].flatMap((groups) => groups[0]?.groupId ?? []));
       if (created.length > 0) onLaunched?.(created);
       started.current = failures.length > 0 ? landed : new Map();
       if (failures.length > 0) {
@@ -936,7 +937,7 @@ function BenchmarkRunLauncherIntent({
       }
       setLaunchNotice(
         parts.length > 1
-          ? `Submitted ${landed.size} run groups. Trials start as capacity becomes available.`
+          ? `Submitted ${[...landed.values()].flat().length} run groups. Trials start as capacity becomes available.`
           : created.length > 1
           ? `Submitted ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesSkills ? "the image's skills with the uploaded ones" : "harness versions"}. Trials start as capacity becomes available.`
           : null,
@@ -967,10 +968,19 @@ function BenchmarkRunLauncherIntent({
   const partFingerprint = ({ selection, requests }: LaunchPart) =>
     requestDigest(JSON.stringify({ selection, requests, campaign: campaign?.intent }));
 
+  /** One slot per exact request, so another launch or tab never touches this one. */
+  const pendingSlotOf = (fingerprint: string) =>
+    `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprint.slice(0, 16)}`;
+
+  /** Let the same request be launched anew. */
+  function forget(fingerprint: string) {
+    writePendingLaunch(pendingSlotOf(fingerprint), null);
+    idempotencyKeys.current.delete(fingerprint);
+  }
+
   /** Submit one part under a key that a retry of this exact request reuses; a campaign makes no group. */
-  async function submitPart({ selection, requests }: LaunchPart, fingerprint: string): Promise<readonly RunGroup[] | null> {
-    // One slot per exact request, so another launch or tab never touches this one.
-    const pendingSlot = `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprint.slice(0, 16)}`;
+  async function submitPart({ selection, requests }: LaunchPart, fingerprint: string): Promise<readonly RunGroup[]> {
+    const pendingSlot = pendingSlotOf(fingerprint);
     // A launch whose response was lost, even across a reload, replays under its key.
     const decideKey = () => {
       const pending = readPendingLaunch(pendingSlot);
@@ -985,11 +995,13 @@ function BenchmarkRunLauncherIntent({
       typeof navigator !== "undefined" && navigator.locks
         ? await navigator.locks.request(pendingSlot, async () => decideKey())
         : decideKey();
-    let groups: readonly RunGroup[] | null = null;
     try {
-      if (campaign) await campaign.submit(requests[0]!, key);
-      else if (requests.length > 1) {
-        ({ groups } = await submitComparison({
+      if (campaign) {
+        await campaign.submit(requests[0]!, key);
+        return [];
+      }
+      if (requests.length > 1) {
+        const { groups } = await submitComparison({
           source,
           selection,
           idempotencyKey: key,
@@ -997,16 +1009,15 @@ function BenchmarkRunLauncherIntent({
           qaProposalId: promptArms?.qaProposalId,
           // Verdicts read every run against the first, so only one pair tests the origin.
           origin: requests.length === 2 ? promptArms?.origin : undefined,
-        }));
-      } else groups = [await submitRunGroup({ source, selection, idempotencyKey: key, run: requests[0]! })];
+        });
+        return groups;
+      }
+      return [await submitRunGroup({ source, selection, idempotencyKey: key, run: requests[0]! })];
     } catch (cause) {
       // Only an API refusal proves nothing launched; otherwise the key waits for a retry.
       if (cause instanceof ApiRequestError && cause.status < 500) writePendingLaunch(pendingSlot, null);
       throw cause;
     }
-    writePendingLaunch(pendingSlot, null);
-    idempotencyKeys.current.delete(fingerprint);
-    return groups;
   }
 
   const refusedVersionIndex = error instanceof HarnessVersionRequestError
