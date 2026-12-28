@@ -48,15 +48,15 @@ export function CustomRefinements(place: Place) {
   const rest = (older.data?.pages.flatMap((page) => page.rows) ?? []).filter((row) => !shown.some((each) => each.id === row.id));
   const earlier = list.data?.earlier ?? 0;
 
+  if (!list.isError && list.data && shown.length === 0 && earlier === 0) return null;
+
+  const visibleRows = [...shown, ...(opened ? rest : [])];
+  const hasTryAgain = starts && visibleRows.some((row) => Boolean(row.tryAgain));
+
   return (
     <section aria-label="Custom refinements" className="surface-card overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
         <h2 className="font-mono text-[11.5px] font-medium">Custom refinements</h2>
-        {starts ? (
-          <Link className="button-secondary ml-auto" href={workflowRefineHref(workflowId)}>
-            Start a refinement
-          </Link>
-        ) : null}
       </div>
       <div className="space-y-2 px-4 py-2">
         {list.isError ? (
@@ -64,15 +64,13 @@ export function CustomRefinements(place: Place) {
         ) : null}
         {!list.data ? (
           list.isError ? null : <p className="font-mono text-[11px] text-faint">Loading refinements…</p>
-        ) : shown.length === 0 ? (
-          <p className="font-mono text-[11px] text-faint">No custom refinements yet.</p>
-        ) : (
+        ) : visibleRows.length > 0 ? (
           <ul aria-label="Refinements" className="divide-y divide-border-soft">
-            {[...shown, ...(opened ? rest : [])].map((row) => (
+            {visibleRows.map((row) => (
               <Row key={row.id} row={row} starts={starts} {...place} />
             ))}
           </ul>
-        )}
+        ) : null}
         {earlier > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" className="button-secondary" aria-expanded={opened} onClick={/** Show or hide the older ones. */ () => setOpened(!opened)}>
@@ -87,6 +85,7 @@ export function CustomRefinements(place: Place) {
             ) : null}
           </div>
         ) : null}
+        {hasTryAgain ? <MachineCost what="Starting a refinement" /> : null}
       </div>
     </section>
   );
@@ -192,7 +191,6 @@ function TryAgain({ row, workflowId, userId, onStartAgain }: {
   const showStartAgain = conflict && row.roundStatus !== "plan_failed";
   return (
     <div className="space-y-1">
-      <MachineCost what="Starting a refinement" />
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="button-secondary" disabled={press.isPending || !row.tryAgain?.enabled} onClick={/** Press it. */ () => press.mutate()}>
           {press.isPending ? "Sending…" : row.tryAgain?.label}

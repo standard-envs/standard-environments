@@ -252,8 +252,8 @@ Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) documents t
 the `Goal:` label (STA-1726), card fields, plan links and Back to the list (STA-1672), live refresh and Retry, and the list API's batch shape, workflow visibility,
 shared card fields, and empty, unconfigured and failed responses.
 It also documents the round detail API and when it returns the original repository, folder and commit.
-Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403) says who can start
-a refinement from a run, what to fill in and what keeps Start off, what starting one is charged
+Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403, updated in STA-1753) says who can start
+a refinement from the workflow header, when the Custom refinements card appears (only when rows exist, loading, or on error), what to fill in and what keeps Start off, what starting one is charged
 to, that it stops at its plan, what a row shows and offers, and who can read the typed text.
 STA-1637 describes the form's selected lane repository and the warning when that lane has no link.
 STA-1690 adds conflict recovery with `Start again` on the form and saved row, keeping
@@ -362,11 +362,11 @@ round's Plan ID, noting they stay in the linked repository without auto-merging 
 separate from the final pull request. Its eval paragraph
 (`tasks-agent-traces-plan-page-eval-p`, STA-1399) covers the card's Make an eval, what the eval form
 asks, what each role starts on, when Start eval stays off and what an eval costs.
-Its subsection "The master plan" (`tasks-agent-traces-master`, STA-1402, updated in STA-1725) shows only
+Its subsection "The master plan" (`tasks-agent-traces-master`, STA-1402, updated in STA-1725 and STA-1753) shows only
 where the refinement service is turned on. It covers Group, Group after review and
-Separate, the card's lists of the gathering group (including missing lanes when a master
-start is requested and resolved selected plan names or count-only fallback), the owner's two buttons and the pick
-list, what each charges for, what a failed master says, and how a master's plan page and a
+Separate, the unified Master & rounds card's one-line group summary (including missing lanes when a master
+start is requested and resolved selected plan names or count-only fallback on the single status line), the owner's side-by-side buttons and legacy pick
+list, the single shared machine-cost note, what a failed master says, and how a master's plan page and a
 grouped lane's link to each other.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396, updated in
 STA-1660, STA-1632, STA-1639 and STA-1751) covers how to open or close a workflow's or a lane's Loop settings card
@@ -403,11 +403,11 @@ The API names paragraph (`tasks-agent-traces-loop-settings-api-names`, STA-1634)
 the workflow scope for reads and saves, the lane name rule and the setting path format.
 The direct links paragraph (`tasks-agent-traces-loop-settings-links-p`, STA-1650) covers
 empty, repeated, whitespace-only and padded `?lane=` links and encoding examples for spaces, `+` and `%2F`.
-The Saved rounds subsection (`tasks-agent-traces-saved-rounds`, STA-1652) explains
-the workflow's local date groups, saved-run times, plan and pull request links, and
-what shared access, an empty selection, or a failed refresh shows. Its replan
-paragraph (`tasks-agent-traces-saved-rounds-replan-p`, STA-1657) explains the owner's
-checkboxes, the displayed group and how ticks behave after a press or a refresh.
+The Saved rounds subsection (`tasks-agent-traces-saved-rounds`, STA-1652, updated in STA-1753) explains
+the unified Master & rounds card's local date groups, compact rows with saved-run times and inline Open/PR links,
+master provenance/retry controls inline, and what shared access, an empty selection, or a failed refresh shows. Its replan
+paragraph (`tasks-agent-traces-saved-rounds-replan-p`, STA-1657, updated in STA-1753) explains the owner's
+checkboxes, tooltip/inline disabled reasons, and how ticks behave after a press or a refresh.
 The Master plan subsection covers the older picker.
 Its subsection "A workflow's event log" (`tasks-agent-traces-event-log`, STA-1421) shows only
 where the refinement service is turned on. It covers the Runs and Event log views, which calls

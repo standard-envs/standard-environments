@@ -93,9 +93,10 @@ function pickerDetail(roundIds: readonly string[] | undefined, group: Record<str
 
 /** Find each checkbox by its own row's existing plan link. */
 function pickedRows() {
-  const tracker = within(screen.getByRole("region", { name: "Saved rounds" }));
-  return new Map(tracker.getAllByRole("link", { name: "Open the plan" }).flatMap((link) => {
-    const row = link.closest("li")!;
+  const tracker = within(screen.getByRole("region", { name: "Master & rounds" }));
+  return new Map(tracker.getAllByRole("link", { name: "Open" }).flatMap((link) => {
+    const row = link.closest("li");
+    if (!row) return [];
     const box = within(row).queryByRole("checkbox");
     return box ? [[link.getAttribute("href")!.split("/").at(-1)!, box]] : [];
   }));
@@ -165,11 +166,12 @@ it("shows selected saved rounds and the exact plan link even when the app lane r
   lanes.mockRejectedValue(new DatasetRequestError("Unavailable", 503));
   render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
   expect(await screen.findByText("Could not load this workflow's lanes.")).toBeVisible();
-  const tracker = within(await screen.findByRole("region", { name: "Saved rounds" }));
-  expect(tracker.getByRole("link", { name: "Open the plan" })).toHaveAttribute(
+  const tracker = within(await screen.findByRole("region", { name: "Master & rounds" }));
+  expect(tracker.getByRole("link", { name: "Open" })).toHaveAttribute(
     "href", `/tasks/workflows/${WF}/rounds/lane-round`,
   );
   expect(tracker.getByText("Plan ready for review")).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Saved rounds" })).toBeNull();
   expect(screen.queryByRole("region", { name: "Master plan" })).toBeNull();
 });
 
@@ -198,12 +200,12 @@ it("keeps signed row order, timestamps and links when Hide removes the lane", as
     ],
   };
   render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
-  const tracker = within(await screen.findByRole("region", { name: "Saved rounds" }));
+  const tracker = within(await screen.findByRole("region", { name: "Master & rounds" }));
   expect(await screen.findByText("Every lane is off: untick Hide to see them.")).toBeVisible();
   expect(tracker.getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual(
     ["Undated", "2026-11-01", "2026-10-31"],
   );
-  expect(tracker.getAllByRole("link", { name: "Open the plan" }).map((link) => link.getAttribute("href"))).toEqual(
+  expect(tracker.getAllByRole("link", { name: "Open" }).map((link) => link.getAttribute("href"))).toEqual(
     ["untimed", "tied", "earlier-master", "previous-day"].map((round) => `/tasks/workflows/${WF}/rounds/${round}`),
   );
   const undated = within(tracker.getByRole("list", { name: "Undated" }));
@@ -211,9 +213,10 @@ it("keeps signed row order, timestamps and links when Hide removes the lane", as
   const [laneRow, masterRow] = within(tracker.getByRole("list", { name: "2026-11-01" })).getAllByRole("listitem")
     .filter((row) => row.querySelector("a"));
   expect(within(laneRow).getByText("master")).toBeVisible();
-  expect(within(laneRow).getByText("Phase build")).toBeVisible();
+  expect(within(laneRow).queryByText(/Phase/)).toBeNull();
+  expect(within(laneRow).queryByRole("list", { name: "Steps" })).toBeNull();
   expect(within(laneRow).getByText(/^Run saved/).querySelector("time")).toHaveAttribute("datetime", "2026-11-01T06:59:00Z");
-  expect(within(laneRow).getByRole("link", { name: "Open the pull request" })).toHaveAttribute("href", pr);
+  expect(within(laneRow).getByRole("link", { name: "PR" })).toHaveAttribute("href", pr);
   expect(within(masterRow).getByText("Master of group 2")).toBeVisible();
   expect(within(masterRow).getByText("Earlier round")).toBeVisible();
   expect(within(masterRow).queryByText(/^Run saved/)).toBeNull();
@@ -225,26 +228,26 @@ it("keeps an omitted tracker distinct from an explicit empty tracker", async () 
   response.body = { ...base, tracker: undefined };
   render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
   await screen.findByText("1 lane on · 1 run");
-  expect(screen.queryByRole("region", { name: "Saved rounds" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Master & rounds" })).toBeNull();
 
   response.body = { ...base, tracker: [] };
   await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
   act(() => emitChange([`refinement:${WF}`]));
-  const tracker = within(await screen.findByRole("region", { name: "Saved rounds" }));
+  const tracker = within(await screen.findByRole("region", { name: "Master & rounds" }));
   expect(tracker.getByText("No rounds to show.")).toBeVisible();
   expect(tracker.queryByRole("link")).toBeNull();
 });
 
 it.each([
-  { page: "workflow", Page: WorkflowPageView, stored: "master lane", refusal: 401 },
-  { page: "lane", Page: WorkflowLaneView, stored: "Existing app run", refusal: 403 },
-])("keeps stored $page rows through detail refusal, remount and recovery", async ({ Page, stored, refusal }) => {
+  { page: "workflow", Page: WorkflowPageView, stored: "master lane", refusal: 401, planLabel: "Open" },
+  { page: "lane", Page: WorkflowLaneView, stored: "Existing app run", refusal: 403, planLabel: "Open the plan" },
+])("keeps stored $page rows through detail refusal, remount and recovery", async ({ Page, stored, refusal, planLabel }) => {
   const { client, response, Wrapper } = setup();
   /** Remount the same page with the cached query client. */
   const mount = () => render(<Page workflowId={WF} lane="master" />, { wrapper: Wrapper });
   const refused = "You don't have access to these refinement results.";
   const first = mount();
-  const plan = { name: "Open the plan" };
+  const plan = { name: planLabel };
   expect(await screen.findByRole("link", plan)).toBeVisible();
   const key = refinementKeys.workflow(OWNER, WF);
   const cached = client.getQueryData<WorkflowRecords>(key);
@@ -280,17 +283,17 @@ it.each([
 it("keeps cached results on a transient failure until a detail refusal hides them", async () => {
   const { response, Wrapper } = setup();
   render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
-  expect(await screen.findByRole("region", { name: "Saved rounds" })).toBeVisible();
+  expect(await screen.findByRole("region", { name: "Master & rounds" })).toBeVisible();
   await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
   response.status = 503;
   act(() => emitChange([`refinement:${WF}`]));
   expect(await screen.findByText("Could not refresh refinement results.")).toBeVisible();
-  expect(screen.getByRole("region", { name: "Saved rounds" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "Master & rounds" })).toBeVisible();
 
   response.status = 404;
   act(() => emitChange([`refinement:${WF}`]));
   expect(await screen.findByText("Refinement results were not found.")).toBeVisible();
-  expect(screen.queryByRole("region", { name: "Saved rounds" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Master & rounds" })).toBeNull();
 });
 
 it("keeps the level-one seed usable before a refusal and hides it after the detail refuses access", async () => {
@@ -314,12 +317,11 @@ it("uses exact tracker picker IDs in display order and submits in tick order", a
   response.body = pickerDetail(["master.2", "lane-older", "lane-round", "hidden", "foreign"]);
   render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
   const send = await screen.findByRole("button", { name: AGAIN });
-  const master = within(await screen.findByRole("region", { name: "Master plan" }));
-  expect(master.getByRole("link", { name: "Open the master plan" })).toHaveAttribute(
-    "href", `/tasks/workflows/${WF}/rounds/master.2`,
-  );
-  expect(master.queryByRole("button", { name: "Plan the master again…" })).toBeNull();
-  expect(master.getByRole("button", { name: "Plan the master now" })).toBeDisabled();
+  const card = within(await screen.findByRole("region", { name: "Master & rounds" }));
+  expect(card.getAllByText("Master of group 2")).toHaveLength(1);
+  expect(card.getAllByRole("link", { name: "Open" }).some((link) => link.getAttribute("href") === `/tasks/workflows/${WF}/rounds/master.2`)).toBe(true);
+  expect(card.queryByRole("button", { name: "Plan the master again…" })).toBeNull();
+  expect(card.getByRole("button", { name: "Plan the master now" })).toBeDisabled();
   expect(send).toBeDisabled();
   const boxes = pickedRows();
   expect([...boxes.keys()]).toEqual(OFFERED);
@@ -343,8 +345,8 @@ it("leaves the tracker picker empty on explicit empty IDs and keeps the legacy c
   response.body = pickerDetail(undefined);
   await refreshTracker();
   fireEvent.click(await screen.findByRole("button", { name: "Plan the master again…" }));
-  const master = within(screen.getByRole("region", { name: "Master plan" }));
-  expect(master.getAllByRole("checkbox")).toHaveLength(2);
+  const card = within(screen.getByRole("region", { name: "Master & rounds" }));
+  expect(card.getAllByRole("checkbox")).toHaveLength(2);
   expect(pickedRows().size).toBe(0);
   expect(screen.getAllByRole("button", { name: AGAIN })).toHaveLength(1);
 });
@@ -425,7 +427,7 @@ it("keeps the replan press pending when a tracker picker refresh switches to leg
   response.body = pickerDetail(undefined);
   await refreshTracker();
   fireEvent.click(await screen.findByRole("button", { name: "Plan the master again…" }));
-  const legacy = within(screen.getByRole("region", { name: "Master plan" }));
+  const legacy = within(screen.getByRole("region", { name: "Master & rounds" }));
   fireEvent.click(legacy.getAllByRole("checkbox")[0]);
   const pending = legacy.getByRole("button", { name: "Sending…" });
   expect(pending).toBeDisabled();
@@ -481,7 +483,7 @@ it("hides tracker picker controls when ownership or workflow access goes away", 
   response.body = { ...shared, workflows: [{ ...shared.workflows[0], own: false, actions: [] }] };
   act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
   await waitFor(() => {
-    expect(screen.getByRole("region", { name: "Saved rounds" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Master & rounds" })).toBeVisible();
     expect(pickedRows().size).toBe(0);
     expect(screen.queryByRole("button", { name: AGAIN })).toBeNull();
   });
@@ -547,10 +549,48 @@ it("shows unconfirmed PR wording on pr_opening and keeps recorded PR links intac
     ],
   };
   render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
-  const tracker = within(await screen.findByRole("region", { name: "Saved rounds" }));
+  const tracker = within(await screen.findByRole("region", { name: "Master & rounds" }));
   expect(tracker.getByText("PR status unconfirmed")).toHaveClass("text-accent");
-  expect(tracker.getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
+  expect(tracker.queryByRole("list", { name: "Steps" })).toBeNull();
   expect(tracker.getByText("PR opened")).toHaveClass("text-ok");
-  expect(tracker.getByRole("link", { name: "Open the pull request" })).toHaveAttribute("href", prUrl);
-  expect(screen.getByRole("region", { name: "Saved rounds" })).not.toHaveTextContent(/Opening the PR|Pull request running/);
+  expect(tracker.getByRole("link", { name: "PR" })).toHaveAttribute("href", prUrl);
+  expect(screen.getByRole("region", { name: "Master & rounds" })).not.toHaveTextContent(/Opening the PR|Pull request running/);
+});
+
+it("unifies Saved rounds and Master plan into one compact Master & rounds card without duplicating the latest master", async () => {
+  const { Wrapper, response } = setup();
+  const body = pickerDetail(["lane-round", "master.2"], { missing: ["master"] });
+  const prUrl = "https://github.com/example-org/original-repo/pull/77";
+  response.body = {
+    ...body,
+    rounds: body.rounds.map((r) =>
+      r.id === "master.2"
+        ? { ...r, sources: [{ lane: "master", run: "saved-run", round: "lane-round" }] }
+        : r,
+    ),
+    tracker: [
+      { ...body.tracker[0], phase: "plan", pr_url: prUrl },
+      { ...body.tracker[2], phase: "plan", pr_url: null },
+    ],
+  };
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+
+  const card = within(await screen.findByRole("region", { name: "Master & rounds" }));
+  expect(screen.queryByRole("region", { name: "Saved rounds" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Master plan" })).toBeNull();
+  expect(card.getByText(/gathering from each lane's next run/)).toHaveTextContent("Group 3 · gathering from each lane's next run");
+  // Latest master appears once (with DrawnFrom inline) and tracker rows omit Phase/RoundSteps.
+  expect(card.getAllByText("Master of group 2")).toHaveLength(1);
+  expect(card.getByText(/Drawn from/)).toBeVisible();
+  expect(card.queryByText(/Phase plan/)).toBeNull();
+  expect(card.queryByRole("list", { name: "Steps" })).toBeNull();
+  expect(card.getAllByRole("link", { name: "Open" })).toHaveLength(2);
+  expect(card.getByRole("link", { name: "PR" })).toHaveAttribute("href", prUrl);
+  // Both master action buttons sit in one card with one MachineCost line, and empty-group whyNot stays in tooltip.
+  const planNow = card.getByRole("button", { name: "Plan the master now" });
+  expect(planNow).toBeDisabled();
+  expect(planNow).toHaveAttribute("title", "No lane's plan is done yet");
+  expect(card.queryByText("No lane's plan is done yet")).toBeNull();
+  expect(card.getByRole("button", { name: AGAIN })).toBeDisabled();
+  expect(card.getAllByText(/Starting a master runs on a new machine/)).toHaveLength(1);
 });

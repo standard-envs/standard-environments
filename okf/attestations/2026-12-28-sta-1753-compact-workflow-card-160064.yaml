@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1753-compact-workflow-card"
+  at: "2026-12-28T00:51:11.070114Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of trace-data.md (lines 888-995, 1715-1765), docs-authoring.md (lines 250-425), and docs_seed/tasks.json (lines 100-155) against workflow-page.tsx, workflow-tracker.tsx, master-plan.tsx, and custom-refinements.tsx; unrelated sections were not re-read."
+  details: "STA-1753: Unify Saved rounds and Master plan into one compact Master & rounds card, move Start a refinement to the L2 workflow header, hide empty Custom refinements, and deduplicate MachineCost."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1753-compact-workflow-card"
+  at: "2026-12-28T00:51:11.070114Z"
+  kind: reread
+  status: pass
+  method: "Read edited sections of trace-data.md (lines 888-995, 1715-1765), docs-authoring.md (lines 250-425), and docs_seed/tasks.json (lines 100-155) against workflow-page.tsx, workflow-tracker.tsx, master-plan.tsx, and custom-refinements.tsx; unrelated sections were not re-read."
+  details: "STA-1753: Unify Saved rounds and Master plan into one compact Master & rounds card, move Start a refinement to the L2 workflow header, hide empty Custom refinements, and deduplicate MachineCost."

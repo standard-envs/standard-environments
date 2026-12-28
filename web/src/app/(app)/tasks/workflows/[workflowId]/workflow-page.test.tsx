@@ -534,7 +534,7 @@ it.each([true, false])("keeps the workflow and lane repository reasons separate 
   const made = service(doc({ ...held, lanes: [{ ...lane, on: false, status: "off" }] }));
   renderPage();
 
-  const master = within(await screen.findByRole("region", { name: "Master plan" }));
+  const master = within(await screen.findByRole("region", { name: "Master & rounds" }));
   expect(master.getByText(workflowLinked ? waiting.summary : missing)).toBeVisible();
   const mac = within(screen.getByRole("listitem", { name: "mac lane" }));
   made.answer = doc({ ...held, lanes: [lane] });
@@ -693,7 +693,7 @@ it("keeps the Master plan card visible with no start buttons when Settings Plugi
   }));
   renderPage();
 
-  expect(await screen.findByRole("region", { name: "Master plan" })).toBeVisible();
+  expect(await screen.findByRole("region", { name: "Master & rounds" })).toBeVisible();
   expect(screen.queryAllByRole("button", { name: /Plan the master|Plan/ })).toEqual([]);
   expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
 });
@@ -748,4 +748,20 @@ it("omits the Loop settings card on the Event log view", async () => {
 
   expect(await screen.findByRole("heading", { level: 1, name: "Event log" })).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Loop settings" })).toBeNull();
+});
+
+it("puts Start a refinement in the L2 workflow header and hides the empty Custom refinements card", async () => {
+  app();
+  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({
+    plugin: "", version: "", targets: [], refusal: null,
+  });
+  service();
+  renderPage();
+
+  const header = within(await screen.findByRole("banner"));
+  expect(await header.findByRole("link", { name: "Start a refinement" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WF}/refine`,
+  );
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Custom refinements" })).toBeNull());
 });

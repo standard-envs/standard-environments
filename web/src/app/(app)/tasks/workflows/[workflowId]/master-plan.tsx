@@ -1,147 +1,116 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
 import { counted } from "@/components/workflow-refinement";
-import { RoundChip, WorkflowRound } from "@/components/workflow-round";
 import {
   planMaster,
-  type RefinementAction,
   type RefinementGroup,
   type RefinementLane,
   type RefinementRound,
   type RefinementWorkflow,
 } from "@/data/refinement-client";
-import type { WorkflowRun } from "@/data/workflow-runs-client";
 import { formatRelative, formatViewerTimestamp } from "@/lib/utils";
 
 import { workflowRoundHref } from "../workflow-addresses";
 import { DrawnFrom } from "./rounds/[roundId]/plan-group";
 import { pressFailure, RetryBuild, usePress, useReplanPress } from "./workflow-run-actions";
 
-/** A group's lists of lanes, in the order and words the card says them. */
-const STATES = [["done", "Plan done"], ["waiting", "Planning"], ["review", "Waiting for you"], ["failed", "Failed twice"]] as const;
-
 /** The app's name for a lane's run folder, or the folder itself when none is known. */
-type Named = (lane: string, run: string, runName?: string) => string;
+export type Named = (lane: string, run: string, runName?: string) => string;
 
-/** What the card is drawn from: the group of one workflow with its lanes and rounds. */
-interface Card {
-  workflowId: string;
-  userId: string;
-  workflow: RefinementWorkflow;
-  group: RefinementGroup;
+/** Active tracker-picker selection passed from the unified card into the action row. */
+export interface ActionPicker {
+  readonly chosen: readonly string[];
+  readonly clear: (sent: readonly string[]) => void;
 }
 
-/** The group now gathering and the master plans so far, with the owner's two buttons. */
-export function MasterPlan({ workflowId, userId, workflow, group, lanes, rounds, runs, linked }: Card & {
-  lanes: readonly RefinementLane[];
-  rounds: readonly RefinementRound[];
-  runs: readonly WorkflowRun[];
-  linked: boolean;
-}) {
-  /** The name of a lane's run from the workflow read or loaded runs, else its folder. */
-  const named: Named = (lane, folder, runName) =>
-    runName ?? runs.find((run) => run.lane === lane && run.folder === folder)?.name ?? folder;
-  const masters = rounds
-    .filter((round) => round.kind === "master")
-    .sort((one, other) => (other.createdAt ?? "").localeCompare(one.createdAt ?? ""));
-  const [latest, ...earlier] = masters;
-  const { last } = group;
+/** Whether a workflow currently has any grouped lane or waiting missing lane. */
+function isGrouped(group: RefinementGroup, lanes: readonly RefinementLane[]): boolean {
+  return group.missing.length > 0 || lanes.some((lane) => lane.on && lane.grouping !== "off");
+}
+
+/** Whether a group has any lane in progress, a finished plan, a start request, or saved picked plans. */
+function isGroupStarted(group: RefinementGroup): boolean {
   return (
-    <section aria-label="Master plan" className="surface-card space-y-3 px-4 py-3">
-      <h2 className="font-mono text-[11.5px] font-medium">Master plan</h2>
-      <Gathering workflowId={workflowId} group={group} lanes={lanes} />
-      <Standing workflow={workflow} group={group} lanes={lanes} rounds={rounds} named={named} />
-      {workflow.masterNow ? <PlanNow workflowId={workflowId} userId={userId} group={group} action={workflow.masterNow} /> : null}
-      {last && last.round === null && last.note ? (
-        <p className="text-[11px] text-muted">Group {last.number} had no master: {last.note}</p>
-      ) : null}
-      {latest ? (
-        <div className="space-y-1 border-t border-border-soft pt-3">
-          <Master workflowId={workflowId} userId={userId} round={latest} named={named} linked={linked} />
-          {latest.status === "plan_failed" ? (
-            <p className="text-[11px] text-muted">
-              A master is not tried again on its own.{workflow.replan ? " Use Plan the master again." : ""}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-      {earlier.length > 0 ? (
-        <details className="text-[11px]">
-          <summary className="cursor-pointer text-muted">{counted(earlier.length, "earlier master")}</summary>
-          <div className="mt-1 space-y-3">
-            {earlier.map((round) => (
-              <Master key={round.id} workflowId={workflowId} userId={userId} round={round} named={named} linked={linked} />
-            ))}
-          </div>
-        </details>
-      ) : null}
-      {workflow.replan?.roundIds === null ? (
-        <PlanAgain
-          key={group.number}
-          workflowId={workflowId}
-          userId={userId}
-          group={group}
-          action={workflow.replan}
-          rounds={rounds}
-          named={named}
-        />
-      ) : null}
-    </section>
+    group.asked ||
+    group.picked.length > 0 ||
+    group.done.length + group.waiting.length + group.review.length + group.failed.length > 0
   );
 }
 
-/** Each lane of the gathering group under its state, or why there is none to list. */
-function Gathering({ workflowId, group, lanes }: { workflowId: string; group: RefinementGroup; lanes: readonly RefinementLane[] }) {
-  const grouped = group.missing.length > 0 || lanes.some((lane) => lane.on && lane.grouping !== "off");
-  const started = group.asked || group.picked.length > 0;
+/** Compact one-line summary of the gathering group and its lanes by state. */
+export function GroupHeader({ workflowId, group, lanes }: {
+  workflowId: string;
+  group: RefinementGroup;
+  lanes: readonly RefinementLane[];
+}) {
+  const grouped = isGrouped(group, lanes);
+  const requested = group.asked || group.picked.length > 0;
+  const noMembers =
+    group.done.length + group.waiting.length + group.review.length + group.failed.length === 0;
   // Review note: with nothing in and no master start requested or plans picked, no lane is listed,
   // those not in yet included, as STA-1402's approved design has it.
-  if (STATES.every(([key]) => group[key].length === 0) && !(started && group.missing.length > 0)) {
+  if (noMembers && !(requested && group.missing.length > 0)) {
     return (
       <p className="text-[11.5px] text-muted">
-        {grouped
-          ? `Group ${group.number}, gathering. Nothing is in yet. It takes each lane's next run.`
-          : "No lane is grouped. Each lane that is on plans and builds on its own."}
+        <span className="font-medium text-ink">Group {group.number}</span>
+        {grouped ? " · gathering from each lane's next run" : " · no lane is grouped"}
       </p>
     );
   }
-  return (
-    <div className="space-y-1 text-[11.5px]">
-      <p className="text-muted">Group {group.number}, gathering</p>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5">
-        {STATES.map(([key, words]) =>
-          group[key].length > 0 ? (
-            <Fragment key={key}>
-              <dt className="text-faint">{words}</dt>
-              <dd className="min-w-0 break-words">
-                {group[key].map((member, at) => (
-                  <Fragment key={member.lane}>
-                    {at > 0 ? ", " : ""}
-                    {member.lane}
-                    {key === "review" ? (
-                      <>
-                        {" "}
-                        <Link className="underline" href={workflowRoundHref(workflowId, member.round)}>Open its plan</Link>
-                      </>
-                    ) : null}
-                  </Fragment>
-                ))}
-              </dd>
+  const apart = new Set(
+    group.done
+      .filter((member) => lanes.some((lane) => lane.name === member.lane && (lane.grouping === "off" || !lane.on)))
+      .map((member) => member.lane),
+  );
+  const activeDone = group.done.filter((member) => !apart.has(member.lane));
+  const heldDone = group.done.filter((member) => apart.has(member.lane));
+  const parts: { key: string; node: ReactNode }[] = [];
+  if (activeDone.length > 0) {
+    parts.push({ key: "done", node: <>plan done: {activeDone.map((m) => m.lane).join(", ")}</> });
+  }
+  if (heldDone.length > 0) {
+    parts.push({ key: "held", node: <>holds earlier plans from {heldDone.map((m) => m.lane).join(", ")}</> });
+  }
+  if (group.waiting.length > 0) {
+    parts.push({ key: "waiting", node: <>planning: {group.waiting.map((m) => m.lane).join(", ")}</> });
+  }
+  if (group.review.length > 0) {
+    parts.push({
+      key: "review",
+      node: (
+        <>
+          waiting for review:{" "}
+          {group.review.map((member, at) => (
+            <Fragment key={member.lane}>
+              {at > 0 ? ", " : ""}
+              {member.lane} (
+              <Link className="text-accent underline" href={workflowRoundHref(workflowId, member.round)}>
+                Open plan
+              </Link>
+              )
             </Fragment>
-          ) : null,
-        )}
-        {group.missing.length > 0 ? (
-          <>
-            <dt className="text-faint">Not in yet</dt>
-            <dd className="min-w-0 break-words">{group.missing.join(", ")}</dd>
-          </>
-        ) : null}
-      </dl>
-    </div>
+          ))}
+        </>
+      ),
+    });
+  }
+  if (group.failed.length > 0) {
+    parts.push({ key: "failed", node: <>failed twice: {group.failed.map((m) => m.lane).join(", ")}</> });
+  }
+  if (group.missing.length > 0) {
+    parts.push({ key: "missing", node: <>not in yet: {group.missing.join(", ")}</> });
+  }
+  return (
+    <p className="break-words text-[11.5px] text-muted">
+      <span className="font-medium text-ink">Group {group.number}</span>
+      {parts.map((part) => (
+        <Fragment key={part.key}> · {part.node}</Fragment>
+      ))}
+    </p>
   );
 }
 
@@ -153,7 +122,7 @@ interface PickedCandidate {
 }
 
 // Review finding (SSR/hydration TZ mismatch) shown invalid: page.tsx prefetches nothing and AppLayout mounts an empty
-// ViewerQueryClient, so MasterPlan renders only after client queries (folder, lanes, workflow records) settle in the browser.
+// ViewerQueryClient, so this card renders only after client queries (folder, lanes, workflow records) settle in the browser.
 /** Format a round's plan completion or creation time in the viewer's zone, or null if invalid. */
 function roundTimestamp(round: RefinementRound): string | null {
   const iso = round.stages.find((stage) => stage.label === "plan")?.endedAt ?? round.createdAt;
@@ -203,97 +172,110 @@ function pickedNames(picked: readonly string[], rounds: readonly RefinementRound
   return new Set(labels).size === labels.length ? labels : null;
 }
 
-// Review note: each sentence on this card is from STA-1402's approved design and says what the group
-// does or what a press will do. UI rule 2 is about notes on figures.
-/** What stands between the group and its master, as the records say it. */
-function Standing({ workflow, group, lanes, rounds, named }: {
+/** Single concise status line for the gathering group's next master, plus any prior-group omission note. */
+export function MasterStatus({ workflow, group, lanes, rounds, named }: {
   workflow: RefinementWorkflow;
   group: RefinementGroup;
   lanes: readonly RefinementLane[];
   rounds: readonly RefinementRound[];
   named: Named;
 }) {
-  // A plan stays in the group after its lane is set apart or turned off.
-  const apart = group.done
-    .filter((member) => lanes.some((lane) => lane.name === member.lane && (lane.grouping === "off" || !lane.on)))
-    .map((member) => member.lane);
-  // Review note: with `allIn` and no master asked for, a lane is done, so the service keeps the
-  // button on (`group_actions`); a lane that failed twice holds no master back (`master_due`).
-  const allIn = group.done.length > 0 && group.waiting.length + group.review.length + group.missing.length === 0;
+  const grouped = isGrouped(group, lanes);
+  const started = isGroupStarted(group);
+  const waitingCount = group.waiting.length + group.review.length + group.missing.length;
+  const allIn = group.done.length > 0 && waitingCount === 0;
   const starting = group.asked && group.note === null;
   const pickedSubject = group.picked.length === 1 ? "the selected plan" : counted(group.picked.length, "selected plan");
   const pickedLabels = starting && group.picked.length > 0 ? pickedNames(group.picked, rounds, named) : null;
+  const { last } = group;
+
+  let statusLine: ReactNode = null;
+  if (group.note) {
+    statusLine = <p className="text-[11px] text-warn">{group.note}</p>;
+  } else if (starting) {
+    statusLine = (
+      <p role="status" className="text-[11px] text-muted">
+        {group.picked.length > 0
+          ? pickedLabels
+            ? `Starting a master plan from ${pickedSubject}: ${pickedLabels.join(", ")}…`
+            : `Starting a master plan from ${pickedSubject}…`
+          : "Starting a master plan…"}
+      </p>
+    );
+  } else if (allIn) {
+    if (!grouped) {
+      statusLine = (
+        <p className="text-[11px] text-muted">
+          Master of group {group.number} · no grouped lane is on{workflow.masterNow ? "; press Plan the master now." : "."}
+        </p>
+      );
+    } else if (group.waitsForButton && workflow.masterNow) {
+      statusLine = <p className="text-[11px] text-muted">Master of group {group.number} · every lane is in, press Plan the master now.</p>;
+    } else if (!group.waitsForButton && workflow.masterDue) {
+      statusLine = <p className="text-[11px] text-muted">Master of group {group.number} · every lane is in, starting shortly.</p>;
+    }
+  } else if (started) {
+    if (!grouped) {
+      statusLine = (
+        <p className="text-[11px] text-muted">
+          Master of group {group.number} · no grouped lane is on{workflow.masterNow ? "; press Plan the master now." : "."}
+        </p>
+      );
+    } else if (waitingCount > 0) {
+      statusLine = (
+        <p className="text-[11px] text-muted">
+          Master of group {group.number} · waits on {counted(waitingCount, "lane")}
+          {group.waitsForButton ? ", then Plan the master now." : "."}
+        </p>
+      );
+    } else {
+      statusLine = <p className="text-[11px] text-muted">Master of group {group.number} · no lane plan is done yet.</p>;
+    }
+  }
+
+  const lastLine =
+    last && last.round === null && last.note ? (
+      <p className="text-[11px] text-muted">Group {last.number} had no master: {last.note}</p>
+    ) : null;
+
+  if (!statusLine && !lastLine) return null;
   return (
-    <div className="space-y-0.5 text-[11px] text-muted">
-      {apart.length > 0 ? <p>Holds finished plans from {apart.join(", ")}, from when they were grouped.</p> : null}
-      {group.done.length > 0 ? <p>Lanes whose plan is in wait for the master before their next run.</p> : null}
-      {!group.waitsForButton ? <p>A master starts on its own when every lane is in.</p> : null}
-      {allIn && !group.asked && workflow.masterDue && group.note === null ? <p>Every lane is in. The master starts shortly.</p> : null}
-      {allIn && !group.asked && group.waitsForButton && workflow.masterNow ? <p>Every lane is in. Press Plan the master now.</p> : null}
-      {starting ? (
-        <p role="status">
-          {group.picked.length > 0
-            ? pickedLabels
-              ? `Starting a master plan from ${pickedSubject}: ${pickedLabels.join(", ")}…`
-              : `Starting a master plan from ${pickedSubject}…`
-            : "Starting a master plan…"}
+    <div className="space-y-0.5">
+      {statusLine}
+      {lastLine}
+    </div>
+  );
+}
+
+/** Inline provenance, failure note and retry controls for a master round row. */
+export function MasterRowExtras({ workflowId, userId, round, named, hasReplan }: {
+  workflowId: string;
+  userId: string;
+  round: RefinementRound;
+  named: Named;
+  hasReplan: boolean;
+}) {
+  const hasSources = round.sources.length > 0;
+  const planFailed = round.status === "plan_failed";
+  const hasRetry = Boolean(round.retryBuild || round.retryPullRequest);
+  if (!hasSources && !planFailed && !hasRetry) return null;
+  return (
+    <div className="space-y-1">
+      {hasSources ? (
+        <DrawnFrom
+          workflowId={workflowId}
+          sources={round.sources.map((source) => ({
+            ...source,
+            run: source.lane && source.run ? named(source.lane, source.run, source.runName) : null,
+          }))}
+        />
+      ) : null}
+      {planFailed ? (
+        <p className="text-[11px] text-muted">
+          A master is not tried again on its own.{hasReplan ? " Use Plan the master again." : ""}
         </p>
       ) : null}
-      {group.note ? <p className="text-warn">{group.note}</p> : null}
-    </div>
-  );
-}
-
-/** The owner's "Plan the master now", with what it costs and who it leaves for the next one. */
-function PlanNow({ workflowId, userId, group, action }: Omit<Card, "workflow"> & { action: RefinementAction }) {
-  const press = usePress<void>(userId, workflowId, () => planMaster(workflowId, group.number));
-  const left = [...group.waiting, ...group.review].map((member) => member.lane).concat(group.missing);
-  // With a note, a master that was asked for has failed to start, and the same press asks again.
-  const label = group.asked && group.note !== null ? "Try again" : action.label;
-  return (
-    <div className="space-y-1">
-      <button
-        type="button"
-        className="button-secondary"
-        disabled={press.isPending || !action.enabled}
-        onClick={() => press.mutate()}
-      >
-        {press.isPending ? "Sending…" : label}
-      </button>
-      {action.whyNot ? <p className="text-[11px] text-faint">{action.whyNot}</p> : null}
-      {press.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(press.error, "workflow")}</p> : null}
-      <MachineCost what="Starting a master" />
-      {action.enabled && left.length > 0 ? (
-        <p className="text-[11px] text-muted">Left for the next master: {left.join(", ")}.</p>
-      ) : null}
-    </div>
-  );
-}
-
-/** One master plan: what it drew from, how far it got, its page and, where its record offers one, a retry. */
-function Master({ workflowId, userId, round, named, linked }: Pick<Card, "workflowId" | "userId"> & { round: RefinementRound; named: Named; linked: boolean }) {
-  const plan = round.stages.find((stage) => stage.label === "plan");
-  return (
-    <div className="space-y-1">
-      <p className="flex flex-wrap items-center gap-2 text-[11.5px]">
-        {round.group === null ? "Master plan" : `Master of group ${round.group}`}
-        <RoundChip status={round.status} />
-      </p>
-      <DrawnFrom
-        workflowId={workflowId}
-        sources={round.sources.map((source) => ({
-          ...source,
-          run: source.lane && source.run ? named(source.lane, source.run, source.runName) : null,
-        }))}
-      />
-      <WorkflowRound round={round} linked={linked}>
-        {plan && plan.status !== "waiting" ? (
-          <div>
-            <Link className="button-secondary" href={workflowRoundHref(workflowId, round.id)}>Open the master plan</Link>
-          </div>
-        ) : null}
-        <RetryBuild userId={userId} workflowId={workflowId} round={round} />
-      </WorkflowRound>
+      <RetryBuild userId={userId} workflowId={workflowId} round={round} />
     </div>
   );
 }
@@ -328,30 +310,43 @@ function offeredPlans(rounds: readonly RefinementRound[], named: Named): Offered
   });
 }
 
-/** The owner's "Plan the master again": the finished plans to tick, and the press that sends them. */
-function PlanAgain({ workflowId, userId, group, action, rounds, named }: Omit<Card, "workflow"> & {
-  action: RefinementAction;
+/** Side-by-side owner master buttons with one shared MachineCost line and legacy picker fallback. */
+export function MasterActions({ workflowId, userId, workflow, group, rounds, named, picker }: {
+  workflowId: string;
+  userId: string;
+  workflow: RefinementWorkflow;
+  group: RefinementGroup;
   rounds: readonly RefinementRound[];
   named: Named;
+  picker?: ActionPicker;
 }) {
+  const masterNow = workflow.masterNow;
+  const replan = workflow.replan;
+  const nowPress = usePress<void>(userId, workflowId, () => planMaster(workflowId, group.number));
+  const replanPress = useReplanPress(userId, workflowId);
   const [open, setOpen] = useState(false);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const first = useRef<HTMLInputElement>(null);
+  const legacy = Boolean(replan && !picker);
   useEffect(() => {
-    if (open) first.current?.focus();
-  }, [open]);
-  const press = useReplanPress(userId, workflowId);
-  const offered = offeredPlans(rounds, named);
-  const chosen = offered.filter((plan) => ticked.has(plan.id)).map((plan) => plan.id);
+    if (legacy && open) first.current?.focus();
+  }, [legacy, open]);
+
+  const offered = legacy ? offeredPlans(rounds, named) : [];
+  const legacyChosen = offered.filter((plan) => ticked.has(plan.id)).map((plan) => plan.id);
   // A plan that left the list takes its tick with it, so it comes back unticked.
-  if (chosen.length < ticked.size) setTicked(new Set(chosen));
-  /** Open or close the list. An earlier press's refusal was about the list as it stood, so it goes. */
-  const show = (next: boolean) => {
-    if (press.isError) press.reset();
+  if (legacy && legacyChosen.length < ticked.size) setTicked(new Set(legacyChosen));
+
+  if (!masterNow && !replan) return null;
+
+  /** Open or close the legacy picker and clear any prior refusal on toggle. */
+  const toggleLegacy = (next: boolean) => {
+    if (replanPress.isError) replanPress.reset();
     setOpen(next);
   };
-  /** Tick or untick one plan. */
-  const tick = (id: string, on: boolean) => {
+
+  /** Tick or untick one plan in the legacy picker. */
+  const tickLegacy = (id: string, on: boolean) => {
     setTicked((before) => {
       const after = new Set(before);
       if (on) after.add(id);
@@ -359,20 +354,62 @@ function PlanAgain({ workflowId, userId, group, action, rounds, named }: Omit<Ca
       return after;
     });
   };
+
+  const started = isGroupStarted(group);
+  const nowLabel = group.asked && group.note !== null ? "Try again" : (masterNow?.label ?? "");
+  const left = [...group.waiting, ...group.review].map((member) => member.lane).concat(group.missing);
+  // On empty unstarted groups, keep disabled reasons on button tooltips to avoid empty-group boilerplate.
+  const inlineReasons = started || (legacy && open)
+    ? [...new Set([masterNow?.whyNot, replan?.whyNot].filter((why): why is string => Boolean(why)))]
+    : [];
+
   return (
-    <div className="space-y-1">
-      <button
-        type="button"
-        className="button-secondary"
-        aria-expanded={open}
-        disabled={!open && !action.enabled}
-        onClick={() => show(!open)}
-      >
-        Plan the master again…
-      </button>
-      {action.whyNot ? <p className="text-[11px] text-faint">{action.whyNot}</p> : null}
-      {open ? (
-        <fieldset className="space-y-1.5">
+    <div className="space-y-1.5 border-t border-border-soft pt-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {masterNow ? (
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={nowPress.isPending || !masterNow.enabled}
+            title={masterNow.whyNot ?? undefined}
+            onClick={() => nowPress.mutate()}
+          >
+            {nowPress.isPending ? "Sending…" : nowLabel}
+          </button>
+        ) : null}
+        {replan && picker ? (
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={replanPress.isPending || !replan.enabled || picker.chosen.length === 0}
+            title={replan.whyNot ?? undefined}
+            onClick={() => {
+              const sent = [...picker.chosen];
+              replanPress.submit(group.number, sent, () => picker.clear(sent));
+            }}
+          >
+            {replanPress.isPending ? "Sending…" : replan.label}
+          </button>
+        ) : null}
+        {replan && legacy ? (
+          <button
+            type="button"
+            className="button-secondary"
+            aria-expanded={open}
+            disabled={!open && !replan.enabled}
+            title={replan.whyNot ?? undefined}
+            onClick={() => toggleLegacy(!open)}
+          >
+            Plan the master again…
+          </button>
+        ) : null}
+      </div>
+      {inlineReasons.map((why) => <p key={why} className="text-[11px] text-faint">{why}</p>)}
+      {masterNow?.enabled && left.length > 0 ? (
+        <p className="text-[11px] text-muted">Left for the next master: {left.join(", ")}.</p>
+      ) : null}
+      {replan && legacy && open ? (
+        <fieldset className="space-y-1.5 pt-1">
           <legend className="text-[11px] text-muted">
             Pick the plans the master reads. Your comments on each go with it, sent or not.
           </legend>
@@ -383,7 +420,7 @@ function PlanAgain({ workflowId, userId, group, action, rounds, named }: Omit<Ca
                   ref={at === 0 ? first : undefined}
                   type="checkbox"
                   checked={ticked.has(plan.id)}
-                  onChange={(event) => tick(plan.id, event.target.checked)}
+                  onChange={(event) => tickLegacy(plan.id, event.target.checked)}
                 />
                 {plan.words}
               </label>
@@ -398,24 +435,25 @@ function PlanAgain({ workflowId, userId, group, action, rounds, named }: Omit<Ca
             <button
               type="button"
               className="button-secondary"
-              disabled={press.isPending || !action.enabled || chosen.length === 0}
+              disabled={replanPress.isPending || !replan.enabled || legacyChosen.length === 0}
               onClick={() =>
-                press.submit(group.number, chosen, () => {
+                replanPress.submit(group.number, legacyChosen, () => {
                   setOpen(false);
                   setTicked(new Set());
                 })
               }
             >
-              {press.isPending ? "Sending…" : action.label}
+              {replanPress.isPending ? "Sending…" : replan.label}
             </button>
-            <button type="button" className="button-secondary" onClick={() => show(false)}>
+            <button type="button" className="button-secondary" onClick={() => toggleLegacy(false)}>
               Cancel
             </button>
           </div>
-          <MachineCost what="Starting a master" />
         </fieldset>
       ) : null}
-      {press.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(press.error, "workflow")}</p> : null}
+      {nowPress.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(nowPress.error, "workflow")}</p> : null}
+      {replanPress.isError ? <p role="alert" className="text-[11.5px] text-err">{pressFailure(replanPress.error, "workflow")}</p> : null}
+      <MachineCost what="Starting a master" />
     </div>
   );
 }
