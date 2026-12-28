@@ -507,9 +507,9 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
             )}
           </div>
         </section>
-        <section aria-labelledby={agentsId} className="surface-card space-y-1 p-4">
+        <section aria-labelledby={agentsId} className="@container surface-card space-y-1 p-4">
           <h2 id={agentsId} className="text-[12.5px] font-medium">Agents</h2>
-          <div aria-hidden="true" className={`hidden pb-1 font-mono text-[10.5px] text-faint lg:grid ${ROLE_ROW_GRID}`}>
+          <div aria-hidden="true" className={`hidden pb-1 font-mono text-[10.5px] text-faint @[50rem]:grid ${ROLE_ROW_GRID}`}>
             <span>Role</span>
             <span>CLI</span>
             <div className={`grid gap-2 ${MODEL_EFFORT_GRID}`}>

@@ -7,10 +7,10 @@ import { choiceName } from "@/components/workflow-credential-field";
 import { credentialLabel, LoopModelCombobox } from "@/components/loop-model-combobox";
 import { roleCredential, type CredentialChoice, type RefinementCredentials, type RefinementSetting } from "@/data/refinement-client";
 
-/** Shared desktop grid template for the Agents column header and every role row. */
-export const ROLE_ROW_GRID = "lg:grid-cols-[5.5rem_9.5rem_minmax(0,1fr)_minmax(10rem,13rem)] lg:gap-2.5";
-/** Shared desktop split for Model and Effort inside the middle column of each role row. */
-export const MODEL_EFFORT_GRID = "sm:grid-cols-[minmax(13rem,1fr)_8.5rem]";
+/** Shared container-width grid template for the Agents column header and every role row. */
+export const ROLE_ROW_GRID = "@[50rem]:grid-cols-[5.5rem_9.5rem_minmax(0,1fr)_minmax(10rem,13rem)] @[50rem]:gap-2.5";
+/** Shared container-width split for Model and Effort inside each role row. */
+export const MODEL_EFFORT_GRID = "@[24rem]:grid-cols-[minmax(13rem,1fr)_8.5rem]";
 
 /** One role's CLI and model as the form holds them; `model` is null until one is picked. */
 export interface RoleAgent {
@@ -76,14 +76,14 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
   const id = useId();
   const active = picked || signIn?.active;
   return (
-    <div role="group" aria-label={setting.label} className={`grid gap-2 py-2.5 lg:items-center ${ROLE_ROW_GRID}`}>
+    <div role="group" aria-label={setting.label} className={`grid gap-2 py-2.5 @[50rem]:items-center ${ROLE_ROW_GRID}`}>
       <span className="text-[12px] font-medium text-muted">{setting.label}</span>
       <HarnessSelect
         setting={setting}
         value={agent.cli}
         savedCli={agent.cli}
         onChange={onCli}
-        labelClassName="font-mono text-[10.5px] text-faint lg:sr-only"
+        labelClassName="font-mono text-[10.5px] text-faint @[50rem]:sr-only"
         selectClassName="input h-8 w-full text-[12px]"
       />
       <div className="min-w-0">
@@ -115,7 +115,7 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
       </div>
       {signIn ? (
         <div className="grid min-w-0 gap-1">
-          <label htmlFor={id} className="font-mono text-[10.5px] text-faint lg:sr-only">
+          <label htmlFor={id} className="font-mono text-[10.5px] text-faint @[50rem]:sr-only">
             Sign-in or key
           </label>
           <select id={id} className="input h-8 w-full text-[12px]" value={picked} onChange={(event) => onPick(event.target.value)}>
@@ -129,9 +129,9 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
         </div>
       ) : null}
       {signIn && !picked && signIn.problem ? (
-        <p className="text-[11.5px] text-warn lg:col-span-3 lg:col-start-2">{signIn.problem}</p>
+        <p className="text-[11.5px] text-warn @[50rem]:col-span-3 @[50rem]:col-start-2">{signIn.problem}</p>
       ) : null}
-      {help ? <p className="text-[11px] text-muted lg:col-span-3 lg:col-start-2">{help}</p> : null}
+      {help ? <p className="text-[11px] text-muted @[50rem]:col-span-3 @[50rem]:col-start-2">{help}</p> : null}
     </div>
   );
 }

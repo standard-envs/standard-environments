@@ -919,3 +919,19 @@ it("falls back to help text as placeholder and hoists repeated stage time-limit 
   await userEvent.click(screen.getByText("Time limits"));
   expect(within(limitsDetails).getAllByText(stageHint)).toHaveLength(1);
 });
+
+it("scopes the horizontal Agents role grid to the section container instead of viewport breakpoints", async () => {
+  app();
+  renderForm();
+  await startButton();
+  const agents = screen.getByRole("region", { name: "Agents" });
+  expect(agents).toHaveClass("@container");
+  const builder = part("Builder");
+  const group = screen.getByRole("group", { name: "Builder" });
+  expect(group.className).not.toMatch(/\blg:/);
+  expect(group.className).toMatch(/@\[50rem\]:/);
+  expect(builder.getByLabelText("Harness").closest("div")?.querySelector("label")?.className).not.toMatch(/\blg:/);
+  expect(builder.getByLabelText("Sign-in or key").closest("div")?.querySelector("label")?.className).not.toMatch(/\blg:/);
+  expect(screen.getByRole("group", { name: "Judge" }).querySelector("p")?.className).not.toMatch(/\blg:/);
+  expect(builder.getByLabelText("Effort").closest("div")?.parentElement?.className).not.toMatch(/\bsm:/);
+});
