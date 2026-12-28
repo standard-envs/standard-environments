@@ -941,6 +941,7 @@ def test_workflow_setup_offers_the_three_ways_to_trace_a_run():
     the CLI guide links it."""
     text = _section("workflow-setup", "workflow-setup-trace")
     assert "se trace live" in text and "se trace trial <trial_id>" in text
+    assert "is unsupported" in text
     assert "se traces push <path>... --folder <name>" in text
     link = _block("cli", "cli-trace-first-run")["content"]
     assert any(
