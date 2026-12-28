@@ -29,8 +29,8 @@ def _load():
     spec = importlib.util.spec_from_file_location(
         "release_healer", ROOT / "scripts" / "release_healer.py"
     )
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     sys.modules[spec.name] = module
     with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
         spec.loader.exec_module(module)
@@ -211,6 +211,26 @@ def test_a_landing_change_with_no_deploy_dispatches_landing() -> None:
     assert asked == [(LANDED, HEALTHY)]
 
 
+@pytest.mark.parametrize(
+    ("path", "changed"),
+    [
+        ("landing/src/pages/privacy.astro", True),
+        ("web/src/lib/analytics-consent.ts", True),
+        ("web/src/lib/tag-manager.ts", True),
+        ("web/src/lib/analytics-settings.ts", False),
+    ],
+)
+def test_landing_changed_selects_the_workflows_build_inputs(
+    path: str, changed: bool
+) -> None:
+    """Recover a missed deploy when a bundled browser helper is the only change."""
+    with (
+        patch.object(healer.subprocess, "run"),
+        patch.object(healer, "changed_since", return_value=[path]),
+    ):
+        assert healer.landing_changed(ROOT)("previous", "head") is changed
+
+
 def test_an_unchanged_landing_dispatches_nothing() -> None:
     """No landing/ path between the last landing deploy and the tip."""
     snap = _snap(HEALTHY, "2026-10-19T20:00:00Z")
@@ -219,9 +239,7 @@ def test_an_unchanged_landing_dispatches_nothing() -> None:
         snap, _at("2026-10-19T20:00:00Z"), lambda since, head: False
     )
 
-    assert decision == healer.Decision(
-        None, "landing/ is unchanged since its last deploy"
-    )
+    assert decision == healer.Decision(None, "landing inputs match the last deploy")
 
 
 #: The incident with its Build event lost: CI green at 16:03, no Build run.

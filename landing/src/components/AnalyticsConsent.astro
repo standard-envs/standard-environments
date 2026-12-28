@@ -1,0 +1,116 @@
+---
+/** The landing site's consent choices, initialized by the browser when eligible. */
+interface Props {
+  gtmId: string;
+}
+
+const { gtmId } = Astro.props;
+---
+
+<section id="analytics-consent" class="consentCard" aria-labelledby="analytics-consent-title" data-analytics-consent={gtmId} tabindex="-1" hidden>
+  <svg class="consentRobot" viewBox="0 0 124 72" width="124" height="72" aria-hidden="true" fill="none" stroke="var(--robot-line)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M38 64C26 63 19 55 17 43" />
+    <path d="M17 43c-5-1-8-6-7-11M17 43c-1-5 0-9 2-13M17 43c2-4 5-6 9-7" />
+    <path d="M4 25c1-4 3-7 6-9M29 26c0-3-1-5-3-7" stroke="var(--robot-accent)" />
+    <path d="M57 15V8" />
+    <circle cx="57" cy="5.5" r="3" fill="var(--robot-accent)" />
+    <path d="M31 29v9M83 29v9" />
+    <path d="M41 74V62a8 8 0 0 1 8-8h16a8 8 0 0 1 8 8v12" fill="var(--robot-body)" />
+    <rect x="35" y="15" width="44" height="37" rx="12" fill="var(--robot-body)" />
+    <rect x="41" y="22" width="32" height="22" rx="8" fill="var(--robot-screen)" />
+    <path d="M53 38c2.5 2.5 6.5 2.5 9 0" />
+    <circle cx="51" cy="31" r="2.6" fill="var(--robot-accent)" stroke="none" />
+    <circle cx="65" cy="31" r="2.6" fill="var(--robot-accent)" stroke="none" />
+    <g transform="rotate(9 101 47)">
+      <rect x="87" y="28" width="28" height="40" rx="4" fill="var(--robot-paper)" />
+      <rect x="95" y="24" width="12" height="7" rx="2.5" fill="var(--robot-body)" />
+      <path d="m92 38 2 2 3-4M92 48l2 2 3-4" stroke="var(--robot-accent)" stroke-width="2" />
+      <path d="M101 39h9M101 49h9M92 59h11" stroke-width="2" />
+    </g>
+    <path d="M73 66c5 1 10 0 14-3" />
+    <circle cx="88" cy="62" r="3.5" fill="var(--robot-body)" />
+  </svg>
+  <div class="consentPanel">
+    <h2 id="analytics-consent-title">We watch AI agents for a living</h2>
+    <p>May we watch you a little too? If you say yes, Google Analytics and PostHog track how you found us, what you click and where you get stuck. We use it to fix things and see which ads work.</p>
+    <div class="consentActions">
+      <a href="/privacy/#site-analytics">Details</a>
+      <div class="consentButtons">
+        <button type="button" data-consent-choice="deny">No thanks</button>
+        <button type="button" data-consent-choice="allow">Allow analytics</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script>
+  import { mountAnalyticsConsent } from "../lib/site-analytics";
+
+  mountAnalyticsConsent();
+</script>
+
+<style>
+  .consentCard {
+    position: fixed;
+    inset: auto 20px 20px auto;
+    z-index: 10;
+    box-sizing: border-box;
+    width: min(400px, calc(100% - 40px));
+  }
+
+  .consentPanel {
+    max-height: calc(100dvh - 100px);
+    overflow: auto;
+    padding: 18px;
+    border: 1px solid var(--frame);
+    border-radius: 14px;
+    background: var(--raised);
+    color: var(--fg);
+    box-shadow: 0 8px 30px rgb(0 0 0 / .2);
+  }
+
+  .consentRobot {
+    --robot-line: var(--fg);
+    --robot-body: var(--code-bg);
+    --robot-screen: var(--bg);
+    --robot-paper: var(--raised);
+    --robot-accent: var(--lime);
+    position: absolute;
+    inset: auto 14px calc(100% - 1px) auto;
+    pointer-events: none;
+  }
+
+  h2 { font-size: 18px; line-height: 1.25; }
+  p { margin-top: 8px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+  a { color: var(--blue); font-size: 13px; }
+  .consentActions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 14px; }
+  .consentButtons { display: grid; flex: 1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  button {
+    min-height: 44px;
+    padding: 6px 8px;
+    border: 1px solid var(--frame);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+
+  button:hover { border-color: var(--blue); color: var(--blue); }
+  button:focus-visible, .consentCard:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
+
+  @media (max-width: 600px) {
+    .consentCard {
+      inset: auto 0 0;
+      width: 100%;
+    }
+
+    .consentPanel {
+      max-height: calc(100dvh - 72px);
+      border-radius: 14px 14px 0 0;
+      padding-bottom: max(18px, env(safe-area-inset-bottom));
+    }
+  }
+</style>

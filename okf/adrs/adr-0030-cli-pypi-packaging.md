@@ -294,7 +294,8 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   floor on 2026-12-17.
 - **Public package links (STA-855).** Both distributions point Documentation at
   `https://standardenvs.com/docs/cli`, served as a static landing page without a sign-in,
-  and Support at the public contact page. The public and in-app guides give versioned
+  and Support at the public contact page. The CLI reference links to the public setup guide
+  at `https://dev.standardenvs.com/docs/quickstart`. The public and in-app guides give versioned
   install commands after the first verified PyPI release, 0.1.0. The release runbook
   covers how to update both guides. The landing build test checks the public
   install commands and the link from `llms.txt`. Both manifests publish Repository at

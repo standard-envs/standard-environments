@@ -1,5 +1,5 @@
 ---
-import { APP_ORIGIN, SITE_NAME } from "../lib/brand";
+import { APP_ORIGIN, PUBLIC_DOCS_URL, SITE_NAME } from "../lib/brand";
 /** Site header shared by every page; Blog appears once a post is public (R4). */
 import { hasPublicBlog } from "../lib/posts";
 import ThemeToggle from "./ThemeToggle.astro";
@@ -24,6 +24,7 @@ const current = (prefix: string) => (path.startsWith(prefix) ? "page" : undefine
     <a href="/benchmarks/" aria-current={current("/benchmarks/")}>Benchmarks</a>
     <a href="/about/" aria-current={current("/about/")}>About</a>
     {hasBlog && <a href="/blog/" aria-current={current("/blog/")}>Blog</a>}
+    <a href={PUBLIC_DOCS_URL}>Docs</a>
     <a href="/contact/" aria-current={current("/contact/")}>Contact</a>
     {showSignIn && <a class="signIn" href={`${APP_ORIGIN}/auth/sign-in`}>Developer sign in</a>}
     <ThemeToggle />

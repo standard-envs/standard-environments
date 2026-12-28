@@ -299,8 +299,8 @@ failed that way while older commits sat built and unshipped.
   The healer no longer retries it and nothing alerts: the orchestrator following each
   release is the only detector, and a new release of the newest built commit repairs it.
 - Prereleases count: publishing one ships it like any other release.
-- The landing site's `deploy-landing.yml` still deploys on merges that touch
-  `landing/`, since it is a separate Worker this decision does not cover.
+- The landing site's `deploy-landing.yml` still deploys its separate Worker on merges that
+  change `landing/` or a shared browser module listed in the workflow's push paths.
 - Beast runs the healer from the released commit, so the one live when this change
   merges still dispatches Migrate for `main`'s tip about 20 minutes after its chain
   stops. That deploys the merge carrying this change, and its `release.sh` links the new

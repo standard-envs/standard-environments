@@ -7,6 +7,22 @@ from `src/` into `dist/`, which the `se-landing` Worker serves as static assets;
 the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, gates
 `/blog/drafts/`, and fills the landing page's counts on `/` (see Counts below).
 
+## Site analytics
+
+`PUBLIC_GTM_ID` is a build-time setting. Deploy landing passes it from the GitHub
+`landing` environment to Astro. Set it after Google Tag Manager and Analytics are
+configured for manual page views. Leave it empty to build without the consent card or
+optional analytics. Drafts, the 404 page, HeadlessChrome and browsers with
+`navigator.webdriver` set to true are excluded from the landing consent card and Tag Manager.
+
+Choose **Allow analytics** to send one page view per public document. The URL has
+no query string or fragment, and the five standard campaign fields are sent separately.
+The footer's **Analytics choices** reopens the card. **No thanks** clears recognized
+analytics cookies accessible to the current site. If the document loaded Google Tag
+Manager, it disables the started Analytics properties and reloads. The app and the
+landing site use the same 180-day `se_consent` cookie. Cloudflare Web Analytics
+continues counting visits without cookies through its edge setting.
+
 ## Counts
 
 The landing's three counts (open benchmarks, tasks you can fork, harnesses) are never in the

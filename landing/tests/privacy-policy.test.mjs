@@ -68,6 +68,26 @@ test("privacy policy names what gateway records, usage logs and blog comments ke
   }
 });
 
+/** Checks the privacy anchor and the distinction between optional analytics and operational counts. */
+test("the privacy policy explains the choice and what it controls", () => {
+  const analytics = privacy.match(/<h2 id="site-analytics">Site analytics<\/h2>([\s\S]*?)<h2>/)?.[1];
+  assert.ok(analytics, "the consent card needs a Site analytics section");
+  assert.match(analytics, /only after you choose Allow analytics/);
+  assert.match(analytics, /Google Analytics.*public pages/);
+  assert.match(analytics, /PostHog.*signed-in app/);
+  assert.match(analytics, /hide what you type.*API keys, billing, traces, private benchmarks or account pages/);
+  assert.match(analytics, /Cloudflare Web Analytics counts visits on all pages without cookies/);
+  assert.match(analytics, /Server logs still record which pages you open when you are signed in/);
+  assert.match(analytics, /Analytics choices.*footer/);
+  assert.match(analytics, /180 days/);
+});
+
+/** Checks that the warranty section explains the limits of benchmark results. */
+test("the terms explain what benchmark scores can tell you", () => {
+  const disclaimers = terms.match(/<h2 id="disclaimers">Disclaimers<\/h2>([\s\S]*?)<h2/)?.[1];
+  assert.match(disclaimers, /Benchmark results describe the tasks and conditions tested/);
+  assert.match(disclaimers, /do not guarantee how a model, harness or workflow will perform/);
+});
 
 test("privacy policy numbers and defaults match the code that makes them true", /** Fails when a window, retention period or default the page states stops matching its source. */ () => {
   const read = /** Reads one repository file from the landing tests folder. */ (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");

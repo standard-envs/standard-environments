@@ -1,7 +1,9 @@
 ---
+import AnalyticsConsent from "../components/AnalyticsConsent.astro";
 import { SITE_NAME, SITE_ORIGIN } from "../lib/brand";
 /** Document shell shared by every page: metadata, stylesheet, skip link and page frame. */
 import { hasPublicBlog } from "../lib/posts";
+import { LANDING_GTM_ID } from "../lib/site-config";
 import "../styles/landing.css";
 
 interface Props {
@@ -59,5 +61,6 @@ const hasBlog = await hasPublicBlog();
     <div class="page">
       <slot />
     </div>
+    {canonical !== false && LANDING_GTM_ID && <AnalyticsConsent gtmId={LANDING_GTM_ID} />}
   </body>
 </html>

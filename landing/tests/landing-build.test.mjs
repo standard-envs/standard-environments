@@ -45,7 +45,13 @@ test("the CLI reference is built and indexed as a public page", () => {
   assert.match(document.querySelector(".prose").textContent, /se task init.*pip.*Harbor 0\.28\.0/);
   assert.doesNotMatch(html, /first PyPI release is pending/);
   assert.match(html, /reference solution for a score of 1 only if the no-op earns a clean 0/);
-  assert.doesNotMatch(html, /dev\.standardenvs\.com|github\.com\/davidbzyk\/general-environments/);
+  const appOrigin = workerVars().APP_ORIGIN;
+  assert.equal(document.querySelector('header nav a[href$="/docs"]')?.textContent, "Docs");
+  assert.equal(document.querySelector('footer nav a[href$="/docs"]')?.textContent, "Docs");
+  assert.equal(document.querySelector(`main a[href="${appOrigin}/docs/quickstart"]`)?.textContent, "setup guide");
+  const appLinks = [...document.querySelectorAll(`a[href^="${appOrigin}/"]`)];
+  assert.deepEqual([...new Set(appLinks.map((link) => link.getAttribute("href")))], [`${appOrigin}/docs`, `${appOrigin}/docs/quickstart`]);
+  assert.doesNotMatch(html, /github\.com\/davidbzyk\/general-environments/);
   assert.ok(readBuilt(site.out, "llms.txt").includes("[CLI reference](https://standardenvs.com/docs/cli/)"));
 });
 

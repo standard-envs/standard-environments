@@ -1,0 +1,28 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1809"
+  at: "2026-12-28T23:06:44.711674Z"
+  kind: reread
+  status: pass
+  method: "Read the changed landing deployment and recovery paragraphs against deploy-landing.yml and release_healer.py, and checked the consent and Docs descriptions against Base.astro, the site configuration, the browser helpers and navigation components. Other runbook and release sections were outside this read."
+  details: "Deploy landing tracks both imported browser helpers in its trigger and object comparison. The healer uses its push paths."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "codex/sta-1809"
+  at: "2026-12-28T23:06:44.711674Z"
+  kind: reread
+  status: pass
+  method: "Read the changed landing deployment and recovery paragraphs against deploy-landing.yml and release_healer.py, and checked the consent and Docs descriptions against Base.astro, the site configuration, the browser helpers and navigation components. Other runbook and release sections were outside this read."
+  details: "Deploy landing tracks both imported browser helpers in its trigger and object comparison. The healer uses its push paths."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "codex/sta-1809"
+  at: "2026-12-28T23:06:46.991772Z"
+  kind: reread
+  status: pass
+  method: "Read the changed consent decision and consequences against Base.astro, AnalyticsConsent.astro, site-analytics.ts, site-config.ts, both shared browser helpers and the landing workflow. The other app decisions were outside this read."
+  details: "Landing uses the shared browser helpers with a build-time key and excludes noncanonical pages and automated browsers."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1809"
+  at: "2026-12-28T23:06:48.513477Z"
+  kind: reread
+  status: pass
+  method: "Read the public package-links paragraph against docs/cli.astro, brand.ts and wrangler.jsonc. The rest of the packaging ADR was outside this read."
+  details: "The CLI reference links to the public quickstart at the configured app origin."

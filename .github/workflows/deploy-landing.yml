@@ -1,6 +1,6 @@
 name: Deploy landing
 
-# Deploy the apex's Astro build when the site or shared public-docs inputs for llms.txt change.
+# Deploy the apex's Astro build when the site or a shared input changes.
 on:
   push:
     branches: [main]
@@ -8,6 +8,8 @@ on:
       - "landing/**"
       - &docs_public_source "services/api/src/ge_api/docs_public.json"
       - &public_docs_source "web/src/lib/public-docs.ts"
+      - &consent_source "web/src/lib/analytics-consent.ts"
+      - &tag_manager_source "web/src/lib/tag-manager.ts"
   workflow_dispatch:
 
 permissions:
@@ -35,19 +37,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DOCS_PUBLIC_SOURCE: *docs_public_source
           PUBLIC_DOCS_SOURCE: *public_docs_source
+          CONSENT_SOURCE: *consent_source
+          TAG_MANAGER_SOURCE: *tag_manager_source
         run: |
           set -euo pipefail
           # Runs can start out of order. A change to these inputs starts its own run.
           landing_inputs() {
             gh api graphql -f owner="$GITHUB_REPOSITORY_OWNER" -f name="${GITHUB_REPOSITORY#*/}" \
               -f site="$1:landing" -f docs_public="$1:$DOCS_PUBLIC_SOURCE" -f public_docs="$1:$PUBLIC_DOCS_SOURCE" \
-              -f query='query($owner: String!, $name: String!, $site: String!, $docs_public: String!, $public_docs: String!) {
+              -f consent="$1:$CONSENT_SOURCE" -f tags="$1:$TAG_MANAGER_SOURCE" \
+              -f query='query($owner: String!, $name: String!, $site: String!, $docs_public: String!, $public_docs: String!, $consent: String!, $tags: String!) {
                 repository(owner: $owner, name: $name) {
                   site: object(expression: $site) { oid }
                   docs_public: object(expression: $docs_public) { oid }
                   public_docs: object(expression: $public_docs) { oid }
+                  consent: object(expression: $consent) { oid }
+                  tags: object(expression: $tags) { oid }
                 }
-              }' --jq '.data.repository | [.site.oid, .docs_public.oid, .public_docs.oid]'
+              }' --jq '.data.repository | [.site.oid, .docs_public.oid, .public_docs.oid, .consent.oid, .tags.oid]'
           }
           latest=$(landing_inputs main)
           current=$(landing_inputs "$GITHUB_SHA")
@@ -78,6 +85,8 @@ jobs:
         run: pnpm run check
       - name: Build the site into dist
         if: steps.newest.outputs.deploy == 'true'
+        env:
+          PUBLIC_GTM_ID: ${{ vars.PUBLIC_GTM_ID }}
         run: pnpm run build
       # The token reaches this step only, not the Astro toolchain's install, check and build.
       - name: Deploy the Worker and its apex custom domain

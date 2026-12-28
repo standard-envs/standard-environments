@@ -10,9 +10,11 @@ import sys
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
+import yaml
 from deploy_decide import changed_since
 
 REPO = "davidbzyk/general-environments"
@@ -180,10 +182,10 @@ def landing_decision(
     if last is None:
         return Decision(None, "no successful landing deploy on record")
     if not changed(str(last["head_sha"]), snap.tip):
-        return Decision(None, "landing/ is unchanged since its last deploy")
+        return Decision(None, "landing inputs match the last deploy")
     if now - _when(ci["created_at"]) < STALL:
         return Decision(None, f"{snap.tip}'s landing deploy is still inside {STALL}")
-    return Decision(LANDING, f"landing/ changed by {snap.tip}; dispatching {LANDING}")
+    return Decision(LANDING, f"landing inputs changed at {snap.tip}; deploy is due")
 
 
 def decide(
@@ -283,15 +285,20 @@ def fetch(repo: str) -> Snapshot:
 
 
 def landing_changed(checkout: Path) -> Callable[[str, str], bool]:
-    """Whether landing/ changed between two commits, by git after a fetch."""
+    """Use Deploy landing's push paths to recover events for the same inputs."""
+
+    workflow = REPO_ROOT / ".github" / "workflows" / LANDING
+    patterns: list[str] = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)["on"][
+        "push"
+    ]["paths"]
 
     def changed(since: str, head: str) -> bool:
-        """Any landing/ path in since...head."""
+        """Whether any changed path matches a landing build input."""
         subprocess.run(
             ["git", "-C", str(checkout), "fetch", "--quiet", "origin"], check=True
         )
         paths = changed_since(since, head, cwd=checkout)
-        return any(path.startswith("landing/") for path in paths)
+        return any(fnmatchcase(path, pattern) for path in paths for pattern in patterns)
 
     return changed
 

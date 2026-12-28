@@ -1,5 +1,5 @@
 ---
-import { SITE_NAME } from "../../lib/brand";
+import { PUBLIC_DOCS_URL, SITE_NAME } from "../../lib/brand";
 import Header from "../../components/Header.astro";
 import SiteFooter from "../../components/SiteFooter.astro";
 import Base from "../../layouts/Base.astro";
@@ -14,6 +14,7 @@ import "../../styles/blog.css";
       <p class="dek">Use <code>se</code> to author Harbor tasks, work with your Standard Environments account and follow model calls.</p>
     </div>
     <div class="prose">
+      <p>See the <a href={`${PUBLIC_DOCS_URL}/quickstart`}>setup guide</a> to install the CLI, connect your account and start your first run.</p>
       <h2>Install</h2>
       <p>Use Python 3.12 or newer. The <a href="https://pypi.org/project/standardenvs/">standardenvs</a> package installs the <code>se</code> command and its <code>ge</code> alias.</p>
       <p>For account and gateway commands, install <code>se</code> as a standalone tool with <code>uv</code>.</p>
