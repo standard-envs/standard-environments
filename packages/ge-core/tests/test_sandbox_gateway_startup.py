@@ -109,7 +109,8 @@ def test_proxy_egress_exceptions_precede_local_and_private_rejections(
     rules = path.read_text()
     assert "type filter hook output priority filter; policy accept;" in rules
     exceptions = [
-        "ct state established tcp sport 8444 accept",
+        "ct state established ct direction reply ct original proto-dst 8444 "
+        "tcp sport 8444 accept",
         "ip daddr 127.0.0.1 tcp dport 8082 accept",
         *(
             f"{family} daddr {ip} {proto} dport 53 accept"

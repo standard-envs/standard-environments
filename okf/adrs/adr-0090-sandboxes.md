@@ -170,8 +170,9 @@ in memory through core's bearer-authenticated listener on `127.0.0.1:8082`.
 A compromise of either process can still expose the signing key that sandboxes trust.
 
 The host nftables table `inet se_gateway_proxy_egress` restricts UID 65533.
-It permits established TCP replies from port 8444, TCP to the control listener
-and UDP or TCP port 53 to `169.254.169.254` and `fd20:ce::254`.
+It permits established TCP traffic from port 8444 in the reply direction of
+connections originally addressed to port 8444. It also permits TCP to the control
+listener and UDP or TCP port 53 to `169.254.169.254` and `fd20:ce::254`.
 It then rejects link-local, loopback, host-local, RFC 1918, shared IPv4
 (`100.64.0.0/10`) and unique local IPv6 destinations.
 

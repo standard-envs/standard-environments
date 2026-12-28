@@ -1986,8 +1986,8 @@ The switch is `sandbox_settings_enabled = true` in `infra/control-plane/dev/dev.
 
 Deploy serializes the `sandbox-gateway` job under `sandbox-gateway-apply`.
 A normal release checks for superseding main and gateway releases. A dispatch
-takes the rollback payload even during a pause. Without a `sandbox_gateway`
-image the job skips rollout.
+takes the rollback payload even during a pause and skips the gateway rollout
+if that payload has no `sandbox_gateway` image.
 
 The job compares the image and `startup_hash` against the newest successful
 `sandbox-gateway-release` Deployment. The hash covers the bytes of
@@ -2005,9 +2005,17 @@ Older statuses without the digest and disabled gateways contribute no template
 digest. A configured override contributes its name instead of the managed digest.
 With neither a revision nor an override, the hash is empty.
 
-A changed image or hash triggers replacement. The scheduled no-op check also
-compares both when a project and candidate image are configured, so a failed
-replacement can retry after Terraform has succeeded.
+On a normal release, a changed image or startup hash triggers replacement.
+If the optional gateway build omits the image, a startup change reuses the image
+from the last successful gateway deployment. With no image from either source,
+the job skips rollout. The scheduled no-op check uses the same comparison when
+the sandbox gateway project is configured, so a failed replacement can retry
+after Terraform has succeeded.
+
+Deploy an image supporting both roles before rolling out the split template.
+After a legacy rollback, keep the compatible template override until a release
+includes a dual-role image. An omitted image could otherwise pair the legacy
+image with the split template.
 
 During replacement, the job runs `scripts/deploy_sandbox_gateway.py`, which creates a `se-gateway-` VM from the template, grants the deployer `roles/compute.osAdminLogin` on that VM, reads its internal IP, waits until `/healthz` on the VM itself returns `200`, requires HTTP `407` for a deliberately invalid Basic login through the local proxy (`--proxy-port`, default `8444`), verifies the VM's metadata Google ID token passes `POST {audience}/api/internal/sandbox-gateway/access-changes` with `[]` returning `200 []`, verifies `POST http://127.0.0.1:8443/v1/boot` with an invalid sandbox token returns `401`, then adds the VM to the zone's unmanaged instance group and waits on `/admin/wait-healthy` (which waits for the load balancer's own probes) within one shared deadline. A failure before joining deletes only the new VM without touching the group; a failure after joining removes it from the group and deletes only the new VM, leaving DNS and older gateways untouched. After those checks pass, it updates the private `A` record and reads it back to confirm the new VM's internal IP. If the DNS update or readback fails, it re-reads the record once: if the record holds the new IP, cutover continues to retiring older gateways; if it holds another IP, the new VM is removed from the group and deleted; if the record cannot be read, nothing is deleted and the error names the VM and record to inspect. It then sends `SIGUSR1` (via `sudo -n docker kill`) to older running `sandbox-gateway` containers and deletes older terminated VMs.
 

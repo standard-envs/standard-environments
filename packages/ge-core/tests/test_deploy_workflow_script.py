@@ -1146,13 +1146,10 @@ def test_gateway_override_is_shared_across_rollout_decisions() -> None:
     """The scheduled comparison and the production job use one repository override."""
     jobs = _workflow()["jobs"]
     pending = jobs["pending"]
-    assert (
-        pending.get("env", {}).get("SANDBOX_GATEWAY_TEMPLATE")
-        == "${{ vars.SANDBOX_GATEWAY_TEMPLATE }}"
-    )
-    assert (
-        pending["outputs"]["gateway_template"] == "${{ env.SANDBOX_GATEWAY_TEMPLATE }}"
-    )
+    check = next(s for s in pending["steps"] if s.get("id") == "check")
+    override = "${{ vars.SANDBOX_GATEWAY_TEMPLATE }}"
+    assert check["env"].get("SANDBOX_GATEWAY_TEMPLATE") == override
+    assert pending["outputs"]["gateway_template"] == override
     gateway = jobs["sandbox-gateway"]
     assert (
         gateway["env"]["SANDBOX_GATEWAY_TEMPLATE"]
@@ -1165,13 +1162,20 @@ def test_gateway_override_is_shared_across_rollout_decisions() -> None:
 
 
 @pytest.mark.parametrize("previous", ["", "c" * 64, "b" * 40])
-def test_tick_retries_gateway_startup_changes(tmp_path: Path, previous: str) -> None:
+@pytest.mark.parametrize("candidate", [True, False])
+def test_tick_retries_gateway_startup_changes(
+    tmp_path: Path, previous: str, candidate: bool
+) -> None:
     """A successful Terraform apply cannot hide a failed gateway replacement."""
     scripts = tmp_path / "repo/scripts"
     scripts.mkdir(parents=True)
     image = "r/sandbox-gateway@sha256:" + "a" * 64
     payload = json.dumps(
-        {"pair": {"release_id": "1-2"}, "commit": "a" * 40, "sandbox_gateway": image}
+        {
+            "pair": {"release_id": "1-2"},
+            "commit": "a" * 40,
+            **({"sandbox_gateway": image} if candidate else {}),
+        }
     )
     (scripts / "hosted_build_record.py").write_text(
         "import sys\nfrom pathlib import Path\n"
@@ -1224,6 +1228,51 @@ def test_gateway_startup_change_clears_digest_skip(tmp_path: Path, event: str) -
     opened = next(s for s in job["steps"] if s.get("name") == "Open the Deployment")
     assert opened["env"]["STARTUP_HASH"] == "${{ steps.decide.outputs.startup_hash }}"
     assert "startup_hash: $startup_hash" in opened["run"]
+
+
+@pytest.mark.parametrize(
+    ("event", "prior", "changed", "replace"),
+    [
+        ("workflow_run", True, True, True),
+        ("workflow_run", True, False, False),
+        ("workflow_run", False, True, False),
+        ("workflow_dispatch", True, True, False),
+    ],
+)
+def test_gateway_without_a_candidate_image(
+    tmp_path: Path, event: str, prior: bool, changed: bool, replace: bool
+) -> None:
+    """Reuse a previous image for a startup change on release, never on rollback."""
+    step = next(
+        s
+        for s in _workflow()["jobs"]["sandbox-gateway"]["steps"]
+        if s.get("id") == "decide"
+    )
+    image = "r/sandbox-gateway@sha256:" + "a" * 64
+    payload = json.dumps({"commit": "a" * 40})
+    done, outputs, _ = _run_deploy_step(
+        tmp_path,
+        step["name"],
+        "sandbox-gateway",
+        LAST_RELEASE_STUB,
+        EVENT=event,
+        BUILT=payload if event == "workflow_run" else "",
+        ROLLBACK=payload if event == "workflow_dispatch" else "",
+        SANDBOX_GATEWAY_DIGEST=image if prior else "",
+        LAST_HASH="c" * 64 if changed else "b" * 40,
+        APPLIED="d" * 40,
+        INFRA_COMMIT="b" * 40,
+    )
+    assert done.returncode == 0, done.stderr
+    if replace:
+        assert dict(line.split("=", 1) for line in outputs.splitlines()) == {
+            "rollout": "true",
+            "image": image,
+            "last": "",
+            "startup_hash": "b" * 40,
+        }
+    else:
+        assert outputs == "rollout=false\n"
 
 
 def test_a_noop_tick_needs_every_decision_to_find_nothing(tmp_path: Path) -> None:

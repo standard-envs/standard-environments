@@ -19,3 +19,17 @@
   status: pass
   method: "Read Sandbox gateway rollouts and Terraform apply steps against deploy.yml, terraform_apply_root.sh, outputs.tf and last-release.sh. Other sections and live Actions unverified."
   details: "The Terraform success status records the managed template name digest when available. Both decisions use the repository override when set."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1172-4b"
+  at: "2026-12-28T01:11:19.879787Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0090 Web proxy and main-vm Sandbox gateway rollouts changes against gateway-startup.sh, gateway.tf, build-images.yml, deploy.yml and last-release.sh. Live firewall and Actions unverified."
+  details: "Documented the reply direction and original listener port, reuse of a deployed image for startup changes on normal releases, and the dual-role image prerequisite."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1172-4b"
+  at: "2026-12-28T01:11:19.879787Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0090 Web proxy and main-vm Sandbox gateway rollouts changes against gateway-startup.sh, gateway.tf, build-images.yml, deploy.yml and last-release.sh. Live firewall and Actions unverified."
+  details: "Documented the reply direction and original listener port, reuse of a deployed image for startup changes on normal releases, and the dual-role image prerequisite."

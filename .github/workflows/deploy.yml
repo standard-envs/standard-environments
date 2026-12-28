@@ -36,10 +36,8 @@ jobs:
       && (github.event.workflow_run.event == 'workflow_run'
       || github.event.workflow_run.event == 'schedule' || vars.DEPLOY_PAUSED != 'true')))
     runs-on: [self-hosted, beast]
-    env:
-      SANDBOX_GATEWAY_TEMPLATE: ${{ vars.SANDBOX_GATEWAY_TEMPLATE }}
     outputs:
-      gateway_template: ${{ env.SANDBOX_GATEWAY_TEMPLATE }}
+      gateway_template: ${{ vars.SANDBOX_GATEWAY_TEMPLATE }}
       deploy: ${{ steps.check.outputs.deploy }}
       commit: ${{ steps.check.outputs.app_commit || steps.check.outputs.commit }}
       infra_commit: ${{ steps.check.outputs.commit }}
@@ -63,6 +61,7 @@ jobs:
           MIGRATE_RUN: ${{ github.event.workflow_run.id }}
           READER_APP_ID: ${{ vars.HOSTED_READER_APP_ID }}
           SANDBOX_GATEWAY_PROJECT: ${{ vars.SANDBOX_GATEWAY_PROJECT }}
+          SANDBOX_GATEWAY_TEMPLATE: ${{ vars.SANDBOX_GATEWAY_TEMPLATE }}
           TICK: ${{ github.event.workflow_run.event == 'schedule' }}
         run: |
           set -euo pipefail
@@ -124,8 +123,9 @@ jobs:
             sandbox_gw_ready=true
             if [[ -n "${SANDBOX_GATEWAY_PROJECT:-}" ]]; then
               sandbox_gw_candidate="$(jq -r '.sandbox_gateway // ""' <<<"${selected:-"{}"}")"
+              sandbox_gw_since="$(infra/main-vm/last-release.sh sandbox-gateway-digest)"
+              sandbox_gw_candidate="${sandbox_gw_candidate:-$sandbox_gw_since}"
               if [[ -n "$sandbox_gw_candidate" ]]; then
-                sandbox_gw_since="$(infra/main-vm/last-release.sh sandbox-gateway-digest)"
                 startup_hash="$(infra/main-vm/last-release.sh sandbox-gateway-input-hash "$HEAD_SHA")"
                 last_hash="$(infra/main-vm/last-release.sh sandbox-gateway-startup-hash)"
                 [[ "$sandbox_gw_candidate" == "$sandbox_gw_since" && "$startup_hash" == "$last_hash" ]] || sandbox_gw_ready=false
@@ -1125,11 +1125,13 @@ jobs:
           fi
           payload="${ROLLBACK:-${BUILT:-${SELECTED:-}}}"
           image="$(jq -r '.sandbox_gateway // ""' <<<"${payload:-"{}"}")"
-          if [ -z "$image" ]; then
+          if [[ "$EVENT" == workflow_dispatch && -z "$image" ]]; then
             echo "rollout=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # An optional gateway build can fail while Terraform still replaces the template.
           last="$(infra/main-vm/last-release.sh sandbox-gateway-digest)"
+          image="${image:-$last}"
           last_hash="$(infra/main-vm/last-release.sh sandbox-gateway-startup-hash)"
           if [ "$EVENT" = workflow_dispatch ]; then
             startup_hash="$(infra/main-vm/last-release.sh sandbox-gateway-input-hash)"

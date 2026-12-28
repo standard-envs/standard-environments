@@ -99,7 +99,7 @@ table inet se_gateway_proxy_egress {
   chain output {
     type filter hook output priority filter; policy accept;
     meta skuid != 65533 return
-    ct state established tcp sport ${proxy_port} accept
+    ct state established ct direction reply ct original proto-dst ${proxy_port} tcp sport ${proxy_port} accept
     ip daddr 169.254.169.254 udp dport 53 accept
     ip daddr 169.254.169.254 tcp dport 53 accept
     ip6 daddr fd20:ce::254 udp dport 53 accept
