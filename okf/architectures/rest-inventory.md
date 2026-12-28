@@ -99,6 +99,8 @@ STA-1139 (2026-12-22) adds two `write` operations tagged `workflows`, `POST /wor
 
 STA-1611 (2026-12-25) adds `GET /workflows/{workflow_id}/lanes`, tagged `workflows`: `page-read` because `web/src/data/workflow-runs-client.ts` calls it, though no page uses it yet.
 
+STA-1755 (2026-12-28) adds `DELETE /workflows/{workflow_id}/lanes`, tagged `workflows`: `write` with empty `files` until the lane-deletion UI calls it.
+
 STA-1637 adds an optional `lane` to both repository writes, explicit lane links to
 the trace-folder detail read, and an optional numeric repository ID to the eval decision
 request. The [trace data model](trace-data.md) describes the request and response fields.

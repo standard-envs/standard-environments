@@ -29,9 +29,11 @@ from ge_api.db.tables import (
     TraceGroup,
     TraceGroupStatus,
     TraceLane,
+    TraceRun,
     TraceSource,
 )
-from ge_api.routers import traces
+from ge_api.db.tables.gateway_routes import GatewayCallWork
+from ge_api.routers import traces, workflows
 from ge_api.services import traces as trace_service
 from ge_api.services.content_store_sweep import digest_check_columns
 from ge_api.services.gateway_cleanup import DISCARD_KEY
@@ -1150,3 +1152,152 @@ async def test_each_owner_write_notifies_the_folder_and_every_reader(
         before = executed.index(notice) < executed.index(row_change)
         assert before is notice_first
     session.commit.assert_not_awaited()
+
+
+async def test_deleting_a_workflow_lane_cleans_rows_queues_runs_and_dates_removal() -> (
+    None
+):
+    """Owner lane delete locks folder/runs, queues GCS prefixes, and drops config."""
+    session = AsyncMock(spec=AsyncSession)
+    session.sync_session = SimpleNamespace(info={})
+    session.scalar.return_value = _folder()
+    runs = [
+        TraceRun(
+            run_id=UUID(int=21),
+            workflow_id=FOLDER_ID,
+            lane="mac",
+            name="Run 1",
+            folder="f-1",
+            started_at=NOW,
+            last_event_at=NOW,
+        ),
+        TraceRun(
+            run_id=UUID(int=22),
+            workflow_id=FOLDER_ID,
+            lane="mac",
+            name="Run 2",
+            folder="f-2",
+            started_at=NOW,
+            last_event_at=NOW,
+        ),
+    ]
+    session.scalars.side_effect = [runs, ["file:lane-db"], [OWNER.user_id]]
+
+    await trace_service.delete_workflow_lane(
+        session, OWNER, FOLDER_ID, "mac", refinement_configured=True
+    )
+
+    folder_lock = _sql(session.scalar.await_args.args[0])
+    assert f"trace_folders.folder_id = '{FOLDER_ID}'" in folder_lock
+    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in folder_lock
+    assert "FOR NO KEY UPDATE" in folder_lock
+    runs_lock = _sql(session.scalars.await_args_list[0].args[0])
+    assert "ORDER BY trace_runs.run_id FOR UPDATE" in runs_lock
+    assert "trace_runs.lane = 'mac'" in runs_lock
+    db_delete = _sql(session.scalars.await_args_list[1].args[0])
+    assert db_delete == (
+        "DELETE FROM workflow_databases "
+        f"WHERE workflow_databases.workflow_id = '{FOLDER_ID}' "
+        "AND workflow_databases.lane = 'mac' RETURNING workflow_databases.secret_ref"
+    )
+    assert session.sync_session.info == {DISCARD_KEY: ["file:lane-db"]}
+    (queued,) = session.add_all.call_args.args
+    assert [(w.kind, json.loads(w.subject)) for w in queued] == [
+        ("workflow", [OWNER.user_id, str(FOLDER_ID), "mac", "f-1"]),
+        ("workflow", [OWNER.user_id, str(FOLDER_ID), "mac", "f-2"]),
+    ]
+    assert all(isinstance(w, GatewayCallWork) for w in queued)
+    executed = _executed(session)
+    assert any(
+        sql.startswith("DELETE FROM trace_runs ") and str(UUID(int=21)) in sql
+        for sql in executed
+    )
+    assert any(
+        sql
+        == (
+            "DELETE FROM workflow_lane_repositories "
+            f"WHERE workflow_lane_repositories.workflow_id = '{FOLDER_ID}' "
+            "AND workflow_lane_repositories.lane = 'mac'"
+        )
+        for sql in executed
+    )
+    assert any(
+        sql
+        == (
+            "DELETE FROM refinement_credential_choices "
+            f"WHERE refinement_credential_choices.workflow_id = '{FOLDER_ID}' "
+            "AND refinement_credential_choices.lane = 'mac' "
+            "AND refinement_credential_choices.eval_id IS NULL"
+        )
+        for sql in executed
+    )
+    assert any(
+        sql
+        == (
+            "UPDATE refinement_rounds SET workflow_id=NULL "
+            f"WHERE refinement_rounds.workflow_id = '{FOLDER_ID}' "
+            "AND refinement_rounds.lane = 'mac'"
+        )
+        for sql in executed
+    )
+    assert any("INSERT INTO data_removals " in sql for sql in executed)
+    assert any("queue:data-removals" in sql for sql in executed)
+    assert any(f"refinement:{FOLDER_ID}" in sql for sql in executed)
+    assert any(f"trace_folder:{FOLDER_ID}" in sql for sql in executed)
+
+
+async def test_deleting_a_lane_with_refinement_off_or_zero_runs_skips_unused_work() -> (
+    None
+):
+    """Refinement off skips data_removals/notices; 0 runs queues no GCS cleanup."""
+    session = AsyncMock(spec=AsyncSession)
+    session.sync_session = SimpleNamespace(info={})
+    session.scalar.return_value = _folder()
+    session.scalars.side_effect = [[], []]
+
+    await trace_service.delete_workflow_lane(
+        session, OWNER, FOLDER_ID, "mac", refinement_configured=False
+    )
+
+    session.add_all.assert_not_called()
+    executed = _executed(session)
+    assert not any("DELETE FROM trace_runs " in sql for sql in executed)
+    assert not any("INSERT INTO data_removals " in sql for sql in executed)
+    assert not any(f"refinement:{FOLDER_ID}" in sql for sql in executed)
+    assert any(f"trace_folder:{FOLDER_ID}" in sql for sql in executed)
+
+
+async def test_delete_workflow_lane_route_auth_and_validation() -> None:
+    """Owner gets 204, non-owner/keeps_refinement gets 404, invalid lane gets 422."""
+    app = FastAPI()
+    app.include_router(workflows.router)
+    app.state.api_settings = ApiSettings(
+        _env_file=None, refinement_service_url="https://refinement.example.com"
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.sync_session = SimpleNamespace(info={})
+    current = OWNER
+    app.dependency_overrides[deps.get_current_user] = lambda: current
+    app.dependency_overrides[deps.get_session] = lambda: session
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        for bad in ("", "a/b", ".."):
+            invalid = await client.delete(
+                f"/workflows/{FOLDER_ID}/lanes", params={"lane": bad}
+            )
+            assert invalid.status_code == 422
+
+        session.scalar.return_value = None
+        current = SHAREE
+        assert (
+            await client.delete(f"/workflows/{FOLDER_ID}/lanes", params={"lane": "mac"})
+        ).status_code == 404
+
+        current = OWNER
+        session.scalar.return_value = _folder()
+        session.scalars.side_effect = [[], [], [OWNER.user_id]]
+        ok = await client.delete(
+            f"/workflows/{FOLDER_ID}/lanes", params={"lane": "mac"}
+        )
+        assert ok.status_code == 204
+        session.commit.assert_awaited_once()

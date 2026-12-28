@@ -44,6 +44,7 @@ from ge_api.services.local_transfer import (
     paid_download,
 )
 from ge_api.services.refinement_claim import OwnedWorkflows
+from ge_api.services.refinement_roles import RefinementRefused
 from ge_api.services.repo_sources import RepoSourceNotFound
 from ge_api.services.run_end_calls import (
     EventRefused,
@@ -61,13 +62,22 @@ from ge_api.services.trace_ingest import (
     RunEnd,
     SessionBatch,
 )
+from ge_api.services.trace_ingest import (
+    Lane as TraceLane,
+)
 from ge_api.services.trace_reads import (
     WorkflowLanesRead,
     WorkflowRunDetailRead,
     WorkflowRunsRead,
     WorkflowSessionRead,
 )
-from ge_api.services.traces import TraceNotFound, require_owned_folder
+from ge_api.services.traces import (
+    TraceNotFound,
+    require_owned_folder,
+)
+from ge_api.services.traces import (
+    delete_workflow_lane as remove_workflow_lane,
+)
 from ge_api.services.transfer_metering import MeteredStreamingResponse
 from ge_api.services.trial_stream import (
     open_trial_stream_wakes,
@@ -410,7 +420,10 @@ async def _end(
     "/{workflow_id}/repository",
     response_model=WorkflowRepositoryRead,
     dependencies=[Depends(require_refinement)],
-    responses={404: {"description": "Not the caller's workflow or repository"}},
+    responses={
+        404: {"description": "Not the caller's workflow or repository"},
+        409: {"description": "The targeted lane is currently being deleted"},
+    },
     summary="Link the caller's workflow or lane to a connected repository and folder",
 )
 async def put_workflow_repository(
@@ -430,6 +443,8 @@ async def put_workflow_repository(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     except RepoSourceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except RefinementRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     await session.commit()
     return link
 
@@ -509,6 +524,33 @@ async def list_workflow_lanes(
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     return WorkflowLanesRead(lanes=lanes)
+
+
+@router.delete(
+    "/{workflow_id}/lanes",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={404: {"description": "Workflow not found"}},
+    summary="Delete one lane of the caller's workflow",
+)
+async def delete_workflow_lane(
+    workflow_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    config: ApiConfig,
+    lane: Annotated[TraceLane, Query()],
+) -> None:
+    """Delete the lane's runs, saved config and, when configured, refinement state."""
+    try:
+        await remove_workflow_lane(
+            session,
+            principal,
+            workflow_id,
+            lane,
+            refinement_configured=bool(config.refinement_service_url),
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    await session.commit()
 
 
 @router.get(

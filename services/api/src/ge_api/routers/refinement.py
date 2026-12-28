@@ -31,6 +31,12 @@ from ge_api.deps import (
     SessionUser,
     require_refinement,
 )
+from ge_api.services.data_removals import (
+    LANE_DELETING,
+    has_open_lane_removal,
+    open_lane_removals,
+    open_lane_removals_by_workflow,
+)
 from ge_api.services.live_changes import notify_refinement
 from ge_api.services.refinement_claim import OwnedWorkflows, for_claims
 from ge_api.services.refinement_credentials import (
@@ -103,6 +109,205 @@ async def _one_workflow(
 OneWorkflow = Annotated[OwnedWorkflows, Depends(_one_workflow)]
 
 
+def _round_hides_lane(round_doc: dict[str, Any], deleting: set[str]) -> bool:
+    """Whether *round_doc* targets or draws from any lane in *deleting*."""
+    if round_doc.get("lane") in deleting:
+        return True
+    return any(
+        isinstance(src, dict) and src.get("lane") in deleting
+        for src in round_doc.get("sources") or []
+    )
+
+
+def _filter_workflow_document(
+    document: dict[str, Any], deleting_by_workflow: dict[str, set[str]]
+) -> dict[str, Any]:
+    """Strip open-removal lanes, their runs, rounds, tracker rows and counts."""
+    if not deleting_by_workflow:
+        return document
+    removed_lanes: dict[str, list[dict[str, Any]]] = {}
+    if isinstance(document.get("lanes"), list):
+        kept_lanes: list[dict[str, Any]] = []
+        for lane in document["lanes"]:
+            wf_id = lane.get("workflow")
+            if isinstance(wf_id, str) and lane.get("name") in deleting_by_workflow.get(
+                wf_id, ()
+            ):
+                removed_lanes.setdefault(wf_id, []).append(lane)
+            else:
+                kept_lanes.append(lane)
+        document["lanes"] = kept_lanes
+    if isinstance(document.get("runs"), list):
+        document["runs"] = [
+            run
+            for run in document["runs"]
+            if run.get("lane") not in deleting_by_workflow.get(run.get("workflow"), ())
+        ]
+    dropped_rounds: set[str] = set()
+    if isinstance(document.get("rounds"), list):
+        kept_rounds: list[dict[str, Any]] = []
+        for one in document["rounds"]:
+            wf_id = one.get("workflow")
+            deleting = (
+                deleting_by_workflow.get(wf_id) if isinstance(wf_id, str) else None
+            )
+            if deleting and _round_hides_lane(one, deleting):
+                if isinstance(one.get("id"), str):
+                    dropped_rounds.add(one["id"])
+            else:
+                kept_rounds.append(one)
+        document["rounds"] = kept_rounds
+    if dropped_rounds and isinstance(document.get("tracker"), list):
+        document["tracker"] = [
+            row for row in document["tracker"] if row.get("round") not in dropped_rounds
+        ]
+    if isinstance(document.get("workflows"), list):
+        for wf in document["workflows"]:
+            wf_id = wf.get("id")
+            deleting = (
+                deleting_by_workflow.get(wf_id) if isinstance(wf_id, str) else None
+            )
+            if not deleting:
+                continue
+            gone = removed_lanes.get(wf_id, [])
+            if gone:
+                if isinstance(wf.get("lanes"), int):
+                    wf["lanes"] = max(0, wf["lanes"] - len(gone))
+                if isinstance(wf.get("lanes_on"), int):
+                    wf["lanes_on"] = max(
+                        0, wf["lanes_on"] - sum(1 for item in gone if item.get("on"))
+                    )
+                if isinstance(wf.get("runs"), int):
+                    wf["runs"] = max(
+                        0,
+                        wf["runs"]
+                        - sum(
+                            item["runs"]
+                            for item in gone
+                            if isinstance(item.get("runs"), int)
+                        ),
+                    )
+                if isinstance(wf.get("open"), int):
+                    wf["open"] = max(
+                        0,
+                        wf["open"]
+                        - sum(
+                            item["open"]
+                            for item in gone
+                            if isinstance(item.get("open"), int)
+                        ),
+                    )
+            for key in ("active", "review"):
+                if isinstance(wf.get(key), list):
+                    wf[key] = [
+                        item for item in wf[key] if item.get("lane") not in deleting
+                    ]
+            group = wf.get("group")
+            if isinstance(group, dict):
+                for key in ("done", "review", "waiting", "failed"):
+                    if isinstance(group.get(key), list):
+                        group[key] = [
+                            item
+                            for item in group[key]
+                            if item.get("lane") not in deleting
+                        ]
+                if isinstance(group.get("missing"), list):
+                    group["missing"] = [
+                        name for name in group["missing"] if name not in deleting
+                    ]
+    return document
+
+
+def _filter_cards_document(
+    document: dict[str, Any], deleting_by_workflow: dict[str, set[str]]
+) -> dict[str, Any]:
+    """Strip rounds, cards, texts and custom requests belonging to deleting lanes."""
+    if not deleting_by_workflow:
+        return document
+    dropped_rounds: set[str] = set()
+    if isinstance(document.get("rounds"), list):
+        kept_rounds: list[dict[str, Any]] = []
+        for one in document["rounds"]:
+            wf_id = one.get("workflow")
+            deleting = (
+                deleting_by_workflow.get(wf_id) if isinstance(wf_id, str) else None
+            )
+            if deleting and _round_hides_lane(one, deleting):
+                if isinstance(one.get("id"), str):
+                    dropped_rounds.add(one["id"])
+            else:
+                kept_rounds.append(one)
+        document["rounds"] = kept_rounds
+    if dropped_rounds and isinstance(document.get("cards"), list):
+        kept_cards: list[dict[str, Any]] = []
+        for card in document["cards"]:
+            remaining = [
+                rid for rid in card.get("rounds") or [] if rid not in dropped_rounds
+            ]
+            if not remaining:
+                continue
+            if remaining != card.get("rounds"):
+                card["rounds"] = remaining
+                if card.get("latest") not in remaining:
+                    card["latest"] = remaining[-1]
+            kept_cards.append(card)
+        document["cards"] = kept_cards
+    if dropped_rounds and isinstance(document.get("card_texts"), list):
+        document["card_texts"] = [
+            row
+            for row in document["card_texts"]
+            if row.get("round") not in dropped_rounds
+        ]
+    dropped_refs: set[str] = set()
+    if isinstance(document.get("refinements"), list):
+        kept_refs: list[dict[str, Any]] = []
+        for row in document["refinements"]:
+            wf_id = row.get("workflow")
+            deleting = (
+                deleting_by_workflow.get(wf_id) if isinstance(wf_id, str) else None
+            )
+            if deleting and row.get("lane") in deleting:
+                if isinstance(row.get("id"), str):
+                    dropped_refs.add(row["id"])
+            else:
+                kept_refs.append(row)
+        document["refinements"] = kept_refs
+    if dropped_refs and isinstance(document.get("refinement_texts"), list):
+        document["refinement_texts"] = [
+            row
+            for row in document["refinement_texts"]
+            if row.get("id") not in dropped_refs
+        ]
+    return document
+
+
+def _filter_custom_refinements(
+    document: dict[str, Any], deleting: set[str]
+) -> dict[str, Any]:
+    """Strip custom refinement requests targeting lanes currently being deleted."""
+    if not deleting or not isinstance(document.get("refinements"), list):
+        return document
+    dropped: set[str] = set()
+    kept: list[dict[str, Any]] = []
+    for row in document["refinements"]:
+        if row.get("lane") in deleting:
+            if isinstance(row.get("id"), str):
+                dropped.add(row["id"])
+        else:
+            kept.append(row)
+    document["refinements"] = kept
+    if dropped and isinstance(document.get("refinement_texts"), list):
+        document["refinement_texts"] = [
+            row for row in document["refinement_texts"] if row.get("id") not in dropped
+        ]
+    return document
+
+
+def _has_filterable_records(document: dict[str, Any], keys: tuple[str, ...]) -> bool:
+    """Whether *document* carries any non-empty collection named in *keys*."""
+    return any(isinstance(document.get(key), list) and document[key] for key in keys)
+
+
 async def _read_workflow_batches(
     principal: CurrentUser,
     session: DbSession,
@@ -112,7 +317,28 @@ async def _read_workflow_batches(
     """Return one document per signed batch, or fail the entire read."""
     found = for_claims(await readable_workflow_owners(session, principal))
     await session.commit()
-    return await refinement.read_each(principal.user_id, found, path)
+    documents = await refinement.read_each(principal.user_id, found, path)
+    keys = (
+        ("workflows", "lanes", "runs", "rounds")
+        if path == "/v1/workflows"
+        else ("cards", "rounds", "refinements")
+    )
+    if any(_has_filterable_records(doc, keys) for doc in documents):
+        workflow_ids = [wf_id for batch in found for wf_id in batch.workflow_ids]
+        by_workflow = {
+            str(wf_id): lanes
+            for wf_id, lanes in (
+                await open_lane_removals_by_workflow(session, workflow_ids)
+            ).items()
+        }
+        if by_workflow:
+            filt = (
+                _filter_workflow_document
+                if path == "/v1/workflows"
+                else _filter_cards_document
+            )
+            documents = [filt(doc, by_workflow) for doc in documents]
+    return documents
 
 
 @router.get(
@@ -158,6 +384,10 @@ async def get_refinement(
     document = await refinement.read(
         principal.user_id, workflow, f"/v1/workflows/{workflow_id}"
     )
+    if _has_filterable_records(document, ("workflows", "lanes", "runs", "rounds")):
+        deleting = await open_lane_removals(session, workflow_id)
+        if deleting:
+            document = _filter_workflow_document(document, {str(workflow_id): deleting})
     return await _with_run_names(session, workflow_id, document)
 
 
@@ -279,6 +509,13 @@ async def get_refinement_round(
     document = await refinement.read(
         principal.user_id, workflow, f"/v1/rounds/{round_id}", missing=NO_SUCH_PLAN
     )
+    if isinstance(document.get("rounds"), list) and document["rounds"]:
+        deleting = await open_lane_removals(session, workflow_id)
+        if deleting and any(
+            one.get("workflow") == str(workflow_id) and _round_hides_lane(one, deleting)
+            for one in document["rounds"]
+        ):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_PLAN)
     document.pop("round_repository", None)
     if repository := await _round_repository(
         session, workflow_id, workflow.owner_id, round_id, document
@@ -483,12 +720,13 @@ class Press(Protocol):
         action: str,
         body: dict[str, Any] | None = None,
         *,
+        lane: str | None = None,
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         missing: str | None = None,
     ) -> Awaitable[dict[str, Any]]:
-        """Send *action*. *of*: what is pressed on, if not the workflow. *read*: facts
-        the app adds. *missing*: the 404 when the service has nothing there."""
+        """Send *action*. *lane*: checked against open lane removals. *of*: target if
+        not the workflow. *read*: app facts added. *missing*: 404 sentence."""
         ...
 
 
@@ -530,6 +768,7 @@ async def _owner_press(
         action: str,
         body: dict[str, Any] | None = None,
         *,
+        lane: str | None = None,
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         missing: str | None = None,
@@ -541,6 +780,8 @@ async def _owner_press(
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, "Workflow not found"
             ) from None
+        if lane and await has_open_lane_removal(session, workflow_id, lane):
+            raise HTTPException(status.HTTP_409_CONFLICT, LANE_DELETING)
         if read is not None:
             body = {**(body or {}), **await read()}
 
@@ -593,7 +834,7 @@ _REFUSED: dict[int | str, dict[str, Any]] = {
 )
 async def switch_refinement_lane(sent: LaneSwitch, press: OwnerPress) -> dict[str, Any]:
     """The workflow's records once the lane is switched."""
-    return await press("switch", sent.model_dump())
+    return await press("switch", sent.model_dump(), lane=sent.lane)
 
 
 @router.post(
@@ -609,7 +850,9 @@ async def save_refinement_setting(
     press: OwnerPress,
 ) -> dict[str, Any]:
     """The workflow's settings once saved."""
-    return await press(f"settings/{name}", sent.model_dump(exclude_unset=True))
+    return await press(
+        f"settings/{name}", sent.model_dump(exclude_unset=True), lane=sent.lane
+    )
 
 
 @router.post(
@@ -656,6 +899,7 @@ async def refine_run(
     return await press(
         "refine",
         sent.model_dump(exclude_unset=True),
+        lane=sent.lane,
         read=lambda: _run_facts(session, workflow_id, sent),
     )
 
@@ -691,6 +935,10 @@ async def list_custom_refinements(
         f"/v1/workflows/{workflow_id}/refinements",
         {"before": str(before)} if before else None,
     )
+    if isinstance(document.get("refinements"), list) and document["refinements"]:
+        deleting = await open_lane_removals(session, workflow_id)
+        if deleting:
+            document = _filter_custom_refinements(document, deleting)
     rows = document.get("refinements") or []
     names = await run_names(session, workflow_id, [row["run"] for row in rows])
     for row in rows:
@@ -727,7 +975,9 @@ async def start_custom_refinement(
             "folder": folder,
         }
 
-    return await press("refinements", sent.model_dump(mode="json"), read=facts)
+    return await press(
+        "refinements", sent.model_dump(mode="json"), lane=sent.lane, read=facts
+    )
 
 
 @router.post(
@@ -738,7 +988,7 @@ async def start_custom_refinement(
 )
 async def mark_run(sent: Mark, press: OwnerPress) -> dict[str, Any]:
     """The workflow's records once the run is marked."""
-    return await press("mark", sent.model_dump())
+    return await press("mark", sent.model_dump(), lane=sent.lane)
 
 
 @router.post(
@@ -1261,7 +1511,10 @@ async def get_workflow_database(
 
 @router.put(
     "/workflows/{workflow_id}/database",
-    responses={422: {"description": "The database could not be reached this way"}},
+    responses={
+        409: {"description": "The targeted lane is currently being deleted"},
+        422: {"description": "The database could not be reached this way"},
+    },
     summary="Save the team database of the caller's workflow, or of one of its lanes",
 )
 async def put_workflow_database(
@@ -1280,6 +1533,8 @@ async def put_workflow_database(
         )
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    except RefinementRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except (DatabaseRefused, CredentialShapeRejected) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     await session.commit()

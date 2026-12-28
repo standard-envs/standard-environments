@@ -20,8 +20,9 @@ from test_refinement_presses import (
 )
 from test_refinement_routes import NOW, OWNER, SERVICE_URL, SHAREE, WORKFLOW
 
-from ge_api.db.tables import WorkflowLaneRepository, WorkflowRepository
+from ge_api.db.tables import DataRemoval, WorkflowLaneRepository, WorkflowRepository
 from ge_api.services import refinement_service
+from ge_api.services.data_removals import LANE_DELETING
 
 __all__ = ["world"]
 
@@ -168,3 +169,41 @@ async def test_the_list_names_each_rows_run_and_pages_by_the_last_id(
     assert str(linked.calls[0].url) == f"{ADDRESS}?before={TYPED['id']}"
     assert answer.json()["refinements"] == [{**row, "run_name": "nightly"}, gone]
     assert answer.json()["earlier"] == 3
+
+
+async def test_custom_refinements_block_and_hide_deleting_lane(linked: Presses) -> None:
+    """Open lane removals refuse custom starts (409) and hide rows from list reads."""
+    linked.store.rows.append(
+        DataRemoval(
+            removal_id=UUID(int=95),
+            scope="lane",
+            owner_id=OWNER.user_id,
+            workflow_id=WORKFLOW,
+            lane="mac",
+            remove_at=NOW,
+            attempts=0,
+            created_at=NOW,
+        )
+    )
+    blocked = await linked.press(OWNER, CUSTOM, TYPED)
+    assert (blocked.status_code, blocked.json(), linked.calls) == (
+        409,
+        {"detail": LANE_DELETING},
+        [],
+    )
+    mac_row = {"id": TYPED["id"], "lane": "mac", "run": "f-nightly"}
+    linux_row = {"id": str(UUID(int=44)), "lane": "linux", "run": "f-other"}
+    linked.answer = lambda _r: httpx.Response(
+        200,
+        json={
+            "format": 1,
+            "refinements": [mac_row, linux_row],
+            "refinement_texts": [
+                {"id": mac_row["id"], "goal": "Mac"},
+                {"id": linux_row["id"], "goal": "Linux"},
+            ],
+        },
+    )
+    listed = (await linked.get(OWNER, CUSTOM)).json()
+    assert listed["refinements"] == [linux_row]
+    assert listed["refinement_texts"] == [{"id": linux_row["id"], "goal": "Linux"}]

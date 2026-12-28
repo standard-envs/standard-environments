@@ -13,7 +13,7 @@ import httpx
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import TraceFolder, TraceRun, WorkflowRunEvent
+from ge_api.db.tables import DataRemoval, TraceFolder, TraceRun, WorkflowRunEvent
 from ge_api.services.ask_consumer import (
     FIRST_BACKOFF_SECONDS,
     LAST_BACKOFF_SECONDS,
@@ -40,6 +40,18 @@ EVENTS_PATH = "/events/runs"
 _TO_SEND = sa.and_(
     WorkflowRunEvent.delivered_at.is_(None), WorkflowRunEvent.refused_at.is_(None)
 )
+
+
+def _lane_not_deleting() -> sa.ColumnElement[bool]:
+    """Whether the run's lane has no open removal waiting at the refinement service."""
+    return ~sa.exists().where(
+        DataRemoval.scope == "lane",
+        DataRemoval.workflow_id == WorkflowRunEvent.workflow_id,
+        DataRemoval.lane == TraceRun.lane,
+        DataRemoval.removed_at.is_(None),
+    )
+
+
 #: What a status is called on the event's row; any other one is `error`.
 _ERRORS = {
     401: "not_allowed",
@@ -252,7 +264,7 @@ class RunEndEvents(Outbox[str]):
 
     async def _waiting(self) -> Sequence[tuple[str, datetime | None]]:
         """One row for each owner, however many wait: a new event, else the first. A
-        deleted workflow has no owner, and its events stay unsent."""
+        deleted workflow or deleting lane stays unsent."""
         async with self._sessions() as session:
             found = await session.execute(
                 sa.select(TraceFolder.owner_id, WorkflowRunEvent.next_attempt_at)
@@ -261,7 +273,12 @@ class RunEndEvents(Outbox[str]):
                     WorkflowRunEvent,
                     WorkflowRunEvent.workflow_id == TraceFolder.folder_id,
                 )
-                .where(_TO_SEND, TraceFolder.owner_id.is_not(None))
+                .join(TraceRun, TraceRun.run_id == WorkflowRunEvent.run_id)
+                .where(
+                    _TO_SEND,
+                    TraceFolder.owner_id.is_not(None),
+                    _lane_not_deleting(),
+                )
                 .order_by(
                     TraceFolder.owner_id,
                     WorkflowRunEvent.next_attempt_at.nulls_first(),
@@ -280,7 +297,11 @@ class RunEndEvents(Outbox[str]):
                         TraceFolder,
                         TraceFolder.folder_id == WorkflowRunEvent.workflow_id,
                     )
-                    .where(TraceFolder.owner_id == owner_id, _TO_SEND)
+                    .where(
+                        TraceFolder.owner_id == owner_id,
+                        _TO_SEND,
+                        _lane_not_deleting(),
+                    )
                     .order_by(WorkflowRunEvent.at, WorkflowRunEvent.event_id)
                     .limit(1)
                 )
@@ -387,9 +408,11 @@ async def wake_due_run_end_events(sessions: async_sessionmaker[AsyncSession]) ->
         due = await session.scalar(
             sa.select(WorkflowRunEvent.event_id)
             .join(TraceFolder, TraceFolder.folder_id == WorkflowRunEvent.workflow_id)
+            .join(TraceRun, TraceRun.run_id == WorkflowRunEvent.run_id)
             .where(
                 _TO_SEND,
                 TraceFolder.owner_id.is_not(None),
+                _lane_not_deleting(),
                 sa.or_(
                     WorkflowRunEvent.next_attempt_at.is_(None),
                     WorkflowRunEvent.next_attempt_at <= sa.func.now(),

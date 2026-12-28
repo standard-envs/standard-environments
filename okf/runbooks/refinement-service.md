@@ -30,6 +30,7 @@ related:
   - "okf/adrs/adr-0093-workflow-run-ended-event.md"
   - "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
   - "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  - "okf/adrs/adr-0108-workflow-lane-deletion.md"
   - "okf/architectures/trace-data.md"
   - "okf/runbooks/main-vm.md"
 depends_on: []
@@ -196,13 +197,15 @@ SELECT pg_notify('ge_worker_queues', 'queue:run-end-events');
 
 ## When a removal doesn't go through
 
-`data_removals` has one row for each deleted workflow and each closed account
-([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md)). It follows the service's
-part. The app's own part doesn't wait for it: on the date the reconcile's `kept_workflows`
-step deletes the traces, and a failure there is in the worker's log. This lists what is late:
+`data_removals` has one row for each deleted lane, deleted workflow, and closed account
+([ADR-0096](../adrs/adr-0096-deleted-data-is-removed-on-a-date.md),
+[ADR-0108](../adrs/adr-0108-workflow-lane-deletion.md)). It follows the service's
+part. The app's own part doesn't wait for it: a deleted lane's app rows go in its request,
+and on a workflow's date the reconcile's `kept_workflows` step deletes its traces. This lists
+what is late:
 
 ```sql
-SELECT removal_id, owner_id, workflow_id, remove_at, stopped_at, attempts, next_attempt_at, last_error
+SELECT removal_id, scope, owner_id, workflow_id, lane, remove_at, stopped_at, attempts, next_attempt_at, last_error
 FROM data_removals
 WHERE removed_at IS NULL AND (remove_at < now() OR attempts > 0)
 ORDER BY remove_at;

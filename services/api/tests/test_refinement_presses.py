@@ -31,9 +31,10 @@ from test_refinement_routes import (
 )
 
 from ge_api import deps
-from ge_api.db.tables import TraceRun
+from ge_api.db.tables import DataRemoval, TraceRun
 from ge_api.routers import refinement
 from ge_api.services import refinement_service
+from ge_api.services.data_removals import LANE_DELETING
 from ge_api.services.refinement_service import RefinementService
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal
@@ -230,6 +231,7 @@ async def test_the_owners_press_reaches_the_service_and_tells_the_open_pages(
     assert (answer.status_code, answer.json()) == (200, {"format": 1, "lanes": []})
     # The connection goes back before the call, and the notice is committed after it.
     assert world.store.log == [
+        "read",
         "read",
         "commit",
         "call",
@@ -455,7 +457,8 @@ async def test_a_refusal_carries_the_services_sentence(
     )
     answer = await world.press(OWNER, *press)
     assert (answer.status_code, answer.json()) == (status, {"detail": said})
-    assert world.store.log == ["read", "commit", "call"]
+    reads = ["read", "read"] if press == SWITCH else ["read"]
+    assert world.store.log == [*reads, "commit", "call"]
 
 
 @pytest.mark.parametrize(
@@ -541,7 +544,8 @@ async def test_a_press_without_an_answer_tells_the_pages_to_read_again(
     assert (got.status_code, got.json()) == (503, {"detail": UNAVAILABLE})
     subject = MODEL_NOTICE if press == MODELS else f"notify {ABOUT} {CARD_NOTICES}"
     notice = ["read", subject, "commit"] if told else []
-    assert world.store.log == ["read", "commit", "call", *notice]
+    reads = ["read", "read"] if press == SWITCH else ["read"]
+    assert world.store.log == [*reads, "commit", "call", *notice]
 
 
 async def test_a_press_no_claim_is_made_for_says_nothing_was_sent(
@@ -586,7 +590,7 @@ async def test_a_refine_carries_the_runs_facts_from_the_apps_own_row(
         "ended_at": "2026-12-22T11:00:00+00:00",
     }
     # The row is read while the folder is still held, and the connection goes back.
-    assert world.store.log[:4] == ["read", "read", "commit", "call"]
+    assert world.store.log[:5] == ["read", "read", "read", "commit", "call"]
 
 
 async def test_a_run_still_going_is_sent_with_no_end(world: Presses) -> None:
@@ -643,7 +647,7 @@ async def test_a_refine_forwards_an_empty_cli_and_maps_the_services_refusal(
     assert (answer.status_code, answer.json()) == (422, {"detail": said})
     (call,) = world.calls
     assert json.loads(call.content)["agent"] == agent
-    assert world.store.log == ["read", "read", "commit", "call"]
+    assert world.store.log == ["read", "read", "read", "commit", "call"]
 
 
 @pytest.mark.parametrize(
@@ -1059,4 +1063,41 @@ async def test_the_workflow_read_names_rounds_and_sources_in_one_read(
         "f-nightly",
         None,
     ]
-    assert world.store.log == ["read", "commit", "call", "read"]
+    assert world.store.log == ["read", "commit", "call", "read", "read"]
+
+
+@pytest.mark.parametrize(
+    "press",
+    [SWITCH, GROUP, REFINE, MARK],
+    ids=["switch", "lane setting", "refine", "mark"],
+)
+async def test_lane_presses_return_409_while_lane_removal_is_open(
+    world: Presses, press: tuple[str, Any]
+) -> None:
+    """Open lane removals block lane presses before contacting the service."""
+    world.store.rows.append(
+        DataRemoval(
+            removal_id=UUID(int=99),
+            scope="lane",
+            owner_id=OWNER.user_id,
+            workflow_id=WORKFLOW,
+            lane="mac",
+            remove_at=ENDED,
+            attempts=0,
+            created_at=ENDED,
+        )
+    )
+    answer = await world.press(OWNER, *press)
+    assert (answer.status_code, answer.json(), world.calls) == (
+        409,
+        {"detail": LANE_DELETING},
+        [],
+    )
+    # Workflow-level settings and other lanes remain writable.
+    workflow_setting = await world.press(
+        OWNER, f"{ONE}/settings/hide_off", {"value": "on"}
+    )
+    other_lane = await world.press(
+        OWNER, f"{ONE}/switch", {"lane": "linux", "on": True}
+    )
+    assert (workflow_setting.status_code, other_lane.status_code) == (200, 200)

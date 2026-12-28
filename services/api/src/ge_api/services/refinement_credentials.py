@@ -25,6 +25,7 @@ from ge_api.services.credentials import (
     runnable_credentials_for_agent,
     select_credentials_for_job,
 )
+from ge_api.services.data_removals import LANE_DELETING, has_open_lane_removal
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
     _effort,
@@ -458,6 +459,8 @@ async def save_choice(
     """Save or clear what the owner of a workflow chose for one role; one that no job
     could run on is refused, in the same words whether or not it exists."""
     await require_owned_folder(session, principal, workflow_id)
+    if asked.lane and await has_open_lane_removal(session, workflow_id, asked.lane):
+        raise RefinementRefused("lane_deleting", LANE_DELETING)
     saved = RefinementCredentialChoice
     scope = {
         "workflow_id": workflow_id,

@@ -18,7 +18,7 @@ import pytest
 import sqlalchemy as sa
 from selected_reads_support import bound, passes, selected_rows
 
-from ge_api.db.tables import TraceFolder, TraceRun, WorkflowRunEvent
+from ge_api.db.tables import DataRemoval, TraceFolder, TraceRun, WorkflowRunEvent
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_api.settings import ApiSettings
 from ge_core.config import IdentityBackend, IdentitySettings, Settings
@@ -657,3 +657,40 @@ async def test_two_owners_calls_at_a_cold_start_both_get_a_token(
         google.go_on.set()
         assert [first, await calls[1]] == [ID_TOKEN, ID_TOKEN]
     assert google.made == len(google.asked) == 1
+
+
+async def test_a_deleting_lanes_run_end_event_is_held_until_removed(
+    world: World,
+) -> None:
+    """Events for an open-removal lane wait while other lanes deliver, then send."""
+    held = world.event(1)
+    other = world.event(2)
+    other_run = next(
+        row
+        for row in world.rows
+        if isinstance(row, TraceRun) and row.run_id == other.run_id
+    )
+    other_run.lane = "linux"
+    removal = DataRemoval(
+        removal_id=UUID(int=91),
+        scope="lane",
+        owner_id="ann",
+        workflow_id=held.workflow_id,
+        lane="mac",
+        remove_at=NOW,
+        attempts=0,
+        created_at=NOW,
+    )
+    world.rows.append(removal)
+    async with _running(world):
+        await _until(lambda: other.delivered_at)
+        await world.wake()
+        assert world.ids() == [2]
+        assert held.delivered_at is None
+        assert await wake_due_run_end_events(world.session) == 0  # type: ignore[arg-type]
+        removal.removed_at = world.now
+        removal.lane = None
+        assert await wake_due_run_end_events(world.session) == 1  # type: ignore[arg-type]
+        await world.wake()
+        await _until(lambda: held.delivered_at)
+    assert world.ids() == [2, 1]

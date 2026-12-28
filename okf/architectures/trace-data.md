@@ -2177,6 +2177,23 @@ A WorkOS deletion writes a tombstone and requests removal of recorded gateway ca
 through `gateway_call_deletion_identity`. The next reconcile shuts the account's workflows, and
 their traces go 30 days later.
 
+**Single-lane deletion (STA-1755).** `DELETE /workflows/{workflow_id}/lanes?lane=<name>`
+([ADR-0108](../adrs/adr-0108-workflow-lane-deletion.md)) lets a workflow's owner delete one lane
+immediately (`404` for non-owners, shared readers and `keeps_refinement`; `422` for invalid
+`clean_lane` names). `delete_workflow_lane` locks the owned `trace_folders` row with
+`FOR NO KEY UPDATE`, locks and deletes the lane's `trace_runs` ordered by `run_id` (`FOR UPDATE`),
+enqueues one 4-element `workflow` row `[owner_id, workflow_id, lane, folder]` in
+`gateway_call_work` per deleted run, removes lane `workflow_lane_repositories`, lane
+`workflow_databases` (discarding vault secrets) and lane `refinement_credential_choices`
+(`eval_id IS NULL`), nulls `refinement_rounds.workflow_id` for `(workflow_id, lane)`, and emits
+`notify_trace_folder`. When `refinement_service_url` is set, it also inserts an immediate
+`scope = 'lane'` row in `data_removals` and emits `notify_refinement`; while that row stays open
+(`removed_at IS NULL`), refinement reads hide that lane (returning `404` on its rounds),
+lane-targeting presses and repository/database/credential puts return `409`, `admit_job` refuses
+with `409 lane_deleting`, and `run_end_events` holds that lane's events until `DataRemovals`
+completes `/removals/remove`, scrubs `lane`, clears held events' `next_attempt_at`, and wakes
+`queue:run-end-events`.
+
 **Volume.** Each accepted batch adds its request's size to `trace_sessions.byte_count`. Each end
 of a session, alone or with its run, records the bytes since its last end as one zero-charge
 ingress event ([transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)), and

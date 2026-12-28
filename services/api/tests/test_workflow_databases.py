@@ -929,3 +929,38 @@ def test_a_password_shows_in_no_repr() -> None:
     for shown in (repr(job), str(job), repr(body)):
         assert PASSWORD not in shown
         assert NETWORK_KEY not in shown
+
+
+async def test_saving_database_for_deleting_lane_returns_409_before_connecting(
+    world, monkeypatch
+) -> None:
+    """Open lane removal blocks lane database saves before touching Postgres."""
+    from ge_api.db.tables import DataRemoval
+    from ge_api.services.data_removals import LANE_DELETING
+
+    called = False
+
+    async def fail_try(*_args, **_kwargs) -> None:
+        """Fail if connection probing runs for a deleting lane."""
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(workflow_databases, "_try", fail_try)
+    world.store.rows.append(
+        DataRemoval(
+            removal_id=UUID(int=98),
+            scope="lane",
+            owner_id=OWNER,
+            workflow_id=WORKFLOW,
+            lane="mac",
+            remove_at=NOW,
+            attempts=0,
+            created_at=NOW,
+        )
+    )
+    answer = await world.save(lane="mac", **PUBLIC)
+    assert (answer.status_code, answer.json(), called) == (
+        409,
+        {"detail": LANE_DELETING},
+        False,
+    )

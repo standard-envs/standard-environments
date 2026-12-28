@@ -121,7 +121,7 @@ workflows back. First its date goes, by itself, so that nothing below can keep i
 reconcile takes it away too, so this may find none:
 
 ```sql
-DELETE FROM data_removals WHERE owner_id = '<user_id>' AND workflow_id IS NULL;
+DELETE FROM data_removals WHERE owner_id = '<user_id>' AND scope = 'account';
 ```
 
 Then its workflows come back, except those its person had deleted. One whose name was used
@@ -130,7 +130,7 @@ again since gets the start of its ID behind the name:
 ```sql
 WITH back AS (
     SELECT folder_id FROM trace_folders WHERE former_owner_id = '<user_id>'
-    EXCEPT SELECT workflow_id FROM data_removals
+    EXCEPT SELECT workflow_id FROM data_removals WHERE scope = 'workflow'
 )
 UPDATE trace_folders AS mine
 SET owner_id = former_owner_id, former_owner_id = NULL,

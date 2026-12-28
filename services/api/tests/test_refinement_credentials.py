@@ -450,3 +450,29 @@ async def test_what_the_routes_do_not_take(page: Page) -> None:
     assert (await page.read()).status_code == 404
     assert (await page.choose(work)).status_code == 404
     assert page.store.choices() == []
+
+
+async def test_choosing_credential_for_deleting_lane_returns_409(page: Page) -> None:
+    """Open lane removal blocks lane credential writes with 409 lane_deleting."""
+    from ge_api.db.tables import DataRemoval
+    from ge_api.services.data_removals import LANE_DELETING
+
+    work = page.save("Work")
+    page.store.rows.append(
+        DataRemoval(
+            removal_id=UUID(int=97),
+            scope="lane",
+            owner_id=OWNER.user_id,
+            workflow_id=WORKFLOW,
+            lane="mac",
+            remove_at=NOW,
+            attempts=0,
+            created_at=NOW,
+        )
+    )
+    blocked = await page.choose(work, lane="mac")
+    assert blocked.status_code == 409
+    assert blocked.json() == {
+        "detail": {"code": "lane_deleting", "message": LANE_DELETING}
+    }
+    assert (await page.choose(work, lane="")).status_code == 200

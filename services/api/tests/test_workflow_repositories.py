@@ -26,6 +26,7 @@ from selected_reads_support import passes, selected_rows
 
 from ge_api import deps
 from ge_api.db.tables import (
+    DataRemoval,
     RefinementRound,
     RepoSource,
     TraceFolder,
@@ -40,6 +41,7 @@ from ge_api.services import (
     repo_sources,
     workflow_repositories,
 )
+from ge_api.services.data_removals import LANE_DELETING
 from ge_api.services.refinement_roles import RefinementRefused
 from ge_api.services.repo_sources import RepoSourceNotFound
 from ge_api.services.traces import TraceNotFound
@@ -840,3 +842,49 @@ async def test_removing_a_source_notifies_each_workflow_once_across_default_and_
     with pytest.raises(RefinementRefused) as round_disconnected:
         await refinement_jobs._kept(store, pinned)
     assert round_disconnected.value.code == "disconnected"
+
+
+async def test_linking_repository_to_deleting_lane_returns_409(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Open lane removal blocks lane repository links while workflow links stay open."""
+    store = Store(
+        _workflow(WORKFLOW, OWNER),
+        _source(SOURCE, OWNER, "acme/evals"),
+        DataRemoval(
+            removal_id=UUID(int=96),
+            scope="lane",
+            owner_id=OWNER.user_id,
+            workflow_id=WORKFLOW,
+            lane="mac",
+            remove_at=NOW,
+            attempts=0,
+            created_at=NOW,
+        ),
+    )
+
+    async def notify(_session: Any, folder_id: UUID) -> None:
+        """Record the trace-folder notice without evaluating pg_notify SQL."""
+        store.log.append(("notice", folder_id))
+
+    monkeypatch.setattr(workflow_repositories, "notify_trace_folder", notify)
+    app = FastAPI()
+    app.include_router(workflows.router)
+    app.state.api_settings = ApiSettings(
+        _env_file=None, refinement_service_url=SERVICE_URL
+    )
+    app.dependency_overrides[deps.get_current_user] = lambda: OWNER
+    app.dependency_overrides[deps.get_session] = lambda: store
+    body = {"source_id": str(SOURCE), "folder": "apps/mac"}
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        blocked = await client.put(
+            f"/workflows/{WORKFLOW}/repository", params={"lane": "mac"}, json=body
+        )
+        assert (blocked.status_code, blocked.json()) == (409, {"detail": LANE_DELETING})
+        wf_ok = await client.put(f"/workflows/{WORKFLOW}/repository", json=body)
+        other_ok = await client.put(
+            f"/workflows/{WORKFLOW}/repository", params={"lane": "linux"}, json=body
+        )
+        assert (wf_ok.status_code, other_ok.status_code) == (200, 200)
