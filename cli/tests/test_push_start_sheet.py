@@ -119,7 +119,7 @@ def test_the_launcher_line_is_added_for_a_script_the_server_never_saw(
     (tmp_path / "outer" / "start.sh").write_text("#!/bin/sh\n")
     (added,) = _push.with_launcher(_LINES, task)[len(_LINES) :]
     assert added["text"].startswith("A launch does not run `start.sh`.")
-    assert "environment/docker-compose.yaml" in added["fix"]
+    assert 'launcher = "package"' in added["fix"]
     assert _push.with_launcher([*_LINES, added], task) == [*_LINES, added]
 
     (tmp_path / "outer" / "start.sh").rename(task / "start.sh")
