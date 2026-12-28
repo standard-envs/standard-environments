@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1786-archive-prefetch-deflate1"
+  at: "2026-12-28T23:48:43.864818Z"
+  kind: reread
+  status: pass
+  method: "Read the Downloading a workflow section against the shared archive prefetch iterator, both archive generators and responses, zip_stream.zipped, the GCS read implementation and archive tests. The rest of the note was not reread."
+  details: "The shared GCS lookahead is 16 chunks, and workflow and single-run ZIPs use DEFLATE level 1."

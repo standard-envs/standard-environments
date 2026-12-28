@@ -2406,7 +2406,8 @@ refinement as one zip (STA-1772 skips covered `live/` raw step batches):
   A trace ZIP member up to 2 MiB takes one media GET. A larger member takes 1 MiB ranges
   through the listed size, with a shorter last range when needed. Each request checks the
   listed generation. The ZIP writer consumes the reads in listing order and starts up to
-  four chunks ahead. Closing the response cancels queued reads and waits for started ones.
+  16 chunks ahead. Closing the response cancels queued reads and waits for started ones.
+  Workflow and single-run ZIPs use DEFLATE level 1.
   The archive test compares complete ZIP bytes and checks each object's range and generation
   requests independently of when the storage workers reach the fixture.
 - **Whole or broken off.** A missing file, an uploaded trace that isn't its stored size, an unsafe
