@@ -1747,10 +1747,11 @@ def test_sandbox_tracing_guide_explains_routing_and_links():
         "SE_WORKFLOW_LANE",
         "SE_WORKFLOW_RUN",
         "SE_WORKFLOW_SEAT",
-        "launcher owns",
-        "setup's workflow",
-        "valid web origin",
-        "existing run keeps its link",
+        "The requested workflow is used when it is live and the launcher owns it; "
+        "otherwise the setup's workflow is used if it is available.",
+        "If neither workflow is available, the server refuses the trace.",
+        "When a first batch creates a run, a valid web origin gives it a link "
+        "to the sandbox; an existing run keeps its link.",
         "host image",
     ):
         assert term in text

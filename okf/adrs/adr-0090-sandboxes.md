@@ -247,7 +247,8 @@ traces without creating an empty run at launch. A first batch creating a run lin
 the sandbox when the web origin is valid; a batch joining an existing run leaves its link
 unchanged. The sent lane, run and seat follow normal upload rules, and different lane or
 run names make separate runs. The requested workflow is used when live and owned by the
-launcher; otherwise the live setup workflow is used. Sandboxes without a setup do not trace.
+launcher; otherwise the live setup workflow is used. If neither is available, the server
+refuses the trace. Sandboxes without a setup do not trace.
 
 The guest reads the project's `.se/workflow.json` and supports `SE_WORKFLOW_ID`,
 `SE_WORKFLOW_LANE`, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_SEAT` under normal tracing rules.
