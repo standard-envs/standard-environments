@@ -137,6 +137,7 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
+from ge_api.services.task_launcher import group_as_its_tasks_run
 from ge_api.services.team_submission import (
     ChildSandbox,
     TeamLaunch,
@@ -663,6 +664,8 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
+    with http_refusals():
+        body = await group_as_its_tasks_run(session, principal, services.storage, body)
     if body.run.team_lineup is not None or body.run.start_sh is not None:
         # An unready lane refuses here: a refresh may fetch a release feed and commit.
         with http_refusals():

@@ -31,12 +31,13 @@ from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_by
 from ge_cli_core.harbor.task_identity import qualified_upload_toml
 from ge_cli_core.job_history import history_member, job_trials
 from ge_cli_core.repo_manifest import (
-    LAUNCHER_LINE,
+    LAUNCHER_HEADING,
     MANIFEST_NAMES,
     MAX_MANIFEST_BYTES,
     ManifestInvalid,
     RepoManifest,
     WorkflowManifest,
+    launcher_line,
     package_names,
     package_version,
     parse_manifest,
@@ -634,13 +635,17 @@ def with_launcher(lines: list[dict[str, Any]], task_dir: Path) -> list[dict[str,
     """*lines*, plus the launcher's for a `start.sh` in or beside *task_dir*: a push
     sends neither, so the server cannot say it."""
     root = task_dir.resolve()
-    said = any(line["heading"] == LAUNCHER_LINE["heading"] for line in lines)
+    said = any(line["heading"] == LAUNCHER_HEADING for line in lines)
     # Review finding shown invalid (look in `team/launcher` too): only a stored version
     # has that folder. On disk a package keeps `start.sh` beside `task/`, and
     # `restore_package` puts a pulled one back so.
     if said or not any((at / "start.sh").is_file() for at in (root, root.parent)):
         return lines
-    return [*lines, dict(LAUNCHER_LINE)]
+    try:
+        raw = tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raw = {}
+    return [*lines, launcher_line(raw)]
 
 
 def skill_folders(skills_dir: Path) -> list[Path]:

@@ -29,6 +29,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Response, status
+from pydantic import ValidationError
 
 from ge_api.async_tasks import await_without_cancelling
 from ge_api.db.tables import (
@@ -117,6 +118,7 @@ from ge_api.services.skill_overlays import (
     launch_overlay_record,
 )
 from ge_api.services.task_access import QueryViewer, runnable_to, visible_to
+from ge_api.services.task_launcher import asks_for_its_team, job_as_its_task_runs
 from ge_api.services.team_submission import (
     ChildSandbox,
     TeamLaunch,
@@ -346,6 +348,17 @@ async def create_job(
     image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
     """Queue a task executable by the caller, or their own pinned draft revision."""
+    if body.task_id is not None and asks_for_its_team(body):
+        own = await _submitted_subject(session, principal, body)
+        try:
+            body = await job_as_its_task_runs(
+                services.storage, body, own.archive_digest
+            )
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=exc.errors()[0]["msg"],
+            ) from exc
     if body.team_lineup is not None:
         runner = services.settings.runner
         lane = body.sandbox.provider if body.sandbox else runner.environment.value

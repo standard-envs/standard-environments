@@ -35,11 +35,16 @@ from ge_api.services.sandbox import (
     _approved_sources,
     local_only_image_reason,
 )
-from ge_api.services.task_runtime import _has_team, inspect_image_references
+from ge_api.services.task_runtime import inspect_image_references
 from ge_api.services.team_submission import unusable_team_fields
 from ge_cli_core.harbor.task_identity import qualified_upload_toml
 from ge_cli_core.models.job_env import JOB_ENV_SELECTOR_NAMES
-from ge_cli_core.repo_manifest import LAUNCHER, LAUNCHER_LINE
+from ge_cli_core.repo_manifest import (
+    LAUNCHER,
+    has_team,
+    launcher_line,
+    task_launcher,
+)
 from ge_cli_core.task_layout import feeds_verifier, step_verifier_separate
 from ge_core.bundle import LegacyTarballBundle, admission_view, named_files
 from ge_core.gcp_batch.runner import _resolve_compose_image_interpolation
@@ -236,15 +241,18 @@ def _read(root: TaskPath, *, uploader_id: str | None = None) -> _Files:
         config = TaskConfig.model_validate(raw)
     except ValueError as exc:
         lines = [_line(CONTAINERS, "Harbor cannot read task.toml.", _where(exc))]
-        return _Files(lines + _launcher(launcher), [], [], None)
+        return _Files(lines, [], [], None)
     services = _services(root)
     images, local_images, sources = _images(root, config)
     grader = config.verifier.environment
     return _Files(
         [
             *_containers(root, config, services, sources),
-            *_before_agents(config, launcher),
-            *_launcher(launcher),
+            *_before_agents(
+                config,
+                launcher and task_launcher(raw, holds_start_sh=True) != "package",
+            ),
+            *([_line(**launcher_line(raw))] if launcher else []),
             *_agents(raw),
             *images,
         ],
@@ -439,11 +447,6 @@ def _before_agents(config: TaskConfig, launcher: bool) -> list[StartLine]:
     return [_line(BEFORE_AGENTS, text, fix if launcher else None)]
 
 
-def _launcher(present: bool) -> list[StartLine]:
-    """Say who can run a launcher script, and where its work goes otherwise."""
-    return [_line(**LAUNCHER_LINE)] if present else []
-
-
 def _agents(raw: dict[str, Any]) -> list[StartLine]:
     """Who starts and when; a member's prompt and command are never printed."""
     limit = declared_task(raw).agent_sec
@@ -452,7 +455,7 @@ def _agents(raw: dict[str, Any]) -> list[StartLine]:
         stop = f" The steps' agent time limits add up to {limit:g} s."
     elif limit:
         stop = f" They are stopped after {limit:g} s ([agent].timeout_sec)."
-    if not _has_team(raw):
+    if not has_team(raw):
         return [_line(AGENTS, "One agent, picked at launch." + stop)]
     try:
         team = authored_workflow(raw["metadata"]["team"])

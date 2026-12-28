@@ -43,7 +43,7 @@ from ge_cli_core.models.job_env import (
     with_default_judge_effort,
 )
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelSurface
-from ge_cli_core.repo_manifest import LAUNCHER
+from ge_cli_core.repo_manifest import LAUNCHER, task_launcher
 from ge_cli_core.team import workflow
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyContractError,
@@ -356,6 +356,15 @@ async def _can_site_grade(
     return not bool(kwargs.get(GRADED_IN_PLACE))
 
 
+def _runs_start_sh(task_toml: bytes) -> bool:
+    """Whether a version that holds a start.sh is launched by it."""
+    try:
+        raw = tomllib.loads(task_toml.decode())
+    except ValueError:
+        return False
+    return task_launcher(raw, holds_start_sh=True) == "package"
+
+
 async def read_start_env(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -399,10 +408,10 @@ async def read_start_env(
         TooLarge,
     ) as exc:
         raise TaskTreeUnavailable("task bundle is unavailable") from exc
-    if START_SH_PATH not in files:
+    raw_toml = files.get(_TASK, b"")
+    if START_SH_PATH not in files or not _runs_start_sh(raw_toml):
         raise TaskTreeNotFound(f"no start.sh to run for task {task_id}")
     example = b"\n".join(files[path] for path in ENV_EXAMPLES if path in files)
-    raw_toml = files.get(_TASK, b"")
     gateway_seats = (
         declared_gateway_seats(files)
         if gateway_available and launcher_gateway_origin(settings)
