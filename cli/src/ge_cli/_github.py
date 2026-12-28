@@ -29,6 +29,13 @@ app.add_typer(pr, name="pr")
 
 _MOUNT = "/run/se-github"
 _FILE = "SE_GITHUB_GRANT_FILE"
+_SourceOption = Annotated[
+    UUID | None,
+    typer.Option("--source", metavar="UUID", help="Connected repository source_id."),
+]
+_DockerSecretOption = Annotated[
+    str | None, typer.Option("--secret", help="Saved GitHub key.")
+]
 _HELPER = """#!/bin/sh
 [ "$1" = get ] || exit 0
 while IFS='=' read -r key value && [ -n "$key" ]; do
@@ -83,13 +90,23 @@ def _check(repo: str, site: str) -> None:
 
 
 @contextmanager
-def _grant(repo: str, secret: str, write: bool) -> Iterator[tuple[str, str]]:
-    """Issue a single-repository grant and revoke it with the same host login."""
+def _grant(
+    repo: str,
+    secret: str | None,
+    write: bool,
+    source: UUID | None = None,
+) -> Iterator[tuple[str, str]]:
+    """Issue a single-repository grant for a saved key or connection and revoke it."""
     login = _push.load_login()
     site = login.page_link("")
     _check(repo, site)
     endpoint = f"{login.url}/github-grants"
-    payload = {"repo": repo, "secret": secret, "scope": "write" if write else "read"}
+    payload = {"repo": repo, "scope": "write" if write else "read"}
+    if source is not None:
+        payload["source_id"] = str(source)
+    else:
+        assert secret is not None
+        payload["secret"] = secret
     with _cleanup_on_signal() as cleanup, _push.client() as client:
         grant_id = None
         try:
@@ -183,19 +200,24 @@ def _run_docker(args: list[str], children: ExitStack) -> int:
 def docker(
     command: Annotated[list[str], typer.Argument(metavar="IMAGE COMMAND...")],
     repo: str = typer.Option(..., "--repo", metavar="OWNER/REPO"),
-    secret: str = typer.Option(..., "--secret"),
+    source: _SourceOption = None,
+    secret: _DockerSecretOption = None,
     push: bool = typer.Option(False, "--push", help="Allow pushes and pull requests."),
 ) -> None:
     """Run a local Linux container with delegated Git access. Put -- before IMAGE."""
     if len(command) < 2 or command[0].startswith("-"):
         raise typer.BadParameter("Supply -- IMAGE COMMAND...")
+    if source is not None and secret is not None:
+        raise typer.BadParameter("Use --source or --secret, not both.")
+    if source is None and secret is None:
+        raise typer.BadParameter("Supply --secret NAME or --source UUID.")
     cache = Path.home() / ".cache" / "general-environments" / "tmp"
     with _errors():
         cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (
         _errors(),
         ExitStack() as children,
-        _grant(repo, secret, push) as (site, token),
+        _grant(repo, secret, push, source=source) as (site, token),
         tempfile.TemporaryDirectory(prefix="se-github-", dir=cache) as directory,
     ):
         folder = Path(directory)
@@ -224,19 +246,20 @@ def docker(
 
 
 @contextmanager
-def _pr_grant(repo: str, secret: str) -> Iterator[tuple[str, str]]:
+def _pr_grant(repo: str, secret: str, source: UUID | None) -> Iterator[tuple[str, str]]:
     """Prefer an existing mounted grant without reading the host login."""
     if _FILE in os.environ:
         site = os.environ["SE_GITHUB_SITE"]
         _check(repo, site)
         yield site, Path(os.environ[_FILE]).read_text().strip()
     else:
-        with _grant(repo, secret, True) as grant:
+        with _grant(repo, secret, True, source=source) as grant:
             yield grant
 
 
 @pr.command()
 def create(
+    ctx: typer.Context,
     repo: str = typer.Option(..., "--repo", metavar="OWNER/REPO"),
     title: str = typer.Option(..., "--title"),
     head: str = typer.Option(..., "--head"),
@@ -246,9 +269,21 @@ def create(
     secret: str = typer.Option(
         "GITHUB", "--secret", help="Saved key to use on the host."
     ),
+    source: _SourceOption = None,
 ) -> None:
     """Open a pull request between two branches in the same repository."""
-    with _errors(), _pr_grant(repo, secret) as (site, token), _push.client() as client:
+    secret_from = ctx.get_parameter_source("secret")
+    if (
+        source is not None
+        and secret_from is not None
+        and secret_from.name == "COMMANDLINE"
+    ):
+        raise typer.BadParameter("Use --source or --secret, not both.")
+    with (
+        _errors(),
+        _pr_grant(repo, secret, source) as (site, token),
+        _push.client() as client,
+    ):
         response = client.post(
             f"{site}/api/github-git/{repo.lower()}/pulls",
             headers={"Authorization": f"Bearer {token}"},

@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0085-app-write-token.md"
+  by: "deepseek/sta-1187-a3-cli-github-app-selection"
+  at: "2026-12-28T01:09:01.822307Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ADR and architecture passages against cli/src/ge_cli/_github.py and cli/src/ge_cli/_sandbox.py at this head and the public App token permissions in github_app.py and repo_sources.py; checked CLI help and the stubbed local HTTP proof. Live hosted integration and the in-review hosted API branch were not run."
+  details: "Documented the optional personal connected-repository opt-in for sandboxes and local Docker grants, read/write scope, no workflows write, and per-request token revocation."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "deepseek/sta-1187-a3-cli-github-app-selection"
+  at: "2026-12-28T01:09:01.822307Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ADR and architecture passages against cli/src/ge_cli/_github.py and cli/src/ge_cli/_sandbox.py at this head and the public App token permissions in github_app.py and repo_sources.py; checked CLI help and the stubbed local HTTP proof. Live hosted integration and the in-review hosted API branch were not run."
+  details: "Documented the optional personal connected-repository opt-in for sandboxes and local Docker grants, read/write scope, no workflows write, and per-request token revocation."
+- note: "okf/adrs/adr-0107-local-docker-github.md"
+  by: "deepseek/sta-1187-a3-cli-github-app-selection"
+  at: "2026-12-28T01:09:01.822307Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ADR and architecture passages against cli/src/ge_cli/_github.py and cli/src/ge_cli/_sandbox.py at this head and the public App token permissions in github_app.py and repo_sources.py; checked CLI help and the stubbed local HTTP proof. Live hosted integration and the in-review hosted API branch were not run."
+  details: "Documented the optional personal connected-repository opt-in for sandboxes and local Docker grants, read/write scope, no workflows write, and per-request token revocation."
+- note: "okf/architectures/repo-sources.md"
+  by: "deepseek/sta-1187-a3-cli-github-app-selection"
+  at: "2026-12-28T01:09:01.822307Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ADR and architecture passages against cli/src/ge_cli/_github.py and cli/src/ge_cli/_sandbox.py at this head and the public App token permissions in github_app.py and repo_sources.py; checked CLI help and the stubbed local HTTP proof. Live hosted integration and the in-review hosted API branch were not run."
+  details: "Documented the optional personal connected-repository opt-in for sandboxes and local Docker grants, read/write scope, no workflows write, and per-request token revocation."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/sta-1187-a3-cli-github-app-selection"
+  at: "2026-12-28T01:09:01.822307Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ADR and architecture passages against cli/src/ge_cli/_github.py and cli/src/ge_cli/_sandbox.py at this head and the public App token permissions in github_app.py and repo_sources.py; checked CLI help and the stubbed local HTTP proof. Live hosted integration and the in-review hosted API branch were not run."
+  details: "Documented the optional personal connected-repository opt-in for sandboxes and local Docker grants, read/write scope, no workflows write, and per-request token revocation."
