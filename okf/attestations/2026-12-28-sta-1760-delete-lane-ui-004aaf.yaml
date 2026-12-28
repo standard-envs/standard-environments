@@ -3,7 +3,7 @@
   at: "2026-12-28T02:03:49.548603Z"
   kind: reread
   status: pass
-  method: "Read the edited lines 64-65, 88-89 and 993 at this head against web/src/components/workflow-lane-delete.tsx:1-157, web/src/components/workflow-lane-row.tsx:110-209, web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx:45-115, web/src/data/workflow-runs-client.ts:245-270, and trace-data.md:2184-2203; other sections not re-read."
+  method: "Read the edited lines 64-65, 88-89 and 993 at this head against web/src/components/workflow-lane-delete.tsx:1-156, web/src/components/workflow-lane-row.tsx:110-209, web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx:45-115, web/src/data/workflow-runs-client.ts:245-270, and trace-data.md:2184-2203; other sections not re-read."
   details: "Documented owner-only lane delete menu, confirmation, DELETE call, cache updates, disabled controls, error alert, service-only/refinement-off lanes, and added the new component/test resources."
 - note: "okf/architectures/rest-inventory.md"
   by: "agent9/sta-1760-delete-lane-ui"
@@ -17,7 +17,7 @@
   at: "2026-12-28T02:03:52.943057Z"
   kind: reread
   status: pass
-  method: "Read okf/architectures/docs-authoring.md lines 340-343 at this head against services/api/src/ge_api/docs_seed/tasks.json line 97 and web/src/components/workflow-lane-delete.tsx:32-157, web/src/components/workflow-lane-row.tsx:144-208, and web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx:71-115; other sections not re-read."
+  method: "Read okf/architectures/docs-authoring.md lines 340-343 at this head against services/api/src/ge_api/docs_seed/tasks.json line 97 and web/src/components/workflow-lane-delete.tsx:32-156, web/src/components/workflow-lane-row.tsx:144-208, and web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx:71-115; other sections not re-read."
   details: "Recorded the new tasks-agent-traces-workflow-lane-delete-p guide paragraph."
 - note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
   by: "agent9/sta-1760-delete-lane-ui"

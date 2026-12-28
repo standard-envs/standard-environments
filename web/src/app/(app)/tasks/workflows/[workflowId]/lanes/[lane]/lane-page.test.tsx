@@ -1400,6 +1400,7 @@ it("lets the owner delete the lane from its header and returns to the workflow",
 
   await waitFor(() => expect(made.deleted).toEqual([`/api/ge/workflows/${WF}/lanes?lane=control-plane`]));
   await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
+  expect(screen.getByText("Deleting…")).toBeInTheDocument();
   expect(fetchRuns).toHaveBeenCalledTimes(1);
   expect(client.getQueryData(runsApi.workflowKeys.runs(USER, WF, "control-plane"))).toBeUndefined();
 });

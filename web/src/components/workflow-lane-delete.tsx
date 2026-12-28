@@ -68,7 +68,6 @@ export function useWorkflowLaneDeletion(
           queryClient.invalidateQueries({ queryKey: traceKeys.folder(userId, workflowId), refetchType: "none" }),
           queryClient.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId), refetchType: "none" }),
         ]);
-        setDeleting(false);
         return;
       }
       dropRuns();
