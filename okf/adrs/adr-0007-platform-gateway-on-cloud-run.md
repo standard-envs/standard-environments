@@ -89,9 +89,11 @@ and the platform must refuse, loudly, a lane it cannot serve.
    Plus, the API default, refuses shared-core tiers and costs an order of
    magnitude more.
 3. **Digest-pinned image, mirrored.** Cloud Run pulls only from Artifact
-   Registry, so `ghcr.io/berriai/litellm-database` is mirrored into the `ge`
+   Registry, so `ghcr.io/berriai/litellm` (`litellm-database` before v1.112.9, for which upstream
+   publishes no such image) is mirrored into the `ge`
    repository and referenced by its Artifact Registry digest, at the same version
-   as `infra/litellm/pyproject.toml` (v1.97.0 at this decision, v1.100.4 from 2026-10-12, v1.109.0 since 2026-11-21).
+   as `infra/litellm/pyproject.toml` (v1.97.0 at this decision, v1.100.4 from 2026-10-12, v1.109.0 from 2026-11-21,
+   v1.112.9 since 2026-12-28).
    Since STA-382 (extended in `F-litellm-pydantic-cves`) the gateway runs `litellm-proxy`,
    that mirror with FastAPI and Pydantic (`pydantic`, `pydantic-core`, `typing-inspection`,
    `typing-extensions`) replaced by the versions `infra/litellm/uv.lock` locks

@@ -164,6 +164,7 @@ def _logging_payload():
         utils = types.ModuleType("litellm.proxy.utils")
         utils.hash_token = lambda token: hashlib.sha256(token.encode()).hexdigest()  # type: ignore[attr-defined]
         utils.PrismaClient = object  # type: ignore[attr-defined]
+        utils.query_raw_within_statement_timeout = None  # type: ignore[attr-defined]
         sys.modules.setdefault("litellm.proxy.utils", utils)
         from litellm.proxy.spend_tracking.spend_tracking_utils import (  # noqa: PLC0415
             get_logging_payload,

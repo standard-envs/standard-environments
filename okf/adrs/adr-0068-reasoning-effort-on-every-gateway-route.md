@@ -63,7 +63,7 @@ own-key route showed "This harness cannot set reasoning effort on the selected r
 
 Gateway effort (#896, 2026-10-13) listed `("openrouter",)` because OpenRouter was then the only
 gateway provider. DeepSeek, Gradiated, CheaperInference and the own-key OpenAI and Anthropic rows
-came later and never joined the list. The pinned LiteLLM (1.109.0) already carries the level
+came later and never joined the list. LiteLLM 1.109.0, pinned at the time, already carried the level
 upstream on each of those routes (local echo probe, 2026-12-19): `deepseek/` sends
 `reasoning_effort` with `thinking: enabled`, `openai/` passes `reasoning_effort` and Responses
 `reasoning.effort` as sent, and `anthropic/` sets a thinking budget or `output_config.effort`.

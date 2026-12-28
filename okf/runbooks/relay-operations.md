@@ -114,7 +114,7 @@ but registers nothing and the run surface offers none.
   but imports `fastapi.dependencies.utils.get_flat_dependant`, which newer
   FastAPI releases removed: `0.141.1` fails at import, `0.136.3` runs
   (observed 2026-09-02). A proxy on 1.97.0 must pin a FastAPI that still ships that
-  symbol. LiteLLM 1.109.0 imports `proxy_server` under 0.163.2, the version
+  symbol. LiteLLM 1.112.9 imports `proxy_server` under 0.163.2, the version
   `infra/litellm/uv.lock` locks (GHSA-f56c-v883-vx8r) and the production proxy image
   installs over upstream's 0.136.3 (`images/litellm-proxy/`, STA-382).
 - Each registered model is a deployment named by its alias with

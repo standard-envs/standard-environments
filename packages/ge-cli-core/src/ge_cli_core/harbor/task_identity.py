@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
+import string
 import tomllib
 
-_IDENTITY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*")
+_NAME_CHARACTERS = frozenset(string.ascii_letters + string.digits + "._-")
 _TOML_TOKEN = re.compile(
     r"#[^\r\n]*|(?P<assignment>=[ \t]*)?(?P<string>"
     r'"""(?:\\[\s\S]|"(?!"")|[^"\\])*"{3,5}'
@@ -15,9 +16,15 @@ _TOML_TOKEN = re.compile(
 )
 
 
+def _is_name(part: str) -> bool:
+    """Whether *part* starts with a letter or digit and holds only name characters."""
+    return part[:1].isalnum() and _NAME_CHARACTERS.issuperset(part)
+
+
 def validate_task_identity(qualified: str) -> None:
     """Require Harbor's package name syntax."""
-    if not _IDENTITY.fullmatch(qualified) or ".." in qualified:
+    org, _, name = qualified.partition("/")
+    if not (_is_name(org) and _is_name(name)) or ".." in qualified:
         raise ValueError(
             "task identity must be Harbor's org/name shape using letters, digits, "
             "hyphens, underscores, and dots, without '..'"

@@ -131,14 +131,16 @@ def _module_version(package: str) -> str | None:
 
 
 def _check_after(want: dict[str, str]) -> str | None:
-    """Verify orjson is gone and every overlaid package's dist-info, deps, versions, and
-    OpenAPI."""
+    """Verify orjson is absent and every overlaid package's dist-info, deps, versions,
+    and OpenAPI."""
     versions = {
         str(canonicalize_name(dist.metadata["Name"])): dist.version
         for dist in metadata.distributions()
     }
     if "orjson" in versions:
-        return f"orjson {versions['orjson']} is still installed beside its stand-in"
+        return (
+            f"orjson {versions['orjson']} is installed; no release fixes its advisories"
+        )
     unmet: list[str] = []
     for package in want:
         unmet.extend(requirement_problems(metadata.requires(package) or [], versions))

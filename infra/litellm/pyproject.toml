@@ -4,8 +4,8 @@ version = "0.1.0"
 requires-python = ">=3.12,<3.14"
 dependencies = [
     "fastapi==0.163.2",
-    # Dave waived the 14-day rule for LiteLLM 1.109.0 on 2026-11-20 at 23:30 UTC.
-    "litellm[proxy]==1.109.0",
+    # Security release; the principal approved its age exception on 2026-12-28.
+    "litellm[proxy]==1.112.9",
     "prisma==0.15.0",
     # GHSA-3r8g-cqwr-jr29, GHSA-qpmf-fgh3-ff25: fixed in 2.14.2; 2.14.4 drops jiter 0.18.0.
     "pydantic==2.14.4",
@@ -17,8 +17,12 @@ package = false
 exclude-newer = "2 weeks"
 
 [tool.uv.exclude-newer-package]
-# Dave approved the 1.109.0 age exception on 2026-11-20 for the provider fix (#1894).
-litellm = "2026-11-11T00:54:00Z"
+# GHSA-6g5v-v6mm-qqfv, GHSA-pr9m-xfj5-j534 (Critical) and more; principal approved 1.112.9 on 2026-12-28.
+litellm = "2026-12-18T03:45:00Z"
+# litellm 1.112.9's proxy extra pins these three exactly, from the same upstream release job.
+litellm-enterprise = "2026-12-17T02:25:00Z"
+litellm-proxy = "2026-12-18T03:45:00Z"
+litellm-proxy-extras = "2026-12-17T02:25:00Z"
 # Aikido 48897217; principal approved a fixed security-release cutoff.
 oauthlib = "2026-10-31T09:53:00Z"
 # GHSA-6q48-6c7w-9gw2 (Critical, eMudhra/emSign keys); principal approved 2026.10.19 on 2026-10-23.

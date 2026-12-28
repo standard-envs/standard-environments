@@ -131,7 +131,8 @@ Remove the stand-in once orjson ships a fixed release that is 14 days old.
 | pillow 13.0.0 | 3 (GHSA-rr9w-vmjp-9cg9, moderate) | No fixed release. The advisory is about `ImageMath`, which nothing in this repo calls. |
 | diskcache 5.6.3 | 1 (GHSA-w8v5-vhqr-4h9v, moderate) | 5.6.4 was published 2026-12-15 and reaches 14 days on 2026-12-29. |
 
-The orjson alerts stay open because GitHub reads the locks: `infra/litellm/uv.lock` still installs orjson for a development proxy, and in the root `uv.lock` langsmith, dspy and langgraph-sdk import it.
+Both locks dropped orjson on 2026-12-28 ([dependabot-2026-12-28](dependabot-2026-12-28.md)).
+Until then the orjson alerts stayed open because GitHub reads the locks: `infra/litellm/uv.lock` still installs orjson for a development proxy, and in the root `uv.lock` langsmith, dspy and langgraph-sdk import it.
 
 ## Deployment boundary
 

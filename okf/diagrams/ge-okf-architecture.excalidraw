@@ -1612,13 +1612,13 @@
       "backgroundColor": "transparent",
       "roughness": 0,
       "opacity": 100,
-      "text": "CLOUD RUN · ge-litellm-<env> · LiteLLM 1.109.0\nits own key store; IAM-only control plane\npublic facade at gateway.standardenvs.com\njob keys and SE keys (ge-sk-…) call models here",
+      "text": "CLOUD RUN · ge-litellm-<env> · LiteLLM 1.112.9\nits own key store; IAM-only control plane\npublic facade at gateway.standardenvs.com\njob keys and SE keys (ge-sk-…) call models here",
       "fontSize": 13,
       "fontFamily": 3,
       "textAlign": "center",
       "verticalAlign": "middle",
       "containerId": "w_s3",
-      "originalText": "CLOUD RUN · ge-litellm-<env> · LiteLLM 1.109.0\nits own key store; IAM-only control plane\npublic facade at gateway.standardenvs.com\njob keys and SE keys (ge-sk-…) call models here",
+      "originalText": "CLOUD RUN · ge-litellm-<env> · LiteLLM 1.112.9\nits own key store; IAM-only control plane\npublic facade at gateway.standardenvs.com\njob keys and SE keys (ge-sk-…) call models here",
       "lineHeight": 1.25
     },
     {
@@ -6009,13 +6009,13 @@
       "backgroundColor": "transparent",
       "roughness": 0,
       "opacity": 100,
-      "text": "PLATFORM GATEWAY · LiteLLM 1.109.0 on Cloud Run (ge-litellm-<env>), image pinned by digest\nits own Cloud SQL key store: virtual keys (no budget cap), spend, registered models, one entry per login and model\na job key per gateway route · native routes use the vault credential · the provider that served each call is recorded\ncatalog sync: CheaperInference every 6 h, OpenRouter by hand · each owned call kept as a gzipped record in GCS",
+      "text": "PLATFORM GATEWAY · LiteLLM 1.112.9 on Cloud Run (ge-litellm-<env>), image pinned by digest\nits own Cloud SQL key store: virtual keys (no budget cap), spend, registered models, one entry per login and model\na job key per gateway route · native routes use the vault credential · the provider that served each call is recorded\ncatalog sync: CheaperInference every 6 h, OpenRouter by hand · each owned call kept as a gzipped record in GCS",
       "fontSize": 14,
       "fontFamily": 3,
       "textAlign": "center",
       "verticalAlign": "middle",
       "containerId": "m_g",
-      "originalText": "PLATFORM GATEWAY · LiteLLM 1.109.0 on Cloud Run (ge-litellm-<env>), image pinned by digest\nits own Cloud SQL key store: virtual keys (no budget cap), spend, registered models, one entry per login and model\na job key per gateway route · native routes use the vault credential · the provider that served each call is recorded\ncatalog sync: CheaperInference every 6 h, OpenRouter by hand · each owned call kept as a gzipped record in GCS",
+      "originalText": "PLATFORM GATEWAY · LiteLLM 1.112.9 on Cloud Run (ge-litellm-<env>), image pinned by digest\nits own Cloud SQL key store: virtual keys (no budget cap), spend, registered models, one entry per login and model\na job key per gateway route · native routes use the vault credential · the provider that served each call is recorded\ncatalog sync: CheaperInference every 6 h, OpenRouter by hand · each owned call kept as a gzipped record in GCS",
       "lineHeight": 1.25
     },
     {

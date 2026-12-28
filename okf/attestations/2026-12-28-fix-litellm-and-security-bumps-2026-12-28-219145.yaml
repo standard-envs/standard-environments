@@ -1,0 +1,112 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:41.811210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for setup-node, its old commit and 7.1.0, the only lines changed in the workflows; no match. The notes were not re-read."
+  details: "actions/setup-node 7.1.0 to 7.2.0; no text change."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:41.811210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for setup-node, its old commit and 7.1.0, the only lines changed in the workflows; no match. The notes were not re-read."
+  details: "actions/setup-node 7.1.0 to 7.2.0; no text change."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:41.811210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for setup-node, its old commit and 7.1.0, the only lines changed in the workflows; no match. The notes were not re-read."
+  details: "actions/setup-node 7.1.0 to 7.2.0; no text change."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:41.811210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for setup-node, its old commit and 7.1.0, the only lines changed in the workflows; no match. The notes were not re-read."
+  details: "actions/setup-node 7.1.0 to 7.2.0; no text change."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:41.811210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for setup-node, its old commit and 7.1.0, the only lines changed in the workflows; no match. The notes were not re-read."
+  details: "actions/setup-node 7.1.0 to 7.2.0; no text change."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:41.811210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for setup-node, its old commit and 7.1.0, the only lines changed in the workflows; no match. The notes were not re-read."
+  details: "actions/setup-node 7.1.0 to 7.2.0; no text change."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:43.468435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for orjson, stand_in and litellm-proxy; the one match says the pin test runs for a change to images/litellm-proxy/, which still holds. The notes were not re-read."
+  details: "One deleted file leaves the test's path list; no text change."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:45.488515Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for litellm-database, 1.109.0, litellm_image and the old base digest, from the one changed row of infra/gcpbatch/README.md; no match. The notes were not re-read."
+  details: "The gateway image row names the 1.112.9 base; no text change."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:45.488515Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for litellm-database, 1.109.0, litellm_image and the old base digest, from the one changed row of infra/gcpbatch/README.md; no match. The notes were not re-read."
+  details: "The gateway image row names the 1.112.9 base; no text change."
+- note: "okf/adrs/adr-0106-default-task-names-on-upload.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:48.011370Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for task_identity, _IDENTITY, validate_task_identity, org/name and fullmatch; the matches name the file and the org/name form, which still hold. The notes were not re-read."
+  details: "The name check is rewritten without a regular expression and accepts the same names; no text change."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:50.165553Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for orjson and meteorjson, the only dependency added to packages/ge-core/pyproject.toml; no match. The notes were not re-read."
+  details: "ge-core installs meteorjson in orjson's place; the Harbor pin did not move."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:50.165553Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for orjson and meteorjson, the only dependency added to packages/ge-core/pyproject.toml; no match. The notes were not re-read."
+  details: "ge-core installs meteorjson in orjson's place; the Harbor pin did not move."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:52.263728Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for orjson, exclude-dependencies, exclude-newer and litellm; the matches describe the cutoff table and lock files, which still hold. The notes were not re-read."
+  details: "LiteLLM 1.112.9 cutoff, and orjson kept out with exclude-dependencies; no text change."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:52.263728Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for orjson, exclude-dependencies, exclude-newer and litellm; the matches describe the cutoff table and lock files, which still hold. The notes were not re-read."
+  details: "LiteLLM 1.112.9 cutoff, and orjson kept out with exclude-dependencies; no text change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:54.320992Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for LiteLLM version numbers, the only line changed in services/worker/pyproject.toml. The notes were not re-read."
+  details: "LiteLLM 1.109.0 to 1.112.9; no text change."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:37:56.185951Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for setup_hosts and registry.npmjs, from the one changed test line; no match. The notes were not re-read."
+  details: "One assertion rewritten to check the same host; no text change."

@@ -9,7 +9,7 @@ cannot resolve, so every gateway-routed gcpbatch trial made zero model calls
 What it creates, all in the batch project:
 
 - Cloud Run v2 service `ge-litellm-<env>` running the digest-pinned `litellm-proxy`
-  image in the `ge` Artifact Registry repo (the mirrored `litellm-database` image with
+  image in the `ge` Artifact Registry repo (the mirrored `litellm` image with
   FastAPI, Pydantic, `pydantic-core`, `typing-inspection`, and `typing-extensions`
   replaced by `../uv.lock`'s), `--config /config/config.yaml` from
   `../config.yaml`, min 1 instance so the
@@ -108,10 +108,10 @@ Mirror a new LiteLLM version first, then point `images/litellm-proxy/Dockerfile`
 `FROM` at the mirrored digest and rebuild:
 
 ```bash
-docker pull --platform linux/amd64 ghcr.io/berriai/litellm-database:v<ver>
-docker tag ghcr.io/berriai/litellm-database:v<ver> us-east1-docker.pkg.dev/<project>/ge/litellm-database:v<ver>
-docker push us-east1-docker.pkg.dev/<project>/ge/litellm-database:v<ver>
-gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/litellm-database:v<ver> --format="value(image_summary.digest)"  # the AR digest, not the local one
+docker pull --platform linux/amd64 ghcr.io/berriai/litellm:v<ver>
+docker tag ghcr.io/berriai/litellm:v<ver> us-east1-docker.pkg.dev/<project>/ge/litellm:v<ver>
+docker push us-east1-docker.pkg.dev/<project>/ge/litellm:v<ver>
+gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/litellm:v<ver> --format="value(image_summary.digest)"  # the AR digest, not the local one
 ```
 
 The build refuses when the base's LiteLLM is not the pin (mirror the pinned tag and update

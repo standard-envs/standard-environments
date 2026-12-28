@@ -68,7 +68,7 @@ resource "google_secret_manager_secret_version" "database_url" {
 resource "google_secret_manager_secret_version" "direct_database_url" {
   secret = "projects/${var.project_id}/secrets/${google_secret_manager_secret.gateway["direct-database-url"].secret_id}"
   # LiteLLM's psycopg URL cleanup retains a socket in the authority, unlike ?host=.
-  # Review: the pinned 1.109.0 image built both indexes on socket-only Postgres;
+  # Review: the 1.109.0 image built both indexes on socket-only Postgres;
   # the principal's test rule excludes automated database-backed smoke tests.
   secret_data = "postgresql://litellm:${urlencode(random_password.db_password.result)}@${urlencode("/cloudsql/${google_sql_database_instance.litellm.connection_name}")}/litellm"
 
@@ -345,8 +345,8 @@ resource "google_cloud_run_v2_service" "gateway" {
         name  = "LITELLM_LOG"
         value = "INFO"
       }
-      # LiteLLM 1.109.0's v2 migration resolver drops `?host=` from the database URL and
-      # dials localhost:5432; the v1 resolver's Prisma keeps the socket (2026-11-30).
+      # LiteLLM's v2 migration resolver dials localhost:5432 (1.109.0) or takes `DIRECT_URL`'s
+      # socket for a hostname (1.112.9, 2026-12-28); the v1 resolver's Prisma keeps the socket.
       # Review finding declined (single-writer migrations): v1 is what 1.100.4 ran by
       # default, v2's lock cannot reach this socket, and two v1 starts queue on Prisma's
       # advisory lock in `migrate deploy`; drop the env once v2 keeps the socket.

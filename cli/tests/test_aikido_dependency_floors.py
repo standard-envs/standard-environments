@@ -64,6 +64,9 @@ SCANS = {
         ("uv.lock", "semver", "3.1.3"),
         ("uv.lock", "soupsieve", "4.0.0"),
         ("uv.lock", "wcmatch", "13.0"),
+        # GHSA-6g5v-v6mm-qqfv, GHSA-pr9m-xfj5-j534 and more: fixed in 1.112.9.
+        ("uv.lock", "litellm", "1.112.9"),
+        ("infra/litellm/uv.lock", "litellm", "1.112.9"),
     ],
 )
 def test_aikido_security_floor(lock: str, package: str, floor: str) -> None:
@@ -74,6 +77,15 @@ def test_aikido_security_floor(lock: str, package: str, floor: str) -> None:
     ]
     assert versions, f"{package} missing from {lock}"
     assert all(Version(version) >= Version(floor) for version in versions), versions
+
+
+@pytest.mark.parametrize("lock", ["uv.lock", "infra/litellm/uv.lock"])
+def test_no_python_lock_installs_orjson(lock: str) -> None:
+    """No orjson release fixes GHSA-x24x-6cph-g679; meteorjson carries the fixes."""
+    names = {
+        item["name"] for item in tomllib.loads((ROOT / lock).read_text())["package"]
+    }
+    assert "orjson" not in names and "meteorjson" in names
 
 
 def _node_locked_versions(lock: Path, package: str) -> list[str]:

@@ -91,6 +91,8 @@ dependencies = [
     "harbor-rewardkit @ git+https://github.com/standard-envs/harbor-patches@c3ed93c3f929eea97e677164ef53fa744bcdcb7b#subdirectory=packages/rewardkit",
     "httpx==0.28.1",
     "jsonschema==4.26.0",
+    # Stands in for orjson, which the root pyproject.toml keeps out of the lock.
+    "meteorjson[orjson]==3.13.0",
     "pathspec==1.1.1",
     "pydantic==2.14.4",
     "pydantic-settings==2.15.0",

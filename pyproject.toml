@@ -22,10 +22,13 @@ dependencies = [
 [tool.uv]
 package = false
 exclude-newer = "2 weeks"
+# No orjson release fixes GHSA-x24x-6cph-g679 (Critical) and three more; ge-core installs
+# `meteorjson[orjson]`, which answers `import orjson` for dspy, langsmith and langgraph-sdk.
+exclude-dependencies = ["orjson"]
 
 [tool.uv.exclude-newer-package]
-# Dave approved the 1.109.0 age exception on 2026-11-20 for the provider fix (#1894).
-litellm = "2026-11-11T00:54:00Z"
+# GHSA-6g5v-v6mm-qqfv, GHSA-pr9m-xfj5-j534 (Critical) and more; principal approved 1.112.9 on 2026-12-28.
+litellm = "2026-12-18T03:45:00Z"
 # GHSA-6q48-6c7w-9gw2 (Critical, eMudhra/emSign keys); principal approved 2026.10.19 on 2026-10-23.
 certifi = "2026-10-20T02:30:00Z"
 # GHSA-w889-685w-c8fh, GHSA-8g5g-8vmr-9782 and 38 more (Critical); principal approved 13.0.0 on 2026-10-23.

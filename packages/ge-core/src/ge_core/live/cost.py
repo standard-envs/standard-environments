@@ -29,7 +29,8 @@ _TOKEN_FIELDS = (
 )
 
 # USD per token: input, output, 5-minute write, 1-hour write, cache read.
-# The bundled list wins where it has the model; None write rates fail closed if > 0.
+# The bundled list wins where it has the model, except for the Google rows
+# (`_pricing_name`); None write rates fail closed if > 0.
 _CURRENT_MODEL_PRICES: dict[
     str, tuple[float, float, float | None, float | None, float]
 ] = {
@@ -38,10 +39,11 @@ _CURRENT_MODEL_PRICES: dict[
     "claude-opus-5-6": (4e-06, 2e-05, 5e-06, 8e-06, 2e-07),
     "claude-fable-5-2": (8e-06, 4e-05, 1e-05, 1.6e-05, 2e-07),
     # Google AI Studio and Vertex AI, 2026-12-22; implicit cache only until 2027-01-12.
-    # LiteLLM's `gemini/` names use these too; the bundled list wins once it has them.
+    # LiteLLM's `gemini/` names use these too.
     "gemini/gemini-4-neon": (3e-06, 1.5e-05, None, None, 1.5e-07),
     "gemini/gemini-4-carbon": (4e-06, 2e-05, None, None, 2e-07),
     "gemini/gemini-4-hydrogen": (1.5e-06, 7.5e-06, None, None, 7.5e-08),
+    "vertex_ai/gemini-4-carbon": (4e-06, 2e-05, None, None, 2e-07),
 }
 # Efforts `agy 1.6.2` lists on model slugs (`agy models`).
 _AGY_EFFORT_SUFFIX = re.compile(r"-(?:xhigh|high|medium|low)$")
@@ -82,7 +84,14 @@ def _current_model_price(
 
 
 def _pricing_name(model_cost: Any, model_name: str) -> str | None:
-    """The bundled-list key for *model_name*: itself, or its id inside an ARN."""
+    """The bundled-list key for *model_name*: itself, or its id inside an ARN; None for
+    a Google model priced above."""
+    # LiteLLM 1.112.9 bundles Carbon at the half price Google ended on 2026-11-30, and
+    # charges Gemini 4 cache writes, which have no price until 2027-01-12.
+    if model_name.startswith(("gemini/", "vertex_ai/")) and (
+        model_name in _CURRENT_MODEL_PRICES
+    ):
+        return None
     if model_cost.get(model_name):
         return model_name
     profile = model_name.split("inference-profile/", 1)
@@ -148,8 +157,8 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
             pricing_name = None
             published = None
             for name in (candidate, base) if base != candidate else (candidate,):
-                if litellm.model_cost.get(name):
-                    pricing_name = name
+                pricing_name = _pricing_name(litellm.model_cost, name)
+                if pricing_name is not None:
                     break
                 published = _current_model_price(name)
                 if published is not None:
