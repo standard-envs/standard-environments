@@ -843,6 +843,8 @@ async def test_a_model_list_that_does_not_answer_is_worth_another_ask(
         ("antigravity-cli", "antigravity", SIGN_IN, "neon", "antigravity/neon"),
         ("claude-code", "anthropic", API_KEY, "opus", "anthropic/opus"),
         ("codex", "openai", API_KEY, "sol", "openai/sol"),
+        ("claude-code", "openai", API_KEY, "sol", "openai/sol"),
+        ("codex", "anthropic", API_KEY, "opus", "anthropic/opus"),
         ("claude-code", "openrouter", API_KEY, "a/opus", "openrouter/a/opus"),
         ("codex", "openrouter", API_KEY, "openai/sol", "openrouter/openai/sol"),
     ],
@@ -1668,3 +1670,12 @@ def test_the_cleanup_ends_the_keys_of_a_job_nobody_finished_in_time() -> None:
     assert not taken(late, "refinement/writer", ended_at=NOW)
     assert not taken(late, "refinement/writer", released_at=NOW)
     assert not taken(late, DEFAULT_ROLE)
+
+
+async def test_antigravity_refuses_saved_api_key(app: App) -> None:
+    """An existing explicit key cannot admit an Antigravity role."""
+    cli = "antigravity-cli"
+    app.choose(await app.api_key(), cli=cli)
+    answer = await app.admit(writer={"cli": cli, "model": "neon"})
+    assert _code(answer) == (409, "choice_unusable")
+    assert app.store.of(RefinementJob) == []

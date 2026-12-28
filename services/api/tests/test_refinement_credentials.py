@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -28,6 +29,7 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import refinement
 from ge_api.services import credentials
+from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal, Role
 
@@ -40,6 +42,17 @@ ADMIN = Principal(user_id="admin", role=Role.ADMIN)
 ANTHROPIC, OPENAI = CredentialProvider.ANTHROPIC, CredentialProvider.OPENAI
 SIGN_IN = CredentialKind.OAUTH_SUBSCRIPTION
 URL = f"/refinement/workflows/{WORKFLOW}/credentials"
+
+
+AGENTS = (
+    *ROSTER,
+    NativeAgentDefinition(
+        "antigravity-cli",
+        CredentialProvider.ANTIGRAVITY,
+        (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_PROXY),
+        ModelCatalogState.RUNTIME_DEFAULT,
+    ),
+)
 
 
 class Store:
@@ -114,6 +127,10 @@ class Page:
     def __init__(self) -> None:
         """Refinement is on, and nothing is saved."""
         self.store, self.on = Store(), True
+        self.services = SimpleNamespace(
+            settings=SimpleNamespace(cheaperinference_byok_enabled=False),
+            gateway_route_lifecycle=object(),
+        )
 
     def save(
         self,
@@ -136,6 +153,7 @@ class Page:
         app.dependency_overrides |= {
             deps.get_current_user: lambda: who,
             deps.get_session: lambda: self.store,
+            deps.get_services: lambda: self.services,
         }
         if self.on:
             app.dependency_overrides[deps.require_refinement] = lambda: None
@@ -171,7 +189,7 @@ class Page:
 @pytest.fixture
 def page(monkeypatch: pytest.MonkeyPatch) -> Page:
     """The routes, with the agent roster answered here since Harbor's own is slow."""
-    monkeypatch.setattr(credentials, "native_agent_definitions", lambda: ROSTER)
+    monkeypatch.setattr(credentials, "native_agent_definitions", lambda: AGENTS)
     return Page()
 
 
@@ -476,3 +494,55 @@ async def test_choosing_credential_for_deleting_lane_returns_409(page: Page) -> 
         "detail": {"code": "lane_deleting", "message": LANE_DELETING}
     }
     assert (await page.choose(work, lane="")).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("cli", "provider"),
+    [
+        ("claude-code", CredentialProvider.DEEPSEEK),
+        ("claude-code", OPENAI),
+        ("claude-code", CredentialProvider.OPENROUTER),
+        ("codex", ANTHROPIC),
+        ("codex", CredentialProvider.OPENROUTER),
+    ],
+)
+async def test_explicit_gateway_key(
+    page: Page, cli: str, provider: CredentialProvider
+) -> None:
+    """A routable key is offered by provider but never becomes the CLI default."""
+    page.services.settings.cheaperinference_byok_enabled = True
+    key = page.save("Work", provider, CredentialKind.API_KEY, is_default=True)
+    page.save("Foreign", provider, CredentialKind.API_KEY, user_id="stranger")
+    page.save(
+        "Expired", provider, CredentialKind.API_KEY, expires_at=NOW - timedelta(1)
+    )
+    page.save("Removed", provider, CredentialKind.API_KEY, revoked_at=NOW)
+    page.save("Unroutable", CredentialProvider.GOOGLE, CredentialKind.API_KEY)
+    offered = _cli(await page.read(), cli)
+    assert [row["credential_id"] for row in offered["credentials"]] == [
+        str(key.credential_id)
+    ]
+    assert (offered["default_id"], offered["default_problem"]) == (
+        None,
+        "no_credential",
+    )
+    answer = await page.choose(key, cli=cli, lane="dev")
+    assert _saved(answer) == [("dev", "planner", "Work", None)]
+    assert _cli(answer, cli)["credentials"][0]["provider"] == provider.value
+    assert answer.json()["choices"][0]["credential"]["provider"] == provider.value
+    page.services.gateway_route_lifecycle = None
+    assert _cli(await page.read(), cli)["credentials"] == []
+    assert (await page.choose(key, cli=cli)).status_code == 409
+
+
+async def test_gateway_preserves_antigravity_choices(page: Page) -> None:
+    """Antigravity offers its own sign-in and proxy even with other keys available."""
+    page.services.settings.cheaperinference_byok_enabled = True
+    cli = "antigravity-cli"
+    page.save("Login", CredentialProvider.ANTIGRAVITY)
+    page.save("Proxy", CredentialProvider.ANTIGRAVITY, CredentialKind.API_PROXY)
+    page.save("Other proxy", OPENAI, CredentialKind.API_PROXY)
+    key = page.save("Other", OPENAI, CredentialKind.API_KEY)
+    offered = _cli(await page.read(), cli)["credentials"]
+    assert sorted(row["label"] for row in offered) == ["Login", "Proxy"]
+    assert (await page.choose(key, cli=cli)).status_code == 409

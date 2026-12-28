@@ -654,6 +654,17 @@ async def get_refinement_pull_request(
     return PullStanding(state=state)
 
 
+def _gateway_available(services: CoreServices) -> bool:
+    """Whether refinement can offer another provider's API key."""
+    return (
+        services.settings.cheaperinference_byok_enabled
+        and services.gateway_route_lifecycle is not None
+    )
+
+
+GatewayAvailable = Annotated[bool, Depends(_gateway_available)]
+
+
 @router.get(
     "/workflows/{workflow_id}/credentials",
     summary="Which sign-in or key the agents of the caller's workflow use",
@@ -661,13 +672,16 @@ async def get_refinement_pull_request(
 async def get_workflow_credentials(
     workflow_id: UUID,
     principal: CurrentUser,
+    gateway: GatewayAvailable,
     session: DbSession,
     lane: Annotated[Lane, Query()] = "",
 ) -> WorkflowCredentialsRead:
     """The workflow's choices and *lane*'s, for its owner alone; a chosen one that was
     removed since is still there, with the reason."""
     try:
-        return await read_choices(session, principal, workflow_id, lane)
+        return await read_choices(
+            session, principal, workflow_id, lane, gateway=gateway
+        )
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
 
@@ -682,16 +696,19 @@ async def put_workflow_credential(
     role: SettingsRole,
     body: CredentialChoiceWrite,
     principal: CurrentUser,
+    gateway: GatewayAvailable,
     session: DbSession,
 ) -> WorkflowCredentialsRead:
     """For the workflow or one of its lanes; the next job uses it, a running one keeps
     what it was admitted with."""
     try:
-        await save_choice(session, principal, workflow_id, role, body)
+        await save_choice(session, principal, workflow_id, role, body, gateway=gateway)
         # The owner's other tabs read the choice again; the notice goes out on commit.
         await notify_refinement(session, workflow_id)
         await session.commit()
-        return await read_choices(session, principal, workflow_id, body.lane)
+        return await read_choices(
+            session, principal, workflow_id, body.lane, gateway=gateway
+        )
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     except RefinementRefused as exc:
@@ -1739,6 +1756,7 @@ async def start_refinement_eval(
     round_id: Annotated[str, Depends(_round_id)],
     sent: EvalStart,
     principal: SessionUser,
+    gateway: GatewayAvailable,
     session: DbSession,
     refinement: Refinement,
 ) -> dict[str, Any]:
@@ -1766,6 +1784,7 @@ async def start_refinement_eval(
             workflow_id,
             sent.id,
             {name: (role.cli, role.credential_id) for name, role in sent.roles.items()},
+            gateway=gateway,
         )
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
