@@ -221,7 +221,7 @@ function Results({ props, groups, pick, pinned, onPin }: {
               ))}
             </DropdownGroup>
           </div>
-          {!hasRows && !scopePending ? <div role="status" className="px-1.5 py-1 text-xs text-muted">{query ? "No models match." : "No models available."}</div> : null}
+          {!hasRows && !scopePending ? <div role="status" className="px-1.5 py-1 text-xs text-warn">{query ? "No models match." : "No models available."}</div> : null}
         </div>
         {props.onAdd ? (
           <button type="button" className="px-1.5 py-1 text-left text-xs text-accent" onClick={() => { list.close(); props.onAdd?.(); }}>
