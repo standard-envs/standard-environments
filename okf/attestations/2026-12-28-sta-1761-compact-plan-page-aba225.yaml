@@ -3,12 +3,12 @@
   at: "2026-12-28T01:24:23.694714Z"
   kind: reread
   status: pass
-  method: "Read lines 1205-1290 of okf/architectures/trace-data.md and verified updated sentences against plan-page.tsx:140-319, plan-actions.tsx:205-315, plan-comment.tsx:88-185, plan-build.tsx:25-52, and workflow-run-actions.tsx:158-209 at HEAD 82837dbd3; unread sections of trace-data.md were not re-audited."
+  method: "Read lines 1205-1290 of okf/architectures/trace-data.md and verified updated sentences against plan-page.tsx:140-319, plan-actions.tsx:205-315, plan-comment.tsx:88-185, plan-build.tsx:25-52, and workflow-run-actions.tsx:158-209 at HEAD 9ddf6fca4; unread sections of trace-data.md were not re-audited."
   details: "Updated compact round header, collapsed Round details & index, sticky review bar, tooltip vs inline disabled reasons, hidden + Comment trigger, and shared retry cost line descriptions for STA-1761."
 - note: "okf/architectures/docs-authoring.md"
   by: "agent7/sta-1761-compact-plan-page"
   at: "2026-12-28T01:24:25.486754Z"
   kind: reread
   status: pass
-  method: "Read lines 335-375 of okf/architectures/docs-authoring.md and verified updated plan-page subsection summary against services/api/src/ge_api/docs_seed/tasks.json:110-125 at HEAD 82837dbd3; unread sections of docs-authoring.md were not re-audited."
+  method: "Read lines 335-375 of okf/architectures/docs-authoring.md and verified updated plan-page subsection summary against services/api/src/ge_api/docs_seed/tasks.json:111-126 at HEAD 9ddf6fca4; unread sections of docs-authoring.md were not re-audited."
   details: "Updated A plan's page guide summary entries for STA-1761."
