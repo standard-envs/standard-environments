@@ -30,5 +30,5 @@ which the machine edits in the run's own copy before `start.sh` starts
 roster file reads those rows itself.
 
 It reserved the nullable `tasks.launcher_input_declaration` column. Migration `b7e15c9d2a64`
-drops it, one release after the class stopped mapping it: Migrate runs before Deploy, and code
-that still maps a dropped column cannot insert a task.
+drops it, after release `r20261228-0650` put the code that no longer maps it in production:
+Migrate runs before Deploy, and code that still maps a dropped column cannot insert a task.
