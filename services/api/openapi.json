@@ -56654,20 +56654,20 @@
         "parameters": [
           {
             "in": "path",
-            "name": "round_id",
-            "required": true,
-            "schema": {
-              "title": "Round Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
             "name": "workflow_id",
             "required": true,
             "schema": {
               "format": "uuid",
               "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "title": "Round Id",
               "type": "string"
             }
           }
@@ -70716,6 +70716,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
           }
         },
         "summary": "Delete one lane of the caller's workflow",

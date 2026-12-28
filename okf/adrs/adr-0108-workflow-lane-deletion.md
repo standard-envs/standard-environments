@@ -53,24 +53,31 @@ can be reused after deletion.
 
 1. **Immediate app deletion (`DELETE /workflows/{workflow_id}/lanes?lane=<name>`).**
    Authorized with `CurrentUser` for the workflow owner alone (non-owners, shared readers and
-   `keeps_refinement` receive `404`; invalid `clean_lane` names receive `422`). In one transaction,
+   `keeps_refinement` receive `404`; invalid `clean_lane` names receive `422`). When refinement
+   is configured, the route reads the service workflow document (with no DB connection held) to
+   check whether the lane exists there and collect affected hosted round IDs. In one transaction,
    `delete_workflow_lane` locks the owned `trace_folders` row with `FOR NO KEY UPDATE`
-   (deadlock-free with `end_run` and `run_save`, while serializing with whole-workflow deletion),
+   (serializing with `FOR SHARE` in `start_run`/`_make_place` and `FOR UPDATE` in
+   `delete_trace_folder` while staying deadlock-free with `end_run` and `run_save`),
    locks and deletes matching `trace_runs` ordered by `run_id` (`FOR UPDATE`), queues one 4-element
    `GatewayCallWork(kind='workflow', subject=[owner_id, workflow_id, lane, folder])` per deleted
    run for GCS cleanup, deletes lane `workflow_lane_repositories`, deletes lane `workflow_databases`
    and discards their vault secrets, deletes lane `refinement_credential_choices` (`eval_id IS NULL`),
-   nulls `refinement_rounds.workflow_id` for `(workflow_id, lane)`, and emits `notify_trace_folder`.
-   Uploaded `trace_groups`, workflow-level config (`lane = ''`), eval credential choices, and
-   admin-collected sessions (`keeps_refinement`, [ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md))
-   stay intact.
+   nulls `refinement_rounds.workflow_id` for `(workflow_id, lane)`, emits `trace_run:<run_id>` /
+   `trace_session:<session_id>` for deleted runs, and emits `notify_trace_folder`.
+   `_ensure_run` checks pending `GatewayCallWork` rows so a recreated run takes a fresh `run_id`
+   storage prefix rather than colliding with queued deletion. Uploaded `trace_groups`,
+   workflow-level config (`lane = ''`), eval credential choices, and admin-collected sessions
+   (`keeps_refinement`, [ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)) stay intact.
 2. **Scoped `data_removals` rows.** `data_removals` gains `scope` (`account`, `workflow`, `lane`)
    and nullable `lane`, checked by `ck_data_removals_scope_shape`, with three partial unique
    indexes (`uq_data_removals_account`, `uq_data_removals_workflow`, and
    `uq_data_removals_open_lane` where `scope = 'lane' AND removed_at IS NULL`). When
-   `refinement_service_url` is set, `delete_workflow_lane` inserts a `scope = 'lane'` row with
-   `remove_at = now()` and emits `notify_refinement`. When refinement is not configured, no
-   `data_removals` row is inserted.
+   `refinement_service_url` is set and the lane existed in the app or refinement service,
+   `delete_workflow_lane` inserts a `scope = 'lane'` row with `remove_at = now()` and emits
+   `notify_refinement` including the affected hosted round IDs. Nonexistent lanes enqueue no
+   `data_removals` row (returning `503` if the service cannot be reached to verify a zero-run lane).
+   Migration `f4c82d1a9b37` refuses downgrade while any open lane removal exists.
 3. **Worker stop, 1-hour `LAST_TOKEN` wait, and scrub.** `DataRemovals` sends
    `{"type": "lane", "owner", "workflow", "lane"}` to `/removals/stop` and `/removals/remove`.
    On `stopped_at` it emits `notify_refinement`; after `LAST_TOKEN` (1 hour) and `removed_at`,
@@ -80,8 +87,10 @@ can be reused after deletion.
    never affect 30-day workflow retention.
 4. **In-flight guards during the cleanup window.** While an open lane removal exists
    (`scope = 'lane' AND removed_at IS NULL`), refinement workflow/card/custom reads hide that lane
-   (including master rounds sourcing it), single-round reads return `404`, lane-targeting presses
-   and lane repository/database/credential writes return `409`, `admit_job` refuses with
+   (including master rounds sourcing it), round reads (`rounds/{id}`, `pull-request`, `patch`,
+   `eval-form`) return `404`, lane-targeting presses, round-scoped writes (`revise`, `plan`,
+   `approve`, `send`, `comments`, `build/retry`, `pull-request/retry`, `evals`), and lane
+   repository/database/credential writes return `409`, `admit_job` refuses with
    `409 lane_deleting`, and `RunEndEvents` / `wake_due_run_end_events` hold that lane's events
    until `removed_at` lands.
 

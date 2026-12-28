@@ -1101,3 +1101,57 @@ async def test_lane_presses_return_409_while_lane_removal_is_open(
         OWNER, f"{ONE}/switch", {"lane": "linux", "on": True}
     )
     assert (workflow_setting.status_code, other_lane.status_code) == (200, 200)
+
+
+@pytest.mark.parametrize(
+    "press",
+    [RETRY, PULL_RETRY, COMMENT, REVISE, EDIT, APPROVE, SEND],
+    ids=["retry", "pull_retry", "comment", "revise", "edit", "approve", "send"],
+)
+async def test_round_presses_return_409_while_rounds_lane_is_deleting(
+    world: Presses, press: tuple[str, Any]
+) -> None:
+    """Round-scoped writes refuse rounds of (or sourcing) an open lane removal."""
+    world.store.rows.append(
+        DataRemoval(
+            removal_id=UUID(int=100),
+            scope="lane",
+            owner_id=OWNER.user_id,
+            workflow_id=WORKFLOW,
+            lane="mac",
+            remove_at=ENDED,
+            attempts=0,
+            created_at=ENDED,
+        )
+    )
+    round_lane = "mac"
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        """Serve the round lookup for the guard, or the action document."""
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "rounds": [
+                        {
+                            "id": ROUND,
+                            "workflow": str(WORKFLOW),
+                            "kind": "lane",
+                            "lane": round_lane,
+                            "sources": [],
+                        }
+                    ]
+                },
+            )
+        return _document(request)
+
+    world.answer = reply
+    blocked = await world.press(OWNER, *press)
+    assert (blocked.status_code, blocked.json()) == (409, {"detail": LANE_DELETING})
+    assert [call.method for call in world.calls] == ["GET"]
+
+    world.calls.clear()
+    round_lane = "linux"
+    allowed = await world.press(OWNER, *press)
+    assert allowed.status_code == 200
+    assert [call.method for call in world.calls] == ["GET", "POST"]

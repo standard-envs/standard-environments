@@ -89,3 +89,31 @@
   status: pass
   method: "Read okf/adrs/adr-0092-refinement-job-admission.md lines 1-540 in full before editing and lines 25-115 after editing against services/api/src/ge_api/services/refinement_jobs.py:440-470 (open lane removal refusal 409 lane_deleting in _admission), workflow_databases.py:255-300, and refinement_credentials.py:450-475."
   details: "Added open-lane-removal 409 lane_deleting admission check and ADR-0108 cross-reference to ADR-0092 decision 1."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:01:45.397015Z"
+  kind: reread
+  status: pass
+  method: "Read lines 265-285 of docs-authoring.md, lines 45-105 of adr-0108, lines 2170-2205 of trace-data.md, and lines 225-238 of refinement-service.md against the PR #4964 round-1 review fixes (detail notices, nonexistent-lane service check, FOR SHARE + pending GatewayCallWork prefix guard, round-scoped 409/404 guards, downgrade refusal, and docs_seed/tasks.json); other sections not re-read."
+  details: "Updated docs-authoring.md, ADR-0108, trace-data.md, and refinement-service.md for PR #4964 round-1 review fixes."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:01:45.397015Z"
+  kind: reread
+  status: pass
+  method: "Read lines 265-285 of docs-authoring.md, lines 45-105 of adr-0108, lines 2170-2205 of trace-data.md, and lines 225-238 of refinement-service.md against the PR #4964 round-1 review fixes (detail notices, nonexistent-lane service check, FOR SHARE + pending GatewayCallWork prefix guard, round-scoped 409/404 guards, downgrade refusal, and docs_seed/tasks.json); other sections not re-read."
+  details: "Updated docs-authoring.md, ADR-0108, trace-data.md, and refinement-service.md for PR #4964 round-1 review fixes."
+- note: "okf/architectures/trace-data.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:01:45.397015Z"
+  kind: reread
+  status: pass
+  method: "Read lines 265-285 of docs-authoring.md, lines 45-105 of adr-0108, lines 2170-2205 of trace-data.md, and lines 225-238 of refinement-service.md against the PR #4964 round-1 review fixes (detail notices, nonexistent-lane service check, FOR SHARE + pending GatewayCallWork prefix guard, round-scoped 409/404 guards, downgrade refusal, and docs_seed/tasks.json); other sections not re-read."
+  details: "Updated docs-authoring.md, ADR-0108, trace-data.md, and refinement-service.md for PR #4964 round-1 review fixes."
+- note: "okf/runbooks/refinement-service.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:01:45.397015Z"
+  kind: reread
+  status: pass
+  method: "Read lines 265-285 of docs-authoring.md, lines 45-105 of adr-0108, lines 2170-2205 of trace-data.md, and lines 225-238 of refinement-service.md against the PR #4964 round-1 review fixes (detail notices, nonexistent-lane service check, FOR SHARE + pending GatewayCallWork prefix guard, round-scoped 409/404 guards, downgrade refusal, and docs_seed/tasks.json); other sections not re-read."
+  details: "Updated docs-authoring.md, ADR-0108, trace-data.md, and refinement-service.md for PR #4964 round-1 review fixes."

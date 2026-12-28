@@ -7,7 +7,7 @@ import re
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -1157,34 +1157,49 @@ async def test_each_owner_write_notifies_the_folder_and_every_reader(
 async def test_deleting_a_workflow_lane_cleans_rows_queues_runs_and_dates_removal() -> (
     None
 ):
-    """Owner lane delete locks folder/runs, queues GCS prefixes, and drops config."""
+    """Owner lane delete locks folder/runs, queues GCS prefixes, notifies details."""
     session = AsyncMock(spec=AsyncSession)
     session.sync_session = SimpleNamespace(info={})
     session.scalar.return_value = _folder()
-    runs = [
-        TraceRun(
-            run_id=UUID(int=21),
-            workflow_id=FOLDER_ID,
-            lane="mac",
-            name="Run 1",
-            folder="f-1",
-            started_at=NOW,
-            last_event_at=NOW,
-        ),
-        TraceRun(
-            run_id=UUID(int=22),
-            workflow_id=FOLDER_ID,
-            lane="mac",
-            name="Run 2",
-            folder="f-2",
-            started_at=NOW,
-            last_event_at=NOW,
-        ),
+    run_1 = TraceRun(
+        run_id=UUID(int=21),
+        workflow_id=FOLDER_ID,
+        lane="mac",
+        name="Run 1",
+        folder="f-1",
+        started_at=NOW,
+        last_event_at=NOW,
+    )
+    run_2 = TraceRun(
+        run_id=UUID(int=22),
+        workflow_id=FOLDER_ID,
+        lane="mac",
+        name="Run 2",
+        folder="f-2",
+        started_at=NOW,
+        last_event_at=NOW,
+    )
+    sess_1 = UUID(int=31)
+    session.scalars.side_effect = [
+        [run_1, run_2],
+        ["mac"],
+        ["file:lane-db"],
+        [UUID(int=41)],
+        [UUID(int=51)],
+        [OWNER.user_id],
     ]
-    session.scalars.side_effect = [runs, ["file:lane-db"], [OWNER.user_id]]
+    session.execute.side_effect = lambda stmt: (
+        [(run_1.run_id, sess_1)] if "FROM trace_sessions" in _sql(stmt) else None
+    )
 
     await trace_service.delete_workflow_lane(
-        session, OWNER, FOLDER_ID, "mac", refinement_configured=True
+        session,
+        OWNER,
+        FOLDER_ID,
+        "mac",
+        refinement_configured=True,
+        service_has_lane=True,
+        affected_rounds=("r-mac-1", "r-master-1"),
     )
 
     folder_lock = _sql(session.scalar.await_args.args[0])
@@ -1194,11 +1209,32 @@ async def test_deleting_a_workflow_lane_cleans_rows_queues_runs_and_dates_remova
     runs_lock = _sql(session.scalars.await_args_list[0].args[0])
     assert "ORDER BY trace_runs.run_id FOR UPDATE" in runs_lock
     assert "trace_runs.lane = 'mac'" in runs_lock
-    db_delete = _sql(session.scalars.await_args_list[1].args[0])
+    repo_delete = _sql(session.scalars.await_args_list[1].args[0])
+    assert repo_delete == (
+        "DELETE FROM workflow_lane_repositories "
+        f"WHERE workflow_lane_repositories.workflow_id = '{FOLDER_ID}' "
+        "AND workflow_lane_repositories.lane = 'mac' "
+        "RETURNING workflow_lane_repositories.lane"
+    )
+    db_delete = _sql(session.scalars.await_args_list[2].args[0])
     assert db_delete == (
         "DELETE FROM workflow_databases "
         f"WHERE workflow_databases.workflow_id = '{FOLDER_ID}' "
         "AND workflow_databases.lane = 'mac' RETURNING workflow_databases.secret_ref"
+    )
+    cred_delete = _sql(session.scalars.await_args_list[3].args[0])
+    assert cred_delete == (
+        "DELETE FROM refinement_credential_choices "
+        f"WHERE refinement_credential_choices.workflow_id = '{FOLDER_ID}' "
+        "AND refinement_credential_choices.lane = 'mac' "
+        "AND refinement_credential_choices.eval_id IS NULL "
+        "RETURNING refinement_credential_choices.choice_id"
+    )
+    round_update = _sql(session.scalars.await_args_list[4].args[0])
+    assert round_update == (
+        "UPDATE refinement_rounds SET workflow_id=NULL "
+        f"WHERE refinement_rounds.workflow_id = '{FOLDER_ID}' "
+        "AND refinement_rounds.lane = 'mac' RETURNING refinement_rounds.round_id"
     )
     assert session.sync_session.info == {DISCARD_KEY: ["file:lane-db"]}
     (queued,) = session.add_all.call_args.args
@@ -1212,68 +1248,60 @@ async def test_deleting_a_workflow_lane_cleans_rows_queues_runs_and_dates_remova
         sql.startswith("DELETE FROM trace_runs ") and str(UUID(int=21)) in sql
         for sql in executed
     )
-    assert any(
-        sql
-        == (
-            "DELETE FROM workflow_lane_repositories "
-            f"WHERE workflow_lane_repositories.workflow_id = '{FOLDER_ID}' "
-            "AND workflow_lane_repositories.lane = 'mac'"
-        )
-        for sql in executed
-    )
-    assert any(
-        sql
-        == (
-            "DELETE FROM refinement_credential_choices "
-            f"WHERE refinement_credential_choices.workflow_id = '{FOLDER_ID}' "
-            "AND refinement_credential_choices.lane = 'mac' "
-            "AND refinement_credential_choices.eval_id IS NULL"
-        )
-        for sql in executed
-    )
-    assert any(
-        sql
-        == (
-            "UPDATE refinement_rounds SET workflow_id=NULL "
-            f"WHERE refinement_rounds.workflow_id = '{FOLDER_ID}' "
-            "AND refinement_rounds.lane = 'mac'"
-        )
-        for sql in executed
-    )
     assert any("INSERT INTO data_removals " in sql for sql in executed)
     assert any("queue:data-removals" in sql for sql in executed)
-    assert any(f"refinement:{FOLDER_ID}" in sql for sql in executed)
+    assert any(f"refinement:{FOLDER_ID}:r-mac-1" in sql for sql in executed)
+    assert any(f"refinement:{FOLDER_ID}:r-master-1" in sql for sql in executed)
+    assert any(f"trace_run:{run_1.run_id}" in sql for sql in executed)
+    assert any(f"trace_session:{sess_1}" in sql for sql in executed)
+    assert any(f"trace_run:{run_2.run_id}" in sql for sql in executed)
     assert any(f"trace_folder:{FOLDER_ID}" in sql for sql in executed)
 
 
-async def test_deleting_a_lane_with_refinement_off_or_zero_runs_skips_unused_work() -> (
-    None
-):
-    """Refinement off skips data_removals/notices; 0 runs queues no GCS cleanup."""
-    session = AsyncMock(spec=AsyncSession)
-    session.sync_session = SimpleNamespace(info={})
-    session.scalar.return_value = _folder()
-    session.scalars.side_effect = [[], []]
+async def test_deleting_lane_refinement_off_or_nonexistent_skips_service_work() -> None:
+    """Refinement off and nonexistent lanes enqueue no data_removals or notice."""
+    for configured, service_has_lane in ((False, False), (True, False)):
+        session = AsyncMock(spec=AsyncSession)
+        session.sync_session = SimpleNamespace(info={})
+        session.scalar.return_value = _folder()
+        session.scalars.side_effect = [[], [], [], [], []]
 
-    await trace_service.delete_workflow_lane(
-        session, OWNER, FOLDER_ID, "mac", refinement_configured=False
-    )
+        await trace_service.delete_workflow_lane(
+            session,
+            OWNER,
+            FOLDER_ID,
+            "ghost",
+            refinement_configured=configured,
+            service_has_lane=service_has_lane,
+        )
 
-    session.add_all.assert_not_called()
-    executed = _executed(session)
-    assert not any("DELETE FROM trace_runs " in sql for sql in executed)
-    assert not any("INSERT INTO data_removals " in sql for sql in executed)
-    assert not any(f"refinement:{FOLDER_ID}" in sql for sql in executed)
-    assert any(f"trace_folder:{FOLDER_ID}" in sql for sql in executed)
+        session.add_all.assert_not_called()
+        executed = _executed(session)
+        assert not any("DELETE FROM trace_runs " in sql for sql in executed)
+        assert not any("INSERT INTO data_removals " in sql for sql in executed)
+        assert not any(f"refinement:{FOLDER_ID}" in sql for sql in executed)
+        assert any(f"trace_folder:{FOLDER_ID}" in sql for sql in executed)
 
 
-async def test_delete_workflow_lane_route_auth_and_validation() -> None:
-    """Owner gets 204, non-owner/keeps_refinement gets 404, invalid lane gets 422."""
+async def test_delete_workflow_lane_route_auth_service_check_and_validation() -> None:
+    """Owner gets 204, non-owner 404, bad lane 422, unverified 0-run outage 503."""
     app = FastAPI()
     app.include_router(workflows.router)
     app.state.api_settings = ApiSettings(
         _env_file=None, refinement_service_url="https://refinement.example.com"
     )
+    service_reply: Any = {
+        "lanes": [{"workflow": str(FOLDER_ID), "name": "mac"}],
+        "rounds": [{"id": "r-mac-1", "workflow": str(FOLDER_ID), "lane": "mac"}],
+    }
+
+    async def fake_read(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        """Return a mock service workflow document or raise 503."""
+        if isinstance(service_reply, Exception):
+            raise service_reply
+        return service_reply
+
+    app.state.refinement_service = SimpleNamespace(read=fake_read)
     session = AsyncMock(spec=AsyncSession)
     session.sync_session = SimpleNamespace(info={})
     current = OWNER
@@ -1294,10 +1322,40 @@ async def test_delete_workflow_lane_route_auth_and_validation() -> None:
         ).status_code == 404
 
         current = OWNER
-        session.scalar.return_value = _folder()
-        session.scalars.side_effect = [[], [], [OWNER.user_id]]
+        # Nonexistent lane (neither app rows nor service): 204 and no data_removals row.
+        session.reset_mock()
+        session.scalar.side_effect = [FOLDER_ID, _folder()]
+        session.scalars.side_effect = [[], [], [], [], []]
+        ghost = await client.delete(
+            f"/workflows/{FOLDER_ID}/lanes", params={"lane": "never-existed"}
+        )
+        assert ghost.status_code == 204
+        assert not any(
+            "INSERT INTO data_removals " in sql for sql in _executed(session)
+        )
+
+        # Service-only 0-run lane: enqueues data_removals and notifies hosted round.
+        session.reset_mock()
+        session.scalar.side_effect = [FOLDER_ID, _folder()]
+        session.scalars.side_effect = [[], [], [], [], [], [OWNER.user_id]]
         ok = await client.delete(
             f"/workflows/{FOLDER_ID}/lanes", params={"lane": "mac"}
         )
         assert ok.status_code == 204
-        session.commit.assert_awaited_once()
+        assert any("INSERT INTO data_removals " in sql for sql in _executed(session))
+        assert any(
+            f"refinement:{FOLDER_ID}:r-mac-1" in sql for sql in _executed(session)
+        )
+
+        # Service outage on 0-run lane returns 503 instead of enqueueing blindly.
+        service_reply = HTTPException(status_code=503, detail="unavailable")
+        session.reset_mock()
+        session.scalar.side_effect = [FOLDER_ID, _folder()]
+        session.scalars.side_effect = [[], [], [], [], []]
+        outage = await client.delete(
+            f"/workflows/{FOLDER_ID}/lanes", params={"lane": "mac"}
+        )
+        assert outage.status_code == 503
+        assert not any(
+            "INSERT INTO data_removals " in sql for sql in _executed(session)
+        )

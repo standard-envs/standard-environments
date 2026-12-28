@@ -616,3 +616,46 @@ async def test_the_form_is_the_service_s_for_that_plan(form: Presses) -> None:
     assert (answer.status_code, answer.json()) == (200, {"format": 1, "form": {}})
     (call,) = form.calls
     assert str(call.url) == f"{SERVICE_URL}/v1/rounds/{ROUND}/eval-form"
+
+
+async def test_starting_an_eval_on_a_deleting_lanes_round_returns_409(
+    form: Presses,
+) -> None:
+    """Open lane removal blocks eval starts on that lane's round before saving picks."""
+    from ge_api.db.tables import DataRemoval
+    from ge_api.services.data_removals import LANE_DELETING
+
+    form.store.rows.append(
+        DataRemoval(
+            removal_id=UUID(int=101),
+            scope="lane",
+            owner_id=OWNER.user_id,
+            workflow_id=WORKFLOW,
+            lane="mac",
+            remove_at=NOW,
+            attempts=0,
+            created_at=NOW,
+        )
+    )
+    form.answer = lambda _r: httpx.Response(
+        200,
+        json={
+            "rounds": [
+                {
+                    "id": ROUND,
+                    "workflow": str(WORKFLOW),
+                    "kind": "lane",
+                    "lane": "mac",
+                    "sources": [],
+                }
+            ]
+        },
+    )
+    good = _save(form, label="good")
+    answer = await form.press(OWNER, START, _sent(builder=_role("codex", good)))
+    assert (answer.status_code, answer.json(), _kept(form)) == (
+        409,
+        {"detail": LANE_DELETING},
+        [],
+    )
+    assert [call.method for call in form.calls] == ["GET"]

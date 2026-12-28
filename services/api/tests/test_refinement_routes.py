@@ -1098,3 +1098,10 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
     world.answer = lambda _r: httpx.Response(200, json={"rounds": [rounds_list[1]]})
     visible = await world.get(OWNER, f"{ONE}/rounds/r-linux")
     assert visible.status_code == 200
+
+    # Pull-request and eval-form reads also 404 when the round's lane is deleting.
+    world.answer = lambda _r: httpx.Response(200, json={"rounds": [rounds_list[0]]})
+    assert (
+        await world.get(OWNER, f"{ONE}/rounds/r-mac/pull-request")
+    ).status_code == 404
+    assert (await world.get(OWNER, f"{ONE}/rounds/r-mac/eval-form")).status_code == 404

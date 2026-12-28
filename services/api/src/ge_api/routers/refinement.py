@@ -490,6 +490,38 @@ async def _round_repository(
     return None
 
 
+def _round_document_hides_lane(
+    document: dict[str, Any], workflow_id: UUID, deleting: set[str]
+) -> bool:
+    """Whether any round in *document* for *workflow_id* hides a deleting lane."""
+    return any(
+        one.get("workflow") == str(workflow_id) and _round_hides_lane(one, deleting)
+        for one in document.get("rounds") or []
+    )
+
+
+async def _check_round_not_deleting(
+    refinement: Refinement,
+    viewer_id: str,
+    workflow: OwnedWorkflows,
+    workflow_id: UUID,
+    round_id: str,
+    deleting: set[str],
+    *,
+    status_code: int,
+    detail: str,
+    missing: str = NO_SUCH_PLAN,
+) -> None:
+    """Refuse *round_id* when its lane or master source is in *deleting*."""
+    if not deleting:
+        return
+    document = await refinement.read(
+        viewer_id, workflow, f"/v1/rounds/{round_id}", missing=missing
+    )
+    if _round_document_hides_lane(document, workflow_id, deleting):
+        raise HTTPException(status_code, detail)
+
+
 @router.get(
     "/workflows/{workflow_id}/rounds/{round_id}",
     response_model=RoundDocument,
@@ -511,10 +543,7 @@ async def get_refinement_round(
     )
     if isinstance(document.get("rounds"), list) and document["rounds"]:
         deleting = await open_lane_removals(session, workflow_id)
-        if deleting and any(
-            one.get("workflow") == str(workflow_id) and _round_hides_lane(one, deleting)
-            for one in document["rounds"]
-        ):
+        if deleting and _round_document_hides_lane(document, workflow_id, deleting):
             raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_PLAN)
     document.pop("round_repository", None)
     if repository := await _round_repository(
@@ -595,6 +624,10 @@ async def get_refinement_pull_request(
     document = await refinement.read(
         principal.user_id, workflow, f"/v1/rounds/{round_id}", missing=NO_SUCH_PLAN
     )
+    if isinstance(document.get("rounds"), list) and document["rounds"]:
+        deleting = await open_lane_removals(session, workflow_id)
+        if deleting and _round_document_hides_lane(document, workflow_id, deleting):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_PLAN)
     state = await pull_request_state(session, github, workflow_id, document, round_id)
     return PullStanding(state=state)
 
@@ -721,12 +754,13 @@ class Press(Protocol):
         body: dict[str, Any] | None = None,
         *,
         lane: str | None = None,
+        round_id: str | None = None,
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         missing: str | None = None,
     ) -> Awaitable[dict[str, Any]]:
-        """Send *action*. *lane*: checked against open lane removals. *of*: target if
-        not the workflow. *read*: app facts added. *missing*: 404 sentence."""
+        """Send *action*. *lane*/*round_id*: checked against open lane removals. *of*:
+        target if not the workflow. *read*: app facts added. *missing*: 404 sentence."""
         ...
 
 
@@ -769,6 +803,7 @@ async def _owner_press(
         body: dict[str, Any] | None = None,
         *,
         lane: str | None = None,
+        round_id: str | None = None,
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         missing: str | None = None,
@@ -782,6 +817,11 @@ async def _owner_press(
             ) from None
         if lane and await has_open_lane_removal(session, workflow_id, lane):
             raise HTTPException(status.HTTP_409_CONFLICT, LANE_DELETING)
+        deleting = (
+            await open_lane_removals(session, workflow_id)
+            if round_id is not None
+            else set()
+        )
         if read is not None:
             body = {**(body or {}), **await read()}
 
@@ -798,9 +838,22 @@ async def _owner_press(
         # No lock is held over the call: a switch, setting or mark sets one value, and
         # the service's reservation keeps Refine and Retry to one job.
         await session.commit()
+        claim = OwnedWorkflows(principal.user_id, (workflow_id,))
+        if round_id is not None and deleting:
+            await _check_round_not_deleting(
+                refinement,
+                principal.user_id,
+                claim,
+                workflow_id,
+                round_id,
+                deleting,
+                status_code=status.HTTP_409_CONFLICT,
+                detail=LANE_DELETING,
+                missing=missing or NO_SUCH_PLAN,
+            )
         return await refinement.write(
             principal.user_id,
-            OwnedWorkflows(principal.user_id, (workflow_id,)),
+            claim,
             f"{of or f'/v1/workflows/{workflow_id}'}/{action}",
             body,
             tell,
@@ -1004,7 +1057,7 @@ async def retry_refinement_build(
 ) -> dict[str, Any]:
     """The round's records once the build is asked for. The claim names this workflow
     alone, so the service finds no round of another."""
-    return await press("build/retry", of=f"/v1/rounds/{round_id}")
+    return await press("build/retry", round_id=round_id, of=f"/v1/rounds/{round_id}")
 
 
 @router.post(
@@ -1018,7 +1071,9 @@ async def retry_refinement_pull_request(
     press: OwnerPress,
 ) -> dict[str, Any]:
     """The round's records once its pull request is asked for again; no build runs."""
-    return await press("pull-request/retry", of=f"/v1/rounds/{round_id}")
+    return await press(
+        "pull-request/retry", round_id=round_id, of=f"/v1/rounds/{round_id}"
+    )
 
 
 @router.get(
@@ -1039,11 +1094,25 @@ async def get_refinement_patch(
         await require_owned_folder(session, principal, workflow_id)
     except TraceNotFound:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from None
+    deleting = await open_lane_removals(session, workflow_id)
     # A slow service must not hold one of the app's few database connections.
     await session.commit()
+    claim = OwnedWorkflows(principal.user_id, (workflow_id,))
+    if deleting:
+        await _check_round_not_deleting(
+            refinement,
+            principal.user_id,
+            claim,
+            workflow_id,
+            round_id,
+            deleting,
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Patch not found",
+            missing="Patch not found",
+        )
     patch = await refinement.file(
         principal.user_id,
-        OwnedWorkflows(principal.user_id, (workflow_id,)),
+        claim,
         f"/v1/rounds/{round_id}/patch",
         missing="Patch not found",
     )
@@ -1138,7 +1207,7 @@ async def _round_press(
     """One press on a round, answered as its read is, with its run named."""
     body = None if sent is None else sent.model_dump(exclude_unset=True)
     of = f"/v1/rounds/{round_id}"
-    document = await press(action, body, of=of, missing=NO_SUCH_PLAN)
+    document = await press(action, body, round_id=round_id, of=of, missing=NO_SUCH_PLAN)
     return await _with_run_names(session, workflow_id, document)
 
 
@@ -1233,6 +1302,7 @@ async def save_plan_comment(
     document = await press(
         "comments",
         sent.model_dump(),
+        round_id=round_id,
         of=f"/v1/rounds/{round_id}",
         missing=NO_SUCH_PLAN,
     )
@@ -1566,15 +1636,30 @@ async def delete_workflow_database(
     summary="What the form that starts an eval of one plan shows",
 )
 async def get_eval_form(
+    workflow_id: UUID,
     round_id: Annotated[str, Depends(_round_id)],
     workflow: OneWorkflow,
     principal: CurrentUser,
+    session: DbSession,
     refinement: Refinement,
 ) -> dict[str, Any]:
     """The service's form for the plan, for the workflow's owner alone, who is the one
     an eval spends for."""
     if principal.user_id != workflow.owner_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found")
+    deleting = await open_lane_removals(session, workflow_id)
+    await session.commit()
+    if deleting:
+        await _check_round_not_deleting(
+            refinement,
+            principal.user_id,
+            workflow,
+            workflow_id,
+            round_id,
+            deleting,
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=NO_SUCH_PLAN,
+        )
     return await refinement.read(
         principal.user_id,
         workflow,
@@ -1629,6 +1714,20 @@ async def start_refinement_eval(
     as its job may ask at once, and stay whatever it answers: the eval may be there."""
     try:
         await require_owned_folder(session, principal, workflow_id)
+        deleting = await open_lane_removals(session, workflow_id)
+        if deleting:
+            await session.commit()
+            await _check_round_not_deleting(
+                refinement,
+                principal.user_id,
+                OwnedWorkflows(principal.user_id, (workflow_id,)),
+                workflow_id,
+                round_id,
+                deleting,
+                status_code=status.HTTP_409_CONFLICT,
+                detail=LANE_DELETING,
+            )
+            await require_owned_folder(session, principal, workflow_id)
         await save_eval_choices(
             session,
             principal.user_id,

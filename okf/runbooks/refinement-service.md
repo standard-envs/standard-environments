@@ -233,4 +233,6 @@ The migration `d7b2f04c9e61` is not undone while a deleted workflow is kept: wit
 `former_owner_id` its row would have no owner, so the downgrade refuses. Fix forward, and
 never delete kept workflows to get past it. `e2a64c0b97f3` is not undone either once
 collecting was turned on ([ADR-0099](../adrs/adr-0099-refinement-sessions-kept-for-the-admins.md)),
-because the collected sessions have no owner to go back to.
+because the collected sessions have no owner to go back to. `f4c82d1a9b37` refuses
+downgrade while any open `scope = 'lane'` removal (`removed_at IS NULL`) remains so
+pending service cleanup is not dropped.

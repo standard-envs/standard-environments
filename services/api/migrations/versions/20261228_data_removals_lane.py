@@ -60,11 +60,19 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop lane removal rows and restore the `(owner_id, workflow_id)` unique key."""
+    """Refuse while open lane removals exist; drop completed lane rows."""
     # bounded: sets session-local lock_timeout matching MIGRATION_LOCK_TIMEOUT_SECONDS.
     op.execute("SET LOCAL lock_timeout = '2s'")
-    # bounded: one row per deleted lane; drops lane rows so workflow uniqueness holds.
-    op.execute(f"DELETE FROM {_TABLE} WHERE scope = 'lane'")
+    # bounded: existence check on open lane removals; refuses rollback if any exist.
+    op.execute(
+        f"DO $$ BEGIN "
+        f"IF EXISTS (SELECT 1 FROM {_TABLE} "
+        f"WHERE scope = 'lane' AND removed_at IS NULL) THEN "
+        f"RAISE EXCEPTION 'cannot downgrade while open lane removals exist'; "
+        f"END IF; END $$;"
+    )
+    # bounded: completed lane rows only; drops them so workflow uniqueness holds.
+    op.execute(f"DELETE FROM {_TABLE} WHERE scope = 'lane' AND removed_at IS NOT NULL")
     op.create_unique_constraint(
         op.f(_OLD),
         _TABLE,

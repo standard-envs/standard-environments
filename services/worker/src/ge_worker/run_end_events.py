@@ -300,6 +300,10 @@ class RunEndEvents(Outbox[str]):
                     .where(
                         TraceFolder.owner_id == owner_id,
                         _TO_SEND,
+                        # Review note (PR 4964, shown invalid): an in-flight POST is
+                        # bounded by STEP_SECONDS (10 s) + ANSWER_SECONDS (300 s),
+                        # while DataRemovals waits stopped_at + LAST_TOKEN (3600 s)
+                        # before /removals/remove, and retries re-check this guard.
                         _lane_not_deleting(),
                     )
                     .order_by(WorkflowRunEvent.at, WorkflowRunEvent.event_id)

@@ -97,6 +97,7 @@ class Database:
 
     def __init__(self) -> None:
         """Start with one empty workflow and no open connection."""
+        self.work: list[GatewayCallWork] = []
         self.rows: dict[str, list[Any]] = {
             "trace_folders": [TraceFolder(folder_id=WORKFLOW, owner_id=OWNER)],
             "trace_folder_shares": [],
@@ -106,12 +107,12 @@ class Database:
             "trace_sessions": [],
             "workflow_run_events": [],
             "workflow_run_event_calls": [],
+            "gateway_call_work": self.work,
         }
         self.taken_folder: str | None = None
         self.subjects: list[str] = []
         self.uploads: list[int] = []
         self.failing_uploads = 0
-        self.work: list[GatewayCallWork] = []
         self.open = 0
 
     @property
@@ -2140,3 +2141,29 @@ async def test_a_finished_job_ends_the_run_that_was_kept_of_it(
         ["app", str(COLLECTING), str(run.run_id)]
     ]
     assert _events(refined) == []
+
+
+async def test_recreated_run_avoids_pending_deletion_storage_prefix(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A recreated run takes a fresh run_id folder when its lead prefix is queued."""
+    started = datetime(2026, 12, 28, 1, 0, 0, tzinfo=UTC)
+    pending_folder = trace_ingest.run_folder(started, UUID(int=1), "s")
+    database.work.append(
+        GatewayCallWork(
+            work_id=1,
+            kind="workflow",
+            subject=json.dumps([OWNER, str(WORKFLOW), "mac", pending_folder]),
+        )
+    )
+    batch = _batch(1, 1, lane="mac", started_at=started)
+    await trace_ingest.add_batch(
+        database,  # type: ignore[arg-type]
+        store,
+        WORKFLOW,
+        batch,
+        n_bytes=100,
+    )
+    (run,) = database.rows["trace_runs"]
+    assert run.folder != pending_folder
+    assert run.folder == trace_ingest.run_folder(started, run.run_id, None)

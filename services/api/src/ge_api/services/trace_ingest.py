@@ -283,14 +283,27 @@ async def start_run(
     # The database's `source_url_is_web_link`, said before it has to.
     if source_url is not None and not re.match(SOURCE_URL_PATTERN, source_url):
         raise ValueError("source_url must be an http or https link")
+    # FOR SHARE serializes run creation with lane deletion's FOR NO KEY UPDATE while
+    # allowing concurrent run creation and end_run's FK FOR KEY SHARE.
     owner = await session.scalar(
-        sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
+        sa.select(TraceFolder.owner_id)
+        .where(TraceFolder.folder_id == workflow_id)
+        .with_for_update(read=True)
     )
     if owner is None:  # Removed, or deleted and kept for a while.
         raise WorkflowGone
     now = datetime.now(UTC)
     await _ensure_run(
-        session, workflow_id, lane, run, now, None, now, _ITS_OWN, source_url
+        session,
+        workflow_id,
+        owner,
+        lane,
+        run,
+        now,
+        None,
+        now,
+        _ITS_OWN,
+        source_url,
     )
 
 
@@ -548,9 +561,23 @@ async def _place(db: AsyncSession, workflow_id: UUID, batch: SessionBatch) -> _P
     return _Place(*row)
 
 
+async def _pending_run_cleanup(
+    db: AsyncSession, owner_id: str, workflow_id: UUID, lane: str, folder: str
+) -> bool:
+    """Whether an outstanding deletion targets *folder* under this workflow lane."""
+    subject = json.dumps([owner_id, str(workflow_id), lane, folder], ensure_ascii=False)
+    found = await db.scalar(
+        sa.select(GatewayCallWork.work_id)
+        .where(GatewayCallWork.kind == "workflow", GatewayCallWork.subject == subject)
+        .limit(1)
+    )
+    return found is not None
+
+
 async def _ensure_run(
     db: AsyncSession,
     workflow_id: UUID,
+    owner_id: str,
     lane: str,
     name: str,
     now: datetime,
@@ -565,9 +592,15 @@ async def _ensure_run(
     made: UUID | None = None
     try:
         async with db.begin_nested():
-            # Two runs one session starts in the same second want one folder; the later
-            # one is named by its own id instead.
+            # Two runs one session starts in the same second, or a run recreated before
+            # an earlier delete's GCS cleanup finishes, take a fresh run_id folder.
             for lead in dict.fromkeys((lead_session, None)):
+                folder = run_folder(started, run_id, lead)
+                if await _pending_run_cleanup(db, owner_id, workflow_id, lane, folder):
+                    if lead is not None:
+                        continue
+                    run_id = uuid4()
+                    folder = run_folder(started, run_id, None)
                 made = await db.scalar(
                     pg_insert(TraceRun)
                     .values(
@@ -575,7 +608,7 @@ async def _ensure_run(
                         workflow_id=workflow_id,
                         lane=lane,
                         name=name,
-                        folder=run_folder(started, run_id, lead),
+                        folder=folder,
                         started_at=started,
                         last_event_at=now,
                         source_workflow_id=source.workflow_id,
@@ -632,9 +665,17 @@ async def _make_place(
     async with sessions() as db, db.begin():
         if source.job_id is not None:
             await _hold_job(db, source)
+        # FOR SHARE serializes run creation with lane deletion's FOR NO KEY UPDATE.
+        owner_id = await db.scalar(
+            sa.select(TraceFolder.files_owner)
+            .where(TraceFolder.folder_id == workflow_id)
+            .with_for_update(read=True)
+        )
+        if owner_id is None:
+            raise WorkflowGone
         lead = batch.parent_session or batch.session
         made_run = await _ensure_run(
-            db, workflow_id, batch.lane, batch.run, now, lead, started, source
+            db, workflow_id, owner_id, batch.lane, batch.run, now, lead, started, source
         )
         run_id = await db.scalar(
             sa.select(TraceRun.run_id)
