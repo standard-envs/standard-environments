@@ -424,7 +424,10 @@ async def admit_job(
             new_round["linear_job_id"] = asked.job_id
             if asked.linear_targets is not MISSING:
                 new_round["linear_targets"] = asked.linear_targets
-                await _linear_choice(session, new_round)
+                linear = await _linear_choice(session, asked.user_id)
+                if linear is not None:
+                    new_round["linear_credential_id"] = linear.credential_id
+                    new_round["linear_secret_ref"] = linear.secret_ref
         await _start_round(session, new_round)
     with _naming_what_is_gone():
         stored = await _start_job(session, asked, seen)
@@ -567,15 +570,15 @@ async def _new_round(
     }
 
 
-async def _linear_choice(session: AsyncSession, new_round: dict[str, Any]) -> None:
-    """Copy the owner's usable Linear selection and its vault version in one read."""
+async def _linear_choice(session: AsyncSession, owner: str) -> UserCredential | None:
+    """Read the owner's usable Linear selection and its vault version together."""
     service = SERVICE_PROVIDERS["linear"]
     pick = UserPluginCredential
     key = await session.scalar(
         sa.select(UserCredential)
         .join(pick, pick.credential_id == UserCredential.credential_id)
         .where(
-            pick.user_id == new_round["user_id"],
+            pick.user_id == owner,
             pick.plugin == REFINEMENT_PLUGIN,
             pick.slot == service.id,
             UserCredential.user_id == pick.user_id,
@@ -584,8 +587,49 @@ async def _linear_choice(session: AsyncSession, new_round: dict[str, Any]) -> No
         )
     )
     if key is not None and credential_health(key) in RUNNABLE_HEALTH:
-        new_round["linear_credential_id"] = key.credential_id
-        new_round["linear_secret_ref"] = key.secret_ref
+        return key
+    return None
+
+
+async def linear_job(
+    session: AsyncSession, job_id: UUID, key: str | None
+) -> tuple[RefinementRound, str, str]:
+    """Recheck the live job, its phase, workflow link and original Linear key."""
+    if not key:
+        raise RefinementJobMissing(job_id)
+    known, source = await connected_job(session, job_id, key)
+    job, started = known.job, known.round
+    if started.workflow_id is None:
+        raise _workflow_deleted()
+    await _check_owned(session, started.workflow_id, started.user_id)
+    owner = await DatabasePrincipalRepository.read_principal(session, started.user_id)
+    roles = await _job_roles(session, job_id)
+    phase = "builder" if job.may_write else "planner"
+    if (
+        owner is None
+        or roles.keys() != {phase}
+        or plugin_of(roles, job.may_write) != REFINEMENT_PLUGIN
+        or (await launch_options(session, owner, REFINEMENT_PLUGIN)).refusal is not None
+    ):
+        raise RefinementRefused("no-access", "this job cannot use Workflow refinement")
+    linked, folder = await linked_repository(session, started.workflow_id, started.lane)
+    if (linked.source_id, linked.github_repo_id, folder) != (
+        source.source_id,
+        started.github_repo_id,
+        started.folder,
+    ):
+        raise RefinementRefused("repository_changed", "the repository link changed")
+    selected = await _linear_choice(session, started.user_id)
+    if (
+        started.linear_job_id is None
+        or selected is None
+        or selected.credential_id != started.linear_credential_id
+        or selected.secret_ref != started.linear_secret_ref
+    ):
+        raise RefinementRefused(
+            "no-access", "this round has no usable Linear selection"
+        )
+    return started, phase, selected.secret_ref
 
 
 async def _start_round(session: AsyncSession, new_round: dict[str, Any]) -> None:
@@ -728,6 +772,16 @@ def _check_round(started: RefinementRound, asked: JobAdmission) -> None:
         )
 
 
+async def _job_roles(session: AsyncSession, job_id: UUID) -> dict[str, RolePick]:
+    """The roles, CLIs and models recorded at job admission."""
+    return {
+        row.role: RolePick(cli=row.cli, model=row.model)
+        for row in await session.scalars(
+            sa.select(RefinementJobRole).where(RefinementJobRole.job_id == job_id)
+        )
+    }
+
+
 async def _repeated(
     session: AsyncSession, known: KnownJob, asked: JobAdmission
 ) -> AdmittedJob:
@@ -735,12 +789,7 @@ async def _repeated(
     whose workflow was deleted names none to compare."""
     job, started = known.job, known.round
     targets = started.linear_targets if started.linear_job_id == job.job_id else None
-    roles = {
-        row.role: RolePick(cli=row.cli, model=row.model)
-        for row in await session.scalars(
-            sa.select(RefinementJobRole).where(RefinementJobRole.job_id == job.job_id)
-        )
-    }
+    roles = await _job_roles(session, job.job_id)
     if (
         job.round_id,
         job.machine_type,

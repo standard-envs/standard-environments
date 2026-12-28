@@ -62,6 +62,12 @@ from ge_api.services.refinement_jobs import (
     workflow_read_token,
     working_job,
 )
+from ge_api.services.refinement_linear import (
+    LinearAsk,
+    LinearIssue,
+    LinearReport,
+    job_linear,
+)
 from ge_api.services.refinement_roles import RefinementRefused, RoleName
 from ge_api.services.refinement_runs import JobRun
 from ge_api.services.trace_ingest import BatchReceipt, WorkflowGone, add_batch
@@ -226,6 +232,27 @@ async def run_steps(
         ) from exc
     except (RefinementRefused, RefinementJobMissing) as exc:
         raise _answer(exc) from exc
+
+
+@router.post("/jobs/{job_id}/linear", dependencies=[JobOnly])
+async def linear(
+    job_id: UUID,
+    key: JobKey,
+    body: LinearAsk,
+    session: DbSession,
+    services: CoreServices,
+    store: WorkflowTraceStore,
+    response: Response,
+) -> LinearIssue | LinearReport:
+    """Read a pinned issue or request an automated phase comment."""
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return await job_linear(session, services.secrets, store, job_id, key, body)
+    except (RefinementRefused, RefinementJobMissing) as exc:
+        error = _answer(exc)
+        # Only role sign-in waits carry Retry-After. Linear uses a pinned API key.
+        error.headers = {"Cache-Control": "no-store"}
+        raise error from None
 
 
 @router.post("/jobs/{job_id}/database", dependencies=[JobOnly])

@@ -2030,6 +2030,13 @@ with a Google token the app has narrowed to the run's `live/` folder
 not the saved copy below, which may not be there yet and leaves out a session it could not
 build. `refinement_jobs.trace_run_id` names the run and is emptied when the run is deleted.
 
+[Linear report reservations](../adrs/adr-0092-refinement-job-admission.md) live under
+`workflow_prefix` in `_refinement/linear/`, outside the run folders. Each filename
+is a digest of the round, issue UUID and phase. A second file with the suffix
+`.posted` records confirmation. Both hold empty JSON objects. Workflow downloads
+exclude this directory from the zip and its file count. The workflow prefix
+sweep removes it with the runs.
+
 ### The run-ended event (STA-1364)
 
 A workflow's owner tells the app that a run is over, and the control worker tells the
@@ -2233,7 +2240,7 @@ the job's rows, and `add_batch` stores the batch as it stores any other.
 | In `workflow-<id>/` | From |
 | -- | -- |
 | `README.md` | what is in the zip, and which uploads are left out because they are still being converted |
-| `traces/<lane>/<run>/` | every object under `workflow_prefix`: `live/`, and `atif/` and `run.json` once saved |
+| `traces/<lane>/<run>/` | the run’s `live/` files, and `atif/` and `run.json` once saved |
 | `uploads/<group>/` | `group.json`, and each lane's masked `native.log` and `trajectory.json` |
 | `refinement/` | the refinement service's own tar, unpacked; left out when it holds nothing |
 

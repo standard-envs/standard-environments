@@ -29,3 +29,8 @@ The existing Settings PUT routes accept `service_credential_picks`. An absent sl
 `user_plugin_credentials` holds a row per owner, plugin and slot. Clearing deletes the row. Deleting the credential sets the reference to null, and revoking it leaves the UUID while removing the key from live vault queries. The picker displays a saved reference absent from the usable vault list as unavailable and never picks a replacement automatically.
 
 REST reads the caller's references. The `plugins.serviceCredentials` Zero query filters by token owner and publishes four columns for the same join. The vault retains the key material. The workflow's Linear issue list stays editable independent of this selection.
+
+For [job access](adr-0092-refinement-job-admission.md), the owner must still have
+the same usable Linear credential and secret version selected as at first planning.
+Replacing the secret leaves the credential ID unchanged but stops the round from
+using the replacement. Clearing the choice stops access while it is clear.
