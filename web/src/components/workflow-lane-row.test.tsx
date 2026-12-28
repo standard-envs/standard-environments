@@ -157,7 +157,7 @@ it.each([
   if (serviceOn) {
     expect(within(row).getByText(/active refinement jobs for this lane are stopped and removed/)).toBeInTheDocument();
   } else {
-    expect(within(row).getByText('Delete lane "evals-prod"? Its runs and the traces saved for them are deleted now.')).toBeInTheDocument();
+    expect(within(row).getByText('Delete lane "evals-prod"? Its runs and the traces saved for them are deleted now, and its saved lane repository link, database connection and credential overrides are removed. Uploaded trace groups, workflow settings and admin-collected sessions stay. Pull requests and branches stay in your repository.')).toBeInTheDocument();
   }
   await userEvent.click(within(row).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1));

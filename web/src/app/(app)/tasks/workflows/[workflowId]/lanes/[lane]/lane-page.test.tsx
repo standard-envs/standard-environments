@@ -1418,7 +1418,7 @@ it("lets an owner delete a lane on a refinement-off lane page", async () => {
   expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
   await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
-  expect(screen.getByText('Delete lane "control-plane"? Its runs and the traces saved for them are deleted now.')).toBeInTheDocument();
+  expect(screen.getByText('Delete lane "control-plane"? Its runs and the traces saved for them are deleted now, and its saved lane repository link, database connection and credential overrides are removed. Uploaded trace groups, workflow settings and admin-collected sessions stay. Pull requests and branches stay in your repository.')).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(made.deleted).toEqual([`/api/ge/workflows/${WF}/lanes?lane=control-plane`]));
   await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
