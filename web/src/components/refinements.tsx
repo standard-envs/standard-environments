@@ -142,9 +142,13 @@ function PlanList({ card }: { card: RefinementCard }) {
         </summary>
         <div role="group" aria-labelledby={moreId} className="space-y-1">
           <RoundSteps stages={card.selected.stages} />
-          <ol aria-label="Plans" className="space-y-1">
-            {card.rounds.map((round) => <PlanLink key={round.id} card={card} round={round} />)}
-          </ol>
+          {card.rounds.some((round) => round.id !== card.selected.id) && (
+            <ol aria-label="Other plans" className="space-y-1">
+              {card.rounds.filter((round) => round.id !== card.selected.id).map((round) => (
+                <PlanLink key={round.id} card={card} round={round} />
+              ))}
+            </ol>
+          )}
         </div>
       </details>
     </div>

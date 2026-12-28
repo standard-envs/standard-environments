@@ -60,8 +60,7 @@ it("interleaves signed batches and links to the service-selected plan before the
   expect(within(within(card).getByRole("list", { name: "Selected plan" })).getByRole("link", { name: "Open selected plan" })).toHaveAttribute(
     "href", `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-1?from=refinements`,
   );
-  expect(within(within(card).getByRole("list", { name: "Plans" })).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
-    `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-1?from=refinements`,
+  expect(within(within(card).getByRole("list", { name: "Other plans" })).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
     `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-2?from=refinements`,
   ]);
   const single = within(list).getByRole("article", { name: "Saved card 1" });
