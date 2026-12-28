@@ -895,6 +895,7 @@ _CLI_INSTALL_BLOCKS = {
     "mcp-catalog": "mcp-catalog-push-pull-p",
     "settings-api-keys": "settings-api-keys-use-it-with-the-cli-install",
     "validate-and-push": "validate-and-push-create-and-upload-cli",
+    "harnesses": "harnesses-my-harnesses-li-3",
 }
 
 
