@@ -93,6 +93,9 @@ readable version, so the version comes before the gateway:
    per-boot token. Its service requires the host firewall before it starts.
    Startup masks Debian's generic `nftables.service` because restarting it would
    flush the gateway rules. The dedicated unit is `se-gateway-proxy-firewall.service`.
+   Before enabling the gateway services, the startup script runs
+   `nft -c -f /etc/se-gateway/proxy-egress.nft`. If the check fails, look for
+   the nftables error in the startup script log.
    See [ADR-0090](../../okf/adrs/adr-0090-sandboxes.md#web-proxy) for the egress rules.
 
 ```sh
