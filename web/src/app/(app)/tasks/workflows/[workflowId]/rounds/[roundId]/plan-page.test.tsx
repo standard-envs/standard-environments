@@ -575,6 +575,27 @@ it("shows saved round facts and the report index on the latest visible version",
   expect(screen.getByText(/Report index ·/)).toBeVisible();
 });
 
+it("hides saved report counts while editing and restores them when reading", async () => {
+  const user = userEvent.setup();
+  const edit = { id: "edit", label: "Edit the text", enabled: true, why_not: null, input: [] };
+  app({ body: {
+    ...roundDoc({ actions: [edit, commentAction()] }),
+    details: [{ ...LOCATION.details[0], report_index: { entries: 1, items: 2, missing: 1 } }],
+  } });
+  renderPlan();
+  await user.click(await screen.findByText("Round details & index"));
+  expect(screen.getByText(/Report index ·/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Edit the text" }));
+  const editor = screen.getByRole("textbox", { name: "Plan text" });
+  expect(screen.queryByText(/Report index ·/)).toBeNull();
+  await user.type(editor, " New item.");
+  expect(screen.getByText(ROUND)).toBeVisible();
+  expect(screen.queryByText(/Report index ·/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Back to reading" }));
+  expect(screen.getByText(/Report index ·/)).toHaveTextContent("1 entry · 2 items · 1 missing");
+  expect(screen.getByText(/Report index ·/)).toBeVisible();
+});
+
 it("distinguishes a zero index from missing plan text and missing counts", async () => {
   const body = roundDoc({ texts: ["A short plan."], points: [[]] });
   const details = [{

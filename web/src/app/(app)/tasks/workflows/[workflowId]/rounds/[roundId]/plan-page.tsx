@@ -258,6 +258,7 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
   const unsent = data.comments.filter((comment) => comment.state === "draft");
   const currentMarkdownKey = shown.text === null ? null : `${place.roundId} ${shown.version} ${owned}`;
   const markdownOpen = currentMarkdownKey !== null && markdownOpenKey === currentMarkdownKey;
+  /** Close the preview when its own version leaves the page. */
   const resetMarkdown = useCallback((closedKey: string) => {
     setMarkdownOpenKey((current) => (current === closedKey ? null : current));
   }, []);
@@ -328,12 +329,10 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
     </div>
   ) : null;
 
-  return (
+  /** Keep the round facts visible while editing, without the saved report counts. */
+  const beforeBar = (editing: boolean) => (
     <>
-      {currentMarkdownKey !== null ? (
-        <MarkdownScopeGuard key={currentMarkdownKey} scopeKey={currentMarkdownKey} onLeave={resetMarkdown} />
-      ) : null}
-      <RoundDetails data={data} hasVersions reportIndex={index} />
+      <RoundDetails data={data} hasVersions reportIndex={editing ? undefined : index} />
       <PlanGroup workflowId={place.workflowId} round={data} />
       {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-accent">Being revised.</p> : null}
       {data.problem !== null ? <ReasonLine reason={data.problem} owned={owned} /> : null}
@@ -360,12 +359,21 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
           </button>
         </p>
       ) : null}
+    </>
+  );
+
+  return (
+    <>
+      {currentMarkdownKey !== null ? (
+        <MarkdownScopeGuard key={currentMarkdownKey} scopeKey={currentMarkdownKey} onLeave={resetMarkdown} />
+      ) : null}
       <PlanActions
         place={place}
         data={data}
         newest={newest}
         latest={latest}
         typed={typed}
+        beforeBar={beforeBar}
         controls={controls}
         afterBar={markdownPanel}
         onCompare={(version) => {

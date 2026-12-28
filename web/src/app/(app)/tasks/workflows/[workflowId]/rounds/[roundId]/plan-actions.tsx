@@ -75,6 +75,7 @@ export function PlanActions({
   newest,
   latest,
   typed,
+  beforeBar,
   controls,
   afterBar,
   onCompare,
@@ -86,6 +87,8 @@ export function PlanActions({
   /** The newest version is the one shown. */
   latest: boolean;
   typed: TypedComments;
+  /** Round details and notices above the bar, rendered for the current editor state. */
+  beforeBar: (editing: boolean) => ReactNode;
   /** Version switcher and utility controls shown inside the sticky bar. */
   controls?: ReactNode;
   /** Content shown directly below the sticky bar (such as expanded Markdown). */
@@ -254,6 +257,7 @@ export function PlanActions({
 
   return (
     <>
+      {beforeBar(editing)}
       {controls || shown ? (
         <div
           role="region"
