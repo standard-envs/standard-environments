@@ -53,18 +53,20 @@ it("interleaves signed batches and links to the service-selected plan before the
     .toEqual(["Saved card 4", "Saved card 3", "Saved card 2", "Saved card 1"]);
   const card = within(list).getByRole("article", { name: "Saved card 3" });
   expect(within(card).getByText("Goal:").closest("p")).toHaveTextContent("Goal: Goal 3");
-  expect(within(card).getByText("Plan done")).toBeVisible();
+  expect(within(card).getByText("Plan done")).not.toBeVisible();
   expect(within(card).getByText("2 plans")).toBeVisible();
-  expect(within(card).getByRole("link", { name: "Open selected plan" })).toHaveAttribute(
+  fireEvent.click(within(card).getByText("2 plans"));
+  expect(within(card).getByText("Plan done")).toBeVisible();
+  expect(within(within(card).getByRole("list", { name: "Selected plan" })).getByRole("link", { name: "Open selected plan" })).toHaveAttribute(
     "href", `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-1?from=refinements`,
   );
-  expect(within(card).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
+  expect(within(within(card).getByRole("list", { name: "Plans" })).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
     `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-1?from=refinements`,
     `/tasks/workflows/${folder(3).folder_id}/rounds/run-3-2?from=refinements`,
   ]);
   const single = within(list).getByRole("article", { name: "Saved card 1" });
   expect(within(single).getByText("1 plan")).toBeVisible();
-  expect(within(single).getAllByRole("link")).toHaveLength(1);
+  expect(within(within(single).getByRole("list", { name: "Selected plan" })).getAllByRole("link")).toHaveLength(1);
   expect(read.mock.calls.map(([path]) => path)).toEqual([
     "/api/ge/trace-folders", "/api/ge/refinement/refinements",
   ]);
@@ -88,7 +90,7 @@ it("keeps a tree-only card beside a work run with the same identifier and leaves
   expect(within(tree).queryByText(/Goal:/u)).toBeNull();
   expect(within(tree).queryByText(/\bRun\b/u)).toBeNull();
   expect(within(tree).getByText("1 plan")).toBeVisible();
-  expect(within(tree).getByRole("link", { name: "Open selected plan" })).toHaveAttribute(
+  expect(within(within(tree).getByRole("list", { name: "Selected plan" })).getByRole("link", { name: "Open selected plan" })).toHaveAttribute(
     "href", `/tasks/workflows/${workflowId(1)}/rounds/run-2-1?from=refinements`,
   );
   const owned = screen.getByRole("article", { name: "Saved card 1" });
@@ -279,7 +281,9 @@ it("shows unconfirmed PR wording for pr_opening and running pull_request on Refi
   }));
   renderCards();
   const card = await screen.findByRole("article", { name: "Saved card 1" });
-  expect(within(card).getByText("PR status unconfirmed")).toHaveClass("text-accent");
+  expect(within(within(card).getByRole("list", { name: "Selected plan" })).getByText("PR status unconfirmed")).toHaveClass("text-accent");
+  expect(within(card).getByText("Pull request status unconfirmed")).not.toBeVisible();
+  fireEvent.click(within(card).getByText("1 plan"));
   expect(within(card).getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
   expect(card).not.toHaveTextContent(/Opening the PR|Pull request running/);
 });

@@ -420,6 +420,7 @@ it.each([USER, "other"])("shows current activity for owner %s without loading ro
   const row = screen.getByRole("listitem", { name: "Refactors" });
   expect(row).toHaveTextContent("4 lanes total");
   expect(row).toHaveTextContent(/east\s*PR status unconfirmed.*master\s*Starts at the next wake.*west\s*Importing.*build\s*new_phase/);
+  expect(within(row).getByRole("list", { name: "Active phases" }).className).toContain("flex-wrap");
   expect(row).toHaveTextContent("2 plans waiting for review: mac, master");
   expect(screen.getByRole("listitem", { name: "Tests" })).toHaveTextContent("Nothing running");
   expect(screen.getByRole("listitem", { name: "Tests" })).not.toHaveTextContent(/waiting for a round|lanes total/);

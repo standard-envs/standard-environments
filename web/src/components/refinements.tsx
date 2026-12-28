@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { REFINEMENTS_PLAN_SOURCE, workflowRoundHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -112,6 +112,45 @@ function ListNotice({ error, cardsRead, retry }: { error: Error; cardsRead: bool
   );
 }
 
+/** One plan's link and status chip, named for the selected plan. */
+function PlanLink({ card, round }: { card: RefinementCard; round: RefinementCard["rounds"][number] }) {
+  return (
+    <li className="flex flex-wrap items-center gap-2 text-[11.5px]">
+      <Link
+        className="text-accent underline underline-offset-2"
+        href={workflowRoundHref(card.workflowId, round.id, REFINEMENTS_PLAN_SOURCE)}
+        prefetch={false}
+      >
+        {round.id === card.selected.id ? "Open selected plan" : `Open plan ${round.id}`}
+      </Link>
+      <RoundChip status={round.status} />
+    </li>
+  );
+}
+
+/** The selected plan stays visible; its stages and the other plans fold behind their count. */
+function PlanList({ card }: { card: RefinementCard }) {
+  const moreId = useId();
+  return (
+    <div className="space-y-1">
+      <ol aria-label="Selected plan">
+        <PlanLink card={card} round={card.selected} />
+      </ol>
+      <details className="space-y-1">
+        <summary id={moreId} className="cursor-pointer text-[11px] text-muted">
+          {counted(card.rounds.length, "plan")}
+        </summary>
+        <div role="group" aria-labelledby={moreId} className="space-y-1">
+          <RoundSteps stages={card.selected.stages} />
+          <ol aria-label="Plans" className="space-y-1">
+            {card.rounds.map((round) => <PlanLink key={round.id} card={card} round={round} />)}
+          </ol>
+        </div>
+      </details>
+    </div>
+  );
+}
+
 /** Show the supplied card and the plans for its builds in service order. */
 function SavedRefinement({ card, folder, owned }: { card: RefinementCard; folder: TraceFolder; owned: boolean }) {
   const identity = card.workRun ? `Run ${card.workRun}` : `Session ${card.tree}`;
@@ -131,25 +170,8 @@ function SavedRefinement({ card, folder, owned }: { card: RefinementCard; folder
           <span className="font-medium text-muted">Goal:</span> {card.goal}
         </p>
       )}
-      <RoundSteps stages={card.selected.stages} />
       {card.selected.failure && <p className="break-words text-[11.5px] text-err">{card.selected.failure}</p>}
-      <div className="space-y-1">
-        <p className="text-[11px] text-muted">{counted(card.rounds.length, "plan")}</p>
-        <ol aria-label="Plans" className="space-y-1">
-          {card.rounds.map((round) => (
-            <li key={round.id} className="flex flex-wrap items-center gap-2 text-[11.5px]">
-              <Link
-                className="text-accent underline underline-offset-2"
-                href={workflowRoundHref(card.workflowId, round.id, REFINEMENTS_PLAN_SOURCE)}
-                prefetch={false}
-              >
-                {round.id === card.selected.id ? "Open selected plan" : `Open plan ${round.id}`}
-              </Link>
-              <RoundChip status={round.status} />
-            </li>
-          ))}
-        </ol>
-      </div>
+      <PlanList card={card} />
     </article>
   );
 }

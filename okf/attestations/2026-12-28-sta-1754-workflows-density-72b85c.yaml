@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent8/sta-1754-workflows-density"
+  at: "2026-12-28T00:45:27.704252Z"
+  kind: reread
+  status: pass
+  method: "Reread the Workflows panel section of trace-data.md (lines 1485-1560), the Agent traces section paragraphs of docs-authoring.md (lines 263-268 and 315-319) and the tasks-agent-traces paragraph of docs-rendering.md (lines 128-129) against agent-traces.tsx and workflow-refinement.tsx at this head. The rest of each note was not read."
+  details: "The Workflows section panel is labeled Workflows; active phases wrap in one row."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent8/sta-1754-workflows-density"
+  at: "2026-12-28T00:45:27.704252Z"
+  kind: reread
+  status: pass
+  method: "Reread the Workflows panel section of trace-data.md (lines 1485-1560), the Agent traces section paragraphs of docs-authoring.md (lines 263-268 and 315-319) and the tasks-agent-traces paragraph of docs-rendering.md (lines 128-129) against agent-traces.tsx and workflow-refinement.tsx at this head. The rest of each note was not read."
+  details: "The Workflows section panel is labeled Workflows; active phases wrap in one row."
+- note: "okf/architectures/docs-rendering.md"
+  by: "agent8/sta-1754-workflows-density"
+  at: "2026-12-28T00:45:27.704252Z"
+  kind: reread
+  status: pass
+  method: "Reread the Workflows panel section of trace-data.md (lines 1485-1560), the Agent traces section paragraphs of docs-authoring.md (lines 263-268 and 315-319) and the tasks-agent-traces paragraph of docs-rendering.md (lines 128-129) against agent-traces.tsx and workflow-refinement.tsx at this head. The rest of each note was not read."
+  details: "The Workflows section panel is labeled Workflows; active phases wrap in one row."

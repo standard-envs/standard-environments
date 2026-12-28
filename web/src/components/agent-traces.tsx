@@ -58,7 +58,7 @@ function TracesSection({ count, action, children }: { count?: number; action?: R
   return (
     <section data-docs-target="tasks-agent-traces" tabIndex={-1} aria-label="Agent traces" className="surface-card mb-4 overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
-        <span className="section-label">Agent traces</span>
+        <span className="section-label">Workflows</span>
         {count === undefined ? null : <span className="font-mono text-[10.5px] text-faint">{count}</span>}
         {action ? <div className="ml-auto">{action}</div> : null}
       </div>
