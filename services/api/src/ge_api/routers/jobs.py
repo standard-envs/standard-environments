@@ -95,7 +95,7 @@ from ge_api.services.jobs import (
     submit_task_job,
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
-from ge_api.services.owner_trust import start_sh_refusal
+from ge_api.services.owner_trust import start_sh_refusal_for_subject
 from ge_api.services.run_group_lanes import remote_lane_reasons, team_lane_refusal
 from ge_api.services.run_group_visibility import bound_ids, bound_rows, viewer_rows
 from ge_api.services.run_groups import RunGroupRefused
@@ -324,6 +324,8 @@ async def _submitted_subject(
             digest=revision.harbor_digest,
             org=draft.org,
             contributor_id=draft.contributor_id,
+            forked_from_digest=draft.forked_from_digest,
+            base_task_id=draft.base_task_id,
         )
     return subject
 
@@ -377,7 +379,9 @@ async def create_job(
     try:
         require_stored_archive(subject)
         if body.start_sh is not None and (
-            refusal := start_sh_refusal(subject.contributor_id, principal)
+            refusal := await start_sh_refusal_for_subject(
+                session, subject, principal.user_id
+            )
         ):
             raise JobSubmissionRefused(refusal)
         if body.gateway == "litellm" and services.gateway_route_lifecycle is None:

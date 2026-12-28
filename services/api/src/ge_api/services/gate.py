@@ -101,8 +101,8 @@ from ge_api.services.credentials import (
 from ge_api.services.job_env import JobEnvRefused, build_job_env
 from ge_api.services.launch_admission import admit_launch
 from ge_api.services.owner_trust import (
-    raw_judge_credential_admitted,
     raw_judge_credential_admitted_for_job,
+    raw_judge_credential_admitted_for_subject,
 )
 from ge_api.services.quality import QUALITY_AGENT
 from ge_cli_core.harbor.errors import classify_exception
@@ -206,6 +206,8 @@ class _GateSubject:
     contributor_id: str | None = None
     state: ReviewState | None = None
     visibility: TaskVisibility | None = None
+    forked_from_digest: str | None = None
+    base_task_id: UUID | None = None
 
 
 async def _gate_subject_admits_raw_judge(
@@ -224,11 +226,14 @@ async def _gate_subject_admits_raw_judge(
             task_id=subject.task_id,
             draft_revision_id=subject.draft_revision_id,
         )
-    return raw_judge_credential_admitted(
+    return await raw_judge_credential_admitted_for_subject(
+        session,
         submitted_by=submitted_by,
         contributor_id=subject.contributor_id,
         state=subject.state,
         visibility=subject.visibility,
+        forked_from_digest=subject.forked_from_digest,
+        base_task_id=subject.base_task_id,
     )
 
 
@@ -331,6 +336,8 @@ async def enqueue_draft_gate_run_idempotent(
         contributor_id=draft.contributor_id,
         state=ReviewState.DRAFT,
         visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=draft.forked_from_digest,
+        base_task_id=draft.base_task_id,
     )
     active_quality = await session.scalar(
         sa.select(DraftQualityCheckRun)
@@ -456,6 +463,7 @@ async def enqueue_gate_run_idempotent(
             contributor_id=locked_task.contributor_id,
             state=locked_task.state,
             visibility=locked_task.visibility,
+            forked_from_digest=locked_task.forked_from_digest,
         )
     if not task.archive_digest:
         raise GateRunRefused(
@@ -779,6 +787,7 @@ async def _locked_run_subject(
             contributor_id=task.contributor_id,
             state=task.state,
             visibility=task.visibility,
+            forked_from_digest=task.forked_from_digest,
         )
     else:
         revision = await session.scalar(
@@ -806,6 +815,8 @@ async def _locked_run_subject(
             contributor_id=draft.contributor_id,
             state=ReviewState.DRAFT,
             visibility=TaskVisibility.PRIVATE,
+            forked_from_digest=draft.forked_from_digest,
+            base_task_id=draft.base_task_id,
         )
     if subject.digest != run.digest:
         raise GateRunRefused(

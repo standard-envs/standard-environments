@@ -143,7 +143,7 @@ def _regrade(
         "replacement_hold": lambda *_: {},
         "select_credentials_for_job": select,
         "raw_judge_credential_refusal": lambda *_, **__: None,
-        "_subject_admits_raw_judge": lambda *_: True,
+        "_subject_admits_raw_judge": AsyncMock(return_value=True),
         "_lock_retry_scope_and_refuse_active": AsyncMock(),
         "grading_estimate_usd": lambda *_, **__: 1.0,
         "enforce_ceiling": AsyncMock(),

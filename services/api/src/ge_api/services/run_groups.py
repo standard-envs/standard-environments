@@ -113,7 +113,7 @@ from ge_api.services.human_review_bindings import (
 )
 from ge_api.services.jobs import DraftRunSubject, judge_selectors_for_jobs
 from ge_api.services.lock_order import lock_campaigns
-from ge_api.services.owner_trust import start_sh_refusal
+from ge_api.services.owner_trust import start_sh_refusals_for_subjects
 from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -1173,6 +1173,8 @@ async def with_task_drafts(
             digest=revision.harbor_digest,
             org=draft.org,
             contributor_id=draft.contributor_id,
+            forked_from_digest=draft.forked_from_digest,
+            base_task_id=draft.base_task_id,
         )
     return replace(
         prepared,
@@ -1260,17 +1262,23 @@ def require_team_lane(run: RunGroupLaunchRequest) -> None:
         raise RunGroupRefused(refusal)
 
 
-def require_package_selection(
-    principal: Principal, run: RunGroupLaunchRequest, tasks: Sequence[SelectedTask]
+async def require_package_selection(
+    session: AsyncSession,
+    principal: Principal,
+    run: RunGroupLaunchRequest,
+    tasks: Sequence[SelectedTask],
 ) -> None:
-    """Check the package selection against the exact tasks and their contributors."""
+    """Check the package selection against the exact tasks and their lineage."""
     if run.start_sh is None:
         return
     if run.start_sh.keys() != {selected.task.task_id for selected in tasks}:
         raise RunGroupRefused("start_sh must name every selected task version exactly")
-    for selected in tasks:
-        task = selected.task
-        if refusal := start_sh_refusal(task.contributor_id, principal):
+    refusals = await start_sh_refusals_for_subjects(
+        session, [selected.task for selected in tasks], principal.user_id
+    )
+    for selected, refusal in zip(tasks, refusals, strict=True):
+        if refusal is not None:
+            task = selected.task
             raise RunGroupRefused(f"task {task.org}/{task.name}: {refusal}")
 
 
@@ -1292,7 +1300,9 @@ async def can_price_run_groups(
     selection = await select_tasks(session, principal, bodies[0], for_share=False)
     for body in bodies:
         if body.run.start_sh is not None:
-            require_package_selection(principal, body.run, selection.tasks)
+            await require_package_selection(
+                session, principal, body.run, selection.tasks
+            )
     return True
 
 

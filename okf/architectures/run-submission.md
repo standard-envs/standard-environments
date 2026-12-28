@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-12-24"
+timestamp: "2026-12-26"
 status: stable
 verified:
   - by: "codex/harbor-analyze"
@@ -3128,6 +3128,11 @@ Shared `GET /jobs/{id}` reads use the same operational-field boundary as run rea
 
 Benchmark View grants authorize task and evaluation reads only. Job admission, runnable-copy forks and dataset task selection require Edit for access obtained through benchmark sharing; existing independent task permissions still apply. Retrying a recipient-owned job or run-group slot rechecks task execution access before a new agent attempt, including automatic group replacements. Downgrade, archive or member removal can remove that access; mixed group retries skip unauthorized slots. The single-run `can_retry_agent` projection applies current task execution access in the existing bounded read. Null-task jobs require a linked revision that remains current in the caller’s own draft; stale revisions and missing draft scope disable retry. Submission enforces the same scope checks. Retry counts and cost estimates apply the same filter, while `can_run_again` reflects current live benchmark Edit access for a fresh group launch. Owned-run cancellation, retained-result recovery and regrade without agent execution keep their existing authorization. The group row requests operator retry state only for its submitter or an operator; other shared readers load lineage and evidence without that request. This boundary applies across execution lanes. Task detail and workspace responses expose `can_run` from the same execution predicate; the workbench refuses launch when it is false. They expose `can_run_gate` from `may_run_task`; the workbench's Run nop → oracle button follows it instead of the role-based write capability.
 
+An owner-published fork grants signed-in read access on every lane. Launch and
+fork still require `runnable_to`. Even if the fork inherited benchmark reference
+provenance, only the contributor and operators can start gates or Harbor checks
+while it has `public_fork` visibility.
+
 ## Execution lane registry
 
 Execution lanes come from one registry (`ge_api.services.run_group_lanes.EXECUTION_LANES`):
@@ -3470,10 +3475,11 @@ and GCP Batch apply this exception to standalone and grouped submissions; a
 missing or invalidated receipt refuses the run on every lane, and since revalidation was
 removed on 2026-11-21 that refusal is permanent. Execution keeps the task
 private and does not grant security approval for sharing.
-A contributed private, shared or collaborative version that passed the server's schema
-check is admitted the same way, with no receipt (`owner_trust.author_scoped_tasks`), for its
-exact digest and only while it keeps one of those visibilities; the launch still checks its
-image sources against the approved bases. An author's trust receipt (`task_owner_trusts`,
+A contributed private, shared, collaborative or public-fork version that passed the
+server's schema check is admitted the same way, with no receipt
+(`owner_trust.author_scoped_tasks`), for its exact digest and only while it keeps one
+of those visibilities; the launch still checks its image sources against the approved
+bases. An author's trust receipt (`task_owner_trusts`,
 `POST /tasks/{task_id}/trust`, `se push --trust`) records their local nop and oracle scores
 for the exact version. A draft revision builds the same way, alone or in a run-group slot
 (`sandbox._trusted_runtime`): both draft routes run a draft only for its own submitter, and a
@@ -6224,7 +6230,8 @@ a stored task and `agents: ["team-harness"]`, and may add only `sandbox`,
 the launcher sees no other choice (422 otherwise). An
 agent in that lineup may name no `gateway`, `compaction` or launch option but effort; the
 same 422 names the agent. Submit answers 409 when the caller is not the version's
-`contributor_id`, admins included (`owner_trust.start_sh_refusal`), when the sandbox is
+`contributor_id` or its fork lineage includes an unreviewed foreign task, admins included
+(`owner_trust.start_sh_refusal_for_subject`), when the sandbox is
 not `gcpbatch`, and when the stored files hold no `team/launcher/start.sh`.
 `resolve_sandbox` then refuses nothing for the Compose policy or the images. It asks what an
 ordinary launch would (STA-1597): when that is admitted it freezes the same images for our
@@ -6268,8 +6275,8 @@ when the request includes a `team_lineup`, then passes the resulting launch to
 `start_sh_grading` before the job stores the launch and sandbox.
 
 For `POST /run-groups`, `run.start_sh` maps every selected task version to its
-individual launcher request. The group checks exact membership, original
-contributors, saved bindings, Batch sandbox and effective grading placement
+individual launcher request. The group checks exact membership, contributor-authored
+fork lineage (`owner_trust.start_sh_refusals_for_subjects`), saved bindings, Batch sandbox and effective grading placement
 before fan-out. Package sandbox resolution charges each task's image analysis
 work, candidate bytes and collected references to the existing group ledger.
 An ordinary grader check still counts if the package ends up grading in place.

@@ -1,14 +1,15 @@
 """Which author-scoped task versions build their images on demand, and trust receipts.
 
-A private, shared or collaborative version that passed the server's schema check builds
-through the same isolated build as Skill2Env, its image sources checked at each launch.
-A trust receipt records the author's local nop and oracle scores for that version.
+A private, shared, collaborative or public-fork version that passed the server's schema
+check builds through the same isolated build as Skill2Env, its image sources checked at
+each launch. A trust receipt records the author's local nop and oracle scores for it.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -36,14 +37,33 @@ from ge_core.models.task import RUNG_TARGETS, TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 
+# Review (PR 4886), shown invalid: `author_scoped_tasks` gates only unprivileged
+# on-demand source builds for already `runnable_to` callers, secured by digest-pinned
+# `approved_source_images` and the isolated builder. Privileged verifiers, `start.sh`
+# and raw judge keys enforce `contributor_authored_lineage` separately.
+
 #: The rungs an author picked, which run unreviewed; every wider audience needs review.
 TRUSTABLE_VISIBILITY = frozenset(
-    {TaskVisibility.PRIVATE, TaskVisibility.SHARED, TaskVisibility.COLLABORATIVE}
+    {
+        TaskVisibility.PRIVATE,
+        TaskVisibility.SHARED,
+        TaskVisibility.COLLABORATIVE,
+        TaskVisibility.PUBLIC_FORK,
+    }
 )
 
 
 class TrustRefused(ValueError):
     """The version cannot be trusted; the message says which condition failed."""
+
+
+START_SH_OWNER_REFUSAL = (
+    "only the person who added this task version may launch its start.sh"
+)
+START_SH_LINEAGE_REFUSAL = (
+    "a fork of an unreviewed task from another contributor cannot launch "
+    "start.sh until accepted in review"
+)
 
 
 def _gate_evidence(evidence: Mapping[str, Any]) -> list[str]:
@@ -82,10 +102,22 @@ async def trust_task(
     if task.visibility not in TRUSTABLE_VISIBILITY:
         raise TrustRefused(
             f"a {task.visibility.value} task runs only after review; trust is for "
-            "private, shared or collaborative versions"
+            "private, shared, collaborative or public-fork versions"
         )
     if task.state is ReviewState.ACCEPTED:
         raise TrustRefused("an accepted version already builds its images on demand")
+    if not await contributor_authored_lineage(
+        session,
+        user_id=principal.user_id,
+        contributor_id=task.contributor_id,
+        state=task.state,
+        visibility=task.visibility,
+        forked_from_digest=getattr(task, "forked_from_digest", None),
+    ):
+        raise TrustRefused(
+            "a fork of an unreviewed task from another contributor cannot be "
+            "owner-trusted until accepted in review"
+        )
     generated = await session.scalar(
         sa.select(Task.generated_origin).where(Task.task_id == task.task_id)
     )
@@ -175,15 +207,24 @@ async def privileged_verifier_approved(
         TaskOwnerTrust.digest == Task.digest,
         TaskOwnerTrust.trusted_by == Task.contributor_id,
     )
-    return (
-        await session.scalar(
-            sa.select(Task.task_id).where(
-                Task.task_id == task_id,
-                Task.archive_digest == archive_digest,
-                sa.or_(Task.state == ReviewState.ACCEPTED, owner_trusted),
-            )
+    task = await session.scalar(
+        sa.select(Task).where(
+            Task.task_id == task_id,
+            Task.archive_digest == archive_digest,
+            sa.or_(Task.state == ReviewState.ACCEPTED, owner_trusted),
         )
-        is not None
+    )
+    if task is None:
+        return False
+    if task.state is ReviewState.ACCEPTED:
+        return True
+    return await contributor_authored_lineage(
+        session,
+        user_id=task.contributor_id,
+        contributor_id=task.contributor_id,
+        state=task.state,
+        visibility=task.visibility,
+        forked_from_digest=task.forked_from_digest,
     )
 
 
@@ -194,19 +235,349 @@ def raw_judge_credential_admitted(
     state: ReviewState | None,
     visibility: TaskVisibility | None,
 ) -> bool:
-    """Whether a raw non-proxied judge credential may reach this subject's verifier.
+    """Whether a raw non-proxied judge credential may reach this row on its own.
     Only owned, review-accepted, or curated benchmark tasks qualify; no admin bypass."""
     if submitted_by is not None and contributor_id == submitted_by:
         return True
     return state is ReviewState.ACCEPTED or visibility is TaskVisibility.BENCHMARK
 
 
-def start_sh_refusal(contributor_id: str | None, principal: Principal) -> str | None:
-    """Why *principal* may not run this version's own `start.sh`: it drives the run
-    machine's Docker, so only the person who added the version may, no admin bypass."""
-    if contributor_id == principal.user_id:
-        return None
-    return "only the person who added this task version may launch its start.sh"
+@dataclass(frozen=True, slots=True)
+class LineageSubject:
+    """Task or draft lineage fields used for batched contributor-trust checks."""
+
+    contributor_id: str | None
+    state: ReviewState | None
+    visibility: TaskVisibility | None
+    forked_from_digest: str | None = None
+    base_task_id: UUID | None = None
+
+
+async def _fork_lineages_trusted(
+    session: AsyncSession, *, submitted_by: str, parent_digests: Sequence[str]
+) -> dict[str, bool]:
+    """Whether each digest in *parent_digests* reaches an accepted/benchmark ancestor
+    or stays wholly owned by *submitted_by*; missing, cyclic or foreign rows refuse."""
+    unique_digests = list(dict.fromkeys(parent_digests))
+    if not unique_digests:
+        return {}
+    lineage = sa.text(
+        """
+        WITH RECURSIVE chain(
+            digest, contributor_id, state, visibility, parent_digest, visited
+        ) AS (
+            SELECT
+                t.digest,
+                t.contributor_id,
+                t.state::text,
+                t.visibility::text,
+                t.forked_from_digest,
+                ARRAY[t.digest]
+            FROM tasks t
+            WHERE t.digest = ANY(:start_digests)
+            UNION ALL
+            SELECT
+                p.digest,
+                p.contributor_id,
+                p.state::text,
+                p.visibility::text,
+                p.forked_from_digest,
+                c.visited || p.digest
+            FROM chain c
+            JOIN tasks p ON p.digest = c.parent_digest
+            WHERE c.parent_digest IS NOT NULL
+              AND NOT (p.digest = ANY(c.visited))
+              AND c.state <> 'accepted'
+              AND c.visibility <> 'benchmark'
+              AND c.contributor_id = :submitted_by
+        )
+        SELECT DISTINCT digest, contributor_id, state, visibility, parent_digest
+        FROM chain
+        """
+    ).bindparams(sa.bindparam("start_digests", type_=sa.ARRAY(sa.Text)))
+    rows = (
+        await session.execute(
+            lineage, {"start_digests": unique_digests, "submitted_by": submitted_by}
+        )
+    ).all()
+    by_digest = {row.digest: row for row in rows}
+    results: dict[str, bool] = {}
+    for start in unique_digests:
+        cur: str | None = start
+        visited: set[str] = set()
+        trusted = True
+        while cur is not None:
+            if cur in results:
+                trusted = results[cur]
+                break
+            if cur in visited:
+                trusted = False
+                break
+            visited.add(cur)
+            row = by_digest.get(cur)
+            if row is None:
+                trusted = False
+                break
+            if (
+                row.state == ReviewState.ACCEPTED.value
+                or row.visibility == TaskVisibility.BENCHMARK.value
+            ):
+                trusted = True
+                break
+            if row.contributor_id != submitted_by:
+                trusted = False
+                break
+            cur = row.parent_digest
+        results[start] = trusted
+    return results
+
+
+async def contributor_authored_lineage(
+    session: AsyncSession,
+    *,
+    user_id: str | None,
+    contributor_id: str | None,
+    state: ReviewState | None,
+    visibility: TaskVisibility | None,
+    forked_from_digest: str | None = None,
+    base_task_id: UUID | None = None,
+) -> bool:
+    """Whether *user_id* owns *subject* and every unreviewed, non-benchmark ancestor
+    in its fork/draft lineage; missing, cyclic or unreviewed foreign parents refuse."""
+    if user_id is None or contributor_id != user_id:
+        return False
+    if state is ReviewState.ACCEPTED or visibility is TaskVisibility.BENCHMARK:
+        return True
+    parent_digests: list[str] = []
+    if base_task_id is not None:
+        base = await session.get(Task, base_task_id)
+        if base is None:
+            return False
+        if (
+            base.state is not ReviewState.ACCEPTED
+            and base.visibility is not TaskVisibility.BENCHMARK
+        ):
+            if base.contributor_id != user_id:
+                return False
+            if base.forked_from_digest is not None:
+                parent_digests.append(base.forked_from_digest)
+    if forked_from_digest is not None and forked_from_digest not in parent_digests:
+        parent_digests.append(forked_from_digest)
+    if not parent_digests:
+        return True
+    trusted = await _fork_lineages_trusted(
+        session, submitted_by=user_id, parent_digests=parent_digests
+    )
+    return all(trusted.get(digest, False) for digest in parent_digests)
+
+
+async def contributor_authored_lineages(
+    session: AsyncSession,
+    subjects: Sequence[LineageSubject],
+    *,
+    user_id: str | None,
+) -> list[bool]:
+    """Batched `contributor_authored_lineage` across *subjects* in O(1) queries:
+    at most one base-task query and one recursive fork-lineage CTE."""
+    results: list[bool | None] = [None] * len(subjects)
+    pending: list[int] = []
+    base_ids: list[UUID] = []
+    for idx, subject in enumerate(subjects):
+        if user_id is None or subject.contributor_id != user_id:
+            results[idx] = False
+        elif (
+            subject.state is ReviewState.ACCEPTED
+            or subject.visibility is TaskVisibility.BENCHMARK
+            or (subject.base_task_id is None and subject.forked_from_digest is None)
+        ):
+            results[idx] = True
+        else:
+            pending.append(idx)
+            if subject.base_task_id is not None:
+                base_ids.append(subject.base_task_id)
+    if not pending:
+        return [bool(result) for result in results]
+    assert user_id is not None
+    base_by_id: dict[UUID, Task] = {}
+    unique_base_ids = list(dict.fromkeys(base_ids))
+    if unique_base_ids:
+        rows = await session.scalars(
+            sa.select(Task).where(Task.task_id == sa.any_(uuid_array(unique_base_ids)))
+        )
+        base_by_id = {row.task_id: row for row in rows}
+    required_digests: dict[int, list[str]] = {}
+    all_parent_digests: list[str] = []
+    for idx in pending:
+        subject = subjects[idx]
+        parent_digests: list[str] = []
+        if subject.base_task_id is not None:
+            base = base_by_id.get(subject.base_task_id)
+            if base is None:
+                results[idx] = False
+                continue
+            if (
+                base.state is not ReviewState.ACCEPTED
+                and base.visibility is not TaskVisibility.BENCHMARK
+            ):
+                if base.contributor_id != user_id:
+                    results[idx] = False
+                    continue
+                if base.forked_from_digest is not None:
+                    parent_digests.append(base.forked_from_digest)
+        if (
+            subject.forked_from_digest is not None
+            and subject.forked_from_digest not in parent_digests
+        ):
+            parent_digests.append(subject.forked_from_digest)
+        if not parent_digests:
+            results[idx] = True
+        else:
+            required_digests[idx] = parent_digests
+            all_parent_digests.extend(parent_digests)
+    if all_parent_digests:
+        trusted = await _fork_lineages_trusted(
+            session, submitted_by=user_id, parent_digests=all_parent_digests
+        )
+        for idx, parent_digests in required_digests.items():
+            results[idx] = all(trusted.get(digest, False) for digest in parent_digests)
+    return [bool(result) for result in results]
+
+
+async def raw_judge_credentials_admitted_for_subjects(
+    session: AsyncSession,
+    subjects: Sequence[LineageSubject],
+    *,
+    submitted_by: str | None,
+) -> list[bool]:
+    """Batched `raw_judge_credential_admitted_for_subject` in O(1) queries."""
+    results: list[bool | None] = [None] * len(subjects)
+    need_lineage_indices: list[int] = []
+    need_lineage_subjects: list[LineageSubject] = []
+    for idx, subject in enumerate(subjects):
+        if (
+            subject.state is ReviewState.ACCEPTED
+            or subject.visibility is TaskVisibility.BENCHMARK
+        ):
+            results[idx] = True
+        else:
+            need_lineage_indices.append(idx)
+            need_lineage_subjects.append(subject)
+    if need_lineage_subjects:
+        lineage_results = await contributor_authored_lineages(
+            session, need_lineage_subjects, user_id=submitted_by
+        )
+        for idx, admitted in zip(need_lineage_indices, lineage_results, strict=True):
+            results[idx] = admitted
+    return [bool(result) for result in results]
+
+
+async def raw_judge_credential_admitted_for_subject(
+    session: AsyncSession,
+    *,
+    submitted_by: str | None,
+    contributor_id: str | None,
+    state: ReviewState | None,
+    visibility: TaskVisibility | None,
+    forked_from_digest: str | None = None,
+    base_task_id: UUID | None = None,
+) -> bool:
+    """Whether raw judge credentials may reach *subject*, preserving fork origin trust
+    so forking an unreviewed foreign task cannot launder its verifier bytes."""
+    if state is ReviewState.ACCEPTED or visibility is TaskVisibility.BENCHMARK:
+        return True
+    return await contributor_authored_lineage(
+        session,
+        user_id=submitted_by,
+        contributor_id=contributor_id,
+        state=state,
+        visibility=visibility,
+        forked_from_digest=forked_from_digest,
+        base_task_id=base_task_id,
+    )
+
+
+async def start_sh_refusal_for_subject(
+    session: AsyncSession, subject: Any, user_id: str | None
+) -> str | None:
+    """Why *user_id* may not launch *subject*'s `start.sh`: requires authorship and
+    contributor-authored or reviewed fork lineage, with no admin bypass."""
+    contributor_id = getattr(subject, "contributor_id", None)
+    if user_id is None or contributor_id != user_id:
+        return START_SH_OWNER_REFUSAL
+    if not await contributor_authored_lineage(
+        session,
+        user_id=user_id,
+        contributor_id=contributor_id,
+        state=getattr(subject, "state", None),
+        visibility=getattr(subject, "visibility", None),
+        forked_from_digest=getattr(subject, "forked_from_digest", None),
+        base_task_id=getattr(subject, "base_task_id", None),
+    ):
+        return START_SH_LINEAGE_REFUSAL
+    return None
+
+
+async def start_sh_refusals_for_subjects(
+    session: AsyncSession, subjects: Sequence[Any], user_id: str | None
+) -> list[str | None]:
+    """Batched `start_sh_refusal_for_subject` across *subjects* in O(1) queries."""
+    results: list[str | None] = [None] * len(subjects)
+    need_indices: list[int] = []
+    need_subjects: list[LineageSubject] = []
+    for idx, subject in enumerate(subjects):
+        contributor_id = getattr(subject, "contributor_id", None)
+        if user_id is None or contributor_id != user_id:
+            results[idx] = START_SH_OWNER_REFUSAL
+            continue
+        need_indices.append(idx)
+        need_subjects.append(
+            LineageSubject(
+                contributor_id=contributor_id,
+                state=getattr(subject, "state", None),
+                visibility=getattr(subject, "visibility", None),
+                forked_from_digest=getattr(subject, "forked_from_digest", None),
+                base_task_id=getattr(subject, "base_task_id", None),
+            )
+        )
+    if need_subjects:
+        trusted = await contributor_authored_lineages(
+            session, need_subjects, user_id=user_id
+        )
+        for idx, ok in zip(need_indices, trusted, strict=True):
+            if not ok:
+                results[idx] = START_SH_LINEAGE_REFUSAL
+    return results
+
+
+async def start_sh_refusal_for_job(
+    session: AsyncSession,
+    *,
+    submitted_by: str | None,
+    task_id: UUID | None,
+    job_id: UUID | None = None,
+) -> str | None:
+    """Defense-in-depth start.sh check at worker launch: resolves draft or task
+    storage and requires submitter ownership with contributor-authored lineage."""
+    if submitted_by is None:
+        return START_SH_OWNER_REFUSAL
+    if job_id is not None:
+        draft_run = await session.get(DraftRevisionRun, job_id)
+        if draft_run is not None:
+            revision = await session.get(DraftRevision, draft_run.revision_id)
+            draft = (
+                await session.get(TaskDraft, revision.draft_id)
+                if revision is not None
+                else None
+            )
+            if draft is None:
+                return START_SH_OWNER_REFUSAL
+            return await start_sh_refusal_for_subject(session, draft, submitted_by)
+    if task_id is None:
+        return START_SH_OWNER_REFUSAL
+    task = await session.get(Task, task_id)
+    if task is None:
+        return START_SH_OWNER_REFUSAL
+    return await start_sh_refusal_for_subject(session, task, submitted_by)
 
 
 async def raw_judge_credential_admitted_for_job(
@@ -239,20 +610,25 @@ async def raw_judge_credential_admitted_for_job(
         )
         if draft is None:
             return False
-        return raw_judge_credential_admitted(
+        return await raw_judge_credential_admitted_for_subject(
+            session,
             submitted_by=submitted_by,
             contributor_id=draft.contributor_id,
             state=ReviewState.DRAFT,
             visibility=TaskVisibility.PRIVATE,
+            forked_from_digest=draft.forked_from_digest,
+            base_task_id=draft.base_task_id,
         )
     if task_id is None:
         return False
     task = await session.get(Task, task_id)
     if task is None:
         return False
-    return raw_judge_credential_admitted(
+    return await raw_judge_credential_admitted_for_subject(
+        session,
         submitted_by=submitted_by,
         contributor_id=task.contributor_id,
         state=task.state,
         visibility=task.visibility,
+        forked_from_digest=task.forked_from_digest,
     )

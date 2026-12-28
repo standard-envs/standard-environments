@@ -52,7 +52,7 @@ class TaskVisibility(StrEnum):
     a marketplace listing is a review outcome, so it additionally requires
     `state = accepted`.
 
-    Three of the six values are **not a user's write** (see
+    Three of the values are **not a user's write** (see
     `NOT_USER_SETTABLE`). They are outcomes of something else happening --
     curation, review, an RFQ submission -- and a route that let a contributor
     type them would let anyone publish to the catalog by PATCH.
@@ -68,9 +68,11 @@ class TaskVisibility(StrEnum):
     #: Readable by the users named in `task_shares`.
     SHARED = "shared"
     #: Readable *and* writable by the users named in `task_shares` who hold
-    #: `can_edit`. Collaboration is a property of the share row, not a seventh
+    #: `can_edit`. Collaboration is a property of the share row, not a separate
     #: enum value -- two places to say "may edit" is two places to disagree.
     COLLABORATIVE = "collaborative"
+    #: The author opened this fork version to signed-in readers.
+    PUBLIC_FORK = "public_fork"
     #: Disclosed to the lab whose RFQ it answers. Written by the RFQ submission
     #: service, never by a user (`rfq_submissions` is the relational record of
     #: the same event).

@@ -219,6 +219,7 @@ from ge_api.services.jobs import (
 from ge_api.services.owner_trust import (
     privileged_verifier_approved,
     raw_judge_credential_admitted_for_job,
+    start_sh_refusal_for_job,
 )
 from ge_api.services.pass_timing import pass_count, pass_lap
 from ge_api.services.platform_catalogs import (
@@ -3306,6 +3307,25 @@ class JobService:
             ):
                 job.image_build_progress_terminalized_at = datetime.now(UTC)
                 await session.commit()
+            return job
+
+        if start_sh_args(job.harbor_job_config) is not None and (
+            refusal := await start_sh_refusal_for_job(
+                session,
+                submitted_by=job.submitted_by,
+                task_id=job.task_id,
+                job_id=job.job_id,
+            )
+        ):
+            await self._discard_grading_retry_wrapper(job)
+            await store.fail_unstarted_launch(
+                session,
+                job,
+                error=f"start.sh refused: {refusal}",
+                failure_reason="environment_configuration",
+                failure_retryable=False,
+                failure_stage=retry_failure_stage(job),
+            )
             return job
 
         # Either kind of job names a bundle directory that only exists once the

@@ -53,12 +53,12 @@ def _keys_select(named: str, *, runnable: bool = False) -> str:
     approved = f"t.generated_origin IS DISTINCT FROM '{GENERATED_ORIGIN_UNAPPROVED}'"
     accepted = ReviewState.ACCEPTED.value
     published = f"(t.visibility = '{listed}' AND t.state = '{accepted}')"
-    # `runnable_to` drops the returned fork and grants a member through an edit share
-    # on a live benchmark (`shared_task(edit=True)`), where reads take any share.
-    returned = (
+    # Published and returned forks grant read access independently of run keys.
+    read_only = (
         ""
         if runnable
         else f"""
+        OR t.visibility = '{TaskVisibility.PUBLIC_FORK.value}'
         OR EXISTS (SELECT 1 FROM task_run_returns x
             JOIN tasks p ON p.task_id = x.parent_task_id
             WHERE x.fork_task_id = t.task_id AND p.visibility = '{curated}')"""
@@ -76,7 +76,7 @@ def _keys_select(named: str, *, runnable: bool = False) -> str:
     FROM tasks t
     CROSS JOIN LATERAL (SELECT
         t.visibility = '{curated}'
-        OR {published}{returned}
+        OR {published}{read_only}
         OR ({approved} AND EXISTS (SELECT 1 FROM custom_benchmark_tasks m
             JOIN custom_benchmarks b ON b.benchmark_id = m.benchmark_id
             WHERE m.task_id = t.task_id AND b.visibility = 'public'

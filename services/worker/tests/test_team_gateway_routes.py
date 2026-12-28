@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.evaluator import _EvaluatorCompiler
 
 from ge_api.db.tables import (
+    DraftRevisionRun,
     HarnessReleaseRow,
     JobCredential,
     JobEnv,
@@ -25,6 +26,7 @@ from ge_api.db.tables import (
     JobTeamLineup,
     JobTeamSeat,
     PluginRunGatewayRoute,
+    Task,
     UserCredential,
 )
 from ge_api.schemas import RunGroupLaunchRequest
@@ -39,6 +41,8 @@ from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload
 from ge_core.harbor.team_contract import TEAM_SEATS_FILE
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.market import CredentialSource, is_delivery_eligible
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.model_gateway import ModelPrice
 from ge_core.ports.runner import RunStatus, TeamExecutionDescriptor
 from ge_core.run_plugins import DEFAULT_ROLE, JUDGE_ROLE, role_route_id
@@ -760,6 +764,16 @@ class Launch(Attempt):
             return self.lineup if key == self.lineup.job_id else None
         if kind is JobTeamSeat:
             return next(s for s in self.seats if (s.job_id, s.seat_name) == key)
+        if kind is DraftRevisionRun:
+            return None
+        if kind is Task and key == self.job.task_id:
+            return Task(
+                task_id=key,
+                contributor_id=self.job.submitted_by,
+                state=ReviewState.DRAFT,
+                visibility=TaskVisibility.PRIVATE,
+                forked_from_digest=None,
+            )
         return super().get(kind, key, **kwargs)
 
     def rows(self, statement: Any) -> list[Any]:
@@ -1682,6 +1696,7 @@ async def test_a_launch_from_start_sh_reaches_the_runner_without_a_lineup(
     attempt.routes.clear()
     attempt.seats.clear()
     attempt.lineup.job_id = uuid4()
+    attempt.job.task_id = uuid4()
     attempt.job.harbor_job_config["start_sh"] = {"args": ["--preflight"]}
     with pytest.raises(store.StaleRun, match="submitted"):
         await attempt.launch(approved=False)

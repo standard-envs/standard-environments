@@ -21,6 +21,7 @@ from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.bundle import materialise_bundle, resolve_task_references, task_reference
 from ge_core.gcp_batch.testing import Harness
 from ge_core.harbor.compose_networks import VerifierApprovalRequired
+from ge_core.models.review import ReviewState
 from ge_core.ports.runner import PlacementObserver, RunHandle, SettledPlacement
 from ge_core.runner_images import admit_before_create, prepare_before_launch
 from ge_worker import service as worker
@@ -228,7 +229,13 @@ async def test_worker_bundle_approval_matches_the_archive(
         """Approve the one exact stored subject and digest."""
         values = query.compile().params.values()
         if approved_digest in values and job.task_id in values:
-            return job.task_id
+            return SimpleNamespace(
+                task_id=job.task_id,
+                contributor_id="author",
+                state=ReviewState.ACCEPTED,
+                visibility=None,
+                forked_from_digest=None,
+            )
         return None
 
     session = AsyncMock(
@@ -549,7 +556,13 @@ async def test_retained_verifier_approval_uses_its_committed_version_and_archive
         """Only the approved catalog row at the exact id and digest is visible."""
         parameters = query.compile().params.values()
         if task_id in parameters and archive_digest in parameters:
-            return task_id
+            return SimpleNamespace(
+                task_id=task_id,
+                contributor_id="author",
+                state=ReviewState.ACCEPTED,
+                visibility=None,
+                forked_from_digest=None,
+            )
         return None
 
     session = AsyncMock(

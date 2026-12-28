@@ -15,6 +15,7 @@ from ge_api.services.jobs import JobSubmissionRefused
 from ge_core.config import Settings
 from ge_core.harbor.compose_networks import VerifierApprovalRequired
 from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 
 
 @pytest.mark.parametrize(
@@ -125,7 +126,7 @@ async def test_batch_group_serializes_privileged_approval_on_the_shared_session(
         [task] = [task for task in tasks if task.task_id in params]
         assert task.archive_digest in params
         approved.append(task.task_id)
-        return task.task_id
+        return task
 
     def stop_after_approval(*_args):
         """End inspection after approval without performing image work."""
@@ -165,7 +166,14 @@ async def test_an_approved_bundle_cannot_grant_its_draft_slot_verifier_authority
         archive_digest="sha256:" + "a" * 64,
         draft_revision_id=uuid4() if draft else None,
     )
-    session = AsyncMock(**{"scalar.return_value": task_id})
+    approved_row = SimpleNamespace(
+        task_id=task_id,
+        contributor_id="author",
+        state=ReviewState.ACCEPTED,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=None,
+    )
+    session = AsyncMock(**{"scalar.return_value": approved_row})
     validated = []
 
     def validate(root, *, allow_privileged_verifier=False):
@@ -193,3 +201,51 @@ async def test_an_approved_bundle_cannot_grant_its_draft_slot_verifier_authority
     sql = str(query)
     assert "task_owner_trusts.digest = tasks.digest" in sql
     assert "task_owner_trusts.trusted_by = tasks.contributor_id" in sql
+
+
+async def test_privileged_verifier_refuses_owner_trust_on_unreviewed_foreign_fork() -> (
+    None
+):
+    """TaskOwnerTrust cannot authorize privileged verifiers on an unreviewed foreign
+    fork."""
+    from ge_api.services.owner_trust import privileged_verifier_approved
+
+    parent_digest = "sha256:" + "b" * 64
+    forked_task = SimpleNamespace(
+        task_id=uuid4(),
+        contributor_id="victim",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=parent_digest,
+    )
+    attacker_parent = SimpleNamespace(
+        digest=parent_digest,
+        contributor_id="attacker",
+        state=ReviewState.DRAFT.value,
+        visibility=TaskVisibility.PUBLIC_FORK.value,
+        parent_digest=None,
+    )
+    session = AsyncMock()
+    session.scalar.return_value = forked_task
+    session.execute.return_value = SimpleNamespace(all=lambda: [attacker_parent])
+
+    assert (
+        await privileged_verifier_approved(
+            session, forked_task.task_id, "sha256:" + "a" * 64
+        )
+        is False
+    )
+    accepted_parent = SimpleNamespace(
+        digest=parent_digest,
+        contributor_id="attacker",
+        state=ReviewState.ACCEPTED.value,
+        visibility=TaskVisibility.PUBLIC_FORK.value,
+        parent_digest=None,
+    )
+    session.execute.return_value = SimpleNamespace(all=lambda: [accepted_parent])
+    assert (
+        await privileged_verifier_approved(
+            session, forked_task.task_id, "sha256:" + "a" * 64
+        )
+        is True
+    )

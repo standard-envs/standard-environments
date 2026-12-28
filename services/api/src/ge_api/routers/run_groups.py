@@ -78,6 +78,7 @@ from ge_api.services.jobs import (
     ModelAdmission,
     longest_declared_run,
     require_stored_archive,
+    subjects_admit_raw_judge,
     submit_task_job,
 )
 from ge_api.services.launch_admission import admit_launch
@@ -554,14 +555,29 @@ async def _fan_out_group(
         for credential_id in (launch.credential_id, launch.judge_credential_id)
         if credential_id is not None
     ]
+    raw_judge_batch: list[bool] | None = None
+
+    async def _raw_judge_admitted(index: int) -> bool:
+        """Batch fork-lineage admission across the group on the first raw judge."""
+        nonlocal raw_judge_batch
+        if raw_judge_batch is None:
+            raw_judge_batch = await subjects_admit_raw_judge(
+                session,
+                [item.ran for item in prepared.tasks],
+                principal.user_id,
+            )
+        return raw_judge_batch[index]
+
     jobs = []
     rounds_per_task = launch.n_attempts if packages is not None else 1
     children = (
-        (selected, resolved)
-        for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True)
+        (index, selected, resolved)
+        for index, (selected, resolved) in enumerate(
+            zip(prepared.tasks, resolved_sandboxes, strict=True)
+        )
         for _ in range(rounds_per_task)
     )
-    for selected, resolved in children:
+    for index, selected, resolved in children:
         sandbox = _child_sandbox(resolved)
         start_sh = packages[selected.task.task_id] if packages is not None else None
         job = await submit_task_job(
@@ -605,6 +621,8 @@ async def _fan_out_group(
             organization_id=organization_id,
             # Its group read the balance once for every child.
             balance_checked=True,
+            # Its group batches fork-lineage admission once for every child.
+            raw_judge_admitted=partial(_raw_judge_admitted, index),
             may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
             estimated_usd=launch.estimated_usd,
             estimated_tokens_per_trial=settings.job_estimated_tokens_per_trial,
@@ -721,7 +739,7 @@ async def submit_group(
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
     require_team_lane(body.run)
-    require_package_selection(principal, body.run, prepared.tasks)
+    await require_package_selection(session, principal, body.run, prepared.tasks)
     # Filed under the organization read, so a switch mid-request cannot move the bill.
     organization_id = await admit_launch(
         session, user_id=principal.user_id, organization_id=organization_id

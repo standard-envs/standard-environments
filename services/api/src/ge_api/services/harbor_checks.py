@@ -724,6 +724,8 @@ async def locked_draft_subject(
         contributor_id=draft.contributor_id,
         state=ReviewState.DRAFT,
         visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=draft.forked_from_digest,
+        base_task_id=draft.base_task_id,
     )
 
 

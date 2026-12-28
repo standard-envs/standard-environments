@@ -10,6 +10,7 @@ import type { AgentRosterEntry, Task } from "@/contracts";
 import * as authoringApi from "@/data/authoring-client";
 import * as agentCatalogApi from "@/data/agent-catalog-client";
 import * as api from "@/data/client";
+import { corpusTasksKey } from "@/data/corpus-task-hooks";
 import { queryKeys } from "@/data/hooks";
 import { modelsFrom, pickerOf, stubAgentRoster } from "@/data/roster.test-support";
 import * as datasetApi from "@/data/dataset-client";
@@ -18,6 +19,7 @@ import * as startEnvApi from "@/data/start-env-client";
 import * as teamPlansApi from "@/data/team-plans-client";
 import * as trialApi from "@/data/trial-stream";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
+import { IdentityProvider } from "@/lib/identity";
 import { emitChange, installFakeEventSource, LiveQueryProvider, markReady } from "@/lib/live-events.test-support";
 import { createQueryClient } from "@/lib/query-client";
 
@@ -582,6 +584,133 @@ describe("editing a private fork", () => {
     );
     return client;
   }
+
+  it("publishes a fork with a hidden origin and then unpublishes that version", /** Follow server state after both writes. */ async () => {
+    const task = forkTask({ isFork: true, forkOrigin: null });
+    renderTask(task);
+    await screen.findByRole("button", { name: "Edit" });
+    /** Each PATCH returns the updated task version. */
+    function updatedTask(visibility: "private" | "public_fork") {
+      return Response.json({
+        task_id: task.id, org: task.org, name: task.name, version: Number(task.version),
+        digest: task.digest, archive_digest: `sha256:${"b".repeat(64)}`, state: task.state,
+        provenance: task.provenance, visibility, contributor_id: task.contributorId,
+        forked_from_digest: `sha256:${"c".repeat(64)}`, fork_origin: null,
+        title: task.title, summary: null, domain: task.domain, category: null,
+        difficulty: null, tags: [], profile_version: null, task_format_version: "1.4",
+        has_structured_prompt: false, has_golden_trajectory: false, app_slugs: [],
+        created_at: task.updatedAt, superseded_by_task_id: null,
+        run_readiness: { runnable: true, admission: "ok", reason: null },
+      });
+    }
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(
+      /** The panel can issue unrelated reads between the two writes. */
+      async (url, init) => {
+        if (init?.method !== "PATCH") throw new Error(`Unexpected read: ${url}`);
+        return updatedTask(JSON.parse(String(init.body)).visibility);
+      },
+    );
+    const preview = vi.mocked(authoringApi.loadTaskPreviewWorkspace);
+    preview.mockResolvedValueOnce({
+      task: { ...task, visibility: "public_fork" },
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Publish fork" }));
+    expect(await screen.findByText("Published to signed-in users")).toBeInTheDocument();
+    expect(request).toHaveBeenCalledWith(expect.stringContaining(`/tasks/${task.id}/visibility`),
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ visibility: "public_fork" }) }));
+    const unpublish = screen.getByRole("button", { name: "Unpublish fork" });
+    await waitFor(/** Wait for the first refresh. */ () => expect(unpublish).toBeEnabled());
+    await userEvent.click(unpublish);
+    await waitFor(/** The second refresh restores the action. */ () =>
+      expect(screen.getByRole("button", { name: "Publish fork" })).toBeEnabled(),
+    );
+    expect(request).toHaveBeenCalledWith(expect.stringContaining(`/tasks/${task.id}/visibility`),
+      expect.objectContaining({ method: "PATCH", body: JSON.stringify({ visibility: "private" }) }));
+  });
+
+  it("invalidates only the viewer's corpus-tasks cache when publishing or unpublishing a fork", /** Keep signed-in corpus catalog membership fresh without touching other users. */ async () => {
+    const task = forkTask({ isFork: true });
+    const client = renderTask(task);
+    const viewerCorpusKey = corpusTasksKey("dev-contributor", { offset: 0, limit: 50 });
+    const otherCorpusKey = corpusTasksKey("another-user", { offset: 0, limit: 50 });
+    const emptyPage = { items: [], total: 0, limit: 50, offset: 0 };
+    client.setQueryData(viewerCorpusKey, emptyPage);
+    client.setQueryData(otherCorpusKey, emptyPage);
+    await screen.findByRole("button", { name: "Publish fork" });
+    vi.spyOn(authoringApi, "setForkPublication").mockResolvedValue(undefined);
+    vi.mocked(authoringApi.loadTaskPreviewWorkspace).mockResolvedValueOnce({
+      task: { ...task, visibility: "public_fork" },
+      criteria: { aggregation: "weighted_mean", criteria: [] },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Publish fork" }));
+    expect(await screen.findByText("Published to signed-in users")).toBeInTheDocument();
+    expect(client.getQueryState(viewerCorpusKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(otherCorpusKey)?.isInvalidated).toBe(false);
+
+    client.setQueryData(viewerCorpusKey, emptyPage);
+    expect(client.getQueryState(viewerCorpusKey)?.isInvalidated).toBe(false);
+    const unpublish = screen.getByRole("button", { name: "Unpublish fork" });
+    await waitFor(/** Wait for the first refresh. */ () => expect(unpublish).toBeEnabled());
+    await userEvent.click(unpublish);
+    await waitFor(/** Wait for the unpublish refresh to complete. */ () =>
+      expect(screen.getByRole("button", { name: "Publish fork" })).toBeEnabled(),
+    );
+    expect(client.getQueryState(viewerCorpusKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(otherCorpusKey)?.isInvalidated).toBe(false);
+  });
+
+  it("keeps a refused fork private and shows the reason", /** Leave the status unchanged after a 403. */ async () => {
+    renderTask(forkTask({ isFork: true }));
+    await screen.findByRole("button", { name: "Edit" });
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ detail: "Security approval required" }), { status: 403 }));
+    await userEvent.click(screen.getByRole("button", { name: "Publish fork" }));
+    expect(await screen.findByText("Security approval required")).toBeInTheDocument();
+    expect(screen.getByText("Private fork")).toBeInTheDocument();
+  });
+
+  it.each([
+    { isFork: false },
+    { isFork: true, contributorId: "another-owner", canSavePrivate: true },
+    { isFork: true, visibility: "private" as const, contributorId: "another-owner", canRun: false },
+    { isFork: true, visibility: "public_fork" as const, contributorId: "another-owner", canRun: false },
+  ])("withholds publication controls for %j", /** Editing rights alone cannot publish; unrunnable forks stay non-forkable. */ async (overrides) => {
+    renderTask(forkTask(overrides));
+    await screen.findAllByText(/apex-0001-fork/);
+    expect(screen.queryByRole("button", { name: /^(un)?publish fork$/i })).not.toBeInTheDocument();
+    if (overrides.canRun === false) {
+      expect(screen.queryByRole("button", { name: "Fork to edit" })).not.toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: "▸ Run" })[0]).toBeDisabled();
+    }
+  });
+
+  it.each(["private", "public_fork"] as const)(
+    "withholds publication controls for a read-only lab owner on %s fork",
+    /** A lab identity owns no write capability even on its own fork. */ async (visibility) => {
+      const task = forkTask({ isFork: true, contributorId: "dev-contributor", visibility });
+      vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({
+        task,
+        criteria: { aggregation: "weighted_mean", criteria: [] },
+      });
+      vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+      vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(task.id);
+      vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+      stubAgentRoster({ items: [], total: 0, limit: 100, offset: 0 });
+      vi.spyOn(api, "fetchJudgeCatalog").mockReturnValue(new Promise(() => undefined));
+      vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <IdentityProvider initialIdentity={{ userId: "dev-contributor", displayName: "Dev Lab", role: "lab", canReview: false }}>
+          <QueryClientProvider client={client}>
+            <Workbench taskId={task.id} />
+          </QueryClientProvider>
+        </IdentityProvider>,
+      );
+      await screen.findAllByText(/apex-0001-fork/);
+      expect(screen.queryByRole("button", { name: /^(un)?publish fork$/i })).not.toBeInTheDocument();
+    },
+  );
 
   it("opens the owner's draft of their private task", async () => {
     const open = vi

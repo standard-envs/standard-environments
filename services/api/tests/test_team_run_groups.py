@@ -1560,7 +1560,7 @@ async def test_a_launch_writes_each_slots_priced_pending_job(
     prepared = _tasks(monkeypatch, scripted)
     ran: Any = prepared.tasks[0].ran
     ran.digest, ran.task_id = "sha256:" + "b" * 64, UUID(int=0)
-    monkeypatch.setattr(team_submission, "require_judge_key", MagicMock())
+    monkeypatch.setattr(team_submission, "require_judge_keys", AsyncMock())
     context.admission.select.return_value = {CredentialRole.JUDGE: SAVED[JUDGE_KEY]}
     launch = _body(
         GRID,
@@ -1772,7 +1772,7 @@ async def test_a_groups_jobs_are_ordinary_jobs_of_their_own_lineups(
         "read_bundle_files",
         AsyncMock(return_value={"task.toml": TEAM}),
     )
-    monkeypatch.setattr(team_submission, "require_judge_key", MagicMock())
+    monkeypatch.setattr(team_submission, "require_judge_keys", AsyncMock())
     jobs, targets = await team_submission.submit_team_jobs(
         context,
         _body(GRID, n_attempts=2, profile_credentials=KEYS).run,
@@ -1811,7 +1811,7 @@ async def test_a_group_reads_its_stored_jobs_without_the_database(
         "read_bundle_files",
         AsyncMock(return_value={"task.toml": TEAM}),
     )
-    monkeypatch.setattr(team_submission, "require_judge_key", MagicMock())
+    monkeypatch.setattr(team_submission, "require_judge_keys", AsyncMock())
     jobs, _ = await team_submission.submit_team_jobs(
         _keyed(monkeypatch),
         _body(GRID, profile_credentials=KEYS).run,

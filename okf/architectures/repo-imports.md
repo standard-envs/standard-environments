@@ -138,7 +138,8 @@ authenticated as that owner with the same files and modes.
 The task page offers to run a stored package's own `start.sh` (STA-1585). It asks
 `GET /tasks/{task_id}/start-env`, only when the viewer added the version, and shows the
 option when that answers. `read_start_env` answers 404 for a version the viewer cannot
-see, for anyone but the person who added it (`start_sh_refusal`, admins included), and for
+see, for anyone but the person who added it or an unreviewed foreign fork
+(`start_sh_refusal_for_subject`, admins included), and for
 a version with no stored `team/launcher/start.sh`. A bundle stored as one tarball also gets
 the 404, although its tree route answers 409: it is not read file by file, and a 409 would
 show an error on its task page. The answer is 409 for a stored object that is gone, damaged

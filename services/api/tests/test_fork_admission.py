@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import sqlalchemy as sa
 from openapi_contract_support import scoped_openapi
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1125,3 +1126,90 @@ def test_openapi_names_the_contributor_fork_402_on_review_decision() -> None:
     document = scoped_openapi(create_app(), path)
     response = document["paths"][path]["post"]["responses"]["402"]
     assert "contributor's fork was refused" in response["description"].lower()
+
+
+async def test_fork_source_checks_exclude_public_fork_and_returned_forks() -> None:
+    """Fork creation, fork drafts, origin reads and updates require runnable_to."""
+    from sqlalchemy.dialects import postgresql
+
+    parent = _task("alpha", visibility=TaskVisibility.PUBLIC_FORK)
+    compiled: list[str] = []
+
+    class _CaptureSession(_Session):
+        """Record compiled SQL for each scalars/scalar read."""
+
+        async def scalars(self, statement: Any) -> list[Any]:
+            compiled.append(
+                " ".join(
+                    str(
+                        statement.compile(
+                            dialect=postgresql.dialect(),
+                            compile_kwargs={"literal_binds": True},
+                        )
+                    ).split()
+                )
+            )
+            return await super().scalars(statement)
+
+        async def scalar(self, statement: Any) -> Any:
+            compiled.append(
+                " ".join(
+                    str(
+                        statement.compile(
+                            dialect=postgresql.dialect(),
+                            compile_kwargs={"literal_binds": True},
+                        )
+                    ).split()
+                )
+            )
+            return await super().scalar(statement)
+
+    session = _CaptureSession(scalars=[[parent], [parent.task_id]])
+    await forks.lock_fork_sources(
+        cast(AsyncSession, session), _principal(), [parent.task_id]
+    )
+    fork_sql = compiled[-1]
+    assert "public_fork" not in fork_sql
+    assert "task_run_returns" not in fork_sql
+
+    draft_session = _CaptureSession(scalar=[parent])
+    await authoring._runnable_fork_parent(
+        cast(AsyncSession, draft_session), _principal(), parent.task_id
+    )
+    draft_sql = compiled[-1]
+    assert "public_fork" not in draft_sql
+    assert "task_run_returns" not in draft_sql
+
+    from ge_api.services.task_reads import fork_origins_query
+
+    origin_sql = " ".join(
+        str(
+            fork_origins_query(
+                _principal(), sa.select(sa.literal(parent.digest))
+            ).compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+            )
+        ).split()
+    )
+    assert "FILTER (WHERE" in origin_sql
+    filter_sql = origin_sql.split("FILTER (WHERE", 1)[1].split("AS runnable", 1)[0]
+    assert "public_fork" not in filter_sql
+    assert "task_run_returns" not in filter_sql
+
+    from ge_api.services import fork_updates
+
+    fork_row = _task(
+        "beta-fork",
+        contributor_id="user-1",
+        forked_from_digest=parent.digest,
+    )
+    newer = _task("alpha", version=2, visibility=TaskVisibility.PUBLIC_FORK)
+    update_session = _CaptureSession(
+        scalar=[fork_row, parent.digest, parent, newer, True]
+    )
+    await fork_updates._sources(
+        cast(AsyncSession, update_session), _principal(), fork_row.task_id, lock=False
+    )
+    update_sql = compiled[-1]
+    assert "public_fork" not in update_sql
+    assert "task_run_returns" not in update_sql
