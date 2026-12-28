@@ -466,10 +466,10 @@ it("shows waiting reason, next-to-refine, unsent notice only on ended runs, and 
   expect(within(nightly).getByText(/192 trace files/)).toBeInTheDocument();
 
   const unsent = screen.getByRole("listitem", { name: "unsent" });
-  expect(within(unsent).getByText("Trace to Skill has no report from the workflow that this run ended.")).toBeInTheDocument();
+  expect(within(unsent).getByText("End report missing")).toBeInTheDocument();
 
   const live = screen.getByRole("listitem", { name: "live" });
-  expect(within(live).queryByText(/no report from the workflow/)).not.toBeInTheDocument();
+  expect(within(live).queryByText(/End report missing/)).not.toBeInTheDocument();
 });
 
 it("sends refine and mark actions and offers plan links and build retries on level 3", async () => {
@@ -867,7 +867,7 @@ it("keeps runs with no status when the service does not answer, and reads again 
   expect(await screen.findByText("Refinement is unavailable. Try again later.")).toBeInTheDocument();
   const nightly = await screen.findByRole("listitem", { name: "nightly" });
   expect(within(nightly).queryByText("Waiting")).not.toBeInTheDocument();
-  expect(within(nightly).queryByText(/no report from the workflow/)).not.toBeInTheDocument();
+  expect(within(nightly).queryByText(/End report missing/)).not.toBeInTheDocument();
   expect(within(nightly).queryByRole("button")).not.toBeInTheDocument();
 
   made.answer = doc({ runs: [record("nightly")] });
@@ -893,14 +893,14 @@ it("says nothing about missing reports when the service holds no records for the
   setup({ setUp: true });
   const nightly = await screen.findByRole("listitem", { name: "nightly" });
   await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
-  expect(within(nightly).queryByText(/no report from the workflow/)).not.toBeInTheDocument();
+  expect(within(nightly).queryByText(/End report missing/)).not.toBeInTheDocument();
   expect(within(nightly).queryByText("Waiting")).not.toBeInTheDocument();
 });
 
 it.each([
   ["Lane off", { on: false }, {}],
   ["Being saved", {}, { finished: false }],
-  ["Skipped: from before the lane was set up", {}, { refined: true, refined_by: "start" }],
+  ["Before loop · skipped", {}, { refined: true, refined_by: "start" }],
   ["Importing the run's traces", {}, { importing_since: ago(3), finished: true }],
 ])("shows %s for a run without a round that says so", async (words, laneOver, runOver) => {
   service(doc({ lanes: [laneRecord("control-plane", laneOver)], runs: [record("nightly", runOver)] }));
@@ -1015,7 +1015,7 @@ it("shows why a round failed, folds earlier rounds, renders board errors, shows 
   const ungraded = screen.getByRole("listitem", { name: "ungraded" });
   expect(within(ungraded).queryByText(/graded event/)).not.toBeInTheDocument();
   expect(within(ungraded).queryByRole("table")).not.toBeInTheDocument();
-  expect(within(ungraded).queryByRole("group")).not.toBeInTheDocument();
+  expect(within(ungraded).getAllByRole("group")).toEqual([within(ungraded).getByText("Usage").closest("details")]);
 });
 
 it("shows the safe unread board message until a later read recovers to redacted counts", async () => {
@@ -1100,7 +1100,7 @@ it("gives a run its own lane's record when two lanes share its name", async () =
   setup({ setUp: true, lane: "control-plane" });
   const nightly = await screen.findByRole("listitem", { name: "nightly" });
   expect(await within(nightly).findByText("Being saved")).toBeInTheDocument();
-  expect(within(nightly).queryByText("Skipped: from before the lane was set up")).not.toBeInTheDocument();
+  expect(within(nightly).queryByText("Before loop · skipped")).not.toBeInTheDocument();
 });
 
 it("sends a true unsent run folder and seen round, guards double clicks, shows wait message and re-enables, and checks PR retry billing", async () => {
@@ -1118,7 +1118,7 @@ it("sends a true unsent run folder and seen round, guards double clicks, shows w
   });
 
   const unsent = await screen.findByRole("listitem", { name: "unsent" });
-  expect(await within(unsent).findByText(/no report from the workflow/)).toBeInTheDocument();
+  expect(await within(unsent).findByText(/End report missing/)).toBeInTheDocument();
   expect(within(unsent).queryByRole("button", { name: /^Mark/ })).not.toBeInTheDocument();
 
   let answer!: (held: Answer) => void;
@@ -1151,7 +1151,7 @@ it.each([
   const made = service(doc({ runs: [record("nightly", { refined, actions: buttons() })] }));
   setup({ setUp: true, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "unsent")] });
   const nightly = await screen.findByRole("listitem", { name: "nightly" });
-  expect(await within(screen.getByRole("listitem", { name: "unsent" })).findByText(/no report from the workflow/)).toBeInTheDocument();
+  expect(await within(screen.getByRole("listitem", { name: "unsent" })).findByText(/End report missing/)).toBeInTheDocument();
   expect(within(screen.getByRole("listitem", { name: "unsent" })).queryByRole("button", { name: /^Mark/ })).not.toBeInTheDocument();
   await userEvent.click(within(nightly).getByRole("button", { name }));
   expect(made.sent).toEqual([[`/refinement/workflows/${WF}/mark`, { lane: "control-plane", run: "f-nightly", refined: sent }]]);

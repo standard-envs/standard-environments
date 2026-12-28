@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1752"
+  at: "2026-12-28T00:50:00.950779Z"
+  kind: reread
+  status: pass
+  method: "Read changed row and guide passages against workflow-page-run.tsx and tasks.json; remaining sections were not reread."
+  details: "Compact lane row and Usage disclosure."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1752"
+  at: "2026-12-28T00:50:00.950779Z"
+  kind: reread
+  status: pass
+  method: "Read changed row and guide passages against workflow-page-run.tsx and tasks.json; remaining sections were not reread."
+  details: "Compact lane row and Usage disclosure."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1752"
+  at: "2026-12-28T00:50:00.950779Z"
+  kind: reread
+  status: pass
+  method: "Read changed row and guide passages against workflow-page-run.tsx and tasks.json; remaining sections were not reread."
+  details: "Compact lane row and Usage disclosure."

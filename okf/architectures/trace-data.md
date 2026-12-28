@@ -1158,10 +1158,11 @@ data for that viewer and workflow or lane. This includes Grouping on each lane a
 Hide the lanes that are off on the workflow. The card, run picker and eval form hide
 those settings across remounts and manual cache updates until that REST read succeeds.
 
-On level 3 (`workflow-page-run.tsx`), an ended run (`run.ended_at !== null`) displays
-`formatViewerTimestamp(run.ended_at)` in a `<time dateTime={run.ended_at}>` element with no
-relative `ended ... ago` label; an open run keeps `formatViewerDate(run.started_at)`, the
-`running` chip, and `updated ${formatViewerTimestamp(run.last_event_at)}`. The row passes
+On level 3 (`workflow-page-run.tsx`), an ended run (`run.ended_at !== null`) displays a short
+local `run.ended_at` in a `<time>` element; an open run shows its start date and `running`
+chip. The linked name and positive trace-file count appear on the next line. The `Usage`
+disclosure holds the full local time, the last update for open runs, session and available
+token counts, and available gateway and estimated costs. The row passes
 `isNext={lane?.nextRun === run.folder}` into `RunStatus`, which replaces only the normal
 `Waiting` chip with `Next to refine` so importing, round, skipped, marked done, saving, and
 `Lane off` states keep precedence and `Waiting` never appears beside `Next to refine`.

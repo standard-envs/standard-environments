@@ -1,4 +1,5 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as plugins from "@/data/plugin-settings-client";
@@ -159,10 +160,57 @@ afterEach(() => {
 });
 
 describe("normal producer-shaped fixtures", () => {
+  it("keeps exact usage in a disclosure", async () => {
+    pinTimeZone("America/New_York");
+    stubRefinement(detailDoc({ runs: [runRecord("nightly")] }));
+    mountLane({ runs: [makeRun("r-1", "nightly", {
+      session_count: 50, total_tokens: 684384127,
+      gateway_cost: {
+        cost_usd: 0.42, cost_usd_known: 1, call_count: 2,
+        unmatched_session_count: 1, unmatched_estimated_cost_usd: 0.1,
+      },
+    })] });
+
+    const row = await screen.findByRole("listitem", { name: "nightly" });
+    expect(await within(row).findByText("Waiting")).toBeVisible();
+    expect(within(row).getByText("Dec 25, 22:30")).toBeVisible();
+    expect(within(row).getByRole("link", { name: "nightly" })).toBeVisible();
+    expect(within(row).getByText(/2 trace files/)).toBeVisible();
+    const summary = within(row).getByText("Usage");
+    const details = summary.closest("details");
+    expect(details).not.toHaveAttribute("open");
+    expect(within(row).getByText(/684,384,127 tokens/)).not.toBeVisible();
+    await userEvent.click(summary);
+    expect(details).toHaveAttribute("open");
+    expect(within(row).getByText(/2026-12-25 22:30 EST/)).toBeVisible();
+    expect(within(row).getByText(/50 sessions/)).toBeVisible();
+    expect(within(row).getByText(/684,384,127 tokens/)).toBeVisible();
+    expect(within(row).getByText(/gateway \$0.42 known \(1\/2 calls\)/)).toBeVisible();
+    expect(within(row).getByText(/estimated \$0.10/)).toBeVisible();
+  });
+
+  it("distinguishes zero usage from missing usage for shared readers", async () => {
+    stubRefinement(detailDoc());
+    mountLane({ owner: "someone-else", runs: [
+      makeRun("zero", "zero", { session_count: 0, total_tokens: 0, estimated_cost_usd: 0 }),
+      makeRun("missing", "missing", { session_count: 0, total_tokens: null, estimated_cost_usd: null }),
+    ] });
+
+    const zero = await screen.findByRole("listitem", { name: "zero" });
+    const missing = await screen.findByRole("listitem", { name: "missing" });
+    await userEvent.click(within(zero).getByText("Usage"));
+    await userEvent.click(within(missing).getByText("Usage"));
+    expect(zero).toHaveTextContent("0 sessions · 0 tokens · estimated $0.00");
+    expect(missing).toHaveTextContent("0 sessions");
+    expect(missing).not.toHaveTextContent("tokens");
+    expect(missing).not.toHaveTextContent("estimated");
+    expect(within(zero).queryByRole("button")).toBeNull();
+  });
+
   it.each([
-    ["UTC", "2026-12-26 03:30 UTC"],
-    ["America/New_York", "2026-12-25 22:30 EST"],
-    ["America/Los_Angeles", "2026-12-25 19:30 PST"],
+    ["UTC", "Dec 26, 03:30"],
+    ["America/New_York", "Dec 25, 22:30"],
+    ["America/Los_Angeles", "Dec 25, 19:30"],
   ])("shows literal saved timestamp in %s, replaces Waiting with one Next to refine, and skips early trace reads", async (zone, expected) => {
     pinTimeZone(zone);
     const calls = stubRefinement(detailDoc({
@@ -200,7 +248,7 @@ describe("normal producer-shaped fixtures", () => {
     expect(await within(row).findByText("Waiting")).toBeInTheDocument();
     expect(within(row).getAllByText("Waiting")).toHaveLength(1);
     expect(within(row).queryByText("Next to refine")).toBeNull();
-    const stamp = within(row).getByText("2026-12-25 22:30 EST");
+    const stamp = within(row).getByText("Dec 25, 22:30");
     expect(stamp).toHaveAttribute("datetime", ENDED);
   });
 
@@ -214,7 +262,7 @@ describe("normal producer-shaped fixtures", () => {
     const row = await screen.findByRole("listitem", { name: "live-run" });
     expect(within(row).getByText("2026-12-25")).toBeInTheDocument();
     expect(within(row).getByText("running")).toBeInTheDocument();
-    expect(within(row).getByText(/updated 2026-12-25 19:45 PST ·/)).toBeInTheDocument();
+    expect(within(row).getByText(/updated 2026-12-25 19:45 PST/)).toBeInTheDocument();
     expect(within(row).getByRole("button", { name: "End run" })).toBeInTheDocument();
     expect(within(row).queryByText("Next to refine")).toBeNull();
     expect(within(row).queryByText("Waiting")).toBeNull();
@@ -240,7 +288,7 @@ describe("normal producer-shaped fixtures", () => {
     const row = await screen.findByRole("listitem", { name: "nightly" });
     expect(await within(row).findByText("Next to refine")).toBeInTheDocument();
     expect(within(row).queryByText("Waiting")).toBeNull();
-    expect(within(row).getByText("2026-12-26 03:30 UTC")).toHaveAttribute("datetime", ENDED);
+    expect(within(row).getByText("Dec 26, 03:30")).toHaveAttribute("datetime", ENDED);
     expect(within(row).queryByRole("button")).toBeNull();
   });
 
@@ -261,7 +309,7 @@ describe("normal producer-shaped fixtures", () => {
     const row = await screen.findByRole("listitem", { name: "nightly" });
     expect(await within(row).findByText("Waiting")).toBeInTheDocument();
     expect(within(row).queryByText("Next to refine")).toBeNull();
-    expect(within(row).queryByText("Skipped: from before the lane was set up")).toBeNull();
+    expect(within(row).queryByText("Before loop · skipped")).toBeNull();
 
     cleanup();
     stubRefinement(detailDoc({
@@ -279,7 +327,7 @@ describe("normal producer-shaped fixtures", () => {
     const selected = await screen.findByRole("listitem", { name: "nightly" });
     expect(await within(selected).findByText("Next to refine")).toBeInTheDocument();
     expect(within(selected).queryByText("Waiting")).toBeNull();
-    expect(within(selected).queryByText("Skipped: from before the lane was set up")).toBeNull();
+    expect(within(selected).queryByText("Before loop · skipped")).toBeNull();
   });
 
   it.each([
@@ -297,7 +345,7 @@ describe("normal producer-shaped fixtures", () => {
     const row = await screen.findByRole("listitem", { name: "nightly" });
     expect(await within(row).findByText("Next to refine")).toBeInTheDocument();
     expect(within(row).queryByText("Waiting")).toBeNull();
-    const stamp = within(row).getByText("2026-12-25 22:30 EST");
+    const stamp = within(row).getByText("Dec 25, 22:30");
     expect(stamp).toHaveAttribute("datetime", ENDED);
     expect(within(row).queryByText("2026-12-24 20:15 EST")).toBeNull();
   });
@@ -308,7 +356,7 @@ describe("normal producer-shaped fixtures", () => {
     const { fetchDetail } = mountLane({ setUp: false });
 
     const row = await screen.findByRole("listitem", { name: "nightly" });
-    expect(within(row).getByText("2026-12-25 22:30 EST")).toHaveAttribute("datetime", ENDED);
+    expect(within(row).getByText("Dec 25, 22:30")).toHaveAttribute("datetime", ENDED);
     expect(within(row).queryByText(/\bended .* ago\b/)).toBeNull();
     expect(within(row).queryByText("Waiting")).toBeNull();
     expect(within(row).queryByText("Next to refine")).toBeNull();
@@ -327,7 +375,7 @@ describe("normal producer-shaped fixtures", () => {
 
     const row = await screen.findByRole("listitem", { name: "nightly" });
     await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
-    expect(within(row).getByText("2026-12-26 03:30 UTC")).toHaveAttribute("datetime", ENDED);
+    expect(within(row).getByText("Dec 26, 03:30")).toHaveAttribute("datetime", ENDED);
     expect(within(row).queryByText(/\bended .* ago\b/)).toBeNull();
     expect(within(row).queryByText("Waiting")).toBeNull();
     expect(within(row).queryByText("Next to refine")).toBeNull();
@@ -338,7 +386,7 @@ describe("stale synthetic combinations with next_run set", () => {
   it.each([
     ["Importing the run's traces", {}, { importing_since: "2026-12-26T03:31:00Z" }, []],
     ["Plan ready for review", {}, { refined: true, refined_by: "loop", rounds: ["rd-1"], round: "rd-1" }, [roundRecord("rd-1")]],
-    ["Skipped: from before the lane was set up", {}, { refined: true, refined_by: "start" }, []],
+    ["Before loop · skipped", {}, { refined: true, refined_by: "start" }, []],
     ["Marked done", {}, { refined: true, refined_by: "user", refined_at: "2026-12-26T03:32:00Z" }, []],
     ["Being saved", {}, { finished: false }, []],
     ["Lane off", { on: false }, {}, []],
