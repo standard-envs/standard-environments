@@ -149,12 +149,12 @@ export interface WorkflowStreamOptions {
 }
 
 /** Extract an API error `detail` string, or fall back to an HTTP status message. */
-function errorDetail(payload: unknown, status: number): string {
+function errorDetail(payload: unknown, status: number, subject = "Workflow run request"): string {
   if (payload && typeof payload === "object" && "detail" in payload) {
     const { detail } = payload as { detail: unknown };
     if (typeof detail === "string" && detail) return detail;
   }
-  return `Workflow run request failed with HTTP ${status}`;
+  return `${subject} failed with HTTP ${status}`;
 }
 
 /** Return *url* only when it uses `http:` or `https:`, matching the DB check constraint. */
@@ -261,7 +261,10 @@ export async function deleteWorkflowLane(workflowId: string, lane: string): Prom
   );
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
-    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+    throw new DatasetRequestError(
+      errorDetail(payload, response.status, "Workflow lane deletion"),
+      response.status,
+    );
   }
 }
 

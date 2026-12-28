@@ -1418,7 +1418,7 @@ it("lets the owner delete the lane from its header and returns to the workflow",
   await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
   await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
   expect(screen.getByText(/Delete lane "control-plane"\?/)).toBeInTheDocument();
-  expect(screen.getByText(/active refinement jobs for this lane are stopped and removed/)).toBeInTheDocument();
+  expect(screen.getByText(/active refinement jobs for this lane are stopped now \(their service records are removed about an hour after stopping\)/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Delete" }));
 
   await waitFor(() => expect(made.deleted).toEqual([`/api/ge/workflows/${WF}/lanes?lane=control-plane`]));

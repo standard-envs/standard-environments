@@ -415,7 +415,7 @@ describe("workflow lane delete client", () => {
     await expect(deleteWorkflowLane(WORKFLOW_ID, "nightly")).rejects.toMatchObject({
       name: "DatasetRequestError",
       status: 503,
-      message: "Workflow run request failed with HTTP 503",
+      message: "Workflow lane deletion failed with HTTP 503",
     });
   });
 });
