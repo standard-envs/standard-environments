@@ -96,3 +96,24 @@
   status: pass
   method: "Read the staged-settings paragraph again after its last edit, against get_refinement_settings in routers/refinement.py; the rest of the note was not re-read."
   details: "Review fix: a settings read with an API key hands nothing over."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:39:20.715040Z"
+  kind: reread
+  status: pass
+  method: "Read the description, the Decision section and What it costs again after their last edits, against _starts_work, _owner_press and get_refinement_settings in routers/refinement.py, hand_over in services/workflow_staged_settings.py and write in services/refinement_service.py; the other sections are unchanged since the earlier record."
+  details: "Second review: which presses hand settings over, how far a refused CLI or model holds back others, and when an old row goes."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:39:22.738927Z"
+  kind: reread
+  status: pass
+  method: "Read the staged-settings passages again after their last edits, against _owner_press and get_refinement_settings in routers/refinement.py and hand_over in services/workflow_staged_settings.py; the rest of each note was not re-read."
+  details: "Second review: which presses hand settings over, and when an old row goes."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:39:22.738927Z"
+  kind: reread
+  status: pass
+  method: "Read the staged-settings passages again after their last edits, against _owner_press and get_refinement_settings in routers/refinement.py and hand_over in services/workflow_staged_settings.py; the rest of each note was not re-read."
+  details: "Second review: which presses hand settings over, and when an old row goes."

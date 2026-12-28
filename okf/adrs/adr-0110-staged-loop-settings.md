@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0110: The app keeps Loop settings until the refinement service is there"
-description: "A workflow's owner can save Loop settings before the app has a refinement service address. The app keeps them in workflow_staged_settings and hands them to the service, in order, on the owner's first settings read or press once it has one."
+description: "A workflow's owner can save Loop settings before the app has a refinement service address. The app keeps them in workflow_staged_settings and hands them to the service, in order, on the owner's first settings read once it has one, or first press that saves a setting or starts work."
 resource: "services/api/src/ge_api/services/workflow_staged_settings.py"
 tags:
   - adr
@@ -61,24 +61,28 @@ service address kept their routes closed.
    settings answer with or without an address. `GET /trace-folders/{id}` has the repository links in
    `repository_links` either way. Its `refinement` stays null without an address, which pages read
    as "off".
-4. **The handoff.** With an address, the owner's settings read and every press through
-   `_owner_press` first send the workflow's staged settings through the service's own
-   `POST settings/{name}`. The workflow's go before its lanes', and `cli`, `model` and `effort` go last in
-   each, in that order, because the service records the CLI in force with a model. A read with an
-   API key sends nothing, since no key may press a button. Lanes start off at the service, so none
-   can start a round before such a press. Starting an eval does not go through `_owner_press`. It
-   needs a round, which only comes after one.
+4. **The handoff.** With an address, three things first send the workflow's staged settings through the
+   service's own `POST settings/{name}`: the owner's settings read, a press that saves a setting, and
+   a press that can start work (`_starts_work`). The workflow's go before its lanes', and `cli`,
+   `model` and `effort` go last in each, in that order, because the service records the CLI in force
+   with a model. A read with an API key sends nothing, since no key may press a button. Any other
+   press through `_owner_press` (turning a lane off, marking a run, the model list, a plan's text or
+   comments) sends nothing either, so a staged setting can never keep a lane on. Lanes start off at
+   the service, so none can start a round before a press that hands over. The presses of an eval do
+   not go through `_owner_press`. An eval needs a round, which only comes after one.
 5. **What the service answers decides each row.** One it takes is deleted. One it refuses (404, 409
    or 422) stays, and the settings read lists it in `staged_left` with the service's sentence. After
-   a refused `cli` or `model`, later agent settings wait, a lane's too since it can run on the
-   workflow's CLI, and are listed with no reason. With no answer every row stays, and the read or
-   press answers 503. Sending a value twice is harmless.
+   a lane's refused `cli` or `model`, that lane's later agent settings wait. After the workflow's,
+   every lane's wait too, since a lane can run on the workflow's CLI. Those are listed with no
+   reason. With no answer every row stays, and the read or press answers 503. Sending a value twice
+   is harmless.
 6. **A refused setting holds back new work.** Until the owner saves or clears it, a press that can
-   start work (`_starts_work`) answers 422 with the service's sentence, whichever lane the setting
-   is for, so no round runs, and is paid for, on settings its owner did not choose. Saving settings,
-   editing the model list, marking a run and turning a lane off go through. When the service takes
-   the owner's own save of that setting, the old row is deleted, so it can never overwrite the newer
-   value.
+   start work answers 422 with the service's sentence, whichever lane the setting is for, so no
+   round runs, and is paid for, on settings its owner did not choose. The owner's own save of that
+   setting deletes the old row in the transaction that is open while the service answers. If the
+   service refuses the save, or the save could not be sent, the old row stays. If it was sent and got
+   no answer the row goes, since the save may have landed. So the old value can never overwrite the
+   newer one.
 7. **The rows are locked while they are sent.** The handoff reads them `FOR UPDATE` in a transaction
    of its own, after the press has released the workflow's lock, and commits when all are answered.
 
@@ -91,7 +95,8 @@ first request's late call would put the old one back.
 What it costs:
 
 - A handoff keeps one of the process's pooled connections until the service has answered for every
-  row. Each other settings read or press of that workflow waits with a connection of its own.
+  row. Each other settings read, and each press that hands over, waits with a connection of its own.
+- An owner's save of a refused setting keeps its connection too, until the service has answered.
 - Deleting a lane during a handoff waits for it, while holding the workflow's lock. Runs of that
   workflow cannot start until both are done.
 - Saving `group` or `master_start` can wake a machine, and such a call has no 10-second limit. The

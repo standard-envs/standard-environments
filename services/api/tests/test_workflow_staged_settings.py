@@ -17,6 +17,8 @@ from selected_reads_support import passes
 from sqlalchemy.dialects.postgresql.dml import OnConflictDoUpdate
 from test_refinement_presses import (
     ABOUT,
+    COMMENT,
+    EDIT,
     MARK,
     MASTER,
     MODELS,
@@ -75,10 +77,13 @@ class Connection:
         world.connections.append(self)
 
     async def _lock(self, statement: Any) -> None:
-        """Take the lock a FOR UPDATE asks for, waiting for whoever has it."""
-        if getattr(statement, "_for_update_arg", None) is None:
+        """Take the lock a FOR UPDATE or DELETE asks for, waiting for whoever has it."""
+        if isinstance(statement, sa.sql.dml.Delete):
+            table = TABLE
+        elif getattr(statement, "_for_update_arg", None) is None:
             return
-        (table,) = (source.name for source in statement.get_final_froms())
+        else:
+            (table,) = (source.name for source in statement.get_final_froms())
         if table not in self.locked:
             await self.world.locks.setdefault(table, asyncio.Lock()).acquire()
             self.locked.add(table)
@@ -96,6 +101,7 @@ class Connection:
     async def execute(self, statement: Any) -> Any:
         """Store or delete a staged setting; anything else is read or noted."""
         if isinstance(statement, sa.sql.dml.Delete):
+            await self._lock(statement)
             self.gone += [r for r in self.world.staged() if passes(r, statement)]
             return None
         if isinstance(statement, sa.sql.dml.Insert):
@@ -335,6 +341,19 @@ async def test_a_model_waits_for_a_refused_cli(world: Staging) -> None:
     assert world.left() == [("", "effort", "odd")]
 
 
+async def test_a_refused_lane_holds_back_no_other_lane(world: Staging) -> None:
+    """A lane runs on its own CLI or the workflow's, never on another lane's."""
+    world.refuses["cli", "gone"] = _refusal()
+    world.store.rows += [
+        _staged("cli", "gone", "linux"),
+        _staged("model", "m", "linux"),
+        _staged("cli", "codex", "mac"),
+        _staged("model", "gpt-6.2-sol", "mac"),
+    ]
+    await world.call("GET", SETTINGS)
+    assert world.left() == [("linux", "cli", "gone"), ("linux", "model", "m")]
+
+
 async def test_no_answer_keeps_every_staged_setting(world: Staging) -> None:
     """The press is not sent either; the next one sends them all again."""
     world.refuses["model", "m"] = httpx.Response(500)
@@ -359,16 +378,21 @@ async def test_no_round_starts_without_a_refused_setting(
     assert [name for _, name, _ in world.sent()] == ["cli"]
 
 
-@pytest.mark.parametrize("press", [SWITCH, MARK, MODELS], ids=["off", "mark", "models"])
-async def test_other_presses_go_through_beside_a_refused_setting(
+@pytest.mark.parametrize(
+    "press",
+    [SWITCH, MARK, MODELS, EDIT, COMMENT],
+    ids=["off", "mark", "models", "plan", "comment"],
+)
+async def test_a_press_that_starts_no_work_hands_nothing_over(
     world: Staging, press: tuple[str, Any]
 ) -> None:
-    """Turning a lane off must always work, and a listed model may be the fix."""
-    world.refuses["cli", "gone"] = _refusal()
-    world.store.rows.append(_staged("cli", "gone"))
+    """Turning a lane off must not wait for a staged setting the service cannot take."""
+    world.refuses["model", "m"] = httpx.Response(500)
+    world.store.rows.append(_staged("model", "m"))
     answer = await world.call("POST", *press)
     assert answer.status_code == 200
-    assert world.sent()[-1][1] == press[0].rsplit("/", 1)[1]
+    assert [name for _, name, _ in world.sent()] == [press[0].rsplit("/", 1)[1]]
+    assert (world.held, world.left()) == ([set()], [("", "model", "m")])
 
 
 async def test_the_owners_own_save_replaces_a_refused_one(world: Staging) -> None:
@@ -382,6 +406,54 @@ async def test_the_owners_own_save_replaces_a_refused_one(world: Staging) -> Non
     assert (refused.status_code, world.left()) == (422, [("", "group", "gone")])
     saved = await world.call("POST", f"{SETTINGS}/group", {"value": "on"})
     assert (saved.status_code, world.left()) == (200, [])
+
+    world.refuses["cli", "gone"] = _refusal()
+    world.store.rows += [_staged("cli", "gone"), _staged("cli", "gone", "mac")]
+    lane = await world.call(
+        "POST", f"{SETTINGS}/cli", {"value": "codex", "lane": "mac"}
+    )
+    assert (lane.status_code, world.left()) == (200, [("", "cli", "gone")])
+
+
+async def test_a_refused_value_never_lands_over_the_owners_newer_one(
+    world: Staging,
+) -> None:
+    """Another tab reads the settings while the save is open, and by then the service
+    would take the old value."""
+    saving, go = asyncio.Event(), asyncio.Event()
+    world.refuses["model", "old"] = _refusal()
+
+    async def slow(request: httpx.Request) -> httpx.Response:
+        """Hold the owner's save back until the test lets it go."""
+        if _sent(request)[2] == {"value": "new"}:
+            saving.set()
+            await go.wait()
+        return world._answer(request)
+
+    world.answer = slow
+    world.store.rows.append(_staged("model", "old"))
+    async with asyncio.timeout(5), asyncio.TaskGroup() as both:
+        save = both.create_task(
+            world.call("POST", f"{SETTINGS}/model", {"value": "new"})
+        )
+        await saving.wait()
+        world.refuses.clear()
+        both.create_task(world.call("GET", SETTINGS))
+        for _ in range(50):
+            await asyncio.sleep(0)
+        go.set()
+    assert save.result().status_code == 200
+    values = [body["value"] for _, name, body in world.sent() if name == "model"]
+    assert (values, world.left()) == (["old", "new"], [])
+
+
+async def test_a_save_with_no_answer_forgets_the_old_value(world: Staging) -> None:
+    """It may have landed, and the old value must not be sent over it later."""
+    world.refuses["model", "old"] = _refusal()
+    world.refuses["model", "new"] = httpx.Response(500)
+    world.store.rows.append(_staged("model", "old"))
+    answer = await world.call("POST", f"{SETTINGS}/model", {"value": "new"})
+    assert (answer.status_code, world.left()) == (503, [])
 
 
 async def test_a_second_press_waits_for_the_handoff(world: Staging) -> None:

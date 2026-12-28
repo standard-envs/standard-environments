@@ -166,7 +166,8 @@ async def hand_over(
     taken: list[WorkflowStagedSetting] = []
     left: list[StagedLeft] = []
     rounds: list[str] = []
-    agent_waits = False
+    #: The lanes, or "" for the workflow, whose CLI or model was refused.
+    unsettled: set[str] = set()
 
     async def heard(names: list[str]) -> None:
         """Note whose pages to tell once the rows are gone."""
@@ -174,7 +175,8 @@ async def hand_over(
 
     for row in sorted(rows, key=_turn):
         reason = None
-        if not (agent_waits and row.name in _AGENT):
+        # A lane can run on the workflow's CLI, never on another lane's.
+        if row.name not in _AGENT or unsettled.isdisjoint(("", row.lane)):
             body = {"value": row.value} | ({"lane": row.lane} if row.lane else {})
             try:
                 await send(row.name, body, heard)
@@ -183,7 +185,8 @@ async def hand_over(
                 if exc.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
                     raise
                 reason = str(exc.detail)
-                agent_waits = agent_waits or row.name in ("cli", "model")
+                if row.name in ("cli", "model"):
+                    unsettled.add(row.lane)
             else:
                 taken.append(row)
                 continue

@@ -133,8 +133,8 @@ WHERE delivered_at IS NULL AND refused_at IS NULL;
 The events of a deleted workflow are kept with it and never sent.
 
 Loop settings that owners staged before that day are not sent by a worker. The API hands over a
-workflow's when its owner next opens its Loop settings or presses one of its refinement buttons
-([ADR-0110](../adrs/adr-0110-staged-loop-settings.md)). To see what is still waiting:
+workflow's when its owner next opens its Loop settings, saves one, or presses a button that starts
+work ([ADR-0110](../adrs/adr-0110-staged-loop-settings.md)). To see what is still waiting:
 
 ```sql
 SELECT workflow_id, lane, name, saved_at FROM workflow_staged_settings

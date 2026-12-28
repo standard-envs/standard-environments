@@ -963,16 +963,23 @@ async def _owner_press(
                 detail=LANE_DELETING,
                 missing=missing or NO_SUCH_PLAN,
             )
-        left = await _hand_over_staged(
-            session, refinement, principal.user_id, workflow_id
-        )
         kind, _, setting = action.partition("/")
         saves = kind == "settings"
+        # Any other press, such as turning a lane off, waits for no staged setting.
+        left = (
+            await _hand_over_staged(session, refinement, principal.user_id, workflow_id)
+            if saves or _starts_work(action, body)
+            else []
+        )
         refused = next((one.reason for one in left if one.reason), None)
         # A round must not run on settings its owner did not choose (ADR-0110).
-        if refused and not saves and _starts_work(action, body):
+        if refused and not saves:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, refused)
-        records = await refinement.write(
+        if saves and any((lane or "", setting) == (one.lane, one.name) for one in left):
+            # Gone with `tell`'s commit, or kept if this is refused. Its lock stops
+            # another tab from sending the old value after this one.
+            await clear_staged_setting(session, workflow_id, lane or "", setting)
+        return await refinement.write(
             principal.user_id,
             claim,
             f"{of or f'/v1/workflows/{workflow_id}'}/{action}",
@@ -981,10 +988,6 @@ async def _owner_press(
             unhurried=_starts_work(action, body),
             missing=missing,
         )
-        if saves and any((lane or "", setting) == (one.lane, one.name) for one in left):
-            await clear_staged_setting(session, workflow_id, lane or "", setting)
-            await session.commit()
-        return records
 
     return press
 
