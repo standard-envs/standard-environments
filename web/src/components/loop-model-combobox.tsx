@@ -230,8 +230,9 @@ function Results({ props, groups, pick }: {
 function Picker({ props, groups, failed }: { props: PickerProps; groups: Group[]; failed?: boolean }) {
   const [picked, setPicked] = useState<{ model: Model; id: string; cli: string }>();
   const value = props.effectiveModel ?? props.model;
-  const recent = picked && picked.model.value === value && picked.cli === props.cli && (props.split || picked.id === props.active) && groups.some((g) => g.credential.credential_id === picked.id)
-    ? picked : undefined;
+  const applies = picked && (props.split ? props.split.some((role) => role.id === picked.id) : picked.id === props.active);
+  const recent = applies && picked.model.value === value && picked.cli === props.cli
+    && groups.some((group) => group.credential.credential_id === picked.id) ? picked : undefined;
   const active = groups.find((each) => each.credential.credential_id === (recent?.id ?? props.active));
   const selected = active?.models.find((each) => each.value === value) ?? recent?.model ?? props.models.find((each) => each.value === value);
   const efforts = selected ? levels(props, selected) : [];

@@ -7,6 +7,7 @@ import { workflowSettingsHref } from "@/app/(app)/tasks/workflows/workflow-addre
 import { LoopModelCombobox } from "@/components/loop-model-combobox";
 import { LaneAgentCatalog } from "@/components/loop-settings";
 import { useRefinementCredentials } from "@/components/workflow-credential-field";
+import { Failure } from "@/components/workflow-refinement";
 import { roleCredential, type AgentPick, type SettingChoice } from "@/data/refinement-client";
 
 interface RunPick extends AgentPick {
@@ -25,7 +26,7 @@ function RunModel({ userId, workflowId, lane, cli, pick, setPick, modelLabel, ef
   modelLabel: string;
   effortLabel: string;
 }) {
-  const { data, isFetched } = useRefinementCredentials(userId, workflowId, lane, true);
+  const { data, isFetched, isError, refetch } = useRefinementCredentials(userId, workflowId, lane, true);
   if (!isFetched) return <span role="status" className="text-xs text-faint">Loading models…</span>;
   const { offered, active } = roleCredential(data, "workflow-refinement", "builder", cli.value, lane);
   const planner = roleCredential(data, "workflow-refinement", "planner", cli.value, lane);
@@ -46,6 +47,7 @@ function RunModel({ userId, workflowId, lane, cli, pick, setPick, modelLabel, ef
           <div className="grid min-w-0 flex-1 gap-1 text-[11px] text-muted">
             {modelLabel}
             {model}
+            {isError ? <Failure text="Could not load your sign-ins and keys." onRetry={() => void refetch()} /> : null}
             {other ? (
               <p className="text-warn">
                 This run uses the saved credentials. Change them in{" "}

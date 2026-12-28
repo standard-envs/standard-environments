@@ -487,7 +487,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     role, label, ...roleCredential(credentials.data, "workflow-refinement", role, effectiveCli, lane),
   }));
   const [planner, builder] = roles;
-  const split = planner.saved && builder.saved && planner.active !== builder.active;
+  const split = (planner.saved || builder.saved) && planner.active !== builder.active;
   const inheritedModel = lane ? `Same as ${workflowName}: ${effectiveWfModelVal}` : undefined;
   const emptyEffortLabel = lane
     ? `Same as ${workflowName}: ${wfEffortVal || "the CLI's own default"}`
@@ -526,6 +526,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     const cli = appCli(effectiveCli);
     // A credential group is an explicit choice at this level, even if both roles inherited that key.
     // Save the model first so a refused model cannot move either role to a different account.
+    // A later role refusal stops the batch. Reverting earlier saves could overwrite a concurrent edit.
     if (credentialId && cli && !split) {
       for (const { role } of roles) entries.push([role, { cli, lane: lane ?? "", credential_id: credentialId }]);
     }

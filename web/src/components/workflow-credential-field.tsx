@@ -15,7 +15,6 @@ import {
   fetchRefinementCredentials,
   picksFor,
   refinementKeys,
-  saveRefinementCredential,
   type AgentPick,
   type CredentialChoice,
   type PluginPick,
@@ -126,6 +125,7 @@ export function WorkflowAgentRows({ setting, inherited, place, saver }: {
             cliName={cliName}
             credentials={credentials}
             place={place}
+            saveRole={saver.saveRole}
             usingPluginsAgent={agent.inheritedFrom === "plugins"}
           />
         )
@@ -231,7 +231,7 @@ export function WorkflowCredentialField({ serviceCli, cliName, credentials, plac
   place: SettingPlace;
   /** Whether Settings, Plugins supplied the default agent for this level. */
   usingPluginsAgent?: boolean;
-  saveRole?: SettingSaver["saveRole"];
+  saveRole: SettingSaver["saveRole"];
 }) {
   const { workflowId, userId, lane } = place;
   const client = useQueryClient();
@@ -295,7 +295,7 @@ export function WorkflowCredentialField({ serviceCli, cliName, credentials, plac
 
 /** One role's select: what it falls back to, each usable credential, and a saved one that can't be used. */
 function RoleSelect({ role, label, offered, cliName, choices, pick, place, saveRole }: {
-  saveRole?: SettingSaver["saveRole"];
+  saveRole: SettingSaver["saveRole"];
   role: string;
   label: string;
   offered: CliCredentials;
@@ -315,7 +315,7 @@ function RoleSelect({ role, label, offered, cliName, choices, pick, place, saveR
     mutationKey: refinementKeys.credentials(userId, workflowId),
     mutationFn: (value: string) => {
       const choice = { lane, cli: offered.cli, credential_id: value || null };
-      return saveRole ? saveRole(role, choice) : saveRefinementCredential(workflowId, role, choice);
+      return saveRole(role, choice);
     },
     /** Stays "Saving…" until the choices are read again. */
     onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) }),

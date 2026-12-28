@@ -140,6 +140,7 @@ function doc(over: { workflows?: unknown[]; lanes?: unknown[]; runs?: unknown[];
 function service(answer: Answer = doc()) {
   const made = {
     answer,
+    credentialStatus: 200,
     credentials: { clis: [], choices: [], picks: [] } as object,
     calls: [] as string[],
     sent: [] as [string, unknown][],
@@ -173,7 +174,7 @@ function service(answer: Answer = doc()) {
       return new Response(JSON.stringify({ is_set: false, connections: null }), { status: 200 });
     }
     if (path.includes("/credentials")) {
-      return new Response(JSON.stringify(made.credentials), { status: 200 });
+      return new Response(JSON.stringify(made.credentials), { status: made.credentialStatus });
     }
     return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
   }));
@@ -561,6 +562,23 @@ async function refreshCatalog(made: ReturnType<typeof service>, settings: Answer
   await waitFor(() => expect(streamSubjects()).toContain(subject));
   await act(async () => emitChange([subject]));
 }
+
+it("retries a failed lane credential read from the Refine row", async () => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  made.credentialStatus = 503;
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  fireEvent.change(await row.findByRole("combobox", { name: "Round CLI" }), { target: { value: "codex" } });
+  await row.findByRole("button", { name: /^Round model:/ });
+  expect(await row.findByRole("alert")).toHaveTextContent(/sign-ins and keys/);
+  made.credentials = { clis: [offerModels()], choices: [], picks: [] };
+  made.credentialStatus = 200;
+  fireEvent.click(row.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(row.queryByRole("alert")).toBeNull());
+  fireEvent.click(row.getByRole("button", { name: /^Round model:/ }));
+  expect(await row.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
+});
 
 it("keeps a credential model on one Refine override without changing lane credentials", async () => {
   const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));

@@ -61,3 +61,24 @@
   status: pass
   method: "Reread ADR-0092:426-433, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against loop-model-combobox.tsx:1-279 (branch edits at 105-109,115-119,154-159,173), tasks.json:140, workflow-setting-field.tsx:438-457,486-491,525-532, workflow-models-row.tsx:520-528, workflow-run-agent.tsx:28-34,49-53,68-77, eval-role-field.tsx:11-17,62,82-90 and eval-form.tsx:306-326,358-365,461-473. Other sections outside this reread."
   details: "The picker still orders the active account first and offers Show more for longer OpenRouter lists."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:02:22.832234Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-434, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:101,140, workflow-run-agent.tsx:10,29-30,50, workflow-refinement.tsx:36-46, loop-model-combobox.tsx:229-255, workflow-setting-field.tsx:210-221,486-491,525-534,595-602,642-649, workflow-credential-field.tsx:123-130,226-235,270-278,297-322, loop-settings.tsx:414-426,497-512,522-527,561-578 and refinement-client.ts:1106-1115. Other sections outside this reread."
+  details: "Refine shows Retry on a failed credential read. A saved choice for either role preserves a split when the effective credential IDs differ."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:02:22.832234Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-434, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:101,140, workflow-run-agent.tsx:10,29-30,50, workflow-refinement.tsx:36-46, loop-model-combobox.tsx:229-255, workflow-setting-field.tsx:210-221,486-491,525-534,595-602,642-649, workflow-credential-field.tsx:123-130,226-235,270-278,297-322, loop-settings.tsx:414-426,497-512,522-527,561-578 and refinement-client.ts:1106-1115. Other sections outside this reread."
+  details: "Refine shows Retry on a failed credential read. A saved choice for either role preserves a split when the effective credential IDs differ."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:02:22.832234Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-434, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:101,140, workflow-run-agent.tsx:10,29-30,50, workflow-refinement.tsx:36-46, loop-model-combobox.tsx:229-255, workflow-setting-field.tsx:210-221,486-491,525-534,595-602,642-649, workflow-credential-field.tsx:123-130,226-235,270-278,297-322, loop-settings.tsx:414-426,497-512,522-527,561-578 and refinement-client.ts:1106-1115. Other sections outside this reread."
+  details: "Refine shows Retry on a failed credential read. A saved choice for either role preserves a split when the effective credential IDs differ."

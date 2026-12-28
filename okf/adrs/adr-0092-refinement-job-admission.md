@@ -427,8 +427,10 @@ another: every job's machine runs as the same Google account.
 
     In Loop settings, picking a model under a credential queues that credential for
     Planner and Builder after the model and any effort change (STA-1759). A refusal
-    stops the remaining writes in that batch. Distinct saved role choices, including
-    inherited ones, stay in place. The picker warns when a complete role list lacks
+    stops the remaining writes in that batch and leaves earlier saves in place.
+    If either role has a saved choice (including an inherited one) and the effective
+    credential IDs differ, both roles keep their credentials.
+    The picker warns when a complete role list lacks
     the model. Refine keeps the saved credentials. An eval pairs the selected
     credential with the model for that role in the form. A built-in or custom model
     drops the pair and restores the role's manual choice or fallback.

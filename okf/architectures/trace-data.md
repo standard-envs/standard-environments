@@ -1146,7 +1146,11 @@ For owners, `LoopModelCombobox` (STA-1759) groups models by the credentials the
 workflow API offers for that CLI. It reads the plugin roster with their IDs, reads
 account lists for API keys and searches longer OpenRouter lists on demand.
 Built-in and custom choices leave role credentials unchanged. Catalog efforts take
-precedence over the service list. An Antigravity model with no separate levels
+precedence over the service list. For split roles, the picker uses a recent
+account selection for effort while that account still belongs to either role.
+Manual credential changes share the agent save queue, including on legacy agent
+rows. Refine shows Retry when the credential read fails.
+An Antigravity model with no separate levels
 disables Effort and clears it on selection. See [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)
 for what each picker saves.
 

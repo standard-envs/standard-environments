@@ -661,6 +661,45 @@ it("reports a refused workflow Planner key and skips Builder after the model sav
   }]);
 });
 
+it.each(["planner", "builder"])("keeps a saved %s key when the other role uses a different default", async (role) => {
+  const made = stubService(serviceDoc({ wfOverrides: {
+    cli: { value: "codex", inherited_from: "workflow" },
+    model: { value: "gpt-6.2-sol", inherited_from: "workflow" },
+  } }), { credentials: {
+    clis: [offerModels()], choices: [{ lane: "", role, cli: "codex", credential: key, problem: null }],
+  } });
+  renderCard();
+  fireEvent.click(await screen.findByRole("button", { name: /^Model:/ }));
+  fireEvent.click(await screen.findByRole("option", { name: "deepseek-v4-pro" }));
+  await screen.findByText("Saved.");
+  expect(made.credSaves).toEqual([]);
+  const other = role === "planner" ? "Builder" : "Planner";
+  expect(screen.getByText(new RegExp(other + ".*doesn.t list deepseek-v4-pro"))).toBeVisible();
+});
+
+it("drops the previous Planner's effort options when the roles stay split", async () => {
+  const other = { ...login, label: "Work", credential_id: "ab532e32-8b5e-4b57-89c9-a469b0538991" };
+  const offered = offerModels();
+  offered.credentials.push(other);
+  const planner = { lane: "", role: "planner", cli: "codex", credential: key, problem: null };
+  const builder = { ...planner, role: "builder", credential: login };
+  const made = stubService(serviceDoc({ wfOverrides: {
+    cli: { value: "codex", inherited_from: "workflow" },
+    model: { value: "gpt-6.2-sol", inherited_from: "workflow" },
+  } }), { credentials: { clis: [offered], choices: [planner, builder] } });
+  renderCard();
+  fireEvent.click(await screen.findByRole("button", { name: /^Model:/ }));
+  fireEvent.click(await screen.findByRole("option", { name: "deepseek-v4-pro" }));
+  await screen.findByText("Saved.");
+  const effort = screen.getByRole("combobox", { name: "Effort" });
+  expect(within(effort).getByRole("option", { name: "low" })).toBeVisible();
+  made.credentials = { clis: [offered], choices: [{ ...planner, credential: other }, builder] };
+  act(() => emitChange([`refinement:${WF}`]));
+  await waitFor(() => expect(screen.getByRole("combobox", { name: "Planner" })).toHaveValue(other.credential_id));
+  expect(screen.getByRole("button", { name: "Model: deepseek-v4-pro" })).toBeVisible();
+  expect(within(effort).queryByRole("option", { name: "low" })).toBeNull();
+});
+
 it.each([false, true])("saves a gateway model in the lane and respects split role overrides (%s)", async (split) => {
   const lane = "web";
   const credentials = {
@@ -1746,6 +1785,34 @@ it("handles Skills and plugins to bundle (extras folders) across workflow, lane,
     expect(laneMade.saves).toContainEqual({ path: `${SAVE}/extras`, body: { value: "plugins/mac\nskills/lane", lane: "mac" } }),
   );
   await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
+});
+
+it("waits for a legacy agent save before changing its Planner credential", async () => {
+  const agent = rec("agent", "agent", {
+    label: "Agent", value: { cli: "codex", model: "gpt-6.2-sol", effort: "high" },
+    set: true, inherited_from: "workflow", choices: CLI_CHOICES,
+  });
+  const made = stubService({ format: 1, settings: [agent], setting_texts: [] }, {
+    credentials: { clis: [offerModels()], choices: [] },
+  });
+  const post = Promise.withResolvers<void>();
+  made.held = post.promise;
+  renderCard();
+  const planner = await screen.findByRole("combobox", { name: "Planner" });
+  fireEvent.change(screen.getByRole("combobox", { name: "Effort" }), { target: { value: "medium" } });
+  await waitFor(() => expect(made.saves).toHaveLength(1));
+  try {
+    await act(async () => { fireEvent.change(planner, { target: { value: key.credential_id } }); });
+    expect(made.credSaves).toEqual([]);
+  } finally {
+    post.resolve();
+  }
+  const roles = within(screen.getByRole("group", { name: "Sign-in or key" }));
+  expect(await roles.findByText("Saved.")).toBeVisible();
+  expect(made.credSaves).toEqual([{
+    path: `/refinement/workflows/${WF}/credentials/planner`,
+    body: { lane: "", cli: "codex", credential_id: key.credential_id },
+  }]);
 });
 
 it("lets an owner re-select and retry a refused legacy combined type=agent pick", async () => {
