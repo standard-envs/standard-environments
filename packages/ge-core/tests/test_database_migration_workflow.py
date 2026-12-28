@@ -1362,7 +1362,7 @@ def test_migrate_zero_publication_steps_gate_on_hosted_commit_and_precede_db() -
     assert zero_step["if"] == "needs.pending.outputs.hosted_commit != ''"
     assert (
         node_step["uses"]
-        == "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1"
+        == "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
     )
     assert node_step["with"] == {
         "node-version-file": ".nvmrc",
