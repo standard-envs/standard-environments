@@ -48,7 +48,7 @@ export async function dropDeletedLaneCaches(
   queryClient.removeQueries({ queryKey: workflowKeys.runRowPrefix(userId, workflowId) });
   if (name) {
     queryClient.removeQueries({ queryKey: [...refinementKeys.settings(userId, workflowId), name], exact: true });
-    queryClient.removeQueries({ queryKey: [...refinementKeys.stagedSettings(userId, workflowId), name], exact: true });
+    queryClient.removeQueries({ queryKey: refinementKeys.stagedSettingsLane(userId, workflowId, name), exact: true });
     queryClient.removeQueries({ queryKey: [...refinementKeys.credentials(userId, workflowId), name], exact: true });
   }
   queryClient.removeQueries({ queryKey: refinementKeys.roundPrefix(userId, workflowId) });

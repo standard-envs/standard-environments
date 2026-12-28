@@ -254,7 +254,11 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
   const key = serviceOn ? refinementKeys.settings(userId, workflowId) : refinementKeys.stagedSettings(userId, workflowId);
   const settingsKey = useMemo(() => [...refinementKeys.settings(userId, workflowId), lane ?? ""], [userId, workflowId, lane]);
   const stagedKey = useMemo(
-    () => [...refinementKeys.stagedSettings(userId, workflowId), lane !== undefined ? lane : "all"],
+    () => (
+      lane !== undefined
+        ? refinementKeys.stagedSettingsLane(userId, workflowId, lane)
+        : refinementKeys.stagedSettingsAll(userId, workflowId)
+    ),
     [userId, workflowId, lane],
   );
   const activeSettingsKey = serviceOn ? settingsKey : stagedKey;
@@ -498,8 +502,10 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
         await saveRefinementCredential(workflowId, field, value);
       } else if (serviceOn) {
         await saveRefinementSetting(workflowId, field, value, lane);
+      } else if (typeof value === "string") {
+        await saveStagedSetting(workflowId, field, value, lane);
       } else {
-        await saveStagedSetting(workflowId, field, typeof value === "string" ? value : "", lane);
+        return null;
       }
       delete scope.failed[field];
       if (!timersRef.current[field] && scope.versions[field] === version) scope.dirty.delete(field);

@@ -237,7 +237,7 @@ function UnrefinedLanes({ workflowId, userId, owned, links, groups }: {
   groups: readonly TraceGroup[];
 }) {
   const query = useWorkflowLanes(workflowId, userId);
-  const stagedKey = [...refinementKeys.stagedSettings(userId, workflowId), "all"] as const;
+  const stagedKey = refinementKeys.stagedSettingsAll(userId, workflowId);
   const staged = useQuery({
     queryKey: stagedKey,
     queryFn: ({ signal }) => fetchStagedSettings(workflowId, { allLanes: true, signal }),

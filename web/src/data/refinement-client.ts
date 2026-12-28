@@ -1005,8 +1005,14 @@ export const refinementKeys = {
   workflow: (userId: string, workflowId: string) => ["refinement-workflow", userId, workflowId] as const,
   /** Every level's settings of one workflow, so a save re-reads the lanes that inherit it too. */
   settings: (userId: string, workflowId: string) => ["refinement-settings", userId, workflowId] as const,
-  /** Pre-activation staged settings of one workflow across workflow and lane scopes. */
+  /** Pre-activation staged settings prefix of one workflow across workflow and lane scopes. */
   stagedSettings: (userId: string, workflowId: string) => ["refinement-staged-settings", userId, workflowId] as const,
+  /** Pre-activation staged settings across workflow and every lane (`?all_lanes=true`). */
+  stagedSettingsAll: (userId: string, workflowId: string) =>
+    ["refinement-staged-settings", userId, workflowId, "all"] as const,
+  /** Pre-activation staged settings for one named lane (`?lane=`), disjoint from `stagedSettingsAll`. */
+  stagedSettingsLane: (userId: string, workflowId: string, lane: string) =>
+    ["refinement-staged-settings", userId, workflowId, "lane", lane] as const,
   /** Every search of one workflow's event log, so one notice re-reads whichever is shown. */
   events: (userId: string, workflowId: string) => ["refinement-events", userId, workflowId] as const,
   /** Every workflow's saved sign-ins and keys, which also say what is picked under Settings, Plugins. */

@@ -4260,6 +4260,39 @@ it("displays staged_left notices with Clear and runs staged handoff once on open
   await waitFor(() => expect(within(linearGroup).queryByText(/Invalid Linear issue\./)).toBeNull());
 });
 
+it("keeps a literal 'all' lane staged-settings cache entry isolated from workflow all-lanes cache", async () => {
+  const allRows = [
+    { lane: "", name: "group", value: "off", saved_at: "2026-12-28T12:00:00Z" },
+    { lane: "mac", name: "group", value: "on", saved_at: "2026-12-28T12:00:00Z" },
+    { lane: "all", name: "brief", value: "All-lane brief", saved_at: "2026-12-28T12:00:00Z" },
+  ];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const raw = String(input);
+    if (raw.endsWith(`/refinement/workflows/${WF}/database`)) return Response.json({ is_set: false, connections: [] });
+    if (raw.includes(`/refinement/workflows/${WF}/credentials`)) return Response.json({ clis: [], choices: [], picks: [] });
+    if (raw.includes(`/refinement/workflows/${WF}/staged-settings`)) {
+      const url = new URL(raw, "http://localhost");
+      if (url.searchParams.get("all_lanes") === "true") return Response.json({ settings: allRows });
+      const lane = url.searchParams.get("lane") ?? "";
+      return Response.json({ settings: allRows.filter((row) => row.lane === "" || row.lane === lane) });
+    }
+    throw new Error(`unexpected fetch: ${raw}`);
+  }));
+
+  const { Wrapper, client } = liveWrapper();
+  const offFolder = folder({ refinement: null });
+  const wfView = render(<LoopSettingsCard folder={offFolder} userId={USER} />, { wrapper: Wrapper });
+  await waitFor(() => expect(client.getQueryData(refinementKeys.stagedSettingsAll(USER, WF))).toHaveLength(3));
+  wfView.unmount();
+
+  const laneView = render(<LoopSettingsCard folder={offFolder} userId={USER} lane="all" defaultOpen />, { wrapper: Wrapper });
+  const laneCard = await screen.findByRole("region", { name: "Loop settings for all" });
+  await waitFor(() => expect(within(within(laneCard).getByRole("group", { name: "Brief" })).getByRole("textbox")).toHaveValue("All-lane brief"));
+  expect(client.getQueryData(refinementKeys.stagedSettingsAll(USER, WF))).toHaveLength(3);
+  expect(client.getQueryData(refinementKeys.stagedSettingsLane(USER, WF, "all"))).toHaveLength(2);
+  laneView.unmount();
+});
+
 it("summarizes only actual saved credential overrides inline across workflow, lane, mixed and legacy agent rows and keeps errors visible when folded", async () => {
   // 1. No saved override (Plugins pick only) -> inline summary hidden (header owns Plugins pick/link).
   const docNoOverride = serviceDoc();
