@@ -72,6 +72,41 @@ it("searches a truncated OpenRouter catalog on demand and keeps the query when s
   expect(screen.getByRole("option", { name: "none" })).toBeVisible();
 });
 
+it("keeps effort editable when a saved OpenRouter model is beyond the embedded page", async () => {
+  const row = openRouterAgent("codex", [model("vendor/first")], key.credential_id);
+  stubAgentRoster({ items: [{ ...row, modelCatalog: { ...row.modelCatalog, truncated: true, providerTotal: 3 } }] });
+  render(
+    <LoopModelCombobox
+      userId="alice" cli="codex" credentials={[{ ...key, provider: "openrouter" }]} active={key.credential_id}
+      models={[{ value: "gpt-6.2-sol", efforts: ["low", "high"] }]} model="vendor/later" effort="high"
+      onModel={vi.fn()} onEffort={vi.fn()}
+    >
+      {(model, effort) => <>{model}{effort}</>}
+    </LoopModelCombobox>, { wrapper: liveWrapper().Wrapper },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Model: vendor/later" }));
+  await screen.findByRole("option", { name: /vendor\/first/ });
+  expect(screen.getByRole("combobox")).toHaveValue("high");
+  expect(screen.queryByRole("option", { name: "low" })).toBeVisible();
+});
+
+it("shares one OpenRouter search across keys and selects the key from the chosen group", async () => {
+  const row = openRouterAgent("codex", [model("vendor/first")]);
+  stubAgentRoster({ items: [{ ...row, modelCatalog: { ...row.modelCatalog, truncated: true } }] });
+  const search = vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
+    items: [model("vendor/shared")], offset: 0, limit: 50, total: 1, providerTotal: 2,
+  });
+  const routers = [login, key].map((item) => ({ ...item, provider: "openrouter", kind: "api_key" }));
+  render(<Picker credentials={routers} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "shared" } });
+  const results = await screen.findAllByRole("option", { name: /vendor\/shared/ });
+  expect(results).toHaveLength(2);
+  fireEvent.click(results[1]);
+  expect(screen.getByRole("status")).toHaveTextContent(key.credential_id);
+  expect(search).toHaveBeenCalledTimes(1);
+});
+
 it("clears and disables effort for an unfolded Antigravity slug", async () => {
   const slug = "gemini-4-neon-xhigh";
   const native = openRouterAgent("antigravity-cli", [model(slug)]);

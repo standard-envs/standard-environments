@@ -270,6 +270,23 @@ it("pairs a gateway model and key for the builder and the matching solver", asyn
   await waitFor(() => expect(made.sent[0]?.roles).toMatchObject({ builder: pick, solver: pick }));
 });
 
+it("warns when a manual sign-in lacks the selected model without changing the eval or blocking Start", async () => {
+  const made = app();
+  made.keys = { ...KEYS, clis: [offerModels(), KEYS.clis[1]] };
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  const builder = part("Builder");
+  fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.click(await builder.findByRole("option", { name: "deepseek-v4-pro" }));
+  fireEvent.change(builder.getByLabelText("Effort"), { target: { value: "low" } });
+  fireEvent.change(builder.getByLabelText("Sign-in or key"), { target: { value: login.credential_id } });
+  expect(builder.queryByText(/Builder.*doesn.t list deepseek-v4-pro/)).toBeVisible();
+  fireEvent.click(await startButton());
+  const pick = { cli: "codex", model: "deepseek-v4-pro", effort: "low", credential_id: login.credential_id };
+  await waitFor(() => expect(made.sent[0]?.roles).toMatchObject({ builder: pick, solver: pick }));
+});
+
 it.each([false, true])("drops the previous model's key on a built-in pick and restores a manual sign-in (%s)", async (manual) => {
   const made = app();
   made.keys = { ...KEYS, clis: [offerModels(), KEYS.clis[1]] };

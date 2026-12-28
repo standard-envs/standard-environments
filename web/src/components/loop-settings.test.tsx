@@ -697,7 +697,7 @@ it.each(["removed", "unusable", "ambiguous"])("distinguishes a missing Planner c
   expect(within(warning).getByRole("link", { name: "Edit credentials" })).toBeVisible();
 });
 
-it("drops the previous Planner's effort options when the roles stay split", async () => {
+it("replaces the previous Planner's effort options with CLI levels when the roles stay split", async () => {
   const other = { ...login, label: "Work", credential_id: "ab532e32-8b5e-4b57-89c9-a469b0538991" };
   const offered = offerModels();
   offered.credentials.push(other);
@@ -712,12 +712,15 @@ it("drops the previous Planner's effort options when the roles stay split", asyn
   fireEvent.click(await screen.findByRole("option", { name: "deepseek-v4-pro" }));
   await screen.findByText("Saved.");
   const effort = screen.getByRole("combobox", { name: "Effort" });
+  /** Read the effort values in menu order, including the default. */
+  const levels = () => within(effort).getAllByRole("option").map((option) => option.getAttribute("value"));
   expect(within(effort).getByRole("option", { name: "low" })).toBeVisible();
+  expect(levels()).toEqual(["", "low"]);
   made.credentials = { clis: [offered], choices: [{ ...planner, credential: other }, builder] };
   act(() => emitChange([`refinement:${WF}`]));
   await waitFor(() => expect(screen.getByRole("combobox", { name: "Planner" })).toHaveValue(other.credential_id));
   expect(screen.getByRole("button", { name: "Model: deepseek-v4-pro" })).toBeVisible();
-  expect(within(effort).queryByRole("option", { name: "low" })).toBeNull();
+  expect(levels()).toEqual(["", "none", "minimal", "medium", "high", "xhigh", "low"]);
 });
 
 it.each([false, true])("saves a gateway model in the lane and respects split role overrides (%s)", async (split) => {

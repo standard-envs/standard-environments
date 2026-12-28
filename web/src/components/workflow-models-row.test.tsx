@@ -297,6 +297,16 @@ it("uses setting_efforts in engine order, preserves empty arrays, and orders bui
   ]);
 });
 
+it("keeps CLI efforts for another addition when a custom model shadows the only Antigravity built-in", async () => {
+  const calls = stubModels(() => new Response(JSON.stringify(settingsDoc())));
+  renderRow({ cli: "agy", cliLabel: "Antigravity", models: [{ value: "gemini-4-neon", efforts: ["low"], added: true }] });
+  expect(screen.queryAllByRole("checkbox").map((box) => (box as HTMLInputElement).value)).toEqual(["low", "medium", "high", "xhigh"]);
+  fireEvent.change(screen.getByRole("textbox", { name: "Custom model name" }), { target: { value: "gemini-extra" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "xhigh" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add to Antigravity" }));
+  await waitFor(() => expect(calls[0]?.body).toEqual({ cli: "agy", model: "gemini-extra", efforts: ["xhigh"] }));
+});
+
 it("adds models with engine-ordered efforts (or none for agy) and omits lane and remove", async () => {
   const user = userEvent.setup();
   const calls = stubModels(() => new Response(JSON.stringify(settingsDoc())));

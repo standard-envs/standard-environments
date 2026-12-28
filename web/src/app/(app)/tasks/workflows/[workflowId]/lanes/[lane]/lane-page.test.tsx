@@ -591,6 +591,8 @@ it("keeps a credential model on one Refine override without changing lane creden
   expect(button).toBeVisible();
   fireEvent.click(button!);
   fireEvent.click(await row.findByRole("option", { name: "deepseek-v4-pro" }));
+  expect(row.queryByText(/Planner.*doesn.t list deepseek-v4-pro/)).toBeVisible();
+  expect(row.queryByText(/Builder.*doesn.t list deepseek-v4-pro/)).toBeVisible();
   expect(row.getByRole("link", { name: /lane settings/i })).toHaveAttribute("href", `/tasks/workflows/${WF}/settings?lane=control-plane`);
   fireEvent.change(row.getByRole("combobox", { name: "Round effort" }), { target: { value: "low" } });
   fireEvent.click(row.getByRole("button", { name: "Refine this run" }));

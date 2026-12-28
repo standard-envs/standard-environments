@@ -6,9 +6,9 @@ import { useContext, useState } from "react";
 import { workflowSettingsHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { LoopModelCombobox } from "@/components/loop-model-combobox";
 import { LaneAgentCatalog } from "@/components/loop-settings";
-import { useRefinementCredentials } from "@/components/workflow-credential-field";
+import { refinementRoles, useRefinementCredentials } from "@/components/workflow-credential-field";
 import { Failure } from "@/components/workflow-refinement";
-import { roleCredential, type AgentPick, type SettingChoice } from "@/data/refinement-client";
+import type { AgentPick, SettingChoice } from "@/data/refinement-client";
 
 interface RunPick extends AgentPick {
   credentialId?: string;
@@ -28,14 +28,16 @@ function RunModel({ userId, workflowId, lane, cli, pick, setPick, modelLabel, ef
 }) {
   const { data, isFetched, isError, refetch } = useRefinementCredentials(userId, workflowId, lane, true);
   if (!isFetched) return <span role="status" className="text-xs text-faint">Loading models…</span>;
-  const { offered, active } = roleCredential(data, "workflow-refinement", "builder", cli.value, lane);
-  const planner = roleCredential(data, "workflow-refinement", "planner", cli.value, lane);
+  const roles = refinementRoles(data, cli.value, lane);
+  const [, { offered, active }] = roles;
+  const settingsLink = <Link className="text-accent underline" href={workflowSettingsHref(workflowId, lane)}>lane settings</Link>;
   // Refine accepts no credential override. Admission checks the saved keys, which may also list this model.
-  const other = pick.credentialId && (pick.credentialId !== active || pick.credentialId !== planner.active);
+  const other = pick.credentialId && roles.some((role) => pick.credentialId !== role.active);
   return (
     <LoopModelCombobox
       userId={userId} cli={cli.value} models={cli.models ?? []} credentials={offered?.credentials}
       active={pick.credentialId ?? active} model={pick.model} label={modelLabel} effort={pick.effort} effortLabel={effortLabel}
+      rolesToCheck={isError || !offered ? undefined : roles} settingsLink={other ? undefined : settingsLink}
       onModel={(model, levels, credentialId) => setPick({
         cli: pick.cli, model, effort: levels.includes(pick.effort) ? pick.effort : "",
         ...(credentialId ? { credentialId, levels } : {}),
@@ -50,8 +52,7 @@ function RunModel({ userId, workflowId, lane, cli, pick, setPick, modelLabel, ef
             {isError ? <Failure text="Could not load your sign-ins and keys." onRetry={() => void refetch()} /> : null}
             {other ? (
               <p className="text-warn">
-                This run uses the saved credentials. Change them in{" "}
-                <Link className="text-accent underline" href={workflowSettingsHref(workflowId, lane)}>lane settings</Link>.
+                This run uses the saved credentials. Change them in {settingsLink}.
               </p>
             ) : null}
           </div>

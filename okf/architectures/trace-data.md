@@ -1144,9 +1144,13 @@ off, the card omits the section and makes no credential or model requests.
 
 For owners, `LoopModelCombobox` (STA-1759) groups models by the credentials the
 workflow API offers for that CLI. It reads the plugin roster with their IDs, reads
-account lists for API keys and searches longer OpenRouter lists on demand.
-Built-in and custom choices leave role credentials unchanged. Catalog efforts take
-precedence over the service list. For split roles, the picker uses a recent
+account lists for non-OpenRouter API keys and searches longer OpenRouter lists on demand.
+OpenRouter keys share search pages by viewer and query. Each result still selects
+the key of its group. Built-in and custom choices in Loop settings leave role
+credentials unchanged. Catalog efforts take precedence over the service list.
+A saved model missing from both lists uses CLI levels. When a custom entry
+shadows a built-in, the defaults snapshot supplies that built-in's levels for
+other models. For split roles, the picker uses a recent
 account selection for effort while that account still belongs to either role.
 Manual credential changes share the agent save queue, including on legacy agent
 rows. Refine shows Retry when the credential read fails.

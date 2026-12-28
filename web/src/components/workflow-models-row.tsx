@@ -7,8 +7,8 @@ import { SettingFailure } from "@/components/loop-settings-alert";
 import { refusalOf } from "@/components/workflow-refinement";
 import { accessErrorStatus, useActiveFolderViewer } from "@/components/workflow-setting-field";
 import { DatasetRequestError } from "@/data/dataset-client";
+import { cliEfforts } from "@/data/loop-settings-defaults";
 import {
-  cliEfforts,
   refinementKeys,
   saveRefinementModel,
   type RefinementModelChange,

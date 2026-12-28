@@ -9,7 +9,7 @@ import { LoopModelCombobox } from "@/components/loop-model-combobox";
 
 import { agentText, AgentSettingField, type AgentDraft } from "@/components/workflow-agent-field";
 import {
-  REFINEMENT_ROLES,
+  refinementRoles,
   useRefinementCredentials,
   WorkflowCredentialField,
   WorkflowCredentialSummary,
@@ -20,7 +20,6 @@ import {
   appCli,
   picksFor,
   refinementKeys,
-  roleCredential,
   type saveRefinementCredential,
   type AgentPick,
   type RefinementSetting,
@@ -483,9 +482,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     ...(lane ? [["", `Same as ${workflowName}: ${choiceLabel(cliRecord, wfCliVal)}`] as const] : []),
     ...cliRecord.choices.map((choice) => [choice.value, choice.label] as const),
   ];
-  const roles = REFINEMENT_ROLES.map(([role, label]) => ({
-    role, label, ...roleCredential(credentials.data, "workflow-refinement", role, effectiveCli, lane),
-  }));
+  const roles = refinementRoles(credentials.data, effectiveCli, lane);
   const [planner, builder] = roles;
   const split = (planner.saved || builder.saved) && planner.active !== builder.active;
   const inheritedModel = lane ? `Same as ${workflowName}: ${effectiveWfModelVal}` : undefined;
@@ -597,7 +594,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
           active={builder.active} disabled={changingRole > 0} model={modelShown} effectiveModel={effectiveModel} label={modelRecord.label}
           inherit={inheritedModel} effort={effortShown} effortLabel={effortRecord.label} defaultEffort={emptyEffortLabel}
           onModel={onModelChange} onEffort={onEffortChange}
-          split={split ? roles.map(({ label, active }) => ({ label, id: active ?? undefined })) : undefined}
+          split={split} rolesToCheck={split ? roles : undefined}
           settingsLink={<Link className="text-accent underline" href={workflowSettingsHref(workflowId, lane)}>Edit credentials</Link>}
           onAdd={lane ? undefined : () => {
             if (custom.current) {

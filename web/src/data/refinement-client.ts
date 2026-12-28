@@ -1099,13 +1099,6 @@ export function picksFor(read: RefinementCredentials | undefined, plugin: JobPlu
   return read?.picks.filter((pick) => pick.plugin === plugin && pick.role === role) ?? [];
 }
 
-/** The service accepts built-in levels plus proxy efforts on Claude Code and Codex for an unlisted model. */
-export function cliEfforts(cli: string, models: readonly SettingModel[]) {
-  const harness = appCli(cli);
-  const proxy = harness === "claude-code" || harness === "codex" ? ["none", "minimal"] : [];
-  return new Set([...proxy, ...models.filter((model) => !model.added).flatMap((model) => model.efforts)]);
-}
-
 /** Resolve a role in admission order, keeping a removed choice ahead of any fallback. */
 export function roleCredential(read: RefinementCredentials | undefined, plugin: JobPlugin, role: string, cli: string, lane = "") {
   const name = appCli(cli);

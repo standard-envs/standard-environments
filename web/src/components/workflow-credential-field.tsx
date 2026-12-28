@@ -15,6 +15,7 @@ import {
   fetchRefinementCredentials,
   picksFor,
   refinementKeys,
+  roleCredential,
   type AgentPick,
   type CredentialChoice,
   type PluginPick,
@@ -31,6 +32,13 @@ export const REFINEMENT_ROLES = [["planner", "Planner"], ["builder", "Builder"]]
 const GONE = "gone";
 
 type CliCredentials = RefinementCredentials["clis"][number];
+
+/** Resolve the same lane and workflow choices for the settings rows and the Refine override. */
+export function refinementRoles(read: RefinementCredentials | undefined, cli: string, lane?: string) {
+  return REFINEMENT_ROLES.map(([role, label]) => ({
+    role, label, ...roleCredential(read, "workflow-refinement", role, cli, lane),
+  }));
+}
 
 /** A saved choice or pick by its name, with why it runs nothing. */
 export function choiceName(choice: Pick<CredentialChoice, "credential" | "problem">): string {

@@ -7,7 +7,8 @@ import { AgentDropdown, DropdownGroup, useDropdownList } from "@/components/agen
 import type { AgentCatalogModel, AgentModelCatalog, CredentialKind, CredentialProvider } from "@/contracts";
 import { fetchCredentialModels, fetchOpenRouterModelSearch } from "@/data/client";
 import { usePickerRoster } from "@/data/hooks";
-import { appCli, cliEfforts, type CredentialRead, type SettingModel } from "@/data/refinement-client";
+import { cliEfforts } from "@/data/loop-settings-defaults";
+import { appCli, type CredentialRead, type SettingModel } from "@/data/refinement-client";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { currentListing } from "@/lib/harness-routing";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
@@ -50,7 +51,8 @@ interface PickerProps {
   onModel: (value: string, efforts: readonly string[], credentialId?: string) => void;
   onEffort: (value: string) => void;
   onAdd?: () => void;
-  split?: readonly { label: string; id?: string }[];
+  split?: boolean;
+  rolesToCheck?: readonly { label: string; active?: string | null }[];
   settingsLink?: ReactNode;
   children: (model: ReactNode, effort: ReactNode) => ReactNode;
 }
@@ -145,7 +147,7 @@ function RouterGroup({ userId, group, render }: { userId: string; group: Group; 
   const query = useDropdownList()!.query.trim();
   const [expanded, setExpanded] = useState(false);
   const pages = useInfiniteQuery({
-    queryKey: ["loop-models", userId, group.credential.credential_id, query],
+    queryKey: ["loop-models", userId, "openrouter-search", query],
     enabled: Boolean(query || expanded),
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => fetchOpenRouterModelSearch({ q: query, offset: pageParam }, signal),
@@ -230,14 +232,22 @@ function Results({ props, groups, pick }: {
 function Picker({ props, groups, failed }: { props: PickerProps; groups: Group[]; failed?: boolean }) {
   const [picked, setPicked] = useState<{ model: Model; id: string; cli: string }>();
   const value = props.effectiveModel ?? props.model;
-  const applies = picked && (props.split ? props.split.some((role) => role.id === picked.id) : picked.id === props.active);
+  const applies = picked && (props.split ? props.rolesToCheck?.some((role) => role.active === picked.id) : picked.id === props.active);
   const recent = applies && picked.model.value === value && picked.cli === props.cli
     && groups.some((group) => group.credential.credential_id === picked.id) ? picked : undefined;
   const active = groups.find((each) => each.credential.credential_id === (recent?.id ?? props.active));
   const selected = active?.models.find((each) => each.value === value) ?? recent?.model ?? props.models.find((each) => each.value === value);
-  const efforts = selected ? levels(props, selected) : [];
+  let efforts: readonly string[] = [];
+  if (selected) efforts = levels(props, selected);
+  else if (value) efforts = [...cliEfforts(props.cli, props.models)];
   const included = props.cli === "agy" && selected && !efforts.length;
   const summary = props.model || props.inherit || "Choose a model";
+  const warnings = props.rolesToCheck?.flatMap(({ label, active }) => {
+    const group = groups.find((each) => each.credential.credential_id === active);
+    if (!group) return [`${label} needs a sign-in or key.`];
+    if (!value || !group.complete || group.models.some((model) => model.value === value)) return [];
+    return [`${label}’s credential doesn’t list ${value}.`];
+  });
   const model = (
     <>
       <AgentDropdown summary={summary} disabled={props.disabled} names={{ held: props.label ?? "Model", searched: "models" }}>
@@ -247,12 +257,9 @@ function Picker({ props, groups, failed }: { props: PickerProps; groups: Group[]
         }} />
         {failed ? <p className="text-xs text-warn">Some model lists could not be loaded.</p> : null}
       </AgentDropdown>
-      {props.split?.map(({ label, id }) => {
-        const group = groups.find((each) => each.credential.credential_id === id);
-        if (group && (!group.complete || group.models.some((model) => model.value === value))) return null;
-        const warning = group ? `${label}’s credential doesn’t list ${value}.` : `${label} needs a sign-in or key.`;
-        return <p key={label} className="text-xs text-warn">{warning} {props.settingsLink}</p>;
-      })}
+      {warnings?.map((warning, index) => (
+        <p key={warning} className="text-xs text-warn">{warning} {index === 0 ? props.settingsLink : null}</p>
+      ))}
     </>
   );
   const effort = (

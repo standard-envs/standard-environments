@@ -430,11 +430,13 @@ another: every job's machine runs as the same Google account.
     stops the remaining writes in that batch and leaves earlier saves in place.
     If either role has a saved choice (including an inherited one) and the effective
     credential IDs differ, both roles keep their credentials.
-    For split roles, the picker asks for a sign-in or key when the role has no
-    matching offer. It warns about a missing model when a complete list lacks it.
-    Refine keeps the saved credentials. An eval pairs the selected
-    credential with the model for that role in the form. A built-in or custom model
-    drops the pair and restores the role's manual choice or fallback.
+    For split roles and Refine, the picker asks for a sign-in or key when a role
+    has no matching offer. Refine uses the saved credentials for both roles.
+    An eval pairs the selected credential with the model for that role in the form.
+    A built-in or custom model drops the pair and restores the manual choice or fallback.
+    Changing the eval credential keeps the model and effort.
+    Split settings, Refine and Eval warn when a role's complete list lacks the model.
+    The warning leaves admission to the server.
 
     The settings page shows the choice under the agent, for the CLI that level's agent runs.
     Where neither level has saved an agent, it shows the one picked under Settings, Plugins.

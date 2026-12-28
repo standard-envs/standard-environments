@@ -69,6 +69,7 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
   help?: string;
 }) {
   const id = useId();
+  const active = picked || signIn?.active;
   return (
     <div role="group" aria-label={setting.label} className="grid gap-2 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
       <span className="self-start text-[12px] text-muted">{setting.label}</span>
@@ -80,7 +81,8 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
           onPick={onAgent}
         >
           <LoopModelCombobox
-            userId={userId} cli={agent.cli} credentials={signIn?.offered} active={picked || signIn?.active}
+            userId={userId} cli={agent.cli} credentials={signIn?.offered} active={active}
+            rolesToCheck={active && (picked || !signIn?.problem) ? [{ label: setting.label, active }] : undefined}
             models={setting.choices.find((choice) => choice.value === agent.cli)?.models ?? []}
             model={agent.model} effort={agent.effort} defaultEffort="CLI's default"
             onModel={(model, levels, credentialId) => onAgent({
