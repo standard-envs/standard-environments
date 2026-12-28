@@ -888,6 +888,67 @@ def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
     assert "another repository" in path and "uv run --project <checkout> se" in path
 
 
+#: The guides that used to say the CLI is not published, and the block each said it in.
+_CLI_INSTALL_BLOCKS = {
+    "grading": "grading-programmatic-criteria-cli",
+    "import-from-github": "import-from-github-mark-tasks-as-validated-cli",
+    "mcp-catalog": "mcp-catalog-push-pull-p",
+    "settings-api-keys": "settings-api-keys-use-it-with-the-cli-install",
+    "validate-and-push": "validate-and-push-create-and-upload-cli",
+    "harnesses": "harnesses-my-harnesses-li-3",
+}
+
+
+def test_guides_say_se_installs_from_pypi_and_pin_no_version():
+    """Each guide that runs `se` says it installs from PyPI and leaves the version pin
+    to the CLI guide, which is the one place that states it."""
+    for slug, block_id in _CLI_INSTALL_BLOCKS.items():
+        text = _inline(_block(slug, block_id)["content"])
+        assert "not published" not in text, slug
+        assert "Install it from PyPI" in text, slug
+        assert "standardenvs==" not in text, slug
+    pin = _inline(_block("cli", "cli-install-pip")["content"])
+    assert pin.startswith("pip install standardenvs=="), pin
+
+
+def test_api_keys_guide_says_linkedin_is_optional():
+    """Creating a key needs both names; LinkedIn stays optional, as the profile save
+    treats it."""
+    text = _inline(
+        _block("settings-api-keys", "settings-api-keys-create-a-key-p")["content"]
+    )
+    assert "First name" in text and "Last name" in text
+    assert "LinkedIn is optional" in text
+    assert "and LinkedIn" not in text
+
+
+def test_sandboxes_guide_says_who_launches_and_covers_github_and_catchup():
+    """The released app lets only the platform owner launch, a GitHub trigger takes the
+    four events, and a missed schedule run starts within 10 minutes."""
+    who = _inline(_block("sandboxes", "sandboxes-who-launches")["content"])
+    assert who == "On the released app, only the platform owner can launch a sandbox."
+    github = _section("sandboxes", "sandboxes-trig-github")
+    for event in ("PR opened", "Comment", "Issue labeled", "Push"):
+        assert event in github, event
+    assert "case-sensitive" in github and "deleted branch does not fire" in github
+    assert "github" in _inline(_block("sandboxes", "sandboxes-trig-source")["content"])
+    catchup = _inline(_block("sandboxes", "sandboxes-schedules-catchup-p")["content"])
+    assert "within the last 10 minutes" in catchup
+
+
+def test_workflow_setup_offers_the_three_ways_to_trace_a_run():
+    """Trace your first run names live calls, one hosted trial and saved uploads, and
+    the CLI guide links it."""
+    text = _section("workflow-setup", "workflow-setup-trace")
+    assert "se trace live" in text and "se trace trial <trial_id>" in text
+    assert "is unsupported" in text
+    assert "se traces push <path>... --folder <name>" in text
+    link = _block("cli", "cli-trace-first-run")["content"]
+    assert any(
+        i["type"] == "link" and i["href"] == "/docs/workflow-setup" for i in link
+    )
+
+
 def test_every_guide_that_runs_se_links_the_cli_setup_before_its_first_command():
     """A reader learns where `se` comes from before the first `$ se` command of any
     guide, and the push, API-key and harness guides are among those checked."""
