@@ -81,7 +81,7 @@ jobs:
           if not on_tag:
               # A tagged version belongs to that tag's own run, so main goes past it.
               listed = subprocess.check_output(["git", "ls-remote", "origin", "refs/tags/cli-v*"], text=True)
-              taken |= {Version(v) for v in re.findall(r"refs/tags/cli-v([^\s^]+)$", listed, re.M)}
+              taken |= {Version(v) for v in re.findall(r"refs/tags/cli-v(\d+\.\d+\.\d+)$", listed, re.M)}
               newest = max(taken)
               if version <= newest:
                   version = Version(f"{newest.major}.{newest.minor}.{newest.micro + 1}")

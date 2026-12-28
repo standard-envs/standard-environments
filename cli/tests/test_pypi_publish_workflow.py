@@ -130,6 +130,7 @@ def _built(tmp_path: Path) -> set[str]:
         (("0.2.5",) * 2, ("0.2.6", "0.2.5"), None, (), "0.2.7"),
         (("0.2.5",) * 2, ("0.2.5",) * 2, ("0.2.6", "0.2.5"), (), "0.2.7"),
         (("0.2.6",) * 2, ("0.2.5",) * 2, None, ("cli-v0.2.6",), "0.2.7"),
+        (("0.2.5",) * 2, ("0.2.5",) * 2, None, ("cli-v0.3-beta",), "0.2.6"),
         (("0.2.6",) * 2, ("0.2.5 0.3.0rc1",) * 2, None, (), "0.3.1"),
     ],
     ids=[
@@ -140,6 +141,7 @@ def _built(tmp_path: Path) -> set[str]:
         "half-on-pypi",
         "half-on-testpypi",
         "its-tag-exists",
+        "past-a-tag-that-is-no-release",
         "past-a-pre-release",
     ],
 )
