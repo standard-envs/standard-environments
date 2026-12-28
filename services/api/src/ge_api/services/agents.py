@@ -659,7 +659,14 @@ async def list_agent_roster(
             )
         offered = _offered_credentials(runnable, runnable_selected)
         named_proxies = [
-            _credential_choice(key, _proxy_list(definition, key), preferred=False)
+            _credential_choice(
+                key,
+                # As for the logins above, only one the read names brings its models.
+                _proxy_list(definition, key)
+                if key.credential_id in credential_ids
+                else _deferred_catalog(definition),
+                preferred=False,
+            )
             for key in credentials
             # Only a row read by itself has them: a page of every harness repeats them.
             if only is not None

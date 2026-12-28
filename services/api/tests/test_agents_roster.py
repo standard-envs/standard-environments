@@ -1990,7 +1990,10 @@ async def test_a_full_row_lists_the_proxies_a_launch_takes_by_name(
 
     offered, by_name = await named("claude-code")
     assert offered == {anthropic.credential_id}
-    # Only a row read in full carries them, each with the models it serves.
+    # Only a row read in full carries them, and a read that names one brings its models.
+    assert by_name == ({deepseek.credential_id: []} if include_models else {})
+    picked = frozenset({deepseek.credential_id})
+    _, by_name = await named("claude-code", credential_ids=picked)
     listed = {deepseek.credential_id: ["deepseek/deepseek-flash"]}
     assert by_name == (listed if include_models else {})
     # Pi's shared picker offers both, so neither is listed twice.
