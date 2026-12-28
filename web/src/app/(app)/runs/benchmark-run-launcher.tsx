@@ -881,7 +881,8 @@ function BenchmarkRunLauncherIntent({
     studioSave.current = save;
     try {
       const verified = await verifyLaunchStudioRefreshes({
-        groups: [...groups, lineup.picked.flatMap(({ pick, seat }) => seat ? [] : [pick])],
+        // One server may load one model per run group, so each group is checked alone.
+        groups: [...groups, ...teamLaunches.map(({ seats }) => Object.values(seats ?? {}).filter((pick) => "harness" in pick))],
         judgeBackend: judge.judgeBackend,
         judgeModel: judge.judgeModel,
         endpoints,

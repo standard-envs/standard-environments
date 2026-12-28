@@ -128,6 +128,11 @@ function forRoster({ seats = {} }: Choices, members: readonly Seat[]): Choices {
   return kept.length ? { seats: Object.fromEntries(kept) } : {};
 }
 
+/** *base* with the seats of *over* in place of its own. */
+function joined(base: Choices, over: Choices): Choices {
+  return base.seats ? { seats: { ...base.seats, ...over.seats } } : over;
+}
+
 /** Every seat of the selected teams once, by name, and the names whose own setup differs between tasks. */
 function sharedRoster(teams: readonly Team[]) {
   const members = new Map<string, Seat>();
@@ -192,15 +197,17 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
   const several = teams.length > 1;
   const roster = sharedRoster(teams);
   const everyOffer = sharedOffer(packages.map((team) => team.offer!));
-  const shared = fit(picks.shared, roster.members, everyOffer);
   /** What one task runs: a lineup of its own, else the shared one, as its roster can run it. */
-  const chosen = (team: Team) => fit((several ? picks.own[team.task.id] : undefined) ?? shared, team.members, team.offer);
+  const chosen = (team: Team) => fit(picks.own[team.task.id] ?? picks.shared, team.members, team.offer);
   // The one shown: a single task's, or what every selected team can take.
   const alone = several ? teams.find(({ task }) => task.id === scope) : teams[0];
   const offer = alone ? alone.offer : everyOffer;
   const members = alone ? alone.members : roster.members;
-  const held = (several && alone ? picks.own[alone.task.id] : undefined) ?? picks.shared;
-  const choices = alone ? chosen(alone) : shared;
+  const ownPicks = alone && picks.own[alone.task.id];
+  const held = ownPicks ?? picks.shared;
+  // The shared lineup shows a pick that one of the tasks cannot take, since that pick is what holds the launch.
+  const choices = alone ? chosen(alone)
+    : joined(forRoster(picks.shared, roster.members), fit(picks.shared, roster.members, everyOffer));
 
   const byId = new Map(teams.map((team) => [team.task.id, siteGrades(team, rawJudge, names)]));
   const everySite = packages.every(({ task }) => byId.get(task.id));
@@ -218,7 +225,7 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
   const misfit = teams.flatMap((team) => {
     if (!several || picks.own[team.task.id]) return [];
     const runs = chosen(team).seats ?? {};
-    const lost = Object.keys(forRoster(shared, team.members).seats ?? {}).find((name) => !Object.hasOwn(runs, name));
+    const lost = Object.keys(forRoster(picks.shared, team.members).seats ?? {}).find((name) => !Object.hasOwn(runs, name));
     return lost ? [`${lost}: this pick does not fit ${team.task.title}. Give that task its own lineup.`] : [];
   })[0];
   // What holds a package: the first agent with a login that still needs a model, or an effort it can run at. Its other
@@ -239,7 +246,7 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
   function edit(next: Choices) {
     onEdit?.();
     const edited = editedChoices(held, choices, next);
-    setPicks(alone && several
+    setPicks(alone && (several || ownPicks)
       ? { ...picks, own: { ...picks.own, [alone.task.id]: edited } }
       : { ...picks, shared: edited });
   }
@@ -298,7 +305,7 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
     harnesses: (alone ? [alone] : packages).map((team) => team.members.flatMap((member) => member.harnesses ?? []))
       .reduce<readonly string[] | null>((kept, other) => kept ? kept.filter((name) => other.includes(name)) : other, null) ?? [],
     keys: alone?.keys,
-    hasOwn: Boolean(several && alone && picks.own[alone.task.id]),
+    hasOwn: Boolean(ownPicks),
     /** Give the shown task the shared lineup again. */
     clearOwn: () => { onEdit?.(); setPicks({ ...picks, own: Object.fromEntries(Object.entries(picks.own).filter(([id]) => id !== alone?.task.id)) }); },
     /** Ask again for each answer that failed. */
@@ -311,7 +318,11 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
     aliases: picked.flatMap(({ pick, seat }) => (seat ? undefined : selfHostedAlias(pick)) ?? []),
     /** Each task's own picks, as they will be sent. */
     chosen: teams.map((team) => ({ ...team.task, seats: chosen(team).seats ?? {} })),
-    openNames: everyOffer ? openNames(everyOffer, rawJudge) : [], logins: everyOffer?.logins ?? [],
+    /** Each name a selected package leaves open, with the tasks its one answer goes to. */
+    openNames: [...new Set(packages.flatMap((team) => openNames(team.offer!, rawJudge)))].map((name) => ({
+      name, tasks: packages.flatMap((team) => openNames(team.offer!, rawJudge).includes(name) ? [team.task.title] : []),
+    })),
+    logins: everyOffer?.logins ?? [],
     picked, refusals, setRefusals, setStudio, credentials, endpointsError: rawJudge.endpointsError ?? null,
     judgeAlias: !everyOffer && rawJudge.judgeBackend && rawJudge.judgeModel ? rawJudge.judgeModel : undefined,
   };
@@ -364,13 +375,13 @@ export function TeamLineup({ lineup, user, endpoints, activeStudioLoads = NO_LOA
     <fieldset disabled={disabled} className="contents">
       <TeamReadError lineup={lineup} />
       {lineup.reading && <p className="mb-3 text-muted">Reading team workflows…</p>}
-      {teams.length > 1 && <div className="mb-3 flex flex-wrap items-end gap-2">
-        <label className="grid min-w-0 gap-1 text-muted">Lineup for
+      {(teams.length > 1 || lineup.hasOwn) && <div className="mb-3 flex flex-wrap items-end gap-2">
+        {teams.length > 1 && <label className="grid min-w-0 gap-1 text-muted">Lineup for
           <select className="input max-w-full" value={scope} onChange={(event) => lineup.setScope(event.target.value)}>
             <option value="">Every team task selected ({teams.length})</option>
             {teams.map(({ task }) => <option key={task.id} value={task.id}>{task.title}</option>)}
           </select>
-        </label>
+        </label>}
         {lineup.hasOwn && <Button type="button" size="sm" onClick={lineup.clearOwn}>Use the shared lineup</Button>}
       </div>}
       {picked.length > 0 && <SeatRefusalRead user={user} lineup={lineup} endpoints={endpoints} activeStudioLoads={activeStudioLoads} />}
@@ -390,11 +401,11 @@ export function TeamNames({ lineup, disabled = false }: { lineup: Lineup; disabl
     <p id={note} className="text-warn">
       Plain values are saved with the run and visible to anyone who can open it. Pick a saved login for a key.
     </p>
-    {open.map((name) => {
+    {open.map(({ name, tasks }) => {
       const pick = names.get(name);
       const login = logins.find((item) => loginId(item) === pick?.login);
       return <div key={name} className="grid gap-1">
-        <span className="break-all font-mono text-[11px] text-muted">{name}</span>
+        <span className="break-all font-mono text-[11px] text-muted">{name}{lineup.teams.length > 1 && ` · for ${tasks.join(", ")}`}</span>
         <div className="flex min-w-0 flex-wrap gap-2">
           <select aria-label={`${name} login`} className="input min-w-0 flex-1" value={login ? loginId(login) : ""}
             onChange={(event) => lineup.setName(name, { ...pick, login: event.target.value })}>

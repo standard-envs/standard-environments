@@ -108,7 +108,7 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   - **One lineup.** Picks are held by seat name for every selected team, and `sharedOffer` narrows the choices to what each
     package takes. A seat whose own setup differs between tasks reads Set by each task. Lineup for gives one task its own
     copy, and Use the shared lineup drops it. A shared pick that one task cannot take holds the launch and is named; it is
-    never dropped silently.
+    never dropped silently. A task's own lineup stays with it when it is the only team left selected.
   - **Run groups.** `launches()` returns one entry for each set of teams with the same kind of launcher, grader, roster and
     picks, because `plan_group` and `_resolve_package_group` refuse a group that mixes them. The benchmark form adds one for the ordinary
     tasks, splits Max concurrent trials between them all (`capShare`), and submits them in turn, each under its own key. A
@@ -119,7 +119,8 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
     "does not run teams".
   - **Settings.** `TeamNames` has one row (a saved login or a typed value) for each `.env.example` name on a live line that
     nothing else fills, under Execution. The team's proxy never has one, since the launch takes it from the agents' picks or
-    the vault, and a commented name has none. Exact arguments (STA-1669) and a name added by hand are API and CLI only.
+    the vault, and a commented name has none. One answer goes to every selected package that asks for that name, and the
+    row names them. Exact arguments (STA-1669) and a name added by hand are API and CLI only.
   - **Judge.** `startShJudge` keeps the picker to what a package's grader can take. Where the site grades
     (`startShSiteGrades`: `site_grades` is true, `siteCanGrade` sees a separate verifier and no `[[steps]]`, no filled name
     forces the script, and a complete pick covers `verifier_required_names`; STA-1597) it is the ordinary picker, and the judge goes in

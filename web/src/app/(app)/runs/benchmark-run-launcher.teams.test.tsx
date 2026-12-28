@@ -12,8 +12,9 @@ import * as teamPlansApi from "@/data/team-plans-client";
 import { launchDraftSlot, writeLaunchDraft } from "@/lib/launch-draft";
 
 import { model, openRouterAgent } from "@/components/agent-selector.test-support";
-import type { LineupTask } from "@/components/team-lineup";
+import type { LineupPicks, LineupTask } from "@/components/team-lineup";
 import { BenchmarkRunLauncher } from "./benchmark-run-launcher";
+import * as studio from "./studio-launch-verification";
 
 const KEY = "d13b3791-bba3-4ba8-a328-ad21f0696510";
 const SOURCE = runGroupsApi.customBenchmarkSource("6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11");
@@ -55,11 +56,11 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); window.localStorage.clear(); window.sessionStorage.clear(); });
 
 /** Open the launcher on *tasks*, with an ordinary agent already picked in this tab. */
-async function open(tasks: readonly LineupTask[], more: Partial<Parameters<typeof BenchmarkRunLauncher>[0]> = {}) {
+async function open(tasks: readonly LineupTask[], more: Partial<Parameters<typeof BenchmarkRunLauncher>[0]> = {}, lineup?: LineupPicks) {
   writeLaunchDraft(launchDraftSlot("me", runGroupsApi.sourceKey(SOURCE), "tasks"), {
     targets: [{ harness: "aider", providerModelId: "vendor/model", credentialId: KEY, credentialSource: "byo_api_key" }],
     rounds: 1, maxConcurrency: null, useActiveSkill: false, skillOverlay: { overlayId: "", compare: false }, automaticRetries: null,
-    runLane: null, judge: { backend: "", model: "", effort: "", credentialId: "" },
+    runLane: null, judge: { backend: "", model: "", effort: "", credentialId: "" }, lineup,
   });
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <BenchmarkRunLauncher source={SOURCE} devUserId="me" tasks={tasks} selectedTaskCount={tasks.length} totalTaskCount={tasks.length}
@@ -109,6 +110,19 @@ it("launches ordinary tasks on the agent picked and teams on their roster togeth
   expect(ordinary!.run).not.toHaveProperty("teamLineup");
   expect(team).toMatchObject({ selection: { taskIds: ["team"] }, run: { sandbox: "docker", teamLineup: { seats: {} } } });
   expect(team!.run).not.toHaveProperty("credentialId");
+});
+
+it("checks each run group's self-hosted models alone, as one server may load a model per group", async () => {
+  const verify = vi.spyOn(studio, "verifyLaunchStudioRefreshes").mockResolvedValue(false);
+  /** A seat on one of the viewer's own models. */
+  const served = (providerModelId: string) => ({ harness: "aider", providerModelId, gateway: "litellm" as const });
+  await open([TEAM, { ...TEAM, id: "other", title: "Other team" }], {},
+    { shared: {}, own: { team: { seats: { lead: served("model-a") } }, other: { seats: { lead: served("model-b") } } } });
+  await screen.findByLabelText("Configure lead");
+  await waitFor(() => expect(button()).toBeEnabled());
+  fireEvent.click(button());
+  await waitFor(() => expect(verify).toHaveBeenCalledOnce());
+  expect(verify.mock.calls[0]![0].groups).toEqual([[served("model-a")], [served("model-b")]]);
 });
 
 it("shares one concurrency cap between the run groups it makes", async () => {

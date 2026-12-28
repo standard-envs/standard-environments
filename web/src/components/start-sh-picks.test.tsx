@@ -475,6 +475,42 @@ it("names a judge by its provider's own route, never our gateway's", async () =>
   expect((await run()).startEnv).toEqual({ REWARDKIT_JUDGE: { value: "openrouter/m1" }, ...OFFER.judge_logins[1]!.env });
 });
 
+it("holds the launch and names the task when one added later cannot take a shared pick", async () => {
+  const other = "0b6f7c1e-3f0a-4c55-8a3d-3a7f5f0f2c11";
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url).includes(`${other}/start-env`)
+    ? { ...OFFER, agent_logins: [] } : String(url).endsWith("/start-env") ? OFFER : { tasks: { [TASK]: PLAN, [other]: PLAN }, trials: "2" }));
+  /** The section with these tasks selected. */
+  const page = (...ids: string[]) => <LineupHost user="me" start={start}
+    tasks={ids.map((id) => ({ id, title: id === TASK ? "Roll call" : "Sprint", tags: ["team-harness"], contributorId: "me" }))} />;
+  const { rerender } = render(page(TASK), { wrapper: liveWrapper().Wrapper });
+  await userEvent.click(await screen.findByLabelText("Configure lead"));
+  await userEvent.selectOptions(await screen.findByLabelText("Credential"), KEY);
+  await waitFor(() => expect(startButton()).toBeEnabled());
+
+  rerender(page(TASK, other));
+  expect(await screen.findByText("lead: this pick does not fit Sprint. Give that task its own lineup.")).toBeVisible();
+  expect(startButton()).toBeDisabled();
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("work key");
+
+  // Its own lineup is what the task can run, and frees the other to keep the pick.
+  await userEvent.selectOptions(screen.getByLabelText("Lineup for"), "Sprint");
+  await userEvent.click(screen.getByLabelText("Configure worker"));
+  await userEvent.click(screen.getByRole("button", { name: "Change harness or model" }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  await userEvent.click(startButton());
+  const launches = start.mock.lastCall?.[0];
+  expect(launches.map(({ taskIds, seats }: { taskIds: string[]; seats: object }) => [taskIds, Object.keys(seats)]))
+    .toEqual([[[TASK], ["lead"]], [[other], ["worker"]]]);
+});
+
+it("says which tasks one answer goes to when several ask for the same name", async () => {
+  const other = "0b6f7c1e-3f0a-4c55-8a3d-3a7f5f0f2c11";
+  render(<LineupHost user="me" start={start} tasks={[TASK, other].map((id) => ({
+    id, title: id === TASK ? "Roll call" : "Sprint", tags: ["start-sh"], contributorId: "me" }))} />, { wrapper: liveWrapper().Wrapper });
+  expect(await screen.findByText("PROXY · for Roll call, Sprint")).toBeVisible();
+});
+
 /** Answer for a package with no team, whose `.env.example` leaves *names* open. */
 function solo(names: StartEnvOptions["names"], logins: StartEnvOptions["logins"] = OFFER.logins) {
   vi.mocked(fetch).mockImplementation(async () => Response.json({ ...OFFER, names, logins }));

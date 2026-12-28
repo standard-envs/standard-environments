@@ -4,7 +4,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { model, openRouterAgent } from "./agent-selector.test-support";
 import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
-import { teamLane, type Lineup } from "./team-lineup";
+import type { ReactElement } from "react";
+import { teamLane, type Lineup, type LineupTask } from "./team-lineup";
 import { LineupHost } from "./team-lineup.test-support";
 import * as client from "@/data/client";
 import type { AgentRosterEntry } from "@/contracts";
@@ -68,6 +69,9 @@ function launch() {
 }
 const second = { ...task, id: "second", title: "Beta" };
 
+/** The section on other tasks, and what it was first rendered into, for a selection that changes. */
+let host: (tasks: LineupTask[]) => ReactElement;
+let view: ReturnType<typeof render>;
 /** Capture every request, including any accidental job submission. */
 function setup(tasks = [task], live?: QueryClient, team: readonly object[] = members,
   seatKeys: Record<string, object> = {}) {
@@ -86,9 +90,11 @@ function setup(tasks = [task], live?: QueryClient, team: readonly object[] = mem
   });
   vi.stubGlobal("fetch", fetch);
   const Provider = live ? LiveQueryProvider : QueryClientProvider;
-  render(<Provider client={live ?? new QueryClient()}>
-    <LineupHost tasks={tasks} user="owner" start={start}>Ordinary form</LineupHost>
-  </Provider>);
+  const queries = live ?? new QueryClient();
+  host = (shown) => <Provider client={queries}>
+    <LineupHost tasks={shown} user="owner" start={start}>Ordinary form</LineupHost>
+  </Provider>;
+  view = render(host(tasks));
   return fetch;
 }
 
@@ -536,6 +542,19 @@ it("gives one task a lineup of its own, and takes it back", async () => {
   ]);
   fireEvent.click(screen.getByRole("button", { name: "Use the shared lineup" }));
   expect(launch()).toEqual([{ taskIds: ["first", "second"], seats: { lead: picked } }]);
+});
+
+it("keeps a task's own lineup when it is the only team left, and still takes it back", async () => {
+  setup([task, second]);
+  await pickAlternate("lead");
+  showLineup("second");
+  await pickAlternate("worker");
+  view.rerender(host([second]));
+  expect(screen.queryByLabelText("Lineup for")).toBeNull();
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent("other · vendor/model");
+  expect(launch()).toEqual([{ taskIds: ["second"], seats: { lead: picked, worker: picked } }]);
+  fireEvent.click(screen.getByRole("button", { name: "Use the shared lineup" }));
+  expect(launch()).toEqual([{ taskIds: ["second"], seats: { lead: picked } }]);
 });
 
 /** Answer with a different roster for each task. */
