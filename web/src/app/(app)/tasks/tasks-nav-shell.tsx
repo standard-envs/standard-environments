@@ -44,9 +44,15 @@ export function TasksNavShell({
   const activeRef = useRef<HTMLAnchorElement | null>(null);
 
   useEffect(() => {
-    if (window.matchMedia?.("(max-width: 767px)").matches) {
-      activeRef.current?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
-    }
+    const media = window.matchMedia?.("(max-width: 767px)");
+    if (!media) return;
+    /** Scroll the active link into view whenever the mobile strip is active. */
+    const align = () => {
+      if (media.matches) activeRef.current?.scrollIntoView?.({ inline: "nearest", block: "nearest" });
+    };
+    align();
+    media.addEventListener?.("change", align);
+    return () => media.removeEventListener?.("change", align);
   }, [section]);
 
   return (

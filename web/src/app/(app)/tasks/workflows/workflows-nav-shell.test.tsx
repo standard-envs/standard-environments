@@ -110,3 +110,41 @@ it("keeps isWorkflowRoundPath in sync with workflowRoundHref", () => {
   expect(isWorkflowRoundPath(workflowRoundHref(WF, "r1") + "/")).toBe(true);
   expect(isWorkflowRoundPath(workflowRoundHref(WF, "r1") + "/eval")).toBe(false);
 });
+
+it("reveals the active Evaluations link when resized from desktop to mobile", () => {
+  const scrollIntoView = vi.fn();
+  const originalScroll = Element.prototype.scrollIntoView;
+  const originalMatchMedia = window.matchMedia;
+  const listeners = new Set<() => void>();
+  const media = {
+    matches: false,
+    addEventListener: vi.fn((_event: string, listener: () => void) => listeners.add(listener)),
+    removeEventListener: vi.fn((_event: string, listener: () => void) => listeners.delete(listener)),
+  };
+  Element.prototype.scrollIntoView = scrollIntoView;
+  window.matchMedia = vi.fn().mockReturnValue(media as unknown as MediaQueryList);
+  try {
+    navState.pathname = `/tasks/workflows/${WF}/rounds/r1`;
+    navState.search = "from=refinements";
+    const { Wrapper } = liveWrapper();
+    const view = render(
+      <WorkflowsNavShell>
+        <div>page</div>
+      </WorkflowsNavShell>,
+      { wrapper: Wrapper },
+    );
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    media.matches = true;
+    for (const listener of listeners) listener();
+    expect(scrollIntoView).toHaveBeenCalledWith({ inline: "nearest", block: "nearest" });
+    expect(scrollIntoView.mock.contexts[0]).toBe(
+      within(screen.getByRole("navigation", { name: "Evaluations sections" })).getByRole("link", { name: "Refinements" }),
+    );
+    view.unmount();
+    expect(media.removeEventListener).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
+  } finally {
+    Element.prototype.scrollIntoView = originalScroll;
+    window.matchMedia = originalMatchMedia;
+  }
+});
