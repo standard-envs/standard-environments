@@ -5,3 +5,10 @@
   status: pass
   method: "Read ADR-0072 lines 1-67 in full and checked against tasks-nav-shell.tsx, tasks-surface.tsx, workflows/layout.tsx, workflows-nav-shell.tsx, traces/[groupId]/page.tsx, trace-group.tsx, workflow-run.tsx, and layout-frames.test.ts; docs-context.tsx only read lines 1-120."
   details: "Recorded TasksNavShell extraction, WorkflowsNavShell active-section logic, trace group rail wrap, and h-full viewer sizing for STA-1750."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/sta-1750-workflows-left-nav"
+  at: "2026-12-28T01:51:49.826919Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/docs-authoring.md with rg for tasks.json|docs_seed (30 matches, first 18 inspected via head -n 20; line 18 globs docs_seed/*.json). Note body not read; only prose in tasks.json changed."
+  details: "Dependency-only record for STA-1750 PR #4960 Round 1 update to services/api/src/ge_api/docs_seed/tasks.json."
