@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 
 import { ConsentRobot } from "@/components/consent-robot";
 import { Button } from "@/components/ui/button";
@@ -87,30 +87,54 @@ function useGuideTagManager(id: string | null, choice: ConsentChoice | null | un
 }
 
 /**
- * Tell the page's styles how tall the bar is, and give a pane that scrolls under it room at its end, so its
+ * Tell the page's styles how tall the bar is, and give each scrolling pane under it room at its end, so its
  * last controls scroll clear; nothing on screen moves. Returns the undo.
  */
 function makeRoomFor(card: HTMLElement): () => void {
   const root = document.documentElement;
-  const padded = new Map<HTMLElement, string>();
-  root.dataset.consentBar = "";
-  const sizes = new ResizeObserver(/** Follow the bar's height as its text wraps. */ () => root.style.setProperty("--consent-bar-height", `${card.offsetHeight}px`));
-  sizes.observe(card);
-  /** Pad a scrolled pane once, by how far the bar and its robot reach into it. */
-  const onScroll = ({ target }: Event) => {
-    if (!(target instanceof HTMLElement) || padded.has(target) || card.contains(target)) return;
-    const pane = target.getBoundingClientRect();
+  const roomy = new Map<HTMLElement, { inline: string; own: number }>();
+  let frame = 0;
+  /** Set one pane's room from its own padding and what the bar and its robot cover now, or take the room back. */
+  const fit = (pane: HTMLElement) => {
+    const { inline, own } = roomy.get(pane) ?? { inline: pane.style.paddingBottom, own: parseFloat(getComputedStyle(pane).paddingBottom) || 0 };
+    const box = pane.getBoundingClientRect();
     const bar = card.getBoundingClientRect();
-    const covered = pane.bottom - (card.querySelector("svg") ?? card).getBoundingClientRect().top;
-    if (covered <= 0 || pane.right <= bar.left || pane.left >= bar.right || target.scrollHeight <= target.clientHeight) return;
-    padded.set(target, target.style.paddingBottom);
-    target.style.paddingBottom = `${(parseFloat(getComputedStyle(target).paddingBottom) || 0) + covered}px`;
+    const covered = box.bottom - (card.querySelector("svg") ?? card).getBoundingClientRect().top;
+    // A pane that ends below the window, or inside a pane with room, is brought clear by what scrolls around it.
+    const reached = box.bottom > window.innerHeight + 1 || [...roomy.keys()].some(/** Find a pane around this one. */ (outer) => outer !== pane && outer.contains(pane));
+    if (covered > 0 && !reached && box.right > bar.left && box.left < bar.right) {
+      pane.style.paddingBottom = `${own + covered}px`;
+      roomy.set(pane, { inline, own });
+      // Room that gives the pane nothing to scroll would only change its shape.
+      if (pane.scrollHeight > pane.clientHeight) return;
+    }
+    if (roomy.delete(pane)) pane.style.paddingBottom = inline;
   };
-  document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  /** Fit every scrolling pane again, once for all the changes in a frame. */
+  const refit = () => {
+    frame ||= requestAnimationFrame(/** Set the bar's height first, since it moves the panes on a phone. */ () => {
+      frame = 0;
+      root.style.setProperty("--consent-bar-height", `${card.offsetHeight}px`);
+      for (const element of document.body.querySelectorAll<HTMLElement>("*")) {
+        if (/auto|scroll/.test(getComputedStyle(element).overflowY)) fit(element);
+      }
+    });
+  };
+  root.dataset.consentBar = "";
+  const sizes = new ResizeObserver(refit);
+  sizes.observe(card);
+  const contents = new MutationObserver(refit);
+  contents.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener("resize", refit);
+  document.addEventListener("scroll", refit, { capture: true, passive: true });
+  refit();
   return /** Give every pane its own padding back. */ () => {
-    document.removeEventListener("scroll", onScroll, { capture: true });
+    cancelAnimationFrame(frame);
     sizes.disconnect();
-    for (const [pane, before] of padded) pane.style.paddingBottom = before;
+    contents.disconnect();
+    window.removeEventListener("resize", refit);
+    document.removeEventListener("scroll", refit, { capture: true });
+    for (const [pane, { inline }] of roomy) pane.style.paddingBottom = inline;
     delete root.dataset.consentBar;
     root.style.removeProperty("--consent-bar-height");
   };
@@ -127,6 +151,11 @@ const ROBOT_COLORS = {
 /** The question itself: a card in the corner, or the full width of a phone, over the page and never moving it. */
 function ConsentBar({ focused, onChoose }: { focused: boolean; onChoose: (choice: ConsentChoice) => void }) {
   const card = useRef<HTMLElement>(null);
+  /** Save No thanks, and keep the click from a tag listening on the page until it reloads. */
+  const refuse = (event: ReactMouseEvent<HTMLButtonElement>) => {
+    event.nativeEvent.stopImmediatePropagation();
+    onChoose("deny");
+  };
   useEffect(/** Move focus only for a visitor who asked for the bar. */ () => { if (focused) card.current?.focus(); }, [focused]);
   useEffect(/** Keep what the bar covers reachable while it shows. */ () => makeRoomFor(card.current!), []);
   return (
@@ -144,7 +173,7 @@ function ConsentBar({ focused, onChoose }: { focused: boolean; onChoose: (choice
       </p>
       <div className="mt-3 flex items-center gap-2">
         <a href={SITE_ANALYTICS_URL} target="_blank" rel="noopener" className="mr-auto text-[13px] text-accent underline-offset-2 hover:underline">Details</a>
-        <Button type="button" className="h-9 w-32" onClick={() => onChoose("deny")}>No thanks</Button>
+        <Button type="button" className="h-9 w-32" onClick={refuse}>No thanks</Button>
         <Button type="button" className="h-9 w-32" onClick={() => onChoose("allow")}>Allow analytics</Button>
       </div>
     </section>

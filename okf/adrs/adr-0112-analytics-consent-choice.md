@@ -45,7 +45,8 @@ the referrer, the address of the private benchmark the visitor came from.
    `navigator.webdriver` or `HeadlessChrome`, which is how our own agents browse.
 3. **No thanks undoes Allow.** It removes Google's and PostHog's cookies, sets Google's off switch
    (`ga-disable-<property>`) and reloads a page that already loaded the container. A page that
-   opens with No thanks stored removes any such cookie again.
+   opens with No thanks stored removes any such cookie again. A tag's click listener on the page does not
+   get the No thanks click, unless it listens in the capture phase, which runs before the choice is made.
 4. **Keys are runtime settings.** `GE_WEB_GTM_ID` names the container. With no analytics key set,
    no bar and no "Analytics choices" link show, and nothing loads
    (`web/src/lib/analytics-settings.ts`).
@@ -62,8 +63,9 @@ the referrer, the address of the private benchmark the visitor came from.
 - Moving between guides after Allow is a full page load.
 - The bar floats in the bottom right corner, and across the bottom of a phone. What is on screen
   stays where it is, and every control can be reached: on a phone the app ends where the bar
-  begins, and a pane that scrolls under the bar gets room at its end. On a computer the card still
-  lies over what is behind it until that is scrolled clear or someone chooses.
+  begins, and a scrolling pane that ends under the bar gets room at its end. The room is worked out again
+  when the bar or window changes size, something scrolls, or elements are added or removed. On a computer
+  the card still lies over what is behind it until that is scrolled clear or someone chooses.
 - Our agents see the bar and can answer it, but nothing loads for them.
 - Whoever can publish the container can run script on the app's origin in a guide that loaded it
   ([threat model](../architectures/security-threat-model.md), TM-34).

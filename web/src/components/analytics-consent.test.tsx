@@ -1,6 +1,6 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const route = vi.hoisted(() => ({ path: "/benchmarks" }));
 const google = vi.hoisted(() => ({ load: vi.fn(), stop: vi.fn(), loaded: false }));
@@ -149,28 +149,88 @@ it("loads nothing for an automated browser that chose Allow", () => {
   expect(google.load).not.toHaveBeenCalled();
 });
 
-it("gives a pane that scrolls under the bar room at its end, and takes it back after a choice", async () => {
+it("keeps the No thanks click from a tag that listens on the page", async () => {
+  document.cookie = "se_consent=1.allow; Path=/";
+  open("/docs/quickstart");
+  await userEvent.click(screen.getByRole("button", { name: "Analytics choices" }));
+  const tag = vi.fn();
+  document.addEventListener("click", tag);
+  await userEvent.click(screen.getByRole("button", { name: "No thanks" }));
+  document.removeEventListener("click", tag);
+  expect(document.cookie).toContain("se_consent=1.deny");
+  expect(tag).not.toHaveBeenCalled();
+});
+
+describe("room under the bar", () => {
   /** Place an element on the screen; jsdom lays nothing out. */
   const place = (element: Element, left: number, top: number, right: number, bottom: number) => {
     vi.spyOn(element, "getBoundingClientRect").mockReturnValue({ left, top, right, bottom } as DOMRect);
   };
-  /** Add a scrolling pane that ends at `bottom`. */
-  const pane = (right: number, bottom: number) => {
-    const element = document.body.appendChild(document.createElement("div"));
-    element.style.paddingBottom = "10px";
-    Object.defineProperties(element, { scrollHeight: { value: 2000 }, clientHeight: { value: 500 } });
-    place(element, 0, 100, right, bottom);
+  /** Add a 500px pane that ends at `bottom`, holding `content` pixels; `grows` makes it as tall as they are. */
+  const pane = (right: number, bottom: number, { content = 2000, grows = false, parent = document.body as HTMLElement } = {}) => {
+    const element = parent.appendChild(document.createElement("div"));
+    element.style.cssText = "overflow-y: auto; padding-bottom: 10px";
+    const height = () => content + parseFloat(element.style.paddingBottom) - 10;
+    Object.defineProperties(element, {
+      scrollHeight: { get: () => Math.max(height(), 500) },
+      clientHeight: { get: () => grows ? Math.max(height(), 500) : 500 },
+    });
+    place(element, 0, bottom - 500, right, bottom);
     return element;
   };
-  open("/benchmarks");
-  place(bar()!, 1044, 689, 1424, 884);
-  place(bar()!.querySelector("svg")!, 1280, 617, 1404, 689);
-  const [under, above, beside] = [pane(1440, 900), pane(1440, 610), pane(900, 900)];
-  for (const element of [under, above, beside, under]) element.dispatchEvent(new Event("scroll"));
-  expect([under, above, beside].map((element) => element.style.paddingBottom)).toEqual(["293px", "10px", "10px"]);
-  expect(document.documentElement).toHaveAttribute("data-consent-bar");
-  await userEvent.click(screen.getByRole("button", { name: "No thanks" }));
-  expect(under.style.paddingBottom).toBe("10px");
-  expect(document.documentElement).not.toHaveAttribute("data-consent-bar");
-  for (const element of [under, above, beside]) element.remove();
+  /** Put the bar where a 1440x900 window shows it. */
+  const placeBar = () => {
+    place(bar()!, 1044, 689, 1424, 884);
+    place(bar()!.querySelector("svg")!, 1280, 617, 1404, 689);
+  };
+  const rooms = (...panes: HTMLElement[]) => panes.map((element) => element.style.paddingBottom);
+
+  beforeEach(() => { vi.stubGlobal("innerHeight", 900); });
+  afterEach(() => { document.body.replaceChildren(); });
+
+  it("reaches a pane that never scrolls, and is taken back after a choice", async () => {
+    const [under, above, beside, below] = [pane(1440, 900), pane(1440, 610), pane(900, 900), pane(1440, 5321)];
+    const inner = pane(1440, 880, { parent: under });
+    open("/benchmarks");
+    placeBar();
+    await waitFor(() => expect(rooms(under)).toEqual(["293px"]));
+    expect(rooms(above, beside, below, inner)).toEqual(["10px", "10px", "10px", "10px"]);
+    expect(document.documentElement).toHaveAttribute("data-consent-bar");
+    await userEvent.click(screen.getByRole("button", { name: "No thanks" }));
+    expect(rooms(under)).toEqual(["10px"]);
+    expect(document.documentElement).not.toHaveAttribute("data-consent-bar");
+  });
+
+  it("follows the window as it changes size, both ways", async () => {
+    const under = pane(1440, 900);
+    open("/benchmarks");
+    placeBar();
+    await waitFor(() => expect(rooms(under)).toEqual(["293px"]));
+    place(under, 0, 100, 1440, 700);
+    window.dispatchEvent(new Event("resize"));
+    await waitFor(() => expect(rooms(under)).toEqual(["93px"]));
+    place(under, 0, 100, 1440, 600);
+    window.dispatchEvent(new Event("resize"));
+    await waitFor(() => expect(rooms(under)).toEqual(["10px"]));
+  });
+
+  it("reaches a pane that opens later, and one a scroll moves under the bar", async () => {
+    const moving = pane(1440, 610);
+    open("/benchmarks");
+    placeBar();
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--consent-bar-height")).not.toBe(""));
+    const later = pane(1440, 900);
+    await waitFor(() => expect(rooms(moving, later)).toEqual(["10px", "293px"]));
+    place(moving, 0, 200, 1440, 700);
+    moving.dispatchEvent(new Event("scroll"));
+    await waitFor(() => expect(rooms(moving)).toEqual(["93px"]));
+  });
+
+  it("lets a short pane scroll when its end is covered, and leaves one the room would only stretch or not help", async () => {
+    const [covered, clear, stretchy] = [pane(1440, 900, { content: 480 }), pane(1440, 900, { content: 100 }), pane(1440, 900, { content: 480, grows: true })];
+    open("/benchmarks");
+    placeBar();
+    await waitFor(() => expect(rooms(covered)).toEqual(["293px"]));
+    expect(rooms(clear, stretchy)).toEqual(["10px", "10px"]);
+  });
 });

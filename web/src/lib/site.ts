@@ -20,5 +20,9 @@ export const LANDING_ORIGIN = "https://standardenvs.com";
 /** The landing site's terms of service page. */
 export const TERMS_URL = `${LANDING_ORIGIN}/terms/`;
 
-/** The privacy page's account of what analytics sees, which the consent bar's Details opens. */
+/**
+ * The privacy page's account of what analytics sees, which the consent bar's Details opens.
+ * Review note (rejected): the section is missing today. STA-1809 adds it, and no bar shows until
+ * GE_WEB_GTM_ID is set, which waits for it (ADR-0112).
+ */
 export const SITE_ANALYTICS_URL = `${LANDING_ORIGIN}/privacy/#site-analytics`;

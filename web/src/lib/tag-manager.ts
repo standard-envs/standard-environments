@@ -52,6 +52,8 @@ export function loadTagManager(id: string): void {
   });
   layer.push({ "gtm.start": Date.now(), event: "gtm.js" });
   gtag("event", "page_view", {});
+  // Review note (rejected): a separate origin for the container. STA-1749 puts Tag Manager on the guides at
+  // this origin, after Allow only; TM-34 records what its publishers could do, and STA-1816 limits who they are.
   const script = document.createElement("script");
   script.id = SCRIPT_ID;
   script.async = true;
