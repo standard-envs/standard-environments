@@ -388,6 +388,28 @@ async def _stream(data: bytes, chunk: int = 7_000):
         yield data[start : start + chunk]
 
 
+async def test_a_packed_upload_past_256_mib_streams_whole() -> None:
+    """The multipart reader has no limit on the packed size of a task."""
+    chunk, count = bytes(1024 * 1024), 257
+
+    async def body():
+        """One `bundle` part of *count* chunks, as the wire delivers it."""
+        yield (
+            b'--b\r\nContent-Disposition: form-data; name="bundle"; '
+            b'filename="t.tar.gz"\r\n\r\n'
+        )
+        for _ in range(count):
+            yield chunk
+        yield b"\r\n--b--\r\n"
+
+    request = mock.Mock(headers={"content-type": "multipart/form-data; boundary=b"})
+    request.stream = body
+    received = 0
+    async for data in bundles_router._bundle_part(request):
+        received += len(data)
+    assert received == count * len(chunk)
+
+
 async def test_a_streamed_upload_refuses_a_non_archive(bundle_storage) -> None:
     """A streamed upload refuses a non archive."""
     from ge_api.services.bundle_stream import UploadRefused, store_streamed_bundle

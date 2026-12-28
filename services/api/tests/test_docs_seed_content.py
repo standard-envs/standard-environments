@@ -35,7 +35,6 @@ from ge_cli.main import app as se_app
 from ge_cli_core.sandbox_manifest import SandboxSection, read_sandbox
 from ge_cli_core.secret_scan import ARCHIVE_SUFFIXES, MAX_TASK_TOML_BYTES
 from ge_cli_core.task_layout import (
-    MAX_BUNDLE_BYTES,
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_BUNDLE_ENTRIES,
 )
@@ -1583,7 +1582,7 @@ def test_upload_requirements_names_the_files_a_push_packs(tmp_path):
 def test_upload_requirements_states_the_limits_and_fields_the_checks_read():
     """The page's sizes, keys, archive kinds and member fields are the code's own."""
     limits, _ = _detail("every-task-limits")
-    assert f"{MAX_BUNDLE_BYTES >> 20} MiB packed" in limits
+    assert "packed" not in limits.replace("unpacked", "")
     assert f"{MAX_BUNDLE_DECOMPRESSED_BYTES >> 30} GiB unpacked" in limits
     assert f"{MAX_BUNDLE_ENTRIES:,} files" in limits
     settings, _ = _detail("every-task-name")

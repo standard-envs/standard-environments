@@ -42,7 +42,7 @@ from ge_api.services.start_sheet import stored_start_sheet, unsent_sheet
 from ge_api.services.task_reads import task_read
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_api.services.visibility import visible_to
-from ge_core.bundle import MAX_BUNDLE_BYTES, LegacyTarballBundle
+from ge_core.bundle import LegacyTarballBundle
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import TooLarge
@@ -65,8 +65,6 @@ STREAMED_BODY_SCHEMAS: dict[str, Any] = {
         "type": "object",
     }
 }
-#: Room for the multipart envelope (boundaries, part headers) around the bundle.
-_MULTIPART_OVERHEAD_BYTES = 64 * 1024
 #: The streamed multipart body, as both upload routes publish it.
 _BUNDLE_BODY: dict[str, Any] = {
     "requestBody": {
@@ -128,7 +126,7 @@ async def ingest(
     with ingest_refusals():
         streamed = await store_streamed_bundle(
             storage,
-            body.count(_bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)),
+            body.count(_bundle_part(request)),
             member_scan=member_scan(key_prefix, allow or ()),
         )
         await check_upload_secrets(storage, streamed, allow=allow or ())
@@ -196,7 +194,7 @@ async def unsent_start_sheet(
     """Read a `.tar.gz` under an upload's own limits and path checks, and keep none
     of it: nothing is written to disk or to the bucket."""
     with ingest_refusals():
-        body = _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)
+        body = _bundle_part(request)
         lines, unread = await unsent_sheet(session, principal, body)
     return StartSheetRead(lines=lines, unread=unread)
 
@@ -206,10 +204,6 @@ def ingest_refusals() -> Iterator[None]:
     """An ingest's refusals as the HTTP errors `POST /bundles` answers with."""
     try:
         yield
-    except _UploadTooLarge as exc:
-        raise HTTPException(
-            status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=str(exc)
-        ) from exc
     except _MissingBundlePart as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -241,10 +235,6 @@ def ingest_refusals() -> Iterator[None]:
         ) from exc
 
 
-class _UploadTooLarge(ValueError):
-    """The request body passed `MAX_BUNDLE_BYTES`."""
-
-
 class _EmptyUpload(ValueError):
     """The `bundle` part had no bytes."""
 
@@ -263,9 +253,9 @@ class _PartState:
     headers: dict[bytes, bytes] = field(default_factory=dict)
 
 
-async def _bundle_part(request: Request, *, max_bytes: int) -> AsyncIterator[bytes]:
-    """The bytes of the multipart `bundle` part, yielded as the body arrives;
-    the compressed size is enforced on the wire, before the body ends."""
+async def _bundle_part(request: Request) -> AsyncIterator[bytes]:
+    """The bytes of the multipart `bundle` part, yielded as the body arrives; only
+    what they unpack to is limited, by the reader they stream into."""
     content_type, options = parse_options_header(request.headers.get("content-type"))
     boundary = options.get(b"boundary")
     if content_type != b"multipart/form-data" or not boundary:
@@ -314,18 +304,12 @@ async def _bundle_part(request: Request, *, max_bytes: int) -> AsyncIterator[byt
             "on_part_data": on_part_data,
         },
     )
-    received = 0
     sent = 0
     async for chunk in request.stream():
-        received += len(chunk)
-        if received > max_bytes + _MULTIPART_OVERHEAD_BYTES:
-            raise _UploadTooLarge(f"bundle exceeds {max_bytes} bytes")
         parser.write(chunk)
         while pending:
             data = pending.pop(0)
             sent += len(data)
-            if sent > max_bytes:
-                raise _UploadTooLarge(f"bundle exceeds {max_bytes} bytes")
             yield data
     parser.finalize()
     for data in pending:

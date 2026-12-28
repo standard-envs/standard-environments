@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import gzip
 import io
 import os
 import queue
@@ -236,6 +237,27 @@ async def test_a_truncated_archive_is_still_refused_as_unreadable(tmp_path) -> N
         await store_streamed_bundle(
             LocalFileStorage(tmp_path / "cas"), _chunks(body[: len(body) // 2])
         )
+
+
+@pytest.mark.parametrize("junk", [b"\xff", b"\0"])
+async def test_bytes_sent_after_the_gzip_ends_are_not_read(tmp_path, junk) -> None:
+    """A gzip that ends inside a member is refused there: what follows it could be any
+    amount, and nothing limits an upload's packed size."""
+    member = tarfile.TarInfo("t/big.bin")
+    member.size = 1024 * MIB
+    sent = 0
+
+    async def body():
+        """A gzip holding one member's header alone, then 40 MiB that is not gzip."""
+        nonlocal sent
+        yield gzip.compress(member.tobuf())
+        for _ in range(40):
+            sent += 1
+            yield junk * MIB
+
+    with pytest.raises(UploadRefused, match="readable"):
+        await store_streamed_bundle(LocalFileStorage(tmp_path / "cas"), body())
+    assert sent < 10
 
 
 async def test_a_body_the_reader_stops_on_is_closed_before_the_refusal(

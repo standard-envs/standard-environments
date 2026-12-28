@@ -498,7 +498,7 @@ describe("authenticated API bridge", () => {
   it("rejects an oversized declared upload before calling upstream", async () => {
     const fetcher = vi.fn<typeof fetch>();
     const request = new Request("https://ge.test/", { method: "POST", headers: { origin: configuration.origin, "content-length": String(258 * 1024 * 1024) } });
-    expect((await forwardAuthenticatedRequest(request, ["bundles"], configuration, "token", fetcher)).status).toBe(413);
+    expect((await forwardAuthenticatedRequest(request, ["custom-benchmarks"], configuration, "token", fetcher)).status).toBe(413);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -518,16 +518,20 @@ describe("authenticated API bridge", () => {
       return new Response(null, { status: 202 });
     });
     const request = new Request("https://ge.test/", { method: "POST", headers: { origin: configuration.origin }, body, duplex: "half" } as RequestInit);
-    const response = await forwardAuthenticatedRequest(request, ["bundles"], configuration, "token", fetcher);
+    const response = await forwardAuthenticatedRequest(request, ["custom-benchmarks"], configuration, "token", fetcher);
     expect(response.status).toBe(413);
     expect(sent).toBeLessThan(258 + 2);
   });
 
-  it("forwards a bundle the API accepts: up to 256 MiB, not 128 (Codex, PR 239)", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 202 }));
-    const request = new Request("https://ge.test/", { method: "POST", headers: { origin: configuration.origin, "content-length": String(200 * 1024 * 1024) } });
-    expect((await forwardAuthenticatedRequest(request, ["bundles"], configuration, "token", fetcher)).status).toBe(202);
-    expect(fetcher).toHaveBeenCalledTimes(1);
+  it("forwards a task bundle or an analysis of any size, which the API limits by what it unpacks to", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(null, { status: 202 }));
+    const paths = [["bundles"], ["bundles", "start-sheet"], ["analyses"], ["rounds", "r1", "analyses"]];
+    for (const path of paths) {
+      const request = () => new Request("https://ge.test/", { method: "POST", headers: { origin: configuration.origin, "content-length": String(3 * 1024 ** 3) } });
+      expect((await forwardAuthenticatedRequest(request(), path, configuration, "token", fetcher)).status).toBe(202);
+      expect((await forwardDevHeaderRequest(request(), path, configuration, "dev-user", fetcher)).status).toBe(202);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(2 * paths.length);
   });
 });
 
@@ -773,8 +777,8 @@ describe("API-key bridge (TM-01)", () => {
     }
   });
 
-  it("lets a session's file be as large as a task's unpacked cap, and a packed upload no larger than before", async () => {
-    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response("{}", { status: 200 }));
+  it("lets a session's file be as large as a task's unpacked cap, and a packed upload any size", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response("{}", { status: 200 }));
     // Only the declared length is checked up front, so no body of that size is built here.
     /** A request that only declares a body of *bytes* bytes, which is all the up-front length check reads. */
     const declare = (path: string[], method: string, bytes: number) => forwardApiKeyRequest(
@@ -786,7 +790,7 @@ describe("API-key bridge (TM-01)", () => {
     const GIB = 1024 ** 3;
     expect((await declare(["uploads", "s1", "files", "3"], "PUT", 2 * GIB)).status).toBe(200);
     expect((await declare(["uploads", "s1", "files", "3"], "PUT", 2 * GIB + 1)).status).toBe(413);
-    expect((await declare(["bundles"], "POST", GIB)).status).toBe(413);
+    expect((await declare(["bundles"], "POST", 3 * GIB)).status).toBe(200);
   });
 
   it("forwards a third upload-session file while two are in flight", async () => {

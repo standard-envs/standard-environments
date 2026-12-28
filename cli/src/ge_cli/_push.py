@@ -58,7 +58,6 @@ from ge_cli_core.secret_scan import (
 from ge_cli_core.secret_scan import key_prefix as key_prefix
 from ge_cli_core.task_layout import (
     COMPOSE_FILENAMES,
-    MAX_BUNDLE_BYTES,
     MAX_BUNDLE_DECOMPRESSED_BYTES,
     MAX_BUNDLE_ENTRIES,
     MAX_SKILL_OVERLAY_BYTES,
@@ -463,17 +462,15 @@ def _findings(
 class _CappedSink(io.BytesIO):
     """A buffer that refuses the write that would take it past the upload limit."""
 
-    def __init__(self, limit: int | None = None, packed: str = "task") -> None:
-        """Cap the buffer at *limit* bytes (a task's cap when None); *packed* names what
-        the refusal is about."""
+    def __init__(self, limit: int, packed: str) -> None:
+        """Cap the buffer at *limit* bytes; *packed* names what the refusal is about."""
         super().__init__()
         self._limit = limit
         self._packed = packed
 
     def write(self, data: Any) -> int:
         """Append *data*, or raise `PushRefused` before exceeding the limit."""
-        limit = MAX_BUNDLE_BYTES if self._limit is None else self._limit
-        if self.tell() + len(data) > limit:
+        if self.tell() + len(data) > self._limit:
             raise PushRefused(f"the packed {self._packed} is over the upload limit")
         return super().write(data)
 
@@ -575,7 +572,7 @@ def _archive(
     root: Path, files: list[Path], whole: Callable[[str], bool] = lambda _: True
 ) -> bytes:
     """*files* of *root* as a deterministic .tar.gz; a file not *whole* goes empty."""
-    sink = _CappedSink()
+    sink = io.BytesIO()
     # mtime=0 on the gzip layer too, so the same tree packs to the same bytes.
     with (
         gzip.GzipFile(fileobj=sink, mode="wb", compresslevel=6, mtime=0) as zipped,
@@ -822,8 +819,6 @@ def upload(
 ) -> dict[str, Any]:
     """Upload *task_dir* through an upload session: list the files of *bundle*, the pack
     that was checked, send those the server lacks to storage, then finalize."""
-    # Reviewed: the pack is what the local scan and gate read, so its 256 MiB cap still
-    # bounds a push; a session's 2 GiB is for what those bytes unpack to.
     bundle = pack(task_dir) if bundle is None else bundle
     # The list is the checked pack's, so finalize refuses a file changed on disk since.
     files = bundle_files(bundle)
