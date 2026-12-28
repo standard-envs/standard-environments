@@ -238,6 +238,27 @@ it("searches each OpenRouter key’s own list beyond the embedded roster page", 
   expect(screen.getByRole("status")).toHaveTextContent(key.credential_id);
 });
 
+it("shows loading for a search beyond the embedded OpenRouter page until the full list arrives", async () => {
+  const router = { ...key, provider: "openrouter" };
+  const row = openRouterAgent("codex", [model("vendor/first")], key.credential_id);
+  stubAgentRoster({ items: [{ ...row, modelCatalog: { ...row.modelCatalog, truncated: true, providerTotal: 2 } }] });
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.fetchCredentialModels>>>();
+  vi.spyOn(api, "fetchCredentialModels").mockReturnValue(pending.promise);
+  render(<Picker credentials={[router]} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  expect(await screen.findByRole("option", { name: /vendor\/first/ })).toBeVisible();
+  expect(screen.queryByText("Loading models…")).toBeNull();
+
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "vendor/later" } });
+  expect(screen.getByRole("listbox", { name: "Model results" })).toHaveTextContent("Loading models…");
+
+  await act(async () => pending.resolve({
+    freshness: "fresh", total: 2, items: [model("vendor/first"), model("vendor/later")],
+  }));
+  expect(await screen.findByRole("option", { name: /vendor\/later/ })).toBeVisible();
+  expect(screen.queryByText("Loading models…")).toBeNull();
+});
+
 it("filters the full OpenRouter account list immediately by display name and id", async () => {
   const router = { ...key, provider: "openrouter" };
   const row = openRouterAgent("codex", [model("vendor/first")], key.credential_id);
@@ -313,19 +334,23 @@ it("disambiguates credentials that share a label in the filter and groups", asyn
   expect(screen.getByRole("group", { name: /Work · DeepSeek API key · 22222222/ })).toBeVisible();
 });
 
-it("keeps a pinned credential scoped after it disappears from the offered groups", async () => {
+it.each([1, 2])("keeps a missing pin recoverable with %i remaining credentials", async (remainingCount) => {
   const offered = offerModels();
   const other = { ...key, credential_id: "f0000000-0000-4000-8000-000000000009", label: "Other" };
-  const { rerender } = render(<Picker credentials={[...offered.credentials, other]} />, { wrapper: liveWrapper().Wrapper });
+  const remaining = [login, other].slice(0, remainingCount);
+  const { rerender } = render(<Picker credentials={[...offered.credentials, ...remaining.slice(1)]} />, { wrapper: liveWrapper().Wrapper });
   fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
   await screen.findByRole("option", { name: /gpt-6\.2-sol/ });
   fireEvent.change(screen.getByRole("combobox", { name: "Credential filter" }), { target: { value: key.credential_id } });
   expect(await screen.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
-  rerender(<Picker credentials={[login, other]} />);
-  expect(screen.getByRole("combobox", { name: "Credential filter" })).toHaveValue(key.credential_id);
-  expect(screen.getByRole("option", { name: "Credential no longer offered" })).toBeVisible();
+  rerender(<Picker credentials={remaining} />);
+  const filter = screen.getByRole("combobox", { name: "Credential filter" });
+  expect(filter).toHaveValue(key.credential_id);
+  expect(within(filter).getByRole("option", { name: "Credential no longer offered" })).toBeDisabled();
   expect(screen.queryByRole("option", { name: /gpt-6\.2-sol/ })).toBeNull();
-  expect(screen.queryByRole("option", { name: "deepseek-v4-pro" })).toBeNull();
+  fireEvent.change(filter, { target: { value: "all" } });
+  expect(await screen.findByRole("option", { name: /gpt-6\.2-sol/ }, { timeout: 400 })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "Credential no longer offered" })).toBeNull();
 });
 
 it("shows a loading status while a scoped read is pending and no rows match", async () => {

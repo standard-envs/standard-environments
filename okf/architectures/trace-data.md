@@ -1149,17 +1149,21 @@ For owners, `LoopModelCombobox` (STA-1759) groups models by the credentials the
 workflow API offers for that CLI. It reads the plugin roster with their IDs.
 The picker requests account lists for the active API key and keys used for role
 checks on mount. Opening Model loads the other API key lists.
-When more than one credential is offered, a credential filter sits above the list.
+The credential filter sits above the list when there are multiple offered
+credentials or a pinned credential disappears while the picker stays open.
 Each opening starts on the active credential when it has models or its list is
 still loading, else all groups. An empty search shows that scoped view plus
 Built-in and custom models; the filter can be switched to any offered credential
 or All credentials, and that choice stays pinned until the popover closes. Duplicate
-credential labels add a short credential ID, and a pinned credential that disappears
-stays scoped with a "Credential no longer offered" option. Typing searches every
-credential unless pinned, matching model ID, display name, credential label and
+credential labels add a short credential ID. A missing pin stays scoped with a
+"Credential no longer offered" option until the user changes the filter or closes
+the picker. Typing searches every credential unless pinned to a specific group,
+matching model ID, display name, credential label and
 provider label, including OpenRouter lists. Selecting a match selects the credential
-of its group. If no rows remain, the picker shows "Loading models…" while in-scope
-reads are pending, else a status message.
+of its group. If there are no rows to display, the picker shows "Loading models…"
+while an in-scope account read is fetching and has no response data, including
+when the roster already supplied a partial catalog. Otherwise it distinguishes
+an empty search result from an empty model list.
 Loop settings, Refine and Eval keep the last full account list on a failed refresh
 if it still applies to the route. A 401, 403 or 404 hides the list until a successful read.
 Built-in and custom choices in Loop settings leave role

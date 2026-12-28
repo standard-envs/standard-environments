@@ -61,3 +61,17 @@
   status: pass
   method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 39-51 and 155-243 (duplicate label ids, pinned/missing scope, loading/empty status, matches, filter options) and the native-select sentence against web/src/components/agent-dropdown.tsx lines 100-106; ran the seven focused Vitest files (360 tests) after the last edit. The rest of each note was not re-read."
   details: "LoopModelCombobox keeps pinned credentials scoped when their group disappears, disambiguates duplicate labels with a short credential id, and shows a loading status while in-scope reads are pending with no rows; native selects keep their own keys."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T17:24:08.564531Z"
+  kind: reread
+  status: pass
+  method: "Re-read the picker paragraph and compared the changed claims with loop-model-combobox.tsx lines 103\u2013138, 169\u2013206, 221\u2013257 and 277\u2013282. Other trace-data sections were not re-read."
+  details: "The filter remains available for a missing pin while the picker stays open. Empty results show loading for in-scope reads without response data, including when the roster already supplied a partial catalog."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T17:27:00.530932Z"
+  kind: reread
+  status: pass
+  method: "Compared the picker paragraph at docs-authoring.md lines 397\u2013400 with tasks.json line 142 and the related trace-data.md paragraph at lines 1146\u20131164. Other sections were not re-read."
+  details: "The guide describes credential filter choices and recovery, cross-credential search, and loading and empty result messages."

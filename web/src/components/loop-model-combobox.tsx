@@ -177,6 +177,46 @@ function matches(model: Model, query: string, credential?: CredentialRead) {
   return names.some((name) => name?.toLowerCase().includes(query));
 }
 
+const STATUS_TEXT = {
+  loading: "Loading models…",
+  "no-match": "No models match.",
+  empty: "No models available.",
+} as const;
+
+/** Derive the filter, rows and empty status from the same credential scope. */
+function modelView(
+  props: Pick<PickerProps, "active" | "inherit" | "model" | "models">,
+  groups: readonly Group[],
+  pinned: string | null,
+  search: string,
+) {
+  const query = search.trim().toLowerCase();
+  const activeGroup = groups.find((group) => group.credential.credential_id === props.active);
+  const pinnedMissing = pinned && pinned !== "all" && !groups.some((group) => group.credential.credential_id === pinned)
+    ? pinned : null;
+  const defaultGroup = !query && activeGroup && (activeGroup.models.length || activeGroup.pending) ? activeGroup : undefined;
+  const scope = pinned ?? defaultGroup?.credential.credential_id ?? "all";
+  const scopeGroups = groups.filter((group) => scope === "all" || group.credential.credential_id === scope);
+  const scopePending = scopeGroups.some((group) => group.pending);
+  const credentialGroups = scopeGroups.map(({ credential, models }) => ({
+    credential, rows: query ? models.filter((model) => matches(model, query, credential)) : models,
+  })).filter(({ rows }) => rows.length);
+  const catalogModels = props.models.filter((model) => matches(model, query));
+  const inherit = query ? undefined : props.inherit;
+  const hasRows = Boolean(credentialGroups.length || catalogModels.length || inherit);
+  const activeHasModel = activeGroup?.models.some((model) => model.value === props.model);
+  let status: keyof typeof STATUS_TEXT | null = null;
+  if (!hasRows) {
+    if (scopePending) status = "loading";
+    else if (query) status = "no-match";
+    else status = "empty";
+  }
+  return {
+    scope, pinnedMissing, showFilter: groups.length > 1 || pinnedMissing !== null,
+    credentialGroups, catalogModels, inherit, activeHasModel, status,
+  };
+}
+
 /** Filter the default, credential and custom rows inside the shared keyboard navigator. */
 function Results({ props, groups, pick, pinned, onPin }: {
   props: PickerProps;
@@ -186,59 +226,45 @@ function Results({ props, groups, pick, pinned, onPin }: {
   onPin: (scope: string) => void;
 }) {
   const list = useDropdownList()!;
-  const query = list.query.trim().toLowerCase();
-  const active = groups.find((group) => group.credential.credential_id === props.active && group.models.some((model) => model.value === props.model));
-  const activeGroup = groups.find((group) => group.credential.credential_id === props.active);
-  const activePending = Boolean(activeGroup?.pending && !activeGroup.models.length);
-  const pinnedMissing = Boolean(pinned && pinned !== "all" && !groups.some((group) => group.credential.credential_id === pinned));
-  let scope = "all";
-  if (pinned) scope = pinned;
-  else if (!query && activeGroup && (activeGroup.models.length || activePending)) scope = activeGroup.credential.credential_id;
-  const scopeGroups = groups.filter((group) => scope === "all" || group.credential.credential_id === scope);
-  const scopePending = scopeGroups.some((group) => group.pending && !group.models.length);
-  const credentialGroups = scopeGroups.filter((group) =>
-    group.models.some((model) => matches(model, query, group.credential)));
-  const catalogModels = props.models.filter((model) => matches(model, query));
-  const hasRows = Boolean(credentialGroups.length || catalogModels.length || (props.inherit && !query));
+  const view = modelView(props, groups, pinned, list.query);
   const labels = credentialLabels(groups);
   return (
     <div className="grid min-w-0 gap-1">
-      {groups.length > 1 ? (
+      {view.showFilter ? (
         <select
           aria-label="Credential filter" className="h-7 min-w-0 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[11px] text-muted"
-          value={scope} onChange={(event) => onPin(event.target.value)}
+          value={view.scope} onChange={(event) => onPin(event.target.value)}
         >
           {groups.map((group) => {
             const id = group.credential.credential_id;
             return <option key={id} value={id}>{labels.get(id) ?? credentialLabel(group.credential)}{id === props.active ? " (active)" : ""}</option>;
           })}
-          {pinnedMissing && pinned ? <option value={pinned} disabled>Credential no longer offered</option> : null}
+          {view.pinnedMissing ? <option value={view.pinnedMissing} disabled>Credential no longer offered</option> : null}
           <option value="all">All credentials</option>
         </select>
       ) : null}
       <div className="grid max-h-[50vh] min-w-0 gap-1 overflow-y-auto">
         <div role="listbox" aria-label="Model results" className="grid min-w-0 gap-1">
-          {props.inherit && !query ? <Option model={{ value: props.inherit, efforts: [] }} selected={!props.model} onPick={() => pick({ value: "", efforts: [] })} /> : null}
-          {credentialGroups.map((group) => {
-            const id = group.credential.credential_id;
-            const title = (labels.get(id) ?? credentialLabel(group.credential)) + (id === props.active ? " (active)" : "");
+          {view.inherit ? <Option model={{ value: view.inherit, efforts: [] }} selected={!props.model} onPick={() => pick({ value: "", efforts: [] })} /> : null}
+          {view.credentialGroups.map(({ credential, rows }) => {
+            const id = credential.credential_id;
+            const title = (labels.get(id) ?? credentialLabel(credential)) + (id === props.active ? " (active)" : "");
             /** Keep identical slugs on different keys separately selectable. */
             const render = (model: Model) => (
               <Option key={model.value} model={model} selected={id === props.active && model.value === props.model} onPick={() => pick(model, id)} />
             );
-            const rows = group.models.filter((model) => matches(model, query, group.credential));
             return <DropdownGroup key={id} title={title}>{rows.map(render)}</DropdownGroup>;
           })}
           <div className="min-w-0 text-muted">
             <DropdownGroup title="Built-in and custom models">
-              {catalogModels.map((model) => (
-                <Option key={model.value} model={model} selected={!active && props.model === model.value} onPick={() => pick(model)} />
+              {view.catalogModels.map((model) => (
+                <Option key={model.value} model={model} selected={!view.activeHasModel && props.model === model.value} onPick={() => pick(model)} />
               ))}
             </DropdownGroup>
           </div>
-          {!hasRows ? (
-            <div role="status" className={`px-1.5 py-1 text-xs ${scopePending ? "text-accent" : "text-warn"}`}>
-              {scopePending ? "Loading models…" : query ? "No models match." : "No models available."}
+          {view.status ? (
+            <div role="status" className={`px-1.5 py-1 text-xs ${view.status === "loading" ? "text-accent" : "text-warn"}`}>
+              {STATUS_TEXT[view.status]}
             </div>
           ) : null}
         </div>
