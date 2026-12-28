@@ -1,6 +1,6 @@
 """What the refinement service knows of the caller's workflows and the buttons their
 owner presses (ADR-0086), each at an address and with headers its route builds itself,
-and whose credentials its agents use, kept here (ADR-0092)."""
+and what the app keeps for it: credentials, databases (ADR-0092), staged settings."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from pydantic import (
 
 from ge_api.db.tables import RefinementRound
 from ge_api.deps import (
+    ApiConfig,
     CoreServices,
     CurrentUser,
     DbSession,
@@ -83,6 +84,16 @@ from ge_api.services.workflow_events import (
     read_events,
 )
 from ge_api.services.workflow_repositories import GithubRepositoryId
+from ge_api.services.workflow_staged_settings import (
+    Heard,
+    StagedLeft,
+    StagedSettingsRead,
+    StagedSettingWrite,
+    clear_staged_setting,
+    hand_over,
+    read_staged_settings,
+    save_staged_setting,
+)
 from ge_core.models.credential import CredentialShapeRejected
 
 router = APIRouter(
@@ -94,7 +105,8 @@ router = APIRouter(
         503: {"description": "Refinement is unavailable"},
     },
 )
-database_router = APIRouter(prefix="/refinement", tags=["refinement"])
+#: What the app itself keeps, so it is there before the service is (ADR-0110).
+app_owned_router = APIRouter(prefix="/refinement", tags=["refinement"])
 _WORKFLOW_NOT_FOUND: dict[int | str, dict[str, Any]] = {
     404: {"description": "Workflow not found"},
 }
@@ -414,6 +426,7 @@ async def get_refinement(
 
 
 NO_SUCH_PLAN = "Plan not found"
+NO_SUCH_SETTING = "The service has no such setting."
 #: A round's id as the service shapes one, so nothing that could name another address.
 ROUND_ID = r"[a-z0-9][a-z0-9_.-]*"
 
@@ -589,12 +602,17 @@ async def get_refinement_settings(
     lane: Annotated[Lane, Query()] = "",
 ) -> dict[str, Any]:
     """The service's settings records, *lane*'s after the workflow's. Only the owner is
-    sent the models to choose from."""
+    sent the models to choose from, and `staged_left`: what the service did not take."""
     if lane:
         deleting = await has_blocking_lane_removal(session, workflow_id, (lane,))
         await session.commit()
         if deleting:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Lane not found")
+    left = (
+        await _hand_over_staged(session, refinement, principal.user_id, workflow_id)
+        if principal.user_id == workflow.owner_id
+        else []
+    )
     document = await refinement.read(
         principal.user_id,
         workflow,
@@ -605,6 +623,8 @@ async def get_refinement_settings(
         for setting in document.get("settings", []):
             for choice in setting.get("choices") or []:
                 choice.pop("models", None)
+    if left:
+        document["staged_left"] = [one.model_dump() for one in left]
     return document
 
 
@@ -671,7 +691,7 @@ def _gateway_available(services: CoreServices) -> bool:
 GatewayAvailable = Annotated[bool, Depends(_gateway_available)]
 
 
-@router.get(
+@app_owned_router.get(
     "/workflows/{workflow_id}/credentials",
     summary="Which sign-in or key the agents of the caller's workflow use",
 )
@@ -692,7 +712,7 @@ async def get_workflow_credentials(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
 
 
-@router.put(
+@app_owned_router.put(
     "/workflows/{workflow_id}/credentials/{role}",
     responses={409: {"description": "Not a saved credential that can run this CLI"}},
     summary="Choose or clear the sign-in or key one agent role uses",
@@ -836,6 +856,28 @@ def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
     )
 
 
+async def _hand_over_staged(
+    session: DbSession, refinement: Refinement, owner_id: str, workflow_id: UUID
+) -> list[StagedLeft]:
+    """Give the service what its owner staged before it was there; what it refused."""
+    claim = OwnedWorkflows(owner_id, (workflow_id,))
+
+    async def send(name: str, body: dict[str, Any], heard: Heard) -> object:
+        """Save one setting, as its own button would."""
+        action = f"settings/{name}"
+        return await refinement.write(
+            owner_id,
+            claim,
+            f"/v1/workflows/{workflow_id}/{action}",
+            body,
+            heard,
+            unhurried=_starts_work(action, body),
+            missing=NO_SUCH_SETTING,
+        )
+
+    return await hand_over(session, workflow_id, send)
+
+
 async def _owner_press(
     workflow_id: UUID,
     principal: SessionUser,
@@ -906,7 +948,16 @@ async def _owner_press(
                 detail=LANE_DELETING,
                 missing=missing or NO_SUCH_PLAN,
             )
-        return await refinement.write(
+        left = await _hand_over_staged(
+            session, refinement, principal.user_id, workflow_id
+        )
+        kind, _, setting = action.partition("/")
+        saves = kind == "settings"
+        refused = next((one.reason for one in left if one.reason), None)
+        # A round must not run on settings its owner did not choose (ADR-0110).
+        if refused and not saves and _starts_work(action, body):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, refused)
+        records = await refinement.write(
             principal.user_id,
             claim,
             f"{of or f'/v1/workflows/{workflow_id}'}/{action}",
@@ -915,6 +966,10 @@ async def _owner_press(
             unhurried=_starts_work(action, body),
             missing=missing,
         )
+        if saves and any((lane or "", setting) == (one.lane, one.name) for one in left):
+            await clear_staged_setting(session, workflow_id, lane or "", setting)
+            await session.commit()
+        return records
 
     return press
 
@@ -1619,7 +1674,7 @@ async def cancel_refinement_eval(
     )
 
 
-@database_router.get(
+@app_owned_router.get(
     "/databases",
     summary="List all team database connections saved for workflows the caller owns",
 )
@@ -1630,7 +1685,7 @@ async def list_workflow_databases(
     return await list_owned_workflow_databases(session, principal)
 
 
-@database_router.get(
+@app_owned_router.get(
     "/workflows/{workflow_id}/database",
     responses=_WORKFLOW_NOT_FOUND,
     summary="The team database saved for a workflow and its lanes",
@@ -1646,7 +1701,7 @@ async def get_workflow_database(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
 
 
-@database_router.put(
+@app_owned_router.put(
     "/workflows/{workflow_id}/database",
     responses={
         **_WORKFLOW_NOT_FOUND,
@@ -1679,7 +1734,7 @@ async def put_workflow_database(
     return saved
 
 
-@database_router.delete(
+@app_owned_router.delete(
     "/workflows/{workflow_id}/database",
     status_code=status.HTTP_204_NO_CONTENT,
     responses=_WORKFLOW_NOT_FOUND,
@@ -1697,6 +1752,61 @@ async def delete_workflow_database(
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     await session.commit()
+
+
+@app_owned_router.get(
+    "/workflows/{workflow_id}/staged-settings",
+    summary="The Loop settings staged for the caller's workflow and one of its lanes",
+)
+async def get_staged_settings(
+    workflow_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    lane: Annotated[Lane, Query()] = "",
+) -> StagedSettingsRead:
+    """What its owner saved while the refinement service is not there, and what the
+    service did not take since."""
+    try:
+        return await read_staged_settings(session, principal, workflow_id, lane)
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+
+
+@app_owned_router.put(
+    "/workflows/{workflow_id}/staged-settings/{name}",
+    responses={
+        409: {"description": "The service is there, or the lane is being deleted"}
+    },
+    summary="Stage or clear one Loop setting until the refinement service is there",
+)
+async def put_staged_setting(
+    workflow_id: UUID,
+    # As for `save_refinement_setting`: the service's registry decides which exist.
+    name: Annotated[str, Path(pattern=r"^[a-z0-9_]+$")],
+    body: StagedSettingWrite,
+    principal: SessionUser,
+    session: DbSession,
+    config: ApiConfig,
+) -> StagedSettingsRead:
+    """Kept as typed; the service checks it when it is handed over. Once the service is
+    there a value is refused, and only a leftover can be cleared."""
+    try:
+        await save_staged_setting(
+            session,
+            principal,
+            workflow_id,
+            name,
+            body,
+            service_on=bool(config.refinement_service_url),
+        )
+        await session.commit()
+        return await read_staged_settings(
+            session, principal, workflow_id, body.lane or ""
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    except RefinementRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
 
 @router.get(

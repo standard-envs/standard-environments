@@ -889,7 +889,7 @@ def create_app(
     app.include_router(traces.router)
     app.include_router(workflows.router)
     app.include_router(refinement.router)
-    app.include_router(refinement.database_router)
+    app.include_router(refinement.app_owned_router)
     app.include_router(refinement_sessions.router)
     app.include_router(observability.router)
     app.include_router(jobs.router)

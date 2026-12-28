@@ -31093,6 +31093,90 @@
         "title": "SourceUnavailableView",
         "type": "object"
       },
+      "StagedSettingRead": {
+        "description": "One setting kept until the service takes it.",
+        "properties": {
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "title": "Saved At",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "name",
+          "value",
+          "saved_at"
+        ],
+        "title": "StagedSettingRead",
+        "type": "object"
+      },
+      "StagedSettingWrite": {
+        "additionalProperties": false,
+        "description": "A setting's value, of the workflow or of *lane*; empty text or null clears it.",
+        "properties": {
+          "lane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lane"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "StagedSettingWrite",
+        "type": "object"
+      },
+      "StagedSettingsRead": {
+        "description": "What is staged for a workflow and one of its lanes.",
+        "properties": {
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/StagedSettingRead"
+            },
+            "title": "Settings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "settings"
+        ],
+        "title": "StagedSettingsRead",
+        "type": "object"
+      },
       "StartEnvAgentLoginRead": {
         "description": "The harnesses, and the programs they install, that a saved login can go to.",
         "properties": {
@@ -33876,6 +33960,9 @@
                 "type": "null"
               }
             ]
+          },
+          "repository_links": {
+            "$ref": "#/components/schemas/WorkflowRefinementRead"
           }
         },
         "required": [
@@ -33884,7 +33971,8 @@
           "name",
           "created_at",
           "groups",
-          "refinement"
+          "refinement",
+          "repository_links"
         ],
         "title": "TraceFolderDetailRead",
         "type": "object"
@@ -55722,7 +55810,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Workflow not found, or refinement is not set up"
+            "description": "Workflow not found"
           },
           "422": {
             "content": {
@@ -55733,9 +55821,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "503": {
-            "description": "Refinement is unavailable"
           }
         },
         "summary": "Which sign-in or key the agents of the caller's workflow use",
@@ -55795,7 +55880,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Workflow not found, or refinement is not set up"
+            "description": "Workflow not found"
           },
           "409": {
             "description": "Not a saved credential that can run this CLI"
@@ -55809,9 +55894,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "503": {
-            "description": "Refinement is unavailable"
           }
         },
         "summary": "Choose or clear the sign-in or key one agent role uses",
@@ -57271,7 +57353,7 @@
     },
     "/refinement/workflows/{workflow_id}/settings": {
       "get": {
-        "description": "The service's settings records, *lane*'s after the workflow's. Only the owner is\nsent the models to choose from.",
+        "description": "The service's settings records, *lane*'s after the workflow's. Only the owner is\nsent the models to choose from, and `staged_left`: what the service did not take.",
         "operationId": "getRefinementSettings",
         "parameters": [
           {
@@ -57394,6 +57476,133 @@
           }
         },
         "summary": "Save one refinement setting of a workflow or lane",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/staged-settings": {
+      "get": {
+        "description": "What its owner saved while the refinement service is not there, and what the\nservice did not take since.",
+        "operationId": "getStagedSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lane",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedSettingsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The Loop settings staged for the caller's workflow and one of its lanes",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/workflows/{workflow_id}/staged-settings/{name}": {
+      "put": {
+        "description": "Kept as typed; the service checks it when it is handed over. Once the service is\nthere a value is refused, and only a leftover can be cleared.",
+        "operationId": "putStagedSetting",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9_]+$",
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StagedSettingWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedSettingsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found"
+          },
+          "409": {
+            "description": "The service is there, or the lane is being deleted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stage or clear one Loop setting until the refinement service is there",
         "tags": [
           "refinement"
         ]

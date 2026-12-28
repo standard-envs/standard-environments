@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:33.367660Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against services/workflow_staged_settings.py, the migration, and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py. What it says of the refinement service's own behaviour was read earlier in the work, not again for this record."
+  details: "New note for STA-1775."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:36.959216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for staged settings, workflow_databases, WorkflowStagedSetting, refinement_credential, workflow_lane_repositories, trace_folders, refinement/workflows and lane deletion; no passage describes them. The notes were not re-read."
+  details: "db/tables/__init__.py registers WorkflowStagedSetting (STA-1775)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:36.959216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for staged settings, workflow_databases, WorkflowStagedSetting, refinement_credential, workflow_lane_repositories, trace_folders, refinement/workflows and lane deletion; no passage describes them. The notes were not re-read."
+  details: "db/tables/__init__.py registers WorkflowStagedSetting (STA-1775)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:36.959216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for staged settings, workflow_databases, WorkflowStagedSetting, refinement_credential, workflow_lane_repositories, trace_folders, refinement/workflows and lane deletion; no passage describes them. The notes were not re-read."
+  details: "db/tables/__init__.py registers WorkflowStagedSetting (STA-1775)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:36.959216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for staged settings, workflow_databases, WorkflowStagedSetting, refinement_credential, workflow_lane_repositories, trace_folders, refinement/workflows and lane deletion; no passage describes them. The notes were not re-read."
+  details: "db/tables/__init__.py registers WorkflowStagedSetting (STA-1775)."

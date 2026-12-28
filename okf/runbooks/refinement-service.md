@@ -51,8 +51,8 @@ key were run on 2026-12-22.
 
 | Setting | What it holds | While it is empty |
 | -- | -- | -- |
-| `GE_API_REFINEMENT_SERVICE_URL` | the service's address | the app shows no refinement but Loop settings' read-only defaults, and service-dependent routes answer 404; `/refinement/workflows/{id}/database` remains available |
-| `GE_API_REFINEMENT_CLAIM_PRIVATE_KEY` | the app's Ed25519 key, a PEM on one line with `\n` escapes | with an address set, calls to the refinement service answer 503; `/refinement/workflows/{id}/database` remains available |
+| `GE_API_REFINEMENT_SERVICE_URL` | the service's address | the app shows no refinement but Loop settings' read-only defaults, and service-dependent routes answer 404; `/refinement/workflows/{id}/database` remains available, and so do repository links, credential choices and [staged settings](../adrs/adr-0110-staged-loop-settings.md) |
+| `GE_API_REFINEMENT_CLAIM_PRIVATE_KEY` | the app's Ed25519 key, a PEM on one line with `\n` escapes | with an address set, calls to the refinement service answer 503; `/refinement/workflows/{id}/database` remains available, and so do repository links and credential choices |
 | `GE_API_REFINEMENT_SERVICE_AUDIENCE` | the audience Google's token is made for, which is the service's own address on Cloud Run | no Google token is sent. That is right for a local service only; the app logs a warning when it starts with an `https` address |
 | `GE_API_REFINEMENT_SERVICE_ACCOUNT` | the Google account the refinement service runs as, `ge-refinement@general-envs-poc-20260824.iam.gserviceaccount.com` (infra/refinement, the service account); it must differ from the job's, or the API does not start | the app's refinement routes answer 404 to the service and its jobs, so nothing starts |
 | `GE_API_REFINEMENT_JOB_ACCOUNT` | the Google account the refinement jobs run as, `ge-refinement-job@general-envs-poc-20260824.iam.gserviceaccount.com` (`deploy.job_account`, infra/refinement) | the same 404, so nothing starts |
@@ -131,6 +131,19 @@ WHERE delivered_at IS NULL AND refused_at IS NULL;
 ```
 
 The events of a deleted workflow are kept with it and never sent.
+
+Loop settings that owners staged before that day are not sent by a worker. The API hands over a
+workflow's when its owner next opens its Loop settings or presses one of its refinement buttons
+([ADR-0110](../adrs/adr-0110-staged-loop-settings.md)). To see what is still waiting:
+
+```sql
+SELECT workflow_id, lane, name, saved_at FROM workflow_staged_settings
+ORDER BY workflow_id, lane, name;
+```
+
+A row that stays after its owner has done so is one the service refused, or one that waits for a
+refused CLI or model. The owner's settings read says why in `staged_left`. Until the owner saves or
+clears it, that workflow's presses that start work answer 422.
 
 The control worker reads the address and the audience from the same file as the API. It
 calls as the Batch worker's account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`), which needs

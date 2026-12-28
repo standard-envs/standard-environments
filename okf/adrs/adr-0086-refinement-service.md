@@ -10,6 +10,7 @@ related:
   - "okf/adrs/adr-0083-combined-hosted-release.md"
   - "okf/adrs/adr-0046-prepaid-launch-gate.md"
   - "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  - "okf/adrs/adr-0110-staged-loop-settings.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1356"
   - "https://linear.app/standard-environments/issue/STA-1241"
@@ -150,7 +151,10 @@ processes that serve every page.
    carries their names only and never what the code does. Another service needs its own
    ADR.
 2. **What the app holds.** The pages, a thin layer that forwards their requests, the
-   access check, people's saved keys and sign-ins, the balance, and GitHub access. Before
+   access check, people's saved keys and sign-ins, the balance, and GitHub access. Until it
+   has a service address, it also holds the Loop settings an owner saves for a workflow or a
+   lane, and hands them over once it has one
+   ([ADR-0110](adr-0110-staged-loop-settings.md)). Before
    a job starts, the service asks the app, which runs its usual launch check
    ([ADR-0046](adr-0046-prepaid-launch-gate.md)). The app then hands over only what that
    one job may use.
@@ -177,7 +181,9 @@ processes that serve every page.
    for Brief, `"—"` for unfetched Target, no private brief or secrets) labeled
    `"Refinement is not switched on yet."`; that card makes no refinement service calls and
    shows no refinement errors while unconfigured. The app's database connection controls
-   remain available for workflows and lanes without the refinement service.
+   remain available for workflows and lanes without the refinement service. Since STA-1775 the
+   API also takes an owner's repository links, credential choices and staged Loop settings
+   without it ([ADR-0110](adr-0110-staged-loop-settings.md)). The card does not offer those yet.
 9. **One download.** A workflow's owner can export the workflow, the service's part
    included, as one zip (STA-1417); since STA-1772 it omits covered `live/` raw step
    batches when an ended run's `run.json` and saved `atif/` match `last_batch`, while

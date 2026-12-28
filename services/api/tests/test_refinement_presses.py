@@ -85,6 +85,8 @@ PRESSES = {
 RUN = UUID(int=7)
 STARTED = datetime(2026, 12, 22, 10, tzinfo=UTC)
 ENDED = datetime(2026, 12, 22, 11, tzinfo=UTC)
+#: The handoff finds no staged setting, and gives its connection back.
+NOTHING_STAGED = ["read", "commit"]
 NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again."
 
 
@@ -235,6 +237,7 @@ async def test_the_owners_press_reaches_the_service_and_tells_the_open_pages(
         "read",
         "read",
         "commit",
+        *NOTHING_STAGED,
         "call",
         "read",
         f"notify {ABOUT} {ABOUT}:run-1 {ABOUT}:run-2 {CARD_NOTICES}",
@@ -333,7 +336,15 @@ async def test_owner_adds_a_model_with_service_defaults(world: Presses) -> None:
         True,
         [str(WORKFLOW)],
     )
-    assert world.store.log == ["read", "commit", "call", "read", MODEL_NOTICE, "commit"]
+    assert world.store.log == [
+        "read",
+        "commit",
+        *NOTHING_STAGED,
+        "call",
+        "read",
+        MODEL_NOTICE,
+        "commit",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -459,7 +470,7 @@ async def test_a_refusal_carries_the_services_sentence(
     answer = await world.press(OWNER, *press)
     assert (answer.status_code, answer.json()) == (status, {"detail": said})
     reads = ["read", "read"] if press == SWITCH else ["read"]
-    assert world.store.log == [*reads, "commit", "call"]
+    assert world.store.log == [*reads, "commit", *NOTHING_STAGED, "call"]
 
 
 @pytest.mark.parametrize(
@@ -546,7 +557,7 @@ async def test_a_press_without_an_answer_tells_the_pages_to_read_again(
     subject = MODEL_NOTICE if press == MODELS else f"notify {ABOUT} {CARD_NOTICES}"
     notice = ["read", subject, "commit"] if told else []
     reads = ["read", "read"] if press == SWITCH else ["read"]
-    assert world.store.log == [*reads, "commit", "call", *notice]
+    assert world.store.log == [*reads, "commit", *NOTHING_STAGED, "call", *notice]
 
 
 async def test_a_press_no_claim_is_made_for_says_nothing_was_sent(
@@ -591,7 +602,14 @@ async def test_a_refine_carries_the_runs_facts_from_the_apps_own_row(
         "ended_at": "2026-12-22T11:00:00+00:00",
     }
     # The row is read while the folder is still held, and the connection goes back.
-    assert world.store.log[:5] == ["read", "read", "read", "commit", "call"]
+    assert world.store.log[:7] == [
+        "read",
+        "read",
+        "read",
+        "commit",
+        *NOTHING_STAGED,
+        "call",
+    ]
 
 
 async def test_a_run_still_going_is_sent_with_no_end(world: Presses) -> None:
@@ -648,7 +666,14 @@ async def test_a_refine_forwards_an_empty_cli_and_maps_the_services_refusal(
     assert (answer.status_code, answer.json()) == (422, {"detail": said})
     (call,) = world.calls
     assert json.loads(call.content)["agent"] == agent
-    assert world.store.log == ["read", "read", "read", "commit", "call"]
+    assert world.store.log == [
+        "read",
+        "read",
+        "read",
+        "commit",
+        *NOTHING_STAGED,
+        "call",
+    ]
 
 
 @pytest.mark.parametrize(

@@ -30,6 +30,7 @@ related:
   - "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
   - "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
   - "okf/adrs/adr-0101-workflow-lane-reads.md"
+  - "okf/adrs/adr-0110-staged-loop-settings.md"
   - "okf/architectures/trace-data.md"
   - "okf/runbooks/refinement-service.md"
 links:
@@ -63,7 +64,8 @@ can be reused after deletion.
    locks and deletes matching `trace_runs` ordered by `run_id` (`FOR UPDATE`), queues one 4-element
    `GatewayCallWork(kind='workflow', subject=[files_owner, workflow_id, lane, folder])` per deleted
    run for GCS cleanup, deletes lane `workflow_lane_repositories`, deletes lane `workflow_databases`
-   and discards their vault secrets, deletes lane `refinement_credential_choices` (`eval_id IS NULL`),
+   and discards their vault secrets, deletes lane `refinement_credential_choices` (`eval_id IS NULL`)
+   and lane `workflow_staged_settings` ([ADR-0110](adr-0110-staged-loop-settings.md)),
    nulls `refinement_rounds.workflow_id` for `(workflow_id, lane)`, emits `trace_run:<run_id>` /
    `trace_session:<session_id>` for deleted runs, and emits `notify_trace_folder`.
    `_ensure_run` checks pending `GatewayCallWork` rows so a recreated run takes a fresh `run_id`
@@ -94,7 +96,7 @@ can be reused after deletion.
    `pull-request`, `patch`, `eval-form`) return `404`, lane-targeting presses, workflow-wide `/master` and
    `/replan` presses, round-scoped writes (`revise`, `plan`,
    `approve`, `send`, `comments`, `build/retry`, `pull-request/retry`, `evals`), and lane
-   repository/database/credential writes return `409`, `admit_job` refuses lane-targeting and
+   repository/database/credential/staged-setting writes return `409`, `admit_job` refuses lane-targeting and
    lane-less Master jobs with `409 lane_deleting`, and `RunEndEvents` /
    `wake_due_run_end_events` hold that lane's events until `removed_at` lands.
 

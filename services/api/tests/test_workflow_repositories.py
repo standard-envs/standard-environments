@@ -371,19 +371,33 @@ async def test_a_malformed_lane_does_not_write_the_workflow_link(store, call, la
     assert (store.links, store.lane_links, store.log) == ([], [], [])
 
 
-async def test_without_the_services_address_there_is_no_refinement(store, call):
-    """A copy with no refinement service shows none, even over a link stored earlier,
-    and changes none."""
-    await call(OWNER, "PUT", _path(), source_id=str(SOURCE), folder="evals")
-    before = (store.links, list(store.log))
-    folder = await call(OWNER, "GET", f"/trace-folders/{WORKFLOW}", url="")
-    assert folder.json()["refinement"] is None
-    put = await call(
-        OWNER, "PUT", _path(), url="", source_id=str(NEW_SOURCE), folder=""
-    )
-    delete = await call(OWNER, "DELETE", _path(), url="")
-    assert (put.status_code, delete.status_code) == (404, 404)
-    assert (store.links, store.log) == before
+async def test_the_links_are_kept_and_shown_before_refinement_is_on(store, call):
+    """`refinement` still says there is no service, which pages read as off; the links
+    are the app's own, by the same rules for who sees what."""
+    path = f"/trace-folders/{WORKFLOW}"
+    for scope, folder in (("", "evals"), ("?lane=nightly", "skills")):
+        saved = await call(
+            OWNER, "PUT", _path() + scope, url="", source_id=str(SOURCE), folder=folder
+        )
+        assert saved.status_code == 200
+    seen = {}
+    for who in (OWNER, SHAREE):
+        off = (await call(who, "GET", path, url="")).json()
+        on = (await call(who, "GET", path)).json()
+        assert off["refinement"] is None
+        assert off["repository_links"] == on["repository_links"] == on["refinement"]
+        links = off["repository_links"]
+        lane = links["lane_repositories"]["nightly"]
+        seen[who.user_id] = [
+            (one["folder"], one["source_id"]) for one in (links["repository"], lane)
+        ]
+    assert seen == {
+        "owner": [("evals", str(SOURCE)), ("skills", str(SOURCE))],
+        "sharee": [("evals", None), ("skills", None)],
+    }
+    assert (await call(SHAREE, "DELETE", _path(), url="")).status_code == 404
+    assert (await call(OWNER, "DELETE", _path(), url="")).status_code == 204
+    assert (store.links, len(store.lane_links)) == ([], 1)
 
 
 def _table_takes(folder: str, model: type[Any] = WorkflowRepository) -> bool:

@@ -398,6 +398,7 @@ from ge_api.db.tables.trial_records import (
 )
 from ge_api.db.tables.user_cli_models import UserCliModels
 from ge_api.db.tables.workflow_databases import WorkflowDatabase
+from ge_api.db.tables.workflow_staged_settings import WorkflowStagedSetting
 
 __all__ = [
     "AgentPickCard",
@@ -784,6 +785,7 @@ __all__ = [
     "WorkflowRepository",
     "WorkflowRunEvent",
     "WorkflowRunEventCall",
+    "WorkflowStagedSetting",
     "ZeroPublicationRevision",
 ]
 
