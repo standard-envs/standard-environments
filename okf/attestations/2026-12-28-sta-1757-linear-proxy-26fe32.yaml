@@ -1,0 +1,48 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1757-linear-proxy"
+  at: "2026-12-28T00:54:52.365467Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs for proxy.test, matcher, refinement and Linear. Read its coverage list and the two new refinement matcher cases in web/src/proxy.test.ts. Did not review document persistence or upload behavior."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1757-linear-proxy"
+  at: "2026-12-28T00:58:40.364011Z"
+  kind: reread
+  status: pass
+  method: "STA-1757 partial reread. Compared the changed job access, key selection and issue scope passages with internal_refinement, refinement_jobs and refinement_linear. Checked the marker path against workflow_archive, write_new and workflow_prefix. Compared the route count and three matcher literals and checked settings-plugins guide text. Did not review unrelated sections or deployed behavior."
+- note: "okf/adrs/adr-0103-plugin-service-credential-choices.md"
+  by: "codex/sta-1757-linear-proxy"
+  at: "2026-12-28T00:58:40.364011Z"
+  kind: reread
+  status: pass
+  method: "STA-1757 partial reread. Compared the changed job access, key selection and issue scope passages with internal_refinement, refinement_jobs and refinement_linear. Checked the marker path against workflow_archive, write_new and workflow_prefix. Compared the route count and three matcher literals and checked settings-plugins guide text. Did not review unrelated sections or deployed behavior."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1757-linear-proxy"
+  at: "2026-12-28T00:58:40.364011Z"
+  kind: reread
+  status: pass
+  method: "STA-1757 partial reread. Compared the changed job access, key selection and issue scope passages with internal_refinement, refinement_jobs and refinement_linear. Checked the marker path against workflow_archive, write_new and workflow_prefix. Compared the route count and three matcher literals and checked settings-plugins guide text. Did not review unrelated sections or deployed behavior."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/sta-1757-linear-proxy"
+  at: "2026-12-28T00:58:40.364011Z"
+  kind: reread
+  status: pass
+  method: "STA-1757 partial reread. Compared the changed job access, key selection and issue scope passages with internal_refinement, refinement_jobs and refinement_linear. Checked the marker path against workflow_archive, write_new and workflow_prefix. Compared the route count and three matcher literals and checked settings-plugins guide text. Did not review unrelated sections or deployed behavior."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1757-linear-proxy"
+  at: "2026-12-28T00:58:40.364011Z"
+  kind: reread
+  status: pass
+  method: "STA-1757 partial reread. Compared the changed job access, key selection and issue scope passages with internal_refinement, refinement_jobs and refinement_linear. Checked the marker path against workflow_archive, write_new and workflow_prefix. Compared the route count and three matcher literals and checked settings-plugins guide text. Did not review unrelated sections or deployed behavior."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1757-linear-proxy"
+  at: "2026-12-28T00:58:40.364011Z"
+  kind: reread
+  status: pass
+  method: "STA-1757 partial reread. Compared the changed job access, key selection and issue scope passages with internal_refinement, refinement_jobs and refinement_linear. Checked the marker path against workflow_archive, write_new and workflow_prefix. Compared the route count and three matcher literals and checked settings-plugins guide text. Did not review unrelated sections or deployed behavior."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1757-linear-proxy"
+  at: "2026-12-28T00:58:40.364011Z"
+  kind: reread
+  status: pass
+  method: "STA-1757 partial reread. Compared the changed job access, key selection and issue scope passages with internal_refinement, refinement_jobs and refinement_linear. Checked the marker path against workflow_archive, write_new and workflow_prefix. Compared the route count and three matcher literals and checked settings-plugins guide text. Did not review unrelated sections or deployed behavior."

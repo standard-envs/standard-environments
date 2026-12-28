@@ -433,6 +433,13 @@ Changing or removing the key leaves that pair intact. The version is for compari
 only. Vault migration rewrites its prefix through `_SECRET_REFERENCE_COPIES`. The
 copy neither keeps key material alive nor supplies a key to a job.
 
+For a [scoped issue request](../adrs/adr-0092-refinement-job-admission.md), the app
+matches the live choice against both values. It calls `SecretStore.get` on the
+matching credential's reference and never follows a replacement. It sends the raw
+key in the Authorization header to the registry's Linear GraphQL endpoint with
+redirects disabled. The app scrubs returned issue text with the key and returns
+fixed errors for provider failures.
+
 ## Task secrets (2026-10-29)
 
 The saved Hugging Face token also serves tasks. `TASK_SECRETS` (`models/task_secrets.py`)

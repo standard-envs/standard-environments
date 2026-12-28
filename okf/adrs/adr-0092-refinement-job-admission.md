@@ -12,6 +12,7 @@ status: stable
 timestamp: "2026-12-24"
 sources:
   - "services/api/src/ge_api/services/refinement_jobs.py"
+  - "services/api/src/ge_api/services/refinement_linear.py"
   - "services/api/src/ge_api/services/refinement_roles.py"
   - "services/api/src/ge_api/services/refinement_access.py"
   - "services/api/src/ge_api/services/refinement_credentials.py"
@@ -50,6 +51,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1431"
   - "https://linear.app/standard-environments/issue/STA-1637"
   - "https://linear.app/standard-environments/issue/STA-1667"
+  - "https://linear.app/standard-environments/issue/STA-1757"
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
@@ -123,6 +125,7 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/finish`: end a job | yes | its own |
    | `POST /jobs/{id}/run`: the run it reads, and a token for that run's steps | no | its own |
    | `POST /jobs/{id}/database`: the team database saved for its lane or workflow | no | its own |
+   | `POST /jobs/{id}/linear`: read a listed issue or request a phase comment | no | its own |
    | `POST /jobs/{id}/session`: keep a session of its agents for the admins ([ADR-0099](adr-0099-refinement-sessions-kept-for-the-admins.md)) | no | its own |
    | `POST /jobs/{id}/roles/{role}/access`: a role's model key or sign-in | no | its own |
    | `POST /jobs/{id}/roles/{role}/sign-in`: send a renewed sign-in back | no | its own |
@@ -187,7 +190,7 @@ another: every job's machine runs as the same Google account.
    key works (`VIRTUAL_KEY_DAYS`). A GitHub token already given still works until GitHub
    ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
-   web app passes on these twelve routes and no other. A session's batch may have 64 MB, as
+   web app passes on the routes in decision 5. A session's batch may have 64 MB, as
    a live workflow's may, and any other body 256 KB. The web app stops waiting when its caller
    leaves, and sets no deadline of its own, since the API may ask GitHub up to nine times
    in one call. No session guards the routes. The check of the Google identity is the only
@@ -474,6 +477,42 @@ another: every job's machine runs as the same Google account.
     and its repository pin. The list alone cannot prove who chose it and grants
     no Linear access.
 
+19. **The app calls Linear for a running job** ([STA-1757](https://linear.app/standard-environments/issue/STA-1757)).
+    The service is trusted to submit the initial list. The app checks agreement
+    with that list. It cannot tell who originally edited the references.
+    A job sends its Google identity, its own key and three JSON fields.
+    `operation` is `read` or `report`. `slot` counts from one, including repeats.
+    `targets_sha256` is the lowercase SHA-256 hex digest of the ordered array
+    encoded as UTF-8 JSON with no extra whitespace and no ASCII escaping of
+    non-ASCII text. The app takes the issue from that position in its own copy.
+
+    A lane, custom or master round needs a first planner ID and a nonempty list.
+    The caller must be a planner without push permission or a builder with it,
+    each as the job's sole role. The workflow must still belong to the active
+    owner and Workflow refinement must allow that owner. For this operation
+    the current explicit lane link, or workflow link for an empty lane, must
+    still match the connected source, repository ID and folder.
+    The app checks these facts and the [selected key](adr-0103-plugin-service-credential-choices.md)
+    before vault access, before provider calls and before returning results.
+
+    The app accepts an issue identifier such as `EX-2` or an HTTPS issue URL
+    under `linear.app/<workspace>/issue/EX-2` with an optional title slug.
+    It parses the URL locally. It checks the returned identifier and issue URL,
+    including the workspace for a URL input, and rejects archived or trashed issues.
+    A read returns the identifier, title, state name, description and comment bodies.
+    The app follows comment cursors by issue UUID and scrubs the text. It rejects
+    partial GraphQL errors. A job can repeat text it receives.
+
+    A report requests a fixed automated comment that planning or building started.
+    The app addresses the top-level comment to the resolved issue UUID and sets
+    `doNotSubscribeToIssue`. Before sending, it reserves the round, issue UUID and
+    phase with a create-only write in the [workflow store](../architectures/trace-data.md).
+    This covers retries, revisions of the same phase and duplicate slots.
+    A confirmed post returns `posted`. A later request that finds confirmation
+    returns `duplicate`. A reservation without confirmation returns `unknown`.
+    A crash after reservation can prevent delivery. The app never retries a reserved
+    mutation. A refusal or loss of access cannot recall a comment already sent.
+
 ## Alternatives considered
 
 - **A Google account for each job.** Google would tell jobs apart, but the service would
@@ -534,7 +573,7 @@ another: every job's machine runs as the same Google account.
   workflows.
 - Google does not check the app's own token when it narrows it. If that token were no
   longer good, the job would hear so from the bucket, not from the app.
-- `web/src/proxy.ts` lists the same twelve routes, since they carry no session. A route added
-  later needs a line there, in the relay and in the table above.
+- Add a job route to the relay, `web/src/proxy.ts`, `web/src/lib/proxy-matcher.ts`
+  and the table in decision 5 so the session middleware lets it through.
 - GitHub is asked during the request, so a job cannot start while GitHub is down. The
   service gets a 502 and may ask again.

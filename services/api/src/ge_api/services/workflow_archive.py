@@ -22,6 +22,7 @@ from starlette.types import Receive, Scope, Send
 
 from ge_api.db.tables import TraceGroup, TraceLane
 from ge_api.db.tables.traces import TraceGroupStatus
+from ge_api.services.refinement_linear import REPORT_PREFIX
 from ge_api.services.refinement_service import OpenArchive
 from ge_api.services.zip_stream import Incomplete, Member, zipped
 from ge_core.gcp_batch.objects import WorkflowSaveStore
@@ -159,6 +160,11 @@ class WorkflowArchive:
     #: Whether this copy of the app has a refinement service at all.
     refined: bool
     refinement: OpenArchive | None
+
+    def __post_init__(self) -> None:
+        """Keep report reservations out of the file count and the download."""
+        files = [n for n in self.traces if not n.startswith(REPORT_PREFIX)]
+        object.__setattr__(self, "traces", files)
 
     @property
     def root(self) -> str:
