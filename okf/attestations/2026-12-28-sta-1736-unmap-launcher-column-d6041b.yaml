@@ -1,0 +1,12 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1736-unmap-launcher-column"
+  at: "2026-12-28T05:42:21.911618Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for launcher input, launcher_input, declaration and tables/tasks.py. Each names tasks.py only as a source; neither describes tasks.launcher_input_declaration, the unused column this change stops mapping. The rest of each note was not read."
+- note: "okf/architectures/organizations.md"
+  by: "claude/sta-1736-unmap-launcher-column"
+  at: "2026-12-28T05:42:21.911618Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for launcher input, launcher_input, declaration and tables/tasks.py. Each names tasks.py only as a source; neither describes tasks.launcher_input_declaration, the unused column this change stops mapping. The rest of each note was not read."

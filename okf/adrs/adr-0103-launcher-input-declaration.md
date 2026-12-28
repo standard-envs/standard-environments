@@ -28,5 +28,6 @@ which the machine edits in the run's own copy before `start.sh` starts
 ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)). A package that keeps a second
 roster file reads those rows itself.
 
-It reserved the nullable `tasks.launcher_input_declaration` column. The column stays, empty
-and unread, until a later release drops it, because running code still maps it.
+It reserved the nullable `tasks.launcher_input_declaration` column. No class maps it now, so no
+insert names it. A later release drops the empty column, once this change runs in production:
+Migrate runs before Deploy, and code that still maps a dropped column cannot insert a task.
