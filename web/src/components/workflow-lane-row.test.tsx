@@ -161,6 +161,8 @@ it.each([
   }
   await userEvent.click(within(row).getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1));
+  await waitFor(() => expect(within(row).queryByText("Deleting…")).toBeNull());
+  expect(within(row).getByRole("button", { name: "Actions for lane evals-prod" })).toBeInTheDocument();
 });
 
 it("shows the queued build and the selected save without borrowing the plan or tracker time", () => {

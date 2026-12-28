@@ -59,6 +59,7 @@ export function useWorkflowLaneDeletion(
           queryClient.invalidateQueries({ queryKey: traceKeys.folder(userId, workflowId), refetchType: "none" }),
           queryClient.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId), refetchType: "none" }),
         ]);
+        setDeleting(false);
         return;
       }
       queryClient.removeQueries({ queryKey: workflowKeys.runs(userId, workflowId, name) });
@@ -67,6 +68,7 @@ export function useWorkflowLaneDeletion(
         queryClient.invalidateQueries({ queryKey: traceKeys.folder(userId, workflowId) }),
         queryClient.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
       ]);
+      setDeleting(false);
     } catch (cause) {
       setDeleting(false);
       setError(errorText(cause, "Could not delete lane."));
