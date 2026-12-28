@@ -348,9 +348,14 @@ async def create_job(
     image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
     """Queue a task executable by the caller, or their own pinned draft revision."""
+    if body.team_lineup is not None:
+        runner = services.settings.runner
+        lane = body.sandbox.provider if body.sandbox else runner.environment.value
+        if refusal := team_lane_refusal(lane):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     # Read again below, after the price refresh may commit; a stored version's files
     # never change, so both reads see the same launcher.
-    if body.task_id is not None and asks_for_its_team(body):
+    if asks_for_its_team(body) and body.task_id is not None:
         own = await _submitted_subject(session, principal, body)
         try:
             body = await job_as_its_task_runs(
@@ -361,11 +366,6 @@ async def create_job(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=exc.errors()[0]["msg"],
             ) from exc
-    if body.team_lineup is not None:
-        runner = services.settings.runner
-        lane = body.sandbox.provider if body.sandbox else runner.environment.value
-        if refusal := team_lane_refusal(lane):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     # Review finding shown invalid (2026-12-07): authenticated roster reads can
     # already refresh a pick; launch refresh must finish before any locks or writes.
     await refresh_missing_picks(

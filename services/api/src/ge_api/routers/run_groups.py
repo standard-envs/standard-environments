@@ -665,11 +665,11 @@ async def create_run_group(
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
     with http_refusals():
-        body = await group_as_its_tasks_run(session, principal, services.storage, body)
-    if body.run.team_lineup is not None or body.run.start_sh is not None:
-        # An unready lane refuses here: a refresh may fetch a release feed and commit.
-        with http_refusals():
+        if body.run.team_lineup is not None or body.run.start_sh is not None:
+            # An unready lane refuses here, before a task is read: a refresh may fetch a
+            # release feed and commit.
             await can_price_run_groups(session, principal, [body])
+        body = await group_as_its_tasks_run(session, principal, services.storage, body)
     await refresh_missing_picks(
         session,
         [selected_launch_picks(body.run)],

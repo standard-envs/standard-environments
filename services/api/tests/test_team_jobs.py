@@ -55,6 +55,7 @@ from ge_api.services import (
     credentials,
     endpoints,
     run_group_lanes,
+    task_launcher,
     team_submission,
 )
 from ge_api.services import jobs as jobs_service
@@ -175,6 +176,12 @@ class Launch:
             "admit_launch": AsyncMock(return_value=ORGANIZATION),
         }.items():
             monkeypatch.setattr(team_submission, name, value, raising=False)
+        # No start.sh among its files, so the platform starts this team.
+        monkeypatch.setattr(
+            task_launcher,
+            "read_bundle_files",
+            AsyncMock(return_value={"task.toml": TEAM}),
+        )
 
     async def submit(self, body: JobSubmitRequest) -> JobSubmission:
         """Call the route as FastAPI does and return the job it answered with."""
@@ -695,7 +702,8 @@ async def test_a_launch_over_the_ceiling_writes_nothing(launch: Launch) -> None:
 def _replay(launch: Launch, job: JobSubmission) -> None:
     """Let the next launch find *job* still active, with the rows it wrote."""
     written = launch.session
-    launch.session = RetrySession(written, [launch.task, launch.task])
+    # Two launches at most, each reading its task for the launcher and then for the run.
+    launch.session = RetrySession(written, [launch.task] * 4)
     stored = launch.session.scalars.side_effect
 
     async def select(statement: Any) -> list[Any]:

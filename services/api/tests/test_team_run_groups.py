@@ -756,15 +756,15 @@ async def test_an_unready_lane_refuses_before_anything_is_written(
     "team, replayed, order",
     [
         (True, False, []),
-        (True, True, ["refresh", "submit"]),
-        (False, False, ["refresh", "submit"]),
+        (True, True, ["launcher", "refresh", "submit"]),
+        (False, False, ["launcher", "refresh", "submit"]),
     ],
 )
 async def test_the_lane_refuses_a_team_before_its_version_picks_refresh(
     monkeypatch: pytest.MonkeyPatch, team: bool, replayed: bool, order: list[str]
 ) -> None:
     """A refresh may fetch the release feed and commit, so an unready lane refuses
-    first; a team's replay and an ordinary launch still go through."""
+    first, before a task is read; a team's replay and an ordinary launch go through."""
     ran: list[str] = []
     seats = {"lead": {"harness": "codex", "provider_model_id": "openai/gpt-5"}}
     body = _body({"seats": seats}, harness_versions={"codex": "9.9.9"})
@@ -781,6 +781,12 @@ async def test_the_lane_refuses_a_team_before_its_version_picks_refresh(
         ran.append("submit")
         return "read"
 
+    async def launcher(*sent: Any) -> Any:
+        """Stand in for reading how the tasks start their agents."""
+        ran.append("launcher")
+        return sent[-1]
+
+    monkeypatch.setattr(router, "group_as_its_tasks_run", launcher)
     monkeypatch.setattr(router, "refresh_missing_picks", refresh)
     monkeypatch.setattr(router, "submit_group", submit)
     monkeypatch.setattr(router.ModelAdmission, "prime", AsyncMock())
@@ -1749,6 +1755,9 @@ async def test_a_lane_with_teams_admits_the_own_key_price_check(
 
     monkeypatch.setattr(router, "refresh_missing_picks", AsyncMock())
     monkeypatch.setattr(run_groups, "select_tasks", AsyncMock())
+    monkeypatch.setattr(
+        router, "group_as_its_tasks_run", AsyncMock(side_effect=lambda *sent: sent[-1])
+    )
     monkeypatch.setattr(router.ModelAdmission, "prime", prime)
     monkeypatch.setattr(router, "submit_group", AsyncMock(return_value="read"))
     session = MagicMock(scalar=AsyncMock(return_value=False))

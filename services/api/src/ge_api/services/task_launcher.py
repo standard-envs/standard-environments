@@ -45,9 +45,8 @@ async def _runs_its_package(storage: ObjectStorage, archive_digest: str | None) 
 
 def asks_for_its_team(run: JobSubmitRequest | RunGroupLaunchRequest) -> bool:
     """Whether a launch asks for a task's own team without saying how it starts."""
-    return run.start_sh is None and (
-        run.team_lineup is not None or run.agents == [TEAM_HARNESS]
-    )
+    team = run.team_lineup is not None or run.agents == [TEAM_HARNESS]
+    return team and run.start_sh is None
 
 
 async def job_as_its_task_runs(
