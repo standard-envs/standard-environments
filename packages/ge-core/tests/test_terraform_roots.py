@@ -1126,7 +1126,9 @@ def test_applied_gateway_template_reaches_success_status(
     assert target.read_text() == (
         f"GATEWAY_TEMPLATE_HASH={digest}\n" if template else ""
     )
-    env.update(line.split("=", 1) for line in target.read_text().splitlines())
+    for line in target.read_text().splitlines():
+        key, value = line.split("=", 1)
+        env[key] = value
     run = _steps()["Record the outcome"]["run"]
     for outcome in ("success", "failure"):
         subprocess.run(
