@@ -2,6 +2,13 @@
   by: "antigravity/sta-1763-refine-eval-polish"
   at: "2026-12-28T04:48:48.717611Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread docs-authoring.md:340-420 and trace-data.md:1295-1360 against refine-form.tsx:20-30,115-235, eval-form.tsx:48-80,290-320,400-565,610-711, eval-role-field.tsx:1-135, workflow-agent-field.tsx:30-90, refinement-client.ts:1768-1795, and tasks.json:104,127. Other sections outside this reread."
+  details: "Updated /refine guide for Start over and /eval guide for findings/worked-note counts beside Source and shared stage time-limit inheritance hint.\nRetraction: Retracted earlier stamp written before rereading edited tasks.json:104,127 uncut."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1763-refine-eval-polish"
+  at: "2026-12-28T04:49:52.203646Z"
+  kind: reread
+  status: pass
+  method: "Reread docs-authoring.md:340-420 and trace-data.md:1295-1360 against refine-form.tsx:20-30,115-235, eval-form.tsx:48-80,290-320,400-565,610-711, eval-role-field.tsx:1-135, workflow-agent-field.tsx:30-90, refinement-client.ts:1768-1795, and tasks.json:104,127 (read uncut after edit). Other sections outside this reread."
   details: "Updated /refine guide for Start over and /eval guide for findings/worked-note counts beside Source and shared stage time-limit inheritance hint."
