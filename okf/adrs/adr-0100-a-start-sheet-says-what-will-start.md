@@ -88,10 +88,10 @@ reader of its own.
 `GET /tasks/{task_id}/start-sheet` waits for one of the slots task pages are read in
 (`MAX_CONCURRENT_PROJECTIONS`), since a very large task takes seconds of processor time.
 
-The Launcher line says that an ordinary launch does not run `start.sh`, and that the
-person who added a team package version can run it from the task's page
-([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)). It does not say whether the
-reader is that person. A plain push sends no root `start.sh`, because Harbor's publishable
+The Launcher line says whether a launch runs the version's `start.sh`, by the same rule the
+launch follows ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)): that only the person
+who added the version can launch it, or how to set `launcher` where it does not run
+(`launcher_line`). It does not say whether the reader is that person. A plain push sends no root `start.sh`, because Harbor's publishable
 files leave it out. So `se` adds the line itself when a `start.sh` sits in or beside the
 pushed folder, and the server says it only for a package's `team/launcher/start.sh`.
 

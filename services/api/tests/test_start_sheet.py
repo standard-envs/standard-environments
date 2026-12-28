@@ -243,12 +243,11 @@ async def test_a_launcher_team_task_names_what_the_site_will_not_do(tmp_path) ->
     lines = await _sheet(_local_grader(tmp_path))
 
     (launcher,) = _under(lines, "Launcher")
-    assert launcher.text.startswith("An ordinary launch does not run `start.sh`.")
-    assert "environment/docker-compose.yaml" in launcher.fix
-    assert "[environment.healthcheck]" in launcher.fix
+    assert launcher.text.startswith("A launch runs this version's own `start.sh`")
+    assert launcher.fix is None
     (before,) = _under(lines, "Before the agents")
     assert before.text == "No start-up step is set ([environment.healthcheck])."
-    assert "`start.sh`" in before.fix and "[environment.healthcheck]" in before.fix
+    assert before.fix is None
     (refusal,) = [line for line in _under(lines, "Images") if line.fix]
     assert refusal.text.startswith(LEGACY) and "grader-env:0.4.8" in refusal.text
     assert "by digest" in refusal.fix and "grader-env:0.4.8" in refusal.fix
@@ -449,6 +448,24 @@ async def test_a_task_toml_harbor_cannot_read_is_a_line_not_an_error(tmp_path) -
     assert lines[0].text == "Harbor cannot read task.toml."
     assert "environment.cpus" in lines[0].fix
     assert [line.heading for line in lines] == ["Containers", "Launcher"]
+
+
+async def test_a_launcher_is_still_read_from_a_task_toml_harbor_refuses(
+    tmp_path,
+) -> None:
+    """A mistake elsewhere in the file does not hide that the script is what runs."""
+    _write(
+        tmp_path,
+        {
+            "task.toml": "[environment]\ncpus = 'many'\n"
+            "[metadata.ge]\nlauncher = 'package'\n",
+            "team/launcher/start.sh": "",
+        },
+    )
+
+    (launcher,) = _under(await _sheet(tmp_path), "Launcher")
+
+    assert launcher.text.startswith("A launch runs this version's own `start.sh`")
 
 
 def _token(*, default: bool = False) -> SimpleNamespace:

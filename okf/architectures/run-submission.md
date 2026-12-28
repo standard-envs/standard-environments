@@ -6223,6 +6223,12 @@ A seat whose binding says a saved key paid never does: without that key the retr
 
 ### A launch from the package's own start.sh (2026-12-24)
 
+A version's `task_launcher` says whether its `start.sh` starts the agents (ADR-0098). When it
+does, `POST /jobs` and `POST /run-groups` turn a request for its team that names no `start_sh`
+into the launch below, on `gcpbatch` when the job names no sandbox (`services/task_launcher.py`,
+2026-12-28). A group whose tasks do not all start their own is refused, naming those that do.
+Run again and Retry repeat the launch they were given.
+
 `POST /jobs` with `start_sh: {"args": [...], "env": {...}}` runs the version's own launcher
 ([ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md)). The request must name
 a stored task and `agents: ["team-harness"]`, and may add only `sandbox`,
@@ -6266,12 +6272,14 @@ no `machine_type` stores `e2-custom-8-16384`, or a larger type when the sizes th
 declares already take more (`_start_sh_machine`), and one that names no `disk_gb` stores
 100, or the deployment's default when that is larger. A GPU task stores no machine type. The worker's own Compose check (`_require_job_compose`) skips one graded in place. A regrade drops the key and the agent name, so it never starts the launcher. For a run graded in place it admits the task as a fresh ordinary run would be, which gives the grader its images. Such a
 job has no lineup row, so `runs_team` does not count it as a team run; its trials name
-`team-harness` and read as a team's. The task page offers this launch to the person who
-added the version and names no machine, so it takes the defaults above; no other page
-does. The Import from GitHub guide describes the page and the request.
+`team-harness` and read as a team's. The task page, a private benchmark and a Tasks
+selection offer this launch to the person who added the version and name no machine, so it takes
+the defaults above. The Import from GitHub guide describes the page and the request.
 
 `resolve_start_sh_launch` runs after sandbox admission. It uses `start_sh_picks`
-when the request includes a `team_lineup`, then passes the resulting launch to
+when the request includes a `team_lineup`, fills the package's `LANE_PROXY` and
+`LANE_PROXY_KEY` when it has live lines for both and the launch gives neither: from the CLI proxy
+picked for an agent, else a private one saved by the launcher (`with_team_proxy`), then passes the resulting launch to
 `start_sh_grading` before the job stores the launch and sandbox.
 
 For `POST /run-groups`, `run.start_sh` maps every selected task version to its

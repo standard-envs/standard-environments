@@ -96,8 +96,11 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
 - Recheck readiness in Set up a run refreshes the lane picker on both task and draft workbenches.
 - **Run the package's start.sh (`/tasks/{id}`, STA-1585)**: `StartShSetup` (`components/start-sh-setup.tsx`) sits over
   Set up a run and the team lineup. It asks `GET /tasks/{id}/start-env` only when the viewer added the version, and
-  shows its checkbox, off by default, only when that answers; a 404 leaves the page as it was. Turned on, it shows a
-  form with one row per `.env` name (a saved login or a typed value, the commented names folded, and an added name), and
+  shows its form when that answers, which it does only for a version launched by its `start.sh` (ADR-0098, STA-1736); a
+  404 leaves the page as it was. There is no option to switch. A team version waits for the answer. The form has one row
+  (a saved login or a typed value) for each `.env.example` name on a live line that nothing else fills. The team's
+  proxy never has one, since the launch takes it from the agents' picks or the vault. A commented name has none until it is added under
+  Advanced, which is closed and also holds Pass exact arguments. While the form shows,
   the header's Run is disabled so it cannot start an agent beside it. A task with a team keeps its one team panel
   (`TeamSetup`) over the form, which takes the place of the team lane and Launch controls.
   Show details, the trial count and Download TOML go too. A task with no team shows the form in place of the agent and lane
@@ -125,12 +128,20 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   team; clearing exact arguments or the verifier `.env` input restores ordinary mode without
   sending hidden judge names. Either way the judge picker fills its own names (`judgeNames`),
   so the form does not ask for them, and its value wins over the same name added by hand. A refused start keeps the form and what was filled
-  in. Switching the option loses nothing picked or typed. An edit made in the panel while it is on changes that agent
+  in. An edit made in the panel changes that agent
   alone (`editedChoices`), so another agent keeps a pick start.sh cannot take for an ordinary run. When the team cannot
   be read, the form stays under Retry team setup, without the panel's agents, and with the judge picker when the site
   grades. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the API runs a
   stored version's launcher only.
+- **Run the package's start.sh (My Benchmarks and a Tasks selection, STA-1736)**: `BenchmarkTeamSetup`
+  (`components/benchmark-team-setup.tsx`) gives each selected team package the viewer added its own `StartShSetup` over that
+  version's team panel. Rounds and Max concurrent trials sit above it. Run start.sh sends
+  `POST /run-groups` for that one version with `run.start_sh`, its named lineup and `max_retries: 0`, and shows the group's
+  link. An unchanged request that failed goes again under its first key. Other team tasks keep the shared team lineup. Ordinary tasks selected beside a package are left out, with the
+  existing notice. A prompt comparison names no source and offers no package setup.
 - **What the team panel leaves out for a start.sh run** (`lib/start-sh-picks.ts`; `gcpbatch`, the one lane that runs it):
+  every harness that no agent of the package's roster uses (`TeamSeatPicker`'s `harnesses`, STA-1736), since the package
+  starts its agents itself;
   an agent nobody changed shows the package's CLI, model and effort, and Task default as its login. A changed one keeps
   Task default until a login is picked, also when several fit and an ordinary card would ask for one, and names an effort
   only once one is picked. Its effort list says what leaving it alone means (`startShRow`): Task default, with the

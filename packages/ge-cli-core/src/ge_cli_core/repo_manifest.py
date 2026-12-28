@@ -8,9 +8,9 @@ import json
 import re
 import shutil
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, cast
 
 from pydantic import (
     AfterValidator,
@@ -179,15 +179,52 @@ class Scan(BaseModel):
 
 
 LAUNCHER = "team/launcher"
-#: The start sheet's launcher line, said by the server and by `se` for a file not sent.
-LAUNCHER_LINE = {
-    "heading": "Launcher",
-    "text": "An ordinary launch does not run `start.sh`. In a team package, the person "
-    "who added the version can run it from the task's page.",
-    "fix": "For an ordinary launch, put the containers it starts in "
-    "environment/docker-compose.yaml and its preparation in "
-    "[environment.healthcheck].",
-}
+#: Who starts a task's agents: Harbor its one, the platform the roster, or the
+#: package's own start.sh.
+Launcher = Literal["agent", "team", "package"]
+#: The `[metadata.ge]` key; a version without it runs as what it holds says.
+LAUNCHER_KEY = "launcher"
+#: The tag of a version with no team whose `start.sh` starts its agent.
+PACKAGE_TAG = "start-sh"
+#: The heading of the start sheet's line on a `start.sh`.
+LAUNCHER_HEADING = "Launcher"
+
+
+def has_team(raw: Mapping[str, Any]) -> bool:
+    """Discover a team by its frozen roster in task.toml."""
+    metadata = raw.get("metadata")
+    team = metadata.get("team") if isinstance(metadata, dict) else None
+    return isinstance(team, dict) and bool(team.get("members"))
+
+
+def task_launcher(raw: Mapping[str, Any], *, holds_start_sh: bool) -> Launcher:
+    """The launcher a parsed task.toml names, else the one its files call for: a team
+    with a start.sh runs that, and the platform starts a team without one."""
+    metadata = raw.get("metadata")
+    table = metadata.get("ge") if isinstance(metadata, Mapping) else None
+    named = table.get(LAUNCHER_KEY) if isinstance(table, Mapping) else None
+    if named in ("agent", "team", "package"):
+        return cast(Launcher, named)
+    if not has_team(raw):
+        return "agent"
+    return "package" if holds_start_sh else "team"
+
+
+def launcher_line(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """The start sheet's line for a task beside a `start.sh`, said by the server and by
+    `se` for a file not sent."""
+    if task_launcher(raw, holds_start_sh=True) == "package":
+        text = (
+            "A launch runs this version's own `start.sh`, which starts the agents. "
+            "Only the person who added the version can launch it."
+        )
+        return {"heading": LAUNCHER_HEADING, "text": text, "fix": None}
+    return {
+        "heading": LAUNCHER_HEADING,
+        "text": "A launch does not run `start.sh`.",
+        "fix": f'To run it, set `{LAUNCHER_KEY} = "package"` under [metadata.ge] in '
+        "task.toml, and push the folder that holds `start.sh` and `task/`.",
+    }
 
 
 def authored_package_task(task: bytes) -> bytes:

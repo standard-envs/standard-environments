@@ -23,6 +23,7 @@ from ge_core.ports.identity import Principal, Role
 OPENAI = CredentialProvider.OPENAI
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 START = "team/launcher/start.sh"
+PACKAGE = b'\n[metadata.ge]\nlauncher = "package"\n'
 
 
 class PageSession(Vault):
@@ -44,10 +45,13 @@ class PageSession(Vault):
         self.closed = True
 
 
-async def _version(storage: Any, files: dict[str, bytes]) -> Task:
-    """A stored version holding *files*, added by `owner`."""
+async def _version(
+    storage: Any, files: dict[str, bytes], launcher: bytes = PACKAGE
+) -> Task:
+    """A stored version holding *files*, added by `owner` and run by *launcher*."""
     entries = []
-    for path, data in sorted({"task.toml": b"", **files}.items()):
+    files = files | {"task.toml": files.get("task.toml", b"") + launcher}
+    for path, data in sorted(files.items()):
         blob = await storage.put_bytes(data)
         entries.append(LayerEntry(path=path, digest=blob.digest, size=blob.size_bytes))
     manifest = await storage.put_bytes(encode_layer_manifest(tuple(entries)))
@@ -68,6 +72,33 @@ async def _ask(
         None,
     )
     return answer.model_dump(mode="json")
+
+
+@pytest.mark.anyio
+async def test_the_page_never_asks_for_the_teams_proxy(bundle_storage: Any) -> None:
+    """It is in the person's vault, so its address, key and file have no row."""
+    example = b"LANE_PROXY=\nLANE_PROXY_KEY=\nLANE_PROXY_ENV_FILE=\nOTHER=\n"
+    task = await _version(
+        bundle_storage, {START: b"#!/bin/sh\n", ".env.example": example}
+    )
+    proxy = stored_key(OPENAI, CredentialKind.API_PROXY, secret_ref="vault-proxy")
+    asked = []
+    for rows in ([proxy], []):
+        answer = await _ask(PageSession(task, *rows), bundle_storage)
+        asked.append([row["name"] for row in answer["names"]])
+    assert asked == [["OTHER"], ["OTHER"]]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("launcher", [b"", b'[metadata.ge]\nlauncher = "team"\n'])
+async def test_a_version_its_script_does_not_launch_has_no_form(
+    bundle_storage: Any, launcher: bytes
+) -> None:
+    """A script beside one agent, or a team the platform starts, is not offered."""
+    task = await _version(bundle_storage, {START: b"#!/bin/sh\n"}, launcher)
+    with pytest.raises(HTTPException) as refused:
+        await _ask(PageSession(task), bundle_storage)
+    assert refused.value.status_code == 404
 
 
 @pytest.mark.anyio

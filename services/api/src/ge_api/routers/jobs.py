@@ -29,6 +29,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Response, status
+from pydantic import ValidationError
 
 from ge_api.async_tasks import await_without_cancelling
 from ge_api.db.tables import (
@@ -117,6 +118,7 @@ from ge_api.services.skill_overlays import (
     launch_overlay_record,
 )
 from ge_api.services.task_access import QueryViewer, runnable_to, visible_to
+from ge_api.services.task_launcher import asks_for_its_team, job_as_its_task_runs
 from ge_api.services.team_submission import (
     ChildSandbox,
     TeamLaunch,
@@ -353,6 +355,19 @@ async def create_job(
         lane = body.sandbox.provider if body.sandbox else runner.environment.value
         if refusal := team_lane_refusal(lane):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
+    # Read again below, after the price refresh may commit; a stored version's files
+    # never change, so both reads see the same launcher.
+    if asks_for_its_team(body) and body.task_id is not None:
+        own = await _submitted_subject(session, principal, body)
+        try:
+            body = await job_as_its_task_runs(
+                services.storage, body, own.archive_digest
+            )
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=exc.errors()[0]["msg"],
+            ) from exc
     # Review finding shown invalid (2026-12-07): authenticated roster reads can
     # already refresh a pick; launch refresh must finish before any locks or writes.
     await refresh_missing_picks(

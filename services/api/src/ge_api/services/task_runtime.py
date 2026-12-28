@@ -12,6 +12,7 @@ from harbor.models.task.config import TaskConfig
 from pydantic import ValidationError
 
 from ge_cli_core.harbor.task_instruction import resolve_instruction_path
+from ge_cli_core.repo_manifest import has_team
 from ge_core.bundle import COMPOSE_FILENAMES, COMPOSE_FILES
 from ge_core.gcp_batch.shape import declared_task
 from ge_core.harbor.image_sources import (
@@ -331,13 +332,6 @@ def _image_references(
     return tuple(references)
 
 
-def _has_team(raw: Mapping[str, Any]) -> bool:
-    """Discover a team by its frozen roster in task.toml."""
-    metadata = raw.get("metadata")
-    team = metadata.get("team") if isinstance(metadata, dict) else None
-    return isinstance(team, dict) and bool(team.get("members"))
-
-
 def inspect_task_runtime(
     root: TaskPath, *, references: tuple[str, ...] | None = None
 ) -> TaskRuntimeRequirements:
@@ -347,7 +341,7 @@ def inspect_task_runtime(
     return TaskRuntimeRequirements(
         verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
-        has_team=_has_team(raw),
+        has_team=has_team(raw),
         image_references=(
             inspect_image_references(root, raw) if references is None else references
         ),
@@ -402,7 +396,7 @@ def inspect_task_runtime_files(
     return TaskRuntimeRequirements(
         verifier_environment_mode=verifier_environment_mode(raw),
         has_explicit_steps=bool(raw.get("steps")),
-        has_team=_has_team(raw),
+        has_team=has_team(raw),
         image_references=image_references(raw, dockerfiles, compose_files),
         image_policy=image_policy(raw),
     )

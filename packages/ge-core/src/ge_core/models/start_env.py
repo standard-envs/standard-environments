@@ -17,6 +17,7 @@ from ge_cli_core.scrubber import has_credential_shape, without_stray_whitespace
 __all__ = [
     "ENV_EXAMPLES",
     "JUDGE_ENV_PREFIX",
+    "TEAM_PROXY_NAMES",
     "DeclaredName",
     "LoginPart",
     "PlainValue",
@@ -39,6 +40,10 @@ ENV_EXAMPLES = (
 
 #: What starts each name the package's judge reads its login from.
 JUDGE_ENV_PREFIX = "JUDGE_ENV_"
+
+#: Where a package reads the one CLI proxy its whole team uses: its address and its key.
+#: The launch fills them, so no form asks for a name that starts with the first.
+TEAM_PROXY_NAMES = ("LANE_PROXY", "LANE_PROXY_KEY")
 
 #: What of a saved login a name takes: its key or token, or a proxy's address.
 LoginPart = Literal["key", "address"]

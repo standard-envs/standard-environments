@@ -63,12 +63,13 @@ import { fetchTrialTraces, taskLogOf, tracesQueryKey } from "@/data/trial-stream
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 import type { RunLaunchRequest } from "@/data/run-setup";
+import { startEnvQuery } from "@/data/start-env-query";
 import { useIdentity } from "@/lib/identity";
 import { useMarkContent } from "@/lib/page-reads";
 import { useRestoreFocus } from "@/lib/modal-focus";
 import { displayModelName } from "@/lib/self-hosted";
 import type { TaskSection } from "@/lib/task-links";
-import { isTeamRun } from "@/lib/team-run";
+import { isTeamRun, mayRunStartSh } from "@/lib/team-run";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { STAGE_TONE, STATUS_TONE, stageTone } from "@/app/(app)/runs/stage-tone";
@@ -286,9 +287,10 @@ export function Workbench({
     setConfiguring(false);
     start();
   }, [start, taskRunRefusal]);
-  // The version whose own start.sh the setup is on, so the header's Run cannot start an agent beside it.
-  const [startShTask, setStartShTask] = useState<string | null>(null);
-  const startShPicked = showRunSetup && startShTask === taskId;
+  // A version that runs its own start.sh is started from its form, so the header's Run cannot start an agent beside it.
+  // While a team's answer is read no agent can be picked, which keeps Run off as well.
+  const startEnv = useQuery({ ...startEnvQuery(taskId, identity.userId), enabled: task?.contributorId === identity.userId });
+  const runsStartSh = showRunSetup && Boolean(startEnv.data);
   // The run whose open live log has a line, so its reader has a place to keep when the run fails.
   const [loggedJob, setLoggedJob] = useState<string>();
   const markLogged = useCallback(() => setLoggedJob(run.job?.id), [run.job?.id]);
@@ -317,7 +319,6 @@ export function Workbench({
   /** Start a team or the version's own start.sh; a refused start leaves the setup and its picks open. */
   const startTask = useCallback(async (request: RunLaunchRequest) => {
     await launch(request);
-    setStartShTask(null);
     setConfiguring(false);
   }, [launch]);
 
@@ -519,7 +520,7 @@ export function Workbench({
           onClick={startRun}
           disabled={
             runBlocked ||
-            startShPicked ||
+            runsStartSh ||
             selectedTargets.length === 0 ||
             Boolean(targetRefusal)
           }
@@ -811,8 +812,7 @@ export function Workbench({
               taskId={task.id}
               contributorId={task.contributorId}
               devUserId={identity.userId}
-              on={startShPicked}
-              onToggle={(on) => setStartShTask(on ? taskId : null)}
+              team={mayRunStartSh(task.tags)}
               start={startTask}
               disabled={runBlocked}
               refusal={taskRunRefusal ?? run.unavailableReason}

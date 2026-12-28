@@ -18,8 +18,10 @@ import { gatewayLoginGoesTo, loginGoesTo, startShRow } from "@/lib/start-sh-pick
 
 /** Offer one ordinary harness card or a credential for the authored command. */
 export function TeamSeatPicker({ user, credentials: saved, credentialOptions, endpoints, vaultError, pick, change,
-  seat, defaultDescription, effort, resolvedId, offer }: {
+  seat, defaultDescription, effort, resolvedId, offer, harnesses }: {
   seat: Seat; defaultDescription: string; effort?: string; resolvedId?: string | null; offer?: StartEnvOptions;
+  /** The only harnesses to offer; every one when absent. */
+  harnesses?: readonly string[];
   credentials?: readonly Credential[]; credentialOptions?: readonly CredentialOption[];
   endpoints?: readonly ModelEndpoint[]; vaultError: boolean;
   user: string; pick?: SeatPick; change: (next?: SeatPick) => void;
@@ -30,7 +32,7 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
   const credentialId = pick?.credentialId ?? resolvedId ?? "";
   const agents = usePickerRoster(user, targets);
   const catalog = useAgentCatalog(user);
-  const options = selectorVerdictsWithCatalog(agents, catalog.data?.items);
+  const options = selectorVerdictsWithCatalog(agents, catalog.data?.items).filter(({ name }) => !harnesses || harnesses.includes(name));
   const credentials = offer
     ? saved?.filter(({ id }) => loginGoesTo(offer.agent_logins, id, authored ? seat.cli : targets[0]?.harness) ||
       (authored && gatewayLoginGoesTo(offer, seat.name, id, seat.cli)))

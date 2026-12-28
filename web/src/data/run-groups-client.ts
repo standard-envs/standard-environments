@@ -1,5 +1,6 @@
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
 import { z } from "zod";
+import type { startShBody } from "./start-env-client";
 import type { CredentialSource, JudgeSelectors, LaunchOptions } from "@/contracts";
 
 import {
@@ -787,6 +788,8 @@ export interface SubmitRunGroupInput {
     /** Uploaded skills every child injects in place of the image's own. */
     readonly skillOverlayId?: string;
     readonly useActiveSkill?: boolean;
+    /** Task version id -> how its own start.sh runs; it names every selected version or none. */
+    readonly startSh?: Readonly<Record<string, NonNullable<ReturnType<typeof startShBody>>>>;
     /** Member task id -> the caller's draft revision that runs in its slot instead. */
     readonly taskDrafts?: Readonly<
       Record<string, { readonly draftId: string; readonly expectedRevisionId: string }>
@@ -1269,6 +1272,7 @@ export function runBody(run: SubmitRunGroupInput["run"]) {
         }
       : {}),
     ...(run.teamLineup ? { team_lineup: run.teamLineup } : {}),
+    ...(run.startSh ? { start_sh: run.startSh } : {}),
     ...(run.profileCredentials ? { profile_credentials: run.profileCredentials } : {}),
     ...(run.gateway ? { gateway: run.gateway } : {}),
     n_attempts: run.nAttempts,

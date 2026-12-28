@@ -56,6 +56,57 @@ Each team plan reports whether the stored manifest lists a file at
 `team/launcher/start.sh`. The task version determines this independently of
 the roster. The existing contributor check still governs script execution.
 
+### The task names its launcher (2026-12-28, STA-1736)
+
+A version says who starts its agents, and every launch follows it:
+
+```toml
+[metadata.ge]
+launcher = "package"
+```
+
+| Value | Who starts the agents |
+|---|---|
+| `agent` | Harbor starts the one agent picked at launch. |
+| `team` | We start each member of the roster. |
+| `package` | The version's own `start.sh` does. |
+
+Without the key, or with another value, a team that holds a `start.sh` is `package`, a team
+that holds none is `team`, and any other task is `agent` (`task_launcher`,
+`ge_cli_core/repo_manifest.py`). The key is in `task.toml` because that file is stored with
+each version. `se.toml` only says how a repository is imported.
+
+The API decides, so no page, client or saved request can pick the wrong launcher.
+`POST /jobs` and `POST /run-groups` turn a request for the version's own team into its
+`start_sh` run, with its picks and default arguments (`services/task_launcher.py`). A request
+that already names `start_sh` is unchanged, whatever the key says. Run again and Retry repeat
+the launch they were given. Campaigns and comparisons take no team. A group that mixes `package` tasks with others is
+refused, naming the tasks to launch apart. The pages have no option to switch: they show the
+`start.sh` form when `GET /tasks/{id}/start-env` answers, which it does only for `package`.
+A benchmark page
+reads that answer only for versions tagged `team-harness`, or `start-sh`, which indexing gives a
+`package` version with no team (`bundles.py`). The contributor rule stands, and anyone else gets its reason. `se task team-run` follows the
+same rule.
+
+### The site fills what it already knows (2026-12-28, STA-1736)
+
+A package's `.env.example` is written for its author's own machine, so listing every line of it
+asked again for logins and models the pickers above had just taken. The form now asks only for a
+name that has a live line and that nothing else fills.
+
+- **The team's proxy.** A package with live lines for `LANE_PROXY` and `LANE_PROXY_KEY` gets the
+  proxy the launch picked for an agent, else one saved in the launcher's vault, a default before
+  the newest (`team_proxy_env`, `services/start_env.py`). It happens in `resolve_start_sh_launch`, so the pages,
+  `se task team-run`, groups and the API all get it. A launch that gives either name keeps what
+  it gave.
+- **Only a proxy on a private network is used unpicked.** Its pass is signed for that run and ends
+  with it (`proxy_key`). A public proxy goes out as its own key, so it is used only when the
+  launch gave it to an agent.
+- **No name that starts with `LANE_PROXY` has a row.** The proxy is already in the vault.
+- **Commented names** have no row. **Advanced** can still add one by hand.
+- **Not covered.** The two Rex evals need a proxy for Open Code Review even when every agent has a
+  key of its own, so a person with no saved proxy cannot run them yet.
+
 After contributor and sandbox admission, `resolve_start_sh_launch` resolves any
 named lineup picks and the final grading placement before the job is written.
 

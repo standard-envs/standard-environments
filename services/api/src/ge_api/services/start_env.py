@@ -6,7 +6,7 @@ import asyncio
 import logging
 import tomllib
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from fnmatch import fnmatchcase
 from typing import Any
 from urllib.parse import urlsplit
@@ -43,7 +43,7 @@ from ge_cli_core.models.job_env import (
     with_default_judge_effort,
 )
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS, ModelSurface
-from ge_cli_core.repo_manifest import LAUNCHER
+from ge_cli_core.repo_manifest import LAUNCHER, task_launcher
 from ge_cli_core.team import workflow
 from ge_core.adapters.litellm_proxy import (
     LiteLlmProxyContractError,
@@ -79,6 +79,7 @@ from ge_core.models.credential import (
 from ge_core.models.start_env import (
     ENV_EXAMPLES,
     JUDGE_ENV_PREFIX,
+    TEAM_PROXY_NAMES,
     declared_names,
     seat_login_names,
 )
@@ -186,6 +187,68 @@ def declared_gateway_seats(files: Mapping[str, bytes]) -> list[str]:
         if distinct[seat_login_names(name)] == 1
         and names.issuperset(seat_login_names(name))
     ]
+
+
+async def runnable_logins(session: AsyncSession, user_id: str) -> list[UserCredential]:
+    """The saved logins of *user_id* that can fill a name now."""
+    return [
+        credential
+        for credential in await list_credentials(session, user_id=user_id)
+        if credential_health(credential) in RUNNABLE_HEALTH and login_parts(credential)
+    ]
+
+
+def team_proxy_env(
+    files: Mapping[str, bytes],
+    keys: Sequence[UserCredential],
+    picked: Collection[UUID] = (),
+) -> dict[str, Any]:
+    """The team's proxy for a package with live lines for both its names: one of *keys*
+    *picked* for an agent, else a private one, a default before the newest."""
+    example = b"\n".join(files[path] for path in ENV_EXAMPLES if path in files)
+    names = declared_names(example.decode("utf-8", "replace"))
+    live = {name.name for name in names if not name.optional}
+    # `proxy_key` signs a private proxy's pass for this run alone. A public one goes out
+    # as its own key, so nobody's script gets it unless they picked it.
+    proxies = sorted(
+        (
+            key
+            for key in keys
+            if key.kind is CredentialKind.API_PROXY
+            and (key.tailnet_id or key.credential_id in picked)
+        ),
+        key=lambda key: (key.credential_id not in picked, not key.is_default),
+    )
+    if not proxies or not live.issuperset(TEAM_PROXY_NAMES):
+        return {}
+    chosen = proxies[0]
+    saved = {"credential": str(chosen.credential_id)}
+    return {
+        name: saved | {"part": part}
+        for name, part in zip(TEAM_PROXY_NAMES, ("address", "key"), strict=True)
+    }
+
+
+async def with_team_proxy(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    task: Task,
+    env: dict[str, Any],
+    user_id: str,
+    picked: Collection[UUID],
+) -> dict[str, Any]:
+    """*env* with the team's proxy, unless the launch already gave either name; *picked*
+    are the logins it chose for its agents."""
+    if not env.keys().isdisjoint(TEAM_PROXY_NAMES):
+        return env
+    keys = await runnable_logins(session, user_id)
+    if not any(key.kind is CredentialKind.API_PROXY for key in keys):
+        return env
+    with task_storage_reachable(storage):
+        files = await read_bundle_files(
+            storage, task.archive_digest or "", ENV_EXAMPLES
+        )
+    return env | team_proxy_env(files, keys, picked)
 
 
 def judge_login_env(key: UserCredential) -> dict[str, Any] | None:
@@ -356,6 +419,16 @@ async def _can_site_grade(
     return not bool(kwargs.get(GRADED_IN_PLACE))
 
 
+def _runs_start_sh(task_toml: bytes) -> bool:
+    """Whether a version that holds a start.sh is launched by it. One whose task.toml
+    cannot be read keeps its form, and the launch says what is wrong."""
+    try:
+        raw = tomllib.loads(task_toml.decode())
+    except ValueError:
+        return True
+    return task_launcher(raw, holds_start_sh=True) == "package"
+
+
 async def read_start_env(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -378,11 +451,7 @@ async def read_start_env(
     ):
         raise TaskTreeNotFound(f"no start.sh to run for task {task_id}")
     digest = task.archive_digest
-    keys = [
-        credential
-        for credential in await list_credentials(session, user_id=principal.user_id)
-        if credential_health(credential) in RUNNABLE_HEALTH and login_parts(credential)
-    ]
+    keys = await runnable_logins(session, principal.user_id)
     await session.close()
     try:
         with task_storage_reachable(storage):
@@ -399,10 +468,10 @@ async def read_start_env(
         TooLarge,
     ) as exc:
         raise TaskTreeUnavailable("task bundle is unavailable") from exc
-    if START_SH_PATH not in files:
+    raw_toml = files.get(_TASK, b"")
+    if START_SH_PATH not in files or not _runs_start_sh(raw_toml):
         raise TaskTreeNotFound(f"no start.sh to run for task {task_id}")
     example = b"\n".join(files[path] for path in ENV_EXAMPLES if path in files)
-    raw_toml = files.get(_TASK, b"")
     gateway_seats = (
         declared_gateway_seats(files)
         if gateway_available and launcher_gateway_origin(settings)
@@ -421,6 +490,7 @@ async def read_start_env(
         names=[
             StartEnvNameRead(name=declared.name, optional=declared.optional)
             for declared in declared_names(example.decode("utf-8", "replace"))
+            if not declared.name.startswith(TEAM_PROXY_NAMES[0])
         ],
         logins=[
             StartEnvLoginRead(
