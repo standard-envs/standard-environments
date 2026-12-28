@@ -1,0 +1,59 @@
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T22:45:17.546391Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against web/src/lib/analytics-consent.ts, analytics-settings.ts, tag-manager.ts and web/src/components/analytics-consent.tsx at this branch, and against the recorded container probes of 2026-12-28."
+  details: "New ADR for the shared analytics choice (STA-1808)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T22:45:19.436762Z"
+  kind: reread
+  status: pass
+  method: "Read only the added text: docs-authoring's Getting started sentence against docs_seed/getting-started.json, the TM-34 sentence and the GE_WEB_GTM_ID table row against analytics-settings.ts and tag-manager.ts. The rest of each note was not reread."
+  details: "Names the consent bar, its guide section, its setting and the container's script access (STA-1808)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T22:45:19.436762Z"
+  kind: reread
+  status: pass
+  method: "Read only the added text: docs-authoring's Getting started sentence against docs_seed/getting-started.json, the TM-34 sentence and the GE_WEB_GTM_ID table row against analytics-settings.ts and tag-manager.ts. The rest of each note was not reread."
+  details: "Names the consent bar, its guide section, its setting and the container's script access (STA-1808)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T22:45:19.436762Z"
+  kind: reread
+  status: pass
+  method: "Read only the added text: docs-authoring's Getting started sentence against docs_seed/getting-started.json, the TM-34 sentence and the GE_WEB_GTM_ID table row against analytics-settings.ts and tag-manager.ts. The rest of each note was not reread."
+  details: "Names the consent bar, its guide section, its setting and the container's script access (STA-1808)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T22:45:21.014815Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because infra/main-vm/env.example or settings-surface.tsx changed. Searched each for GE_WEB_, consent and tag manager: one match, task-qa.md:186 about GE_WEB_OPEN_SIGN_UP, unchanged. The rest of each note was not read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T22:45:21.014815Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because infra/main-vm/env.example or settings-surface.tsx changed. Searched each for GE_WEB_, consent and tag manager: one match, task-qa.md:186 about GE_WEB_OPEN_SIGN_UP, unchanged. The rest of each note was not read."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T22:45:21.014815Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because infra/main-vm/env.example or settings-surface.tsx changed. Searched each for GE_WEB_, consent and tag manager: one match, task-qa.md:186 about GE_WEB_OPEN_SIGN_UP, unchanged. The rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T22:45:21.014815Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because infra/main-vm/env.example or settings-surface.tsx changed. Searched each for GE_WEB_, consent and tag manager: one match, task-qa.md:186 about GE_WEB_OPEN_SIGN_UP, unchanged. The rest of each note was not read."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T22:49:10.904180Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed Consequences lines on where the bar floats against makeRoomFor in web/src/components/analytics-consent.tsx and the data-consent-bar rules in web/src/app/globals.css. The rest of the note was read whole for this branch's earlier record."
+  details: "The bar leaves every control reachable (STA-1808)."

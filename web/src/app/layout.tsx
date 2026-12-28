@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 
+import { AnalyticsConsentProvider } from "@/components/analytics-consent";
 import { Providers } from "@/components/providers";
+import { analyticsSettings } from "@/lib/analytics-settings";
 import { authConfiguration } from "@/lib/auth-config";
 import { SITE_DESCRIPTION, SITE_NAME } from "@/lib/site";
 
@@ -42,7 +44,9 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="antialiased">
-        <Providers>{children}</Providers>
+        <AnalyticsConsentProvider settings={analyticsSettings()}>
+          <Providers>{children}</Providers>
+        </AnalyticsConsentProvider>
       </body>
     </html>
   );

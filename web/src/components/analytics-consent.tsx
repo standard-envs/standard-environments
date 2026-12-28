@@ -1,0 +1,159 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+
+import { ConsentRobot } from "@/components/consent-robot";
+import { Button } from "@/components/ui/button";
+import { clearTrackerCookies, onConsentChange, readConsent, trackingAllowed, writeConsent, type ConsentChoice } from "@/lib/analytics-consent";
+import type { AnalyticsSettings } from "@/lib/analytics-settings";
+import { SITE_ANALYTICS_URL } from "@/lib/site";
+import { fullLoadHref, isPublicGuide, loadTagManager, stopTagManager, tagManagerLoaded } from "@/lib/tag-manager";
+import { cn } from "@/lib/utils";
+
+interface AnalyticsConsent {
+  /** Whether this deployment has any analytics to ask about. */
+  readonly enabled: boolean;
+  /** The stored choice; null before one is made, undefined until the browser has read it. */
+  readonly choice: ConsentChoice | null | undefined;
+  /** Open the bar again. */
+  readonly reopen: () => void;
+}
+
+const ConsentContext = createContext<AnalyticsConsent>({ enabled: false, choice: undefined, reopen: () => undefined });
+
+/** The visitor's analytics choice, for a tracker to follow and a link to change. */
+export function useAnalyticsConsent(): AnalyticsConsent {
+  return useContext(ConsentContext);
+}
+
+/** Ask for the choice on every page, and run Tag Manager on the public guides after Allow. */
+export function AnalyticsConsentProvider({ settings, children }: { settings: AnalyticsSettings; children: ReactNode }) {
+  const enabled = Object.values(settings).some(Boolean);
+  const choice = useSyncExternalStore(onConsentChange, () => readConsent(), () => undefined);
+  const [reopened, setReopened] = useState(false);
+  const opener = useRef<Element | null>(null);
+  const reopen = useCallback(/** Remember what opened the bar, so closing it returns focus there. */ () => {
+    opener.current = document.activeElement;
+    setReopened(true);
+  }, []);
+  /** Save the choice and close the bar. */
+  const choose = (next: ConsentChoice) => {
+    // Before the cookies go, since a cookie names the property to switch off.
+    if (next !== "allow") stopTagManager();
+    writeConsent(next);
+    setReopened(false);
+    if (opener.current instanceof HTMLElement) opener.current.focus();
+    opener.current = null;
+  };
+  // The other site cannot remove this host's cookies, and Google can write one back as its page closes.
+  useEffect(() => { if (enabled && choice === "deny") clearTrackerCookies(); }, [enabled, choice]);
+  useGuideTagManager(settings.gtmId, choice);
+  return (
+    <ConsentContext value={{ enabled, choice, reopen }}>
+      {children}
+      {enabled && (choice === null || (reopened && choice !== undefined)) && <ConsentBar focused={reopened} onChoose={choose} />}
+    </ConsentContext>
+  );
+}
+
+/**
+ * Load the container only in a document that opened on a public guide, and leave that document by a
+ * full page load, so Google never shares one with a signed-in page.
+ */
+function useGuideTagManager(id: string | null, choice: ConsentChoice | null | undefined): void {
+  const pathname = usePathname();
+  const [openedOnGuide] = useState(/** Fix the answer when the document opens. */ () => isPublicGuide(pathname));
+  useEffect(/** Follow the choice and the page for as long as the document lives. */ () => {
+    if (!id || !openedOnGuide) return;
+    if (choice !== "allow" || !isPublicGuide(pathname)) {
+      if (!tagManagerLoaded()) return;
+      stopTagManager();
+      window.location.reload();
+      return;
+    }
+    if (!trackingAllowed()) return;
+    loadTagManager(id);
+    /** Replace a client navigation with a page load, before the router sees the click. */
+    const onClick = (event: MouseEvent) => {
+      const href = fullLoadHref(event);
+      if (href === null) return;
+      event.preventDefault();
+      window.location.assign(href);
+    };
+    document.addEventListener("click", onClick, { capture: true });
+    return /** Stop following clicks. */ () => document.removeEventListener("click", onClick, { capture: true });
+  }, [id, openedOnGuide, choice, pathname]);
+}
+
+/**
+ * Tell the page's styles how tall the bar is, and give a pane that scrolls under it room at its end, so its
+ * last controls scroll clear; nothing on screen moves. Returns the undo.
+ */
+function makeRoomFor(card: HTMLElement): () => void {
+  const root = document.documentElement;
+  const padded = new Map<HTMLElement, string>();
+  root.dataset.consentBar = "";
+  const sizes = new ResizeObserver(/** Follow the bar's height as its text wraps. */ () => root.style.setProperty("--consent-bar-height", `${card.offsetHeight}px`));
+  sizes.observe(card);
+  /** Pad a scrolled pane once, by how far the bar and its robot reach into it. */
+  const onScroll = ({ target }: Event) => {
+    if (!(target instanceof HTMLElement) || padded.has(target) || card.contains(target)) return;
+    const pane = target.getBoundingClientRect();
+    const bar = card.getBoundingClientRect();
+    const covered = pane.bottom - (card.querySelector("svg") ?? card).getBoundingClientRect().top;
+    if (covered <= 0 || pane.right <= bar.left || pane.left >= bar.right || target.scrollHeight <= target.clientHeight) return;
+    padded.set(target, target.style.paddingBottom);
+    target.style.paddingBottom = `${(parseFloat(getComputedStyle(target).paddingBottom) || 0) + covered}px`;
+  };
+  document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  return /** Give every pane its own padding back. */ () => {
+    document.removeEventListener("scroll", onScroll, { capture: true });
+    sizes.disconnect();
+    for (const [pane, before] of padded) pane.style.paddingBottom = before;
+    delete root.dataset.consentBar;
+    root.style.removeProperty("--consent-bar-height");
+  };
+}
+
+const ROBOT_COLORS = {
+  "--robot-line": "var(--text)",
+  "--robot-body": "var(--elev2)",
+  "--robot-screen": "var(--bg)",
+  "--robot-paper": "var(--panel)",
+  "--robot-accent": "var(--accent)",
+} as CSSProperties;
+
+/** The question itself: a card in the corner, or the full width of a phone, over the page and never moving it. */
+function ConsentBar({ focused, onChoose }: { focused: boolean; onChoose: (choice: ConsentChoice) => void }) {
+  const card = useRef<HTMLElement>(null);
+  useEffect(/** Move focus only for a visitor who asked for the bar. */ () => { if (focused) card.current?.focus(); }, [focused]);
+  useEffect(/** Keep what the bar covers reachable while it shows. */ () => makeRoomFor(card.current!), []);
+  return (
+    <section
+      ref={card}
+      tabIndex={-1}
+      aria-label="Analytics choices"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-panel p-4 text-text shadow-2xl outline-none sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[380px] sm:rounded-[var(--radius-lg)] sm:border"
+      style={ROBOT_COLORS}
+    >
+      <ConsentRobot className="pointer-events-none absolute bottom-full right-5" />
+      <h2 className="text-[15px] font-semibold">We watch AI agents for a living</h2>
+      <p className="mt-1.5 text-[13px] leading-relaxed text-muted">
+        May we watch you a little too? If you say yes, Google Analytics and PostHog track how you found us, what you click and where you get stuck. We use it to fix things and see which ads work.
+      </p>
+      <div className="mt-3 flex items-center gap-2">
+        <a href={SITE_ANALYTICS_URL} target="_blank" rel="noopener" className="mr-auto text-[13px] text-accent underline-offset-2 hover:underline">Details</a>
+        <Button type="button" className="h-9 w-32" onClick={() => onChoose("deny")}>No thanks</Button>
+        <Button type="button" className="h-9 w-32" onClick={() => onChoose("allow")}>Allow analytics</Button>
+      </div>
+    </section>
+  );
+}
+
+/** The link that opens the bar again, for a page footer and Settings; nothing where there is nothing to choose. */
+export function AnalyticsChoicesButton({ className }: { className?: string }) {
+  const { enabled, reopen } = useAnalyticsConsent();
+  if (!enabled) return null;
+  return <button type="button" onClick={reopen} className={cn("text-muted underline-offset-2 hover:text-accent hover:underline", className)}>Analytics choices</button>;
+}

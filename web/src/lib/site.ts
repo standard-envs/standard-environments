@@ -19,3 +19,6 @@ export const LANDING_ORIGIN = "https://standardenvs.com";
 
 /** The landing site's terms of service page. */
 export const TERMS_URL = `${LANDING_ORIGIN}/terms/`;
+
+/** The privacy page's account of what analytics sees, which the consent bar's Details opens. */
+export const SITE_ANALYTICS_URL = `${LANDING_ORIGIN}/privacy/#site-analytics`;
