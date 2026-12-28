@@ -67,5 +67,10 @@ the referrer, the address of the private benchmark the visitor came from.
 - Our agents see the bar and can answer it, but nothing loads for them.
 - Whoever can publish the container can run script on the app's origin in a guide that loaded it
   ([threat model](../architectures/security-threat-model.md), TM-34).
-- The container's own settings still matter: it also collects scrolls and form events. It stays
-  unset in production until [STA-1816](https://linear.app/standard-environments/issue/STA-1816) is done.
+- The container's own settings still matter: it also collects scrolls and form events.
+- `GE_WEB_GTM_ID` stays empty in production until those settings are cleaned up
+  ([STA-1816](https://linear.app/standard-environments/issue/STA-1816)). The privacy page's "Site
+  analytics" section ([STA-1809](https://linear.app/standard-environments/issue/STA-1809)) has to be live
+  first too, since the bar's Details opens it.
+- No guide is public yet: `/docs` redirects into the app, so the container never loads until
+  [STA-1805](https://linear.app/standard-environments/issue/STA-1805) serves the guides there.

@@ -57,3 +57,10 @@
   status: pass
   method: "Reread the changed Consequences lines on where the bar floats against makeRoomFor in web/src/components/analytics-consent.tsx and the data-consent-bar rules in web/src/app/globals.css. The rest of the note was read whole for this branch's earlier record."
   details: "The bar leaves every control reachable (STA-1808)."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T22:51:53.600509Z"
+  kind: reread
+  status: pass
+  method: "Reread the last three Consequences against web/src/app/(app)/docs/page.tsx and [slug]/page.tsx (both redirect), landing/src/pages/privacy.astro (no site-analytics anchor) and the text of STA-1816, STA-1809 and STA-1805. The rest of the note was not reread for this record."
+  details: "States what must be live before the container is switched on (STA-1808)."
