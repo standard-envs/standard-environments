@@ -177,6 +177,7 @@ function ConnectDatabaseCard({
     : (ownedWorkflows[0]?.folder_id ?? "");
   const [laneChoice, setLaneChoice] = useState("");
   const [customLane, setCustomLane] = useState("");
+  const [laneError, setLaneError] = useState<string | null>(null);
   const unsent = useRef("");
 
   const lanesQuery = useQuery({
@@ -216,13 +217,14 @@ function ConnectDatabaseCard({
     },
   });
 
-  /** Save the form unless a custom lane option is chosen with an empty lane name. */
+  /** Save the form, or show an inline error when a custom lane name is blank. */
   const send = ({ password, ...payload }: DatabaseWrite, refused: () => void) => {
     if (!activeWorkflowId) return;
     if (laneChoice === CUSTOM_LANE && !resolvedLane) {
-      refused();
+      setLaneError("Enter a lane name, or choose Whole workflow.");
       return;
     }
+    setLaneError(null);
     unsent.current = password;
     save.mutate(payload, { onError: refused });
   };
@@ -253,6 +255,7 @@ function ConnectDatabaseCard({
               setWorkflowId(event.target.value);
               setLaneChoice("");
               setCustomLane("");
+              setLaneError(null);
               save.reset();
             }}
           >
@@ -269,6 +272,7 @@ function ConnectDatabaseCard({
             onChange={(event) => {
               setLaneChoice(event.target.value);
               if (event.target.value !== CUSTOM_LANE) setCustomLane("");
+              setLaneError(null);
               save.reset();
             }}
           >
@@ -289,16 +293,20 @@ function ConnectDatabaseCard({
             autoComplete="off"
             placeholder="mac"
             value={customLane}
-            onChange={(event) => setCustomLane(event.target.value)}
+            onChange={(event) => {
+              setCustomLane(event.target.value);
+              setLaneError(null);
+            }}
           />
         </label>
       ) : null}
+      {laneError ? <SettingFailure text={laneError} /> : null}
       {lanesQuery.isError ? (
         <SettingFailure text="Could not load workflow lanes." onRetry={() => void lanesQuery.refetch()} />
       ) : null}
       <DatabaseForm
-        key={`${activeWorkflowId}:${resolvedLane}`}
-        saved={existing}
+        key={`${activeWorkflowId}:${laneChoice}`}
+        saved={laneChoice === CUSTOM_LANE ? undefined : existing}
         userId={userId}
         save={save}
         onSave={send}

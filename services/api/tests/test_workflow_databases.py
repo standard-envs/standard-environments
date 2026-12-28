@@ -1056,9 +1056,8 @@ async def test_saving_database_for_deleting_lane_returns_409_before_connecting(
 async def test_list_owned_workflow_databases_isolates_owner_and_omits_secrets(
     world,
 ) -> None:
-    """GET /refinement/databases lists only the caller's owned workflow connections,
-    works while refinement is off, never leaks passwords or other users' rows (even to
-    admins), and resolves only active owned Tailscale labels."""
+    """GET /refinement/databases lists only owned workflow connections while off,
+    omits secrets, isolates admins, and resolves only active owned Tailscale labels."""
     revoked_network = UUID(int=73)
     stranger_workflow = UUID(int=903)
     deleted_workflow = UUID(int=904)

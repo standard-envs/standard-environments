@@ -352,4 +352,37 @@ describe("Settings → Databases", () => {
     await user.click(within(settingsPane).getByRole("button", { name: "Retry" }));
     expect(await within(settingsPane).findByText("db.example.com:5432")).toBeInTheDocument();
   });
+
+  it("shows a visible error when Other lane is submitted blank and keeps typed form fields while editing the custom lane name", async () => {
+    const user = userEvent.setup();
+    const state = installApi({ lanesByWorkflow: { [WF_ONE]: [], [WF_TWO]: [] } });
+    const { Wrapper } = liveWrapper();
+    render(
+      <DocsProvider>
+        <SettingsSurface section="databases" />
+      </DocsProvider>,
+      { wrapper: Wrapper },
+    );
+
+    const settingsPane = document.querySelector('[data-docs-target="settings-databases"]')! as HTMLElement;
+    await user.click(await within(settingsPane).findByRole("button", { name: "Connect a database" }));
+    await user.selectOptions(within(settingsPane).getByLabelText("Lane (optional)"), "__custom__");
+
+    // Fill connection fields before typing a lane name, then submit with a blank custom lane.
+    fireEvent.change(within(settingsPane).getByLabelText("Server name"), { target: { value: "db.example.com" } });
+    fireEvent.change(within(settingsPane).getByLabelText("Database name"), { target: { value: "evals" } });
+    fireEvent.change(within(settingsPane).getByLabelText("Login"), { target: { value: "reader" } });
+    fireEvent.change(within(settingsPane).getByLabelText("Password"), { target: { value: "pw" } });
+    await user.click(within(settingsPane).getByRole("button", { name: "Save" }));
+
+    expect(await within(settingsPane).findByRole("alert")).toHaveTextContent(/lane name/i);
+    expect(state.writes).toEqual([]);
+
+    // Typing into the custom lane name input must NOT wipe the already-typed connection fields.
+    fireEvent.change(within(settingsPane).getByLabelText("Lane name"), { target: { value: "mac" } });
+    expect(within(settingsPane).getByLabelText("Server name")).toHaveValue("db.example.com");
+    expect(within(settingsPane).getByLabelText("Database name")).toHaveValue("evals");
+    expect(within(settingsPane).getByLabelText("Login")).toHaveValue("reader");
+    expect(within(settingsPane).getByLabelText("Password")).toHaveValue("pw");
+  });
 });
