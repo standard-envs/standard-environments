@@ -275,7 +275,9 @@ credential and list the API reads itself. Agreed at the plan stop on
 Package jobs keep gateway seats in the saved launcher configuration. A package
 agent retry checks the original submitter, task contributor and Batch lane,
 then creates new job-scoped gateway routes from those seats. This applies to
-individual and grouped jobs. See [ADR-0098](adr-0098-launch-from-a-packages-start-sh.md).
+individual and grouped jobs. The CLI proxy a launch fills in for the whole team is kept in the
+same configuration, as a reference to the saved login, so a retry uses the one the run had.
+See [ADR-0098](adr-0098-launch-from-a-packages-start-sh.md).
 
 [Run submission](../architectures/run-submission.md#seat-and-judge-credentials-2026-12-22-sta-1073)
 lists the refusals. Nothing at admission proves that a proxy serves the API

@@ -159,3 +159,10 @@
   status: unknown
   method: "Dependency-only: Searched each note for start.sh, launcher, team lineup and team-harness; none describes how a team version is set up on a benchmark page. The notes were not re-read."
   details: "Named only because custom-benchmarks.md changed."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:41:58.237760Z"
+  kind: reread
+  status: pass
+  method: "Read the package jobs paragraph against with_team_proxy, resolve_start_sh_launch and the retry's copy of the stored harbor_job_config. The rest of the note was not re-read."
+  details: "The team's filled-in proxy is saved with the launcher configuration, as a reference."
