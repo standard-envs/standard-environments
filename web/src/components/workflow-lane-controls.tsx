@@ -75,7 +75,7 @@ function doing(records: WorkflowRecords, lane: string, loaded: readonly Pick<Wor
 }
 
 /** A lane's heading: its name, status and counts, and for the owner its grouping and On switch. */
-export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra }: {
+export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra, disabled = false }: {
   workflowId: string;
   userId: string;
   name: string;
@@ -91,6 +91,8 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   runningLabel?: string;
   /** Extra right-side control placed before Grouping and On (for example, a Settings link). */
   extra?: ReactNode;
+  /** Disable the lane's grouping and On switch while its owner deletes it. */
+  disabled?: boolean;
 }) {
   const record: RefinementLane | undefined = records.lanes.find((each) => each.name === name);
   const client = useQueryClient();
@@ -133,7 +135,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
               className="input text-[12px]"
               aria-label="Grouping"
               value={record.grouping}
-              disabled={group.isPending || !grouping.enabled}
+              disabled={disabled || group.isPending || !grouping.enabled}
               onChange={(event) => {
                 // An earlier refusal is not about this change.
                 if (flip.isError) flip.reset();
@@ -153,7 +155,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
               <input
                 type="checkbox"
                 checked={on}
-                disabled={flip.isPending || record?.switchAction?.enabled === false}
+                disabled={disabled || flip.isPending || record?.switchAction?.enabled === false}
                 onChange={(event) => {
                   if (group.isError) group.reset();
                   flip.mutate(event.target.checked);

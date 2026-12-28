@@ -1,18 +1,22 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { WorkflowPageView } from "@/app/(app)/tasks/workflows/[workflowId]/workflow-page";
 import * as plugins from "@/data/plugin-settings-client";
 import { DatasetRequestError } from "@/data/dataset-client";
+import { refinementCardsKey } from "@/data/refinement-cards-client";
 import * as refinementApi from "@/data/refinement-client";
 import { recordsOf, type RefinementDocument } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowLane } from "@/data/workflow-runs-client";
+import { makeRun } from "@/data/workflow-runs.test-support";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import { formatViewerTimestamp } from "@/lib/utils";
 
+import { dropDeletedLaneCaches } from "./workflow-lane-delete";
 import { WorkflowLaneRow } from "./workflow-lane-row";
 
 const workflow = "f0000000-0000-4000-8000-000000000010";
@@ -76,6 +80,93 @@ function mount(doc: RefinementDocument, app: WorkflowLane | null = lane, linked 
   );
   return screen.getByRole("listitem", { name: "evals-prod lane" });
 }
+
+/** The queued-build document with the owner's lane switch and grouping offers. */
+function ownerDoc(): RefinementDocument {
+  const doc = detail();
+  doc.lanes![0].actions = [
+    { id: "switch", label: "On", enabled: true, why_not: null, input: [{ name: "on", type: "boolean", choices: null, required: true }] },
+    { id: "group", label: "Grouping", enabled: true, why_not: null, input: [{ name: "group", type: "choice", choices: ["on", "review", "off"], required: true }] },
+  ];
+  return doc;
+}
+
+/** Mount the row for an owner with optional service records and refinement state. */
+function mountRow(aDoc: RefinementDocument | null, app: WorkflowLane | null = lane, owned = true, serviceOn = true) {
+  const { Wrapper } = liveWrapper();
+  render(
+    <WorkflowLaneRow workflowId={workflow} userId="viewer" name={name} lane={app ?? undefined}
+      records={aDoc ? recordsOf([aDoc], workflow) : null} owned={owned} linked={false} serviceOn={serviceOn} />,
+    { wrapper: Wrapper },
+  );
+  return screen.getByRole("listitem", { name: "evals-prod lane" });
+}
+
+it("lets only the owner open the lane delete confirmation and Keep closes it without a request", async () => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const row = mountRow(ownerDoc());
+
+  await userEvent.click(within(row).getByRole("button", { name: "Actions for lane evals-prod" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  expect(within(row).getByText(/Delete lane "evals-prod"\?/)).toBeInTheDocument();
+  expect(within(row).getByText(/saved lane repository link, database connection and credential overrides/)).toBeInTheDocument();
+  expect(within(row).getByText(/Uploaded trace groups, workflow settings and admin-collected sessions stay/)).toBeInTheDocument();
+
+  await userEvent.click(within(row).getByRole("button", { name: "Keep" }));
+  expect(within(row).queryByText(/Delete lane "evals-prod"\?/)).toBeNull();
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+});
+
+it("hides the lane delete menu from a shared reader", () => {
+  mountRow(ownerDoc(), lane, false);
+  expect(screen.queryByRole("button", { name: "Actions for lane evals-prod" })).toBeNull();
+});
+
+it("disables row controls while deleting and restores them with an alert on refusal", async () => {
+  let finish!: (response: Response) => void;
+  const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+  vi.stubGlobal("fetch", fetchMock);
+  const row = mountRow(ownerDoc());
+  const settings = within(row).getByRole("link", { name: "evals-prod settings" });
+
+  await userEvent.click(within(row).getByRole("button", { name: "Actions for lane evals-prod" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  await userEvent.click(within(row).getByRole("button", { name: "Delete" }));
+
+  expect(await within(row).findByText("Deleting…")).toBeInTheDocument();
+  expect(settings).toHaveAttribute("aria-disabled", "true");
+  expect(within(row).getByRole("combobox", { name: "Grouping" })).toBeDisabled();
+  expect(within(row).getByRole("checkbox", { name: "On" })).toBeDisabled();
+  expect(fetchMock).toHaveBeenCalledWith(`/api/ge/workflows/${workflow}/lanes?lane=evals-prod`, { method: "DELETE" });
+
+  finish(Response.json({ detail: "This lane is being deleted. Try again once cleanup finishes." }, { status: 409 }));
+  expect(await within(row).findByRole("alert")).toHaveTextContent("This lane is being deleted. Try again once cleanup finishes.");
+  expect(settings).not.toHaveAttribute("aria-disabled", "true");
+  expect(within(row).getByRole("combobox", { name: "Grouping" })).toBeEnabled();
+  expect(within(row).getByRole("checkbox", { name: "On" })).toBeEnabled();
+});
+
+it.each([
+  ["service-only", null, ownerDoc(), true],
+  ["refinement-off", lane, null, false],
+] as const)("deletes a %s lane from its row", async (_kind, app, aDoc, serviceOn) => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const row = mountRow(aDoc, app, true, serviceOn);
+
+  await userEvent.click(within(row).getByRole("button", { name: "Actions for lane evals-prod" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  if (serviceOn) {
+    expect(within(row).getByText(/active refinement jobs for this lane are stopped now \(their service records are removed about an hour after stopping\)/)).toBeInTheDocument();
+  } else {
+    expect(within(row).getByText('Delete lane "evals-prod"? Its runs and the traces saved for them are deleted now, and its saved lane repository link, database connection and credential overrides are removed. Uploaded trace groups, workflow settings and admin-collected sessions stay. Pull requests and branches stay in your repository.')).toBeInTheDocument();
+  }
+  await userEvent.click(within(row).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1));
+  await waitFor(() => expect(within(row).queryByText("Deleting…")).toBeNull());
+  expect(within(row).getByRole("button", { name: "Actions for lane evals-prod" })).toBeInTheDocument();
+});
 
 it("shows the queued build and the selected save without borrowing the plan or tracker time", () => {
   const row = mount(detail());
@@ -285,4 +376,198 @@ it.each([
   expect(fetchDetail).toHaveBeenCalledTimes(5);
   expect(reads).not.toHaveBeenCalled();
   expect(streamSubjects().some((key) => key.startsWith("trace_run:"))).toBe(false);
+});
+
+it("removes the lane row after the owner confirms deletion on the workflow page", async () => {
+  const viewer = identityStore.PRESETS.contributor;
+  identityStore.setIdentity(viewer);
+  vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
+    folder_id: workflow, owner_id: viewer.userId, name: "Shop",
+    created_at: saved, groups: [], refinement: { repository: null },
+  });
+  vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValueOnce([lane]).mockResolvedValue([]);
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([]);
+  vi.spyOn(refinementApi, "fetchWorkflowRefinement").mockResolvedValueOnce(ownerDoc()).mockResolvedValue({ ...detail(), lanes: [] });
+  const deleted: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method === "DELETE") {
+      deleted.push(path);
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("/refinements")) return Response.json({ format: 1, refinements: [], refinement_texts: [], rounds: [], pull_requests: [], earlier: 0 });
+    if (path.endsWith("/settings")) return Response.json({ format: 1, settings: [], setting_texts: [], setting_defaults: [] });
+    if (path.endsWith("/database")) return Response.json({ is_set: false, connections: null });
+    if (path.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+    throw new Error(`Unexpected read ${path}`);
+  }));
+  const { Wrapper, client } = liveWrapper();
+  const olderKey = runsApi.workflowKeys.run(viewer.userId, workflow, "older-run");
+  const otherKey = runsApi.workflowKeys.run(viewer.userId, workflow, "other-lane-run");
+  const wfWideRunsKey = runsApi.workflowKeys.runs(viewer.userId, workflow);
+  const otherLaneRunsKey = runsApi.workflowKeys.runs(viewer.userId, workflow, "other");
+  const deletedRowKey = ["workflow-run-row", viewer.userId, workflow, "older-run"] as const;
+  const otherRowKey = ["workflow-run-row", viewer.userId, workflow, "other-lane-run"] as const;
+  const deletedRun = makeRun({ run_id: "older-run", workflow_id: workflow, lane: name });
+  const otherRun = makeRun({ run_id: "other-lane-run", workflow_id: workflow, lane: "other" });
+  const deletedSettingsKey = [...refinementApi.refinementKeys.settings(viewer.userId, workflow), name];
+  const otherSettingsKey = [...refinementApi.refinementKeys.settings(viewer.userId, workflow), "other"];
+  const deletedCredsKey = [...refinementApi.refinementKeys.credentials(viewer.userId, workflow), name];
+  const otherCredsKey = [...refinementApi.refinementKeys.credentials(viewer.userId, workflow), "other"];
+  const dbKey = refinementApi.refinementKeys.database(viewer.userId, workflow);
+  const eventsKey = [...refinementApi.refinementKeys.events(viewer.userId, workflow), { run: "", outcome: "", from: "", to: "" }];
+  const deletedRoundKey = refinementApi.refinementKeys.round(viewer.userId, workflow, "round-ep-queued");
+  const deletedRoundEvalOfferKey = [...deletedRoundKey, "eval-offer"];
+  const masterRoundKey = refinementApi.refinementKeys.round(viewer.userId, workflow, "master-1");
+  const masterEvalFormKey = refinementApi.refinementKeys.evalForm(viewer.userId, workflow, "master-1");
+  const otherRoundKey = refinementApi.refinementKeys.round(viewer.userId, workflow, "round-other");
+  const customEarlierKey = [...refinementApi.refinementKeys.custom(viewer.userId, workflow), "earlier", "c1"];
+  const evalFormKey = refinementApi.refinementKeys.evalForm(viewer.userId, workflow, "round-ep-queued");
+  const otherEvalFormKey = refinementApi.refinementKeys.evalForm(viewer.userId, workflow, "round-other");
+  const listKey = refinementApi.refinementKeys.list(viewer.userId);
+  const cardsKey = refinementCardsKey(viewer.userId);
+  const traceGroupKey = tracesApi.traceKeys.group(viewer.userId, "group-1");
+  const evalsKey = refinementApi.refinementKeys.evals(viewer.userId);
+
+  client.setQueryData(olderKey, deletedRun);
+  client.setQueryData(otherKey, otherRun);
+  client.setQueryData(deletedRowKey, deletedRun);
+  client.setQueryData(otherRowKey, otherRun);
+  client.setQueryData(wfWideRunsKey, {
+    pages: [{ runs: [deletedRun, otherRun], readAt: 100 }],
+    pageParams: [undefined],
+  });
+  client.setQueryData(otherLaneRunsKey, {
+    pages: [{ runs: [otherRun], readAt: 100 }],
+    pageParams: [undefined],
+  });
+  client.setQueryData(deletedSettingsKey, { workflow: [], lane: [] });
+  client.setQueryData(otherSettingsKey, { workflow: [], lane: [] });
+  client.setQueryData(deletedCredsKey, { clis: [], choices: [], picks: [] });
+  client.setQueryData(otherCredsKey, { clis: [], choices: [], picks: [] });
+  client.setQueryData(dbKey, {
+    is_set: true,
+    connections: [
+      { lane: name, host: "a.db", port: 5432, database: "a", login: "u", tailnet_id: null, ca_certificate: null },
+      { lane: "other", host: "b.db", port: 5432, database: "b", login: "u", tailnet_id: null, ca_certificate: null },
+    ],
+  });
+  client.setQueryData(eventsKey, {
+    pages: [{
+      events: [
+        { id: "e1", at: saved, run: { id: "older-run", lane: name, name: "r1" }, delivery: { state: "delivered", attempts: 1, next_attempt_at: null, delivered_at: saved, problem: null }, result: null },
+        { id: "e2", at: saved, run: { id: "other-lane-run", lane: "other", name: "r2" }, delivery: { state: "delivered", attempts: 1, next_attempt_at: null, delivered_at: saved, problem: null }, result: null },
+      ],
+      next: null,
+      results: "ok",
+    }],
+    pageParams: [undefined],
+  });
+  client.setQueryData(deletedRoundKey, { id: "round-ep-queued", lane: name });
+  client.setQueryData(deletedRoundEvalOfferKey, { offered: true });
+  client.setQueryData(masterRoundKey, { id: "master-1", lane: null, sources: [{ lane: name, run: folder, round: "round-ep-queued" }] });
+  client.setQueryData(masterEvalFormKey, { source: { repository: null, commit: null } });
+  client.setQueryData(otherRoundKey, { id: "round-other", lane: "other" });
+  client.setQueryData(customEarlierKey, { pages: [{ rows: [], earlier: 0 }], pageParams: ["c1"] });
+  client.setQueryData(evalFormKey, { source: { repository: null, commit: null } });
+  client.setQueryData(otherEvalFormKey, { source: { repository: "acme/other", commit: "abc" } });
+  client.setQueryData(listKey, { readOrder: 1, rows: new Map(), documents: [] });
+  client.setQueryData(cardsKey, { revision: 0, rows: [] });
+  client.setQueryData(traceGroupKey, { group_id: "group-1" });
+  client.setQueryData(evalsKey, { evals: [], next: null });
+
+  render(<WorkflowPageView workflowId={workflow} />, { wrapper: Wrapper });
+  const row = await screen.findByRole("listitem", { name: "evals-prod lane" });
+
+  await userEvent.click(within(row).getByRole("button", { name: "Actions for lane evals-prod" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  await userEvent.click(within(row).getByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "evals-prod lane" })).toBeNull());
+  expect(deleted).toEqual([`/api/ge/workflows/${workflow}/lanes?lane=evals-prod`]);
+  expect(client.getQueryData(olderKey)).toBeUndefined();
+  expect(client.getQueryData(otherKey)).toBeUndefined();
+  expect(client.getQueryData(deletedRowKey)).toBeUndefined();
+  expect(client.getQueryData(otherRowKey)).toBeUndefined();
+  expect(client.getQueryData(wfWideRunsKey)).toBeUndefined();
+  expect(client.getQueryData(otherLaneRunsKey)).toBeDefined();
+  expect(client.getQueryState(otherLaneRunsKey)?.isInvalidated).toBe(false);
+  expect(client.getQueryData(deletedSettingsKey)).toBeUndefined();
+  expect(client.getQueryData(otherSettingsKey)).toBeDefined();
+  expect(client.getQueryState(otherSettingsKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryData(deletedCredsKey)).toBeUndefined();
+  expect(client.getQueryData(otherCredsKey)).toBeDefined();
+  expect(client.getQueryState(otherCredsKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryData(eventsKey)).toBeUndefined();
+  expect(client.getQueryData(deletedRoundKey)).toBeUndefined();
+  expect(client.getQueryData(deletedRoundEvalOfferKey)).toBeUndefined();
+  expect(client.getQueryData(masterRoundKey)).toBeUndefined();
+  expect(client.getQueryData(masterEvalFormKey)).toBeUndefined();
+  expect(client.getQueryData(otherRoundKey)).toBeUndefined();
+  expect(client.getQueryData(customEarlierKey)).toBeUndefined();
+  expect(client.getQueryData(evalFormKey)).toBeUndefined();
+  expect(client.getQueryData(otherEvalFormKey)).toBeUndefined();
+  expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(cardsKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(traceGroupKey)?.isInvalidated).toBe(false);
+  expect(client.getQueryState(evalsKey)?.isInvalidated).toBe(false);
+});
+
+it("dropDeletedLaneCaches clears workflow detail caches, removes mounted-page caches on refetchType none, and preserves unrelated caches", async () => {
+  const viewer = identityStore.PRESETS.contributor;
+  const { client } = liveWrapper();
+  const repo = { full_name: "acme/repo", folder: "", linked_at: saved, source_id: "src-1" };
+  const lanesKey = runsApi.workflowKeys.lanes(viewer.userId, workflow);
+  const folderKey = tracesApi.traceKeys.folder(viewer.userId, workflow);
+  const foldersKey = tracesApi.traceKeys.folders(viewer.userId);
+  const sharesKey = tracesApi.traceKeys.shares(viewer.userId, workflow);
+  const traceLaneKey = tracesApi.traceKeys.lane(viewer.userId, "tl-1");
+  const workflowKey = refinementApi.refinementKeys.workflow(viewer.userId, workflow);
+  const dbKey = refinementApi.refinementKeys.database(viewer.userId, workflow);
+  const customKey = refinementApi.refinementKeys.custom(viewer.userId, workflow);
+  const masterRoundKey = refinementApi.refinementKeys.round(viewer.userId, workflow, "master-1");
+  const roundPullRequestKey = [...masterRoundKey, "pull-request", "https://example.test/pr/1"];
+  const masterEvalFormKey = refinementApi.refinementKeys.evalForm(viewer.userId, workflow, "master-1");
+  const tailnetsKey = refinementApi.refinementKeys.tailnets(viewer.userId);
+  const evalKey = refinementApi.refinementKeys.eval(viewer.userId, "eval-1");
+  const taskFileKey = refinementApi.refinementKeys.taskFile(viewer.userId, "eval-1", "t-1", "a.py");
+  const targetKey = refinementApi.refinementKeys.target(viewer.userId, "eval-1", "t-1");
+
+  client.setQueryData(lanesKey, [lane]);
+  client.setQueryData(folderKey, {
+    folder_id: workflow,
+    owner_id: viewer.userId,
+    name: "Shop",
+    created_at: saved,
+    groups: [],
+    refinement: { repository: repo, lane_repositories: new Map([[name, repo], ["other", repo]]) },
+  });
+  client.setQueryData(foldersKey, []);
+  client.setQueryData(sharesKey, []);
+  client.setQueryData(traceLaneKey, { steps: [] });
+  client.setQueryData(workflowKey, recordsOf([ownerDoc()], workflow));
+  client.setQueryData(dbKey, { is_set: true, connections: [] });
+  client.setQueryData(customKey, { earlier: 0, rows: [] });
+  client.setQueryData(masterRoundKey, { id: "master-1", lane: null, sources: [{ lane: name, run: folder, round: "round-ep-queued" }] });
+  client.setQueryData(roundPullRequestKey, "open");
+  client.setQueryData(masterEvalFormKey, { source: { repository: null, commit: null } });
+  client.setQueryData(tailnetsKey, []);
+  client.setQueryData(evalKey, { eval: { id: "eval-1" } });
+  client.setQueryData(taskFileKey, { text: "x" });
+  client.setQueryData(targetKey, { repository: "acme/repo" });
+
+  await dropDeletedLaneCaches(client, viewer.userId, workflow, name, { refetchType: "none" });
+
+  expect(client.getQueryData(lanesKey)).toBeUndefined();
+  expect(client.getQueryData(folderKey)).toBeUndefined();
+  expect(client.getQueryData(workflowKey)).toBeUndefined();
+  expect(client.getQueryData(dbKey)).toBeUndefined();
+  expect(client.getQueryData(customKey)).toBeUndefined();
+  expect(client.getQueryData(masterRoundKey)).toBeUndefined();
+  expect(client.getQueryData(roundPullRequestKey)).toBeUndefined();
+  expect(client.getQueryData(masterEvalFormKey)).toBeUndefined();
+  for (const untouched of [foldersKey, sharesKey, traceLaneKey, tailnetsKey, evalKey, taskFileKey, targetKey]) {
+    expect(client.getQueryState(untouched)?.isInvalidated).toBe(false);
+  }
 });

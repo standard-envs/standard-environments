@@ -114,8 +114,14 @@ type ParsedWorkflowEvent =
 
 /** Query keys for workflow run reads, scoped by signed-in user id. */
 export const workflowKeys = {
+  runPrefix: (userId: string, workflowId: string) =>
+    ["workflow-run", userId, workflowId] as const,
   run: (userId: string, workflowId: string, runId: string) =>
     ["workflow-run", userId, workflowId, runId] as const,
+  runRowPrefix: (userId: string, workflowId: string) =>
+    ["workflow-run-row", userId, workflowId] as const,
+  runRow: (userId: string, workflowId: string, runId: string) =>
+    ["workflow-run-row", userId, workflowId, runId] as const,
   runs: (userId: string, workflowId: string, lane?: string) =>
     lane === undefined
       ? (["workflow-runs", userId, workflowId] as const)
@@ -143,12 +149,12 @@ export interface WorkflowStreamOptions {
 }
 
 /** Extract an API error `detail` string, or fall back to an HTTP status message. */
-function errorDetail(payload: unknown, status: number): string {
+function errorDetail(payload: unknown, status: number, subject = "Workflow run request"): string {
   if (payload && typeof payload === "object" && "detail" in payload) {
     const { detail } = payload as { detail: unknown };
     if (typeof detail === "string" && detail) return detail;
   }
-  return `Workflow run request failed with HTTP ${status}`;
+  return `${subject} failed with HTTP ${status}`;
 }
 
 /** Return *url* only when it uses `http:` or `https:`, matching the DB check constraint. */
@@ -245,6 +251,21 @@ export async function fetchWorkflowLanes(
     throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
   }
   return workflowLaneListSchema.parse(payload).lanes;
+}
+
+/** Delete one lane of the caller's workflow; its runs, saved traces and lane config go at once. */
+export async function deleteWorkflowLane(workflowId: string, lane: string): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/lanes?lane=${encodeURIComponent(lane)}`,
+    { method: "DELETE" },
+  );
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    throw new DatasetRequestError(
+      errorDetail(payload, response.status, "Workflow lane deletion"),
+      response.status,
+    );
+  }
 }
 
 /** Event fields sent with an explicit owner end so refinement can act on it (ADR-0093). */

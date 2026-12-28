@@ -18,6 +18,9 @@ import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubje
 import { WorkflowLaneView } from "./lane-page";
 import WorkflowLanePage from "./page";
 
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
 
@@ -138,11 +141,21 @@ function service(answer: Answer = doc()) {
     answer,
     calls: [] as string[],
     sent: [] as [string, unknown][],
+    deleted: [] as string[],
+    deleteReply: null as Answer | null,
     press: null as Answer | Promise<Answer> | null,
     settings: { body: { format: 1, settings: [], setting_texts: [], setting_defaults: [] } } as Answer,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+    const raw = String(input);
+    if (raw.includes("/workflows/") && raw.includes("/lanes?lane=") && init?.method === "DELETE") {
+      made.deleted.push(raw);
+      const reply = made.deleteReply;
+      if (!reply) return new Response(null, { status: 204 });
+      if (reply.status === 0) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify(reply.body), { status: reply.status ?? 204 });
+    }
+    const path = raw.replace(/^.*?(\/refinement\/)/, "$1");
     if (!path.startsWith("/refinement/")) throw new Error(`unexpected fetch ${String(input)}`);
     if ((init?.method ?? "GET") === "POST") {
       made.sent.push([path, init?.body ? JSON.parse(String(init.body)) : undefined]);
@@ -207,6 +220,7 @@ function setup({
 
 beforeEach(() => {
   installFakeEventSource();
+  push.mockClear();
   vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   live.cards = undefined;
@@ -1370,4 +1384,139 @@ it("passes exact escaped lane scope to Loop settings on level 3 with no workflow
   expect(within(within(card).getByRole("group", { name: "Target" })).getByText("None linked for this lane.")).toBeInTheDocument();
   await waitFor(() => expect(made.calls).toContain(`/refinement/workflows/${WF}/settings?lane=a%2520b`));
   expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
+});
+
+it("lets the owner delete the lane from its header and returns to the workflow", async () => {
+  const made = service(doc({
+    lanes: [laneRecord("control-plane"), laneRecord("ios")],
+    ...refinedBy("building"),
+  }));
+  const { fetchRuns, client } = setup({ setUp: true, linked: true });
+  const wfWideRunsKey = runsApi.workflowKeys.runs(USER, WF);
+  const otherRun = makeLaneRun("r-other", "other-nightly", { lane: "ios" });
+  const deletedRun = makeLaneRun("r-1", "nightly", { lane: "control-plane" });
+  const deletedSettingsKey = [...refinementKeys.settings(USER, WF), "control-plane"];
+  const deletedCredsKey = [...refinementKeys.credentials(USER, WF), "control-plane"];
+  const dbKey = refinementKeys.database(USER, WF);
+  const deletedRoundKey = refinementKeys.round(USER, WF, "r1");
+  const masterRoundKey = refinementKeys.round(USER, WF, "master-1");
+  const evalFormKey = refinementKeys.evalForm(USER, WF, "r1");
+  const masterEvalFormKey = refinementKeys.evalForm(USER, WF, "master-1");
+  client.setQueryData(wfWideRunsKey, {
+    pages: [{ runs: [deletedRun, otherRun], readAt: 100 }],
+    pageParams: [undefined],
+  });
+  client.setQueryData(deletedRoundKey, { id: "r1", lane: "control-plane" });
+  client.setQueryData(masterRoundKey, { id: "master-1", lane: null, sources: [{ lane: "control-plane", run: "f-nightly", round: "r1" }] });
+  client.setQueryData(evalFormKey, { source: { repository: null, commit: null } });
+  client.setQueryData(masterEvalFormKey, { source: { repository: null, commit: null } });
+
+  expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  client.setQueryData(dbKey, {
+    is_set: true,
+    connections: [
+      { lane: "control-plane", host: "lane.db", port: 5432, database: "l", login: "u", tailnet_id: null, ca_certificate: null },
+    ],
+  });
+  const callsBeforeDelete = made.calls.length;
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  expect(screen.getByText(/Delete lane "control-plane"\?/)).toBeInTheDocument();
+  expect(screen.getByText(/active refinement jobs for this lane are stopped now \(their service records are removed about an hour after stopping\)/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(made.deleted).toEqual([`/api/ge/workflows/${WF}/lanes?lane=control-plane`]));
+  await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
+  expect(screen.getByText("Deleting…")).toBeInTheDocument();
+  expect(fetchRuns).toHaveBeenCalledTimes(1);
+  expect(made.calls.length).toBe(callsBeforeDelete);
+  expect(client.getQueryData(runsApi.workflowKeys.lanes(USER, WF))).toBeUndefined();
+  expect(client.getQueryData(runsApi.workflowKeys.runs(USER, WF, "control-plane"))).toBeUndefined();
+  expect(client.getQueryData(wfWideRunsKey)).toBeUndefined();
+  expect(client.getQueryData(tracesApi.traceKeys.folder(USER, WF))).toBeUndefined();
+  expect(client.getQueryData(refinementKeys.workflow(USER, WF))).toBeUndefined();
+  expect(client.getQueryData(dbKey)).toBeUndefined();
+  expect(client.getQueryData(deletedSettingsKey)).toBeUndefined();
+  expect(client.getQueryData(deletedCredsKey)).toBeUndefined();
+  expect(client.getQueryData(deletedRoundKey)).toBeUndefined();
+  expect(client.getQueryData(masterRoundKey)).toBeUndefined();
+  expect(client.getQueryData(evalFormKey)).toBeUndefined();
+  expect(client.getQueryData(masterEvalFormKey)).toBeUndefined();
+});
+
+it("hides the lane delete menu from a shared reader on the lane page", async () => {
+  service();
+  setup({ owner: "someone-else", setUp: true });
+  expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Actions for lane control-plane" })).toBeNull();
+});
+
+it("lets an owner delete a lane on a refinement-off lane page", async () => {
+  const made = service();
+  setup({ setUp: false });
+  expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  expect(screen.getByText('Delete lane "control-plane"? Its runs and the traces saved for them are deleted now, and its saved lane repository link, database connection and credential overrides are removed. Uploaded trace groups, workflow settings and admin-collected sessions stay. Pull requests and branches stay in your repository.')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(made.deleted).toEqual([`/api/ge/workflows/${WF}/lanes?lane=control-plane`]));
+  await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
+});
+
+it("disables mounted lane content actions while lane deletion is pending and restores them on refusal", async () => {
+  const made = service(doc({
+    runs: [record("nightly", { rounds: ["r1"], round: "r1", actions: buttons("Refine again") })],
+    rounds: [round("r1", { status: "build_failed", actions: [action("retry_build", "Retry the build")] })],
+  }));
+  made.settings = catalog();
+  let finishDelete!: (response: Response) => void;
+  const origFetch = globalThis.fetch;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes("/lanes?lane=") && init?.method === "DELETE") {
+      return new Promise<Response>((resolve) => { finishDelete = resolve; });
+    }
+    return origFetch(input, init);
+  }));
+  const firstPage = [
+    makeLaneRun("r-open", "live-run", { ended_at: null }),
+    makeLaneRun("r-1", "nightly"),
+    ...Array.from({ length: 48 }, (_, index) => makeLaneRun(`r-pad-${index}`, `pad-${index}`)),
+  ];
+  setup({ setUp: true, runs: firstPage });
+
+  const openRow = await screen.findByRole("listitem", { name: "live-run" });
+  const endedRow = screen.getByRole("listitem", { name: "nightly" });
+  const endRun = within(openRow).getByRole("button", { name: "End run" });
+  const refine = await within(endedRow).findByRole("button", { name: "Refine again" });
+  const mark = within(endedRow).getByRole("button", { name: "Mark as refined" });
+  const retryBuild = within(endedRow).getByRole("button", { name: "Retry the build" });
+  const showMore = screen.getByRole("button", { name: "Show more" });
+  const stopAt = screen.getByRole("combobox", { name: "Stop at" });
+  const settings = screen.getByRole("link", { name: "Settings" });
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+  expect(await screen.findByText("Deleting…")).toBeInTheDocument();
+  expect(settings).toHaveAttribute("aria-disabled", "true");
+  expect(endRun).toBeDisabled();
+  expect(refine).toBeDisabled();
+  expect(mark).toBeDisabled();
+  expect(retryBuild).toBeDisabled();
+  expect(showMore).toBeDisabled();
+  expect(stopAt).toBeDisabled();
+
+  finishDelete(Response.json({ detail: "This lane is being deleted. Try again once cleanup finishes." }, { status: 409 }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("This lane is being deleted. Try again once cleanup finishes.");
+  expect(settings).not.toHaveAttribute("aria-disabled", "true");
+  expect(endRun).toBeEnabled();
+  expect(refine).toBeEnabled();
+  expect(mark).toBeEnabled();
+  expect(retryBuild).toBeEnabled();
+  expect(showMore).toBeEnabled();
+  expect(stopAt).toBeEnabled();
 });

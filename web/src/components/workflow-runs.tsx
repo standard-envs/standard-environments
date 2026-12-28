@@ -24,10 +24,17 @@ import type { WorkflowRefinement } from "./workflow-refinement";
 const PAGE_LIMIT = 50;
 
 /** A workflow's runs a page at a time; passing *lane* filters level 3, and owned queries keep `gateway_calls`. */
-export function useRunPages(workflowId: string, userId: string, owned: boolean, lane?: string) {
+export function useRunPages(
+  workflowId: string,
+  userId: string,
+  owned: boolean,
+  lane?: string,
+  enabled = true,
+) {
   const key = workflowKeys.runs(userId, workflowId, lane);
   const list = useInfiniteQuery({
     queryKey: key,
+    enabled,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => ({
       runs: await (lane === undefined
@@ -38,13 +45,12 @@ export function useRunPages(workflowId: string, userId: string, owned: boolean, 
     getNextPageParam: (page) =>
       page.runs.length === PAGE_LIMIT ? page.runs[page.runs.length - 1]?.run_id : undefined,
   });
-  useLiveSubjects(
-    [
-      liveSubject.traceFolder(workflowId),
-      owned ? liveSubject.gatewayCalls(userId) : null,
-    ],
-    key,
-  );
+  const subjects: (string | null)[] = [];
+  if (enabled) {
+    subjects.push(liveSubject.traceFolder(workflowId));
+    if (owned) subjects.push(liveSubject.gatewayCalls(userId));
+  }
+  useLiveSubjects(subjects, key);
   return list;
 }
 
@@ -186,7 +192,7 @@ function WorkflowRunRow({
   seededAt: number;
 }) {
   // A separate root from the list, so a list re-read does not refetch every open run.
-  const key = ["workflow-run-row", userId, run.workflow_id, run.run_id];
+  const key = workflowKeys.runRow(userId, run.workflow_id, run.run_id);
   const detail = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchWorkflowRun(run.workflow_id, run.run_id, signal),
@@ -238,11 +244,13 @@ export function EndRun({
   lane,
   name,
   onEnded,
+  disabled = false,
 }: {
   workflowId: string;
   lane: string;
   name: string;
   onEnded?: () => void;
+  disabled?: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -250,6 +258,7 @@ export function EndRun({
 
   /** Ask the server to end the run. One that already ended answers with its first time. */
   async function confirm() {
+    if (disabled || busy) return;
     setBusy(true);
     setFailed(false);
     try {
@@ -265,7 +274,14 @@ export function EndRun({
 
   if (!confirming) {
     return (
-      <button type="button" className="button-secondary ml-auto" onClick={() => setConfirming(true)}>
+      <button
+        type="button"
+        className="button-secondary ml-auto"
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) setConfirming(true);
+        }}
+      >
         End run
       </button>
     );
@@ -278,7 +294,7 @@ export function EndRun({
       <button
         type="button"
         className="button-secondary"
-        disabled={busy}
+        disabled={busy || disabled}
         onClick={() => {
           setConfirming(false);
           setFailed(false);
@@ -286,7 +302,7 @@ export function EndRun({
       >
         Cancel
       </button>
-      <button type="button" className="button-danger" disabled={busy} onClick={() => void confirm()}>
+      <button type="button" className="button-danger" disabled={busy || disabled} onClick={() => void confirm()}>
         End run
       </button>
       {failed ? <span role="alert" className="text-[11px] text-err">Could not end this run.</span> : null}

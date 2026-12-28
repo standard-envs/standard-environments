@@ -25,13 +25,15 @@ const GRADES = [
 ] as const;
 
 /** One run row on level 3: time, status, link to level 4, figures, End run, and service records when present. */
-export function WorkflowPageRun({ run, records, owned, userId, linked }: {
+export function WorkflowPageRun({ run, records, owned, userId, linked, disabled = false }: {
   run: WorkflowRun;
   records: WorkflowRecords | null;
   owned: boolean;
   userId: string;
   /** Whether the workflow has a linked repository. */
   linked: boolean;
+  /** Disables run and round actions while the parent lane is being deleted. */
+  disabled?: boolean;
 }) {
   const record = records?.runs?.find((each) => each.lane === run.lane && each.folder === run.folder);
   const lane = records?.lanes.find((each) => each.name === run.lane);
@@ -50,7 +52,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
   if (formatWorkflowGatewayCost(run.gateway_cost) !== null) costs[0] = `gateway ${costs[0]}`;
   /** The owner's button on one round, where the round's record offers it. */
   const retry = (round: RefinementRound) =>
-    owned ? <RetryBuild userId={userId} workflowId={run.workflow_id} round={round} /> : null;
+    owned ? <RetryBuild userId={userId} workflowId={run.workflow_id} round={round} disabled={disabled} /> : null;
   return (
     <li aria-label={run.name} className="space-y-1 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -80,11 +82,11 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
         </div>
         {owned && run.ended_at === null ? (
           <span>
-            <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} />
+            <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} disabled={disabled} />
           </span>
         ) : null}
         {owned && records && run.ended_at !== null ? (
-          <RunActions userId={userId} run={run} record={record} />
+          <RunActions userId={userId} run={run} record={record} disabled={disabled} />
         ) : null}
       </div>
       <details className="text-[11px]">

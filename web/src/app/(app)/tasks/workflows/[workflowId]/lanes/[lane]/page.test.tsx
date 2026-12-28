@@ -9,6 +9,8 @@ import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-supp
 
 import WorkflowLanePage from "./page";
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
 
