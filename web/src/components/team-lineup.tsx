@@ -136,18 +136,11 @@ function shownPicks(held: Choices, fitted: Choices): Choices {
   })) } : held;
 }
 
-/** Every seat of the selected teams once, by name, and for a seat whose own setup differs between tasks, each
- *  setup with the tasks that give it. */
+/** Every seat of the selected teams once, by name. */
 function sharedRoster(teams: readonly Team[]) {
   const members = new Map<string, Seat>();
-  const setups = new Map<string, Map<string, string[]>>();
-  for (const { task, seat, offer } of teams.flatMap((team) => team.members.map((seat) => ({ ...team, seat })))) {
-    if (!members.has(seat.name)) members.set(seat.name, seat);
-    const words = description(seat, undefined, undefined, undefined, undefined, Boolean(offer));
-    const told = setups.get(seat.name) ?? new Map<string, string[]>();
-    setups.set(seat.name, told.set(words, [...(told.get(words) ?? []), task.title]));
-  }
-  return { members: [...members.values()], varied: new Map([...setups].filter(([, told]) => told.size > 1)) };
+  for (const seat of teams.flatMap((team) => team.members)) if (!members.has(seat.name)) members.set(seat.name, seat);
+  return { members: [...members.values()] };
 }
 
 /** The team part of any launcher: reads which selected versions name their own agents, holds one lineup
@@ -308,8 +301,8 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
     /** Whether *lane* can run every selected team. */
     fitsLane: (lane: TeamLane) => teams.every((team) =>
       (!team.members.length || Boolean(lane.supportsTeamHarness)) && (!team.offer || Boolean(lane.supportsStartSh))),
-    /** Seats whose own setup differs between the tasks shown. */
-    varied: alone ? new Map<string, ReadonlyMap<string, string[]>>() : roster.varied,
+    /** Several tasks are shown at once, so a seat nobody picked for is each task's own. */
+    varied: !alone,
     /** Harnesses that every package shown is known to run. */
     harnesses: (alone ? [alone] : packages).map((team) => team.members.flatMap((member) => member.harnesses ?? []))
       .reduce<readonly string[] | null>((kept, other) => kept ? kept.filter((name) => other.includes(name)) : other, null) ?? [],
@@ -431,12 +424,8 @@ export function TeamNames({ lineup, disabled = false }: { lineup: Lineup; disabl
   </fieldset>;
 }
 
-/** What each task gives a seat they set up differently, one line per setup. */
-function TaskSetups({ setups }: { setups: ReadonlyMap<string, readonly string[]> }) {
-  return <>{[...setups].map(([words, titles]) => <span key={words} className="mt-1 block break-words font-mono text-xs text-model">
-    {words} <span className="break-words text-faint">{titles.join(", ")}</span>
-  </span>)}</>;
-}
+/** What an unpicked seat says while several tasks are selected: it opens on no task's setup, as an ordinary benchmark does. */
+const BY_TASK = "Set by each task";
 
 /** Display the actual selection, or the member's task-defined arguments with the effort the launch found on *key*.
  *  *unnamed*: a pick with no level names none, since the default is not what it runs at. *packaged*: its package starts it. */
@@ -579,9 +568,9 @@ function Editor({ user, lineup, endpoints, credentialOptions, vaultError, vaultL
             <span className="min-w-0 flex-1 break-words">
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
-              {!(pick && "harness" in pick) && varied.has(member.name) ? <TaskSetups setups={varied.get(member.name)!} />
-                : <span className="mt-1 block break-all font-mono text-xs text-model">
-                  {description(member, pick, key, endpoints, line.asksLevel || Boolean(offer), Boolean(offer))}</span>}
+              <span className="mt-1 block break-all font-mono text-xs text-model">
+                {!(pick && "harness" in pick) && varied && !fixed ? BY_TASK
+                  : description(member, pick, key, endpoints, line.asksLevel || Boolean(offer), Boolean(offer))}</span>
               <span id={refusalId}>{line.text ? <span className="mt-1 block break-words text-warn">{line.text}</span> : null}</span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
@@ -597,9 +586,8 @@ function Editor({ user, lineup, endpoints, credentialOptions, vaultError, vaultL
       </div>
       {active && <div className="grid min-w-0 gap-4 rounded border border-border bg-elev/30 p-3 @[680px]:sticky @[680px]:top-3">
         <TeamSeatPicker key={active.name} user={user} credentials={credentials} seat={active}
-          defaultDescription={varied.has(active.name) ? <TaskSetups setups={varied.get(active.name)!} />
-            : description(active, undefined, known, undefined, undefined, Boolean(offer))}
-          effort={authoredEffort(active, pick ? undefined : known, Boolean(offer))} varied={varied.has(active.name)}
+          defaultDescription={varied ? BY_TASK : description(active, undefined, known, undefined, undefined, Boolean(offer))}
+          effort={authoredEffort(active, pick ? undefined : known, Boolean(offer))} varied={varied}
           level={offer ? undefined : known?.id ? known.effort : active.reasoning} resolvedId={pick ? undefined : known?.id}
           credentialOptions={credentialOptions}
           endpoints={endpoints} vaultError={vaultError}
