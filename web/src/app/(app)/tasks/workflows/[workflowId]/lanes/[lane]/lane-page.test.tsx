@@ -1388,7 +1388,7 @@ it("passes exact escaped lane scope to Loop settings on level 3 with no workflow
 
 it("lets the owner delete the lane from its header and returns to the workflow", async () => {
   const made = service(doc(refinedBy("building")));
-  setup({ setUp: true });
+  const { fetchRuns, client } = setup({ setUp: true });
   expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
 
@@ -1400,6 +1400,8 @@ it("lets the owner delete the lane from its header and returns to the workflow",
 
   await waitFor(() => expect(made.deleted).toEqual([`/api/ge/workflows/${WF}/lanes?lane=control-plane`]));
   await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
+  expect(fetchRuns).toHaveBeenCalledTimes(1);
+  expect(client.getQueryData(runsApi.workflowKeys.runs(USER, WF, "control-plane"))).toBeUndefined();
 });
 
 it("hides the lane delete menu from a shared reader on the lane page", async () => {

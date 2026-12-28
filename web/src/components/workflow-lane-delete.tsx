@@ -28,7 +28,7 @@ function errorText(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback;
 }
 
-/** Delete a lane: on success drop its cached reads, re-read the affected pages and run *onDeleted*. */
+/** Delete a lane: on success drop its cached reads, invalidate the affected pages and run *onDeleted*. */
 export function useWorkflowLaneDeletion(
   userId: string,
   workflowId: string,
@@ -51,9 +51,17 @@ export function useWorkflowLaneDeletion(
       queryClient.setQueryData<WorkflowLane[]>(workflowKeys.lanes(userId, workflowId), (rows) =>
         rows?.filter((row) => row.name !== name),
       );
+      const runsKey = workflowKeys.runs(userId, workflowId, name);
+      const cached = queryClient.getQueryData<{ pages: { runs: { run_id: string }[] }[] }>(runsKey);
+      const runIds = cached?.pages.flatMap((page) => page.runs.map((run) => run.run_id)) ?? [];
+      const dropRuns = () => {
+        queryClient.removeQueries({ queryKey: runsKey });
+        for (const runId of runIds) queryClient.removeQueries({ queryKey: workflowKeys.run(userId, workflowId, runId) });
+      };
       if (onDeleted) {
         // The lane page navigates away before any mounted lane read can refetch it.
         onDeleted();
+        dropRuns();
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: workflowKeys.lanes(userId, workflowId), refetchType: "none" }),
           queryClient.invalidateQueries({ queryKey: traceKeys.folder(userId, workflowId), refetchType: "none" }),
@@ -62,7 +70,7 @@ export function useWorkflowLaneDeletion(
         setDeleting(false);
         return;
       }
-      queryClient.removeQueries({ queryKey: workflowKeys.runs(userId, workflowId, name) });
+      dropRuns();
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: workflowKeys.lanes(userId, workflowId) }),
         queryClient.invalidateQueries({ queryKey: traceKeys.folder(userId, workflowId) }),
