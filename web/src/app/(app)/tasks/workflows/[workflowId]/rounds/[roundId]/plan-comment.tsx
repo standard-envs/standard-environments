@@ -89,6 +89,15 @@ export function PointComments({
 
   const button = useRef<HTMLButtonElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
+  const returnFocus = useRef(false);
+
+  // Return focus to the trigger once Escape closes an empty box and remounts it.
+  useEffect(() => {
+    if (!boxed && returnFocus.current) {
+      returnFocus.current = false;
+      button.current?.focus();
+    }
+  }, [boxed]);
 
   // What reads as the saved comment needs no copy of its own.
   const settled = held !== undefined && !dirty && !save.isPending;
@@ -126,9 +135,9 @@ export function PointComments({
       event.preventDefault();
       send();
     } else if (event.key === "Escape" && shown === "" && saved === "") {
+      returnFocus.current = true;
       setOpen(false);
       typed.drop(item);
-      button.current?.focus();
     }
   }
 
@@ -162,20 +171,15 @@ export function PointComments({
           <p className="text-[11px] text-faint">{approved ? "Not sent: the plan was approved." : "Saved, not sent"}</p>
         </div>
       ) : null}
-      {mode === "write" && !bare ? (
+      {mode === "write" && !bare && !boxed ? (
         <button
           ref={button}
           type="button"
-          className="button-secondary"
+          className="w-fit rounded px-1.5 py-0.5 text-[11.5px] font-medium text-muted transition-colors hover:bg-panel hover:text-ink"
           aria-label={`Comment on ${name}`}
-          aria-expanded={boxed}
-          onMouseDown={boxed ? stay : undefined}
-          onClick={() => {
-            if (boxed) box.current?.focus();
-            else setOpen(true);
-          }}
+          onClick={() => setOpen(true)}
         >
-          {item === WHOLE_PLAN ? "Comment on the whole plan" : "Comment"}
+          {item === WHOLE_PLAN ? "+ Comment on the whole plan" : "+ Comment"}
         </button>
       ) : null}
       {boxed ? (

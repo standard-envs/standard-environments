@@ -344,3 +344,23 @@ it("labels a running pull request step unconfirmed on Build", async () => {
   expect(within(build).getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
   expect(build).not.toHaveTextContent(/Opening the PR|Pull request running/);
 });
+
+it("shows one shared cost line when both retry buttons are offered", async () => {
+  app({
+    status: "pr_failed",
+    steps: ["done", "done", "failed"],
+    failure: { code: "pr_refused", summary: "GitHub refused the pull request." },
+    pull: { state: "failed", url: null },
+    actions: [offer("retry_build", "Retry the build"), offer("retry_pull_request", "Retry the pull request")],
+  });
+  const build = await card();
+  expect(within(build).getByRole("button", { name: "Retry the build" })).toBeEnabled();
+  expect(within(build).getByRole("button", { name: "Retry the pull request" })).toBeEnabled();
+  const costLines = within(build).getAllByText(/runs on a new machine/i);
+  expect(costLines).toHaveLength(1);
+  expect(costLines[0]).toHaveTextContent(/only building runs a model/i);
+  expect(within(costLines[0]).getByRole("link", { name: "key or sign-in" })).toHaveAttribute(
+    "href",
+    "/settings?section=credentials",
+  );
+});

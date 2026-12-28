@@ -1219,27 +1219,11 @@ discarded or seen on an approved plan.
 For lane, custom and master plans (STA-1653), the page checks the workflow and round
 IDs on both the read and the comment reply. It joins `details` and `detail_texts` by
 round ID. The service supplies the visible title and goal and limits draft goals to the
-owner. The page shows the round's steps before approval and moves them to **Build**
-after approval. In reading mode it shows the supplied `report_index` counts, including
-zeros, when the selected version is the newest and has readable text. A withheld
-version stays hidden even if an older version has text.
+owner. The page shows the round's compact header (title, round number, `repo/folder@short_commit`, start time, goal and steps before approval) and moves steps to **Build** after approval. Raw IDs (`Plan ID`, `Work run`, `Session tree`, `Input run`), labeled repository fields and `report_index` counts (when the selected version is the newest and has readable text, including zeros) sit inside a collapsed `Round details & index` disclosure (STA-1761). A withheld version stays hidden even if an older version has text.
 
-For lane, custom and master plans (STA-1709), the GET and comment reply can supply
-`plan_version_summary`. The browser shows the supplied wording in Round details
-when one matching detail agrees with the single matching plan's saved version
-count and approval. An approved version must be in the saved list. Zero requires
-empty plan and plan text lists, an explicit detail count of zero and no detail
-approval. An omitted, blank or inconsistent summary leaves the legacy display.
-The round's saved approval stays the same when the reader picks a different
-version. A successful comment reply replaces the summary with that reply's value,
-including absence, while the access and refresh rules apply to the whole round.
+For lane, custom and master plans (STA-1709, updated in STA-1761), the GET and comment reply can supply `plan_version_summary`. Before any version exists, the browser shows the supplied wording in Round details when one matching detail agrees with the single matching plan's saved version count and approval. An approved version must be in the saved list. Zero requires empty plan and plan text lists, an explicit detail count of zero and no detail approval. An omitted, blank or inconsistent summary leaves the legacy display. Once a version exists, the sticky review bar displays `Version X of Y`, source, age and approval state (`Version N approved` or `Not approved`) without duplicating `plan_version_summary`. The round's saved approval stays the same when the reader picks a different version. A successful comment reply replaces the summary with that reply's value, including absence, while the access and refresh rules apply to the whole round.
 
-On lane, custom and master plan pages (STA-1713), **Saved Markdown** uses the selected
-version's readable `plan_texts` entry from the same round document. The button shows
-the `<version>.md` filename and the UTF-8 byte count, including zero for saved empty
-text. It opens the saved string as preformatted text. Withheld or missing text has
-no button. The preview closes on version, round or viewer changes, on a change
-between owner and shared access, and when the existing access checks hide the plan.
+On lane, custom and master plan pages (STA-1713, updated in STA-1761), **Saved Markdown** sits as a utility button in the sticky review bar and uses the selected version's readable `plan_texts` entry from the same round document. The button shows the `<version>.md` filename and the UTF-8 byte count, including zero for saved empty text. It opens the saved string as preformatted text directly below the sticky bar. Withheld or missing text has no button. The preview closes on version, round or viewer changes, when the text disappears, on a change between owner and shared access, and when the existing access checks hide the plan.
 
 The selected round GET can add `round_repository` with the stored `full_name`,
 `folder` and `commit` (STA-1641). The signed read uses the caller's current workflow
@@ -1251,8 +1235,7 @@ the empty lane. Missing identity fields or a missing match leave the property ab
 Changing or disconnecting a link leaves the saved target readable to authorized
 viewers while the matching round and workflow records exist.
 
-For lane, custom and master rounds, the plan page shows the saved repository,
-nonempty folder and short commit as text. A comment save or removal keeps the
+For lane, custom and master rounds, the plan page shows the saved repository location (`repo/folder@short_commit`) in the compact header and the labeled saved repository, nonempty folder and short commit inside `Round details & index` (STA-1761). A comment save or removal keeps the
 repository from the latest read for that viewer, workflow and round. A successful
 read without `round_repository` clears it. [Access refusals and failed refreshes](live-events.md)
 apply to the whole plan.
@@ -1265,13 +1248,7 @@ with prefetch disabled.
 Shared readers see the summary alone. The generic `revision_failed` note has no
 repository link. The Settings destination is the same for any saved or current repository.
 
-The plan page's other presses are the owner's too (STA-1422): `POST .../rounds/{round}/revise`
-with no body, `.../plan` with `{plan, version}`, `.../approve` with `{version}`, and `plan`
-when the text was edited there, and `.../send` with an edited `plan` and its `version`, or
-neither. Revise, approve and send can start a machine, so the app puts no limit of its own on
-their call, as for Refine; saving the plan keeps the ten seconds. After a press the page reads
-the round again. An unsaved edit of the plan stays in the browser's storage under the user and
-the round until it is saved or discarded, or the plan is approved.
+The plan page's other presses sit in the sticky review bar alongside version controls and Saved Markdown (STA-1422, updated in STA-1761): `POST .../rounds/{round}/revise` with no body, `.../plan` with `{plan, version}`, `.../approve` with `{version}`, and `plan` when the text was edited there, and `.../send` with an edited `plan` and its `version`, or neither. Routine disabled reasons (`offer.whyNot`) appear in button `title` tooltips while actionable blockers (unsaved edit, unsent comments, stale version) stay inline. Inline `+ Comment` triggers hide while a point's box is open and regain focus when Escape closes an empty box. Revise, approve and send can start a machine, so the app puts no limit of its own on their call, as for Refine; saving the plan keeps the ten seconds. After a press the page reads the round again. An unsaved edit of the plan stays in the browser's storage under the user and the round until it is saved or discarded, or the plan is approved.
 
 Another read, `GET /refinement/workflows/{id}/rounds/{round_id}/pull-request` (STA-1401),
 says how the pull request a round's record names stands: `open`, `merged`, `closed` or
@@ -1283,11 +1260,10 @@ workflow used for two repositories is `unknown`, as is whatever GitHub refuses, 
 unanswered or answers in a shape of its own, each a 200. The tokens made to ask are ended
 before the answer. The answer is stored nowhere and no timer asks again.
 
-Above an approved plan the page draws **Build** (STA-1401): the round's `stages`, its failure
+Above an approved plan the page draws **Build** as a compact summary strip (STA-1401, updated in STA-1761): the round's `stages`, its failure
 sentence, the pull request the record names with the state from that read, what a
 `not_published` entry says, what the record's `kept` says the round still has and, for the
-owner, the buttons the record offers, `retry_build` and `retry_pull_request`, each with the
-cost line. The `not_published` refusal text states that the final build was not pushed
+owner, the buttons the record offers, `retry_build` and `retry_pull_request`. Each button keeps its own `MachineCost` line when shown alone, and both share one cost line noting that only building runs a model when both show together. The `not_published` refusal text states that the final build was not pushed
 (`plan-build.tsx`), since hosted builds push best-effort recovery snapshots to
 `trace-to-skill/recover-<Plan ID>-<attempt>` in the linked repository before hand-in
 (`trace-to-skill` `e38a4979`). Those branches stay in the linked repository without

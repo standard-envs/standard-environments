@@ -278,6 +278,7 @@ it("offers Send comments for a first comment that is only typed", async () => {
   open();
 
   expect(await screen.findByRole("button", { name: "Send comments" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Send comments" })).not.toHaveAttribute("title");
   expect(screen.queryByText("There are no comments to send")).not.toBeInTheDocument();
 });
 
@@ -415,4 +416,33 @@ it.each([
 
   const said = await screen.findByText("The build could not start.");
   expect(within(said).queryByRole("link")?.getAttribute("href") ?? null).toBe(href);
+});
+
+it("keeps version controls, Saved Markdown, and actions in one sticky bar with tooltip whyNot reasons", async () => {
+  app({ actions: offered({ revise: "There are no comments to send" }) });
+  open();
+
+  const bar = await screen.findByRole("region", { name: "Review bar" });
+  expect(bar).toHaveClass("sticky", "top-0");
+  expect(within(bar).getByText(/Version 1 of 1.*Not approved/)).toBeVisible();
+  expect(within(bar).getByRole("button", { name: /^Saved Markdown · 1\.md/ })).toBeVisible();
+  const revise = within(bar).getByRole("button", { name: "Send comments" });
+  expect(revise).toBeDisabled();
+  expect(revise).toHaveAttribute("title", "There are no comments to send");
+  expect(screen.queryByText("There are no comments to send")).not.toBeInTheDocument();
+  expect(within(bar).getByRole("button", { name: "Edit the text" })).toBeEnabled();
+  expect(within(bar).getByRole("button", { name: "Approve and build" })).toBeEnabled();
+});
+
+it("keeps actionable unsaved-edit blocker inline when Send comments is disabled", async () => {
+  const user = userEvent.setup();
+  app({ actions: offered() });
+  open();
+
+  await type(user, " Edit.");
+  const bar = screen.getByRole("region", { name: "Review bar" });
+  const revise = within(bar).getByRole("button", { name: "Send comments" });
+  expect(revise).toBeDisabled();
+  expect(within(bar).getByText("Save or discard your edit before you send comments.")).toBeVisible();
+  expect(revise).toHaveAccessibleDescription(/Save or discard your edit before you send comments\./);
 });
