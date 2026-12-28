@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -378,4 +378,12 @@ it("updates the open form id even when sessionStorage refuses writes", async () 
   expect(sent[0]?.id).toBe("stale-id");
   expect(sent[1]?.id).not.toBe("stale-id");
   expect(sent[1]?.goal).toBe("Keep me");
+});
+
+it("renders WorkflowCrumbs in the header", async () => {
+  renderForm();
+  await screen.findByRole("button", { name: "Start" });
+  const crumbs = within(screen.getByRole("navigation", { name: "Where you are" }));
+  expect(crumbs.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
+  expect(crumbs.getByRole("link", { name: "shop" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
 });

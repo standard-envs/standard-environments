@@ -572,7 +572,7 @@ with none and nothing picked, and past the subset cap it only clears, a pick tha
 turned unrunnable included.
 
 My tasks and Forks render through the same table, with one selection across both
-lists and their pages (`selection-run.tsx`). Evaluations (`/tasks`) uses a left-sidebar layout (`tasks-sections.ts`, `tasks-surface.tsx`,
+lists and their pages (`selection-run.tsx`). Evaluations (`/tasks`) uses a left-sidebar layout (`tasks-sections.ts`, `tasks-nav-shell.tsx`, `tasks-surface.tsx`,
 [ADR-0072](../adrs/adr-0072-evaluations-sidebar-navigation.md)) with core sections
 (`CORE_TASKS_SECTIONS`): My benchmarks (default,
 `benchmarks-pane.tsx`, hosting My benchmarks with conditional Shared with me and My

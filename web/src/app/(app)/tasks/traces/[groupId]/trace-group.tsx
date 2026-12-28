@@ -48,7 +48,7 @@ function TraceGroupBody({ groupId }: { groupId: string }) {
   else if (lane.isLoading) placeholder = "Loading lane…";
   else if (group.data.lanes.length === 0) placeholder = "This group has no lanes.";
   return (
-    <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
         <Link className="button-secondary" href="/tasks?section=workflows">Workflows</Link>
         <h1 className="text-[15px] font-medium">{group.data.label}</h1>

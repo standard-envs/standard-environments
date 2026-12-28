@@ -31,7 +31,6 @@ import { useInfiniteOwnTaskRows, useOwnTaskRows } from "@/data/hooks";
 import { orgKeys, useOrgs } from "@/data/orgs-hooks";
 import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
-import { cn } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import { MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
@@ -40,14 +39,13 @@ import { BenchmarksPane } from "./benchmarks-pane";
 import { EvalsList } from "./evals-list";
 import { SelectionRun } from "./selection-run";
 import { type ExtraTasksSection } from "./tasks-extensions";
+import { TasksNavShell } from "./tasks-nav-shell";
 import { TasksPane } from "./tasks-pane";
 import {
   benchmarksTabFrom,
   type CoreTasksSection,
   DEFAULT_TASKS_SECTION,
-  isCoreTasksSection,
   TASKS_SECTIONS,
-  tasksSectionHref,
   tasksTabFrom,
   verifyTasksSectionBodies,
   type TasksSection,
@@ -60,14 +58,6 @@ export type TasksSectionBodies<K extends string = ExtraTasksSection> = Partial<
 >;
 
 verifyTasksSectionBodies(TASKS_SECTIONS, EXTRA_TASKS_SECTION_BODY);
-
-const SECTION_FOLLOW_TARGETS: Record<CoreTasksSection, string | undefined> = {
-  benchmarks: "tasks-custom-benchmarks",
-  tasks: "tasks-table",
-  evals: "tasks-evals",
-  workflows: "tasks-agent-traces",
-  refinements: undefined,
-};
 
 /** Mount an extension section renderer in its own component fiber so hooks stay isolated. */
 function ExtensionSectionBody({
@@ -438,46 +428,8 @@ function IdentityTasksSurface({
         }
       />
 
-      <div className="grid min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_1fr] md:grid-cols-[220px_minmax(0,1fr)] md:grid-rows-1 overflow-clip">
-        <nav
-          aria-label="Evaluations sections"
-          className="flex gap-1 overflow-x-auto border-b border-border bg-panel/75 px-3 py-2 md:flex-col md:overflow-x-visible md:overflow-y-auto md:border-b-0 md:border-r md:px-2.5 md:py-3"
-        >
-          {TASKS_SECTIONS.filter(/** Hide sections the viewer cannot access. */ (each) =>
-            sectionVisibleTo(each.audience ?? "all", capabilities),
-          ).map((each) => {
-            const active = section === each.id;
-            const count = isCoreTasksSection(each.id) ? sectionCounts[each.id] : undefined;
-            const followTarget = isCoreTasksSection(each.id) ? SECTION_FOLLOW_TARGETS[each.id] : undefined;
-            return (
-              // Review finding shown invalid (PR #4253): Links omit `docs`/`docsBlock` like `settings-surface.tsx`;
-              // `DocsProvider.restore()` re-attaches them when open on the same path and keeps a closed dock closed.
-              <Link
-                key={each.id}
-                href={tasksSectionHref(each.id)}
-                data-docs-follow-target={followTarget}
-                aria-current={active ? "page" : undefined}
-                className={cn(
-                  "flex shrink-0 items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-2 text-[12px] font-medium transition-colors",
-                  active
-                    ? "bg-accent-dim text-accent shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--accent)_22%,transparent)]"
-                    : "text-muted hover:bg-elev hover:text-text",
-                )}
-              >
-                <span className="uppercase tracking-[0.06em]">{each.label}</span>
-                {count !== undefined ? (
-                  <>
-                    {" "}
-                    <span className="font-mono text-[10.5px] tabular-nums text-faint">{count}</span>
-                  </>
-                ) : null}
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="min-h-0 min-w-0 overflow-y-auto">
-          <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
+      <TasksNavShell section={section} counts={sectionCounts} capabilities={capabilities}>
+        <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
             {createOpen && capabilities.canWrite ? (
               <form
                 className="surface-card mb-4 grid max-w-md gap-3 p-4"
@@ -634,14 +586,13 @@ function IdentityTasksSurface({
 
             {renderSection()}
 
-            {!capabilities.canWrite ? (
-              <p className="px-3.5 py-3 font-mono text-[11px] text-faint">
-                Read-only identity — authoring is disabled.
-              </p>
-            ) : null}
-          </div>
+          {!capabilities.canWrite ? (
+            <p className="px-3.5 py-3 font-mono text-[11px] text-faint">
+              Read-only identity — authoring is disabled.
+            </p>
+          ) : null}
         </div>
-      </div>
+      </TasksNavShell>
     </div>
   );
 }

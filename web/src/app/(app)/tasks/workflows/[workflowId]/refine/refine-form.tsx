@@ -1,11 +1,11 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
+import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { Failure, refusalOf, SwitchedOn } from "@/components/workflow-refinement";
 import { lanesOf, useRunPages } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -14,6 +14,7 @@ import { repositoryForLane, type TraceFolderDetail } from "@/data/traces-client"
 import { useLeaveGuard } from "@/lib/use-leave-guard";
 import { formatRelative } from "@/lib/utils";
 
+import { tasksSectionHref } from "../../../tasks-sections";
 import { workflowHref } from "../../workflow-addresses";
 import { WorkflowFolder } from "../workflow-page";
 import { keepDraft, type RefinementDraft, restoreDraft } from "./refine-draft";
@@ -33,11 +34,16 @@ export function RefineFormView({ workflowId, draftWorkflowId }: {
     <WorkflowFolder workflowId={workflowId}>
       {/** The form, for the workflow's owner. */ (folder, userId, failed) => (
         <div className="mx-auto w-full max-w-3xl">
-          <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-            <Link className="button-secondary" href={workflowHref(workflowId)}>
-              {folder.name}
-            </Link>
-            <h1 className="text-[15px] font-medium">Start a refinement</h1>
+          <header className="space-y-1.5 border-b border-border px-4 py-3">
+            <WorkflowCrumbs
+              items={[
+                { label: "Workflows", href: tasksSectionHref("workflows") },
+                { label: folder.name, href: workflowHref(workflowId) },
+              ]}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-[15px] font-medium">Start a refinement</h1>
+            </div>
           </header>
           <div className="space-y-3 p-4">
             {failed}

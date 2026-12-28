@@ -63,6 +63,8 @@ sources:
   - resource: "web/src/components/agent-traces.tsx"
   - resource: "web/src/components/workflow-lane-row.tsx"
   - resource: "web/src/components/workflow-proxy-line.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/layout.tsx"
+  - resource: "web/src/app/(app)/tasks/workflows/workflows-nav-shell.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/workflow-addresses.ts"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/page.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/settings/page.tsx"
@@ -86,6 +88,7 @@ sources:
 covers:
   - "web/src/components/workflow-lane-row.test.tsx"
   - "web/src/app/(app)/tasks/workflows/workflow-route-ids.test.tsx"
+  - "web/src/app/(app)/tasks/workflows/workflows-nav-shell.test.tsx"
   - "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.test.tsx"
   - "web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.test.tsx"
   - "packages/ge-core/tests/test_trace_convert.py"
@@ -913,7 +916,8 @@ The browser sends an id for this opening of the form, the lane, the run's folder
 `goal`, `wrong` and `notes`. The app adds the run's id and times and its lane's linked
 GitHub repository ID and folder. A missing lane link answers 409 even when the workflow-wide
 link exists. The app stores none of the text. The workflow's page lists them under Custom refinements and
-`/tasks/workflows/{id}/refine` is the form, which keeps what was typed in the tab. The form
+`/tasks/workflows/{id}/refine` is the form, whose header renders `Workflows` and the workflow name
+(`WorkflowCrumbs`) in `refine-form.tsx` (STA-1750). The page keeps what was typed in the tab. The form
 looks up the selected run's exact lane in `lane_repositories` from the current folder
 read, including when a restored selection is outside the loaded runs. Start needs that
 link, a selected run and either a goal or what went wrong. The repository row shows the
@@ -986,7 +990,8 @@ a 404 that the run or the round was not found, and for a 502, 503 or dropped con
 press may be under way (unless the app says it sent nothing), and presses nothing again. Level 4,
 `/tasks/workflows/{id}/runs/{runId}`, is the only level that opens `trace_run:<runId>` and the
 live session SSE stream; its header shows breadcrumbs to `Workflows`, the workflow and the lane
-while collected runs keep their back link to `Workflow refinement`.
+while collected runs keep their back link to `Workflow refinement`, and its root uses `h-full`
+instead of `h-[calc(100dvh-3.5rem)]` so Sessions and transcript keep scrolling inside the rail grid (STA-1750).
 
 On level 2, owners and shared readers see the selected run’s save time on enabled lanes
 (STA-1718). The detail must identify the run by folder and ID and agree with the run’s lane,
@@ -1192,9 +1197,12 @@ A round's plan has its own page, `/tasks/workflows/{id}/rounds/{round}` (STA-139
 the workflow's page links to from each round whose planner has started, and an event log
 line links to where its result names a round. When `searchParams.from` equals
 `"refinements"` strictly (STA-1672), the authorized round header shows **Back to the list**
-linking to `tasksSectionHref("refinements")` with `prefetch={false}` beside the workflow
-link while loading, unavailable, absent or loaded. Missing, unknown or repeated `from`
-values leave only the workflow link, and workflow access checks run unchanged. The page reads `GET
+linking to `tasksSectionHref("refinements")` with `prefetch={false}` beside the heading while
+loading, unavailable, absent or loaded, and `WorkflowsNavShell` highlights `Refinements` in the
+Evaluations rail (STA-1750). Missing, unknown or repeated `from` values keep `Workflows`
+highlighted and omit **Back to the list**; workflow access checks run unchanged. The plan header
+renders `<WorkflowCrumbs>` with `Workflows`, the workflow, and the lane when `data.lane?.trim()`
+is truthy (omitted on master rounds and before load). The page reads `GET
 /refinement/workflows/{id}/rounds/{round}` under the read rules above and reads it again
 only on `refinement:<id>:<round>`. The service knows a run by its folder alone, so both
 plan routes add the run's own name to the round, and the page shows that name. The owner's
@@ -1292,7 +1300,9 @@ the rules of the build's retry. `GET .../rounds/{round_id}/patch`, offered where
 answers 404 for anyone else or where there is none, and 503 when the service gives no
 usable answer.
 
-A round's eval form is at `/tasks/workflows/{id}/rounds/{round}/eval` (STA-1399). The Build card
+A round's eval form is at `/tasks/workflows/{id}/rounds/{round}/eval` (STA-1399). Its header
+renders `<WorkflowCrumbs>` with `Workflows`, the workflow, and the round plan label from
+`planTitle(round.data)` linking back to `/tasks/workflows/{id}/rounds/{round}` (STA-1750). The Build card
 of the round's plan links to it as Make an eval, for the owner, while the form's read below offers
 `start`; the card asks when it is shown and on the round's notices, and draws no link when that read
 fails. For the workflow's owner alone the form reads
@@ -1440,7 +1450,9 @@ environment secrets named above before any trace bytes leave the machine, and re
 filenames containing credential material. It cleans the temporary snapshot after the
 push, and the API masks again at conversion. Partial multi-group failures name
 the failed lead and report previously finalized group IDs. The result links to
-`/tasks/traces/{group_id}`. `se traces ls [--folder <name>]` uses authorized
+`/tasks/traces/{group_id}`, whose `page.tsx` wraps `TraceGroupView` in `TasksNavShell` with
+`Workflows` active and `scroll={false}` while the viewer uses `h-full` inside the rail grid
+(STA-1750). `se traces ls [--folder <name>]` uses authorized
 folder and group reads and prints status and lane count. The CLI uses the same folder permissions as the web app.
 
 ## Session files in the live view

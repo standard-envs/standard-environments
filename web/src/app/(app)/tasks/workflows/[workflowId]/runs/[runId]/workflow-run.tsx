@@ -266,7 +266,7 @@ function WorkflowRunBody({
   };
 
   return (
-    <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <header className="space-y-1.5 border-b border-border px-4 py-3">
         {collected ? null : (
           <WorkflowCrumbs

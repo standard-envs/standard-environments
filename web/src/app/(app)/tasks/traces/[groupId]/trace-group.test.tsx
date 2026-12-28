@@ -305,3 +305,16 @@ it("says a group with no lanes has none, instead of an empty viewer", async () =
   expect(await screen.findByText("no events in trace")).toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("This group has no lanes.");
 });
+
+it("sizes the loaded trace group viewer to parent height rather than viewport calc", async () => {
+  serve({
+    "/trace-groups/g-1": () => group("ready", [lane("l-1")]),
+    "/trace-lanes/l-1/display": () => display("lead-session", 1),
+  });
+
+  const { container } = renderGroup();
+  expect(await screen.findByRole("status", { name: "trajectory viewer" })).toHaveTextContent("lead-session: 1 steps");
+  const root = container.firstElementChild;
+  expect(root).toHaveClass("h-full");
+  expect(root?.className).not.toContain("100dvh");
+});

@@ -11,7 +11,11 @@ sources:
   - "web/src/app/(app)/tasks/tasks-sections.ts"
   - "web/src/app/(app)/tasks/tasks-extensions.ts"
   - "web/src/app/(app)/tasks/tasks-surface.tsx"
+  - "web/src/app/(app)/tasks/tasks-nav-shell.tsx"
   - "web/src/app/(app)/tasks/tasks-surface-extensions.tsx"
+  - "web/src/app/(app)/tasks/workflows/layout.tsx"
+  - "web/src/app/(app)/tasks/workflows/workflows-nav-shell.tsx"
+  - "web/src/app/(app)/tasks/traces/[groupId]/page.tsx"
   - "web/src/app/(app)/tasks/benchmarks-pane.tsx"
   - "web/src/app/(app)/tasks/tasks-pane.tsx"
   - "web/src/app/(app)/tasks/organization-work.tsx"
@@ -58,6 +62,7 @@ Keep the `/tasks` route and convert it into a `WorkspaceHeader` + left-sidebar +
    - Remove the `/tasks`-only `FourRowScroll` caps and `SectionHeaderBar` collapse toggles once `Tasks`, `Drafts`, `Forks`, and `My organization` tasks live in separate full-height sub-tabs (preserving sticky headers, `Tasks` infinite scroll, and `Forks` / `My organization` pagination).
 4. **Layout frame & in-app docs parity**:
    - Outer shell obeys `web/src/components/layout-frames.test.ts` (`overflow-clip`, `min-h-0`, `min-w-0`, explicit `grid-cols-1`, responsive horizontal strip below `md` and `220px` left rail on `md+`).
+   - `TasksNavShell` (`web/src/app/(app)/tasks/tasks-nav-shell.tsx`) owns that rail and is reused by `tasks-surface.tsx`, `tasks/workflows/layout.tsx` (via `WorkflowsNavShell`), and `tasks/traces/[groupId]/page.tsx` (STA-1750). Detail pages omit `WorkspaceHeader`, list counts, and create forms so no extra list queries run, and reveal the active link with `scrollIntoView` below `768px`. `WorkflowsNavShell` highlights `Refinements` only when the pathname matches `/tasks/workflows/<workflowId>/rounds/<roundId>` and `searchParams.getAll("from")` holds a single `"refinements"` value; all other workflow detail routes and trace group pages highlight `Workflows`. Run and trace group viewers (`workflow-run.tsx`, `trace-group.tsx`) use `h-full` inside the rail grid so the mobile strip is not clipped.
    - Extend `DocsProvider.showInApp` (`web/src/lib/docs-context.tsx`) to navigate on `?tab=` changes alongside `?section=` changes on the same pathname, leaving `DOCS_TARGETS[].view` exclusively for `CUSTOM_BENCHMARK_VIEWS`, and bind `tasks-custom-benchmarks`, `tasks-table`, `tasks-forks`, and `tasks-agent-traces` to their respective `?section=` / `?tab=` URLs.
 
 ## Alternatives Considered

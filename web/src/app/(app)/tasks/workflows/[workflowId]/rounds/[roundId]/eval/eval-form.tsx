@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { MachineCost } from "@/components/machine-cost";
+import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { useRefinementCredentials } from "@/components/workflow-credential-field";
 import { Failure, SwitchedOn, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -33,9 +34,11 @@ import { useLeaveGuard } from "@/lib/use-leave-guard";
 import { isKeyAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { evalHref } from "../../../../../evals-list";
+import { tasksSectionHref } from "../../../../../tasks-sections";
 import { workflowHref, workflowRoundHref } from "../../../../workflow-addresses";
 import { WorkflowFolder } from "../../../workflow-page";
 import { pressFailure } from "../../../workflow-run-actions";
+import { planTitle } from "../plan-group";
 import { EvalRoleField, signInOf, type RoleAgent } from "./eval-role-field";
 
 const LEAVE = "What you typed stays in this tab until you close it. Leave the form?";
@@ -186,6 +189,7 @@ function EvalLoad(place: Place) {
       roundId={roundId}
       workflowName={workflowName}
       lane={lane}
+      planLabel={planTitle(round.data)}
       form={form.data}
       agentSetting={agentSettingOf(level)}
       credentials={credentials.data}
@@ -247,8 +251,9 @@ function listed(items: readonly string[]): string {
 }
 
 /** The form: what is picked and typed, what is still missing, and the start. */
-function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane, form, agentSetting, credentials }: Place & {
+function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane, planLabel, form, agentSetting, credentials }: Place & {
   lane: string;
+  planLabel: string;
   form: EvalForm;
   /** The workflow's agent setting, at the round's level. */
   agentSetting: RefinementSetting | undefined;
@@ -400,22 +405,28 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         if (startable && !missing.length && !starting) start.mutate(sent());
       }}
     >
-      <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Link className="button-secondary" href={workflowHref(workflowId)}>
-          {workflowName}
-        </Link>
-        <h1 className="min-w-0 flex-1 break-words text-[15px] font-medium">Make an eval</h1>
-        <button
-          type="button"
-          className="button-secondary"
-          disabled={starting}
-          onClick={() => {
-            start.reset();
-            setKept(store(slot, untouched()));
-          }}
-        >
-          Start over
-        </button>
+      <header className="space-y-1.5 border-b border-border px-4 py-3">
+        <WorkflowCrumbs
+          items={[
+            { label: "Workflows", href: tasksSectionHref("workflows") },
+            { label: workflowName, href: workflowHref(workflowId) },
+            { label: planLabel, href: workflowRoundHref(workflowId, roundId) },
+          ]}
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="min-w-0 flex-1 break-words text-[15px] font-medium">Make an eval</h1>
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={starting}
+            onClick={() => {
+              start.reset();
+              setKept(store(slot, untouched()));
+            }}
+          >
+            Start over
+          </button>
+        </div>
       </header>
       <div className="space-y-4 p-4">
         {form.source.repository && form.source.commit ? (

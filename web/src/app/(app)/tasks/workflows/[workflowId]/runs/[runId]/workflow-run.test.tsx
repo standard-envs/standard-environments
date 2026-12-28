@@ -1031,7 +1031,9 @@ it("links a collected run back to Workflow refinement under Settings Plugins", a
   identityStore.setIdentity(identityStore.PRESETS.admin);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json(makeRun({ sessions: [] }))));
   const { Wrapper } = liveWrapper();
-  render(<WorkflowRunView workflowId={WORKFLOW_ID} runId={RUN_ID} collected />, { wrapper: Wrapper });
+  const { container } = render(<WorkflowRunView workflowId={WORKFLOW_ID} runId={RUN_ID} collected />, { wrapper: Wrapper });
   const back = await screen.findByRole("link", { name: "Workflow refinement" });
   expect(back).toHaveAttribute("href", "/settings?section=plugins&plugin=workflow-refinement");
+  expect(container.firstElementChild).toHaveClass("h-full");
+  expect(container.firstElementChild?.className).not.toContain("100dvh");
 });
