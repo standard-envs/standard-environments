@@ -215,3 +215,17 @@
   status: pass
   method: "Reread docs-authoring:393-395 and trace-data:1141-1159 (added 1147-1148) against tasks.json:141, loop-model-combobox.tsx:3,12,16,68-77,92-123,131-132,230-232, loop-model-combobox.test.tsx:82-109, benchmark-query.ts:3-6, zero-revocation-gate.ts:169-183,227-247 and harness-routing.ts:61-65. Other sections outside this reread."
   details: "A failed refresh can keep the last full list for that route. A 401, 403 or 404 hides it through further failures until a successful read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T08:34:46.908761Z"
+  kind: reread
+  status: pass
+  method: "After rebase onto ac9f0ea69 reread docs-authoring:397-402 and trace-data:79-80,890-893,1098,1120-1121,1141-1163 against tasks.json:103,129,141-143, test_docs_seed_content.py:1949-1952, refinement-client.ts:1050-1052,1085,1102-1113, workflow-credential-field.tsx:30-41,79-98, workflow-setting-field.tsx:380-402,437-458,476-531,592-648, loop-settings.tsx:387-427,498-527,575-603, workflow-models-row.tsx:477-485,520-533,570-590, loop-settings-defaults.ts:7-17, loop-model-combobox.tsx:61-132,154-186,206-258, workflow-run-actions.tsx:97-112,118-140, workflow-run-agent.tsx:29-57,66-101, lane-page.test.tsx:566-603, eval-role-field.tsx:32-53,72-106 and eval-form.tsx:315-330,364-371,471-485. Other sections outside this reread."
+  details: "Search filters each loaded credential list locally. Refine sends a one-run agent override with the saved role credentials left in place. Eval pairs the model and credential for the selected role."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T08:34:46.908761Z"
+  kind: reread
+  status: pass
+  method: "After rebase onto ac9f0ea69 reread docs-authoring:397-402 and trace-data:79-80,890-893,1098,1120-1121,1141-1163 against tasks.json:103,129,141-143, test_docs_seed_content.py:1949-1952, refinement-client.ts:1050-1052,1085,1102-1113, workflow-credential-field.tsx:30-41,79-98, workflow-setting-field.tsx:380-402,437-458,476-531,592-648, loop-settings.tsx:387-427,498-527,575-603, workflow-models-row.tsx:477-485,520-533,570-590, loop-settings-defaults.ts:7-17, loop-model-combobox.tsx:61-132,154-186,206-258, workflow-run-actions.tsx:97-112,118-140, workflow-run-agent.tsx:29-57,66-101, lane-page.test.tsx:566-603, eval-role-field.tsx:32-53,72-106 and eval-form.tsx:315-330,364-371,471-485. Other sections outside this reread."
+  details: "Search filters each loaded credential list locally. Refine sends a one-run agent override with the saved role credentials left in place. Eval pairs the model and credential for the selected role."
