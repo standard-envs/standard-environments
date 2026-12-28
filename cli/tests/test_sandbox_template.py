@@ -158,7 +158,7 @@ def test_inspect_by_name_shows_why_the_build_failed(
         "Owner": "you",
         "Revision": "3, saved 2026-12-24 11:00 UTC",
         "Size": "large",
-        "Disk": "100 GB",
+        "Disk": "50 GB",
         "Dockerfile": "Dockerfile",
         "Repo": "none",
         "Stops after": "1h",

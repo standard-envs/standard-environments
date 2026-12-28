@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "agent10/sta-1769-disk-2"
+  at: "2026-12-28T16:50:45.739570Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0090-sandboxes.md Configuration lines 42-76 against packages/ge-cli-core/src/ge_cli_core/sandbox_manifest.py:24,171-174,198-204; other sections not re-read."
+  details: "Updated Configuration with the 20/30/40/50/100 GB per-size disk floors and changed the large example disk_gb from 100 to 50."
+- note: "okf/architectures/repo-sources.md"
+  by: "agent10/sta-1769-disk-2"
+  at: "2026-12-28T16:50:47.800341Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/repo-sources.md lines 240-254 against packages/ge-cli-core/src/ge_cli_core/sandbox_manifest.py:24 and sandboxes.json sizes table; rest of note not re-read."
+  details: "Updated the sandbox disk default and minimum sentence to 20/30/40/50/100 GB."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/sta-1769-disk-2"
+  at: "2026-12-28T16:50:49.625894Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md lines 130-149 and 850-869 against services/api/src/ge_api/docs_seed/cli.json and sandboxes.json; other sections not re-read."
+  details: "Rechecked the CLI guide field-defaults sentence and the sandboxes guide summary; both remain true after the disk ladder change, no text edit."
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "agent10/sta-1769-disk-2"
+  at: "2026-12-28T16:50:51.594039Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched ADR-0109 body for disk, micro, small, medium, large, xl, _DISKS and default; only saved VM disks in context describes storage, no sizing claim. Body not re-read."
+  details: "Named only through adr-0090 and sandbox_manifest sources; disk ladder edit does not change registry_secret or push design."
+- note: "okf/adrs/adr-0107-local-docker-github.md"
+  by: "agent10/sta-1769-disk-2"
+  at: "2026-12-28T16:50:53.726923Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched ADR-0107 body for sandbox, disk, micro, small, medium, large, xl, sizes and docs_seed; only frontmatter source path and sandboxes tag match. Body not re-read."
+  details: "Named only because sandboxes.json is a listed source; GitHub access design and guide statements unchanged."

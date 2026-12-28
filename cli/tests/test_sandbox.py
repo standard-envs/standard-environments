@@ -168,7 +168,7 @@ def test_check_defaults_and_name_precedence(tmp_path: Path, monkeypatch) -> None
     Path("Dockerfile").touch()
     result = CliRunner().invoke(app, ["sandbox", "check"])
     assert result.exit_code == 0
-    for word in ("linux/amd64", "ARM", "idle shell", "CMD", "disk_gb", "100", "true"):
+    for word in ("linux/amd64", "ARM", "idle shell", "CMD", "disk_gb", "50", "true"):
         assert word in result.output
     Path("se.toml").write_text(MINIMAL + '[sandbox.start]\ncommand="run"')
     result = CliRunner().invoke(app, ["sandbox", "check"])

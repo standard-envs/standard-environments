@@ -63,7 +63,7 @@ kind = "team"
 
 @pytest.mark.parametrize(
     ("size", "disk"),
-    [("micro", 50), ("small", 50), ("medium", 50), ("large", 100), ("xl", 100)],
+    [("micro", 20), ("small", 30), ("medium", 40), ("large", 50), ("xl", 100)],
 )
 def test_size_sets_the_disk_floor(size: str, disk: int) -> None:
     """Reject smaller disks and honor larger ones."""
@@ -79,6 +79,17 @@ def test_size_sets_the_disk_floor(size: str, disk: int) -> None:
     assert bigger is not None and bigger.disk_gb == 120 and bigger.privileged is False
     with pytest.raises(SandboxInvalid, match="disk_gb"):
         read_sandbox(raw + f"disk_gb={disk - 1}".encode())
+
+
+@pytest.mark.parametrize(
+    ("size", "disk"),
+    [("micro", 50), ("small", 50), ("medium", 50), ("large", 100), ("xl", 100)],
+)
+def test_legacy_explicit_disks_stay_accepted(size: str, disk: int) -> None:
+    """Manifests that name the old 50 and 100 GB disks stay above the new floors."""
+    raw = BASE.replace("large", size).encode() + f"disk_gb={disk}".encode()
+    section = read_sandbox(raw)
+    assert section is not None and section.disk_gb == disk
 
 
 @pytest.mark.parametrize(
@@ -164,7 +175,7 @@ _NAME_RULE = (
             "sandbox.dockerfile: must be a relative path inside the repository",
         ),
         (
-            '[sandbox]\nname="Bad_Name"\nsize="small"\ndisk_gb=49',
+            '[sandbox]\nname="Bad_Name"\nsize="small"\ndisk_gb=29',
             f"{_NAME_RULE}; sandbox.disk_gb: disk is smaller than "
             "the machine's default",
         ),
