@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1786-test-reads-order"
+  at: "2026-12-28T20:45:53.303648Z"
+  kind: reread
+  status: pass
+  method: "Read the workflow archive section at lines 2382\u20132388 against the GCS fixture recorder and ZIP assertions in test_workflow_archive.py, and checked ordered consumption in _prefetched_chunks. The rest of the note was not reread."
+  details: "The archive test compares exact ranges and generations after sorting call arrivals per object and also compares complete ZIP bytes."
