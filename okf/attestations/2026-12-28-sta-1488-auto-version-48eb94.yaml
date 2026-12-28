@@ -39,3 +39,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named for landing/public/llms.txt. Searched the note for llms.txt, 0.2.5 and the CLI version: it says only that the file is hand-written and copied into the build. Not re-read otherwise."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-28T23:47:17.075071Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraph of each note against the paths list in pypi-publish.yml and the sdist only-include list in both pyproject.toml files. The rest was not re-read for this edit."
+  details: "The release run also starts for README.md, LICENSE and hatch_build.py, which the packages are built from."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1488-auto-version"
+  at: "2026-12-28T23:47:17.075071Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraph of each note against the paths list in pypi-publish.yml and the sdist only-include list in both pyproject.toml files. The rest was not re-read for this edit."
+  details: "The release run also starts for README.md, LICENSE and hatch_build.py, which the packages are built from."

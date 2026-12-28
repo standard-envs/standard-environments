@@ -4,10 +4,16 @@ on:
   push:
     tags: ["cli-v*"]
     branches: [main]
-    # GitHub never applies these to a tag push.
+    # What the two packages are built from. GitHub never applies these to a tag push.
     paths:
+      - "cli/LICENSE"
+      - "cli/README.md"
+      - "cli/hatch_build.py"
       - "cli/pyproject.toml"
       - "cli/src/**"
+      - "packages/ge-cli-core/LICENSE"
+      - "packages/ge-cli-core/README.md"
+      - "packages/ge-cli-core/hatch_build.py"
       - "packages/ge-cli-core/pyproject.toml"
       - "packages/ge-cli-core/src/**"
   workflow_dispatch:
@@ -79,7 +85,8 @@ jobs:
           version = max(declared)
           publish = version > max(taken)
           if not on_tag:
-              # A tagged version belongs to that tag's own run, so main goes past it.
+              # A tagged release belongs to that tag's own run, so main goes past it. A
+              # prerelease tag can't collide: the next patch is always a final version.
               listed = subprocess.check_output(["git", "ls-remote", "origin", "refs/tags/cli-v*"], text=True)
               taken |= {Version(v) for v in re.findall(r"refs/tags/cli-v(\d+\.\d+\.\d+)$", listed, re.M)}
               newest = max(taken)

@@ -324,7 +324,8 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   ([STA-1488](https://linear.app/standard-environments/issue/STA-1488), agreed 2026-12-28).**
   It replaces the rule of 2026-12-25, under which only a merge that raised the version published:
   0.2.5 stayed the newest for three days while 19 merges changed the packages.
-  A push to `main` that touches `src/` or `pyproject.toml` of either package starts the run. The run
+  A push to `main` that touches a file either package is built from starts the run: `src/`,
+  `pyproject.toml`, `README.md`, `LICENSE` or `hatch_build.py`. The run
   takes the newest version among both packages on PyPI and TestPyPI and the `cli-v*` tags, and
   publishes the patch after it. A version declared on `main` that is newer than all of those is
   published as it is, which is how a minor or major version is made.

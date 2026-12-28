@@ -32,16 +32,15 @@ def test_a_release_starts_from_main_or_a_cli_tag() -> None:
     """On main a change to either package starts a run, and no pull request does."""
     triggers = _workflow()["on"]
     assert set(triggers) == {"push", "workflow_dispatch"}
-    assert triggers["push"] == {
-        "tags": ["cli-v*"],
-        "branches": ["main"],
-        "paths": [
-            "cli/pyproject.toml",
-            "cli/src/**",
-            "packages/ge-cli-core/pyproject.toml",
-            "packages/ge-cli-core/src/**",
-        ],
-    }
+    paths = triggers["push"].pop("paths")
+    assert triggers["push"] == {"tags": ["cli-v*"], "branches": ["main"]}
+    root = WORKFLOW.parents[2]
+    built = []
+    for package in ("cli", "packages/ge-cli-core"):
+        manifest = tomllib.loads((root / package / "pyproject.toml").read_text())
+        sources = manifest["tool"]["hatch"]["build"]["targets"]["sdist"]["only-include"]
+        built += [f"{package}/{name}" for name in ("pyproject.toml", *sources)]
+    assert sorted(path.removesuffix("/**") for path in paths) == sorted(built)
 
 
 def _git(repo: Path, *args: str) -> None:

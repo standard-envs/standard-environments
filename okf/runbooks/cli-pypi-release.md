@@ -28,8 +28,9 @@ artifact, and publishes those files to TestPyPI, then to PyPI. Both indexes publ
 before the CLI. **Run workflow** in GitHub Actions builds and saves the artifact
 and publishes nothing.
 
-Merging a change to either package is the release. A push to `main` that touches `cli/src/`,
-`packages/ge-cli-core/src/` or either package's `pyproject.toml` starts a run, and so does a
+Merging a change to either package is the release. A push to `main` that touches the
+`src/`, `pyproject.toml`, `README.md`, `LICENSE` or `hatch_build.py` of `cli/` or
+`packages/ge-cli-core/` starts a run, and so does a
 `cli-v*` tag push. Either one publishes to both indexes with no approval in between, and PyPI
 never lets a version be replaced, so every check comes before the merge or the tag.
 Whoever may merge to `main` can publish.
