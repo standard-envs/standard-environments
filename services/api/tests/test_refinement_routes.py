@@ -7,6 +7,7 @@ import logging
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -183,6 +184,18 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
     """An app, a service and Google, all answering."""
     monkeypatch.setattr(refinement_service, "CloudRunIdentityTokenProvider", _Google)
     return World()
+
+
+def test_runbook_distinguishes_claim_key_from_database_routes() -> None:
+    """The claim-key outage description identifies the unaffected database API."""
+    path = Path(__file__).resolve().parents[3] / "okf/runbooks/refinement-service.md"
+    row = next(
+        line
+        for line in path.read_text().splitlines()
+        if line.startswith("| `GE_API_REFINEMENT_CLAIM_PRIVATE_KEY` |")
+    )
+    assert "calls to the refinement service answer 503" in row
+    assert "`/refinement/workflows/{id}/database` remains available" in row
 
 
 @pytest.mark.parametrize(("path", "asked"), ROUTES.items(), ids=ROUTES.values())

@@ -82,3 +82,10 @@
   status: pass
   method: "Reread the edited off-mode and database passages against the route decorators and database authorization service; other passages were not reread."
   details: "Clarified the read-only defaults and the independently available database controls."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T16:26:22.935137Z"
+  kind: reread
+  status: pass
+  method: "Read the URL and claim-key rows against require_refinement, the database route decorators, and the service claim-header failure; other passages were not reread."
+  details: "Distinguish the database API from calls requiring the refinement service claim key."
