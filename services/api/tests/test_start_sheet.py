@@ -11,16 +11,23 @@ import logging
 import tarfile
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from typing import Any
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import sqlalchemy as sa
 from fastapi import FastAPI, HTTPException, Request
 
 from ge_api import deps
+from ge_api.db.tables import Task
 from ge_api.routers import bundles
 from ge_api.services import start_sheet
+from ge_api.services.owner_trust import TASK_SECRET_REFUSAL
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 PINNED = "python:3.13-slim@sha256:" + "a" * 64
@@ -208,6 +215,7 @@ def catalog(monkeypatch):
     """Stand in for the two catalog reads: every image published, no key saved."""
     saved: dict[str, list[object]] = {}
     unpublished: set[str] = set()
+    credential_reads: list[str] = []
 
     async def image_map(_session, references, **_):
         """Map each reference unless the test calls it unpublished."""
@@ -216,11 +224,14 @@ def catalog(monkeypatch):
 
     async def credentials(_session, *, user_id, **_):
         """The reader's own saved credentials."""
+        credential_reads.append(user_id)
         return saved.get(user_id, [])
 
     monkeypatch.setattr(start_sheet, "registry_image_map", image_map)
     monkeypatch.setattr(start_sheet, "list_credentials", credentials)
-    return SimpleNamespace(saved=saved, unpublished=unpublished)
+    return SimpleNamespace(
+        saved=saved, unpublished=unpublished, credential_reads=credential_reads
+    )
 
 
 async def _sheet(root, user_id: str = "author"):
@@ -493,6 +504,8 @@ async def test_saved_and_missing_are_the_readers_own(
     digest = (await storage.put_dir_layered(tmp_path / "task")).digest
     catalog.saved["author"] = [_token()]
 
+    task_id = uuid4()
+
     async def visible(*_):
         """Both users may read the task's files."""
         return digest
@@ -501,9 +514,21 @@ async def test_saved_and_missing_are_the_readers_own(
 
     async def keys(user_id: str) -> list:
         """The Keys lines the task page gets for one reader."""
-        session = SimpleNamespace(close=_nothing)
+        session = _FakeTaskSession(
+            [
+                _task_row(
+                    task_id=task_id,
+                    org="acme",
+                    name="plain",
+                    version=1,
+                    digest="sha256:" + "0" * 64,
+                    contributor_id="author",
+                    state=ReviewState.ACCEPTED,
+                )
+            ]
+        )
         principal = SimpleNamespace(user_id=user_id)
-        read = await tasks.get_task_start_sheet(principal, session, storage, "t1")
+        read = await tasks.get_task_start_sheet(principal, session, storage, task_id)
         return _under(read.lines, "Keys")
 
     (mine,) = await keys("author")
@@ -830,7 +855,7 @@ async def test_a_stored_sheet_waits_for_a_task_page_slot(monkeypatch) -> None:
         """The caller may read the task."""
         return "sha256:0"
 
-    async def sheet(*_):
+    async def sheet(*_, **__):
         """Note the read."""
         read.append("sheet")
         return []
@@ -923,7 +948,9 @@ async def test_unsent_files_get_the_sheet_and_leave_nothing(
     lines = response.json()["lines"]
     storage = LocalFileStorage(tmp_path / "store")
     digest = (await storage.put_dir_layered(task)).digest
-    stored = await start_sheet.stored_start_sheet(object(), "author", storage, digest)
+    stored = await start_sheet.stored_start_sheet(
+        object(), "author", storage, digest, task_id=uuid4()
+    )
     assert lines == [line.model_dump() for line in stored]
     assert lines[0]["text"].startswith("main: image plain-env:0.1.0")
     assert MARKER not in caplog.text and "plain-env" not in caplog.text
@@ -1002,10 +1029,10 @@ async def test_the_upload_answer_carries_the_sheet_of_what_was_sent(
     order: list[str] = []
     read_sheet = bundles.stored_start_sheet
 
-    async def sheet(*args):
+    async def sheet(*args, **kwargs):
         """Note when the sheet is read."""
         order.append("sheet")
-        return await read_sheet(*args)
+        return await read_sheet(*args, **kwargs)
 
     async def commit() -> None:
         """Note when the upload becomes durable."""
@@ -1018,7 +1045,7 @@ async def test_the_upload_answer_carries_the_sheet_of_what_was_sent(
         bundles, "ValidityGateRead", SimpleNamespace(model_validate=lambda _: None)
     )
     result = SimpleNamespace(
-        task=SimpleNamespace(archive_digest="sha256:" + "0" * 64),
+        task=SimpleNamespace(task_id=uuid4(), archive_digest="sha256:" + "0" * 64),
         digest="sha256:" + "1" * 64,
         archive_digest=digest,
         size_bytes=1,
@@ -1054,3 +1081,470 @@ async def test_a_task_the_reader_cannot_see_has_no_sheet(monkeypatch) -> None:
         )
 
     assert refused.value.status_code == 404
+
+
+def _task_row(
+    *,
+    org: str,
+    name: str,
+    version: int,
+    digest: str,
+    contributor_id: str,
+    state: ReviewState = ReviewState.DRAFT,
+    visibility: TaskVisibility = TaskVisibility.PRIVATE,
+    forked_from_digest: str | None = None,
+    task_id: UUID | None = None,
+) -> SimpleNamespace:
+    """A Task-shaped row for mocked session queries without a database."""
+    return SimpleNamespace(
+        task_id=task_id or uuid4(),
+        org=org,
+        name=name,
+        version=version,
+        digest=digest,
+        contributor_id=contributor_id,
+        state=state,
+        visibility=visibility,
+        forked_from_digest=forked_from_digest,
+    )
+
+
+class _FakeTaskSession:
+    """In-memory session evaluating Task reads and lineage CTEs behaviorally."""
+
+    def __init__(self, rows: list[SimpleNamespace]) -> None:
+        """Store synthetic Task rows."""
+        self.rows = rows
+        self.closed = False
+
+    async def close(self) -> None:
+        """Match `AsyncSession.close` used by `get_task_start_sheet`."""
+        self.closed = True
+
+    async def commit(self) -> None:
+        """Match `AsyncSession.commit` used by `ingest_response`."""
+
+    async def get(self, model: object, ident: object) -> SimpleNamespace | None:
+        """Return the matching Task row by primary key."""
+        if model is Task:
+            return next((row for row in self.rows if row.task_id == ident), None)
+        return None
+
+    async def scalar(self, stmt: Any) -> Any:
+        """Evaluate `SELECT Task.forked_from_digest WHERE ... ORDER BY ... LIMIT 1`."""
+        matches = list(self.rows)
+        where = stmt.whereclause
+        clauses = (
+            list(where.clauses)
+            if isinstance(where, sa.sql.elements.BooleanClauseList)
+            else ([where] if where is not None else [])
+        )
+        for clause in clauses:
+            assert isinstance(clause, sa.sql.elements.BinaryExpression), clause
+            assert clause.operator is sa.sql.operators.eq, clause
+            col = clause.left.key
+            val = clause.right.value
+            matches = [row for row in matches if getattr(row, col) == val]
+        for order in stmt._order_by_clauses:
+            if isinstance(order, sa.sql.elements.UnaryExpression):
+                desc = order.modifier is sa.sql.operators.desc_op
+                col = order.element.key
+            else:
+                desc = False
+                col = order.key
+            matches.sort(key=lambda row: getattr(row, col), reverse=desc)
+        if stmt._limit_clause is not None:
+            matches = matches[: int(stmt._limit_clause.value)]
+        if not matches:
+            return None
+        selected = stmt.selected_columns[0].key
+        return getattr(matches[0], selected)
+
+    async def execute(self, stmt: Any, params: dict[str, Any] | None = None) -> Any:
+        """Evaluate the recursive fork-lineage CTE in `owner_trust`."""
+        assert params is not None and "start_digests" in params, stmt
+        by_digest = {row.digest: row for row in self.rows}
+        submitted_by = params["submitted_by"]
+        out: dict[str, SimpleNamespace] = {}
+        queue = list(params["start_digests"])
+        while queue:
+            digest = queue.pop(0)
+            row = by_digest.get(digest)
+            if row is None or digest in out:
+                continue
+            out[digest] = SimpleNamespace(
+                digest=row.digest,
+                contributor_id=row.contributor_id,
+                state=row.state.value,
+                visibility=row.visibility.value,
+                parent_digest=row.forked_from_digest,
+            )
+            if (
+                row.forked_from_digest is not None
+                and row.state is not ReviewState.ACCEPTED
+                and row.visibility is not TaskVisibility.BENCHMARK
+                and row.contributor_id == submitted_by
+            ):
+                queue.append(row.forked_from_digest)
+        return SimpleNamespace(all=lambda: list(out.values()))
+
+
+def _hf_task(root, *, name: str, section: str) -> Any:
+    """Write a minimal task requiring `${HF_TOKEN}` in *section*."""
+    toml = (
+        'schema_version = "1.4"\n'
+        'artifacts = ["/app"]\n'
+        "[task]\n"
+        f'name = "{name}"\n'
+        "[verifier]\n"
+        'environment_mode = "separate"\n'
+        "[environment]\n"
+        'docker_image = "plain-env:0.1.0"\n'
+        f"{section}\n"
+        'HF_TOKEN = "${HF_TOKEN}"\n'
+    )
+    return _write(
+        root, {"task.toml": toml, "tests/Dockerfile": "FROM plain-env:0.1.0\n"}
+    )
+
+
+def _api_with_session(session: _FakeTaskSession) -> httpx.AsyncClient:
+    """Mount `/bundles` against *session* for pre-upload start-sheet checks."""
+    app = FastAPI()
+    app.include_router(bundles.router)
+
+    async def principal(request: Request) -> Principal:
+        """Sign in from request headers."""
+        user = request.headers["x-test-user"]
+        role = request.headers.get("x-test-role", Role.CONTRIBUTOR)
+        return Principal(user_id=user, role=Role(role))
+
+    app.dependency_overrides[deps.get_current_user] = principal
+    app.dependency_overrides[deps.get_session] = lambda: session
+    app.dependency_overrides[deps.get_object_storage] = object
+    return httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    )
+
+
+@pytest.mark.parametrize("section", ["[environment.env]", "[verifier.env]"])
+async def test_stored_sheet_refuses_task_secret_on_unreviewed_foreign_fork(
+    tmp_path, catalog, section
+) -> None:
+    """Stored fork of an unreviewed foreign task refuses HF_TOKEN with no cred read."""
+    parent_digest = "sha256:" + "1" * 64
+    fork_id = uuid4()
+    session = _FakeTaskSession(
+        [
+            _task_row(
+                org="stranger",
+                name="orig",
+                version=1,
+                digest=parent_digest,
+                contributor_id="stranger",
+            ),
+            _task_row(
+                task_id=fork_id,
+                org="author",
+                name="forked",
+                version=1,
+                digest="sha256:" + "2" * 64,
+                contributor_id="author",
+                forked_from_digest=parent_digest,
+            ),
+        ]
+    )
+    task_dir = _hf_task(tmp_path / "task", name="author/forked", section=section)
+    storage = LocalFileStorage(tmp_path / "store")
+    archive = (await storage.put_dir_layered(task_dir)).digest
+    catalog.saved["author"] = [_token()]
+
+    lines = await start_sheet.stored_start_sheet(
+        session, "author", storage, archive, task_id=fork_id
+    )
+
+    (key,) = _under(lines, "Keys")
+    assert key.text == f"Missing: HF_TOKEN, named in {section}."
+    assert key.fix == TASK_SECRET_REFUSAL
+    assert catalog.credential_reads == []
+
+
+async def test_task_route_and_ingest_response_enforce_stored_lineage(
+    tmp_path, catalog, monkeypatch
+) -> None:
+    """Both `GET /tasks/{id}/start-sheet` and `ingest_response` forward `task_id`."""
+    from ge_api.routers import tasks
+
+    parent_digest = "sha256:" + "3" * 64
+    fork_id = uuid4()
+    fork_row = _task_row(
+        task_id=fork_id,
+        org="author",
+        name="forked",
+        version=1,
+        digest="sha256:" + "4" * 64,
+        contributor_id="author",
+        forked_from_digest=parent_digest,
+    )
+    session = _FakeTaskSession(
+        [
+            _task_row(
+                org="stranger",
+                name="orig",
+                version=1,
+                digest=parent_digest,
+                contributor_id="stranger",
+            ),
+            fork_row,
+        ]
+    )
+    task_dir = _hf_task(
+        tmp_path / "task", name="author/forked", section="[environment.env]"
+    )
+    storage = LocalFileStorage(tmp_path / "store")
+    archive = (await storage.put_dir_layered(task_dir)).digest
+    catalog.saved["author"] = [_token()]
+
+    async def visible(*_):
+        """The caller may read the stored task."""
+        return archive
+
+    async def fake_task_read(*_, **__):
+        """Skip full task projection for this unit check."""
+        return SimpleNamespace(task_id=fork_id)
+
+    monkeypatch.setattr(tasks, "read_visible_task_digest", visible)
+    monkeypatch.setattr(bundles, "task_read", fake_task_read)
+    monkeypatch.setattr(bundles, "BundleIngestResponse", SimpleNamespace)
+    monkeypatch.setattr(
+        bundles, "ValidityGateRead", SimpleNamespace(model_validate=lambda _: None)
+    )
+
+    principal = Principal(user_id="author", role=Role.CONTRIBUTOR)
+    route_read = await tasks.get_task_start_sheet(principal, session, storage, fork_id)
+    ingest = await bundles.ingest_response(
+        session,
+        SimpleNamespace(
+            task=fork_row,
+            digest=fork_row.digest,
+            archive_digest=archive,
+            size_bytes=1,
+            created=True,
+            gate=None,
+        ),
+        principal,
+        storage,
+    )
+
+    for lines in (route_read.lines, ingest.start_sheet):
+        (key,) = _under(lines, "Keys")
+        assert key.text == "Missing: HF_TOKEN, named in [environment.env]."
+        assert key.fix == TASK_SECRET_REFUSAL
+    assert catalog.credential_reads == []
+
+
+@pytest.mark.parametrize("task_name", ["my-fork", "author/my-fork"])
+@pytest.mark.parametrize("section", ["[environment.env]", "[verifier.env]"])
+async def test_unsent_sheet_refuses_task_secret_on_own_unreviewed_fork(
+    tmp_path, catalog, task_name, section
+) -> None:
+    """Bare and qualified previews inherit newest own fork lineage, no cred reads."""
+    accepted_parent = "sha256:" + "5" * 64
+    unreviewed_parent = "sha256:" + "6" * 64
+    session = _FakeTaskSession(
+        [
+            _task_row(
+                org="stranger",
+                name="ok",
+                version=1,
+                digest=accepted_parent,
+                contributor_id="stranger",
+                state=ReviewState.ACCEPTED,
+            ),
+            _task_row(
+                org="stranger",
+                name="bad",
+                version=1,
+                digest=unreviewed_parent,
+                contributor_id="stranger",
+            ),
+            # v1 had an accepted parent; v2 (newest) has an unreviewed foreign parent.
+            _task_row(
+                org="author",
+                name="my-fork",
+                version=1,
+                digest="sha256:" + "7" * 64,
+                contributor_id="author",
+                forked_from_digest=accepted_parent,
+            ),
+            _task_row(
+                org="author",
+                name="my-fork",
+                version=2,
+                digest="sha256:" + "8" * 64,
+                contributor_id="author",
+                forked_from_digest=unreviewed_parent,
+            ),
+        ]
+    )
+    task_dir = _hf_task(tmp_path / "task", name=task_name, section=section)
+    files = {
+        p.relative_to(task_dir).as_posix(): p.read_text()
+        for p in task_dir.rglob("*")
+        if p.is_file()
+    }
+    catalog.saved["author"] = [_token()]
+
+    response = await _post(_api_with_session(session), _tar(files), user="author")
+
+    assert response.status_code == 200, response.text
+    keys = [line for line in response.json()["lines"] if line["heading"] == "Keys"]
+    assert keys == [
+        {
+            "heading": "Keys",
+            "text": f"Missing: HF_TOKEN, named in {section}.",
+            "fix": TASK_SECRET_REFUSAL,
+        }
+    ]
+    assert catalog.credential_reads == []
+
+
+async def test_accepted_parent_control_admits_stored_and_unsent_sheets(
+    tmp_path, catalog
+) -> None:
+    """A fork of an accepted foreign task still reads the caller's saved HF_TOKEN."""
+    accepted_parent = "sha256:" + "9" * 64
+    fork_id = uuid4()
+    session = _FakeTaskSession(
+        [
+            _task_row(
+                org="stranger",
+                name="accepted-parent",
+                version=1,
+                digest=accepted_parent,
+                contributor_id="stranger",
+                state=ReviewState.ACCEPTED,
+            ),
+            _task_row(
+                task_id=fork_id,
+                org="author",
+                name="clean-fork",
+                version=1,
+                digest="sha256:" + "a" * 64,
+                contributor_id="author",
+                forked_from_digest=accepted_parent,
+            ),
+        ]
+    )
+    task_dir = _hf_task(
+        tmp_path / "task", name="author/clean-fork", section="[environment.env]"
+    )
+    storage = LocalFileStorage(tmp_path / "store")
+    archive = (await storage.put_dir_layered(task_dir)).digest
+    files = {
+        p.relative_to(task_dir).as_posix(): p.read_text()
+        for p in task_dir.rglob("*")
+        if p.is_file()
+    }
+    catalog.saved["author"] = [_token()]
+
+    stored = await start_sheet.stored_start_sheet(
+        session, "author", storage, archive, task_id=fork_id
+    )
+    response = await _post(_api_with_session(session), _tar(files), user="author")
+
+    assert response.status_code == 200, response.text
+    (stored_key,) = _under(stored, "Keys")
+    assert stored_key.text == "Saved, filled from your Credentials: HF_TOKEN."
+    assert stored_key.fix is None
+    unsent_keys = [
+        line for line in response.json()["lines"] if line["heading"] == "Keys"
+    ]
+    assert unsent_keys == [
+        {
+            "heading": "Keys",
+            "text": "Saved, filled from your Credentials: HF_TOKEN.",
+            "fix": None,
+        }
+    ]
+    assert catalog.credential_reads == ["author", "author"]
+
+
+async def test_unsent_sheet_admin_sees_foreign_fork_lineage_but_non_admin_does_not_leak(
+    tmp_path, catalog
+) -> None:
+    """Admins versioning a foreign unreviewed fork get TASK_SECRET_REFUSAL; non-admins
+    probing that private fork get no lineage refusal and no existence leak."""
+    unreviewed_parent = "sha256:" + "b" * 64
+    session = _FakeTaskSession(
+        [
+            _task_row(
+                org="stranger",
+                name="unreviewed",
+                version=1,
+                digest=unreviewed_parent,
+                contributor_id="stranger",
+            ),
+            _task_row(
+                org="alice",
+                name="secret-fork",
+                version=1,
+                digest="sha256:" + "c" * 64,
+                contributor_id="alice",
+                visibility=TaskVisibility.PRIVATE,
+                forked_from_digest=unreviewed_parent,
+            ),
+        ]
+    )
+    secret_dir = _hf_task(
+        tmp_path / "secret", name="alice/secret-fork", section="[environment.env]"
+    )
+    absent_dir = _hf_task(
+        tmp_path / "absent", name="alice/no-such-fork", section="[environment.env]"
+    )
+    secret_files = {
+        p.relative_to(secret_dir).as_posix(): p.read_text()
+        for p in secret_dir.rglob("*")
+        if p.is_file()
+    }
+    absent_files = {
+        p.relative_to(absent_dir).as_posix(): p.read_text()
+        for p in absent_dir.rglob("*")
+        if p.is_file()
+    }
+    catalog.saved["admin"] = [_token()]
+    catalog.saved["bob"] = [_token()]
+
+    admin_resp = await _post(
+        _api_with_session(session),
+        _tar(secret_files),
+        user="admin",
+        **{"x-test-role": Role.ADMIN},
+    )
+    bob_secret = await _post(_api_with_session(session), _tar(secret_files), user="bob")
+    bob_absent = await _post(_api_with_session(session), _tar(absent_files), user="bob")
+
+    assert admin_resp.status_code == 200, admin_resp.text
+    admin_keys = [
+        line for line in admin_resp.json()["lines"] if line["heading"] == "Keys"
+    ]
+    assert admin_keys == [
+        {
+            "heading": "Keys",
+            "text": "Missing: HF_TOKEN, named in [environment.env].",
+            "fix": TASK_SECRET_REFUSAL,
+        }
+    ]
+    assert bob_secret.status_code == 200 and bob_absent.status_code == 200
+    assert bob_secret.json()["lines"] == bob_absent.json()["lines"]
+    bob_keys = [
+        line for line in bob_secret.json()["lines"] if line["heading"] == "Keys"
+    ]
+    assert bob_keys == [
+        {
+            "heading": "Keys",
+            "text": "Saved, filled from your Credentials: HF_TOKEN.",
+            "fix": None,
+        }
+    ]
+    assert catalog.credential_reads == ["bob", "bob"]

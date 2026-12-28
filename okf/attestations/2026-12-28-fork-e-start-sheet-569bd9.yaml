@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "neon/fork-e-start-sheet"
+  at: "2026-12-28T06:18:57.677052Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited ADR lines 45-95 against post-edit start_sheet.py (lines 1-300, 630-849), routers/tasks.py (lines 625-660), routers/bundles.py (lines 150-205), owner_trust.py, and orgs.py (org_refusals). Untouched sections were not re-verified."
+  details: "Documented task-secret lineage admission on stored Start Sheets and pre-upload Start Sheet previews (admin vs non-admin parity, zero credential reads when refused)."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "neon/fork-e-start-sheet"
+  at: "2026-12-28T06:18:59.325517Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited Task secrets paragraph (lines 445-480) against post-edit start_sheet.py (lines 1-300, 630-849), routers/tasks.py (lines 625-660), routers/bundles.py (lines 150-205), and ge_worker/service.py (_task_secrets, lines 7085-7160). Other sections were not re-read."
+  details: "Added Start Sheet stored and pre-upload task-secret lineage admission parity with worker launch."
+- note: "okf/architectures/docs-authoring.md"
+  by: "neon/fork-e-start-sheet"
+  at: "2026-12-28T06:19:00.985614Z"
+  kind: reread
+  status: pass
+  method: "Re-read docs-authoring.md lines 133-135 and 699-709 against post-edit docs_seed/upload-requirements.json (lines 1-35) and docs_seed/validate-and-push.json (lines 25-57); neither summary passage drifted. Other sections were not re-read."
+  details: "Verified Start Sheet and Upload requirements summary passages still match the updated seeded guides."
