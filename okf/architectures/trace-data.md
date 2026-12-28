@@ -1808,8 +1808,8 @@ session saved as an ordinary trace; nothing writes it yet.
 A server can also start a run before any batch, with `trace_ingest.start_run`: it takes the
 workflow, the run's name, a lane and the link the run page shows as **Source**. The run is
 listed with no session until an agent sends a batch under that lane and name, and ending it
-with none saves no files. A run already there is left as it is, so a run that a batch made
-first gets no link. A deleted workflow starts no run, and a link that does not begin
+with none saves no files. A run already there is left as it is, so a run created without a
+link stays without one. A deleted workflow starts no run, and a link that does not begin
 `http://` or `https://` is refused. No route calls it.
 
 | Route | Does |
@@ -1992,7 +1992,9 @@ in [Browser Live Events](live-events.md).
    reader's 64 MiB limit is a 413, since the reader stops for good at such an object.
    Parsing and masking each run in a worker thread through `asyncio.to_thread`, not in the
    two projection slots transcript views share.
-3. Makes the run and session rows on a session's first batch.
+3. Makes the run and session rows on a session's first batch. A caller can supply a
+   `source_url` for a new run; a run that already exists keeps its existing link. The
+   source URL, if supplied, must start with `http://` or `https://`.
 4. Writes one create-only object (`write_new`) with no database connection held.
 5. Moves the rows on and queues the notices in one transaction, locking the run before its
    session, as `end_run` does.

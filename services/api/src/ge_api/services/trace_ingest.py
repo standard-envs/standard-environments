@@ -267,6 +267,12 @@ def _batch_store() -> Iterator[None]:
         raise StoreUnavailable from exc
 
 
+def _check_source_url(source_url: str | None) -> None:
+    """Reject links that do not match the run's database constraint."""
+    if source_url is not None and not re.match(SOURCE_URL_PATTERN, source_url):
+        raise ValueError("source_url must be an http or https link")
+
+
 async def start_run(
     session: AsyncSession,
     workflow_id: UUID,
@@ -280,9 +286,7 @@ async def start_run(
     # The names a batch would give it, so that later batches find this run.
     lane, run = clean_lane(lane), clean_name(run)
     require_indexable(lane=lane, run=run)
-    # The database's `source_url_is_web_link`, said before it has to.
-    if source_url is not None and not re.match(SOURCE_URL_PATTERN, source_url):
-        raise ValueError("source_url must be an http or https link")
+    _check_source_url(source_url)
     # FOR SHARE serializes run creation with lane deletion's FOR NO KEY UPDATE while
     # allowing concurrent run creation and end_run's FK FOR KEY SHARE.
     files_owner = await session.scalar(
@@ -316,9 +320,11 @@ async def add_batch(
     n_bytes: int,
     se_key_prefix: str | None = None,
     source: RunSource = _ITS_OWN,
+    source_url: str | None = None,
 ) -> BatchReceipt:
     """Store the session's next batch once and wake its readers; a repeat changes
     nothing, and no database connection is held while the object is written."""
+    _check_source_url(source_url)
     async with sessions() as db:
         place = await _place(db, workflow_id, batch)
     last_batch, last_step = place.last_batch or 0, place.step_count or 0
@@ -343,7 +349,9 @@ async def add_batch(
     if len(body) > MAX_LIVE_STREAM_BYTES:
         raise BatchTooLarge
     if place.session_id is None:
-        place = await _make_place(sessions, workflow_id, batch, se_key_prefix, source)
+        place = await _make_place(
+            sessions, workflow_id, batch, se_key_prefix, source, source_url
+        )
     if place.folder is None or place.session_id is None:
         raise WorkflowGone
 
@@ -655,6 +663,7 @@ async def _make_place(
     batch: SessionBatch,
     se_key_prefix: str | None,
     source: RunSource,
+    source_url: str | None,
 ) -> _Place:
     """Make the run and session a first batch names, since its object's path needs
     their ids; rows another request made first are read, not replaced."""
@@ -675,7 +684,16 @@ async def _make_place(
             raise WorkflowGone
         lead = batch.parent_session or batch.session
         made_run = await _ensure_run(
-            db, workflow_id, owner_id, batch.lane, batch.run, now, lead, started, source
+            db,
+            workflow_id,
+            owner_id,
+            batch.lane,
+            batch.run,
+            now,
+            lead,
+            started,
+            source,
+            source_url=source_url,
         )
         run_id = await db.scalar(
             sa.select(TraceRun.run_id)
