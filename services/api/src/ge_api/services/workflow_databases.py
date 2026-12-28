@@ -10,7 +10,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from ipaddress import IPv6Network, ip_address
 from math import isqrt
 from typing import Annotated
 from uuid import UUID
@@ -57,8 +56,6 @@ from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 #: How long one address may take to answer; `connect_timeout` counts whole seconds.
 _ANSWER_SECONDS = 5
-#: Addresses that stand for IPv4 ones, private ones too, behind a NAT64 gateway.
-_NAT64 = IPv6Network("64:ff9b::/96")
 #: The table's `host_is_one_name` CHECK.
 _ONE_NAME = re.compile(
     r"([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]([a-z0-9-]*[a-z0-9])?", re.ASCII
@@ -499,10 +496,7 @@ async def _public_addresses(host: str) -> tuple[str, ...]:
         found = await SystemResolver().resolve(host)
     except (OSError, UnicodeError):
         found = ()
-    if not found or not all(
-        address_is_public(address) and ip_address(address) not in _NAT64
-        for address in found
-    ):
+    if not found or not all(address_is_public(address) for address in found):
         raise DatabaseRefused(NOT_PUBLIC)
     return found
 

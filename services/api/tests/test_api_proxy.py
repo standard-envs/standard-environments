@@ -1153,3 +1153,15 @@ async def test_optional_owner_failure_keeps_rich_listing(monkeypatch, failure):
         ("claude-opus-5-5", 200000)
     ]
     assert request.await_count == 2
+
+
+@pytest.mark.parametrize("address", ("64:ff9b::10.0.0.1", "::10.0.0.1", "fec0::1"))
+async def test_public_address_refuses_non_public_ipv6_answers(
+    monkeypatch, address: str
+) -> None:
+    """API proxy resolution refuses NAT64, IPv4-compatible, and site-local answers."""
+    monkeypatch.setattr(
+        api_proxy.SystemResolver, "resolve", AsyncMock(return_value=[address])
+    )
+    with pytest.raises(CredentialShapeRejected, match="public address"):
+        await api_proxy.public_address(URL)

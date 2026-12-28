@@ -791,6 +791,8 @@ async def test_no_traceback_carries_the_drivers_words(world):
         ("192.0.2.7", "127.0.0.1"),
         ("192.0.2.7", "169.254.169.254"),
         ("64:ff9b::a00:4",),
+        ("::10.0.0.4",),
+        ("fec0::1",),
     ],
     ids=str,
 )

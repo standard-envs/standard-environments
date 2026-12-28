@@ -32,6 +32,7 @@ from ge_core.gcp_batch.shape import (
 )
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 from ge_core.models.sandbox_images import CENTRAL_REPOSITORY
+from ge_core.models.self_hosted import address_is_public
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import (
     DEFAULT_UPLOAD_CONCURRENCY,
@@ -986,6 +987,7 @@ class Settings(BaseSettings):
     @field_validator("openrouter_base_url")
     @classmethod
     def validate_openrouter_base_url(cls, value: str | None) -> str | None:
+        """Require an HTTPS origin with a fixed path and a public literal host."""
         if value is None:
             return None
         parsed = urlsplit(value)
@@ -1009,7 +1011,7 @@ class Settings(BaseSettings):
             address = ipaddress.ip_address(parsed.hostname)
         except ValueError:
             return value.rstrip("/")
-        if not address.is_global:
+        if not address_is_public(str(address)):
             raise ValueError("OpenRouter base URL literal must be globally routable")
         return value.rstrip("/")
 
