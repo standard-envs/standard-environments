@@ -237,10 +237,6 @@ function Picker({ props, groups, failed }: { props: PickerProps; groups: Group[]
   const selected = active?.models.find((each) => each.value === value) ?? recent?.model ?? props.models.find((each) => each.value === value);
   const efforts = selected ? levels(props, selected) : [];
   const included = props.cli === "agy" && selected && !efforts.length;
-  const missing = props.split?.filter(({ id }) => {
-    const group = groups.find((each) => each.credential.credential_id === id);
-    return !group || (group.complete && !group.models.some((model) => model.value === value));
-  });
   const summary = props.model || props.inherit || "Choose a model";
   const model = (
     <>
@@ -251,9 +247,12 @@ function Picker({ props, groups, failed }: { props: PickerProps; groups: Group[]
         }} />
         {failed ? <p className="text-xs text-warn">Some model lists could not be loaded.</p> : null}
       </AgentDropdown>
-      {missing?.map(({ label }) => (
-        <p key={label} className="text-xs text-warn">{label}’s credential doesn’t list {value}. {props.settingsLink}</p>
-      ))}
+      {props.split?.map(({ label, id }) => {
+        const group = groups.find((each) => each.credential.credential_id === id);
+        if (group && (!group.complete || group.models.some((model) => model.value === value))) return null;
+        const warning = group ? `${label}’s credential doesn’t list ${value}.` : `${label} needs a sign-in or key.`;
+        return <p key={label} className="text-xs text-warn">{warning} {props.settingsLink}</p>;
+      })}
     </>
   );
   const effort = (

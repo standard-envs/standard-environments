@@ -524,7 +524,6 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
       entries = [["model", nextModel], ["effort", nextEffort]];
     }
     const cli = appCli(effectiveCli);
-    // A credential group is an explicit choice at this level, even if both roles inherited that key.
     // Save the model first so a refused model cannot move either role to a different account.
     // A later role refusal stops the batch. Reverting earlier saves could overwrite a concurrent edit.
     if (credentialId && cli && !split) {

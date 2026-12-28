@@ -677,6 +677,26 @@ it.each(["planner", "builder"])("keeps a saved %s key when the other role uses a
   expect(screen.getByText(new RegExp(other + ".*doesn.t list deepseek-v4-pro"))).toBeVisible();
 });
 
+it.each(["removed", "unusable", "ambiguous"])("distinguishes a missing Planner credential from a missing model (%s)", async (problem) => {
+  const offered = offerModels();
+  const builder = { lane: "", role: "builder", cli: "codex", credential: key, problem: null };
+  const planner = { ...builder, role: "planner", credential: problem === "removed" ? null : { ...login, credential_id: WF },
+    problem: "choice_" + problem };
+  const ambiguous = problem === "ambiguous";
+  stubService(serviceDoc({ wfOverrides: {
+    cli: { value: "codex", inherited_from: "workflow" },
+    model: { value: "deepseek-v4-pro", inherited_from: "workflow" },
+  } }), { credentials: {
+    clis: [ambiguous ? { ...offered, default_id: null, default_problem: "credential_ambiguous" } : offered],
+    choices: ambiguous ? [builder] : [planner, builder],
+  } });
+  renderCard();
+  await screen.findByRole("button", { name: "Model: deepseek-v4-pro" });
+  expect(screen.queryByText(/Planner.*doesn.t list/)).toBeNull();
+  const warning = screen.getByText(/Planner needs a sign-in or key/);
+  expect(within(warning).getByRole("link", { name: "Edit credentials" })).toBeVisible();
+});
+
 it("drops the previous Planner's effort options when the roles stay split", async () => {
   const other = { ...login, label: "Work", credential_id: "ab532e32-8b5e-4b57-89c9-a469b0538991" };
   const offered = offerModels();

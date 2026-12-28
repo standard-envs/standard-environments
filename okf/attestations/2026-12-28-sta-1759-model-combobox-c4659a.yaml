@@ -82,3 +82,24 @@
   status: pass
   method: "Reread ADR-0092:426-434, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:101,140, workflow-run-agent.tsx:10,29-30,50, workflow-refinement.tsx:36-46, loop-model-combobox.tsx:229-255, workflow-setting-field.tsx:210-221,486-491,525-534,595-602,642-649, workflow-credential-field.tsx:123-130,226-235,270-278,297-322, loop-settings.tsx:414-426,497-512,522-527,561-578 and refinement-client.ts:1106-1115. Other sections outside this reread."
   details: "Refine shows Retry on a failed credential read. A saved choice for either role preserves a split when the effective credential IDs differ."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:10:15.818422Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-435, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:140, loop-model-combobox.tsx:95-112,230-256,272-279 (split warnings at 250-255), refinement-client.ts:1106-1115, workflow-setting-field.tsx:486-490,525-533,594-602 and eval-role-field.tsx:57-62. Other sections outside this reread."
+  details: "Split roles without a matching offer prompt for a sign-in or key. A complete list that lacks the model gives a separate warning."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:10:15.818422Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-435, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:140, loop-model-combobox.tsx:95-112,230-256,272-279 (split warnings at 250-255), refinement-client.ts:1106-1115, workflow-setting-field.tsx:486-490,525-533,594-602 and eval-role-field.tsx:57-62. Other sections outside this reread."
+  details: "Split roles without a matching offer prompt for a sign-in or key. A complete list that lacks the model gives a separate warning."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:10:15.818422Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-435, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:140, loop-model-combobox.tsx:95-112,230-256,272-279 (split warnings at 250-255), refinement-client.ts:1106-1115, workflow-setting-field.tsx:486-490,525-533,594-602 and eval-role-field.tsx:57-62. Other sections outside this reread."
+  details: "Split roles without a matching offer prompt for a sign-in or key. A complete list that lacks the model gives a separate warning."

@@ -55,8 +55,8 @@ export function signInOf(
 
 /** A role's harness, model and effort, and which sign-in or key it runs on for this eval. */
 export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, picked, onPick, help }: {
-  /** The role as a setting: its CLIs with the models each one lists. */
   userId: string;
+  /** The role as a setting: its CLIs with the models each one lists. */
   setting: RefinementSetting;
   agent: RoleAgent;
   onAgent: (agent: RoleAgent) => void;
