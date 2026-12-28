@@ -1199,6 +1199,31 @@ it("hides Back to the list when refinement is not configured on the workflow", a
   expect(made.reads).toBe(0);
 });
 
+it("renders WorkflowCrumbs with the lane link on a lane plan and omits it on a master plan", async () => {
+  folder();
+  app({ body: roundDoc() });
+  const first = renderPlanFrom(false);
+  expect(await screen.findByText("Text of R2.")).toBeVisible();
+  const crumbs = within(screen.getByRole("navigation", { name: "Where you are" }));
+  expect(crumbs.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
+  expect(crumbs.getByRole("link", { name: "shop" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
+  expect(crumbs.getByRole("link", { name: "web" })).toHaveAttribute("href", `/tasks/workflows/${WF}/lanes/web`);
+  first.unmount();
+
+  const baseMaster = roundDoc();
+  const master = {
+    ...baseMaster,
+    rounds: [{ ...baseMaster.rounds[0], kind: "master", lane: null, run: null, group: 2 }],
+  };
+  app({ body: master });
+  renderPlanFrom(false);
+  expect(await screen.findByRole("heading", { name: "Master plan of group 2" })).toBeVisible();
+  const masterCrumbs = within(screen.getByRole("navigation", { name: "Where you are" }));
+  expect(masterCrumbs.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
+  expect(masterCrumbs.getByRole("link", { name: "shop" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
+  expect(masterCrumbs.queryByRole("link", { name: "web" })).toBeNull();
+});
+
 it("shows unconfirmed PR wording on an approved round plan awaiting a pull request result", async () => {
   const body = roundDoc({
     status: "pr_opening",

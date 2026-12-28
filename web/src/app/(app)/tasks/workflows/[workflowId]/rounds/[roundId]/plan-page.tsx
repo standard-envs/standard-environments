@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useId, useState } from "react";
 
+import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { counted, Failure, UNAVAILABLE, useSwitchedOn } from "@/components/workflow-refinement";
 import { RoundChip, RoundSteps } from "@/components/workflow-round";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -14,7 +15,7 @@ import { formatRelative, formatViewerTimestamp } from "@/lib/utils";
 import { keyRefusal } from "@/lib/zero-revocation-gate";
 
 import { tasksSectionHref } from "../../../../tasks-sections";
-import { workflowHref } from "../../../workflow-addresses";
+import { workflowHref, workflowLaneHref } from "../../../workflow-addresses";
 import { WorkflowFolder } from "../../workflow-page";
 import { PlanActions, ReasonLine } from "./plan-actions";
 import { PlanBuild } from "./plan-build";
@@ -104,22 +105,28 @@ function RoundView({
     body = <Plan place={{ ...place, approved: data.approved !== null }} data={data} owned={owned} />;
   }
 
+  const crumbs = [
+    { label: "Workflows", href: tasksSectionHref("workflows") },
+    { label: workflowName, href: workflowHref(workflowId) },
+    ...(data?.lane?.trim() ? [{ label: data.lane, href: workflowLaneHref(workflowId, data.lane) }] : []),
+  ];
+
   return (
     <div className="mx-auto w-full max-w-5xl">
-      <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Link className="button-secondary" href={workflowHref(workflowId)}>
-          {workflowName}
-        </Link>
-        {fromRefinements ? (
-          <Link className="button-secondary" href={tasksSectionHref("refinements")} prefetch={false}>
-            Back to the list
-          </Link>
-        ) : null}
-        <h1 className="min-w-0 break-words text-[15px] font-medium">
-          {planTitle(data)}
-        </h1>
-        {/* A revision that did not finish says so below; the round's own status would say otherwise. */}
-        {data && data.problem === null ? <RoundChip status={data.status} /> : null}
+      <header className="space-y-1.5 border-b border-border px-4 py-3">
+        <WorkflowCrumbs items={crumbs} />
+        <div className="flex flex-wrap items-center gap-2">
+          {fromRefinements ? (
+            <Link className="button-secondary" href={tasksSectionHref("refinements")} prefetch={false}>
+              Back to the list
+            </Link>
+          ) : null}
+          <h1 className="min-w-0 break-words text-[15px] font-medium">
+            {planTitle(data)}
+          </h1>
+          {/* A revision that did not finish says so below; the round's own status would say otherwise. */}
+          {data && data.problem === null ? <RoundChip status={data.status} /> : null}
+        </div>
       </header>
       <div className="space-y-3 p-4">
         {failed}

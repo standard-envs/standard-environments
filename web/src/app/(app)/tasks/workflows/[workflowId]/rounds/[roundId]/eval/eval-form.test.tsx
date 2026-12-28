@@ -495,6 +495,16 @@ it("asks before a link takes a person away from typed text", async () => {
   expect(confirm).toHaveBeenCalledWith("What you typed stays in this tab until you close it. Leave the form?");
 });
 
+it("renders WorkflowCrumbs with a link back to the round plan", async () => {
+  app();
+  renderForm();
+  await startButton();
+  const crumbs = within(screen.getByRole("navigation", { name: "Where you are" }));
+  expect(crumbs.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
+  expect(crumbs.getByRole("link", { name: "shop" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
+  expect(crumbs.getByRole("link", { name: "web · run-1" })).toHaveAttribute("href", `/tasks/workflows/${WF}/rounds/${ROUND}`);
+});
+
 it("shows someone the workflow is shared with no form", async () => {
   app();
   renderForm("someone-else");
