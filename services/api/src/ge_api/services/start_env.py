@@ -6,7 +6,7 @@ import asyncio
 import logging
 import tomllib
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from fnmatch import fnmatchcase
 from typing import Any
 from urllib.parse import urlsplit
@@ -199,21 +199,33 @@ async def runnable_logins(session: AsyncSession, user_id: str) -> list[UserCrede
 
 
 def team_proxy_env(
-    files: Mapping[str, bytes], keys: Sequence[UserCredential]
+    files: Mapping[str, bytes],
+    keys: Sequence[UserCredential],
+    picked: Collection[UUID] = (),
 ) -> dict[str, Any]:
-    """The names a package declares for its team's proxy, filled from the one saved in
-    *keys*: a default one, else the newest. Empty when none is saved."""
+    """The team's proxy for a package with live lines for both its names: one of *keys*
+    *picked* for an agent, else a private one, a default before the newest."""
     example = b"\n".join(files[path] for path in ENV_EXAMPLES if path in files)
-    declared = {n.name for n in declared_names(example.decode("utf-8", "replace"))}
-    proxies = [key for key in keys if key.kind is CredentialKind.API_PROXY]
-    if not proxies:
+    names = declared_names(example.decode("utf-8", "replace"))
+    live = {name.name for name in names if not name.optional}
+    # `proxy_key` signs a private proxy's pass for this run alone. A public one goes out
+    # as its own key, so nobody's script gets it unless they picked it.
+    proxies = sorted(
+        (
+            key
+            for key in keys
+            if key.kind is CredentialKind.API_PROXY
+            and (key.tailnet_id or key.credential_id in picked)
+        ),
+        key=lambda key: (key.credential_id not in picked, not key.is_default),
+    )
+    if not proxies or not live.issuperset(TEAM_PROXY_NAMES):
         return {}
-    chosen = next((key for key in proxies if key.is_default), proxies[0])
+    chosen = proxies[0]
     saved = {"credential": str(chosen.credential_id)}
     return {
         name: saved | {"part": part}
         for name, part in zip(TEAM_PROXY_NAMES, ("address", "key"), strict=True)
-        if name in declared
     }
 
 
@@ -223,8 +235,10 @@ async def with_team_proxy(
     task: Task,
     env: dict[str, Any],
     user_id: str,
+    picked: Collection[UUID],
 ) -> dict[str, Any]:
-    """*env* with the team's proxy, unless the launch already gave either name."""
+    """*env* with the team's proxy, unless the launch already gave either name; *picked*
+    are the logins it chose for its agents."""
     if not env.keys().isdisjoint(TEAM_PROXY_NAMES):
         return env
     keys = await runnable_logins(session, user_id)
@@ -234,7 +248,7 @@ async def with_team_proxy(
         files = await read_bundle_files(
             storage, task.archive_digest or "", ENV_EXAMPLES
         )
-    return env | team_proxy_env(files, keys)
+    return env | team_proxy_env(files, keys, picked)
 
 
 def judge_login_env(key: UserCredential) -> dict[str, Any] | None:

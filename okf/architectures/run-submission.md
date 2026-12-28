@@ -6271,8 +6271,8 @@ the defaults above. The Import from GitHub guide describes the page and the requ
 
 `resolve_start_sh_launch` runs after sandbox admission. It uses `start_sh_picks`
 when the request includes a `team_lineup`, fills the package's `LANE_PROXY` and
-`LANE_PROXY_KEY` from the launcher's saved CLI proxy when it declares them and the launch gives
-neither (`with_team_proxy`), then passes the resulting launch to
+`LANE_PROXY_KEY` when it has live lines for both and the launch gives neither: from the CLI proxy
+picked for an agent, else a private one saved by the launcher (`with_team_proxy`), then passes the resulting launch to
 `start_sh_grading` before the job stores the launch and sandbox.
 
 For `POST /run-groups`, `run.start_sh` maps every selected task version to its

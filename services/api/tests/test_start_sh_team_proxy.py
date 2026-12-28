@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from credential_vault_support import stored_key
@@ -16,14 +17,21 @@ ANTHROPIC, OPENAI = CredentialProvider.ANTHROPIC, CredentialProvider.OPENAI
 DECLARED = {".env.example": b"LANE_PROXY=\nLANE_PROXY_KEY=\nOTHER=\n"}
 
 
-def _proxy(provider: CredentialProvider, url: str, *, default: bool = False) -> Any:
-    """A saved CLI proxy login at *url*."""
+def _proxy(
+    provider: CredentialProvider,
+    url: str,
+    *,
+    default: bool = False,
+    private: bool = True,
+) -> Any:
+    """A saved CLI proxy login at *url*, on a private network unless told otherwise."""
     return stored_key(
         provider,
         CredentialKind.API_PROXY,
         secret_ref=f"vault-{provider}",
         proxy_url=url,
         is_default=default,
+        tailnet_id=uuid4() if private else None,
     )
 
 
@@ -45,21 +53,37 @@ def test_the_default_proxy_is_used_and_the_newest_without_one() -> None:
 
 
 @pytest.mark.parametrize(
-    ("example", "saved", "filled"),
+    "example",
     [
-        (b"LANE_PROXY=\n", True, {"LANE_PROXY"}),
-        (b"OTHER=\n", True, set()),
-        (b"LANE_PROXY=\nLANE_PROXY_KEY=\n", False, set()),
+        b"LANE_PROXY=\n",
+        b"OTHER=\n",
+        b"# LANE_PROXY=\n# LANE_PROXY_KEY=\n",
+        b"LANE_PROXY=\n# LANE_PROXY_KEY=\n",
     ],
 )
-def test_only_declared_names_are_filled_and_only_from_a_proxy(
-    example: bytes, saved: bool, filled: set[str]
-) -> None:
-    """An API key is never sent where a package reads a proxy."""
-    rows = [stored_key(secret_ref="vault-key", is_default=True)]
-    rows += [_proxy(ANTHROPIC, "https://box")] if saved else []
-    env = start_env.team_proxy_env({".env.example": example}, rows)
-    assert env.keys() == filled
+def test_a_package_that_does_not_ask_for_a_proxy_gets_none(example: bytes) -> None:
+    """Both names need a live line: a commented one is the author's own option."""
+    row = _proxy(ANTHROPIC, "https://box")
+    assert start_env.team_proxy_env({".env.example": example}, [row]) == {}
+
+
+def test_a_public_proxy_is_sent_only_when_an_agent_was_given_it() -> None:
+    """It goes out as its own key, as an API key does, so it is never sent unasked."""
+    public = _proxy(ANTHROPIC, "https://box", default=True, private=False)
+    key = stored_key(secret_ref="vault-key", is_default=True)
+    rows = [public, key]
+    assert start_env.team_proxy_env(DECLARED, rows) == {}
+    assert start_env.team_proxy_env(DECLARED, rows, [key.credential_id]) == {}
+    picked = start_env.team_proxy_env(DECLARED, rows, [public.credential_id])
+    assert picked == _login(public)
+
+
+def test_the_proxy_picked_for_an_agent_comes_before_the_default() -> None:
+    """The launch's own choice says which proxy the team is on."""
+    default = _proxy(ANTHROPIC, "https://box", default=True)
+    other = _proxy(OPENAI, "https://other")
+    env = start_env.team_proxy_env(DECLARED, [default, other], [other.credential_id])
+    assert env == _login(other)
 
 
 @pytest.mark.parametrize("given", [{}, {"LANE_PROXY": {"value": "https://mine"}}])
@@ -74,6 +98,11 @@ async def test_a_launch_fills_only_what_it_was_not_given(
     )
     env = given | {"OTHER": {"value": "x"}}
     filled = await start_env.with_team_proxy(
-        AsyncMock(), AsyncMock(), SimpleNamespace(archive_digest="sha256:a"), env, "me"
+        AsyncMock(),
+        AsyncMock(),
+        SimpleNamespace(archive_digest="sha256:a"),
+        env,
+        "me",
+        [],
     )
     assert filled == (env if given else env | _login(row))

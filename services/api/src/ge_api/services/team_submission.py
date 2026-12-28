@@ -1683,6 +1683,7 @@ async def resolve_start_sh_launch(
         task,
         chosen["env"],
         context.principal.user_id,
+        launch.seat_credential_ids,
     )
     return await start_sh_grading(
         context.session,

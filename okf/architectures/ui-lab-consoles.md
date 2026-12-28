@@ -98,8 +98,8 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   Set up a run and the team lineup. It asks `GET /tasks/{id}/start-env` only when the viewer added the version, and
   shows its form when that answers, which it does only for a version launched by its `start.sh` (ADR-0098, STA-1736); a
   404 leaves the page as it was. There is no option to switch. A team version waits for the answer. The form has one row
-  (a saved login or a typed value) for each `.env.example` name on a live line that nothing else fills. The team's own
-  proxy names never have one, since the launch takes the saved proxy. A commented name has none until it is added under
+  (a saved login or a typed value) for each `.env.example` name on a live line that nothing else fills. The team's
+  proxy never has one, since the launch takes it from the agents' picks or the vault. A commented name has none until it is added under
   Advanced, which is closed and also holds Pass exact arguments. While the form shows,
   the header's Run is disabled so it cannot start an agent beside it. A task with a team keeps its one team panel
   (`TeamSetup`) over the form, which takes the place of the team lane and Launch controls.

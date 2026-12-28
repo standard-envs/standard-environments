@@ -92,11 +92,15 @@ A package's `.env.example` is written for its author's own machine, so listing e
 asked again for logins and models the pickers above had just taken. The form now asks only for a
 name that has a live line and that nothing else fills.
 
-- **The team's proxy.** `LANE_PROXY` and `LANE_PROXY_KEY` take the launcher's own saved CLI proxy:
-  a default one, else the newest (`team_proxy_env`, `services/start_env.py`). It happens in
-  `resolve_start_sh_launch`, so the pages, `se task team-run`, groups and the API all get it. A
-  launch that gives either name keeps what it gave. No name that starts with `LANE_PROXY` is
-  asked for, saved proxy or not.
+- **The team's proxy.** A package with live lines for `LANE_PROXY` and `LANE_PROXY_KEY` gets the
+  proxy the launch picked for an agent, else one saved in the launcher's vault, a default before
+  the newest (`team_proxy_env`, `services/start_env.py`). It happens in `resolve_start_sh_launch`, so the pages,
+  `se task team-run`, groups and the API all get it. A launch that gives either name keeps what
+  it gave.
+- **Only a proxy on a private network is used unpicked.** Its pass is signed for that run and ends
+  with it (`proxy_key`). A public proxy goes out as its own key, so it is used only when the
+  launch gave it to an agent.
+- **No name that starts with `LANE_PROXY` has a row.** The proxy is already in the vault.
 - **Commented names** have no row. **Advanced** can still add one by hand.
 - **Not covered.** The two Rex evals need a proxy for Open Code Review even when every agent has a
   key of its own, so a person with no saved proxy cannot run them yet.

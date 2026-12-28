@@ -110,3 +110,52 @@
   status: unknown
   method: "Dependency-only: Searched each note for start.sh, start_sh, launcher, team-harness and team lineup and read those hits; none describes who starts a package's agents or how its names are filled. The notes were not re-read."
   details: "Named only because a file they list changed."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:27:43.551940Z"
+  kind: reread
+  status: pass
+  method: "Read the team proxy sentences against team_proxy_env, with_team_proxy, api_proxy.proxy_key, cli_proxy._active, resolve_start_sh_launch, read_start_env and StartEnvForm. The rest of each note was not re-read."
+  details: "The team's proxy is the one picked for an agent, else a private saved one, and has no row."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:27:43.551940Z"
+  kind: reread
+  status: pass
+  method: "Read the team proxy sentences against team_proxy_env, with_team_proxy, api_proxy.proxy_key, cli_proxy._active, resolve_start_sh_launch, read_start_env and StartEnvForm. The rest of each note was not re-read."
+  details: "The team's proxy is the one picked for an agent, else a private saved one, and has no row."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:27:43.551940Z"
+  kind: reread
+  status: pass
+  method: "Read the team proxy sentences against team_proxy_env, with_team_proxy, api_proxy.proxy_key, cli_proxy._active, resolve_start_sh_launch, read_start_env and StartEnvForm. The rest of each note was not re-read."
+  details: "The team's proxy is the one picked for an agent, else a private saved one, and has no row."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:27:43.551940Z"
+  kind: reread
+  status: pass
+  method: "Read the team proxy sentences against team_proxy_env, with_team_proxy, api_proxy.proxy_key, cli_proxy._active, resolve_start_sh_launch, read_start_env and StartEnvForm. The rest of each note was not re-read."
+  details: "The team's proxy is the one picked for an agent, else a private saved one, and has no row."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:27:44.851703Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, launcher, team lineup and team-harness; none describes how a team version is set up on a benchmark page. The notes were not re-read."
+  details: "Named only because custom-benchmarks.md changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:27:44.851703Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, launcher, team lineup and team-harness; none describes how a team version is set up on a benchmark page. The notes were not re-read."
+  details: "Named only because custom-benchmarks.md changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:27:44.851703Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, launcher, team lineup and team-harness; none describes how a team version is set up on a benchmark page. The notes were not re-read."
+  details: "Named only because custom-benchmarks.md changed."

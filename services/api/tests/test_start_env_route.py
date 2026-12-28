@@ -74,17 +74,12 @@ async def _ask(
 
 @pytest.mark.anyio
 async def test_the_page_never_asks_for_the_teams_proxy(bundle_storage: Any) -> None:
-    """The launch takes the saved one, so its address, key and file have no row."""
+    """It is in the person's vault, so its address, key and file have no row."""
     example = b"LANE_PROXY=\nLANE_PROXY_KEY=\nLANE_PROXY_ENV_FILE=\nOTHER=\n"
     task = await _version(
         bundle_storage, {START: b"#!/bin/sh\n", ".env.example": example}
     )
-    proxy = stored_key(
-        OPENAI,
-        CredentialKind.API_PROXY,
-        secret_ref="vault-proxy",
-        proxy_url="https://box",
-    )
+    proxy = stored_key(OPENAI, CredentialKind.API_PROXY, secret_ref="vault-proxy")
     asked = []
     for rows in ([proxy], []):
         answer = await _ask(PageSession(task, *rows), bundle_storage)
