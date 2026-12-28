@@ -1,5 +1,5 @@
 """A `.tar.gz` upload stored file by file as it streams in, with no spool or unpack:
-a worker thread reads it in `r|gz` mode and stores each member at its address."""
+a worker thread unzips it as it arrives and stores each member at its address."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import io
 import queue
 import sys
 import tarfile
+import zlib
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from collections.abc import Set as AbstractSet
@@ -32,9 +33,16 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
 )
 from ge_core.ports.storage import ObjectStorage, StoredObject
-from ge_core.storage_stream import SMALL_OBJECT_BYTES, CorruptObject, read_exactly
+from ge_core.storage_stream import (
+    SMALL_OBJECT_BYTES,
+    STREAM_CHUNK_BYTES,
+    CorruptObject,
+    read_exactly,
+)
 from ge_core.thread_work import joined
 
+#: Packed bytes unzipped at a time.
+_PACKED_CHUNK = 64 * 1024
 #: A member path's longest length, Linux's PATH_MAX; its parents cost its square.
 MAX_MEMBER_PATH_BYTES = 4096
 #: Queued body chunks between the request and the tar reader.
@@ -150,6 +158,32 @@ class _StoreFailed(Exception):
     """A storage call failed; its cause propagates as itself, not as a refusal."""
 
 
+class _Unzipped(io.RawIOBase):
+    """*source* unzipped as it is read, ending where its gzip ends. tarfile's `r|gz` and
+    `GzipFile` read on past it, the first keeping in memory all that follows."""
+
+    def __init__(self, source: IO[bytes]) -> None:
+        """Read the one gzip member *source* starts with."""
+        super().__init__()
+        self._source = source
+        self._gzip = zlib.decompressobj(16 + zlib.MAX_WBITS)
+
+    def readable(self) -> bool:
+        """This reader only reads."""
+        return True
+
+    def readinto(self, target: bytearray | memoryview) -> int:  # type: ignore[override]
+        """Fill *target* with the next unzipped bytes; 0 once the gzip has ended."""
+        while not self._gzip.eof:
+            packed = self._gzip.unconsumed_tail or self._source.read(_PACKED_CHUNK)
+            if not packed:
+                raise EOFError("the gzip stream ends early")
+            if data := self._gzip.decompress(packed, len(target)):
+                target[: len(data)] = data
+                return len(data)
+        return 0
+
+
 class _ArchiveReader(io.RawIOBase):
     """A member's bytes; a failure to read them is the archive's, so a refusal."""
 
@@ -167,7 +201,7 @@ class _ArchiveReader(io.RawIOBase):
         """Fill *target* from the member; a gzip or tar fault is `UploadRefused`."""
         try:
             data = self._member.read(len(target))
-        except (tarfile.TarError, EOFError, OSError) as exc:
+        except (tarfile.TarError, EOFError, OSError, zlib.error) as exc:
             raise UploadRefused(f"upload is not a readable .tar.gz: {exc}") from exc
         if self._scan is not None:
             self._scan.feed(data)
@@ -301,7 +335,8 @@ def _consume(
             unpack(cost, header=True)
 
     try:
-        with tarfile.open(fileobj=body, mode="r|gz", tarinfo=_Charged) as archive:
+        unzipped = io.BufferedReader(_Unzipped(body), buffer_size=STREAM_CHUNK_BYTES)
+        with tarfile.open(fileobj=unzipped, mode="r|", tarinfo=_Charged) as archive:
             for member in archive:
                 collected.member(max_entries)
                 path = _member_path(member.name)
@@ -357,7 +392,7 @@ def _consume(
         if (failure := failed_write()) is not None:
             raise failure from None
         raise
-    except (tarfile.TarError, EOFError, OSError) as exc:
+    except (tarfile.TarError, EOFError, OSError, zlib.error) as exc:
         if (failure := failed_write()) is not None:
             raise failure from None
         raise UploadRefused(f"upload is not a readable .tar.gz: {exc}") from exc

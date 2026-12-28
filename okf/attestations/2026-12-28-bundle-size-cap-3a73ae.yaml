@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:04.397916Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences and the paragraphs around them against task_layout.py, _push.py, routers/bundles.py, services/bundle_stream.py and web/src/lib/api-transport.ts. The rest of each note was not re-read."
+  details: "A packed upload has no size limit; the 2 GiB unpacked and 100,000 file limits stay, and unzipping stops where the gzip ends."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:04.397916Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences and the paragraphs around them against task_layout.py, _push.py, routers/bundles.py, services/bundle_stream.py and web/src/lib/api-transport.ts. The rest of each note was not re-read."
+  details: "A packed upload has no size limit; the 2 GiB unpacked and 100,000 file limits stay, and unzipping stops where the gzip ends."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:04.397916Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences and the paragraphs around them against task_layout.py, _push.py, routers/bundles.py, services/bundle_stream.py and web/src/lib/api-transport.ts. The rest of each note was not re-read."
+  details: "A packed upload has no size limit; the 2 GiB unpacked and 100,000 file limits stay, and unzipping stops where the gzip ends."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:05.935871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 256 MiB, MAX_BUNDLE_BYTES, packed, start-sheet, api-transport, 413 and upload-requirements; no sentence states the removed limit. The notes were not re-read."
+  details: "The packed upload cap was removed from the upload routes, the web bridge and the Upload requirements guide."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:05.935871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 256 MiB, MAX_BUNDLE_BYTES, packed, start-sheet, api-transport, 413 and upload-requirements; no sentence states the removed limit. The notes were not re-read."
+  details: "The packed upload cap was removed from the upload routes, the web bridge and the Upload requirements guide."
+- note: "okf/architectures/live-events.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:05.935871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for 256 MiB, MAX_BUNDLE_BYTES, packed, start-sheet, api-transport, 413 and upload-requirements; no sentence states the removed limit. The notes were not re-read."
+  details: "The packed upload cap was removed from the upload routes, the web bridge and the Upload requirements guide."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:50.529602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note for packed, 256 MiB, store_streamed_bundle, bundle_stream and gzip; no sentence depends on the removed limit. The notes were not re-read."
+  details: "run-submission.md now says a packed upload has no size limit and where unzipping stops."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:50.529602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note for packed, 256 MiB, store_streamed_bundle, bundle_stream and gzip; no sentence depends on the removed limit. The notes were not re-read."
+  details: "run-submission.md now says a packed upload has no size limit and where unzipping stops."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:50.529602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note for packed, 256 MiB, store_streamed_bundle, bundle_stream and gzip; no sentence depends on the removed limit. The notes were not re-read."
+  details: "run-submission.md now says a packed upload has no size limit and where unzipping stops."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:50.529602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note for packed, 256 MiB, store_streamed_bundle, bundle_stream and gzip; no sentence depends on the removed limit. The notes were not re-read."
+  details: "run-submission.md now says a packed upload has no size limit and where unzipping stops."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/bundle-size-cap"
+  at: "2026-12-28T16:03:50.529602Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note for packed, 256 MiB, store_streamed_bundle, bundle_stream and gzip; no sentence depends on the removed limit. The notes were not re-read."
+  details: "run-submission.md now says a packed upload has no size limit and where unzipping stops."

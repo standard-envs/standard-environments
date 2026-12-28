@@ -2,8 +2,8 @@ import { pageLabel } from "@/lib/page-label";
 import { SITE_SHORT_NAME } from "@/lib/site";
 import { MAX_TIMEOUT_MS } from "@/lib/timers";
 
-/** Mirrors MAX_BUNDLE_BYTES in services/api/src/ge_api/routers/bundles.py. */
-export const MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
+/** The largest body a bridge passes on a route `uploadBodyLimit` names no limit for. */
+const DEFAULT_BODY_BYTES = 257 * 1024 * 1024;
 
 const requestHeaders = ["accept", "content-type", "range", "if-none-match", "if-modified-since", "last-event-id", "idempotency-key"];
 /** The API redirects passed on to the browser: a route and the destination shapes it may send. */
@@ -145,8 +145,8 @@ async function forwardIdentifiedRequest(
   authHeader: [name: string, value: string] | null,
   fetcher: typeof fetch,
   // Each bridge states its policy: whether its identity rides ambient browser credentials
-  // (so needs the origin check), and its largest body, else the bundle limit plus framing.
-  { ambient, maxBodyBytes = MAX_BUNDLE_BYTES + 1024 * 1024, lifetimeSignal, wrapEventStream = true }: { ambient: boolean; maxBodyBytes?: number; lifetimeSignal?: AbortSignal; wrapEventStream?: boolean },
+  // (so needs the origin check), and its largest body, else the default.
+  { ambient, maxBodyBytes = DEFAULT_BODY_BYTES, lifetimeSignal, wrapEventStream = true }: { ambient: boolean; maxBodyBytes?: number; lifetimeSignal?: AbortSignal; wrapEventStream?: boolean },
 ): Promise<Response> {
   const error = (status: number, message: string) => Response.json({ detail: message }, {
     status, headers: { "Cache-Control": "no-store" },
@@ -401,12 +401,13 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** POST upload routes with no bridge body cap (archives, docs videos, sandbox setups, and carry-in files). */
-const UNLIMITED_POST_UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^docs\/videos$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/, /^sandboxes\/[^/]+\/carry-in$/];
+/** POST upload routes with no bridge body cap: the API streams each and applies its own limits (task bundles,
+ *  analyses, archives, docs videos, sandbox setups, and carry-in files). */
+const UNLIMITED_POST_UPLOAD_ROUTES = [/^bundles$/, /^bundles\/start-sheet$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^docs\/videos$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/, /^sandboxes\/[^/]+\/carry-in$/];
 
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, live workflow
  *  batches, harness, MCP server and sandbox setup archives, and documentation images and videos. */
-const UPLOAD_ROUTES = [...UNLIMITED_POST_UPLOAD_ROUTES, /^bundles$/, /^bundles\/start-sheet$/, /^docs\/images$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^workflows\/[^/]+\/batches$/];
+const UPLOAD_ROUTES = [...UNLIMITED_POST_UPLOAD_ROUTES, /^docs\/images$/, /^skill-overlays$/, /^workflows\/[^/]+\/batches$/];
 // No replacement upload cap: the old 2-per-identity and 6-total counts had no dated
 // incident (STA-499, 2026-12-12). Harness and MCP pushes have no API slot either (STA-489).
 
@@ -442,7 +443,7 @@ const MAX_LIVE_BATCH_BYTES = 64 * 1024 * 1024;
 /** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
-  // Archives parse on arrival with no compressed cap here; docs/videos has no cap (owner's call).
+  // Bundles and archives parse on arrival with no compressed cap here; docs/videos has no cap (owner's call).
   if (request.method === "POST" && UNLIMITED_POST_UPLOAD_ROUTES.some((upload) => upload.test(route))) return Number.POSITIVE_INFINITY;
   if (request.method === "POST" && route === "docs/images") return MAX_DOC_IMAGE_REQUEST_BYTES;
   if (request.method === "POST" && /^workflows\/[^/]+\/batches$/.test(route)) return MAX_LIVE_BATCH_BYTES;

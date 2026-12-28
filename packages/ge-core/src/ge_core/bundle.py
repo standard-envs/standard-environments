@@ -22,7 +22,6 @@ from pathlib import Path, PurePosixPath
 
 from ge_cli_core.task_layout import COMPOSE_FILENAMES as COMPOSE_FILENAMES
 from ge_cli_core.task_layout import COMPOSE_FILES as COMPOSE_FILES
-from ge_cli_core.task_layout import MAX_BUNDLE_BYTES as MAX_BUNDLE_BYTES
 from ge_cli_core.task_layout import (
     MAX_BUNDLE_DECOMPRESSED_BYTES as MAX_BUNDLE_DECOMPRESSED_BYTES,
 )

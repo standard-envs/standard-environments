@@ -2441,7 +2441,10 @@ multipart body as it arrives and `services/bundle_stream.py` reads the tar.gz
 member by member, storing each regular file at its content address; a link or
 special file is refused by name, and so is a bundle that unpacks past
 `MAX_BUNDLE_DECOMPRESSED_BYTES` (2 GiB, Q-SN2) or holds more than `MAX_BUNDLE_ENTRIES`
-(100,000) members, each one counted, the archive root and repeated paths included. Since
+(100,000) members, each one counted, the archive root and repeated paths included. Its packed size has
+no limit (2026-12-28: the 256 MiB cap dated from the first commit, with no incident behind it).
+Unzipping stops where the gzip ends, so a gzip that ends inside a member is refused there and
+nothing sent after it is held in memory. Since
 2026-10-08 it also refuses tar extended headers (PAX or GNU long name) past 1 MiB before
 tarfile reads them: global PAX headers summed over the upload, a member's own summed and at
 most 8, a regular file at the archive root, a member name that is not UTF-8 or holds a NUL, a member path past 4,096 bytes, and a tree that lists more than the reader's

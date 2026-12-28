@@ -954,23 +954,20 @@ def test_a_digest_owned_by_someone_else_is_refused(tmp_path, monkeypatch, login)
     assert "se task fork eaa8e795-7d16-4670-99c9-a1c378b141aa" in result.output
 
 
-def test_pack_stops_at_the_upload_limit(tmp_path, monkeypatch):
-    """Past the limit, packing refuses as it writes and never buffers beyond it."""
+def test_a_task_packs_past_256_mib(tmp_path, monkeypatch):
+    """No limit on the packed size: a task 257 MiB packed goes whole."""
     task = make_task(tmp_path / "t")
-    (task / "environment" / "blob.bin").write_bytes(os.urandom(2 * 1024 * 1024))
-    monkeypatch.setattr(_push, "MAX_BUNDLE_BYTES", 256 * 1024)
-    sizes: list[int] = []
-    original = _push._CappedSink.write
-
-    def record(self, data):
-        """Note the buffer size at every write, then write as normal."""
-        sizes.append(self.tell())
-        return original(self, data)
-
-    monkeypatch.setattr(_push._CappedSink, "write", record)
-    with pytest.raises(_push.PushRefused, match="over the upload limit"):
-        _push.pack(task)
-    assert max(sizes) <= 256 * 1024
+    size = 257 * 1024 * 1024
+    with (task / "environment" / "history.pack").open("wb") as blob:
+        blob.truncate(size)
+    # Stored, not compressed, so a file of zeros packs to its full size.
+    gzip_file = _push.gzip.GzipFile
+    monkeypatch.setattr(
+        _push.gzip,
+        "GzipFile",
+        lambda **options: gzip_file(**{**options, "compresslevel": 0}),
+    )
+    assert len(_push.pack(task)) > size
 
 
 def test_pack_is_identical_across_clock_seconds(tmp_path, monkeypatch):

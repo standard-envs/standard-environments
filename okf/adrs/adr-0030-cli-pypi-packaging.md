@@ -143,7 +143,7 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
 
 ## Decision
 
-- **Bundle constants.** `MAX_BUNDLE_BYTES`, `MAX_BUNDLE_DECOMPRESSED_BYTES`, `REQUIRED_TASK_FILES`,
+- **Bundle constants.** `MAX_BUNDLE_DECOMPRESSED_BYTES`, `REQUIRED_TASK_FILES`,
   `SKILL_FILE`, `MAX_SKILL_OVERLAY_BYTES` and `is_skill_folder` live in `ge_cli_core.task_layout`.
   It imports only the standard library. `ge_core.bundle` re-exports them as `X as X`, so its
   importers are unchanged. `_push` and `repo_manifest` import them from `task_layout`.
