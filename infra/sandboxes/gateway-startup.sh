@@ -92,14 +92,13 @@ fi
 CONTROL
 chmod 0755 /usr/local/bin/sandbox-gateway-control-env
 
+# Match the proxy UID positively so kernel resets without a socket UID can reach it.
 cat >/etc/se-gateway/proxy-egress.nft <<NFT
 table inet se_gateway_proxy_egress
 delete table inet se_gateway_proxy_egress
 table inet se_gateway_proxy_egress {
-  chain output {
-    type filter hook output priority filter; policy accept;
-    meta skuid != 65533 return
-    ct state established ct direction reply ct original proto-dst ${proxy_port} tcp sport ${proxy_port} accept
+  chain proxy_output {
+    tcp sport ${proxy_port} ct state established ct direction reply ct original proto-dst ${proxy_port} accept
     ip daddr 169.254.169.254 udp dport 53 accept
     ip daddr 169.254.169.254 tcp dport 53 accept
     ip6 daddr fd20:ce::254 udp dport 53 accept
@@ -120,6 +119,10 @@ table inet se_gateway_proxy_egress {
     ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10 } reject with icmpx type admin-prohibited
     ip6 daddr fc00::/7 meta l4proto tcp reject with tcp reset
     ip6 daddr fc00::/7 reject with icmpx type admin-prohibited
+  }
+  chain output {
+    type filter hook output priority filter; policy accept;
+    meta skuid 65533 jump proxy_output
   }
 }
 NFT
@@ -187,4 +190,5 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
+nft -c -f /etc/se-gateway/proxy-egress.nft
 systemctl enable --now se-gateway-proxy-firewall.service sandbox-gateway.service sandbox-gateway-proxy.service

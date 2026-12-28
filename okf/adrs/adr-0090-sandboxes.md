@@ -187,7 +187,9 @@ reads the CA secret. The web proxy (UID 65533, TCP 8444) gets the signing key
 in memory through core's bearer-authenticated listener on `127.0.0.1:8082`.
 A compromise of either process can still expose the signing key that sandboxes trust.
 
-The host nftables table `inet se_gateway_proxy_egress` restricts UID 65533.
+The startup script [checks the firewall rules](../../infra/sandboxes/README.md#proxy-certificate-authority)
+before enabling the gateway services. The host nftables table
+`inet se_gateway_proxy_egress` restricts UID 65533.
 It permits established TCP traffic from port 8444 in the reply direction of
 connections originally addressed to port 8444. It also permits TCP to the control
 listener and UDP or TCP port 53 to `169.254.169.254` and `fd20:ce::254`.

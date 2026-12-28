@@ -11,8 +11,7 @@ import pytest
 STARTUP = Path(__file__).resolve().parents[3] / "infra/sandboxes/gateway-startup.sh"
 
 
-@pytest.fixture
-def boot(tmp_path: Path) -> Path:
+def _run_boot(tmp_path: Path) -> subprocess.CompletedProcess[str]:
     """Render the startup files against fake metadata and host commands."""
     for directory in ("etc/systemd/system", "usr/local/bin", "run"):
         (tmp_path / directory).mkdir(parents=True)
@@ -22,7 +21,14 @@ def boot(tmp_path: Path) -> Path:
     stubs = """
 docker() { :; }
 gcloud() { :; }
-nft() { :; }
+nft() {
+  echo "nft $*" >>systemctl.log
+  if [[ -e fail-check ]]; then
+    echo "proxy-egress.nft: parse error" >&2
+    return 1
+  fi
+  test -s "$3"
+}
 systemctl() { echo "$@" >>systemctl.log; }
 curl() {
   case "${!#}" in
@@ -32,8 +38,26 @@ curl() {
   esac
 }
 """
-    subprocess.run(["bash", "-c", stubs + script], cwd=tmp_path, check=True)
+    return subprocess.run(
+        ["bash", "-c", stubs + script], cwd=tmp_path, capture_output=True, text=True
+    )
+
+
+@pytest.fixture
+def boot(tmp_path: Path) -> Path:
+    """Return the rendered files from a successful boot."""
+    result = _run_boot(tmp_path)
+    assert result.returncode == 0, result.stderr
     return tmp_path
+
+
+def test_firewall_check_failure_reaches_startup_log(tmp_path: Path) -> None:
+    """Show nft diagnostics to the startup runner before enabling services."""
+    (tmp_path / "fail-check").touch()
+    result = _run_boot(tmp_path)
+    assert result.returncode != 0
+    assert "proxy-egress.nft: parse error" in result.stderr
+    assert "enable --now" not in (tmp_path / "systemctl.log").read_text()
 
 
 def test_split_gateway_units_and_environment(boot: Path) -> None:
@@ -72,6 +96,7 @@ def test_split_gateway_units_and_environment(boot: Path) -> None:
     }
     enabled = (boot / "systemctl.log").read_text()
     assert enabled.startswith("mask nftables.service\n")
+    assert f"nft -c -f {files}/proxy-egress.nft\nenable --now " in enabled
     for service in (
         "sandbox-gateway",
         "sandbox-gateway-proxy",
@@ -106,11 +131,19 @@ def test_proxy_egress_exceptions_precede_local_and_private_rejections(
     """Pin both address families and the order of exceptions within the UID filter."""
     path = boot / "etc/se-gateway/proxy-egress.nft"
     assert path.exists()
-    rules = path.read_text()
-    assert "type filter hook output priority filter; policy accept;" in rules
+    chains = dict(
+        re.findall(r"^  chain (\w+) \{\n(.*?)^  \}", path.read_text(), re.M | re.S)
+    )
+    assert [line.strip() for line in chains["output"].splitlines()] == [
+        "type filter hook output priority filter; policy accept;",
+        "meta skuid 65533 jump proxy_output",
+    ]
+    assert set(chains) == {"output", "proxy_output"}
+    rules = chains["proxy_output"]
+    assert "hook" not in rules
     exceptions = [
-        "ct state established ct direction reply ct original proto-dst 8444 "
-        "tcp sport 8444 accept",
+        "tcp sport 8444 ct state established ct direction reply "
+        "ct original proto-dst 8444 accept",
         "ip daddr 127.0.0.1 tcp dport 8082 accept",
         *(
             f"{family} daddr {ip} {proto} dport 53 accept"
@@ -122,11 +155,7 @@ def test_proxy_egress_exceptions_precede_local_and_private_rejections(
         line.strip() for line in rules.splitlines() if line.endswith(" accept")
     ) == sorted(exceptions)
     for exception in exceptions:
-        assert (
-            rules.index("meta skuid != 65533 return")
-            < rules.index(exception)
-            < rules.index("reject")
-        )
+        assert rules.index(exception) < rules.index("reject")
     for destination in (
         "ip daddr 169.254.0.0/16",
         "ip6 daddr { fd20:ce::254, fe80::/10 }",
@@ -140,14 +169,26 @@ def test_proxy_egress_exceptions_precede_local_and_private_rejections(
         assert f"{destination} reject with icmpx type admin-prohibited" in rules
 
 
-@pytest.mark.skipif(
-    os.geteuid() != 0 or not shutil.which("nft"), reason="requires root and nft"
-)
 def test_proxy_firewall_parses(boot: Path) -> None:
     """Check the rendered table with the kernel without applying it."""
-    subprocess.run(
-        ["nft", "--check", "-f", "-"],
-        check=True,
-        text=True,
-        input=(boot / "etc/se-gateway/proxy-egress.nft").read_text(),
-    )
+    if not shutil.which("nft"):
+        pytest.skip("nft is unavailable")
+    commands = [["nft", "--check", "-f", "-"]]
+    if os.geteuid() != 0 and shutil.which("sudo"):
+        commands.append(["sudo", "-n", *commands[0]])
+    for command in commands:
+        probe = subprocess.run(
+            command,
+            input="table inet se_gateway_proxy_egress\n",
+            text=True,
+            capture_output=True,
+        )
+        if probe.returncode == 0:
+            subprocess.run(
+                command,
+                check=True,
+                text=True,
+                input=(boot / "etc/se-gateway/proxy-egress.nft").read_text(),
+            )
+            return
+    pytest.skip(f"nft kernel check unavailable: {probe.stderr.strip()}")

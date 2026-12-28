@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/t4-gateway-nft-order"
+  at: "2026-12-28T03:22:15.495599Z"
+  kind: reread
+  status: pass
+  method: "Compared the Web proxy firewall check and rule order with gateway-startup.sh and the sandbox infrastructure README. Other sections and the deployed gateway were outside this check."
