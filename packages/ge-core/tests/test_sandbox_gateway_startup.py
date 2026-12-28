@@ -131,8 +131,16 @@ def test_proxy_egress_exceptions_precede_local_and_private_rejections(
     """Pin both address families and the order of exceptions within the UID filter."""
     path = boot / "etc/se-gateway/proxy-egress.nft"
     assert path.exists()
-    rules = path.read_text()
-    assert "type filter hook output priority filter; policy accept;" in rules
+    chains = dict(
+        re.findall(r"^  chain (\w+) \{\n(.*?)^  \}", path.read_text(), re.M | re.S)
+    )
+    assert [line.strip() for line in chains["output"].splitlines()] == [
+        "type filter hook output priority filter; policy accept;",
+        "meta skuid 65533 jump proxy_output",
+    ]
+    assert set(chains) == {"output", "proxy_output"}
+    rules = chains["proxy_output"]
+    assert "hook" not in rules
     exceptions = [
         "tcp sport 8444 ct state established ct direction reply "
         "ct original proto-dst 8444 accept",
@@ -147,11 +155,7 @@ def test_proxy_egress_exceptions_precede_local_and_private_rejections(
         line.strip() for line in rules.splitlines() if line.endswith(" accept")
     ) == sorted(exceptions)
     for exception in exceptions:
-        assert (
-            rules.index("meta skuid != 65533 return")
-            < rules.index(exception)
-            < rules.index("reject")
-        )
+        assert rules.index(exception) < rules.index("reject")
     for destination in (
         "ip daddr 169.254.0.0/16",
         "ip6 daddr { fd20:ce::254, fe80::/10 }",
