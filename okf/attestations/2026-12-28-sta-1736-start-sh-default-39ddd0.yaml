@@ -166,3 +166,10 @@
   status: pass
   method: "Read the package jobs paragraph against with_team_proxy, resolve_start_sh_launch and the retry's copy of the stored harbor_job_config. The rest of the note was not re-read."
   details: "The team's filled-in proxy is saved with the launcher configuration, as a reference."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:58:35.406366Z"
+  kind: reread
+  status: pass
+  method: "Read the tag sentence against bundles.parse_bundle, mayRunStartSh and BenchmarkTeamSetup. The rest of the note was not re-read."
+  details: "A package with no team is tagged start-sh so a benchmark page finds it."
