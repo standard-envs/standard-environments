@@ -35,6 +35,7 @@ sources:
   - resource: "services/api/src/ge_api/routers/traces.py"
   - resource: "services/api/src/ge_api/services/workflow_repositories.py"
   - resource: "services/api/src/ge_api/services/workflow_databases.py"
+  - resource: "services/api/src/ge_api/services/workflow_staged_settings.py"
   - resource: "web/src/components/workflow-repository.tsx"
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
@@ -731,10 +732,11 @@ names no account answers 204 and creates no grant.
 `GE_API_REFINEMENT_SERVICE_URL` is empty. Otherwise its `repository` is null or the
 linked repository's name, the folder (empty for the whole repository), when it was
 linked and, for the owner only, `source_id`. Its `lane_repositories` maps explicitly
-linked lanes to the same fields. The owner sets the link with
+linked lanes to the same fields. `repository_links` has the same two fields whether or not
+the setting is empty (STA-1775). The owner sets the link with
 `PUT /workflows/{id}/repository` and removes it with `DELETE` on the same path. Both
 take an optional `?lane=<name>`. Omitted or empty selects the workflow-wide link. Both
-answer 404 to everyone else and while the setting is empty. `PUT` takes only a
+answer 404 to everyone else, and work while the setting is empty. `PUT` takes only a
 repository the caller connected, and an admin gets no exception. It locks the
 workflow, then the source `FOR KEY SHARE`, so a source being removed at that moment is
 not found. `workflow_repositories` keeps one row per workflow and cascades from both
@@ -762,6 +764,23 @@ active owned Tailscale key labels and no passwords, excluding shared and other u
 workflows even for admins), even while the refinement service is unconfigured;
 shared readers of a workflow see only whether a connection exists. `close_trace_folder` deletes these rows
 when the workflow is deleted, 30 days before its other rows, and hands their passwords to the cleanup.
+
+`workflow_staged_settings` keeps the Loop settings an owner saves while the refinement service
+has no address (STA-1775, [ADR-0110](../adrs/adr-0110-staged-loop-settings.md)): one row for each
+setting of the workflow, whose `lane` is empty, or of a lane. The owner reads them with
+`GET /refinement/workflows/{id}/staged-settings`, `?lane=` adding one lane's, and saves one with
+`PUT .../staged-settings/{name}`. Empty text or null deletes the row. Anyone else gets 404, an API
+key gets 403 on the save, and a lane being deleted 409. A save queues `refinement:<id>`. With an
+address a value gets 409 and only clearing works. `POST .../staged-settings/handoff`, and each of the
+owner's presses that saves a setting or can start work, then call `hand_over`. It claims the rows for
+10 minutes (`claim_id`, `claim_until`), sends them to the service's `POST settings/{name}` in order
+with no database connection held, and deletes each one it takes. A refused one stays with its
+`reason`, is listed for the owner in the settings read's `staged_left`, and makes a press that can
+start work, other than a save, answer 422 with the service's sentence. When one gets no answer the
+request answers 503, and it and the rows after it stay. The owner's own save of a refused one deletes
+the old row, unless the service refuses that save. During a claim another handoff, a save and a press
+that can start work answer 409. Any other press, such as turning a lane off, sends no staged setting,
+and no `GET` does. Each handoff that had rows queues `refinement:<id>` once at its end.
 
 The app passes on what the refinement service knows (STA-1380,
 [ADR-0086](../adrs/adr-0086-refinement-service.md)) through two routes of its own:

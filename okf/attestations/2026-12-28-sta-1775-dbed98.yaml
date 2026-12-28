@@ -1,0 +1,175 @@
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:33.367660Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against services/workflow_staged_settings.py, the migration, and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py. What it says of the refinement service's own behaviour was read earlier in the work, not again for this record."
+  details: "New note for STA-1775."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:35.242683Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and the changed parts of routers/refinement.py, routers/workflows.py, routers/traces.py and services/traces.py; the rest of each note was not re-read."
+  details: "STA-1775: staged Loop settings, the app's own routes open without a service address, repository_links on the folder detail."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:36.959216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for staged settings, workflow_databases, WorkflowStagedSetting, refinement_credential, workflow_lane_repositories, trace_folders, refinement/workflows and lane deletion; no passage describes them. The notes were not re-read."
+  details: "db/tables/__init__.py registers WorkflowStagedSetting (STA-1775)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:36.959216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for staged settings, workflow_databases, WorkflowStagedSetting, refinement_credential, workflow_lane_repositories, trace_folders, refinement/workflows and lane deletion; no passage describes them. The notes were not re-read."
+  details: "db/tables/__init__.py registers WorkflowStagedSetting (STA-1775)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:36.959216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for staged settings, workflow_databases, WorkflowStagedSetting, refinement_credential, workflow_lane_repositories, trace_folders, refinement/workflows and lane deletion; no passage describes them. The notes were not re-read."
+  details: "db/tables/__init__.py registers WorkflowStagedSetting (STA-1775)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:18:36.959216Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for staged settings, workflow_databases, WorkflowStagedSetting, refinement_credential, workflow_lane_repositories, trace_folders, refinement/workflows and lane deletion; no passage describes them. The notes were not re-read."
+  details: "db/tables/__init__.py registers WorkflowStagedSetting (STA-1775)."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:25:44.886589Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision section again after its last edit, against get_refinement_settings and _owner_press in routers/refinement.py and hand_over in services/workflow_staged_settings.py; the other sections are unchanged since the earlier record."
+  details: "Review fix: a settings read with an API key hands nothing over; what a refused setting holds back is said for every lane."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:25:46.896363Z"
+  kind: reread
+  status: pass
+  method: "Read the staged-settings paragraph again after its last edit, against get_refinement_settings in routers/refinement.py; the rest of the note was not re-read."
+  details: "Review fix: a settings read with an API key hands nothing over."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:39:20.715040Z"
+  kind: reread
+  status: pass
+  method: "Read the description, the Decision section and What it costs again after their last edits, against _starts_work, _owner_press and get_refinement_settings in routers/refinement.py, hand_over in services/workflow_staged_settings.py and write in services/refinement_service.py; the other sections are unchanged since the earlier record."
+  details: "Second review: which presses hand settings over, how far a refused CLI or model holds back others, and when an old row goes."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:39:22.738927Z"
+  kind: reread
+  status: pass
+  method: "Read the staged-settings passages again after their last edits, against _owner_press and get_refinement_settings in routers/refinement.py and hand_over in services/workflow_staged_settings.py; the rest of each note was not re-read."
+  details: "Second review: which presses hand settings over, and when an old row goes."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:39:22.738927Z"
+  kind: reread
+  status: pass
+  method: "Read the staged-settings passages again after their last edits, against _owner_press and get_refinement_settings in routers/refinement.py and hand_over in services/workflow_staged_settings.py; the rest of each note was not re-read."
+  details: "Second review: which presses hand settings over, and when an old row goes."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:45:27.779083Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on refused settings again after their last edits, against _owner_press in routers/refinement.py, and save_setting in trace-to-skill at 6f9a3221; the rest of each note was not re-read for this record."
+  details: "Third review: the notes say again that a refused setting holds back no save, and why the rule covers the whole workflow."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:45:27.779083Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on refused settings again after their last edits, against _owner_press in routers/refinement.py, and save_setting in trace-to-skill at 6f9a3221; the rest of each note was not re-read for this record."
+  details: "Third review: the notes say again that a refused setting holds back no save, and why the rule covers the whole workflow."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:45:27.779083Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on refused settings again after their last edits, against _owner_press in routers/refinement.py, and save_setting in trace-to-skill at 6f9a3221; the rest of each note was not re-read for this record."
+  details: "Third review: the notes say again that a refused setting holds back no save, and why the rule covers the whole workflow."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T18:41:12.977573Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 2 to 11, 'Why a claim', the alternatives and the consequences against services/workflow_staged_settings.py, the migration, the changed parts of routers/refinement.py, web/src/lib/api-transport.ts:155 and LAST_TOKEN in ge_worker/data_removals.py. The context section was not re-read. What it says of the refinement service was read earlier in the work."
+  details: "A handoff claims its rows and holds no connection; the settings GET only reads."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T18:41:14.522409Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and routers/refinement.py; the rest of each note was not re-read."
+  details: "STA-1775: the claim, the handoff route and the read-only settings GET; app_owned_router in place of database_router."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T18:41:14.522409Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and routers/refinement.py; the rest of each note was not re-read."
+  details: "STA-1775: the claim, the handoff route and the read-only settings GET; app_owned_router in place of database_router."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T18:41:14.522409Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and routers/refinement.py; the rest of each note was not re-read."
+  details: "STA-1775: the claim, the handoff route and the read-only settings GET; app_owned_router in place of database_router."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T19:17:09.165824Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 8 and 10 and 'What a claim costs' again after their last edit, against hand_over, _send_each and _settle in services/workflow_staged_settings.py; the 300 s call limit is as okf/architectures/trace-data.md states it. The rest was not checked again for this record."
+  details: "The handoff starts no call after 4 minutes, and renews the claim on the row that the owner's save replaces."

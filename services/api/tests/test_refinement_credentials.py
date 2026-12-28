@@ -150,6 +150,7 @@ class Page:
         """One request of *who*."""
         app = FastAPI()
         app.include_router(refinement.router)
+        app.include_router(refinement.app_owned_router)
         app.dependency_overrides |= {
             deps.get_current_user: lambda: who,
             deps.get_session: lambda: self.store,
@@ -456,7 +457,7 @@ async def test_a_lane_is_named_as_a_run_names_it(page: Page) -> None:
 
 async def test_what_the_routes_do_not_take(page: Page) -> None:
     """A role without a setting, text Postgres cannot store, and a forgotten lane, which
-    would change the whole workflow's; and nothing while refinement is off."""
+    would change the whole workflow's."""
     work = page.save("Work")
     assert (await page.choose(work, role="judge")).status_code == 422
     assert (await page.choose(work, lane="a\x00")).status_code == 422
@@ -464,10 +465,18 @@ async def test_what_the_routes_do_not_take(page: Page) -> None:
     body = {"cli": "claude-code", "credential_id": str(work.credential_id)}
     forgot = await page.call("PUT", f"{URL}/planner", json=body)
     assert forgot.status_code == 422
-    page.on = False
-    assert (await page.read()).status_code == 404
-    assert (await page.choose(work)).status_code == 404
     assert page.store.choices() == []
+
+
+async def test_a_choice_is_made_before_refinement_is_on(page: Page) -> None:
+    """The app keeps it, so it needs no service; still nobody but the owner sees it."""
+    page.on = False
+    work = page.save("Work")
+    assert _saved(await page.choose(work, lane="a")) == [("a", "planner", "Work", None)]
+    assert _saved(await page.read("a")) == [("a", "planner", "Work", None)]
+    assert (await page.read("a", SHAREE)).status_code == 404
+    assert (await page.choose(work, who=SHAREE)).status_code == 404
+    assert len(page.store.choices()) == 1
 
 
 async def test_choosing_credential_for_deleting_lane_returns_409(page: Page) -> None:

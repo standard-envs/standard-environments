@@ -83,12 +83,14 @@ files a workflow's rounds are about.
 4. **Saving does not ask GitHub.** It checks the owner and the folder's form: every
    part has a name, and none is `.` or `..`. The branch moves after saving anyway, so
    whether the folder exists is a question for the round.
-5. **No link shows without the refinement service**
+5. **No page shows a link without the refinement service**
    ([ADR-0086](adr-0086-refinement-service.md)). `GE_API_REFINEMENT_SERVICE_URL` is
-   empty by default. Then a workflow's `refinement` is null, its page names no
-   repository and shows `"—"` for Target in Loop settings (STA-1632), and the link's
-   routes answer 404. A stored link is kept. The route that lists a repository's files
-   stays on: it reads only the caller's own connection.
+   empty by default. Then a workflow's `refinement` is null, and its page names no
+   repository and shows `"—"` for Target in Loop settings (STA-1632). Since STA-1775
+   ([ADR-0110](adr-0110-staged-loop-settings.md)) the link's routes work without the
+   service, and the folder detail has the links in `repository_links`, by the rules of
+   decision 3. The route that lists a repository's files stays on: it reads only the
+   caller's own connection.
 6. **A round picks its commit once.** The link stores no commit. When a round starts,
    the app reads the newest commit of the default branch, and every job of that round
    uses it. The app selects the repository and folder from the exact scope. A service

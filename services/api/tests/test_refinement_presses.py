@@ -85,6 +85,8 @@ PRESSES = {
 RUN = UUID(int=7)
 STARTED = datetime(2026, 12, 22, 10, tzinfo=UTC)
 ENDED = datetime(2026, 12, 22, 11, tzinfo=UTC)
+#: The handoff checks owner, claim and rows, finds none, and gives its connection back.
+NOTHING_STAGED = ["read", "read", "read", "commit"]
 NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again."
 
 
@@ -591,7 +593,14 @@ async def test_a_refine_carries_the_runs_facts_from_the_apps_own_row(
         "ended_at": "2026-12-22T11:00:00+00:00",
     }
     # The row is read while the folder is still held, and the connection goes back.
-    assert world.store.log[:5] == ["read", "read", "read", "commit", "call"]
+    assert world.store.log[:9] == [
+        "read",
+        "read",
+        "read",
+        "commit",
+        *NOTHING_STAGED,
+        "call",
+    ]
 
 
 async def test_a_run_still_going_is_sent_with_no_end(world: Presses) -> None:
@@ -648,7 +657,14 @@ async def test_a_refine_forwards_an_empty_cli_and_maps_the_services_refusal(
     assert (answer.status_code, answer.json()) == (422, {"detail": said})
     (call,) = world.calls
     assert json.loads(call.content)["agent"] == agent
-    assert world.store.log == ["read", "read", "read", "commit", "call"]
+    assert world.store.log == [
+        "read",
+        "read",
+        "read",
+        "commit",
+        *NOTHING_STAGED,
+        "call",
+    ]
 
 
 @pytest.mark.parametrize(

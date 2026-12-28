@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     User,
     WorkflowDatabase,
     WorkflowLaneRepository,
+    WorkflowStagedSetting,
 )
 from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.services.api_keys import revoke_workflow_keys
@@ -479,6 +480,16 @@ async def delete_workflow_lane(
             .returning(RefinementCredentialChoice.choice_id)
         )
     )
+    deleted_staged = list(
+        await session.scalars(
+            sa.delete(WorkflowStagedSetting)
+            .where(
+                WorkflowStagedSetting.workflow_id == workflow_id,
+                WorkflowStagedSetting.lane == cleaned,
+            )
+            .returning(WorkflowStagedSetting.name)
+        )
+    )
     nulled_rounds = list(
         await session.scalars(
             sa.update(RefinementRound)
@@ -492,7 +503,12 @@ async def delete_workflow_lane(
         )
     )
     had_app_rows = bool(
-        runs or deleted_repos or deleted_db_refs or deleted_creds or nulled_rounds
+        runs
+        or deleted_repos
+        or deleted_db_refs
+        or deleted_creds
+        or deleted_staged
+        or nulled_rounds
     )
     if refinement_configured:
         if not had_app_rows and service_has_lane is None:

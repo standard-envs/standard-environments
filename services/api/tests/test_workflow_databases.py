@@ -324,7 +324,7 @@ class World:
             RequestValidationError, _validation_error_without_echo
         )
         served.include_router(refinement.router)
-        served.include_router(refinement.database_router)
+        served.include_router(refinement.app_owned_router)
         served.include_router(settings.router)
         served.dependency_overrides |= {
             deps.get_current_user: lambda: Principal(
@@ -411,18 +411,19 @@ def world(app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> World:
     return built
 
 
-def test_the_api_reference_names_no_service_the_database_routes_need() -> None:
+def test_the_api_reference_names_no_service_the_apps_own_routes_need() -> None:
     """They never ask it, so a client must not be told it can be missing or down."""
     served = FastAPI()
     served.include_router(refinement.router)
-    served.include_router(refinement.database_router)
+    served.include_router(refinement.app_owned_router)
     paths = served.openapi()["paths"]
     one = "/refinement/workflows/{workflow_id}"
-    for operation in paths[f"{one}/database"].values():
-        assert "503" not in operation["responses"]
-        assert operation["responses"]["404"]["description"] == "Workflow not found"
     listed = paths["/refinement/databases"]["get"]["responses"]
     assert "404" not in listed and "503" not in listed
+    for own in ("database", "credentials", "staged-settings", "staged-settings/{name}"):
+        for operation in paths[f"{one}/{own}"].values():
+            assert "503" not in operation["responses"]
+            assert operation["responses"]["404"]["description"] == "Workflow not found"
     gated = paths[f"{one}/settings"]["get"]["responses"]
     assert "not set up" in gated["404"]["description"] and "503" in gated
 
@@ -1113,7 +1114,7 @@ async def test_list_owned_workflow_databases_isolates_owner_and_omits_secrets(
     async def get_all(who: str, role: Role = Role.CONTRIBUTOR) -> httpx.Response:
         """Call GET /refinement/databases with refinement unconfigured."""
         served = FastAPI()
-        served.include_router(refinement.database_router)
+        served.include_router(refinement.app_owned_router)
         config = ApiSettings(_env_file=None, refinement_service_url="")  # type: ignore[call-arg]
         served.dependency_overrides |= {
             deps.get_current_user: lambda: Principal(user_id=who, role=role),

@@ -71,6 +71,8 @@ class TraceFolderDetailRead(TraceFolderRead):
     groups: list[TraceGroupRead]
     #: None where the refinement service is not set up, and then pages show nothing.
     refinement: WorkflowRefinementRead | None
+    #: The same links, also where the service is not set up (ADR-0110).
+    repository_links: WorkflowRefinementRead
 
 
 class TraceGroupDetailRead(TraceGroupRead):
@@ -249,14 +251,12 @@ async def get_trace_folder(
         )
     except trace_service.TraceNotFound as exc:
         raise _trace_http_error(exc) from exc
+    links = await read_workflow_refinement(session, principal, folder)
     return TraceFolderDetailRead(
         **TraceFolderRead.model_validate(folder).model_dump(),
         groups=[TraceGroupRead.model_validate(group) for group in groups],
-        refinement=(
-            await read_workflow_refinement(session, principal, folder)
-            if config.refinement_service_url
-            else None
-        ),
+        refinement=links if config.refinement_service_url else None,
+        repository_links=links,
     )
 
 

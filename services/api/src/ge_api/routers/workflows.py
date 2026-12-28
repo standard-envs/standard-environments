@@ -13,7 +13,7 @@ from typing import Annotated, Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -33,7 +33,6 @@ from ge_api.deps import (
     WorkflowTraceStore,
     get_services,
     presented_api_key,
-    require_refinement,
 )
 from ge_api.services import trace_ingest, trace_reads
 from ge_api.services.api_keys import key_opens_workflow
@@ -423,7 +422,6 @@ async def _end(
 @router.put(
     "/{workflow_id}/repository",
     response_model=WorkflowRepositoryRead,
-    dependencies=[Depends(require_refinement)],
     responses={
         404: {"description": "Not the caller's workflow or repository"},
         409: {"description": "The targeted lane is currently being deleted"},
@@ -456,7 +454,6 @@ async def put_workflow_repository(
 @router.delete(
     "/{workflow_id}/repository",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_refinement)],
     responses={404: {"description": "Not the caller's workflow"}},
     summary="Unlink the caller's workflow or lane from its repository",
 )

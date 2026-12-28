@@ -228,6 +228,7 @@ async def test_folder_detail_withholds_group_manifest() -> None:
     session = AsyncMock(spec=AsyncSession)
     session.scalar.return_value = _folder()
     session.scalars.return_value = [_group()]
+    session.execute.return_value = SimpleNamespace(one_or_none=lambda: None, all=list)
 
     folder = await traces.get_trace_folder(
         principal=SHAREE,
@@ -1185,6 +1186,7 @@ async def test_deleting_a_workflow_lane_cleans_rows_queues_runs_and_dates_remova
         ["mac"],
         ["file:lane-db"],
         [UUID(int=41)],
+        ["brief"],
         [UUID(int=51)],
         [OWNER.user_id],
     ]
@@ -1230,7 +1232,14 @@ async def test_deleting_a_workflow_lane_cleans_rows_queues_runs_and_dates_remova
         "AND refinement_credential_choices.eval_id IS NULL "
         "RETURNING refinement_credential_choices.choice_id"
     )
-    round_update = _sql(session.scalars.await_args_list[4].args[0])
+    staged_delete = _sql(session.scalars.await_args_list[4].args[0])
+    assert staged_delete == (
+        "DELETE FROM workflow_staged_settings "
+        f"WHERE workflow_staged_settings.workflow_id = '{FOLDER_ID}' "
+        "AND workflow_staged_settings.lane = 'mac' "
+        "RETURNING workflow_staged_settings.name"
+    )
+    round_update = _sql(session.scalars.await_args_list[5].args[0])
     assert round_update == (
         "UPDATE refinement_rounds SET workflow_id=NULL "
         f"WHERE refinement_rounds.workflow_id = '{FOLDER_ID}' "
@@ -1258,13 +1267,33 @@ async def test_deleting_a_workflow_lane_cleans_rows_queues_runs_and_dates_remova
     assert any(f"trace_folder:{FOLDER_ID}" in sql for sql in executed)
 
 
+async def test_a_lane_known_only_by_its_staged_settings_is_removed_at_the_service() -> (
+    None
+):
+    """They may just have been handed over, so the service is asked to forget it even
+    when it could not say whether it has it."""
+    session = AsyncMock(spec=AsyncSession)
+    session.sync_session = SimpleNamespace(info={})
+    session.scalar.return_value = _folder()
+    session.scalars.side_effect = [[], [], [], [], ["brief"], [], [OWNER.user_id]]
+    await trace_service.delete_workflow_lane(
+        session,
+        OWNER,
+        FOLDER_ID,
+        "mac",
+        refinement_configured=True,
+        service_has_lane=None,
+    )
+    assert any("INSERT INTO data_removals " in sql for sql in _executed(session))
+
+
 async def test_deleting_lane_refinement_off_or_nonexistent_skips_service_work() -> None:
     """Refinement off and nonexistent lanes enqueue no data_removals or notice."""
     for configured, service_has_lane in ((False, False), (True, False)):
         session = AsyncMock(spec=AsyncSession)
         session.sync_session = SimpleNamespace(info={})
         session.scalar.return_value = _folder()
-        session.scalars.side_effect = [[], [], [], [], []]
+        session.scalars.side_effect = [[], [], [], [], [], []]
 
         await trace_service.delete_workflow_lane(
             session,
@@ -1325,7 +1354,7 @@ async def test_delete_workflow_lane_route_auth_service_check_and_validation() ->
         # Nonexistent lane (neither app rows nor service): 204 and no data_removals row.
         session.reset_mock()
         session.scalar.side_effect = [FOLDER_ID, _folder()]
-        session.scalars.side_effect = [[], [], [], [], []]
+        session.scalars.side_effect = [[], [], [], [], [], []]
         ghost = await client.delete(
             f"/workflows/{FOLDER_ID}/lanes", params={"lane": "never-existed"}
         )
@@ -1337,7 +1366,7 @@ async def test_delete_workflow_lane_route_auth_service_check_and_validation() ->
         # Service-only 0-run lane: enqueues data_removals and notifies hosted round.
         session.reset_mock()
         session.scalar.side_effect = [FOLDER_ID, _folder()]
-        session.scalars.side_effect = [[], [], [], [], [], [OWNER.user_id]]
+        session.scalars.side_effect = [[], [], [], [], [], [], [OWNER.user_id]]
         ok = await client.delete(
             f"/workflows/{FOLDER_ID}/lanes", params={"lane": "mac"}
         )
@@ -1351,7 +1380,7 @@ async def test_delete_workflow_lane_route_auth_service_check_and_validation() ->
         service_reply = HTTPException(status_code=503, detail="unavailable")
         session.reset_mock()
         session.scalar.side_effect = [FOLDER_ID, _folder()]
-        session.scalars.side_effect = [[], [], [], [], []]
+        session.scalars.side_effect = [[], [], [], [], [], []]
         outage = await client.delete(
             f"/workflows/{FOLDER_ID}/lanes", params={"lane": "mac"}
         )

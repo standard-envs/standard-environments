@@ -105,6 +105,10 @@ class Store:
         self.log.append("read")
         return Found(selected_rows(statement, self.rows, now=NOW))
 
+    async def scalars(self, statement: Any) -> list[Any]:
+        """The first value of each row read."""
+        return [row[0] for row in await self.execute(statement)]
+
     async def commit(self) -> None:
         """Record that the connection went back."""
         self.log.append("commit")
@@ -847,7 +851,9 @@ async def test_the_database_connection_goes_back_before_the_call(
 ) -> None:
     """Break: calling inside the transaction, so a slow service uses up the pool."""
     await world.get(OWNER, path)
-    assert world.store.log == ["read", "commit", "call"]
+    # The owner's settings read looks for staged ones once the service has answered.
+    staged = ["read"] if path.endswith("/settings") else []
+    assert world.store.log == ["read", "commit", "call", *staged]
 
 
 async def test_an_address_that_is_not_one_is_unavailable(
