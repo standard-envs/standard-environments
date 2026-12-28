@@ -347,12 +347,7 @@ async def lock_task_identities(
 
 @dataclass(slots=True)
 class BundleMetadata:
-    """Everything promoted out of a bundle, and nothing else.
-
-    Deliberately not a mirror of `task.toml`. Each field here earns its place by
-    appearing in a WHERE or an ORDER BY somewhere; the rest of the file stays in
-    object storage and is read from there.
-    """
+    """The indexed fields and validity-gate inputs of a task bundle."""
 
     org: str
     name: str
