@@ -16,6 +16,7 @@ related:
   - "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
   - "okf/adrs/adr-0079-live-agent-tracing.md"
   - "okf/adrs/adr-0083-combined-hosted-release.md"
+  - "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1152"
 ---
@@ -44,6 +45,11 @@ Read `[sandbox]` in `se.toml` on its own, like `[harness]`, so it works beside `
 and `[team]`. It holds secret names, never values. A launch may override size, expiry,
 prompt, repository, branch, secrets, MCP servers, network and `privileged`. `stop_after`
 defaults to one hour when nothing names it.
+
+An optional `registry_secret` names a build-only private registry credential used when
+pulling `FROM` images during builds and is omitted from dumps when unset; see
+[ADR-0109](adr-0109-sandbox-image-push-and-private-registries.md) for the target push
+and private registry pull design.
 
 `privileged` is true when nothing names it. The container then starts with Docker's
 `--privileged`, so root in the container can use the whole machine. With `false` it has

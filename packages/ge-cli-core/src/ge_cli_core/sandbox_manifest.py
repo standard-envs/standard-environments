@@ -178,6 +178,10 @@ class SandboxSection(_Table):
     on_timeout: Literal["stop", "delete"] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # Build-only registry credential name; omitted when unset for older servers.
+    registry_secret: _SecretName | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     privileged: bool = True
     start: SandboxStart = Field(default_factory=SandboxStart)
     finish: SandboxFinish = Field(default_factory=SandboxFinish)
