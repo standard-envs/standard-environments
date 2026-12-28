@@ -57,6 +57,10 @@ class TrustRefused(ValueError):
     """The version cannot be trusted; the message says which condition failed."""
 
 
+TASK_SECRET_REFUSAL = (
+    "Saved task secrets require an accepted version, a curated benchmark, "
+    "or your own work without unreviewed ancestry from another contributor."
+)
 START_SH_OWNER_REFUSAL = (
     "only the person who added this task version may launch its start.sh"
 )
@@ -580,21 +584,19 @@ async def start_sh_refusal_for_job(
     return await start_sh_refusal_for_subject(session, task, submitted_by)
 
 
-async def raw_judge_credential_admitted_for_job(
+async def job_lineage_subject(
     session: AsyncSession,
     *,
-    submitted_by: str | None,
     kind: str,
-    job_id: UUID | None = None,
-    task_id: UUID | None = None,
+    job_id: UUID | None,
+    task_id: UUID | None,
     draft_revision_id: UUID | None = None,
-) -> bool:
-    """Resolve a job or gate subject from storage and check raw judge admission.
-    Draft bytes take precedence over any base task_id so drafts cannot inherit trust."""
+) -> LineageSubject | None:
+    """Resolve the gate or draft before considering a run's task slot."""
     if kind == "validity_gate" and job_id is not None:
         gate_run = await session.get(ValidityGateRun, job_id)
         if gate_run is None:
-            return False
+            return None
         task_id = gate_run.task_id
         draft_revision_id = gate_run.draft_revision_id
     elif job_id is not None and draft_revision_id is None:
@@ -609,26 +611,66 @@ async def raw_judge_credential_admitted_for_job(
             else None
         )
         if draft is None:
-            return False
-        return await raw_judge_credential_admitted_for_subject(
-            session,
-            submitted_by=submitted_by,
+            return None
+        return LineageSubject(
             contributor_id=draft.contributor_id,
             state=ReviewState.DRAFT,
             visibility=TaskVisibility.PRIVATE,
             forked_from_digest=draft.forked_from_digest,
             base_task_id=draft.base_task_id,
         )
-    if task_id is None:
-        return False
-    task = await session.get(Task, task_id)
-    if task is None:
-        return False
-    return await raw_judge_credential_admitted_for_subject(
-        session,
-        submitted_by=submitted_by,
+    if task_id is None or (task := await session.get(Task, task_id)) is None:
+        return None
+    return LineageSubject(
         contributor_id=task.contributor_id,
         state=task.state,
         visibility=task.visibility,
         forked_from_digest=task.forked_from_digest,
+    )
+
+
+async def privileged_environment_approved(
+    session: AsyncSession | None, subject: Any
+) -> bool:
+    """Check the author's opt-in against the ancestry of the running version."""
+    if session is None or subject is None:
+        return False
+    author = getattr(subject, "contributor_id", None)
+    return await raw_judge_credential_admitted_for_subject(
+        session,
+        submitted_by=author,
+        contributor_id=author,
+        state=subject.state,
+        visibility=getattr(subject, "visibility", None),
+        forked_from_digest=getattr(subject, "forked_from_digest", None),
+        base_task_id=getattr(subject, "base_task_id", None),
+    )
+
+
+async def raw_judge_credential_admitted_for_job(
+    session: AsyncSession,
+    *,
+    submitted_by: str | None,
+    kind: str,
+    job_id: UUID | None = None,
+    task_id: UUID | None = None,
+    draft_revision_id: UUID | None = None,
+) -> bool:
+    """Resolve a job or gate subject from storage and check raw judge admission.
+    Draft bytes take precedence over any base task_id so drafts cannot inherit trust."""
+    subject = await job_lineage_subject(
+        session,
+        kind=kind,
+        job_id=job_id,
+        task_id=task_id,
+        draft_revision_id=draft_revision_id,
+    )
+    return subject is not None and await raw_judge_credential_admitted_for_subject(
+        session,
+        submitted_by=submitted_by,
+        contributor_id=subject.contributor_id,
+        state=subject.state,
+        visibility=subject.visibility,
+        forked_from_digest=subject.forked_from_digest,
+        base_task_id=subject.base_task_id,
     )

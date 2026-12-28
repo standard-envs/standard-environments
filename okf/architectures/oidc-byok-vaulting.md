@@ -450,7 +450,12 @@ second secret is a row here, a member of `CredentialProvider` and its
 `ALTER TYPE credential_provider` migration line. A row's kinds count as usable for its
 provider (`usable_kinds_for` reads `task_secret_kinds`), and a provider no model or
 compute row names still gets a Settings option, with `delivery` `task`; the vault's
-add form then says the token goes only to a task that declares the variable.
+add form explains when a task can use the token.
+
+On Docker, GKE and GCP Batch, the worker checks required names left after
+launcher overrides against the [raw judge rule](../adrs/adr-0066-grader-credential-boundary.md).
+A refusal stops the launch before the token read or usage stamp. A stored
+task’s Start Sheet checks the same rule before suggesting a saved token.
 
 `resolve_task_secrets` reads the submitter's live, runnable rows of the registry's
 kinds and picks the default or the only one (`task_secret_choice`, which reads no
@@ -460,7 +465,7 @@ and the worker adds them to the locked pre-submit revocation fence
 refused before `submit` like an agent or judge key. `GET /settings/credential-options` lists
 `task_secret_env` for each option, and the vault shows "tasks: HF_TOKEN" on the row.
 The token reaches only the verifier or environment of the submitter's own run that
-declares the variable, the same trust a judge credential has. Live previews mask it
+requires the variable. Live previews mask it
 by the `huggingface-token` shape in `sensitive-key-policy.json`; ingest masks every
 live secret of the user. Live previews (`replaceShape` in `credential-patterns.mjs`) and
 the Python scrubber (`linear_shapes.LinearShape`) try the `oauth-jwt` and `private-key` shapes

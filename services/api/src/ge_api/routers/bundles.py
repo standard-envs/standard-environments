@@ -171,7 +171,11 @@ async def ingest_response(
         created=result.created,
         validity_gate=ValidityGateRead.model_validate(result.gate),
         start_sheet=await stored_start_sheet(
-            session, principal.user_id, storage, result.archive_digest
+            session,
+            principal.user_id,
+            storage,
+            result.archive_digest,
+            result.task.task_id,
         ),
     )
 

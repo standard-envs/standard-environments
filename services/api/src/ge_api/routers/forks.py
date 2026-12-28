@@ -1,5 +1,4 @@
-"""One-step forks: a private, runnable copy of each execution-authorized task, at once.
-No draft, gate or review sits in between; review is for publication."""
+"""Create private copies of runnable tasks and published forks in one step."""
 
 from __future__ import annotations
 
@@ -95,12 +94,12 @@ def _update_error(exc: Exception) -> HTTPException:
         409: {"description": "A fork or the benchmark change was refused"},
         422: {"description": "The new benchmark's fields are invalid"},
     },
-    summary="Fork execution-authorized tasks into private copies",
+    summary="Make private copies of runnable tasks or published forks",
 )
 async def create_forks(
     body: ForkRequest, principal: Contributor, session: DbSession, storage: Storage
 ) -> ForkResult:
-    """Forks up to 50 execution-authorized tasks as private copies.
+    """Copy up to 50 runnable tasks or published forks as private versions.
     They may join an existing benchmark or a new one."""
     try:
         batch = await fork_for_user(

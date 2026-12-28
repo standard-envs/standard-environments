@@ -50,7 +50,7 @@ Agents, Images, Files for the grader and Keys.
   | The recipe a Compose service builds from | `declared_compose_builds` |
   | A service's size, and whether it has one | `service_limits`, `compose_demand` |
   | One agent or a team, its fields, the time limit | `_has_team`, `authored_workflow`, `declared_task` |
-  | Keys | `environment_fills`, `verifier_fills`, `_resolve_compose_image_interpolation`, `task_secret_choice` |
+  | Keys | `environment_fills`, `verifier_fills`, `_resolve_compose_image_interpolation`, `raw_judge_credential_admitted_for_job`, `task_secret_choice` |
 
   Three rules are the sheet's own, written from Harbor's and Docker's: which image `main`
   runs when the task is not built on demand (with `docker_image` set, a Compose `image` or
@@ -61,7 +61,10 @@ Agents, Images, Files for the grader and Keys.
   own process, which Compose reads too. So one name can be saved in one place and missing
   in another, and a Missing line says where.
 - **Key state is the reader's own.** "Saved" and "missing" come from the Credentials of the
-  person asking. The route for a stored task answers only for a task that person can see.
+  person asking. For a stored task, including an upload response, the sheet checks
+  [task token eligibility](adr-0066-grader-credential-boundary.md) before looking up
+  saved credentials. A blocked token appears under Missing with review guidance.
+  Unsent files have no stored task to check. The task route requires read access.
 
 | Where | What it reads |
 |---|---|

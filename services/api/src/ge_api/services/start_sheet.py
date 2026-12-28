@@ -13,6 +13,7 @@ import tomllib
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
+from uuid import UUID
 
 from harbor.models.task.config import ArtifactConfig, TaskConfig
 from harbor.utils.env import get_required_host_vars
@@ -29,6 +30,11 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.image_bindings import registry_image_map
 from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.owner_trust import (
+    TASK_SECRET_REFUSAL,
+    raw_judge_credential_admitted_for_job,
+)
+from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.sandbox import (
     GCPBATCH,
     _admission_images,
@@ -115,12 +121,16 @@ class _Files:
 
 
 async def stored_start_sheet(
-    session: AsyncSession, user_id: str, storage: ObjectStorage, archive_digest: str
+    session: AsyncSession,
+    user_id: str,
+    storage: ObjectStorage,
+    archive_digest: str,
+    task_id: UUID,
 ) -> list[StartLine]:
     """The sheet of a stored task for one reader; a sheet that fails is one line."""
     try:
         async with admission_view(storage, archive_digest) as root:
-            return await start_sheet(session, user_id, root)
+            return await start_sheet(session, user_id, root, task_id=task_id)
     except LegacyTarballBundle:
         text = "This version is stored as one archive, so its files cannot be read."
         return [_line(CONTAINERS, text)]
@@ -196,6 +206,7 @@ async def start_sheet(
     root: TaskPath,
     *,
     uploader_id: str | None = None,
+    task_id: UUID | None = None,
 ) -> list[StartLine]:
     """The sheet of the task at *root*; key state is *user_id*'s own."""
     files = await asyncio.to_thread(_read, root, uploader_id=uploader_id)
@@ -216,7 +227,7 @@ async def start_sheet(
     keys: list[StartLine] = []
     if files.tables is not None:
         fillable = {item.var for item in files.tables.required}
-        saved, problems = await _saved(session, user_id, fillable)
+        saved, problems = await _saved(session, user_id, fillable, task_id)
         keys = await asyncio.to_thread(_keys, files.tables, saved, problems)
     return [*files.lines, *published, *files.grader, *keys]
 
@@ -586,7 +597,7 @@ def _strings(value: object) -> list[str]:
 
 
 async def _saved(
-    session: AsyncSession, user_id: str, fillable: set[str]
+    session: AsyncSession, user_id: str, fillable: set[str], task_id: UUID | None
 ) -> tuple[set[str], dict[str, str]]:
     """The task-secret names the reader has saved, and why each other one is not."""
     wanted: dict[str, TaskSecretProvider] = {
@@ -596,6 +607,10 @@ async def _saved(
     problems: dict[str, str] = {}
     if not wanted:
         return saved, problems
+    if task_id is not None and not await raw_judge_credential_admitted_for_job(
+        session, submitted_by=user_id, kind=HARBOR_RUN_KIND, task_id=task_id
+    ):
+        return saved, dict.fromkeys(wanted, TASK_SECRET_REFUSAL)
     credentials = await list_credentials(session, user_id=user_id)
     for var, row in wanted.items():
         try:

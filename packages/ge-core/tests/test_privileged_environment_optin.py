@@ -65,15 +65,15 @@ def test_an_opt_in_set_to_false_changes_nothing(tmp_path):
 
 
 def test_the_opt_in_admits_a_privileged_environment_on_a_public_network(tmp_path):
-    """Import and run admission admit the opted-in Docker-in-Docker sidecar."""
+    """The opted-in Docker-in-Docker sidecar requires a launch approval."""
     task(tmp_path, OPT_IN)
-    validate_task_compose(tmp_path)
+    assert validate_task_compose(tmp_path) is True
 
 
 def test_the_opt_in_admits_the_sysbox_runtime_on_a_public_network(tmp_path):
     """Import and run admission admit `runtime: sysbox-runc` for `privileged`."""
     task(tmp_path, OPT_IN, SYSBOX)
-    validate_task_compose(tmp_path)
+    assert validate_task_compose(tmp_path) is False
 
 
 def test_without_the_opt_in_the_sysbox_runtime_is_refused(tmp_path):

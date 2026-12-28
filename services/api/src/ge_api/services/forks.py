@@ -70,9 +70,8 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.fork_admission import admit_fork
 from ge_api.services.orgs import fork_org
-from ge_api.services.task_access import is_published, public_benchmark
+from ge_api.services.task_access import forkable_to, is_published, public_benchmark
 from ge_api.services.task_images import inherit_image_bindings
-from ge_api.services.visibility import runnable_to
 from ge_core.bundle import (
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -421,7 +420,7 @@ async def lock_fork_sources(
     *,
     benchmark_id: UUID | None = None,
 ) -> dict[UUID, Task]:
-    """Lock source tasks, granting/target benchmarks, and recheck runnable access."""
+    """Lock source tasks, granting/target benchmarks, and recheck fork access."""
     parents = {
         task.task_id: task
         for task in await session.scalars(
@@ -454,7 +453,7 @@ async def lock_fork_sources(
     visible = set(
         await session.scalars(
             sa.select(Task.task_id).where(
-                Task.task_id.in_(list(parents)), runnable_to(principal)
+                Task.task_id.in_(list(parents)), forkable_to(principal)
             )
         )
     )
@@ -477,7 +476,7 @@ async def fork_for_user(
     organization_id: UUID | None = None,
     check_fork_policy: bool = True,
 ) -> ForkBatch:
-    """Fork runnable tasks under the caller's org, optionally into a benchmark holding
+    """Copy eligible tasks under the caller's org, optionally into a benchmark holding
     exactly `expected_task_ids`. Accepted only from an accepted, ungenerated parent."""
     sources = list(
         await session.scalars(sa.select(Task).where(Task.task_id.in_(task_ids)))

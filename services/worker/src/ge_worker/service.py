@@ -217,6 +217,9 @@ from ge_api.services.jobs import (
     stored_estimate_rose,
 )
 from ge_api.services.owner_trust import (
+    TASK_SECRET_REFUSAL,
+    job_lineage_subject,
+    privileged_environment_approved,
     privileged_verifier_approved,
     raw_judge_credential_admitted_for_job,
     start_sh_refusal_for_job,
@@ -3664,14 +3667,17 @@ class JobService:
             task_secrets, task_secret_ids = await self._task_secrets(
                 session, job, secret_names
             )
-        except TaskSecretMissing as exc:
-            logger.warning("task secret missing for job %s: %s", job.job_id, exc)
+        except (TaskSecretMissing, CredentialUnusable) as exc:
+            missing = isinstance(exc, TaskSecretMissing)
+            reason = "task_secret_missing" if missing else "credential_unusable"
+            error = f"{reason.replace('_', ' ')}: {exc}"
+            logger.warning("job %s: %s", job.job_id, error)
             await self._discard_grading_retry_wrapper(job)
             await store.fail_unstarted_launch(
                 session,
                 job,
-                error=f"task secret missing: {exc}",
-                failure_reason="task_secret_missing",
+                error=error,
+                failure_reason=reason,
                 failure_retryable=False,
                 failure_stage=retry_failure_stage(job),
             )
@@ -7014,6 +7020,14 @@ class JobService:
             and job.sandbox_graded_in_place
         ):
             return
+
+        async def approve_environment() -> bool:
+            """Resolve the job's actual task or draft before granting host privilege."""
+            subject = await job_lineage_subject(
+                session, kind=job.kind, job_id=job.job_id, task_id=job.task_id
+            )
+            return await privileged_environment_approved(session, subject)
+
         for entry in job.harbor_job_config.get("tasks") or []:
             path = entry.get("path") if isinstance(entry, dict) else None
             if not isinstance(path, str) or not path:
@@ -7028,7 +7042,10 @@ class JobService:
                         self._services.storage, archive_digest
                     ) as root:
                         await require_task_compose(
-                            root, job.environment, approve_verifier=approve_verifier
+                            root,
+                            job.environment,
+                            approve_verifier=approve_verifier,
+                            approve_environment=approve_environment,
                         )
             else:
                 bundle_root = self._services.settings.bundle_root
@@ -7045,6 +7062,7 @@ class JobService:
                     local_root,
                     job.environment,
                     approve_verifier=approve_verifier,
+                    approve_environment=approve_environment,
                 )
 
     def _fresh_launch_task_root(
@@ -7114,9 +7132,14 @@ class JobService:
             return {}, set()
         if job.submitted_by is None:
             raise TaskSecretMissing("the job has no submitter to read saved tokens for")
-        # No task-ownership gate, by design: a task the user runs already gets their
-        # judge credential in its verifier, and the token gets the same trust, which
-        # the Settings add form states.
+        if names and not await raw_judge_credential_admitted_for_job(
+            session,
+            submitted_by=job.submitted_by,
+            kind=job.kind,
+            job_id=job.job_id,
+            task_id=job.task_id,
+        ):
+            raise CredentialUnusable(TASK_SECRET_REFUSAL)
         values, used = await resolve_task_secrets(
             session, self._services.secrets, user_id=job.submitted_by, names=names
         )

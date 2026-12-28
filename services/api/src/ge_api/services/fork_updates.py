@@ -42,6 +42,7 @@ from ge_api.services.custom_benchmarks import (
     repoint_members,
 )
 from ge_api.services.forks import ForkRefused, fork_state, renamed_task_toml
+from ge_api.services.owner_trust import contributor_authored_lineage
 from ge_api.services.task_access import (
     benchmark_grant,
     public_benchmark,
@@ -54,6 +55,7 @@ from ge_api.services.task_reads import (
     fork_origins,
     fork_origins_query,
 )
+from ge_api.services.visibility import fork_lineage_publishable
 from ge_core.bundle import (
     CorruptBundleObject,
     LegacyTarballBundle,
@@ -345,8 +347,8 @@ async def _sources(
         raise ForkUpdateCurrent(
             f"{fork.qualified_name} is current with its origin; nothing to update"
         )
-    # Copying the newer version into an owned copy needs the access forking would need,
-    # checked under the benchmark locks, taken with repoint_members' in one id order.
+    # Updating still requires run access to the newer version. Lock benchmark grants
+    # in the same order as repoint_members.
     if lock:
         await lock_in_id_order(session, *_update_benchmarks(fork, target, principal))
     if not await session.scalar(
@@ -694,7 +696,7 @@ async def _catch_up(session: AsyncSession, fork: Task, target: Task) -> Task:
         )
     )
     logger.info(
-        "fork %s v%d now follows origin v%d (no new version)",
+        "fork %s v%d now follows origin v%d",
         fork.qualified_name,
         fork.version,
         target.version,
@@ -863,12 +865,30 @@ async def apply_prepared_update(
         raise ForkUpdateRefused(
             f"version {held} of this fork already has exactly this content"
         )
+    assert fork.forked_from_digest is not None, "_sources requires a fork"
+    retain_parent = prepared.owned and not (
+        await contributor_authored_lineage(
+            session,
+            user_id=principal.user_id,
+            contributor_id=fork.contributor_id,
+            state=fork.state,
+            visibility=fork.visibility,
+            forked_from_digest=fork.forked_from_digest,
+        )
+        and await fork_lineage_publishable(
+            session,
+            publisher_id=principal.user_id,
+            task_digest=fork.digest,
+        )
+    )
     try:
         result = await index_prepared_bundle(
             session,
             principal,
             bundle,
-            forked_from_digest=target.digest,
+            forked_from_digest=fork.forked_from_digest
+            if retain_parent
+            else target.digest,
             provenance=fork.provenance,
             extend_line=True,
         )
@@ -880,6 +900,8 @@ async def apply_prepared_update(
     # An owner's edit makes a draft, as a private save does; an all-origin version takes
     # the stored generated-origin mark set by the insert trigger.
     new.state = ReviewState.DRAFT if prepared.owned else fork_state(new, target)
+    if retain_parent:
+        await _catch_up(session, new, target)
     await _bind_images(session, fork, target, new)
     # The new version holds the newer origin version's files, so it takes that
     # version's labels as a fork takes its parent's, and the fork's own otherwise.

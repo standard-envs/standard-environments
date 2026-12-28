@@ -1128,14 +1128,15 @@ function credentialHelp(kind: CredentialKind, selected: ProviderOption): string 
   if (delivery === "service") {
     return "Stored behind a reference for external service integrations. It never runs models, starts machines, or enters job environments.";
   }
+  const scope = "The task must be accepted, a curated benchmark, or your own work without unreviewed files from another contributor.";
   if (delivery === "task") {
-    return `Stored behind a reference and given only to a task that declares ${names} in its environment, in that task's own run.`;
+    return `Stored behind a reference and given only to a task that declares ${names} without a default in your run. ${scope}`;
   }
   const usage = delivery === "compute"
     ? "Stored behind a reference and used to start a run's machines on your own account."
     : "Stored behind a reference and injected into runs as environment variables.";
   if (!names) return usage;
-  return `${usage} It is also given to a task that declares ${names} in its environment, in that task's own run only.`;
+  return `${usage} It is also given to a task that declares ${names} without a default in your run. ${scope}`;
 }
 
 function AddCredentialForm({

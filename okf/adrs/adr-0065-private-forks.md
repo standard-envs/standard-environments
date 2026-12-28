@@ -33,9 +33,9 @@ links:
 
 The December 18, 2026 publishing decision on
 [STA-981, item 2](https://linear.app/standard-environments/issue/STA-981)
-allows a registered user with billing set up to fork a task they can run
-without asking its owner. The fork starts private. Its owner decides when
-to make it public.
+lets signed-in writers fork tasks they can run. The December 22 decision
+extends this to owner-published forks. The December 26 decision keeps
+fork creation free of a balance check. The fork starts private.
 
 ## Why the destination matters
 
@@ -48,7 +48,7 @@ by choosing a published benchmark they owned.
 
 A contributor, admin or dev can use `POST /forks` without a benchmark,
 create a private benchmark, or choose a live private benchmark they own.
-The service rechecks source execution access and reads the destination
+The service rechecks `forkable_to` and reads the destination
 under the lock it shares with publication. If the destination is published,
 the request returns 409 before copying a task. Earlier requests in a
 multi-request selection keep their results. The dialog filters by
@@ -70,8 +70,8 @@ creation policy as the server words it; see ADR-0031.
 Open a private fork in the workbench and choose **Publish fork** (owner with
 write capability). Anyone signed in can find that version through task search
 and read it, including its files. **Unpublish fork** removes this catalog
-grant. Publication gives no editing or execution rights. Forking the version
-requires a separate right to run it (`runnable_to`). To edit a published
+grant. Publication gives no editing or execution rights. A signed-in writer can make a
+private copy or named fork draft even when `runnable_to` is false. To edit a published
 version through the private save flow, unpublish it first. A new fork version
 starts private.
 
@@ -79,11 +79,13 @@ starts private.
 contributor and parent digest before moving between `private` and
 `public_fork`. Even an operator needs to own the version. On publication
 (`visibility = public_fork`), `fork_lineage_publishable` in `visibility.py`
-walks `tasks.forked_from_digest` and requires every non-signed-in-readable
-ancestor to be owned by the publisher, stopping at any approved ancestor
-already readable by every signed-in account (`benchmark`, accepted `listed`,
-`public_fork`, `returned_fork`, or a live published benchmark's approved
-`public_member`) and failing closed on missing or cyclic ancestors.
+follows both `tasks.forked_from_digest` and each `fork_catchups.origin_digest`
+for the same org, name and parent through the version being checked.
+The publisher must own each nonpublic ancestor. Each branch stops at a version
+readable by every signed-in account (`benchmark`, accepted `listed`,
+`public_fork`, `returned_fork`, or a live published benchmark's
+`public_member`, excluding unapproved generated versions).
+Missing or cyclic ancestry blocks publication.
 Unpublishing back to `private` skips this ancestor check so owners can always
 withdraw publication. A hidden task returns 404. A visible task returns 403
 for an unauthorized change, a missing fork parent digest, a nonpublic foreign
@@ -94,12 +96,12 @@ The task list and workspace clients both decode `public_fork` using
 and updates the [stored read keys](../architectures/zero-display-sync.md).
 Publishing a fork preserves author-scoped on-demand source-build admission
 (`owner_trust.TRUSTABLE_VISIBILITY`) for execution-authorized users. Forking an
-unreviewed foreign task (for example through shared-org or benchmark-Edit access)
-does not grant raw non-proxied judge credentials ([ADR-0066](adr-0066-grader-credential-boundary.md)),
+unreviewed foreign task does not grant privileged agent services, saved task
+tokens or raw non-proxied judge credentials ([ADR-0066](adr-0066-grader-credential-boundary.md)),
 `start.sh` launch or `start-env` access ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)),
 or `TaskOwnerTrust` / `privileged_verifier_approved` receipts
-(`contributor_authored_lineage` in `owner_trust.py`) until the copy is accepted
-in review.
+while the copy has unreviewed foreign ancestry
+(`contributor_authored_lineage` in `owner_trust.py`).
 
 These rules apply across Docker, GKE and GCP Batch. The grant creates
 no benchmark membership or public-site listing and exposes no run results.
@@ -117,7 +119,3 @@ Unpublishing preserves the following independent access paths.
 Direct task shares apply in share-scoped states. Returning to private
 leaves those grants dormant. Publication leaves benchmark calculations,
 review outcomes and marketplace listings unchanged.
-
-## Open work
-
-Checking billing setup at fork creation remains open.

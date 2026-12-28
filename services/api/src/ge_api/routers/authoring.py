@@ -432,7 +432,7 @@ async def create_authoring_draft(
             "description": "Exact idempotent fork draft resumed",
         },
     },
-    summary="Fork one execution-authorized task into a private authoring draft",
+    summary="Create a private draft from a runnable task or published fork",
 )
 async def fork_authoring_draft(
     body: ForkAuthoringDraftCreate,
@@ -442,7 +442,7 @@ async def fork_authoring_draft(
     response: Response,
     task_id: UUID,
 ) -> AuthoringDraftDetailRead:
-    """Create or resume a private fork draft from an execution-authorized task."""
+    """Create or resume a private draft from a runnable task or published fork."""
     try:
         result = await create_or_resume_fork_draft(
             session,

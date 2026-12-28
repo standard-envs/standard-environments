@@ -12,7 +12,7 @@ import pytest
 from ge_api.schemas import SandboxSelection
 from ge_api.services import sandbox
 from ge_api.services.jobs import JobSubmissionRefused
-from ge_core.config import Settings
+from ge_core.config import RunnerEnvironment, RunnerSettings, Settings
 from ge_core.harbor.compose_networks import VerifierApprovalRequired
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
@@ -106,13 +106,14 @@ async def test_batch_group_serializes_privileged_approval_on_the_shared_session(
         """Open a bounded archive view within the test directory."""
         yield tmp_path
 
-    async def validate(_root, _lane, *, approve_verifier):
+    async def validate(_root, _lane, *, approve_verifier, approve_environment):
         """Enter the Compose check and require exact-version approval."""
         nonlocal entrants
         entrants += 1
         if entrants == 2:
             both_entered.set()
         assert await approve_verifier()
+        assert await approve_environment()
 
     async def lookup(query):
         """Record approval queries while both task checks are in flight."""
@@ -249,3 +250,61 @@ async def test_privileged_verifier_refuses_owner_trust_on_unreviewed_foreign_for
         )
         is True
     )
+
+
+@pytest.mark.parametrize(
+    ("setting", "foreign", "allowed"),
+    [
+        ("privileged: true", True, False),
+        ("privileged: true", False, True),
+        ("privileged: false", True, True),
+        ("runtime: sysbox-runc", True, True),
+    ],
+)
+async def test_agent_privilege_checks_lineage_at_admission(
+    tmp_path, monkeypatch, setting, foreign, allowed
+):
+    """Only host privilege on a foreign copy needs review, even with an opt-in."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    source = tmp_path / "task"
+    (source / "environment").mkdir(parents=True)
+    (source / "task.toml").write_text("[metadata.ge]\nprivileged_environment = true\n")
+    (source / "environment/docker-compose.yaml").write_text(
+        f"services:\n  main:\n    {setting}\n"
+    )
+    storage = LocalFileStorage(tmp_path / "store")
+    archive = await storage.put_dir_layered(source)
+    parent = SimpleNamespace(
+        digest="sha256:" + "a" * 64,
+        state="draft",
+        visibility="public_fork",
+        contributor_id="other",
+        parent_digest="sha256:" + "b" * 64,
+    )
+    task = SimpleNamespace(
+        task_id=uuid4(),
+        archive_digest=archive.digest,
+        org="acme",
+        contributor_id="writer",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=parent.digest if foreign else None,
+    )
+    monkeypatch.setattr(
+        sandbox, "_require_generated_validation", AsyncMock(return_value=set())
+    )
+    session = AsyncMock()
+    session.execute.return_value = SimpleNamespace(all=lambda: [parent])
+    admission = sandbox.resolve_sandbox(
+        None,
+        task=task,
+        storage=storage,
+        session=session,
+        settings=Settings(runner=RunnerSettings(environment=RunnerEnvironment.GKE)),
+    )
+    if allowed:
+        assert await admission == ("gke", {})
+    else:
+        with pytest.raises(sandbox.TaskComposeRunRefused, match="privileged"):
+            await admission

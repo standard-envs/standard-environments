@@ -18,8 +18,10 @@ from ge_api.db.tables import (
     Task,
     TaskDraft,
     UserCredential,
+    ValidityGateRun,
 )
 from ge_cli_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.bundle import task_reference
 from ge_core.models.credential import CredentialRole
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
@@ -52,13 +54,17 @@ def _cred(
 def _queued_job(
     *,
     task_id: UUID,
-    judge_cred_id: UUID,
+    judge_cred_id: UUID | None,
     selector: str | None = "codex",
     submitted_by: str = "runner",
 ) -> SimpleNamespace:
     """Build a minimal claimed JobSubmission for claim_and_launch boundary checks."""
     env = [JobEnv(name="REWARDKIT_JUDGE", value=selector)] if selector else []
-    bindings = [JobCredential(role=CredentialRole.JUDGE, credential_id=judge_cred_id)]
+    bindings = (
+        [JobCredential(role=CredentialRole.JUDGE, credential_id=judge_cred_id)]
+        if judge_cred_id is not None
+        else []
+    )
     return SimpleNamespace(
         job_id=uuid4(),
         kind=worker_service.HARBOR_RUN_KIND,
@@ -600,3 +606,103 @@ async def test_worker_start_sh_resolves_draft_revision_lineage(
         assert kwargs["failure_retryable"] is False
         assert expected_error in kwargs["error"]
         require_compose.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("subject", "admitted"),
+    [
+        ("foreign-fork", False),
+        ("shared-original", False),
+        ("draft-in-accepted-slot", False),
+        ("gate", False),
+        ("owner", True),
+        ("accepted", True),
+        ("benchmark", True),
+        ("accepted-parent", True),
+        ("accepted-gate", True),
+    ],
+)
+async def test_worker_checks_registry_lineage_before_reading_the_vault(
+    monkeypatch: pytest.MonkeyPatch, subject: str, admitted: bool
+) -> None:
+    """An unreviewed foreign copy cannot read saved task tokens even without a judge."""
+    parent = SimpleNamespace(
+        digest="sha256:" + "b" * 64,
+        contributor_id="other",
+        state="accepted" if subject == "accepted-parent" else "draft",
+        visibility="public_fork",
+        parent_digest="sha256:" + "c" * 64,
+    )
+    task = Task(
+        task_id=uuid4(),
+        org="acme",
+        name="demo",
+        version=1,
+        digest=_DIGEST,
+        archive_digest=_DIGEST,
+        contributor_id="runner",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=parent.digest,
+    )
+    job = _queued_job(task_id=task.task_id, judge_cred_id=None, selector=None)
+    job.environment = "gcpbatch"
+    job.harbor_job_config["tasks"] = [{"path": task_reference(_DIGEST)}]
+    service, fail, _ = _worker_stub(monkeypatch)
+    monkeypatch.setattr(service, "_require_job_compose", AsyncMock())
+    monkeypatch.setattr(worker_service, "prepare_gate_run", AsyncMock())
+    files = {"task.toml": b'[environment.env]\nTOKEN = "${HF_TOKEN}"\n'}
+    monkeypatch.setattr(
+        worker_service, "read_bundle_files", AsyncMock(return_value=files)
+    )
+    resolve = AsyncMock(side_effect=worker_service.TaskSecretMissing("no saved token"))
+    monkeypatch.setattr(worker_service, "resolve_task_secrets", resolve)
+
+    rows: dict[tuple[type, UUID], object] = {(Task, task.task_id): task}
+    if subject in {"owner", "shared-original", "benchmark"}:
+        task.forked_from_digest = None
+        if subject != "owner":
+            task.contributor_id = "other"
+            task.visibility = (
+                TaskVisibility.BENCHMARK
+                if subject == "benchmark"
+                else TaskVisibility.SHARED
+            )
+    if subject in {"accepted", "accepted-gate", "draft-in-accepted-slot"}:
+        task.state = ReviewState.ACCEPTED
+    if subject in {"gate", "accepted-gate"}:
+        job.kind = worker_service.GATE_KIND
+        job.task_id = None
+        rows[ValidityGateRun, job.job_id] = ValidityGateRun(
+            job_id=job.job_id, task_id=task.task_id, digest=task.digest
+        )
+    if subject == "draft-in-accepted-slot":
+        draft_id, revision_id = uuid4(), uuid4()
+        rows[DraftRevisionRun, job.job_id] = DraftRevisionRun(
+            job_id=job.job_id, revision_id=revision_id
+        )
+        rows[DraftRevision, revision_id] = DraftRevision(
+            revision_id=revision_id, draft_id=draft_id, manifest_digest=_DIGEST
+        )
+        rows[TaskDraft, draft_id] = TaskDraft(
+            draft_id=draft_id, contributor_id="runner", forked_from_digest=parent.digest
+        )
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=job),
+        get=AsyncMock(side_effect=lambda model, key: rows.get((model, key))),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [parent])),
+        commit=AsyncMock(),
+    )
+    await service.claim_and_launch(session, claimed_job=job, run_id="wf-1")  # type: ignore[arg-type]
+
+    fail.assert_awaited_once()
+    assert fail.await_args is not None
+    failure = fail.await_args.kwargs
+    assert failure["failure_retryable"] is False
+    if admitted:
+        assert failure["failure_reason"] == "task_secret_missing"
+        assert resolve.await_args is not None
+        assert resolve.await_args.kwargs["names"] == {"HF_TOKEN"}
+    else:
+        assert failure["failure_reason"] == "credential_unusable"
+        resolve.assert_not_awaited()
