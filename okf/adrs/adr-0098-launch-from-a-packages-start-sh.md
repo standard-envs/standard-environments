@@ -277,6 +277,11 @@ grade, the API writes the picked login into `.env`. A sign-in that is a file doe
 there, nor does a Codex judge's API proxy, whose address needs `/v1` added. A judge only our
 gateway serves cannot be reached from there. None of these three judges can run then.
 
+Any other CLI proxy is offered to the judge even when the verifier's allowlist does not name it. The run adds the
+picked proxy's host to the verifier's own allowlists in its private `task.toml` (`with_verifier_host`), as an ordinary
+run gives Harbor `extra_allowed_hosts`, and the page offers it only where Harbor's reading of that copy lets the host
+through. A verifier with no network, or one that shares the agents' network, is not opened.
+
 Such a job has no `job_team_seats` rows, since only the changed agents are in its config. When
 its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's
 `task.toml` with `start_sh.members` laid on top, so each agent's role, harness, model and effort

@@ -196,7 +196,7 @@ network_mode = "public"
     ("network", "offered"),
     [
         ("", {"claude", "listed", "unlisted", "openai"}),
-        (ALLOWLIST, {"claude", "listed"}),
+        (ALLOWLIST, {"claude", "listed", "unlisted"}),
         (OFFLINE, set()),
     ],
     ids=["open", "allowlist", "offline"],
@@ -204,8 +204,8 @@ network_mode = "public"
 async def test_the_judge_is_offered_the_logins_its_verifier_can_reach(
     bundle_storage: Any, network: str, offered: set[str]
 ) -> None:
-    """The verifier's own network decides, not the agents'; a proxy whose CLI needs a
-    longer address than the saved one cannot be written as names."""
+    """The verifier's own network decides, not the agents', and an allowlist takes any
+    proxy, since the run adds it; one whose CLI needs a longer address has no names."""
     anthropic, kind = CredentialProvider.ANTHROPIC, CredentialKind.API_PROXY
     keys = {
         "claude": stored_key(

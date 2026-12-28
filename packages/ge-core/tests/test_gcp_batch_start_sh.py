@@ -302,6 +302,49 @@ async def test_a_picked_agent_changes_only_its_own_lines_of_the_runs_task_toml(
     assert (tmp_path / "view/task.toml").read_text() == ROSTER
 
 
+GRADER = """schema_version = "1.4"
+
+[environment]
+network_mode = "allowlist"
+allowed_hosts = ["pypi.org"]
+
+[verifier.environment]  # the grader's own
+network_mode = "allowlist"
+allowed_hosts = ["*.anthropic.com"]
+"""
+
+
+@pytest.mark.parametrize(
+    ("name", "hosts"),
+    [
+        (
+            "JUDGE_ENV_ANTHROPIC_BASE_URL",
+            '["*.anthropic.com", "box.example.com"]',
+        ),
+        ("LANE_PROXY", '["*.anthropic.com"]'),
+    ],
+    ids=["the judge's", "the team's"],
+)
+async def test_the_judges_proxy_is_opened_to_the_verifier_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, hosts: str
+) -> None:
+    """The run's own copy lets its grader call the proxy picked for the judge; the
+    agents' network and the stored version keep theirs."""
+    seen = tmp_path / "seen.toml"
+    _docker(tmp_path, monkeypatch, folder="any", then=f"cp task/task.toml {seen}")
+    login = {"credential": str(uuid4()), "part": "address"}
+    _manifest, done, _paths = await _phase(
+        tmp_path,
+        args=[],
+        task_toml=GRADER,
+        env={name: login},
+        secret=SecretPayload(task_secrets={name: "https://box.example.com/v1"}),
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    assert seen.read_text() == GRADER.replace('["*.anthropic.com"]', hosts)
+    assert (tmp_path / "view/task.toml").read_text() == GRADER
+
+
 SCRIPT_ROSTER = """schema_version = "1.4"  # authored
 
 [metadata.team]

@@ -82,6 +82,7 @@ from ge_core.models.start_env import (
     TEAM_PROXY_NAMES,
     declared_names,
     seat_login_names,
+    with_verifier_host,
 )
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.ports.identity import Principal
@@ -362,8 +363,8 @@ def verifier_reaches(task_toml: bytes) -> Callable[[str | None], bool]:
 def _judge_logins(
     keys: list[UserCredential], task_toml: bytes
 ) -> list[StartEnvJudgeLoginRead]:
-    """The logins of *keys* that can be written as names and whose host the task's
-    verifier may call; none when Harbor cannot read its network."""
+    """The logins of *keys* that fit in names and that the task's verifier may call, a
+    proxy once the run adds its host; none when Harbor cannot read its network."""
     # Review finding (other errors, or no file) shown invalid: Harbor's reader raised
     # only `ValueError` on 22,554 odd tables, and ingest requires a task.toml.
     try:
@@ -378,7 +379,15 @@ def _judge_logins(
             address = proxy_address(key) if proxy else provider_address(key.provider)
         except CredentialShapeRejected:
             continue
-        if env and reaches(address):
+        if (
+            proxy
+            and not reaches(address)
+            and (host := urlsplit(address or "").hostname)
+        ):
+            opened = verifier_reaches(with_verifier_host(task_toml, host))(address)
+        else:
+            opened = reaches(address)
+        if env and opened:
             offered.append(
                 StartEnvJudgeLoginRead(credential_id=key.credential_id, env=env)
             )

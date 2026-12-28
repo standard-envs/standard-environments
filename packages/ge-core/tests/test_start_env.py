@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import tomllib
 from pathlib import Path
 from uuid import uuid4
 
@@ -21,6 +22,7 @@ from ge_core.models.start_env import (
     declared_names,
     login_texts,
     start_env_text,
+    with_verifier_host,
 )
 
 EXAMPLE = """\
@@ -208,3 +210,33 @@ def test_only_a_cli_that_reads_a_login_file_signs_in_with_one(
 ) -> None:
     """Claude's sign-in is a one-line token; Codex's and Grok's are files."""
     assert sign_in_is_file(provider, kind) is is_file
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        '[verifier.environment]\nnetwork_mode = "no-network"\n',
+        '[verifier.environment]\nnetwork_mode = "public"\n',
+        '[environment]\nnetwork_mode = "allowlist"\nallowed_hosts = ["pypi.org"]\n',
+        '[verifier]\nnetwork_mode = "allowlist"\nallowed_hosts = ["box.example.com"]\n',
+    ],
+    ids=["offline", "open", "the agents'", "already there"],
+)
+def test_a_judges_host_changes_only_a_verifiers_own_allowlist(held: str) -> None:
+    """Nothing opens a closed verifier, or the network the agents share."""
+    assert with_verifier_host(held.encode(), "box.example.com") == held.encode()
+
+
+def test_a_judges_host_joins_each_allowlist_the_verifier_has() -> None:
+    """Harbor reads the phase's list and its environment's, so both take the host."""
+    held = """
+[verifier]
+network_mode = "allowlist"
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["a.example"]
+"""
+    opened = tomllib.loads(with_verifier_host(held.encode(), "b.example").decode())
+    assert opened["verifier"]["allowed_hosts"] == ["b.example"]
+    hosts = opened["verifier"]["environment"]["allowed_hosts"]
+    assert hosts == ["a.example", "b.example"]

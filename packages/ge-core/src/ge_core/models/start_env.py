@@ -7,8 +7,10 @@ import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
+import tomlkit
 from pydantic import BaseModel, ConfigDict, PlainSerializer, StringConstraints
 
 from ge_cli_core.repo_manifest import LAUNCHER
@@ -25,10 +27,12 @@ __all__ = [
     "StartEnv",
     "declared_names",
     "env_quoted",
+    "judge_address_host",
     "login_texts",
     "launcher_gateway_env_names",
     "seat_login_names",
     "start_env_text",
+    "with_verifier_host",
 ]
 
 #: Where a stored package can hold its `.env.example`: its task's, then its launcher's.
@@ -135,6 +139,31 @@ def login_texts(secret: str) -> list[str]:
         for text in dict.fromkeys((cleaned, escaped))
         if text != secret and has_credential_shape(text)
     ]
+
+
+def judge_address_host(
+    env: Mapping[str, Any] | None, secrets: Mapping[str, str]
+) -> str | None:
+    """The host a job's *env* sends the package's judge to, when its login has one."""
+    for name, entry in (env or {}).items():
+        if name.startswith(JUDGE_ENV_PREFIX) and entry.get("part") == "address":
+            return urlsplit(secrets.get(name, "")).hostname
+    return None
+
+
+def with_verifier_host(task_toml: bytes, host: str) -> bytes:
+    """*task_toml* with *host* on each allowlist that is the verifier's alone, as an
+    ordinary run gives Harbor its judge's host; every other byte stays."""
+    document: Any = tomlkit.parse(task_toml)
+    verifier = document.get("verifier", {})
+    for table in (verifier, verifier.get("environment", {})):
+        if table.get("network_mode") != "allowlist":
+            continue
+        if "allowed_hosts" not in table:
+            table["allowed_hosts"] = []
+        if host not in table["allowed_hosts"]:
+            table["allowed_hosts"].append(host)
+    return tomlkit.dumps(document).encode()
 
 
 def start_env_text(env: Mapping[str, Any] | None, secrets: Mapping[str, str]) -> str:

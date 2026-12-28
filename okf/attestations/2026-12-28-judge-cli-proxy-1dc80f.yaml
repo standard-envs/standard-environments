@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/judge-cli-proxy"
+  at: "2026-12-28T18:07:14.769255Z"
+  kind: reread
+  status: pass
+  method: "Read the judge paragraphs against _judge_logins and judge_login_env in services/start_env.py, with_verifier_host in models/start_env.py and _open_verifier in gcp_batch/start_sh.py. The rest of the note was not re-read."
+  details: "A CLI proxy is offered to the judge and the run adds its host to the verifier's own allowlists."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/judge-cli-proxy"
+  at: "2026-12-28T18:07:16.177804Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for judge with proxy or login, verifier with allowlist, and extra_allowed_hosts; it lists the function names a guide change must follow and states no rule about which logins a judge is offered. The note was not re-read."
+  details: "One paragraph of import-from-github.json gained the CLI proxy rule."
