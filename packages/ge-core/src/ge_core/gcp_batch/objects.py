@@ -567,6 +567,8 @@ class GcsNamedObjectStore:
             expected = min(STREAM_CHUNK_BYTES, entry.size - start)
             bounds = {"start": start, "end": start + expected - 1}
         try:
+            # Workflow batches are create-only. If the saver replaces its ATIF or
+            # run.json, the archive must break off at the listed generation.
             data: bytes = blob.download_as_bytes(
                 raw_download=True, if_generation_match=entry.generation, **bounds
             )

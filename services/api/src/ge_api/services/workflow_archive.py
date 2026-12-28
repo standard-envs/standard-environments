@@ -49,8 +49,8 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import blocking_pool
 
 _CHUNK = 1024 * 1024
-# The 2026-12-28 sample projected 196 s of serial GETs for 7,052 raw batches.
-# Four requests overlap those waits and buffer at most 8 MiB ahead of the writer.
+# On 2026-12-28 an owner export was incomplete after 144 s of body time.
+# Four requests overlap storage reads with ZIP writing, buffering up to 8 MiB ahead.
 _PREFETCH_CHUNKS = 4
 #: What every whole tar ends with.
 _END = bytes(2 * tarfile.BLOCKSIZE)

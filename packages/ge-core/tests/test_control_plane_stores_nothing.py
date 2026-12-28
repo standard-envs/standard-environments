@@ -26,7 +26,7 @@ SCANS = (
 )
 # Review (pre-push), shown not a defect: no code is machine-checked, DERIVED included;
 # each row's reason is the claim a reviewer reads, as for EH and SCRATCH.
-HOSTS = frozenset({"EH", "BH", "DT", "CONFIG", "SCRATCH", "DERIVED"})
+HOSTS = frozenset({"EH", "BH", "DT", "CONFIG", "SCRATCH", "DERIVED", "STREAM"})
 GUARDED_ATTRIBUTES = frozenset(
     {
         "bundle_root",

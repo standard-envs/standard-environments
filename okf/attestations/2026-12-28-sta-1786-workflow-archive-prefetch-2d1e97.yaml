@@ -5,3 +5,17 @@
   status: pass
   method: "Read the Downloading a workflow section against workflows.download_workflow, prepare_archive_traces, ListedNamedObject, GcsNamedObjectStore.list_objects and read_object_chunk, archive_trace_members, WorkflowArchiveResponse, and zip_stream.zipped. The rest of the note was not re-read."
   details: "Read trace members against the generation and size from the GCS listing and prefetch chunks in ZIP order."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1786-workflow-archive-prefetch"
+  at: "2026-12-28T19:56:03.487494Z"
+  kind: reread
+  status: pass
+  method: "Read the SN-U14 guard paragraph against the method-scoped STREAM row, the host and guarded-call checks in test_control_plane_stores_nothing.py, and the generation and size conditions in GcsNamedObjectStore.read_object_chunk. The rest of the note was not re-read."
+  details: "The workflow ZIP reader makes bounded, request-scoped GCS reads in memory."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/sta-1786-workflow-archive-prefetch"
+  at: "2026-12-28T19:56:05.195596Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for control-plane storage allowlist references and read the changed allowlist row. It names only the workflow ZIP reader and leaves the Skill2Env rows intact. The Skill2Env implementation and the rest of this note were not re-read."
+  details: "The shared guard registry gained one bounded workflow ZIP read entry."
