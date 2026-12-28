@@ -569,16 +569,20 @@ function rosters(byTask: Record<string, readonly object[]>) {
 it("shares picks by seat name between different rosters, each its own run group", async () => {
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   rosters({ first: [member, members[1]!], second: [{ ...member, model: "three" }] });
-  // Each task keeps its own model for a seat nobody changed, and the row names both.
+  // Each task keeps its own model for a seat nobody changed, and the row stays one line however many there are.
   const lead = await screen.findByLabelText("Configure lead");
-  expect(lead).toHaveTextContent("cli-one · one · high Alpha");
-  expect(lead).toHaveTextContent("cli-one · three · high Beta");
-  fireEvent.click(lead);
+  expect(lead).toHaveTextContent("Set by each task");
+  for (const words of ["one", "three", "Alpha", "Beta"]) expect(lead).not.toHaveTextContent(words);
+  expect(screen.getByLabelText("Configure worker")).toHaveTextContent("Set by each task");
+  fireEvent.change(screen.getByLabelText("Lineup for"), { target: { value: "second" } });
+  expect(await screen.findByLabelText("Configure lead")).toHaveTextContent("cli-one · three · high");
+  fireEvent.change(screen.getByLabelText("Lineup for"), { target: { value: "" } });
+  fireEvent.click(screen.getByLabelText("Configure lead"));
   fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
   expect(launch().map(({ seats }: { seats: object }) => seats)).toEqual([{ lead: { credentialId: key } }, { lead: { credentialId: key } }]);
-  expect(lead).toHaveTextContent("cli-one · three · high Beta");
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Set by each task");
   fireEvent.click(screen.getByText("Use task default"));
-  fireEvent.click(lead);
+  fireEvent.click(screen.getByLabelText("Configure lead"));
   await pickAlternate("worker");
   expect(launch()).toEqual([{ taskIds: ["first"], seats: { worker: picked } }, { taskIds: ["second"], seats: {} }]);
   await pickAlternate("lead");

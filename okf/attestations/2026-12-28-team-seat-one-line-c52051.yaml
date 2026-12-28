@@ -1,0 +1,35 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/team-seat-one-line"
+  at: "2026-12-28T17:57:23.407328Z"
+  kind: reread
+  status: pass
+  method: "Read the One lineup bullet and the seat editor bullet against team-lineup.tsx and team-seat-picker.tsx. The rest of the note was not re-read."
+  details: "With several tasks selected, an unpicked seat reads Set by each task on one line."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/team-seat-one-line"
+  at: "2026-12-28T17:57:24.756686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for names each, each setup, TaskSetups, differently, several tasks and keeps each task; none describes how an unpicked seat reads. The notes were not re-read."
+  details: "Only the words of an unpicked seat changed; what a launch sends did not."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/team-seat-one-line"
+  at: "2026-12-28T17:57:24.756686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for names each, each setup, TaskSetups, differently, several tasks and keeps each task; none describes how an unpicked seat reads. The notes were not re-read."
+  details: "Only the words of an unpicked seat changed; what a launch sends did not."
+- note: "okf/architectures/team-harness.md"
+  by: "claude/team-seat-one-line"
+  at: "2026-12-28T17:57:24.756686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for names each, each setup, TaskSetups, differently, several tasks and keeps each task; none describes how an unpicked seat reads. The notes were not re-read."
+  details: "Only the words of an unpicked seat changed; what a launch sends did not."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/team-seat-one-line"
+  at: "2026-12-28T17:57:24.756686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for names each, each setup, TaskSetups, differently, several tasks and keeps each task; none describes how an unpicked seat reads. The notes were not re-read."
+  details: "Only the words of an unpicked seat changed; what a launch sends did not."

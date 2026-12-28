@@ -106,8 +106,8 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
     launcher that `task.toml` names. The page never says which. `start_sh.env` goes along only when a name was filled, or
     when the script grades and a judge was picked.
   - **One lineup.** Picks are held by seat name for every selected team, and `sharedOffer` narrows the choices to what each
-    package takes. Where the tasks set a seat up differently, its row names each setup with its tasks (`TaskSetups`), and a
-    change of login alone keeps each task's model. Lineup for gives one task its own copy, and Use the shared lineup drops
+    package takes. With several tasks selected, a seat nobody picked for reads Set by each task and names no setup, so a
+    row stays one line for any number of tasks, and a change of login alone keeps each task's model. Lineup for gives one task its own copy, and Use the shared lineup drops
     it. A shared pick that one task cannot take, or can take only without its login, holds the launch and is named; it is
     never dropped silently. A task's own lineup stays with it when it is the only team left selected.
   - **A seat's editor.** It opens beside the list, on the ordinary `AgentSelector` card filled with what the seat runs

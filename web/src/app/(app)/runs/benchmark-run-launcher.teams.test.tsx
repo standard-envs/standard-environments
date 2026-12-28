@@ -81,7 +81,8 @@ async function launch(calls: number) {
 it("launches every selected team from one form and one button", async () => {
   await open([ROLL, SPRINT]);
   const lead = await screen.findByLabelText("Configure lead");
-  for (const words of ["aider · roll · default effort Roll call", "aider · sprint · default effort Sprint"]) expect(lead).toHaveTextContent(words);
+  expect(lead).toHaveTextContent("Set by each task");
+  for (const words of ["Roll call", "Sprint"]) expect(lead).not.toHaveTextContent(words);
   expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
   expect(document.body).not.toHaveTextContent("start.sh");
   // Only the lane that gives a run its own machine can take a version that starts its own agents.
