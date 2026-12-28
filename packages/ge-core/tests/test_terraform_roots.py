@@ -3,6 +3,7 @@ every Terraform root is applied or exempt, and no plan loses a secret version.""
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -1072,6 +1073,93 @@ def _apply(
     )
     calls = (tmp_path / "calls").read_text().splitlines()
     return done, [call.split()[1] for call in calls]
+
+
+@pytest.mark.parametrize(
+    ("plans", "template", "check", "rc"),
+    [
+        ([0], "se-gateway-one", False, 0),
+        ([2, 0], "se-gateway-two", False, 0),
+        ([0], "", False, 0),
+        ([0], "se-gateway-one", True, 0),
+        ([2, 2], "se-gateway-one", False, 1),
+        ([0], None, False, 1),
+    ],
+)
+def test_applied_gateway_template_reaches_success_status(
+    tmp_path: Path, plans: list[int], template: str | None, check: bool, rc: int
+) -> None:
+    """Carry the applied template identity on success, omitting disabled gateways."""
+    _write(tmp_path, {"infra/sandboxes/x.auto.tfvars": 'project_id = "proj-1"\n'})
+    binaries = _fake_terraform(tmp_path, plans, 0, NO_CHANGES)
+    _fake_gcloud(binaries, tmp_path)
+    outputs = (
+        {
+            "gateway_instance_template": {
+                "value": template,
+                "type": "string",
+                "sensitive": False,
+            }
+        }
+        if template
+        else {}
+    )
+    with (binaries / "terraform").open("a") as script:
+        script.write(
+            'if [[ "$*" == "-chdir=infra/sandboxes output -json" ]]; then\n'
+            '[[ $TF_DATA_DIR == "$RUNNER_TEMP/terraform/infra-sandboxes" ]] || exit 1\n'
+            f"  [[ {int(template is not None)} == 1 ]] || exit 1\n"
+            f"  echo '{json.dumps(outputs)}'\nfi\n"
+        )
+    target = tmp_path / "env"
+    target.touch()
+    env = {
+        **os.environ,
+        "PATH": f"{binaries}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_ENV": str(target),
+        "GITHUB_REPOSITORY": "o/r",
+        "DEPLOYMENT_ID": "1",
+        "GITHUB_SERVER_URL": "https://example.org",
+        "GITHUB_RUN_ID": "1",
+    }
+    flags = ["--check"] if check else []
+    done = subprocess.run(
+        ["bash", str(APPLY), *flags, "infra/sandboxes"],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+    )
+    assert done.returncode == rc, done.stderr
+    if check or rc:
+        assert target.read_text() == ""
+        if check or plans[-1] == 2:
+            assert "output -json" not in (tmp_path / "calls").read_text()
+        return
+    assert template is not None
+    digest = hashlib.sha256(template.encode()).hexdigest()
+    assert target.read_text() == (
+        f"GATEWAY_TEMPLATE_HASH={digest}\n" if template else ""
+    )
+    for line in target.read_text().splitlines():
+        key, value = line.split("=", 1)
+        env[key] = value
+    run = _steps()["Record the outcome"]["run"]
+    for outcome in ("success", "failure"):
+        subprocess.run(
+            ["bash", "-c", 'gh() { printf "%s\\n" "$@" >args; }\n' + run],
+            cwd=tmp_path,
+            env=dict(env, OUTCOME=outcome),
+            check=True,
+            capture_output=True,
+        )
+        args = (tmp_path / "args").read_text().splitlines()
+        assert f"state={outcome}" in args
+        assert [a for a in args if a.startswith("description=")] == (
+            [f"description=gateway-template={digest}"]
+            if template and outcome == "success"
+            else []
+        )
 
 
 def test_an_empty_plan_is_checked_and_applies_nothing(tmp_path: Path) -> None:

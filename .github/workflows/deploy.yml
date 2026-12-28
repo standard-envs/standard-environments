@@ -37,6 +37,7 @@ jobs:
       || github.event.workflow_run.event == 'schedule' || vars.DEPLOY_PAUSED != 'true')))
     runs-on: [self-hosted, beast]
     outputs:
+      gateway_template: ${{ vars.SANDBOX_GATEWAY_TEMPLATE }}
       deploy: ${{ steps.check.outputs.deploy }}
       commit: ${{ steps.check.outputs.app_commit || steps.check.outputs.commit }}
       infra_commit: ${{ steps.check.outputs.commit }}
@@ -60,6 +61,7 @@ jobs:
           MIGRATE_RUN: ${{ github.event.workflow_run.id }}
           READER_APP_ID: ${{ vars.HOSTED_READER_APP_ID }}
           SANDBOX_GATEWAY_PROJECT: ${{ vars.SANDBOX_GATEWAY_PROJECT }}
+          SANDBOX_GATEWAY_TEMPLATE: ${{ vars.SANDBOX_GATEWAY_TEMPLATE }}
           TICK: ${{ github.event.workflow_run.event == 'schedule' }}
         run: |
           set -euo pipefail
@@ -121,9 +123,12 @@ jobs:
             sandbox_gw_ready=true
             if [[ -n "${SANDBOX_GATEWAY_PROJECT:-}" ]]; then
               sandbox_gw_candidate="$(jq -r '.sandbox_gateway // ""' <<<"${selected:-"{}"}")"
+              sandbox_gw_since="$(infra/main-vm/last-release.sh sandbox-gateway-digest)"
+              sandbox_gw_candidate="${sandbox_gw_candidate:-$sandbox_gw_since}"
               if [[ -n "$sandbox_gw_candidate" ]]; then
-                sandbox_gw_since="$(infra/main-vm/last-release.sh sandbox-gateway-digest)"
-                [[ "$sandbox_gw_candidate" == "$sandbox_gw_since" ]] || sandbox_gw_ready=false
+                startup_hash="$(infra/main-vm/last-release.sh sandbox-gateway-input-hash "$HEAD_SHA")"
+                last_hash="$(infra/main-vm/last-release.sh sandbox-gateway-startup-hash)"
+                [[ "$sandbox_gw_candidate" == "$sandbox_gw_since" && "$startup_hash" == "$last_hash" ]] || sandbox_gw_ready=false
               fi
             fi
             if [[ "$gateway" == *gateway=false* && "$terraform" == *SUPERSEDED=true* && "$sandbox_gw_ready" == true ]]; then
@@ -1043,15 +1048,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: |
+          description=()
+          if [[ "$OUTCOME" == success && -n "${GATEWAY_TEMPLATE_HASH:-}" ]]; then
+            description=(-f "description=gateway-template=$GATEWAY_TEMPLATE_HASH")
+          fi
           gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
-            -f state="$OUTCOME" \
+            -f state="$OUTCOME" "${description[@]}" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
 
       - name: Remove the saved plans
         if: always()
         run: rm -rf "$RUNNER_TEMP/terraform"
 
-  # Roll out a new sandbox gateway VM when the selected payload carries a new digest.
+  # Roll out a new sandbox gateway VM when the image or startup inputs change.
   sandbox-gateway:
     needs: [pending, build, apply, terraform]
     # Review finding declined: decided before at the gateway job (PR 3039 r5,
@@ -1077,6 +1086,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
+      INFRA_COMMIT: ${{ needs.pending.outputs.infra_commit }}
       BUILT: ${{ needs.build.outputs.payload || needs.pending.outputs.selected }}
       SELECTED: ${{ needs.pending.outputs.selected }}
       ROLLBACK: ${{ needs.pending.outputs.rollback }}
@@ -1084,7 +1094,7 @@ jobs:
       GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
       SANDBOX_GATEWAY_PROJECT: ${{ vars.SANDBOX_GATEWAY_PROJECT }}
       SANDBOX_GATEWAY_ZONE: ${{ vars.SANDBOX_GATEWAY_ZONE }}
-      SANDBOX_GATEWAY_TEMPLATE: ${{ vars.SANDBOX_GATEWAY_TEMPLATE }}
+      SANDBOX_GATEWAY_TEMPLATE: ${{ needs.pending.outputs.gateway_template }}
       SANDBOX_GATEWAY_GROUP: ${{ vars.SANDBOX_GATEWAY_GROUP }}
       SANDBOX_GATEWAY_DNS_ZONE: ${{ vars.SANDBOX_GATEWAY_DNS_ZONE }}
       SANDBOX_GATEWAY_DNS_NAME: ${{ vars.SANDBOX_GATEWAY_DNS_NAME }}
@@ -1094,7 +1104,7 @@ jobs:
       - *history-checkout
       - *skip-superseded
 
-      - name: Decide whether the sandbox gateway image changed
+      - name: Decide whether the sandbox gateway image or startup changed
         id: decide
         env:
           EVENT: ${{ github.event_name }}
@@ -1115,15 +1125,32 @@ jobs:
           fi
           payload="${ROLLBACK:-${BUILT:-${SELECTED:-}}}"
           image="$(jq -r '.sandbox_gateway // ""' <<<"${payload:-"{}"}")"
-          if [ -z "$image" ]; then
+          if [[ "$EVENT" == workflow_dispatch && -z "$image" ]]; then
             echo "rollout=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           last="$(infra/main-vm/last-release.sh sandbox-gateway-digest)"
+          revision=""
+          if [[ "$EVENT" == workflow_run ]]; then
+            # An optional gateway build can fail while Terraform still replaces the template.
+            image="${image:-$last}"
+            revision="$INFRA_COMMIT"
+          fi
+          if [[ -z "$image" ]]; then
+            echo "rollout=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          last_hash="$(infra/main-vm/last-release.sh sandbox-gateway-startup-hash)"
+          snapshot="$(infra/main-vm/last-release.sh sandbox-gateway-input-snapshot "$revision")"
+          startup_hash="$(jq -er .startup_hash <<< "$snapshot")"
+          # A template change must also bypass the deploy script's digest shortcut.
+          [[ "$startup_hash" == "$last_hash" ]] || last=""
           if [ "$image" = "$last" ]; then
             echo "rollout=false" >> "$GITHUB_OUTPUT"
           else
             echo "rollout=true" >> "$GITHUB_OUTPUT"
+            echo "startup_hash=$startup_hash" >> "$GITHUB_OUTPUT"
+            jq -r '"managed_template_digest=" + .managed_template_digest' <<< "$snapshot" >> "$GITHUB_OUTPUT"
             echo "image=$image" >> "$GITHUB_OUTPUT"
             echo "last=$last" >> "$GITHUB_OUTPUT"
           fi
@@ -1143,11 +1170,12 @@ jobs:
         if: steps.decide.outputs.rollout == 'true'
         env:
           IMAGE: ${{ steps.decide.outputs.image }}
+          STARTUP_HASH: ${{ steps.decide.outputs.startup_hash }}
         run: |
           set -euo pipefail
-          jq -n --arg ref "$COMMIT" --arg image "$IMAGE" \
+          jq -n --arg ref "$COMMIT" --arg image "$IMAGE" --arg startup_hash "$STARTUP_HASH" \
             '{ref: $ref, environment: "production", task: "sandbox-gateway-release",
-              auto_merge: false, required_contexts: [], payload: {image: $image},
+              auto_merge: false, required_contexts: [], payload: {image: $image, startup_hash: $startup_hash},
               description: "sandbox gateway release"}' > "$RUNNER_TEMP/gw-deployment.json"
           id="$(gh api "repos/${GITHUB_REPOSITORY}/deployments" --input "$RUNNER_TEMP/gw-deployment.json" --jq .id)"
           echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"
@@ -1164,13 +1192,20 @@ jobs:
         env:
           IMAGE: ${{ steps.decide.outputs.image }}
           LAST_DIGEST: ${{ steps.decide.outputs.last }}
+          TEMPLATE_DIGEST: ${{ steps.decide.outputs.managed_template_digest }}
         run: |
           set -euo pipefail
+          selector=()
+          if [[ -n "$SANDBOX_GATEWAY_TEMPLATE" ]]; then
+            selector=(--template "$SANDBOX_GATEWAY_TEMPLATE")
+          elif [[ -n "$TEMPLATE_DIGEST" ]]; then
+            selector=(--template-digest "$TEMPLATE_DIGEST")
+          fi
           uv run --no-project python scripts/deploy_sandbox_gateway.py \
             --project "$SANDBOX_GATEWAY_PROJECT" \
             --deployer-account "$GCP_DEPLOYER_SERVICE_ACCOUNT" \
             --zone "$SANDBOX_GATEWAY_ZONE" \
-            ${SANDBOX_GATEWAY_TEMPLATE:+--template "$SANDBOX_GATEWAY_TEMPLATE"} \
+            "${selector[@]}" \
             --group "$SANDBOX_GATEWAY_GROUP" \
             --dns-zone "$SANDBOX_GATEWAY_DNS_ZONE" \
             --dns-name "$SANDBOX_GATEWAY_DNS_NAME" \

@@ -25,6 +25,16 @@ mint() {
   export GOOGLE_OAUTH_ACCESS_TOKEN
 }
 
+# A replacement changes the generated template name even when the startup files match.
+record_gateway_template() {
+  [[ "$root" == infra/sandboxes && "$check" == false && -n "${GITHUB_ENV:-}" ]] || return 0
+  local template digest
+  template="$("$retry" terraform -chdir="$root" output -json | jq -r '.gateway_instance_template.value // empty')" || return 1
+  [[ -n "$template" ]] || return 0
+  digest="$(printf '%s' "$template" | sha256sum)" || return 1
+  echo "GATEWAY_TEMPLATE_HASH=${digest%% *}" >> "$GITHUB_ENV"
+}
+
 # Every root keeps its state in <project_id>-tfstate, the project its *.auto.tfvars names.
 project="$(awk -F'"' '/^project_id *=/ {print $2}' "$root"/*.auto.tfvars)"
 [ -n "$project" ] || fail "Terraform not applied" "no project_id in its *.auto.tfvars"
@@ -50,7 +60,8 @@ if [ "$check" = false ]; then
     || fail "Terraform not applied" "its saved plan was refused or could not be read"
   if [ "$planned" -eq 0 ]; then
     echo "$root: no changes"
-    exit 0
+    record_gateway_template
+    exit $?
   fi
   mint "Terraform not applied"
   terraform -chdir="$root" apply -input=false -no-color "$plan" || fail "Terraform not applied" "apply failed"
@@ -58,7 +69,7 @@ fi
 mint "Terraform drift"
 "$retry" --stream terraform -chdir="$root" plan -input=false -no-color -detailed-exitcode
 case $? in
-  0) echo "$root: a fresh plan after the apply shows no changes" ;;
+  0) echo "$root: a fresh plan after the apply shows no changes"; record_gateway_template ;;
   2) fail "Terraform drift" "a fresh plan after the apply still shows changes" ;;
   *) fail "Terraform drift" "the plan after the apply failed, so the root is unverified" ;;
 esac

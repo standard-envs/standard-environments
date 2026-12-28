@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import shlex
@@ -137,8 +138,10 @@ def _identity_probe_script(audience: str) -> str:
     )
 
 
-def _resolve_template(run: Runner, project: str, template: str) -> str:
-    """Return *template* or the newest se-gateway- instance template in *project*."""
+def _resolve_template(
+    run: Runner, project: str, template: str, template_digest: str = ""
+) -> str:
+    """Use the override, match the digest or default to the newest gateway template."""
     if template:
         return template
     done = run(
@@ -150,14 +153,17 @@ def _resolve_template(run: Runner, project: str, template: str) -> str:
             f"--project={project}",
             f"--filter=name~^{INSTANCE_PREFIX}",
             "--sort-by=~creationTimestamp",
-            "--limit=1",
+            *([] if template_digest else ["--limit=1"]),
             "--format=value(name)",
         ]
     )
-    resolved = done.stdout.strip()
-    if not resolved:
-        raise DeployError(f"no {INSTANCE_PREFIX}* instance template found in {project}")
-    return resolved
+    for name in done.stdout.splitlines():
+        if name and (
+            not template_digest
+            or hashlib.sha256(name.encode()).hexdigest() == template_digest
+        ):
+            return name
+    raise DeployError(f"no {INSTANCE_PREFIX}* instance template found in {project}")
 
 
 def _read_template_metadata(run: Runner, project: str, template: str) -> dict[str, str]:
@@ -699,6 +705,7 @@ def deploy(
     repository: str,
     audience: str,
     template: str = "",
+    template_digest: str = "",
     inside_port: int = 8443,
     outside_port: int = 8080,
     admin_port: int = 8081,
@@ -715,7 +722,7 @@ def deploy(
     if last_digest and last_digest == image:
         print(f"sandbox-gateway unchanged at {image}; skipping deploy")
         return None
-    chosen_template = _resolve_template(run, project, template)
+    chosen_template = _resolve_template(run, project, template, template_digest)
     name = _instance_name(zone, digest, now=now)
     deadline = monotonic() + wait_timeout_seconds
     attempted_create = False
@@ -784,7 +791,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", required=True)
     parser.add_argument("--deployer-account", required=True)
     parser.add_argument("--zone", required=True)
-    parser.add_argument("--template", default="")
+    selector = parser.add_mutually_exclusive_group()
+    selector.add_argument("--template", default="")
+    selector.add_argument("--template-digest", default="")
     parser.add_argument("--group", required=True)
     parser.add_argument("--dns-zone", required=True)
     parser.add_argument("--dns-name", required=True)
@@ -804,6 +813,7 @@ def main(argv: list[str] | None = None) -> int:
             deployer_account=args.deployer_account,
             zone=args.zone,
             template=args.template,
+            template_digest=args.template_digest,
             group=args.group,
             dns_zone=args.dns_zone,
             dns_name=args.dns_name,
