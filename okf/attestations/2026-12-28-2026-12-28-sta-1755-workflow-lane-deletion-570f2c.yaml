@@ -82,3 +82,10 @@
   status: unknown
   method: "Dependency-only: Named by impact check only because openapi.json or workos-identity-lifecycle.md changed. Searched all six files with rg for 'data_removals|delete_workflow_lane|/lanes' (0 hits except an unrelated historical attestation entry in security-threat-model.md line 165); bodies were not re-read."
   details: "Dependency-only attestation for STA-1755 lane deletion."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T01:22:45.060707Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0092-refinement-job-admission.md lines 1-540 in full before editing and lines 25-115 after editing against services/api/src/ge_api/services/refinement_jobs.py:440-470 (open lane removal refusal 409 lane_deleting in _admission), workflow_databases.py:255-300, and refinement_credentials.py:450-475."
+  details: "Added open-lane-removal 409 lane_deleting admission check and ADR-0108 cross-reference to ADR-0092 decision 1."
