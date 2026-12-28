@@ -239,12 +239,17 @@ if [[ "${mode}" == sandbox-gateway-sha ]]; then
 fi
 
 if [[ "${mode}" == sandbox-gateway-input-hash ]]; then
-  # Rollbacks skip Terraform and use the last successfully applied template inputs.
-  if [[ -z "$want" ]]; then
-    applied="$(newest_success production "&task=terraform-release")"
-    want="${applied#*:}"
-  fi
+  # Dispatch skips Terraform. Both decisions use the latest successful template unless overridden.
   template="${SANDBOX_GATEWAY_TEMPLATE:-}"
+  if [[ -z "$want" || -z "$template" ]]; then
+    applied="$(newest_success production "&task=terraform-release")"
+    want="${want:-${applied#*:}}"
+    if [[ -z "$template" && -n "$applied" ]]; then
+      # An inactive status can sit above the success that carries the template.
+      template="$("$retry_network" gh api "repos/${repo}/deployments/${applied%%:*}/statuses" \
+        --jq 'map(select(.state == "success"))[0].description // "" | select(startswith("gateway-template=")) | ltrimstr("gateway-template=")')"
+    fi
+  fi
   [[ -z "$want$template" ]] && exit 0
   {
     if [[ -n "$want" ]]; then

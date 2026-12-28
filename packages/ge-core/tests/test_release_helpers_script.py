@@ -917,9 +917,17 @@ def test_sandbox_gateway_digest_returns_newest_successful_image(
     assert _last(github, "sandbox-gateway-startup-hash").stdout.strip() == "b" * 64
 
 
-@pytest.mark.parametrize("template", ["", "se-gateway-previous"])
+@pytest.mark.parametrize(
+    ("template", "managed"),
+    [
+        ("", "a" * 64),
+        ("", "b" * 64),
+        ("se-gateway-previous", "a" * 64),
+        ("", ""),
+    ],
+)
 def test_gateway_hash_uses_selected_or_successfully_applied_files(
-    github: dict[str, str], tmp_path: Path, template: str
+    github: dict[str, str], tmp_path: Path, template: str, managed: str
 ) -> None:
     """Hash the template inputs in order, ignoring failed Terraform attempts."""
     repo = "repos/davidbzyk/general-environments"
@@ -940,7 +948,11 @@ def test_gateway_hash_uses_selected_or_successfully_applied_files(
         ],
     )
     _api(tmp_path, f"{repo}/deployments/2/statuses", [{"state": "failure"}])
-    _api(tmp_path, f"{repo}/deployments/1/statuses", [{"state": "success"}])
+    success = {"state": "success"}
+    if managed:
+        success["description"] = f"gateway-template={managed}"
+    statuses = [success] if managed == "b" * 64 else [{"state": "inactive"}, success]
+    _api(tmp_path, f"{repo}/deployments/1/statuses", statuses)
     inputs = b"".join(
         subprocess.check_output(
             ["git", "show", f"{sha}:infra/sandboxes/{name}"], cwd=ROOT
@@ -953,7 +965,7 @@ def test_gateway_hash_uses_selected_or_successfully_applied_files(
         assert result.returncode == 0, result.stderr
         assert (
             result.stdout.strip()
-            == hashlib.sha256(inputs + template.encode()).hexdigest()
+            == hashlib.sha256(inputs + (template or managed).encode()).hexdigest()
         )
 
 

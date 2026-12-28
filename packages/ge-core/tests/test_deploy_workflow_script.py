@@ -1142,6 +1142,28 @@ DECIDE = "Decide whether anything deployable changed since the last production r
 SKIP_APPLY = "Skip a merge a newer Terraform apply already carries"
 
 
+def test_gateway_override_is_shared_across_rollout_decisions() -> None:
+    """The scheduled comparison and the production job use one repository override."""
+    jobs = _workflow()["jobs"]
+    pending = jobs["pending"]
+    assert (
+        pending.get("env", {}).get("SANDBOX_GATEWAY_TEMPLATE")
+        == "${{ vars.SANDBOX_GATEWAY_TEMPLATE }}"
+    )
+    assert (
+        pending["outputs"]["gateway_template"] == "${{ env.SANDBOX_GATEWAY_TEMPLATE }}"
+    )
+    gateway = jobs["sandbox-gateway"]
+    assert (
+        gateway["env"]["SANDBOX_GATEWAY_TEMPLATE"]
+        == "${{ needs.pending.outputs.gateway_template }}"
+    )
+    assert any(
+        '--template "$SANDBOX_GATEWAY_TEMPLATE"' in step.get("run", "")
+        for step in gateway["steps"]
+    )
+
+
 @pytest.mark.parametrize("previous", ["", "c" * 64, "b" * 40])
 def test_tick_retries_gateway_startup_changes(tmp_path: Path, previous: str) -> None:
     """A successful Terraform apply cannot hide a failed gateway replacement."""

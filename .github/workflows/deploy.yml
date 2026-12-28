@@ -36,7 +36,10 @@ jobs:
       && (github.event.workflow_run.event == 'workflow_run'
       || github.event.workflow_run.event == 'schedule' || vars.DEPLOY_PAUSED != 'true')))
     runs-on: [self-hosted, beast]
+    env:
+      SANDBOX_GATEWAY_TEMPLATE: ${{ vars.SANDBOX_GATEWAY_TEMPLATE }}
     outputs:
+      gateway_template: ${{ env.SANDBOX_GATEWAY_TEMPLATE }}
       deploy: ${{ steps.check.outputs.deploy }}
       commit: ${{ steps.check.outputs.app_commit || steps.check.outputs.commit }}
       infra_commit: ${{ steps.check.outputs.commit }}
@@ -1045,8 +1048,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
         run: |
+          description=()
+          if [[ "$OUTCOME" == success && -n "${GATEWAY_TEMPLATE_HASH:-}" ]]; then
+            description=(-f "description=gateway-template=$GATEWAY_TEMPLATE_HASH")
+          fi
           gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
-            -f state="$OUTCOME" \
+            -f state="$OUTCOME" "${description[@]}" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
 
       - name: Remove the saved plans
@@ -1087,7 +1094,7 @@ jobs:
       GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
       SANDBOX_GATEWAY_PROJECT: ${{ vars.SANDBOX_GATEWAY_PROJECT }}
       SANDBOX_GATEWAY_ZONE: ${{ vars.SANDBOX_GATEWAY_ZONE }}
-      SANDBOX_GATEWAY_TEMPLATE: ${{ vars.SANDBOX_GATEWAY_TEMPLATE }}
+      SANDBOX_GATEWAY_TEMPLATE: ${{ needs.pending.outputs.gateway_template }}
       SANDBOX_GATEWAY_GROUP: ${{ vars.SANDBOX_GATEWAY_GROUP }}
       SANDBOX_GATEWAY_DNS_ZONE: ${{ vars.SANDBOX_GATEWAY_DNS_ZONE }}
       SANDBOX_GATEWAY_DNS_NAME: ${{ vars.SANDBOX_GATEWAY_DNS_NAME }}

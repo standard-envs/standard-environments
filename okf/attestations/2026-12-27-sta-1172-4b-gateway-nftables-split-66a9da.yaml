@@ -12,3 +12,10 @@
   status: pass
   method: "Read ADR-0090 Web proxy and Release placement and main-vm Sandbox gateway rollouts against gateway.tf, gateway-startup.sh, deploy_sandbox_gateway.py, deploy.yml and last-release.sh. Other sections and live enforcement unverified."
   details: "Documented separate UIDs, firewall exceptions, proxy challenge, startup hashing and rollback prerequisites."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1172-4b"
+  at: "2026-12-28T00:41:02.953633Z"
+  kind: reread
+  status: pass
+  method: "Read Sandbox gateway rollouts and Terraform apply steps against deploy.yml, terraform_apply_root.sh, outputs.tf and last-release.sh. Other sections and live Actions unverified."
+  details: "The Terraform success status records the managed template name digest when available. Both decisions use the repository override when set."
