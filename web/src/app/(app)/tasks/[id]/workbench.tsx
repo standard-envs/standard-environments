@@ -36,7 +36,7 @@ import { ForkUpdateButton } from "@/components/fork-update";
 import { StateChip } from "@/components/state-chip";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { ForkToEditButton } from "@/components/fork-to-edit";
-import { EmptyRun, useRunSetupController } from "@/components/run-setup";
+import { bootDiskRefusal, EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { TeamLineup, TeamNames, TeamReadError, teamJob, teamLane, useTeamLineup } from "@/components/team-lineup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
 import {
@@ -284,9 +284,17 @@ export function Workbench({
   const { judge } = lineup;
   const namesAgents = lineup.teams.length > 0 || lineup.unread.size > 0;
   const teamLanes = lanes.filter(lineup.fitsLane);
-  const setupRefusal = !namesAgents ? targetRefusal
-    : lineup.refusal ?? (lanes.length > 0 && !teamLanes.length ? "No lane here can run this team." : null);
-  const lane = teamLane(lineup, lanes, sandboxProvider);
+  const currentLane = lanes.find((lane) => lane.provider === sandboxProvider);
+  /** Why no team can start on the lane shown, which the header's Run needs as much as the form's. */
+  const teamLaneRefusal = () => {
+    if (!lanes.length) return executionLanes.error?.message ?? "Checking execution lane readiness…";
+    if (!teamLanes.length) return "No lane here can run this team.";
+    if (!currentLane?.ready && !currentLane?.canPrepare) return currentLane?.reason ?? "Selected execution lane is unavailable.";
+    return currentLane.sizesBootDisk ? bootDiskRefusal(sandboxDiskGb) : null;
+  };
+  const setupRefusal = namesAgents ? lineup.refusal ?? teamLaneRefusal() : targetRefusal;
+  // The page opens on Docker before anyone picks a lane, so one that is down gives way to one that can start the team.
+  const lane = teamLane(lineup, lanes, currentLane?.ready || currentLane?.canPrepare ? sandboxProvider : null);
   if (lane && lane !== sandboxProvider) setSandboxProvider(lane as typeof sandboxProvider);
   // The run whose open live log has a line, so its reader has a place to keep when the run fails.
   const [loggedJob, setLoggedJob] = useState<string>();

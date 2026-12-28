@@ -136,6 +136,19 @@ it("retries only the teams that did not start, under the same key", async () => 
   expect(await screen.findByText(/Submitted 2 run groups/)).toBeVisible();
 });
 
+it("lets a finished launch run again once a seat changes, and clears its message", async () => {
+  await open([ROLL]);
+  await screen.findByLabelText("Configure lead");
+  await launch(1);
+  expect(await screen.findByText(/Run group group-1 submitted/)).toBeVisible();
+  fireEvent.click(screen.getByLabelText("Configure lead"));
+  fireEvent.change(await screen.findByLabelText("Credential"), { target: { value: KEY } });
+  expect(screen.queryByText(/submitted/)).toBeNull();
+  const [first, second] = await launch(2);
+  expect(second!.run.teamLineup).toEqual({ seats: { lead: { credential_id: KEY } } });
+  expect(second!.idempotencyKey).not.toBe(first!.idempotencyKey);
+});
+
 it("keeps no typed setting in the browser while a launch waits for its answer, and sends it again under one key", async () => {
   vi.mocked(startEnvApi.fetchStartEnv).mockResolvedValue({
     names: [{ name: "REGION", optional: false }], logins: [], agent_logins: [], judge_logins: [] });

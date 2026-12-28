@@ -576,6 +576,7 @@ it.each([
   ["a lane the team can use stays picked", "batch", "batch"],
   ["one it cannot use gives way to the first that is ready", "docker", "batch"],
   ["with nothing picked it opens on that lane too", null, "batch"],
+  ["one it can use stays picked while it is down, so its reason shows", "down", "down"],
 ])("%s", (_what, current, expected) => {
   const lineup = { teams: [{}], fitsLane: (lane: { supportsStartSh?: boolean }) => Boolean(lane.supportsStartSh) } as unknown as Lineup;
   const lanes = [{ provider: "docker", ready: true }, { provider: "down", ready: false, supportsStartSh: true }, { provider: "batch", ready: true, supportsStartSh: true }];

@@ -44,6 +44,7 @@ function parseDraft(value: unknown): LaunchDraft | null {
     typeof useActiveSkill === "boolean" &&
     typeof skillOverlay.overlayId === "string" && typeof skillOverlay.compare === "boolean" &&
     (runLane === null || typeof runLane === "string") &&
+    (value.lineup === undefined || (isRecord(value.lineup) && isRecord(value.lineup.shared) && isRecord(value.lineup.own))) &&
     ["backend", "model", "effort", "credentialId"].every((field) => typeof judge[field] === "string");
   if (!shaped) return null;
   // Review finding shown invalid (2026-11-11): the casts trust fields past the checked shape because only

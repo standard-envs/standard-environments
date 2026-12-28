@@ -15,6 +15,8 @@ type JudgePick = {
 };
 
 /** What one lineup can use across several packages: only what each of them takes, and every name any of them asks for. */
+// Review finding (`site_grades` comes from the first package) shown invalid: who grades is asked of each package
+// (`startShSiteGrades`) and passed beside this offer, whose own `site_grades` and in-place names nothing reads.
 export function sharedOffer(offers: readonly StartEnvOptions[]): StartEnvOptions | undefined {
   const [first, ...rest] = offers;
   if (!first || !rest.length) return first;

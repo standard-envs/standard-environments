@@ -142,10 +142,12 @@ function sharedRoster(teams: readonly Team[]) {
 
 /** The team part of any launcher: reads which selected versions name their own agents, holds one lineup
  *  for all of them, and says what to send. A selection with none costs no request. */
-export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, kept }: {
+export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, kept, onEdit }: {
   user: string; tasks: readonly LineupTask[]; judge: Judge; enabled?: boolean;
   /** Picks to reopen on. */
   kept?: LineupPicks;
+  /** Told when the person changes a seat or a setting. */
+  onEdit?: () => void;
 }) {
   const tagged = enabled ? tasks.filter((task) => task.tags?.includes(TEAM_HARNESS)) : [];
   // A lone version is always asked: one stored before its tag existed can still start its own agents.
@@ -235,6 +237,7 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
 
   /** Change the shown lineup; a task given its own starts from the one it had. */
   function edit(next: Choices) {
+    onEdit?.();
     const edited = editedChoices(held, choices, next);
     setPicks(alone && several
       ? { ...picks, own: { ...picks.own, [alone.task.id]: edited } }
@@ -296,10 +299,13 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
     keys: alone?.keys,
     hasOwn: Boolean(several && alone && picks.own[alone.task.id]),
     /** Give the shown task the shared lineup again. */
-    clearOwn: () => setPicks({ ...picks, own: Object.fromEntries(Object.entries(picks.own).filter(([id]) => id !== alone?.task.id)) }),
+    clearOwn: () => { onEdit?.(); setPicks({ ...picks, own: Object.fromEntries(Object.entries(picks.own).filter(([id]) => id !== alone?.task.id)) }); },
     /** Ask again for each answer that failed. */
     retry: () => void Promise.all([plans, ...setups].map((read) => read.isError && read.refetch())),
-    names, setNames, notices: studio.notices, picks, rekey,
+    names, notices: studio.notices,
+    /** Keep what one name holds. */
+    setName: (name: string, pick: NamePick) => { onEdit?.(); setNames(new Map([...names, [name, pick]])); },
+    picks, rekey,
     /** The self-hosted models a seat runs on, for the settings a launcher edits beside it. */
     aliases: picked.flatMap(({ pick, seat }) => (seat ? undefined : selfHostedAlias(pick)) ?? []),
     /** Each task's own picks, as they will be sent. */
@@ -330,14 +336,12 @@ export function teamGroupRun({ taskIds, seats, startEnv, env, judgeCredentialId 
   };
 }
 
-/** The lane a team launch opens on: *current* while it can run every team, else the first that can. */
+/** The lane a team launch opens on: *current* when it can run every team, else the first that can, a ready one before others. */
 export function teamLane(lineup: Lineup, lanes: readonly TeamLane[], current: string | null): string | null {
   if (!lineup.teams.length) return current;
-  /** Whether a launch on *lane* would be taken now. */
-  const usable = (lane: TeamLane) => lineup.fitsLane(lane) && (lane.ready || Boolean(lane.canPrepare));
-  const chosen = lanes.find((lane) => lane.provider === current);
-  if (chosen && usable(chosen)) return current;
-  return (lanes.find(usable) ?? lanes.find(lineup.fitsLane))?.provider ?? current;
+  const able = lanes.filter(lineup.fitsLane);
+  if (able.some((lane) => lane.provider === current)) return current;
+  return (able.find((lane) => lane.ready || lane.canPrepare) ?? able[0])?.provider ?? current;
 }
 
 /** The read of the selected teams failed: say so, and offer it again. */
@@ -380,8 +384,6 @@ export function TeamNames({ lineup, disabled = false }: { lineup: Lineup; disabl
   const note = useId();
   const { openNames: open, logins, names } = lineup;
   if (!open.length) return null;
-  /** Keep what one name holds. */
-  const hold = (name: string, pick: NamePick) => lineup.setNames(new Map([...names, [name, pick]]));
   return <fieldset disabled={disabled} aria-label="Task settings" className="grid min-w-0 gap-3 text-xs">
     {/* Review finding (an unasked caveat, UI rule 2) shown invalid: this wording was asked for. */}
     <p id={note} className="text-warn">
@@ -394,12 +396,12 @@ export function TeamNames({ lineup, disabled = false }: { lineup: Lineup; disabl
         <span className="break-all font-mono text-[11px] text-muted">{name}</span>
         <div className="flex min-w-0 flex-wrap gap-2">
           <select aria-label={`${name} login`} className="input min-w-0 flex-1" value={login ? loginId(login) : ""}
-            onChange={(event) => hold(name, { ...pick, login: event.target.value })}>
+            onChange={(event) => lineup.setName(name, { ...pick, login: event.target.value })}>
             <option value="">No saved login</option>
             {logins.map((item) => <option key={loginId(item)} value={loginId(item)}>{item.label} · {item.part}</option>)}
           </select>
           {!login && <input aria-label={`${name} value`} aria-describedby={note} className="input min-w-0 flex-1"
-            autoComplete="off" value={pick?.value ?? ""} onChange={(event) => hold(name, { value: event.target.value })} />}
+            autoComplete="off" value={pick?.value ?? ""} onChange={(event) => lineup.setName(name, { value: event.target.value })} />}
         </div>
       </div>;
     })}

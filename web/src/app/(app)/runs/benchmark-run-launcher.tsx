@@ -318,7 +318,8 @@ function BenchmarkRunLauncherIntent({
   // A join's judge is restored the same way, and a launch is refused until either is back on the form.
   const [judgeRestored, setJudgeRestored] = useState(!locked && keptJudge === null);
   // task.toml says which versions name their own agents; those run its roster, the rest the agent picked here.
-  const lineup = useTeamLineup({ user: devUserId, tasks: selectedTasks, judge: rawJudge, kept: draft?.lineup });
+  const lineup = useTeamLineup({ user: devUserId, tasks: selectedTasks, judge: rawJudge, kept: draft?.lineup,
+    onEdit: () => changeIntent(() => undefined) });
   const { judge } = lineup;
   const teamIds = new Set([...lineup.teams.map(({ task }) => task.id), ...lineup.unread]);
   const hasTeams = teamIds.size > 0 && !promptArms;
@@ -420,7 +421,7 @@ function BenchmarkRunLauncherIntent({
   // The key of the last unsettled launch, reused only for that exact request.
   const idempotencyKeys = useRef(new Map<string, string>());
   /** Parts of the last launch that started while another failed, so a retry never starts them twice. */
-  const started = useRef(new Map<string, readonly RunGroup[]>());
+  const started = useRef<ReadonlyMap<string, readonly RunGroup[]>>(new Map());
   const laneReadiness = useExecutionLanes(devUserId);
   const controlledSelectionKey = resultKey ?? (taskSelection
     ? JSON.stringify(
@@ -488,7 +489,8 @@ function BenchmarkRunLauncherIntent({
   const comparedRuns = runsPerGroup * (runsPerGroup === 2 ? Math.max(comparedVersions, 1) : comparedVersions);
   /** Run groups one launch makes, which share its concurrency cap. */
   const launchRuns = (hasSingles ? Math.max(comparedRuns, 1) : 0) + teamLaunches.length;
-  // Beside a team the ordinary tasks go by id, never as "all".
+  // Review finding (send these as "all" past the subset limit) shown invalid: "all" would run the agent picked
+  // here on the team tasks too. Beside a team they go by id, under the limit any part of a benchmark has.
   const ordinaryIds = hasTeams
     ? selectedTasks.flatMap(({ id }) => teamIds.has(id) ? [] : [id])
     : taskSelection?.mode === "subset" ? taskSelection.taskIds : [];
@@ -679,7 +681,7 @@ function BenchmarkRunLauncherIntent({
     }
     previousControlledSelectionKey.current = controlledSelectionKey;
     idempotencyKeys.current.clear();
-    started.current.clear();
+    started.current = new Map();
     setError(null);
     setLaunched([]);
     setLaunchNotice(null);
@@ -905,7 +907,7 @@ function BenchmarkRunLauncherIntent({
         throw new Error("The Studio judge needs certification after its settings changed. Open Servers, choose Certify judge for this model, then retry launch.");
       }
       if (stale()) return;
-      const opened: string[] = [];
+      const landed = new Map<string, readonly RunGroup[]>();
       const failures: { part: LaunchPart; cause: Error }[] = [];
       for (const part of parts) {
         const fingerprint = await partFingerprint(part);
@@ -913,8 +915,7 @@ function BenchmarkRunLauncherIntent({
           const groups = started.current.get(fingerprint) ?? await submitPart(part, fingerprint);
           if (groups) {
             if (!started.current.has(fingerprint)) created.push(...groups);
-            started.current.set(fingerprint, groups);
-            opened.push(groups[0]!.groupId);
+            landed.set(fingerprint, groups);
           }
         } catch (cause) {
           failures.push({ part, cause: cause instanceof Error ? cause : new Error("Run group launch failed") });
@@ -924,17 +925,17 @@ function BenchmarkRunLauncherIntent({
       for (const group of created) {
         queryClient.setQueryData(["run-group", devUserId, group.groupId], group);
       }
-      setLaunched(opened);
+      setLaunched([...landed.values()].map((groups) => groups[0]!.groupId));
       if (created.length > 0) onLaunched?.(created);
+      started.current = failures.length > 0 ? landed : new Map();
       if (failures.length > 0) {
         // One refusal keeps its own kind, which marks the card it is about.
         throw parts.length === 1 ? failures[0]!.cause
-          : new Error(failures.map(({ part, cause }) => `${part.label}: ${cause.message}`).join(" "));
+          : new Error(failures.map(({ part, cause }) => `${part.label}: ${cause.message}`).join("\n"));
       }
-      started.current.clear();
       setLaunchNotice(
         parts.length > 1
-          ? `Submitted ${opened.length} run groups. Trials start as capacity becomes available.`
+          ? `Submitted ${landed.size} run groups. Trials start as capacity becomes available.`
           : created.length > 1
           ? `Submitted ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesSkills ? "the image's skills with the uploaded ones" : "harness versions"}. Trials start as capacity becomes available.`
           : null,
@@ -1462,7 +1463,7 @@ function BenchmarkRunLauncherIntent({
         </p>
       ) : null}
       {error && refusedVersionIndex < 0 ? (
-        <p role="alert" className="mb-2 font-mono text-[11px] text-err">
+        <p role="alert" className="mb-2 whitespace-pre-line font-mono text-[11px] text-err">
           {error.message}
         </p>
       ) : null}

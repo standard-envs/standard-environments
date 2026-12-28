@@ -122,7 +122,7 @@ describe("workbench run actions", () => {
     vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [
       { provider: "docker", label: "Local Docker", description: "local", acceptsDrafts: true, ready: true, reason: null, supportsTeamHarness: true },
       { provider: "gcpbatch", label: "GCP Batch", description: "batch", acceptsDrafts: true, ready: true, reason: null, supportsTeamHarness: true, supportsStartSh: true,
-        takesProvisioningModel: true },
+        takesProvisioningModel: true, sizesBootDisk: true },
     ] });
     const posted = vi.spyOn(api, "startRun").mockRejectedValue(new Error("Batch is full"));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -143,6 +143,10 @@ describe("workbench run actions", () => {
     // The header's Run and the form's are one launch.
     const [header, form] = screen.getAllByRole("button", { name: "▸ Run" });
     await waitFor(() => expect(form).toBeEnabled());
+    // Either one waits for what the other does.
+    fireEvent.change(screen.getByLabelText("boot disk (GB)"), { target: { value: "1" } });
+    for (const button of [header!, form!]) expect(button).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("boot disk (GB)"), { target: { value: "" } });
     await userEvent.click(header!);
 
     expect(posted.mock.calls[0]?.[0]).toEqual({
