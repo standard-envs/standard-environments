@@ -173,7 +173,8 @@ function pickedNames(picked: readonly string[], rounds: readonly RefinementRound
 }
 
 /** Single concise status line for the gathering group's next master, plus any prior-group omission note. */
-export function MasterStatus({ workflow, group, lanes, rounds, named }: {
+export function MasterStatus({ owned, workflow, group, lanes, rounds, named }: {
+  owned: boolean;
   workflow: RefinementWorkflow;
   group: RefinementGroup;
   lanes: readonly RefinementLane[];
@@ -185,6 +186,7 @@ export function MasterStatus({ workflow, group, lanes, rounds, named }: {
   const waitingCount = group.waiting.length + group.review.length + group.missing.length;
   const allIn = group.done.length > 0 && waitingCount === 0;
   const starting = group.asked && group.note === null;
+  const canPlanNow = owned && Boolean(workflow.masterNow);
   const pickedSubject = group.picked.length === 1 ? "the selected plan" : counted(group.picked.length, "selected plan");
   const pickedLabels = starting && group.picked.length > 0 ? pickedNames(group.picked, rounds, named) : null;
   const { last } = group;
@@ -206,10 +208,10 @@ export function MasterStatus({ workflow, group, lanes, rounds, named }: {
     if (!grouped) {
       statusLine = (
         <p className="text-[11px] text-muted">
-          Master of group {group.number} · no grouped lane is on{workflow.masterNow ? "; press Plan the master now." : "."}
+          Master of group {group.number} · no grouped lane is on{canPlanNow ? "; press Plan the master now." : "."}
         </p>
       );
-    } else if (group.waitsForButton && workflow.masterNow) {
+    } else if (group.waitsForButton && canPlanNow) {
       statusLine = <p className="text-[11px] text-muted">Master of group {group.number} · every lane is in, press Plan the master now.</p>;
     } else if (!group.waitsForButton && workflow.masterDue) {
       statusLine = <p className="text-[11px] text-muted">Master of group {group.number} · every lane is in, starting shortly.</p>;
@@ -218,7 +220,7 @@ export function MasterStatus({ workflow, group, lanes, rounds, named }: {
     if (!grouped) {
       statusLine = (
         <p className="text-[11px] text-muted">
-          Master of group {group.number} · no grouped lane is on{workflow.masterNow ? "; press Plan the master now." : "."}
+          Master of group {group.number} · no grouped lane is on{canPlanNow ? "; press Plan the master now." : "."}
         </p>
       );
     } else if (waitingCount > 0) {
@@ -247,17 +249,18 @@ export function MasterStatus({ workflow, group, lanes, rounds, named }: {
   );
 }
 
-/** Inline provenance, failure note and retry controls for a master round row. */
-export function MasterRowExtras({ workflowId, userId, round, named, hasReplan }: {
+/** Inline provenance, failure note and owner-only retry controls for a master round row. */
+export function MasterRowExtras({ workflowId, userId, owned, round, named, hasReplan }: {
   workflowId: string;
   userId: string;
+  owned: boolean;
   round: RefinementRound;
   named: Named;
   hasReplan: boolean;
 }) {
   const hasSources = round.sources.length > 0;
   const planFailed = round.status === "plan_failed";
-  const hasRetry = Boolean(round.retryBuild || round.retryPullRequest);
+  const hasRetry = owned && Boolean(round.retryBuild || round.retryPullRequest);
   if (!hasSources && !planFailed && !hasRetry) return null;
   return (
     <div className="space-y-1">
@@ -275,7 +278,7 @@ export function MasterRowExtras({ workflowId, userId, round, named, hasReplan }:
           A master is not tried again on its own.{hasReplan ? " Use Plan the master again." : ""}
         </p>
       ) : null}
-      <RetryBuild userId={userId} workflowId={workflowId} round={round} />
+      {hasRetry ? <RetryBuild userId={userId} workflowId={workflowId} round={round} /> : null}
     </div>
   );
 }

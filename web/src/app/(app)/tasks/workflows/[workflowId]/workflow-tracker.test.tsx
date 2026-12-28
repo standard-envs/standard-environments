@@ -594,3 +594,31 @@ it("unifies Saved rounds and Master plan into one compact Master & rounds card w
   expect(card.getByRole("button", { name: AGAIN })).toBeDisabled();
   expect(card.getAllByText(/Starting a master runs on a new machine/)).toHaveLength(1);
 });
+
+it("hides master, replan, and retry buttons when owned is false even if cached records still carry actions", async () => {
+  const { Wrapper, response } = setup();
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
+    folder_id: WF, owner_id: "someone-else", name: "Tracked workflow", created_at: AT, groups: [],
+    refinement: { repository: null, lane_repositories: new Map() },
+  });
+  const body = pickerDetail(["lane-round", "master.2"]);
+  response.body = {
+    ...body,
+    rounds: body.rounds.map((r) =>
+      r.id === "master.2"
+        ? {
+            ...r,
+            status: "build_failed",
+            actions: [{ id: "retry_build", label: "Retry the build", enabled: true, why_not: null, input: [] }],
+          }
+        : r,
+    ),
+  };
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+
+  const card = within(await screen.findByRole("region", { name: "Master & rounds" }));
+  expect(card.getByText("Master of group 2")).toBeVisible();
+  expect(card.queryByRole("button")).toBeNull();
+  expect(card.queryByRole("checkbox")).toBeNull();
+  expect(card.queryByText(/Starting a master runs on a new machine/)).toBeNull();
+});

@@ -38,9 +38,10 @@ function roundName(round: RefinementRound): string {
 }
 
 /** One compact lane or master round row inside the day-grouped tracker list. */
-function TrackerRound({ workflowId, userId, row, named, refinement, hasReplan, picker }: {
+function TrackerRound({ workflowId, userId, owned, row, named, refinement, hasReplan, picker }: {
   workflowId: string;
   userId: string;
+  owned: boolean;
   row: ResolvedTrackerRow;
   named: Named;
   refinement: TraceFolderDetail["refinement"];
@@ -83,16 +84,17 @@ function TrackerRound({ workflowId, userId, row, named, refinement, hasReplan, p
       </div>
       {round.failure ? <p className="text-[11px] text-err">{reasonText(round.failure, linked)}</p> : null}
       {round.kind === "master" ? (
-        <MasterRowExtras workflowId={workflowId} userId={userId} round={round} named={named} hasReplan={hasReplan} />
+        <MasterRowExtras workflowId={workflowId} userId={userId} owned={owned} round={round} named={named} hasReplan={hasReplan} />
       ) : null}
     </li>
   );
 }
 
 /** One compact master round not already listed in the tracker rows (older or non-tracker responses). */
-function FallbackMasterRow({ workflowId, userId, round, named, linked, hasReplan }: {
+function FallbackMasterRow({ workflowId, userId, owned, round, named, linked, hasReplan }: {
   workflowId: string;
   userId: string;
+  owned: boolean;
   round: RefinementRound;
   named: Named;
   linked: boolean;
@@ -111,15 +113,16 @@ function FallbackMasterRow({ workflowId, userId, round, named, linked, hasReplan
         ) : null}
       </div>
       {round.failure ? <p className="text-[11px] text-err">{reasonText(round.failure, linked)}</p> : null}
-      <MasterRowExtras workflowId={workflowId} userId={userId} round={round} named={named} hasReplan={hasReplan} />
+      <MasterRowExtras workflowId={workflowId} userId={userId} owned={owned} round={round} named={named} hasReplan={hasReplan} />
     </div>
   );
 }
 
 /** The service's selected rounds, grouped by consecutive dates in the viewer's time zone. */
-function TrackerRows({ workflowId, userId, rows, named, refinement, hasReplan, picker }: {
+function TrackerRows({ workflowId, userId, owned, rows, named, refinement, hasReplan, picker }: {
   workflowId: string;
   userId: string;
+  owned: boolean;
   rows: readonly ResolvedTrackerRow[];
   named: Named;
   refinement: TraceFolderDetail["refinement"];
@@ -144,6 +147,7 @@ function TrackerRows({ workflowId, userId, rows, named, refinement, hasReplan, p
             key={row.round.id}
             workflowId={workflowId}
             userId={userId}
+            owned={owned}
             row={row}
             named={named}
             refinement={refinement}
@@ -207,14 +211,14 @@ function TrackerCardBody({ workflowId, userId, owned, records, trackerRows, runs
     .sort((one, other) => (other.createdAt ?? "").localeCompare(one.createdAt ?? ""));
   const featuredMaster = shownMasterIds.size === 0 ? (extraMasters[0] ?? null) : null;
   const earlierMasters = shownMasterIds.size === 0 ? extraMasters.slice(1) : extraMasters;
-  const hasReplan = Boolean(replan);
+  const hasReplan = Boolean(owned && replan);
 
   return (
     <>
       {group && workflow ? (
         <div className="space-y-0.5">
           <GroupHeader workflowId={workflowId} group={group} lanes={records.lanes} />
-          <MasterStatus workflow={workflow} group={group} lanes={records.lanes} rounds={rounds} named={named} />
+          <MasterStatus owned={owned} workflow={workflow} group={group} lanes={records.lanes} rounds={rounds} named={named} />
         </div>
       ) : null}
       {trackerRows !== null ? (
@@ -222,6 +226,7 @@ function TrackerCardBody({ workflowId, userId, owned, records, trackerRows, runs
           <TrackerRows
             workflowId={workflowId}
             userId={userId}
+            owned={owned}
             rows={trackerRows}
             named={named}
             refinement={refinement}
@@ -237,6 +242,7 @@ function TrackerCardBody({ workflowId, userId, owned, records, trackerRows, runs
           <FallbackMasterRow
             workflowId={workflowId}
             userId={userId}
+            owned={owned}
             round={featuredMaster}
             named={named}
             linked={workflowLinked}
@@ -253,6 +259,7 @@ function TrackerCardBody({ workflowId, userId, owned, records, trackerRows, runs
                 key={round.id}
                 workflowId={workflowId}
                 userId={userId}
+                owned={owned}
                 round={round}
                 named={named}
                 linked={workflowLinked}
@@ -262,7 +269,7 @@ function TrackerCardBody({ workflowId, userId, owned, records, trackerRows, runs
           </div>
         </details>
       ) : null}
-      {group && workflow ? (
+      {owned && group && workflow ? (
         <MasterActions
           workflowId={workflowId}
           userId={userId}
