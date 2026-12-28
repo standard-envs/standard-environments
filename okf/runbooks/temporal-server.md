@@ -217,7 +217,7 @@ On existing hosts the first provision with the expanded Temporal hash restarts t
 proxy, server and UI once because the hash now includes `temporal` and
 `temporal-sql-tool`. The firewall also restarts once to record its first hash.
 
-Pin the new server, CLI or UI in `release.toml` (release at least 14 days old,
+Pin the new server, CLI or UI in `release.toml` (release at least 7 days old,
 sha256 from its checksums file), then `mise run temporal:provision`: it runs
 `update-schema` for both databases before restarting the server. Workflows
 survive the restart; activities in flight retry after their heartbeat timeout.

@@ -9,7 +9,7 @@ updates:
       time: "09:00"
       timezone: "America/New_York"
     cooldown:
-      default-days: 14
+      default-days: 7
     open-pull-requests-limit: 200
 
   # The zero group moves web's, landing's and services/zero's Zero pins in one PR, and its Dockerfile tag
@@ -22,7 +22,7 @@ updates:
       time: "09:00"
       timezone: "America/New_York"
     cooldown:
-      default-days: 14
+      default-days: 7
     groups:
       zero:
         patterns: ["@rocicorp/zero"]
@@ -40,5 +40,5 @@ updates:
       time: "09:00"
       timezone: "America/New_York"
     cooldown:
-      default-days: 14
+      default-days: 7
     open-pull-requests-limit: 200

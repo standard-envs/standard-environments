@@ -12,8 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-PYTHON_COOLDOWN = "2 weeks"
-PNPM_COOLDOWN_MINUTES = 14 * 24 * 60
+PYTHON_COOLDOWN = "1 week"
+PNPM_COOLDOWN_MINUTES = 7 * 24 * 60
 IGNORED_PARTS = {".git", ".next", ".venv", ".worktrees", "node_modules"}
 DEPENDENCY_SECTIONS = ("dependencies", "optionalDependencies", "devDependencies")
 EXACT_PYTHON = re.compile(r"^[A-Za-z0-9_.-]+(?:\[[^]]+\])?==[^,;\s*]+(?:\s*;.+)?$")
@@ -105,7 +105,9 @@ def _check_python(root: Path, errors: list[str]) -> None:
         relative_path = path.relative_to(root)
         uv_config = document.get("tool", {}).get("uv", {})
         if uv_config.get("exclude-newer") != PYTHON_COOLDOWN:
-            errors.append(f'{relative_path}: [tool.uv] exclude-newer must be "2 weeks"')
+            errors.append(
+                f'{relative_path}: [tool.uv] exclude-newer must be "{PYTHON_COOLDOWN}"'
+            )
         for name, cutoff in uv_config.get("exclude-newer-package", {}).items():
             try:
                 parsed = datetime.strptime(cutoff, "%Y-%m-%dT%H:%M:%SZ").replace(
@@ -140,7 +142,10 @@ def _check_node(root: Path, errors: list[str]) -> None:
     workspace = root / "web" / "pnpm-workspace.yaml"
     match = re.search(r"(?m)^minimumReleaseAge:\s*(\d+)\s*$", workspace.read_text())
     if match is None or int(match.group(1)) != PNPM_COOLDOWN_MINUTES:
-        errors.append("web/pnpm-workspace.yaml: minimumReleaseAge must be 20160")
+        errors.append(
+            "web/pnpm-workspace.yaml: minimumReleaseAge must be "
+            f"{PNPM_COOLDOWN_MINUTES}"
+        )
 
     for path in _files(root, "package.json"):
         document = json.loads(path.read_text())
@@ -310,7 +315,7 @@ def main() -> int:
         for error in errors:
             print(error, file=sys.stderr)
         return 1
-    print("dependency policy ok: exact pins, 14-day cooldowns")
+    print("dependency policy ok: exact pins, 7-day cooldowns")
     return 0
 
 

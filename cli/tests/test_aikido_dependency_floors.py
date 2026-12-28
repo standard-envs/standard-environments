@@ -851,7 +851,7 @@ def test_dependabot_moves_both_zero_pins_in_one_pull_request() -> None:
     # No digest check: launcher.ts runs zero-cache from /app/node_modules, installed
     # from this lockfile, so a stale base digest changes only the runtime under it and
     # cannot serve an older sync protocol than the npm pin (review, #1214).
-    assert npm["cooldown"]["default-days"] == 14
+    assert npm["cooldown"]["default-days"] == 7
 
 
 def test_services_zero_runs_the_postgres_driver_zero_pins() -> None:

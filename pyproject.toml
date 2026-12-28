@@ -21,7 +21,7 @@ dependencies = [
 
 [tool.uv]
 package = false
-exclude-newer = "2 weeks"
+exclude-newer = "1 week"
 # No orjson release fixes GHSA-x24x-6cph-g679 (Critical) and three more; ge-core installs
 # `meteorjson[orjson]`, which answers `import orjson` for dspy, langsmith and langgraph-sdk.
 exclude-dependencies = ["orjson"]
