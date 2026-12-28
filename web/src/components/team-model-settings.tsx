@@ -61,8 +61,10 @@ export function collectTeamModelSettings(options: {
   readonly studioBindings: ReadonlyMap<string, BoundModel>;
   readonly actions: TeamModelActions;
   readonly disabled: boolean;
+  /** Aliases another editor on the page already has: a model takes one, or the two overwrite each other's save. */
+  readonly editedElsewhere?: readonly (string | undefined)[];
 }): readonly TeamModelSettingEntry[] {
-  const { teams, judgeBackend, judgeModel, endpoints, studioBindings, actions, disabled } = options;
+  const { teams, judgeBackend, judgeModel, endpoints, studioBindings, actions, disabled, editedElsewhere = [] } = options;
   if (disabled || !endpoints) return [];
   const hasLoad = Boolean(actions.load && actions.unload && actions.loadProgress);
   const byKey = new Map<string, {
@@ -139,7 +141,7 @@ export function collectTeamModelSettings(options: {
   if (judgeBackend && judgeModel) {
     addAlias(judgeModel, "judge");
   }
-  return [...byKey.values()];
+  return [...byKey.values()].filter((entry) => !entry.aliases.some((alias) => editedElsewhere.includes(alias)));
 }
 
 /** Render one shared settings or load editor per selected self-hosted model across seats and judge. */

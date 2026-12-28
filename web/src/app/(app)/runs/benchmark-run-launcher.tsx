@@ -448,7 +448,7 @@ function BenchmarkRunLauncherIntent({
   const teamModels = collectTeamModelSettings({
     teams: lineup.chosen, judgeBackend: lineup.aliases.includes(judge.judgeModel) ? judge.judgeBackend : "",
     judgeModel: judge.judgeModel, endpoints, studioBindings: studioJudgeModels, actions: teamModelActions,
-    disabled: !lineup.aliases.length,
+    disabled: !lineup.aliases.length, editedElsewhere: targets.map((target) => target.providerModelId),
   });
   const reloading = new Set([
     ...activeStudioLoads, ...teamModels.flatMap((entry) => activeTeamLoads.has(entry.key) ? entry.aliases : []),
