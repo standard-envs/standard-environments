@@ -2,17 +2,72 @@
 
 from __future__ import annotations
 
+import json
+import re
 from contextlib import nullcontext
+from typing import Any
 
 import httpx
 import pytest
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from ge_cli import _push, _sandbox, _sandbox_push
 from ge_cli.main import app
 
 DIGEST = "sha256:" + "a" * 64
 IMAGE = f"ghcr.io/example/rex-lane@{DIGEST}"
+ORG = "99999999-9999-4999-8999-999999999999"
+LOCAL = ["local", "--to", "ghcr.io/example/rex-lane:latest"]
+
+
+def _push_cli(
+    monkeypatch: pytest.MonkeyPatch,
+    args: list[str],
+    *,
+    output: str = f"latest: digest: {DIGEST} size: 123",
+    digests: tuple[str, ...] = (IMAGE,),
+    manifest: int = 200,
+    register: Exception | None = None,
+) -> tuple[Result, list[dict]]:
+    """Run `se sandbox push` on fake Docker, registry and API; return what it saved."""
+    saved: list[dict] = []
+
+    def docker(*call: str) -> str:
+        """Push a local amd64 image and report *output* and *digests*."""
+        if call[0] == "push":
+            return output
+        if "--format" in call:
+            return json.dumps(digests)
+        return '[{"Os":"linux","Architecture":"amd64"}]' if call[0] == "image" else ""
+
+    def request(method: str, path: str, **kwargs: Any) -> object:
+        """List no setups, then save or refuse the registration."""
+        if method == "GET":
+            return []
+        if register is not None:
+            raise register
+        saved.append(kwargs["json"])
+        return {"setup_id": "setup", "revision_id": "revision", "number": 1}
+
+    original = httpx.Client
+    monkeypatch.setattr(_sandbox_push, "_docker", docker)
+    monkeypatch.setattr(_sandbox, "request", request)
+    monkeypatch.setattr(_push, "load_login", lambda: object())
+    monkeypatch.setattr(_push, "client", lambda: nullcontext(object()))
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda **kwargs: original(
+            transport=httpx.MockTransport(lambda request: httpx.Response(manifest))
+        ),
+    )
+    command = ["sandbox", "push", *args, "--name", "rex-lane", "--size", "small"]
+    return CliRunner().invoke(app, command), saved
+
+
+def _retries(result: Result) -> list[str]:
+    """Every registration command the CLI told the user to run."""
+    return re.findall(r"se sandbox push .*", result.stderr)
 
 
 def test_register_published_public_image(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,29 +128,26 @@ def test_register_published_public_image(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "Build this setup before launching" in result.stdout
 
 
-def test_push_checks_platform_and_records_docker_digest(
+def test_push_tags_the_local_image_and_captures_the_digest(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An amd64 image is tagged, pushed and pinned to Docker's matching digest."""
+    """An amd64 image is tagged and pushed, and Docker's digest is returned."""
     calls: list[tuple[str, ...]] = []
 
     def docker(*args: str) -> str:
         """Answer each Docker invocation as a local amd64 image."""
         calls.append(args)
-        if args == ("image", "inspect", "local:latest"):
-            return '[{"Os":"linux","Architecture":"amd64"}]'
         if args[0] == "push":
             return f"latest: digest: {DIGEST} size: 123"
-        if args[:2] == ("image", "inspect"):
-            return f'["{IMAGE}"]'
-        return ""
+        return '[{"Os":"linux","Architecture":"amd64"}]'
 
     monkeypatch.setattr(_sandbox_push, "_docker", docker)
     assert (
         _sandbox_push._publish("local:latest", "ghcr.io/example/rex-lane:latest")
-        == IMAGE
+        == DIGEST
     )
-    assert calls[1:3] == [
+    assert calls == [
+        ("image", "inspect", "local:latest"),
         ("tag", "local:latest", "ghcr.io/example/rex-lane:latest"),
         ("push", "ghcr.io/example/rex-lane:latest"),
     ]
@@ -116,28 +168,111 @@ def test_wrong_platform_never_pushes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert calls == [("image", "inspect", "local")]
 
 
-def test_push_requires_digest_for_target_repository(
+def test_push_ignores_digests_of_other_repositories(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An identical digest on another repository cannot validate the target."""
-
-    def docker(*args: str) -> str:
-        """Supply a matching digest under the wrong repository."""
-        if args == ("image", "inspect", "local"):
-            return '[{"Os":"linux","Architecture":"amd64"}]'
-        if args[0] == "push":
-            return f"digest: {DIGEST}"
-        if args[:2] == ("image", "inspect"):
-            return f'["ghcr.io/example/other@{DIGEST}"]'
-        return ""
-
-    monkeypatch.setattr(_sandbox_push, "_docker", docker)
-    with pytest.raises(_push.PushRefused, match="repository digests"):
-        _sandbox_push._publish("local", "ghcr.io/example/rex-lane:latest")
+    """A Docker reference we cannot parse does not hide the pushed one."""
+    other = f"[2001:db8::1]:5000/example/other@{DIGEST}"
+    result, saved = _push_cli(monkeypatch, LOCAL, digests=(other, IMAGE))
+    assert result.exit_code == 0, result.output
+    assert [body["image"] for body in saved] == [IMAGE]
 
 
-def test_anonymous_bearer_and_denial(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A Bearer challenge is exchanged; denied pulls give a digest retry."""
+@pytest.mark.parametrize(
+    "digests",
+    [
+        (f"ghcr.io/example/other@{DIGEST}",),
+        ("ghcr.io/example/rex-lane@sha256:" + "b" * 64,),
+        (f"[2001:db8::1]:5000/example/rex-lane@{DIGEST}",),
+        (),
+    ],
+)
+def test_push_requires_the_target_repository_and_digest(
+    monkeypatch: pytest.MonkeyPatch, digests: tuple[str, ...]
+) -> None:
+    """Without the pushed digest nothing is saved, and the push is not lost."""
+    result, saved = _push_cli(monkeypatch, LOCAL, digests=digests)
+    assert result.exit_code == 2
+    assert "do not contain the pushed digest" in result.stderr
+    assert "Image was pushed" in result.stderr
+    assert _retries(result) == [
+        f"se sandbox push --published {IMAGE} --name rex-lane --size small"
+    ]
+    assert saved == []
+
+
+def test_push_without_a_reported_digest_names_the_missing_part(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A push that prints no digest says so and leaves only the digest to fill in."""
+    result, saved = _push_cli(monkeypatch, LOCAL, output="latest: pushed")
+    assert result.exit_code == 2
+    assert "Image was pushed" in result.stderr
+    assert "Docker did not report" in result.stderr
+    assert _retries(result) == [
+        "se sandbox push --published ghcr.io/example/rex-lane@sha256:DIGEST"
+        " --name rex-lane --size small"
+    ]
+    assert saved == []
+
+
+@pytest.mark.parametrize("status", [401, 403])
+@pytest.mark.parametrize(
+    ("source", "pushed"), [(LOCAL, True), (["--published", IMAGE], False)]
+)
+def test_denied_anonymous_pull_gives_one_retry_with_a_credential(
+    monkeypatch: pytest.MonkeyPatch, status: int, source: list[str], pushed: bool
+) -> None:
+    """The only retry adds a credential, and claims a push only after one."""
+    result, saved = _push_cli(
+        monkeypatch, [*source, "--org", ORG, "--json"], manifest=status
+    )
+    assert result.exit_code == 2
+    assert "not anonymously readable" in result.stderr
+    assert "sandbox secret set-registry" in result.stderr
+    assert _retries(result) == [
+        f"se sandbox push --published {IMAGE} --name rex-lane --size small"
+        f" --org {ORG} --registry-secret NAME --json"
+    ]
+    assert ("Image was pushed" in result.stderr) is pushed
+    assert saved == []
+
+
+def test_denied_registry_with_a_port_is_not_offered_a_credential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A credential cannot cover a port, so the retry does not name one."""
+    image = f"registry.example:5000/rex-lane@{DIGEST}"
+    result, saved = _push_cli(
+        monkeypatch,
+        ["local", "--to", "registry.example:5000/rex-lane:latest"],
+        digests=(image,),
+        manifest=401,
+    )
+    assert result.exit_code == 2
+    assert "without a port" in result.stderr
+    assert _retries(result) == [
+        f"se sandbox push --published {image} --name rex-lane --size small"
+    ]
+    assert saved == []
+
+
+def test_published_failure_other_than_denial_claims_no_push(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The user's own `--published` command needs no retry when a check fails."""
+    result, saved = _push_cli(monkeypatch, ["--published", IMAGE], manifest=503)
+    assert result.exit_code == 2
+    assert "HTTP 503" in result.stderr
+    assert "Image was pushed" not in result.stderr
+    assert _retries(result) == []
+    assert saved == []
+
+
+def test_anonymous_check_exchanges_a_bearer_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Bearer challenge is exchanged for an anonymous token."""
     seen: list[tuple[str, str | None]] = []
 
     def registry(request: httpx.Request) -> httpx.Response:
@@ -161,20 +296,8 @@ def test_anonymous_bearer_and_denial(monkeypatch: pytest.MonkeyPatch) -> None:
         "Client",
         lambda **kwargs: original(transport=httpx.MockTransport(registry)),
     )
-    _sandbox_push._anonymous("ghcr.io", "example/rex-lane", DIGEST, IMAGE)
+    _sandbox_push._anonymous("ghcr.io", "example/rex-lane", DIGEST)
     assert seen == [("HEAD", None), ("GET", None), ("HEAD", "Bearer anonymous-token")]
-
-    monkeypatch.setattr(
-        httpx,
-        "Client",
-        lambda **kwargs: original(
-            transport=httpx.MockTransport(lambda request: httpx.Response(403))
-        ),
-    )
-    with pytest.raises(
-        _push.PushRefused, match="--published .* --registry-secret NAME"
-    ):
-        _sandbox_push._anonymous("ghcr.io", "example/rex-lane", DIGEST, IMAGE)
 
 
 def test_update_preserves_size_and_sends_revision(
@@ -331,36 +454,28 @@ def test_private_registry_with_port_is_refused(monkeypatch: pytest.MonkeyPatch) 
         )
 
 
-def test_registration_failure_keeps_pushed_digest_for_retry(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (_sandbox.Refused("setup conflict", 409), 2),
+        (_sandbox.CreditRefused("no credit", 402), 3),
+        (httpx.ConnectError("connection lost"), 2),
+    ],
+)
+def test_registration_failure_keeps_the_supplied_flags(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, code: int
 ) -> None:
-    """A failed save reports a copyable published-digest retry."""
-
-    def request(method: str, path: str, **kwargs: object) -> object:
-        """Return no setup, then refuse the registration."""
-        if method == "GET":
-            return []
-        raise _sandbox.Refused("setup conflict", 409)
-
-    monkeypatch.setattr(_sandbox, "request", request)
-    monkeypatch.setattr(_push, "load_login", lambda: object())
-    monkeypatch.setattr(_push, "client", lambda: nullcontext(object()))
-    monkeypatch.setattr(_sandbox_push, "_publish", lambda *args: IMAGE)
-    monkeypatch.setattr(_sandbox_push, "_anonymous", lambda *args: None)
-    result = CliRunner().invoke(
-        app,
-        [
-            "sandbox",
-            "push",
-            "local",
-            "--to",
-            "ghcr.io/example/rex-lane:latest",
-            "--name",
-            "rex-lane",
-            "--size",
-            "small",
-        ],
+    """A failed save prints a retry with the same flags and the server's reason."""
+    monkeypatch.setattr(_sandbox_push, "_credential", lambda *args, **kwargs: None)
+    result, _ = _push_cli(
+        monkeypatch,
+        [*LOCAL, "--org", ORG, "--registry-secret", "PULL"],
+        register=error,
     )
-    assert result.exit_code == 2
-    assert f"--published {IMAGE} --name rex-lane --size small" in result.stderr
-    assert "setup conflict" in result.stderr
+    assert result.exit_code == code
+    assert "Image was pushed" in result.stderr
+    assert _retries(result) == [
+        f"se sandbox push --published {IMAGE} --name rex-lane --size small"
+        f" --org {ORG} --registry-secret PULL"
+    ]
+    assert str(error) in result.stderr

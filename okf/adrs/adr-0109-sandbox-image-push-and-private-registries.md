@@ -59,10 +59,10 @@ Sandbox builder VMs run `docker build --pull` with no registry credentials, so `
    `POST /sandbox-setups/from-image` accepts `{name, image, size?, organization_id?, expected_revision_id?, registry_secret?}` (`extra="forbid"`), validates that `image` fits one `FROM` line, and verifies any `registry_secret` exists as a `kind = "registry"` secret whose pinned `hosts` contain the normalized image registry host.
    Updating an existing setup preserves manifest fields outside `Dockerfile`, optional `size`, and `registry_secret`, returning `409` for repo/multi-file setups or `expected_revision_id` mismatches.
 
-5. **CLI push and registry secret commands with separate paid Build (PR 5, target design).**
+5. **CLI push and registry secret commands with separate paid Build (PR 5, implemented here).**
    `se sandbox push` checks the local image is `linux/amd64`, pushes via the user's local Docker login, pins the canonical `repo@sha256:<64-hex>` digest, and registers the setup through `POST /sandbox-setups/from-image`.
-   When `--registry-secret` is omitted, it performs an anonymous OCI v2 manifest `HEAD` check (handling anonymous Bearer token exchange) and refuses registration on `401`/`403` with `--published <digest> --registry-secret <NAME>` retry instructions.
-   `--published` retries registration without re-pushing image layers, and `se sandbox secret set-registry` stores credentials from stdin or a hidden prompt without echoing them.
+   When `--registry-secret` is omitted, it performs an anonymous OCI v2 manifest `HEAD` check (handling anonymous Bearer token exchange) and refuses registration on `401`/`403` with `--published <digest> --registry-secret <NAME>` retry instructions, or, for a registry host with a port, a request to allow anonymous pulls.
+   A failed digest check, anonymous check or registration after the push prints one `--published` command that retries registration without re-pushing image layers, and `se sandbox secret set-registry` stores credentials from stdin or a hidden prompt without echoing them.
    The paid Build step stays separate by default; `se sandbox push` instructs the user to build the setup before launching.
 
 ## Alternatives considered

@@ -16,6 +16,7 @@ import typer
 from ge_cli import COMMAND, _push, _sandbox
 
 _DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+# `_` is in this class too, so `my_image` and `a__b` are accepted.
 _REFERENCE = re.compile(r"[a-z0-9][a-z0-9._:/-]*")
 _ACCEPT = ", ".join(
     (
@@ -25,6 +26,10 @@ _ACCEPT = ", ".join(
         "application/vnd.docker.distribution.manifest.list.v2+json",
     )
 )
+
+
+class _AnonymousDenied(_push.PushRefused):
+    """The registry refused an anonymous pull that a credential could allow."""
 
 
 def _repository(reference: str) -> tuple[str, str, str]:
@@ -89,8 +94,8 @@ def _docker(*args: str) -> str:
     return done.stdout
 
 
-def _publish(local: str, target: str) -> str:
-    """Push an amd64 image and pin the digest Docker reports for its repository."""
+def _publish(local: str, target: str) -> str | None:
+    """Push an amd64 image and return the digest Docker reports, if it does."""
     inspect = json.loads(_docker("image", "inspect", local))
     if (
         not inspect
@@ -98,30 +103,30 @@ def _publish(local: str, target: str) -> str:
         or inspect[0].get("Architecture") != "amd64"
     ):
         raise _push.PushRefused("The local image must be linux/amd64.")
-    repository = (
-        target.rsplit(":", 1)[0] if ":" in target.rsplit("/", 1)[-1] else target
-    )
-    canonical, _, _ = _repository(repository)
     _docker("tag", local, target)
     output = _docker("push", target)
     matches = re.findall(r"\bdigest:\s*(sha256:[0-9a-f]{64})\b", output)
-    if not matches:
-        raise _push.PushRefused("Docker did not report a pushed digest.")
-    digest = matches[-1]
-    digests = (
-        json.loads(
-            _docker("image", "inspect", "--format", "{{json .RepoDigests}}", target)
-        )
-        or []
-    )
-    if not any(_published(item)[0] == f"{canonical}@{digest}" for item in digests):
+    return matches[-1] if matches else None
+
+
+def _pins(entry: str, image: str) -> bool:
+    """Whether a Docker repository digest is *image*; one we cannot parse is not."""
+    try:
+        return _published(entry)[0] == image
+    except _push.PushRefused:
+        return False
+
+
+def _check_pushed(target: str, image: str) -> None:
+    """Refuse unless Docker records the pushed digest under the target repository."""
+    output = _docker("image", "inspect", "--format", "{{json .RepoDigests}}", target)
+    if not any(_pins(entry, image) for entry in json.loads(output) or []):
         raise _push.PushRefused(
             "Docker's repository digests do not contain the pushed digest."
         )
-    return f"{canonical}@{digest}"
 
 
-def _anonymous(server: str, path: str, digest: str, image: str) -> None:
+def _anonymous(server: str, path: str, digest: str) -> None:
     """Verify an OCI manifest is anonymously readable, including Bearer challenges."""
     url = f"https://{server}/v2/{path}/manifests/{digest}"
     with httpx.Client(follow_redirects=True) as client:
@@ -146,10 +151,14 @@ def _anonymous(server: str, path: str, digest: str, image: str) -> None:
             else:
                 response = token_response
         if response.status_code in (401, 403):
-            raise _push.PushRefused(
+            if urlsplit(f"//{server}").port is not None:
+                raise _push.PushRefused(
+                    "The image is not anonymously readable, and registry credentials "
+                    "require a host without a port. Allow anonymous pulls first."
+                )
+            raise _AnonymousDenied(
                 "The image is not anonymously readable. Save a pull credential with "
-                f"`{COMMAND} sandbox secret set-registry`, then retry with "
-                f"--published {image} --registry-secret NAME."
+                f"`{COMMAND} sandbox secret set-registry` first."
             )
         if not response.is_success:
             raise _push.PushRefused(
@@ -198,6 +207,29 @@ def _credential(
             raise _push.PushRefused("Nothing was registered.")
 
 
+def _retry(
+    image: str,
+    name: str,
+    *,
+    size: str | None,
+    org: str | None,
+    registry_secret: str | None,
+    as_json: bool,
+) -> str:
+    """The command that registers *image* without pushing it again."""
+    command = [COMMAND, "sandbox", "push", "--published", image, "--name", name]
+    for flag, value in (
+        ("--size", size),
+        ("--org", org),
+        ("--registry-secret", registry_secret),
+    ):
+        if value:
+            command.extend((flag, value))
+    if as_json:
+        command.append("--json")
+    return shlex.join(command)
+
+
 def push(
     name: Annotated[str, typer.Option("--name", help="Setup name.")],
     local_image: Annotated[
@@ -231,9 +263,8 @@ def push(
             image, server, path, digest = _published(published)
         else:
             assert to is not None
-            repository = to.rsplit(":", 1)[0] if ":" in to.rsplit("/", 1)[-1] else to
-            _, server, path = _repository(repository)
-            image = digest = ""
+            tagless = to.rsplit(":", 1)[0] if ":" in to.rsplit("/", 1)[-1] else to
+            repository, server, path = _repository(tagless)
         login = _push.load_login()
         with _push.client() as client:
             rows = _sandbox.request(
@@ -256,10 +287,20 @@ def push(
                 )
             if published is None:
                 assert local_image is not None and to is not None
-                image, server, path, digest = _published(_publish(local_image, to))
+                digest = _publish(local_image, to) or ""
+                image = f"{repository}@{digest or 'sha256:DIGEST'}"
+            # The image is in the registry from here, so every failure says how to
+            # register it without another push.
             try:
+                if to is not None:
+                    if not digest:
+                        raise _push.PushRefused(
+                            "Docker did not report the pushed digest. Find it in the "
+                            "registry and use it in place of DIGEST."
+                        )
+                    _check_pushed(to, image)
                 if not registry_secret:
-                    _anonymous(server, path, digest, image)
+                    _anonymous(server, path, digest)
                 body: dict[str, Any] = {
                     "name": name,
                     "image": image,
@@ -278,27 +319,20 @@ def push(
                     client=client,
                     json=body,
                 )
-            except (ValueError, OSError, httpx.HTTPError):
-                if published is None:
-                    retry = [
-                        COMMAND,
-                        "sandbox",
-                        "push",
-                        "--published",
+            except (ValueError, OSError, httpx.HTTPError) as exc:
+                denied = isinstance(exc, _AnonymousDenied)
+                if published is None or denied:
+                    retry = _retry(
                         image,
-                        "--name",
                         name,
-                    ]
-                    if size:
-                        retry.extend(("--size", size))
-                    if organization:
-                        retry.extend(("--org", organization))
-                    if registry_secret:
-                        retry.extend(("--registry-secret", registry_secret))
-                    typer.echo(
-                        f"Image was pushed; retry registration: {shlex.join(retry)}",
-                        err=True,
+                        size=size,
+                        org=organization,
+                        registry_secret="NAME" if denied else registry_secret,
+                        as_json=as_json,
                     )
+                    lead = "Image was pushed; retry" if published is None else "Retry"
+                    how = " with a pull credential" if denied else ""
+                    typer.echo(f"{lead} registration{how}: {retry}", err=True)
                 raise
         if as_json:
             typer.echo(json.dumps({**result, "image": image}, indent=2))

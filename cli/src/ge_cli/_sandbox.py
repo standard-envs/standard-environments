@@ -2192,6 +2192,8 @@ def secret_set_registry(
                 body: dict[str, Any] = {}
             else:
                 method, path, action = "POST", "/sandbox-secrets", "saved"
+                # The server owns the host rule: it answers a port with 422 and
+                # saves nothing, so this never prints `saved` for one.
                 body = {
                     "name": name,
                     "kind": "registry",
