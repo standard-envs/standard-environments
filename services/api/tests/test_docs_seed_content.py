@@ -808,7 +808,7 @@ def test_cli_guide_covers_sandbox_settings_and_has_a_valid_example() -> None:
     example = _text(_block("cli", "cli-sandbox-example"))
     section = read_sandbox(example.encode())
     assert section is not None
-    assert section.dockerfile == "Dockerfile" and section.disk_gb == 50
+    assert section.dockerfile == "Dockerfile" and section.disk_gb == 30
     for name, value in section.model_dump().items():
         assert re.search(rf"\b{name}\b", text), name
         if isinstance(value, dict):

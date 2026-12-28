@@ -240,13 +240,14 @@ its `stop` command. Ctrl-C during the start
 or follow says what may be running, prints the row under `--json`, and exits 130;
 once the start is answered it names the `stop` command.
 
-Set `name` and `size`. The disk default and minimum are 50 GB for `micro`,
-`small` and `medium`, or 100 GB for `large` and `xl`. The default Dockerfile
-is `Dockerfile`, `stop_after` defaults to `1h` and `privileged` defaults to
-`true`. `on_timeout` takes `stop` or `delete` and has no default here. Unset, it
-is left out of the dumped table that a server stores, so a reader without the
-key still reads that revision; such a reader refuses a file or a page save that
-names it. A blank start command opens an idle shell and skips the image's CMD.
+Set `name` and `size`. The disk default and minimum are 20 GB for `micro`,
+30 GB for `small`, 40 GB for `medium`, 50 GB for `large` and 100 GB for
+`xl`. The default Dockerfile is `Dockerfile`, `stop_after` defaults to `1h` and
+`privileged` defaults to `true`. `on_timeout` takes `stop` or `delete` and has
+no default here. Unset, it is left out of the dumped table that a server stores,
+so a reader without the key still reads that revision; such a reader refuses a
+file or a page save that names it. A blank start command opens an idle shell
+and skips the image's CMD.
 Write `{name}`, `{repo}`, `{branch}` and `{prompt}` bare in the start command.
 The renderer quotes their environment references and supplies `SE_PROMPT`
 only when the command requests it. Keep secret values out of the file.

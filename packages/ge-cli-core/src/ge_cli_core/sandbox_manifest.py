@@ -21,7 +21,7 @@ from pydantic import (
 from ge_cli_core.repo_manifest import MAX_MANIFEST_BYTES, relative_repo_path
 from ge_cli_core.secret_scan import DEFAULT_KEY_PREFIX, platform_key, scan_file
 
-_DISKS = {"micro": 50, "small": 50, "medium": 50, "large": 100, "xl": 100}
+_DISKS = {"micro": 20, "small": 30, "medium": 40, "large": 50, "xl": 100}
 _REFERENCE = re.compile(r"(?<!\$)\{(\w+)\}")
 _VARIABLES = {key: "SE_" + key.upper() for key in ("name", "repo", "branch", "prompt")}
 _PLATFORM = platform_key(DEFAULT_KEY_PREFIX)

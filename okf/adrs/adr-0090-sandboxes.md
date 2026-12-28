@@ -56,12 +56,16 @@ and private registry pull design.
 Docker's normal limits. The choice is fixed for the life of the sandbox. No wall between
 customers rests on it, because each sandbox has its own machine.
 
+Each size sets a minimum disk: 20 GB for `micro`, 30 GB for `small`, 40 GB for
+`medium`, 50 GB for `large` and 100 GB for `xl`. `disk_gb` can raise that floor, never
+lower it.
+
 ```toml
 [sandbox]
 name = "my-team"
 dockerfile = "path/to/Dockerfile"
 size = "large"                # micro | small | medium | large | xl
-disk_gb = 100
+disk_gb = 50
 stop_after = "24h"            # default "1h"
 repo = "owner/name"           # optional: the repository the sandbox clones
 branch = "main"               # optional
