@@ -12,6 +12,8 @@ export interface RoleAgent {
   readonly cli: string;
   readonly model: string | null;
   readonly effort: string;
+  /** A credential picked with this model, separate from a manual role choice. */
+  readonly credentialId?: string;
 }
 
 /** What one role can sign in with, and what it uses when nothing is picked for this eval. */
@@ -57,7 +59,7 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
   userId: string;
   setting: RefinementSetting;
   agent: RoleAgent;
-  onAgent: (agent: RoleAgent, credentialId?: string) => void;
+  onAgent: (agent: RoleAgent) => void;
   /** Another CLI was chosen, which brings its own model. */
   onCli: (cli: string) => void;
   signIn: SignIn | null;
@@ -81,7 +83,9 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
             userId={userId} cli={agent.cli} credentials={signIn?.offered} active={picked || signIn?.active}
             models={setting.choices.find((choice) => choice.value === agent.cli)?.models ?? []}
             model={agent.model} effort={agent.effort} defaultEffort="CLI's default"
-            onModel={(model, levels, id) => onAgent({ ...agent, model, effort: levels.includes(agent.effort) ? agent.effort : "" }, id)}
+            onModel={(model, levels, credentialId) => onAgent({
+              ...agent, model, credentialId, effort: levels.includes(agent.effort) ? agent.effort : "",
+            })}
             onEffort={(effort) => onAgent({ ...agent, effort })}
           >
             {(model, effort) => <div className="flex min-w-0 flex-wrap items-start gap-2"><div className="min-w-0 flex-1">{model}</div>{effort}</div>}

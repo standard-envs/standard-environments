@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { key, offerModels } from "@/components/loop-model-combobox.test-support";
+import { key, login, offerModels } from "@/components/loop-model-combobox.test-support";
 import * as analysesApi from "@/data/analyses-client";
 import { refinementKeys } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
@@ -268,6 +268,30 @@ it("pairs a gateway model and key for the builder and the matching solver", asyn
   fireEvent.click(await startButton());
   const pick = { cli: "codex", model: "deepseek-v4-pro", effort: "", credential_id: key.credential_id };
   await waitFor(() => expect(made.sent[0]?.roles).toMatchObject({ builder: pick, solver: pick }));
+});
+
+it.each([false, true])("drops the previous model's key on a built-in pick and restores a manual sign-in (%s)", async (manual) => {
+  const made = app();
+  made.keys = { ...KEYS, clis: [offerModels(), KEYS.clis[1]] };
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  const builder = part("Builder");
+  const signIn = builder.getByLabelText("Sign-in or key");
+  if (manual) fireEvent.change(signIn, { target: { value: login.credential_id } });
+  fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.click(await builder.findByRole("option", { name: "deepseek-v4-pro" }));
+  fireEvent.change(builder.getByLabelText("Effort"), { target: { value: "low" } });
+  expect(signIn).toHaveValue(key.credential_id);
+  fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.click(builder.getByRole("option", { name: "made-up-codex" }));
+  expect(signIn).toHaveValue(manual ? login.credential_id : "");
+  fireEvent.click(await startButton());
+  const pick = { cli: "codex", model: "made-up-codex", effort: "low", ...(manual ? { credential_id: login.credential_id } : {}) };
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  const roles = made.sent[0].roles as Record<string, unknown>;
+  expect(roles.builder).toEqual(pick);
+  expect(roles.solver).toEqual(pick);
 });
 
 it("sends what the form shows: no sign-in unless one is picked, the solver as the builder", async () => {

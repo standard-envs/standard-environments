@@ -445,8 +445,9 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
       (choice) => choice.value !== effectiveCli && (choice.models ?? []).some((each) => each.value === rawEffectiveModel),
     );
     if (inCurrent || !inOther || !modelRecord.instead) return;
+    // An explicit cross-provider pick has no substitution. A replacement outside this list still needs the first model.
     const replacement =
-      modelRecord.instead && listed.some((each) => each.value === modelRecord.instead)
+      listed.some((each) => each.value === modelRecord.instead)
         ? modelRecord.instead
         : (listed[0]?.value ?? "");
     const takes = effortsOf(cliRecord, effectiveCli, replacement);
@@ -523,6 +524,8 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
       entries = [["model", nextModel], ["effort", nextEffort]];
     }
     const cli = appCli(effectiveCli);
+    // A credential group is an explicit choice at this level, even if both roles inherited that key.
+    // Save the model first so a refused model cannot move either role to a different account.
     if (credentialId && cli && !split) {
       for (const { role } of roles) entries.push([role, { cli, lane: lane ?? "", credential_id: credentialId }]);
     }

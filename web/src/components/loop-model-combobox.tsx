@@ -85,6 +85,7 @@ function CredentialModels({ props, harness, credentials }: {
   const keys = credentials.filter((each) => each.kind === "api_key" && each.provider !== "openrouter");
   const prefix = ["loop-models", props.userId];
   useLiveSubjects([liveSubject.credentials(props.userId), liveSubject.listings(props.userId), liveSubject.platformModels], prefix);
+  // The tab shares account reads across roles. Saved efforts and split warnings need them before the menu opens.
   const reads = useQueries({
     queries: keys.map(({ credential_id }) => ({
       queryKey: [...prefix, credential_id],
@@ -258,6 +259,7 @@ function Picker({ props, groups, failed }: { props: PickerProps; groups: Group[]
 
 /** Mount credential reads only for a known CLI with an owner's offers. */
 export function LoopModelCombobox(props: PickerProps) {
+  // Parents wait for the initial credential read. Dropping the last offer also drops its cached selection here.
   const harness = appCli(props.cli);
   return harness && props.credentials?.length
     ? <CredentialModels props={props} harness={harness} credentials={props.credentials} />

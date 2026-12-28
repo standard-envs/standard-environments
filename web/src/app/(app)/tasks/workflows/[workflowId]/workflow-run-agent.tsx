@@ -29,6 +29,7 @@ function RunModel({ userId, workflowId, lane, cli, pick, setPick, modelLabel, ef
   if (!isFetched) return <span role="status" className="text-xs text-faint">Loading models…</span>;
   const { offered, active } = roleCredential(data, "workflow-refinement", "builder", cli.value, lane);
   const planner = roleCredential(data, "workflow-refinement", "planner", cli.value, lane);
+  // Refine accepts no credential override. Admission checks the saved keys, which may also list this model.
   const other = pick.credentialId && (pick.credentialId !== active || pick.credentialId !== planner.active);
   return (
     <LoopModelCombobox

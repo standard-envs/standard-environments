@@ -430,7 +430,8 @@ another: every job's machine runs as the same Google account.
     stops the remaining writes in that batch. Distinct saved role choices, including
     inherited ones, stay in place. The picker warns when a complete role list lacks
     the model. Refine keeps the saved credentials. An eval pairs the selected
-    credential with the model for that role in the form.
+    credential with the model for that role in the form. A built-in or custom model
+    drops the pair and restores the role's manual choice or fallback.
 
     The settings page shows the choice under the agent, for the CLI that level's agent runs.
     Where neither level has saved an agent, it shows the one picked under Settings, Plugins.

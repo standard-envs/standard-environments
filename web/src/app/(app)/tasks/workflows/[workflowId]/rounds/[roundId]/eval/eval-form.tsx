@@ -320,13 +320,13 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
       /** A pick kept in the tab, unless it is no longer one of the sign-ins offered. */
       const still = (id = "") => (signIn && !signIn.offered.some((each) => each.credential_id === id) ? "" : id);
-      let credential = still(kept.picks[key]);
+      let credential = still(agent.credentialId ?? kept.picks[key]);
       if (same) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
         const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
         const saved = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
-        credential = still(kept.picks[`builder ${agent.cli}`]) || saved;
+        credential = still(agent.credentialId ?? kept.picks[`builder ${agent.cli}`]) || saved;
       }
       return { role, sameable, same, agent, key, signIn, credential };
     });
@@ -473,14 +473,14 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
                   userId={userId}
                   setting={setupOf(role, agentSetting)}
                   agent={agent}
-                  onAgent={(next, id) => change({
-                    agents: { ...kept.agents, [role.role]: next },
-                    ...(id ? { picks: { ...kept.picks, [key]: id } } : {}),
-                  })}
+                  onAgent={(next) => change({ agents: { ...kept.agents, [role.role]: next } })}
                   onCli={(cli) => change({ agents: { ...kept.agents, [role.role]: onCli(role, cli) } })}
                   signIn={signIn}
                   picked={credential}
-                  onPick={(id) => change({ picks: { ...kept.picks, [key]: id } })}
+                  onPick={(id) => change({
+                    picks: { ...kept.picks, [key]: id },
+                    ...(agent.credentialId ? { agents: { ...kept.agents, [role.role]: { ...agent, credentialId: undefined } } } : {}),
+                  })}
                   help={role.role === "judge" ? JUDGE_HELP : undefined}
                 />
               )}
