@@ -161,6 +161,7 @@ async def ingest_response(
 ) -> BundleIngestResponse:
     """What an ingest answers with, for an upload of either shape."""
     task = await task_read(session, result.task, principal=principal)
+    task_id = result.task.task_id
     # Commit first: a failed sheet query would turn the request's commit into rollback.
     await session.commit()
     return BundleIngestResponse(
@@ -171,7 +172,11 @@ async def ingest_response(
         created=result.created,
         validity_gate=ValidityGateRead.model_validate(result.gate),
         start_sheet=await stored_start_sheet(
-            session, principal.user_id, storage, result.archive_digest
+            session,
+            principal.user_id,
+            storage,
+            result.archive_digest,
+            task_id=task_id,
         ),
     )
 
@@ -192,7 +197,7 @@ async def unsent_start_sheet(
     of it: nothing is written to disk or to the bucket."""
     with ingest_refusals():
         body = _bundle_part(request, max_bytes=MAX_BUNDLE_BYTES)
-        lines, unread = await unsent_sheet(session, principal.user_id, body)
+        lines, unread = await unsent_sheet(session, principal, body)
     return StartSheetRead(lines=lines, unread=unread)
 
 

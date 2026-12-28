@@ -454,7 +454,15 @@ add form explains when a task can use the token.
 
 On Docker, GKE and GCP Batch, the worker checks required names left after
 launcher overrides against the [raw judge rule](../adrs/adr-0066-grader-credential-boundary.md).
-A refusal stops the launch before the token read or usage stamp.
+A refusal stops the launch before the token read or usage stamp. Stored Start
+Sheets (`GET /tasks/{task_id}/start-sheet`, upload `ingest_response`) run the
+same `raw_judge_credential_admitted_for_job` check, and pre-upload Start Sheet
+previews (`POST /bundles/start-sheet`) check `contributor_authored_lineage`
+against the newest stored `Task.forked_from_digest` for the qualified
+`(org, name)` (across all contributors for admins; filtered to
+`Task.contributor_id == user_id` for non-admins so another user's private fork
+is not revealed), returning `TASK_SECRET_REFUSAL` as the `Missing` fix with
+zero credential lookups.
 
 `resolve_task_secrets` reads the submitter's live, runnable rows of the registry's
 kinds and picks the default or the only one (`task_secret_choice`, which reads no

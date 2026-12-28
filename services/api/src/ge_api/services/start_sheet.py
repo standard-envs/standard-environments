@@ -13,13 +13,17 @@ import tomllib
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
+from uuid import UUID
 
+import sqlalchemy as sa
 from harbor.models.task.config import ArtifactConfig, TaskConfig
 from harbor.utils.env import get_required_host_vars
 from harbor.utils.env import is_sensitive_env_key as sensitive
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import Task
+from ge_api.db.tables.jobs import HARBOR_RUN_KIND
 from ge_api.schemas import StartLine
 from ge_api.services.bundle_stream import store_streamed_bundle
 from ge_api.services.credentials import (
@@ -29,6 +33,11 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.image_bindings import registry_image_map
 from ge_api.services.jobs import JobSubmissionRefused
+from ge_api.services.owner_trust import (
+    TASK_SECRET_REFUSAL,
+    contributor_authored_lineage,
+    raw_judge_credential_admitted_for_job,
+)
 from ge_api.services.sandbox import (
     GCPBATCH,
     _admission_images,
@@ -67,7 +76,9 @@ from ge_core.harbor.task_env import (
 )
 from ge_core.harbor.team_contract import authored_workflow
 from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_core.models.task_secrets import TaskSecretProvider, provider_for_env
+from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.task_resources import compose_demand, service_limits
 from ge_core.task_tree import (
@@ -112,15 +123,22 @@ class _Files:
     grader: list[StartLine]
     #: None when task.toml could not be read, so nothing is said about keys.
     tables: _Tables | None
+    #: Qualified `(org, name)` from `task.toml`, or None when absent or invalid.
+    task_identity: tuple[str, str] | None = None
 
 
 async def stored_start_sheet(
-    session: AsyncSession, user_id: str, storage: ObjectStorage, archive_digest: str
+    session: AsyncSession,
+    user_id: str,
+    storage: ObjectStorage,
+    archive_digest: str,
+    *,
+    task_id: UUID,
 ) -> list[StartLine]:
     """The sheet of a stored task for one reader; a sheet that fails is one line."""
     try:
         async with admission_view(storage, archive_digest) as root:
-            return await start_sheet(session, user_id, root)
+            return await start_sheet(session, user_id, root, task_id=task_id)
     except LegacyTarballBundle:
         text = "This version is stored as one archive, so its files cannot be read."
         return [_line(CONTAINERS, text)]
@@ -161,7 +179,7 @@ class _Held:
 
 
 async def unsent_sheet(
-    session: AsyncSession, user_id: str, body: AsyncIterator[bytes]
+    session: AsyncSession, principal: Principal, body: AsyncIterator[bytes]
 ) -> tuple[list[StartLine], list[str]]:
     """The sheet of a `.tar.gz` that is not uploaded, under an upload's own limits and
     path checks, and the files a stored copy's sheet reads that came empty."""
@@ -178,7 +196,16 @@ async def unsent_sheet(
         root = ManifestPath(ManifestTree(sent.entries, files), "")
         named = await asyncio.to_thread(named_files, files)
         empty = sorted(name for name in named if files.get(name) == b"")
-        return await start_sheet(session, user_id, root, uploader_id=user_id), empty
+        return (
+            await start_sheet(
+                session,
+                principal.user_id,
+                root,
+                uploader_id=principal.user_id,
+                is_admin=principal.is_admin,
+            ),
+            empty,
+        )
     except Exception as exc:
         return _unread(type(exc).__name__), []
 
@@ -196,6 +223,8 @@ async def start_sheet(
     root: TaskPath,
     *,
     uploader_id: str | None = None,
+    task_id: UUID | None = None,
+    is_admin: bool = False,
 ) -> list[StartLine]:
     """The sheet of the task at *root*; key state is *user_id*'s own."""
     files = await asyncio.to_thread(_read, root, uploader_id=uploader_id)
@@ -216,9 +245,27 @@ async def start_sheet(
     keys: list[StartLine] = []
     if files.tables is not None:
         fillable = {item.var for item in files.tables.required}
-        saved, problems = await _saved(session, user_id, fillable)
+        unsent_identity = files.task_identity if uploader_id is not None else None
+        saved, problems = await _saved(
+            session,
+            user_id,
+            fillable,
+            task_id=task_id,
+            unsent_identity=unsent_identity,
+            is_admin=is_admin,
+        )
         keys = await asyncio.to_thread(_keys, files.tables, saved, problems)
     return [*files.lines, *published, *files.grader, *keys]
+
+
+def _task_identity(raw: Mapping[str, Any]) -> tuple[str, str] | None:
+    """Qualified `(org, name)` from parsed `task.toml`, or None when absent."""
+    task = raw.get("task")
+    qualified = task.get("name") if isinstance(task, Mapping) else None
+    if not isinstance(qualified, str) or "/" not in qualified:
+        return None
+    org, _, name = qualified.partition("/")
+    return (org, name) if org and name else None
 
 
 def _line(heading: str, text: str, fix: str | None = None) -> StartLine:
@@ -268,6 +315,7 @@ def _read(root: TaskPath, *, uploader_id: str | None = None) -> _Files:
             services,
             required_host_vars(text),
         ),
+        _task_identity(raw),
     )
 
 
@@ -585,8 +633,48 @@ def _strings(value: object) -> list[str]:
     return [text for item in value for text in _strings(item)]
 
 
+async def _task_secret_admitted(
+    session: AsyncSession,
+    user_id: str,
+    *,
+    task_id: UUID | None,
+    unsent_identity: tuple[str, str] | None,
+    is_admin: bool,
+) -> bool:
+    """Whether *user_id*'s saved task secrets may reach this stored or unsent task."""
+    if task_id is not None:
+        return await raw_judge_credential_admitted_for_job(
+            session,
+            submitted_by=user_id,
+            kind=HARBOR_RUN_KIND,
+            task_id=task_id,
+        )
+    if unsent_identity is None:
+        return True
+    org, name = unsent_identity
+    stmt = sa.select(Task.forked_from_digest).where(Task.org == org, Task.name == name)
+    if not is_admin:
+        # Match `orgs.org_refusals`: non-admins only version their own fork lines.
+        stmt = stmt.where(Task.contributor_id == user_id)
+    parent = await session.scalar(stmt.order_by(Task.version.desc()).limit(1))
+    return await contributor_authored_lineage(
+        session,
+        user_id=user_id,
+        contributor_id=user_id,
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=parent,
+    )
+
+
 async def _saved(
-    session: AsyncSession, user_id: str, fillable: set[str]
+    session: AsyncSession,
+    user_id: str,
+    fillable: set[str],
+    *,
+    task_id: UUID | None = None,
+    unsent_identity: tuple[str, str] | None = None,
+    is_admin: bool = False,
 ) -> tuple[set[str], dict[str, str]]:
     """The task-secret names the reader has saved, and why each other one is not."""
     wanted: dict[str, TaskSecretProvider] = {
@@ -596,6 +684,14 @@ async def _saved(
     problems: dict[str, str] = {}
     if not wanted:
         return saved, problems
+    if not await _task_secret_admitted(
+        session,
+        user_id,
+        task_id=task_id,
+        unsent_identity=unsent_identity,
+        is_admin=is_admin,
+    ):
+        return saved, dict.fromkeys(wanted, TASK_SECRET_REFUSAL)
     credentials = await list_credentials(session, user_id=user_id)
     for var, row in wanted.items():
         try:

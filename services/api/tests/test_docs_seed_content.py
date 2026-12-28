@@ -1998,3 +1998,21 @@ def test_tasks_and_plugins_guides_use_plain_language_and_match_current_rules():
     assert "Collect sessions" in plugins_kept
     assert "off by default" in plugins_kept
     assert "Download" in plugins_kept
+
+
+def test_start_sheet_guides_document_task_secret_lineage_admission():
+    """Upload requirements and Validate and push align Start Sheet Keys with lineage."""
+    upload_keys = _text(
+        _block("upload-requirements", "upload-requirements-every-task-keys")
+    )
+    assert "start sheet" in upload_keys.lower()
+    assert "without reading your saved credentials" in upload_keys
+
+    rows = _block("validate-and-push", "validate-and-push-start-sheet-table")[
+        "content"
+    ]["rows"]
+    keys_row = next(r for r in rows if _inline(r["cells"][0]["content"]) == "Keys")
+    keys_text = " ".join(_inline(cell["content"]) for cell in keys_row["cells"])
+    assert "HF_TOKEN" in keys_text
+    assert "unreviewed" in keys_text
+    assert "private fork" in keys_text

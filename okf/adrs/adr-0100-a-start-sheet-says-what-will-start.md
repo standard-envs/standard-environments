@@ -50,7 +50,7 @@ Agents, Images, Files for the grader and Keys.
   | The recipe a Compose service builds from | `declared_compose_builds` |
   | A service's size, and whether it has one | `service_limits`, `compose_demand` |
   | One agent or a team, its fields, the time limit | `_has_team`, `authored_workflow`, `declared_task` |
-  | Keys | `environment_fills`, `verifier_fills`, `_resolve_compose_image_interpolation`, `task_secret_choice` |
+  | Keys | `environment_fills`, `verifier_fills`, `_resolve_compose_image_interpolation`, `task_secret_choice`, `raw_judge_credential_admitted_for_job`, `contributor_authored_lineage` |
 
   Three rules are the sheet's own, written from Harbor's and Docker's: which image `main`
   runs when the task is not built on demand (with `docker_image` set, a Compose `image` or
@@ -61,7 +61,18 @@ Agents, Images, Files for the grader and Keys.
   own process, which Compose reads too. So one name can be saved in one place and missing
   in another, and a Missing line says where.
 - **Key state is the reader's own.** "Saved" and "missing" come from the Credentials of the
-  person asking. The route for a stored task answers only for a task that person can see.
+  person asking, after checking task-secret lineage admission for declared `TASK_SECRETS`
+  names (such as `HF_TOKEN`). Stored sheets (`GET /tasks/{task_id}/start-sheet` and upload
+  `ingest_response`) call `raw_judge_credential_admitted_for_job` with
+  `kind=HARBOR_RUN_KIND` and `task_id`, matching worker launch. Pre-upload previews
+  (`POST /bundles/start-sheet`) read the newest `Task.forked_from_digest` for the qualified
+  `(org, name)` ordered by `Task.version` descending -- across all contributors when
+  `principal.is_admin` is true (matching `orgs.org_refusals`), and filtered to
+  `Task.contributor_id == user_id` for non-admins so another user's private fork is not
+  revealed -- and check `contributor_authored_lineage` as a new private draft. When
+  admission fails, the sheet returns `TASK_SECRET_REFUSAL` as the `Missing` fix with zero
+  credential lookups. The route for a stored task answers only for a task that person can
+  see.
 
 | Where | What it reads |
 |---|---|
