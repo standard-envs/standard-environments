@@ -17,6 +17,7 @@ vi.mock("../traces/[groupId]/trace-group", () => ({
   TraceGroupView: ({ groupId }: { groupId: string }) => <div data-testid="trace-group">{groupId}</div>,
 }));
 
+import { isWorkflowRoundPath, workflowRoundHref } from "./workflow-addresses";
 import { activeWorkflowsSection, WorkflowsNavShell } from "./workflows-nav-shell";
 
 const WF = "f0000000-0000-4000-8000-000000000001";
@@ -102,4 +103,10 @@ it("wraps TraceGroupPage in the Evaluations rail with Workflows active and no co
   expect(within(nav).getByRole("link", { name: "Workflows" })).toHaveAttribute("aria-current", "page");
   expect(within(nav).getByRole("link", { name: "Tasks" })).not.toHaveTextContent(/\d/);
   expect(screen.getByTestId("trace-group")).toHaveTextContent("g-1");
+});
+
+it("keeps isWorkflowRoundPath in sync with workflowRoundHref", () => {
+  expect(isWorkflowRoundPath(workflowRoundHref(WF, "r1"))).toBe(true);
+  expect(isWorkflowRoundPath(workflowRoundHref(WF, "r1") + "/")).toBe(true);
+  expect(isWorkflowRoundPath(workflowRoundHref(WF, "r1") + "/eval")).toBe(false);
 });

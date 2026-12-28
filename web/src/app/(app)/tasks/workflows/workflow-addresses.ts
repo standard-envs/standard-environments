@@ -33,6 +33,14 @@ export function collectedRunHref(workflowId: string, runId: string): string {
 /** Fixed query marker for round plans opened from Refinements. */
 export const REFINEMENTS_PLAN_SOURCE = "refinements";
 
+/** Match a workflow round plan route built by `workflowRoundHref`. */
+const ROUND_PLAN_PATH = /^\/tasks\/workflows\/[^/]+\/rounds\/[^/]+\/?$/;
+
+/** Return whether *pathname* is a workflow round plan page. */
+export function isWorkflowRoundPath(pathname: string): boolean {
+  return ROUND_PLAN_PATH.test(pathname);
+}
+
 /** Where the plan of one of a workflow's rounds is, optionally marked as opened from Refinements. */
 export function workflowRoundHref(workflowId: string, roundId: string, from?: typeof REFINEMENTS_PLAN_SOURCE): string {
   const path = `${workflowHref(workflowId)}/rounds/${roundId}`;
