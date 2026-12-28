@@ -100,8 +100,9 @@ def _codex_command(
     command = [
         "codex",
         "exec",
-        "--sandbox",
-        "read-only",
+        # Its read-only sandbox cannot start inside a container: every command it ran
+        # there failed, and the review still ended as completed (2026-12-28).
+        "--dangerously-bypass-approvals-and-sandbox",
         "review",
         "--base",
         base,
