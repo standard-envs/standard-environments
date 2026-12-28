@@ -88,7 +88,9 @@ from ge_api.services.trial_stream import (
 from ge_api.services.workflow_archive import (
     WorkflowArchive,
     WorkflowArchiveResponse,
+    read_ended_sessions,
     read_uploads,
+    skip_covered_live,
 )
 from ge_api.services.workflow_repositories import (
     TargetLane,
@@ -740,6 +742,7 @@ async def download_workflow(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     owner, name = principal.user_id, folder.name
     uploads = await read_uploads(session, workflow_id)
+    ended_sessions = await read_ended_sessions(session, workflow_id)
     # Authorized: release the pooled connection before opening a long download.
     await session.commit()
     await session.close()
@@ -747,7 +750,8 @@ async def download_workflow(
     # Review note: every name is read before the first byte on purpose, so a bucket that
     # can't be read is a plain error, not a zip that breaks off. No credit is asked and
     # no bytes are counted: the product's owner decided it is free (ADR-0048).
-    traces = [path.removeprefix(prefix) async for path in store.names(prefix)]
+    listed = [path.removeprefix(prefix) async for path in store.names(prefix)]
+    traces = await skip_covered_live(store, prefix, listed, ended_sessions)
     refined = bool(config.refinement_service_url)
     archive = WorkflowArchive(
         workflow_id,

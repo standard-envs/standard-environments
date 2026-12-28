@@ -12,7 +12,7 @@ export interface WorkflowDownload {
   readonly start: () => Promise<void>;
 }
 
-/** Download everything kept of a workflow, saved under its name. */
+/** Export a workflow as one .zip, saved under its name. */
 export function useWorkflowDownload(folder: TraceFolder): WorkflowDownload {
   return useZipDownload(folder.name, () => fetchWorkflowArchive(folder.folder_id));
 }
@@ -38,7 +38,7 @@ export function useZipDownload(name: string, read: () => Promise<Blob>): Workflo
   return { running, error, start };
 }
 
-/** Download in the header of a workflow's own page, in one group with the *children* beside it.
+/** Export workflow (.zip) in the header of a workflow's own page, in one group with the *children* beside it.
  * Why the last one failed stands under them. */
 export function WorkflowDownloadButton({
   folder,
@@ -57,7 +57,7 @@ export function WorkflowDownloadButton({
           disabled={download.running}
           onClick={() => void download.start()}
         >
-          {download.running ? "Downloading…" : "Download"}
+          {download.running ? "Downloading…" : "Export workflow (.zip)"}
         </button>
         {children}
       </div>

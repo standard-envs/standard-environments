@@ -1142,7 +1142,7 @@ it("offers rename, share, download and delete actions to the workflow owner", as
   expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
     "Rename…",
     "Share…",
-    "Download",
+    "Export workflow (.zip)",
     "Delete…",
   ]);
 });
@@ -1161,7 +1161,7 @@ it("saves a workflow's zip from its row only once all of it came", async () => {
   /** Choose Download in the row's menu, and let the first piece arrive. */
   const choose = async () => {
     fireEvent.click(within(row).getByRole("button", { name: `Actions for ${FOLDER.name}` }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Download" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Export workflow (.zip)" }));
     expect(await within(row).findByText("Downloading…")).toBeInTheDocument();
     body.enqueue(new Uint8Array([80, 75]));
   };

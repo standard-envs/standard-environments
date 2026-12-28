@@ -179,7 +179,7 @@ it("offers its owner the download, and shows why none started", async () => {
   app();
   service();
   renderPage();
-  const button = await screen.findByRole("button", { name: "Download" });
+  const button = await screen.findByRole("button", { name: "Export workflow (.zip)" });
   const others = globalThis.fetch;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
     url.endsWith("/archive")
@@ -187,7 +187,7 @@ it("offers its owner the download, and shows why none started", async () => {
       : others(url, init)));
   await userEvent.click(button);
   expect(await screen.findByText("Refinement is unavailable. Try again later.")).toHaveAttribute("role", "alert");
-  expect(screen.getByRole("button", { name: "Download" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Export workflow (.zip)" })).toBeEnabled();
 });
 
 it("offers no download to someone the workflow is shared with", async () => {
@@ -195,7 +195,7 @@ it("offers no download to someone the workflow is shared with", async () => {
   service();
   renderPage();
   await screen.findByRole("listitem", { name: "mac lane" });
-  expect(screen.queryByRole("button", { name: "Download" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Export workflow (.zip)" })).toBeNull();
 });
 
 it("follows the viewer's Plugins pick in the workflow header without reloading the lane list", async () => {

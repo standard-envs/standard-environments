@@ -268,8 +268,13 @@ and trace-to-skill without slowing the single-process API.
        download under ADR-0048.
        `se workflow pull` reads the file names and hashes from `run.json` and verifies
        each file before publishing the lane and run folder locally.
-     - `GET /workflows/{workflow_id}/archive` gives the workflow's owner every object under
-       its prefix, with its uploads and refinement, in one zip, free of charge (STA-1417).
+     - `GET /workflows/{workflow_id}/archive` gives the workflow's owner its runs,
+       uploads and refinement in one zip, free of charge (STA-1417); since STA-1772,
+       for an ended run it omits a session's `live/` raw step batches when `run.json`
+       lists that session with a saved `atif/` file (not under `without_atif`) whose
+       `batches` count equals `trace_sessions.last_batch`, and keeps `live/` for open
+       runs, unsaved or unreadable runs, `without_atif` sessions and sessions with newer
+       batches (plus any batch numbered past `run.json`'s `batches`).
      - If the workflow disappears during a write, `add_batch` tries to delete the
        batch, queues a fresh cleanup if that fails and returns 403.
    - Live batches skip the prepaid credit check, so with no credit the live copy stays

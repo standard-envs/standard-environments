@@ -17,12 +17,19 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from custom_benchmarks_unit_support import Scalars
+from custom_benchmarks_unit_support import Result, Scalars
 from fastapi import FastAPI
 from selected_reads_support import selected_rows
 
 from ge_api import deps
-from ge_api.db.tables import TraceFolder, TraceFolderShare, TraceGroup, TraceLane
+from ge_api.db.tables import (
+    TraceFolder,
+    TraceFolderShare,
+    TraceGroup,
+    TraceLane,
+    TraceRun,
+    TraceSession,
+)
 from ge_api.db.tables.traces import TraceGroupStatus, TraceSource
 from ge_api.routers import workflows
 from ge_api.routers.settings import zipped_run_files
@@ -105,6 +112,10 @@ class Session:
     def __init__(self, rows: Iterable[Any]) -> None:
         """Hold *rows*."""
         self.rows = list(rows)
+
+    async def execute(self, statement: Any) -> Result:
+        """Every row matching *statement*."""
+        return Result(selected_rows(statement, self.rows, now=NOW))
 
     async def scalar(self, statement: Any) -> Any:
         """The first row's first column."""
@@ -249,6 +260,7 @@ async def test_the_zip_has_every_file_that_is_kept(world: World) -> None:
     assert (about["label"], about["status"]) == ("Tuesday", "ready")
     assert [lane["files"] for lane in about["lanes"]] == [[f"{LANE}/native.log"]]
     assert "# Night shift" in readme
+    assert f"{RUN}: saved atif/ and live/ raw batches" in readme
     assert "still being converted:\n\n- Wednesday\n" in readme
 
 
@@ -370,3 +382,336 @@ async def test_a_plugin_runs_zip_still_leaves_out_what_is_gone(tmp_path: Path) -
     await files.write("run/a.txt", b"a")
     made = b"".join(zipped_run_files(files, "run/", ["a.txt", "gone", "../b"], "r"))
     assert zipfile.ZipFile(io.BytesIO(made)).namelist() == ["r/a.txt"]
+
+
+def _run_row(
+    run_id: UUID,
+    *,
+    lane: str = "review",
+    folder: str = "2026-12-24-ended",
+    ended_at: datetime | None = NOW,
+) -> TraceRun:
+    """A `TraceRun` row for archive coverage tests."""
+    return TraceRun(
+        run_id=run_id,
+        workflow_id=WORKFLOW,
+        lane=lane,
+        name=folder,
+        folder=folder,
+        started_at=NOW,
+        last_event_at=NOW,
+        ended_at=ended_at,
+    )
+
+
+def _session_row(
+    session_id: UUID,
+    run_id: UUID,
+    cli_session_id: str,
+    *,
+    cli: str = "codex",
+    last_batch: int = 1,
+    ended_at: datetime | None = NOW,
+) -> TraceSession:
+    """A `TraceSession` row for archive coverage tests."""
+    return TraceSession(
+        session_id=session_id,
+        run_id=run_id,
+        cli=cli,
+        cli_session_id=cli_session_id,
+        last_batch=last_batch,
+        step_count=last_batch,
+        byte_count=10,
+        metered_bytes=10,
+        started_at=NOW,
+        last_event_at=NOW,
+        ended_at=ended_at,
+    )
+
+
+def _run_json(
+    seats: list[dict[str, Any]], without_atif: list[dict[str, Any]] | None = None
+) -> bytes:
+    """Minimal `run.json` matching `ge_worker.run_save._summary`."""
+    return json.dumps({"seats": seats, "without_atif": without_atif or []}).encode(
+        "utf-8"
+    )
+
+
+async def _add_clean_world(tmp_path: Path) -> World:
+    """A workflow with no default `TRACES` files, ready for run-specific fixtures."""
+    world = World(tmp_path)
+    await world.fill()
+    await world.traces.delete_prefix(PREFIX)
+    return world
+
+
+async def test_covered_ended_session_skips_live_batches(tmp_path: Path) -> None:
+    """Break: raw `live/` batches are still packed when `atif/` covers the session."""
+    world = await _add_clean_world(tmp_path)
+    run_id, sid = UUID(int=100), UUID(int=101)
+    run_dir = "review/2026-12-24-covered"
+    world.rows.extend(
+        [
+            _run_row(run_id, folder="2026-12-24-covered"),
+            _session_row(sid, run_id, "cli-1", last_batch=2),
+        ]
+    )
+    manifest = _run_json(
+        [
+            {
+                "cli": "codex",
+                "sessions": [
+                    {"id": "cli-1", "atif": "atif/codex/cli-1.json", "batches": 2}
+                ],
+            }
+        ]
+    )
+    await world.traces.write(f"{PREFIX}{run_dir}/run.json", manifest)
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/atif/codex/cli-1.json", b'{"steps": []}'
+    )
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000001.jsonl", b"1\n"
+    )
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000002.jsonl", b"2\n"
+    )
+
+    files = _unzipped(await world.get())
+    packed_traces = {name for name in files if name.startswith("traces/")}
+    assert packed_traces == {
+        f"traces/{run_dir}/run.json",
+        f"traces/{run_dir}/atif/codex/cli-1.json",
+    }
+    readme = files["README.md"].decode()
+    assert "(files: 2)" in readme
+    assert f"{run_dir}: saved atif/" in readme
+
+
+async def test_open_run_keeps_live_batches(tmp_path: Path) -> None:
+    """Break: an open run loses its `live/` batches even when `run.json` exists."""
+    world = await _add_clean_world(tmp_path)
+    run_id, sid = UUID(int=110), UUID(int=111)
+    run_dir = "review/2026-12-24-open"
+    world.rows.extend(
+        [
+            _run_row(run_id, folder="2026-12-24-open", ended_at=None),
+            _session_row(sid, run_id, "cli-open", last_batch=1, ended_at=None),
+        ]
+    )
+    manifest = _run_json(
+        [
+            {
+                "cli": "codex",
+                "sessions": [
+                    {"id": "cli-open", "atif": "atif/codex/cli-open.json", "batches": 1}
+                ],
+            }
+        ]
+    )
+    await world.traces.write(f"{PREFIX}{run_dir}/run.json", manifest)
+    await world.traces.write(f"{PREFIX}{run_dir}/atif/codex/cli-open.json", b"{}")
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000001.jsonl", b"1\n"
+    )
+
+    files = _unzipped(await world.get())
+    assert f"traces/{run_dir}/live/{sid}/batches/00000001.jsonl" in files
+    assert f"traces/{run_dir}/atif/codex/cli-open.json" in files
+    assert (
+        f"{run_dir}: saved atif/ and live/ raw batches" in files["README.md"].decode()
+    )
+
+
+@pytest.mark.parametrize(
+    ("manifest", "write_atif", "expected_form"),
+    [
+        (None, False, "live/ raw batches"),
+        (b"{not-json", False, "live/ raw batches"),
+        (b"[]", False, "live/ raw batches"),
+        (
+            _run_json(
+                [
+                    {
+                        "cli": "codex",
+                        "sessions": [
+                            {
+                                "id": "cli-u",
+                                "atif": "atif/codex/missing.json",
+                                "batches": 1,
+                            }
+                        ],
+                    }
+                ]
+            ),
+            False,
+            "live/ raw batches",
+        ),
+        (
+            _run_json(
+                [
+                    {
+                        "cli": "codex",
+                        "sessions": [
+                            {"id": "cli-u", "atif": "../escape.json", "batches": 1}
+                        ],
+                    }
+                ]
+            ),
+            False,
+            "live/ raw batches",
+        ),
+    ],
+    ids=["missing", "invalid-json", "non-dict", "missing-atif", "unsafe-atif"],
+)
+async def test_unsaved_or_unreadable_ended_run_keeps_live_batches(
+    tmp_path: Path,
+    manifest: bytes | None,
+    write_atif: bool,
+    expected_form: str,
+) -> None:
+    """Break: a missing, corrupt or mismatched `run.json` causes `live/` loss."""
+    world = await _add_clean_world(tmp_path)
+    run_id, sid = UUID(int=120), UUID(int=121)
+    run_dir = "review/2026-12-24-unsaved"
+    world.rows.extend(
+        [
+            _run_row(run_id, folder="2026-12-24-unsaved"),
+            _session_row(sid, run_id, "cli-u"),
+        ]
+    )
+    if manifest is not None:
+        await world.traces.write(f"{PREFIX}{run_dir}/run.json", manifest)
+    if write_atif:
+        await world.traces.write(f"{PREFIX}{run_dir}/atif/codex/cli-u.json", b"{}")
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000001.jsonl", b"1\n"
+    )
+
+    files = _unzipped(await world.get())
+    assert f"traces/{run_dir}/live/{sid}/batches/00000001.jsonl" in files
+    assert f"{run_dir}: {expected_form}" in files["README.md"].decode()
+
+
+async def test_without_atif_session_keeps_live_batches(tmp_path: Path) -> None:
+    """Break: a `without_atif` session (even also listed in `seats`) loses `live/`."""
+    world = await _add_clean_world(tmp_path)
+    run_id = UUID(int=130)
+    covered, raw_only, listed_both = UUID(int=131), UUID(int=132), UUID(int=133)
+    run_dir = "review/2026-12-24-partial"
+    world.rows.extend(
+        [
+            _run_row(run_id, folder="2026-12-24-partial"),
+            _session_row(covered, run_id, "cli-cov"),
+            _session_row(raw_only, run_id, "cli-raw"),
+            _session_row(listed_both, run_id, "cli-both"),
+        ]
+    )
+    manifest = _run_json(
+        [
+            {
+                "cli": "codex",
+                "sessions": [
+                    {"id": "cli-cov", "atif": "atif/codex/cli-cov.json", "batches": 1},
+                    {
+                        "id": "cli-both",
+                        "atif": "atif/codex/cli-both.json",
+                        "batches": 1,
+                    },
+                ],
+            }
+        ],
+        without_atif=[
+            {"cli": "codex", "session": "cli-raw", "reason": "bad step"},
+            {"cli": "codex", "session": "cli-both", "reason": "incomplete"},
+        ],
+    )
+    await world.traces.write(f"{PREFIX}{run_dir}/run.json", manifest)
+    await world.traces.write(f"{PREFIX}{run_dir}/atif/codex/cli-cov.json", b"{}")
+    await world.traces.write(f"{PREFIX}{run_dir}/atif/codex/cli-both.json", b"{}")
+    for sid in (covered, raw_only, listed_both):
+        await world.traces.write(
+            f"{PREFIX}{run_dir}/live/{sid}/batches/00000001.jsonl", b"1\n"
+        )
+
+    files = _unzipped(await world.get())
+    assert f"traces/{run_dir}/live/{covered}/batches/00000001.jsonl" not in files
+    assert f"traces/{run_dir}/live/{raw_only}/batches/00000001.jsonl" in files
+    assert f"traces/{run_dir}/live/{listed_both}/batches/00000001.jsonl" in files
+    assert f"traces/{run_dir}/atif/codex/cli-cov.json" in files
+    assert (
+        f"{run_dir}: saved atif/ and live/ raw batches" in files["README.md"].decode()
+    )
+
+
+async def test_session_with_newer_batches_keeps_all_live_batches(
+    tmp_path: Path,
+) -> None:
+    """Break: a session whose `last_batch` passed `batches` loses `live/`."""
+    world = await _add_clean_world(tmp_path)
+    run_id, sid = UUID(int=140), UUID(int=141)
+    run_dir = "review/2026-12-24-moved"
+    world.rows.extend(
+        [
+            _run_row(run_id, folder="2026-12-24-moved"),
+            _session_row(sid, run_id, "cli-m", last_batch=2),
+        ]
+    )
+    manifest = _run_json(
+        [
+            {
+                "cli": "codex",
+                "sessions": [
+                    {"id": "cli-m", "atif": "atif/codex/cli-m.json", "batches": 1}
+                ],
+            }
+        ]
+    )
+    await world.traces.write(f"{PREFIX}{run_dir}/run.json", manifest)
+    await world.traces.write(f"{PREFIX}{run_dir}/atif/codex/cli-m.json", b"{}")
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000001.jsonl", b"1\n"
+    )
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000002.jsonl", b"2\n"
+    )
+
+    files = _unzipped(await world.get())
+    assert f"traces/{run_dir}/live/{sid}/batches/00000001.jsonl" in files
+    assert f"traces/{run_dir}/live/{sid}/batches/00000002.jsonl" in files
+
+
+async def test_batch_arriving_after_db_read_is_kept(tmp_path: Path) -> None:
+    """Break: a batch numbered above `batches` is dropped by prefix match."""
+    world = await _add_clean_world(tmp_path)
+    run_id, sid = UUID(int=150), UUID(int=151)
+    run_dir = "review/2026-12-24-race"
+    world.rows.extend(
+        [
+            _run_row(run_id, folder="2026-12-24-race"),
+            _session_row(sid, run_id, "cli-r", last_batch=1),
+        ]
+    )
+    manifest = _run_json(
+        [
+            {
+                "cli": "codex",
+                "sessions": [
+                    {"id": "cli-r", "atif": "atif/codex/cli-r.json", "batches": 1}
+                ],
+            }
+        ]
+    )
+    await world.traces.write(f"{PREFIX}{run_dir}/run.json", manifest)
+    await world.traces.write(f"{PREFIX}{run_dir}/atif/codex/cli-r.json", b"{}")
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000001.jsonl", b"1\n"
+    )
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000002.jsonl", b"2\n"
+    )
+
+    files = _unzipped(await world.get())
+    assert f"traces/{run_dir}/live/{sid}/batches/00000001.jsonl" not in files
+    assert f"traces/{run_dir}/live/{sid}/batches/00000002.jsonl" in files

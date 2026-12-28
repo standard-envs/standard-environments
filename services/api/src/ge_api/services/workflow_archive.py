@@ -20,12 +20,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import iterate_in_threadpool
 from starlette.types import Receive, Scope, Send
 
-from ge_api.db.tables import TraceGroup, TraceLane
+from ge_api.db.tables import TraceGroup, TraceLane, TraceRun, TraceSession
 from ge_api.db.tables.traces import TraceGroupStatus
 from ge_api.services.refinement_linear import REPORT_PREFIX
 from ge_api.services.refinement_service import OpenArchive
-from ge_api.services.zip_stream import Incomplete, Member, zipped
-from ge_core.gcp_batch.objects import WorkflowSaveStore
+from ge_api.services.zip_stream import Incomplete, Member, inside_folder, zipped
+from ge_core.gcp_batch.objects import (
+    NamedObjectMissing,
+    NamedObjectStore,
+    WorkflowSaveStore,
+)
 from ge_core.ports.storage import ObjectStorage
 
 _CHUNK = 1024 * 1024
@@ -147,6 +151,196 @@ def _stored(storage: ObjectStorage, digest: str) -> IO[bytes]:
     return storage.open_reader(digest, expected_size=size)
 
 
+@dataclass(frozen=True, slots=True)
+class EndedSession:
+    """One session of an ended run, read before closing the database session."""
+
+    session_id: UUID
+    cli: str
+    cli_session_id: str
+    last_batch: int
+
+
+async def read_ended_sessions(
+    session: AsyncSession, workflow_id: UUID
+) -> dict[str, list[EndedSession]]:
+    """Ended runs' sessions for *workflow_id*, keyed by `<lane>/<folder>`."""
+    rows = await session.execute(
+        sa.select(
+            TraceRun.lane,
+            TraceRun.folder,
+            TraceSession.session_id,
+            TraceSession.cli,
+            TraceSession.cli_session_id,
+            TraceSession.last_batch,
+        )
+        .join(TraceRun, TraceRun.run_id == TraceSession.run_id)
+        .where(
+            TraceRun.workflow_id == workflow_id,
+            TraceRun.ended_at.is_not(None),
+        )
+    )
+    by_run: dict[str, list[EndedSession]] = {}
+    for lane, folder, session_id, cli, cli_session_id, last_batch in rows:
+        by_run.setdefault(f"{lane}/{folder}", []).append(
+            EndedSession(session_id, cli, cli_session_id, int(last_batch))
+        )
+    return by_run
+
+
+def _covered_for_run(
+    raw: bytes,
+    run_dir: str,
+    sessions: Sequence[EndedSession],
+    trace_set: set[str],
+) -> dict[UUID, int]:
+    """Map covered `session_id` to batch count from an ended run's `run.json`."""
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, UnicodeDecodeError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    without_atif: set[tuple[str, str]] = set()
+    raw_without = parsed.get("without_atif")
+    if isinstance(raw_without, list):
+        for item in raw_without:
+            if (
+                isinstance(item, dict)
+                and isinstance(item.get("cli"), str)
+                and isinstance(item.get("session"), str)
+            ):
+                without_atif.add((item["cli"], item["session"]))
+    saved: dict[tuple[str, str], tuple[str, int]] = {}
+    raw_seats = parsed.get("seats")
+    if isinstance(raw_seats, list):
+        for seat in raw_seats:
+            if not isinstance(seat, dict):
+                continue
+            cli, entries = seat.get("cli"), seat.get("sessions")
+            if not isinstance(cli, str) or not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    continue
+                sid, atif, batches = (
+                    entry.get("id"),
+                    entry.get("atif"),
+                    entry.get("batches"),
+                )
+                if (
+                    isinstance(sid, str)
+                    and isinstance(atif, str)
+                    and atif
+                    and type(batches) is int
+                ):
+                    saved[(cli, sid)] = (atif, batches)
+    covered: dict[UUID, int] = {}
+    for one in sessions:
+        key = (one.cli, one.cli_session_id)
+        if key in without_atif or key not in saved:
+            continue
+        atif, batches = saved[key]
+        if (
+            batches == one.last_batch
+            and atif.startswith("atif/")
+            and inside_folder(atif)
+            and f"{run_dir}/{atif}" in trace_set
+        ):
+            covered[one.session_id] = batches
+    return covered
+
+
+def _live_batch(name: str, run_dir: str) -> tuple[UUID, int] | None:
+    """Parse `(session_id, batch)` from `<run_dir>/live/<id>/batches/<n>.jsonl`."""
+    prefix = f"{run_dir}/live/"
+    if not name.startswith(prefix):
+        return None
+    parts = name.removeprefix(prefix).split("/")
+    if len(parts) != 3 or parts[1] != "batches" or not parts[2].endswith(".jsonl"):
+        return None
+    stem = parts[2].removesuffix(".jsonl")
+    if not (stem and stem.isascii() and stem.isdigit()):
+        return None
+    try:
+        return UUID(parts[0]), int(stem)
+    except ValueError:
+        return None
+
+
+async def skip_covered_live(
+    store: NamedObjectStore,
+    prefix: str,
+    traces: Sequence[str],
+    ended_sessions: dict[str, list[EndedSession]],
+) -> list[str]:
+    """Drop `live/` batch files already covered by an ended run's saved `atif/`."""
+    if not ended_sessions:
+        return list(traces)
+    trace_set = set(traces)
+    live_runs = {
+        "/".join(parts[:2])
+        for name in traces
+        if len(parts := name.split("/")) >= 4 and parts[2] == "live"
+    }
+    covered: dict[str, dict[UUID, int]] = {}
+    for run_dir, sessions in ended_sessions.items():
+        if run_dir not in live_runs or f"{run_dir}/run.json" not in trace_set:
+            continue
+        try:
+            raw = await store.read(prefix + f"{run_dir}/run.json")
+        except NamedObjectMissing:
+            continue
+        found = _covered_for_run(raw, run_dir, sessions, trace_set)
+        if found:
+            covered[run_dir] = found
+    if not covered:
+        return list(traces)
+    kept: list[str] = []
+    for name in traces:
+        parts = name.split("/")
+        if len(parts) >= 4 and parts[2] == "live":
+            run_dir = "/".join(parts[:2])
+            if (by_session := covered.get(run_dir)) is not None:
+                parsed = _live_batch(name, run_dir)
+                if parsed is not None:
+                    limit = by_session.get(parsed[0])
+                    if limit is not None and 1 <= parsed[1] <= limit:
+                        continue
+        kept.append(name)
+    return kept
+
+
+def _run_forms(traces: Sequence[str]) -> list[tuple[str, str]]:
+    """Summarize each run folder in *traces* as `(run_dir, packed_form)`."""
+    flags: dict[str, list[bool]] = {}
+    for name in traces:
+        parts = name.split("/")
+        if len(parts) < 3:
+            continue
+        kind = parts[2]
+        if kind not in ("atif", "live", "run.json"):
+            continue
+        state = flags.setdefault("/".join(parts[:2]), [False, False])
+        if kind == "atif":
+            state[0] = True
+        elif kind == "live":
+            state[1] = True
+    forms: list[tuple[str, str]] = []
+    for run_dir in sorted(flags):
+        has_atif, has_live = flags[run_dir]
+        if has_atif and has_live:
+            label = "saved atif/ and live/ raw batches"
+        elif has_atif:
+            label = "saved atif/"
+        elif has_live:
+            label = "live/ raw batches"
+        else:
+            label = "run.json"
+        forms.append((run_dir, label))
+    return forms
+
+
 @dataclass(frozen=True)
 class WorkflowArchive:
     """Everything one workflow's zip is made of."""
@@ -180,14 +374,20 @@ class WorkflowArchive:
             f"Workflow {self.workflow_id}, downloaded {now:%Y-%m-%d %H:%M} UTC.",
             "",
             f"- `traces/`: the runs its agents sent (files: {len(self.traces)}). Each "
-            "run has a folder, `<lane>/<run>/`. `live/` has the steps as they came. "
-            "Once a run has ended and is saved, `atif/` has each session as one file "
-            "and `run.json` lists them.",
+            "run has a folder, `<lane>/<run>/`. For an ended run, each session listed "
+            "in `run.json` with a saved `atif/` file whose `batches` count equals its "
+            "current batch count is packed as `atif/` only (its `live/` raw step "
+            "batches are omitted). Open runs, unsaved runs, `without_atif` sessions, "
+            "and sessions with newer batches keep their `live/` raw step batches.",
             f"- `uploads/`: the traces uploaded to it (uploads: {len(uploads.about)}). "
             "`group.json` describes an upload. Each of its agents has a folder with "
             "the masked log, `native.log`, and `trajectory.json` where the log could "
             "be converted.",
         ]
+        run_forms = _run_forms(self.traces)
+        if run_forms:
+            lines += ["", "Packed form per run:", ""]
+            lines += [f"- {run_dir}: {form}" for run_dir, form in run_forms]
         if self.refinement:
             lines.append(
                 "- `refinement/`: its refinement. `records.json` has the records its "
