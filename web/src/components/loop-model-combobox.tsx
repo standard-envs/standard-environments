@@ -151,47 +151,80 @@ function Option({ model, selected, onPick }: { model: Model; selected: boolean; 
   );
 }
 
-/** Match the model id or distinct display name. */
-function matches(model: Model, query: string) {
-  return !query || [model.value, model.display].some((name) => name?.toLowerCase().includes(query));
+/** Match the model id, display name, or its credential's label and provider. */
+function matches(model: Model, query: string, credential?: CredentialRead) {
+  if (!query) return true;
+  const names = [model.value, model.display];
+  if (credential) {
+    names.push(credentialLabel(credential), credential.label);
+    if (credential.provider) names.push(providerLabel(credential.provider as CredentialProvider));
+  }
+  return names.some((name) => name?.toLowerCase().includes(query));
 }
 
 /** Filter the default, credential and custom rows inside the shared keyboard navigator. */
-function Results({ props, groups, pick }: {
+function Results({ props, groups, pick, pinned, onPin }: {
   props: PickerProps;
   groups: Group[];
   pick: (model: Model, id?: string) => void;
+  pinned: string | null;
+  onPin: (scope: string) => void;
 }) {
   const list = useDropdownList()!;
   const query = list.query.trim().toLowerCase();
   const active = groups.find((group) => group.credential.credential_id === props.active && group.models.some((model) => model.value === props.model));
+  const activeGroup = groups.find((group) => group.credential.credential_id === props.active);
+  const pinnedGroup = pinned && pinned !== "all" ? groups.find((group) => group.credential.credential_id === pinned) : undefined;
+  const scope = pinnedGroup ? pinnedGroup.credential.credential_id
+    : pinned === "all" ? "all"
+    : query ? "all"
+    : activeGroup?.models.length ? activeGroup.credential.credential_id : "all";
+  const credentialGroups = groups.filter((group) => (scope === "all" || group.credential.credential_id === scope)
+    && group.models.some((model) => matches(model, query, group.credential)));
+  const catalogModels = props.models.filter((model) => matches(model, query));
+  const hasRows = Boolean(credentialGroups.length || catalogModels.length || (props.inherit && !query));
   return (
-    <div className="grid max-h-[50vh] min-w-0 gap-1 overflow-y-auto">
-      <div role="listbox" aria-label="Model results" className="grid min-w-0 gap-1">
-        {props.inherit && !query ? <Option model={{ value: props.inherit, efforts: [] }} selected={!props.model} onPick={() => pick({ value: "", efforts: [] })} /> : null}
-        {groups.map((group) => {
-          const id = group.credential.credential_id;
-          const title = credentialLabel(group.credential) + (id === props.active ? " (active)" : "");
-          /** Keep identical slugs on different keys separately selectable. */
-          const render = (model: Model) => (
-            <Option key={model.value} model={model} selected={id === props.active && model.value === props.model} onPick={() => pick(model, id)} />
-          );
-          const rows = group.models.filter((model) => matches(model, query));
-          return rows.length ? <DropdownGroup key={id} title={title}>{rows.map(render)}</DropdownGroup> : null;
-        })}
-        <div className="min-w-0 text-muted">
-          <DropdownGroup title="Built-in and custom models">
-            {props.models.filter((model) => matches(model, query)).map((model) => (
-              <Option key={model.value} model={model} selected={!active && props.model === model.value} onPick={() => pick(model)} />
-            ))}
-          </DropdownGroup>
-        </div>
-      </div>
-      {props.onAdd ? (
-        <button type="button" className="px-1.5 py-1 text-left text-xs text-accent" onClick={() => { list.close(); props.onAdd?.(); }}>
-          + Add custom model…
-        </button>
+    <div className="grid min-w-0 gap-1">
+      {groups.length > 1 ? (
+        <select
+          aria-label="Credential filter" className="h-7 min-w-0 w-full rounded-sm border border-border bg-bg px-1.5 font-mono text-[11px] text-muted"
+          value={scope} onChange={(event) => onPin(event.target.value)}
+        >
+          {groups.map((group) => {
+            const id = group.credential.credential_id;
+            return <option key={id} value={id}>{credentialLabel(group.credential)}{id === props.active ? " (active)" : ""}</option>;
+          })}
+          <option value="all">All credentials</option>
+        </select>
       ) : null}
+      <div className="grid max-h-[50vh] min-w-0 gap-1 overflow-y-auto">
+        <div role="listbox" aria-label="Model results" className="grid min-w-0 gap-1">
+          {props.inherit && !query ? <Option model={{ value: props.inherit, efforts: [] }} selected={!props.model} onPick={() => pick({ value: "", efforts: [] })} /> : null}
+          {credentialGroups.map((group) => {
+            const id = group.credential.credential_id;
+            const title = credentialLabel(group.credential) + (id === props.active ? " (active)" : "");
+            /** Keep identical slugs on different keys separately selectable. */
+            const render = (model: Model) => (
+              <Option key={model.value} model={model} selected={id === props.active && model.value === props.model} onPick={() => pick(model, id)} />
+            );
+            const rows = group.models.filter((model) => matches(model, query, group.credential));
+            return <DropdownGroup key={id} title={title}>{rows.map(render)}</DropdownGroup>;
+          })}
+          <div className="min-w-0 text-muted">
+            <DropdownGroup title="Built-in and custom models">
+              {catalogModels.map((model) => (
+                <Option key={model.value} model={model} selected={!active && props.model === model.value} onPick={() => pick(model)} />
+              ))}
+            </DropdownGroup>
+          </div>
+          {!hasRows ? <div role="status" className="px-1.5 py-1 text-xs text-muted">{query ? "No models match." : "No models available."}</div> : null}
+        </div>
+        {props.onAdd ? (
+          <button type="button" className="px-1.5 py-1 text-left text-xs text-accent" onClick={() => { list.close(); props.onAdd?.(); }}>
+            + Add custom model…
+          </button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -204,6 +237,7 @@ function Picker({ props, groups, failed, onOpenChange }: {
   onOpenChange?: (open: boolean) => void;
 }) {
   const [picked, setPicked] = useState<{ model: Model; id: string; cli: string }>();
+  const [pinned, setPinned] = useState<string | null>(null);
   const value = props.effectiveModel ?? props.model;
   const applies = picked && (props.split ? props.rolesToCheck?.some((role) => role.active === picked.id) : picked.id === props.active);
   const recent = applies && picked.model.value === value && picked.cli === props.cli
@@ -223,8 +257,8 @@ function Picker({ props, groups, failed, onOpenChange }: {
   });
   const model = (
     <>
-      <AgentDropdown summary={summary} onOpenChange={onOpenChange} disabled={props.disabled} names={{ held: props.label ?? "Model", searched: "models" }}>
-        <Results props={props} groups={groups} pick={(item, id) => {
+      <AgentDropdown summary={summary} onOpenChange={(open) => { if (!open) setPinned(null); onOpenChange?.(open); }} disabled={props.disabled} names={{ held: props.label ?? "Model", searched: "models" }}>
+        <Results props={props} groups={groups} pinned={pinned} onPin={setPinned} pick={(item, id) => {
           setPicked(id ? { cli: props.cli, id, model: item } : undefined);
           props.onModel(item.value, levels(props, item), id);
         }} />

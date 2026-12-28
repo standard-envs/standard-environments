@@ -579,6 +579,7 @@ it("retries a failed lane credential read from the Refine row", async () => {
   fireEvent.click(row.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(row.queryByRole("alert")).toBeNull());
   fireEvent.click(row.getByRole("button", { name: /^Round model:/ }));
+  fireEvent.change(row.getByRole("searchbox"), { target: { value: "deepseek" } });
   expect(await row.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
 });
 
@@ -592,6 +593,7 @@ it.each(["low", "high"])("keeps a credential model on one Refine override with %
   const button = row.queryByRole("button", { name: /^Round model:/ });
   expect(button).toBeVisible();
   fireEvent.click(button!);
+  fireEvent.change(row.getByRole("searchbox"), { target: { value: "deepseek" } });
   fireEvent.click(await row.findByRole("option", { name: "deepseek-v4-pro" }));
   expect(row.queryByText(/Planner.*doesn.t list deepseek-v4-pro/)).toBeVisible();
   expect(row.queryByText(/Builder.*doesn.t list deepseek-v4-pro/)).toBeVisible();

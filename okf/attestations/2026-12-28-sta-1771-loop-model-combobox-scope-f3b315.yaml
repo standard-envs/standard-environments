@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T15:49:15.079409Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 154-264 (matches, filter scope, reset and status) and ran the six focused Vitest files; the rest of the note was not re-read."
+  details: "LoopModelCombobox scopes an empty query to the active credential, offers a session-pinned credential filter, and matches model, credential label and provider names."

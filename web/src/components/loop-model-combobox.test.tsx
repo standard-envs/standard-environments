@@ -33,21 +33,108 @@ function Picker({ credentials, cli = "codex" }: { credentials: CredentialRead[];
   );
 }
 
+it("scopes an empty query to the active credential and searches all credentials when typing", async () => {
+  render(<Picker credentials={offerModels().credentials} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  expect(await screen.findByRole("option", { name: /gpt-6\.2-sol/ })).toBeVisible();
+  expect(screen.getByRole("option", { name: "initial" })).toBeVisible();
+  expect(screen.queryByRole("group", { name: /Lab/ })).toBeNull();
+  expect(screen.queryByRole("option", { name: "deepseek-v4-pro" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Credential filter" })).toHaveValue(login.credential_id);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deepseek" } });
+  expect(await screen.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
+  expect(screen.getByRole("group", { name: /Lab/ })).toBeVisible();
+});
+
+it("matches credential labels and provider names while searching", async () => {
+  render(<Picker credentials={offerModels().credentials} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  await screen.findByRole("option", { name: /gpt-6\.2-sol/ });
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(search, { target: { value: "Lab" } });
+  expect(await screen.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /gpt-6\.2-sol/ })).toBeNull();
+  expect(screen.getByRole("group", { name: /Lab/ })).toBeVisible();
+  fireEvent.change(search, { target: { value: "openai" } });
+  expect(await screen.findByRole("option", { name: /gpt-6\.2-sol/ })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "deepseek-v4-pro" })).toBeNull();
+  expect(screen.getByRole("group", { name: /Personal/ })).toBeVisible();
+});
+
+it("switches the credential filter and pins it until the popover closes", async () => {
+  render(<Picker credentials={offerModels().credentials} />, { wrapper: liveWrapper().Wrapper });
+  const trigger = screen.getByRole("button", { name: "Model: initial" });
+  fireEvent.click(trigger);
+  await screen.findByRole("option", { name: /gpt-6\.2-sol/ });
+  const filter = screen.getByRole("combobox", { name: "Credential filter" });
+  const search = screen.getByRole("searchbox");
+  fireEvent.change(filter, { target: { value: key.credential_id } });
+  expect(await screen.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /gpt-6\.2-sol/ })).toBeNull();
+  fireEvent.change(search, { target: { value: "openai" } });
+  expect(screen.queryByRole("option", { name: /gpt-6\.2-sol/ })).toBeNull();
+  fireEvent.change(search, { target: { value: "" } });
+  fireEvent.change(filter, { target: { value: "all" } });
+  expect(await screen.findByRole("option", { name: /gpt-6\.2-sol/ })).toBeVisible();
+  expect(screen.getByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
+  fireEvent.change(filter, { target: { value: key.credential_id } });
+  fireEvent.keyDown(search, { key: "Escape" });
+  fireEvent.click(trigger);
+  expect(await screen.findByRole("option", { name: /gpt-6\.2-sol/ })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "deepseek-v4-pro" })).toBeNull();
+  expect(screen.getByRole("combobox", { name: "Credential filter" })).toHaveValue(login.credential_id);
+});
+
+it("falls back to available groups when the active credential has no models", async () => {
+  const offered = offerModels();
+  vi.mocked(api.fetchCredentialModels).mockResolvedValue({ freshness: "unavailable", total: 0, items: [] });
+  render(
+    <LoopModelCombobox
+      userId="alice" cli="codex" credentials={offered.credentials} active={key.credential_id}
+      models={[{ value: "initial", efforts: ["high"] }]} model="initial" effort="high"
+      onModel={vi.fn()} onEffort={vi.fn()}
+    >
+      {(model, effort) => <>{model}{effort}</>}
+    </LoopModelCombobox>, { wrapper: liveWrapper().Wrapper },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  expect(await screen.findByRole("option", { name: /gpt-6\.2-sol/ })).toBeVisible();
+  expect(screen.getByRole("option", { name: "initial" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Credential filter" })).toHaveValue("all");
+});
+
+it("shows a status message when no credential or built-in model is available", async () => {
+  const offered = offerModels();
+  stubAgentRoster({ items: [openRouterAgent("codex", [])] });
+  vi.mocked(api.fetchCredentialModels).mockResolvedValue({ freshness: "unavailable", total: 0, items: [] });
+  render(
+    <LoopModelCombobox
+      userId="alice" cli="codex" credentials={offered.credentials} active={key.credential_id}
+      models={[]} model="" effort="" onModel={vi.fn()} onEffort={vi.fn()}
+    >
+      {(model, effort) => <>{model}{effort}</>}
+    </LoopModelCombobox>, { wrapper: liveWrapper().Wrapper },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Model: Choose a model" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("No models available.");
+});
+
 it("keeps the active sign-in first and selects the filtered key by keyboard without repeating its model id", async () => {
   render(<Picker credentials={offerModels().credentials} />, { wrapper: liveWrapper().Wrapper });
   const button = screen.getByRole("button", { name: "Model: initial" });
   fireEvent.keyDown(button, { key: "ArrowDown" });
-  const result = await screen.findByRole("option", { name: "deepseek-v4-pro" });
-  expect(result).toHaveTextContent(/^deepseek-v4-pro$/);
+  expect(await screen.findByRole("option", { name: /gpt-6\.2-sol/ })).toBeVisible();
   expect(screen.getAllByRole("group")[0]).toHaveAccessibleName(/Personal.*active/);
   const search = screen.getByRole("searchbox");
   fireEvent.change(search, { target: { value: "DEEP" } });
+  const result = await screen.findByRole("option", { name: "deepseek-v4-pro" });
+  expect(result).toHaveTextContent(/^deepseek-v4-pro$/);
   expect(screen.getAllByRole("option").filter((row) => row.closest('[role="listbox"]'))).toEqual([result]);
   fireEvent.keyDown(search, { key: "Enter" });
   expect(button).toHaveFocus();
   expect(button).toHaveTextContent("deepseek-v4-pro");
   expect(screen.getByRole("status")).toHaveTextContent(key.credential_id + " unset");
-  expect(screen.getByRole("combobox")).toHaveTextContent("low");
+  expect(screen.getByRole("combobox", { name: "Effort" })).toHaveTextContent("low");
 });
 
 it("checks active and split keys before opening and loads other lists only in the open menu", async () => {
@@ -72,6 +159,7 @@ it("checks active and split keys before opening and loads other lists only in th
   expect(client.getQueryData([...cache, planner.credential_id])).toBeDefined();
   expect(client.getQueryData([...cache, idle.credential_id])).toBeUndefined();
   fireEvent.keyDown(screen.getByRole("button", { name: "Model: saved" }), { key: "ArrowDown" });
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "other" } });
   expect(await screen.findByRole("option", { name: /Display other/ })).toBeVisible();
   fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
   await act(async () => client.invalidateQueries({ queryKey: cache }));
@@ -85,6 +173,7 @@ it.each([401, 403, 404])("keeps a key’s models through an outage but hides the
   const { rerender } = render(<Picker credentials={credentials} />, { wrapper: Wrapper });
   fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
   const name = "deepseek-v4-pro";
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deepseek" } });
   await screen.findByRole("option", { name });
   /** Deliver the next account response while the menu stays open. */
   const refresh = async (code?: number) => {
@@ -177,7 +266,7 @@ it("keeps effort editable when a saved OpenRouter model is beyond the embedded p
   );
   fireEvent.click(screen.getByRole("button", { name: "Model: vendor/later" }));
   await screen.findByRole("option", { name: /vendor\/first/ });
-  expect(screen.getByRole("combobox")).toHaveValue("high");
+  expect(screen.getByRole("combobox", { name: "Effort" })).toHaveValue("high");
   expect(screen.queryByRole("option", { name: "low" })).toBeVisible();
 });
 
@@ -205,8 +294,8 @@ it("clears and disables effort for an unfolded Antigravity slug", async () => {
   render(<Picker cli="agy" credentials={[{ ...login, provider: "antigravity" }]} />, { wrapper: liveWrapper().Wrapper });
   fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
   fireEvent.click(await screen.findByRole("option", { name: /gemini-4-neon-xhigh/ }));
-  expect(screen.getByRole("combobox")).toBeDisabled();
-  expect(screen.getByRole("combobox")).toHaveDisplayValue("Included in model name");
+  expect(screen.getByRole("combobox", { name: "Effort" })).toBeDisabled();
+  expect(screen.getByRole("combobox", { name: "Effort" })).toHaveDisplayValue("Included in model name");
   expect(screen.getByRole("status")).toHaveTextContent("unset");
 });
 

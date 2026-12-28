@@ -1149,8 +1149,14 @@ For owners, `LoopModelCombobox` (STA-1759) groups models by the credentials the
 workflow API offers for that CLI. It reads the plugin roster with their IDs.
 The picker requests account lists for the active API key and keys used for role
 checks on mount. Opening Model loads the other API key lists.
-The picker filters each loaded list locally by model ID or display name, including
-OpenRouter lists. Selecting a match selects the credential of its group.
+When more than one credential is offered, a credential filter sits above the list.
+Each opening starts on the active credential when it has models, else all groups.
+An empty search shows that scoped view plus Built-in and custom models; the filter
+can be switched to any offered credential or All credentials, and that choice stays
+pinned until the popover closes. Typing searches every credential unless pinned,
+matching model ID, display name, credential label and provider label, including
+OpenRouter lists. Selecting a match selects the credential of its group. If no
+rows remain the picker shows a status message.
 Loop settings, Refine and Eval keep the last full account list on a failed refresh
 if it still applies to the route. A 401, 403 or 404 hides the list until a successful read.
 Built-in and custom choices in Loop settings leave role
