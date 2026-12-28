@@ -546,3 +546,39 @@ async def test_gateway_preserves_antigravity_choices(page: Page) -> None:
     offered = _cli(await page.read(), cli)["credentials"]
     assert sorted(row["label"] for row in offered) == ["Login", "Proxy"]
     assert (await page.choose(key, cli=cli)).status_code == 409
+
+
+@pytest.mark.parametrize("disabled", ["flag", "lifecycle"])
+async def test_saved_gateway_choice_tracks_availability(
+    page: Page, disabled: str
+) -> None:
+    """A disabled gateway marks both the override and the plugin pick unusable."""
+    page.services.settings.cheaperinference_byok_enabled = True
+    key = page.save("Other", OPENAI, CredentialKind.API_KEY)
+    page.store.rows.append(
+        UserPluginPick(
+            user_id="owner",
+            plugin="workflow-refinement",
+            role="agent",
+            agent="claude-code",
+            model="openai/gpt-6-luna",
+            credential_id=key.credential_id,
+            agent_options={},
+        )
+    )
+    assert (await page.choose(key)).status_code == 200
+    if disabled == "flag":
+        page.services.settings.cheaperinference_byok_enabled = False
+    else:
+        page.services.gateway_route_lifecycle = None
+    for expected in ("choice_unusable", None, "choice_removed"):
+        answer = (await page.read()).json()
+        assert answer["choices"][0]["problem"] == expected
+        assert answer["picks"][0]["problem"] == expected
+        assert answer["picks"][0]["credential"]["provider"] == "openai"
+        if expected == "choice_unusable":
+            page.services.settings.cheaperinference_byok_enabled = True
+            page.services.gateway_route_lifecycle = object()
+        elif expected is None:
+            key.revoked_at = NOW
+            page.services.gateway_route_lifecycle = None

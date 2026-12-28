@@ -250,7 +250,9 @@ async def _picked_credentials(
     return {credential.credential_id: credential for credential in found}
 
 
-async def _read_picks(session: AsyncSession, owner: str) -> list[PluginPickRead]:
+async def _read_picks(
+    session: AsyncSession, owner: str, *, gateway: bool
+) -> list[PluginPickRead]:
     """Each role's picks in both plugins' jobs, the nearest first."""
     saved = await own_plugin_picks(session, owner, (REFINEMENT_PLUGIN, EVAL_PLUGIN))
     picks = [
@@ -271,7 +273,7 @@ async def _read_picks(session: AsyncSession, owner: str) -> list[PluginPickRead]
                     role=role,
                     agent=agent,
                     credential=None if credential is None else _shown(credential),
-                    problem=_problem(credential, agent.cli),
+                    problem=_problem(credential, agent.cli, gateway=gateway),
                 )
             )
     return read
@@ -339,10 +341,14 @@ async def _credential_of(
     return credential if credential and credential.user_id == owner else None
 
 
-def _problem(credential: UserCredential | None, cli: str) -> Problem | None:
+def _problem(
+    credential: UserCredential | None, cli: str, *, gateway: bool = True
+) -> Problem | None:
     """Why a choice of *credential* cannot run *cli* now; None when it can."""
     if credential is None or credential.revoked_at is not None:
         return "choice_removed"
+    if not gateway and picks_through_gateway(cli, credential):
+        return "choice_unusable"
     if credential_health(credential) not in RUNNABLE_HEALTH:
         return "choice_unusable"
     try:
@@ -407,7 +413,7 @@ async def read_choices(
                 role=choice.role,
                 cli=choice.cli,
                 credential=None if credential is None else _shown(credential),
-                problem=_problem(credential, choice.cli),
+                problem=_problem(credential, choice.cli, gateway=gateway),
             )
         )
     keys = await list_credentials(session, user_id=principal.user_id) if gateway else []
@@ -417,7 +423,7 @@ async def read_choices(
             for cli in plugin_harnesses_for(())
         ],
         choices=choices,
-        picks=await _read_picks(session, principal.user_id),
+        picks=await _read_picks(session, principal.user_id, gateway=gateway),
     )
 
 
