@@ -322,7 +322,8 @@ open, reopened, app-only and unmatched runs, and `Hide the lanes that are off`
 (available when a lane is off or checked; off lanes with open runs, imports, unfinished rounds,
 or plans held by or used in an unfinished master stay visible), uploaded trace groups kept visible
 while lanes load or fail, each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
-`Show more` and `End run` for open owned runs, each run's status (ordered precedence and
+`Show more` and `End run` for open owned runs, the compact run row and its `Usage` disclosure,
+each run's status (ordered precedence and
 `Not published` in `tasks-agent-traces-workflow-page-status-p`), steps and grade counts, and
 breadcrumbs back from `/tasks/workflows/<workflowId>/runs/<runId>`. It describes lane save and step times
 and when the lane can show `PR status unconfirmed` (STA-1718, STA-1730). Its actions paragraph

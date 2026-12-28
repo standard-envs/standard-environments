@@ -1952,16 +1952,18 @@ def test_tasks_and_plugins_guides_use_plain_language_and_match_current_rules():
         _block("tasks", "tasks-agent-traces-workflow-page-status-p")["content"]
     )
     for phrase in (
+        "Open Usage to see the full local time",
+        "available gateway and estimated costs",
         "Status follows this order:",
         "Importing the run's traces",
-        "Skipped: from before the lane was set up",
+        "Before loop · skipped",
         "Marked done",
         "Being saved",
         "Lane off",
         "Next to refine",
         "PR status unconfirmed",
         "Not published",
-        "Trace to Skill has no report from the workflow that this run ended.",
+        "End report missing",
         "No refinement records yet.",
     ):
         assert phrase in status, phrase

@@ -4,9 +4,10 @@ import { Chip } from "@/components/ui/chip";
 import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
 import { reasonText, RoundChip, WorkflowRound } from "@/components/workflow-round";
-import { EndRun, runFigures } from "@/components/workflow-runs";
+import { EndRun } from "@/components/workflow-runs";
 import type { RefinementOutcomes, RefinementRound, RefinementRun, WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
+import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/retained-metrics";
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
 
 import { workflowRoundHref, workflowRunHref } from "../workflow-addresses";
@@ -45,45 +46,58 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
   const earlier = rounds
     .filter((round) => round !== newest)
     .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  const costs = formatWorkflowRunCostParts(run);
+  if (formatWorkflowGatewayCost(run.gateway_cost) !== null) costs[0] = `gateway ${costs[0]}`;
   /** The owner's button on one round, where the round's record offers it. */
   const retry = (round: RefinementRound) =>
     owned ? <RetryBuild userId={userId} workflowId={run.workflow_id} round={round} /> : null;
   return (
     <li aria-label={run.name} className="space-y-1 py-2.5">
-      <div className="flex flex-wrap items-center gap-2">
-        {run.ended_at !== null ? (
-          <time className="font-mono text-[11px] text-muted" dateTime={run.ended_at}>
-            {formatViewerTimestamp(run.ended_at)}
-          </time>
-        ) : (
-          <span className="font-mono text-[11px] text-muted">
-            {formatViewerDate(run.started_at)}
-          </span>
-        )}
-        {run.ended_at === null ? <Chip tone="accent">running</Chip> : null}
-        <Link className="min-w-0 break-words text-[12.5px] font-medium text-accent hover:underline" href={workflowRunHref(run.workflow_id, run.run_id)}>
-          {run.name}
-        </Link>
-        {record ? (
-          <RunStatus
-            record={record}
-            round={newest}
-            laneOff={lane?.on === false}
-            isNext={lane?.nextRun === run.folder}
-          />
-        ) : null}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {run.ended_at !== null ? (
+              <time className="font-mono text-[11px] text-muted" dateTime={run.ended_at}>
+                {new Intl.DateTimeFormat("en-US", {
+                  month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+                  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                }).format(new Date(run.ended_at))}
+              </time>
+            ) : (
+              <span className="font-mono text-[11px] text-muted">{formatViewerDate(run.started_at)}</span>
+            )}
+            {run.ended_at === null ? <Chip tone="accent">running</Chip> : null}
+            {record ? (
+              <RunStatus record={record} round={newest} laneOff={lane?.on === false} isNext={lane?.nextRun === run.folder} />
+            ) : null}
+          </div>
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <Link className="min-w-0 break-words text-[12.5px] font-medium text-accent hover:underline" href={workflowRunHref(run.workflow_id, run.run_id)}>
+              {run.name}
+            </Link>
+            {record && record.traceFiles > 0 ? <span className="font-mono text-[10.5px] text-faint">{counted(record.traceFiles, "trace file")}</span> : null}
+          </div>
+        </div>
         {owned && run.ended_at === null ? (
-          <span className="ml-auto">
+          <span>
             <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} />
           </span>
         ) : null}
+        {owned && records && run.ended_at !== null ? (
+          <RunActions userId={userId} run={run} record={record} />
+        ) : null}
       </div>
-      <p className="font-mono text-[10.5px] text-faint">
-        {run.ended_at === null ? `updated ${formatViewerTimestamp(run.last_event_at)} · ` : ""}
-        {runFigures(run)}
-        {record && record.traceFiles > 0 ? ` · ${counted(record.traceFiles, "trace file")}` : ""}
-      </p>
-      {unsent ? <p className="text-[11px] text-muted">Trace to Skill has no report from the workflow that this run ended.</p> : null}
+      <details className="text-[11px]">
+        <summary className="cursor-pointer text-accent">Usage</summary>
+        <p className="font-mono text-[10.5px] text-faint">
+          {formatViewerTimestamp(run.ended_at ?? run.started_at)}
+          {run.ended_at === null ? ` · updated ${formatViewerTimestamp(run.last_event_at)}` : ""}
+          {` · ${counted(run.session_count, "session")}`}
+          {run.total_tokens !== null ? ` · ${run.total_tokens.toLocaleString()} tokens` : ""}
+          {costs.map((part) => ` · ${part}`).join("")}
+        </p>
+      </details>
+      {unsent ? <p className="text-[11px] text-muted">End report missing</p> : null}
       {record?.waiting ? <p className="text-[11px] text-muted">{reasonText(record.waiting, linked)}</p> : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
       {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}
@@ -100,10 +114,6 @@ export function WorkflowPageRun({ run, records, owned, userId, linked }: {
             ))}
           </div>
         </details>
-      ) : null}
-      {/* Without records the page can't say what a press would do, so it offers none. */}
-      {owned && records && run.ended_at !== null ? (
-        <RunActions userId={userId} run={run} record={record} />
       ) : null}
     </li>
   );
@@ -143,7 +153,7 @@ function RunStatus({
   }
   // A run and its rounds come in one document, so this is never a round still to be read.
   if (record.round) return round ? <RoundChip status={round.status} /> : null;
-  if (record.refinedBy === "start") return <Chip>Skipped: from before the lane was set up</Chip>;
+  if (record.refinedBy === "start") return <Chip>Before loop · skipped</Chip>;
   if (record.refinedBy === "user") {
     return (
       <>

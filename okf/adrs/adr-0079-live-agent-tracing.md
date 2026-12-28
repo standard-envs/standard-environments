@@ -291,6 +291,7 @@ and trace-to-skill without slowing the single-process API.
      `GET /workflows/{workflow_id}/runs/{run_id}`, and the SSE endpoint
      `GET /workflows/{workflow_id}/sessions/{session_id}/stream` (non-readers get 404).
      Pages group by workflow, then its lanes, then each lane's runs newest first.
+     A lane's run row keeps exact usage in a `Usage` disclosure beside its compact summary.
    - **Gateway spend (STA-1147).** On every lane the run list and detail look up
      [gateway summaries](adr-0051-gateway-key-run-summaries.md) for the workflow
      owner alone. A share grants access to estimates. Neither read exposes key
