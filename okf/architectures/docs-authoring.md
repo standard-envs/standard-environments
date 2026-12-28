@@ -374,7 +374,7 @@ Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396, up
 STA-1660, STA-1632, STA-1639 and STA-1751) covers how to open or close a workflow's or a lane's Loop settings card
 mounted on workflow and lane pages (collapsed read-only defaults before switch-on with
 `"Refinement is not switched on yet."` in the heading summary, `"Default"` for Brief, and `"—"` for unfetched
-Target/Database; live service settings after switch-on, with inline Sign-in or key summaries
+Target and available Database controls; live service settings after switch-on, with inline Sign-in or key summaries
 only for saved overrides, and the owner session-retention disclosure inside the expanded footer)
 and on the standalone settings route (open by default with breadcrumbs), when it starts open, how to
 retry a failed read while closed, who sees controls, owner link/change/unlink controls and

@@ -48,7 +48,7 @@ from ge_api.db.tables import (
     WorkflowLaneRepository,
 )
 from ge_api.db.tables.credentials import UserTailnet
-from ge_api.main import _validation_error_without_echo
+from ge_api.main import _validation_error_without_echo, create_app
 from ge_api.routers import refinement, settings
 from ge_api.services import tailnets, workflow_databases
 from ge_api.services.gateway_cleanup import DISCARD_KEY
@@ -321,6 +321,7 @@ class World:
             RequestValidationError, _validation_error_without_echo
         )
         served.include_router(refinement.router)
+        served.include_router(refinement.database_router)
         served.include_router(settings.router)
         served.dependency_overrides |= {
             deps.get_current_user: lambda: Principal(
@@ -405,6 +406,51 @@ def world(app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> World:
             module, "get_settings", lambda: SimpleNamespace(data_dir=tmp_path / "data")
         )
     return built
+
+
+@pytest.mark.parametrize("lane", ["", "nightly"])
+async def test_database_routes_work_without_refinement_service(world, lane):
+    """An owner can manage either scope while unrelated refinement stays off."""
+    served = create_app()
+    served.dependency_overrides |= {
+        deps.get_current_user: lambda: Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+        deps.get_session: lambda: world.store,
+        deps.get_services: lambda: SimpleNamespace(secrets=world.vault),
+        deps.get_api_config: lambda: SimpleNamespace(refinement_service_url=None),
+    }
+    path = f"/refinement/workflows/{WORKFLOW}/database"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=served), base_url="http://test"
+    ) as client:
+        assert (await client.get(path)).status_code == 200
+        saved = await client.put(
+            path, params={"lane": lane}, json=PUBLIC | {"password": PASSWORD}
+        )
+        assert saved.status_code == 200, saved.text
+        assert (await client.get(path)).json()["connections"][0]["lane"] == lane
+        served.dependency_overrides[deps.get_current_user] = lambda: Principal(
+            user_id="sharee", role=Role.CONTRIBUTOR
+        )
+        assert (await client.get(path)).json() == {"is_set": True, "connections": None}
+        assert (
+            await client.put(path, json=PUBLIC | {"password": PASSWORD})
+        ).status_code == 404
+        assert (await client.delete(path)).status_code == 404
+        served.dependency_overrides[deps.get_current_user] = lambda: Principal(
+            user_id=OWNER, role=Role.CONTRIBUTOR
+        )
+        assert (await client.delete(path, params={"lane": lane})).status_code == 204
+        assert (
+            await client.get(f"/refinement/workflows/{WORKFLOW}")
+        ).status_code == 404
+        served.dependency_overrides[deps.get_current_user] = lambda: Principal(
+            user_id=STRANGER, role=Role.CONTRIBUTOR
+        )
+        assert (await client.get(path)).status_code == 404
+        assert (
+            await client.put(path, json=PUBLIC | {"password": PASSWORD})
+        ).status_code == 404
+        assert (await client.delete(path)).status_code == 404
 
 
 # --- The job's side ---------------------------------------------------------------

@@ -4041,13 +4041,15 @@ it("keeps a linked tree failure visible while the repository list fails and then
   expect(made.saves).toEqual([]);
 });
 
-it("shows read-only pre-switch-on defaults for owner and shared reader with single off indicator visible when folded and zero fetches", async () => {
-  const fetchSpy = vi.fn(() => {
-    throw new Error("no network fetch allowed while refinement is off");
+it("shows pre-switch-on defaults and database access for owner and shared reader", async () => {
+  let shared = false;
+  const fetchSpy = vi.fn((input: RequestInfo | URL) => {
+    if (!String(input).endsWith(`/refinement/workflows/${WF}/database`)) throw new Error("unexpected off-mode fetch");
+    return Promise.resolve(new Response(JSON.stringify({ is_set: false, connections: shared ? null : [] })));
   });
   vi.stubGlobal("fetch", fetchSpy);
 
-  // Owner workflow off-mode: single off indicator, Default brief placeholder, locked selects, — for Target & Database.
+  // Owner workflow off-mode: single off indicator, Default brief placeholder, locked selects, — for Target.
   const { Wrapper } = liveWrapper();
   const ownerView = render(<LoopSettingsCard folder={folder({ refinement: null })} userId={USER} credentialMode="summary" />, {
     wrapper: Wrapper,
@@ -4058,6 +4060,7 @@ it("shows read-only pre-switch-on defaults for owner and shared reader with sing
   expect(details).not.toHaveAttribute("open");
   expect(summary).not.toHaveClass("border-b");
   expect(summary).toHaveClass("group-open:border-b");
+  await within(card).findByText("No database connected.");
   expect(within(card).getAllByRole("status")).toHaveLength(1);
   expect(within(summary).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
   expect(within(summary).getByRole("status")).toBeVisible();
@@ -4067,8 +4070,8 @@ it("shows read-only pre-switch-on defaults for owner and shared reader with sing
   expect(details).toHaveAttribute("open");
   expect(within(card).getByText(/agents' sessions can also be kept/)).toBeVisible();
   expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
-  expect(within(within(card).getByRole("group", { name: "Database" })).getByText("—")).toBeInTheDocument();
-  expect(card.textContent).not.toMatch(/No target: runs wait|None linked|No database connected/);
+  expect(await within(within(card).getByRole("group", { name: "Database" })).findByRole("button", { name: "Connect a database" })).toBeInTheDocument();
+  expect(card.textContent).not.toMatch(/No target: runs wait|None linked/);
 
   const planners = within(card).getByRole("group", { name: "Planner helpers" });
   expect(within(planners).getByRole("textbox")).toHaveAttribute("readonly");
@@ -4090,11 +4093,13 @@ it("shows read-only pre-switch-on defaults for owner and shared reader with sing
   expect(within(summary).getByRole("status")).toBeVisible();
   expect(within(summary).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
   expect(within(card).getByText(/agents' sessions can also be kept/)).not.toBeVisible();
-  expect(fetchSpy).not.toHaveBeenCalled();
-  expect(streamSubjects()).toEqual([]);
+  expect(fetchSpy).toHaveBeenCalled();
+  expect(fetchSpy.mock.calls.every(([input]) => String(input).endsWith(`/refinement/workflows/${WF}/database`))).toBe(true);
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
   ownerView.unmount();
 
-  // Shared reader lane off-mode: starts collapsed, plain text Default brief, no controls, no model catalog, zero fetches.
+  // Shared reader lane off-mode: starts collapsed, plain text Default brief, no controls or model catalog.
+  shared = true;
   render(<LoopSettingsCard folder={folder({ owner_id: "owner-other", refinement: null })} userId={USER} lane="mac" credentialMode="summary" />, {
     wrapper: liveWrapper().Wrapper,
   });
@@ -4110,7 +4115,8 @@ it("shows read-only pre-switch-on defaults for owner and shared reader with sing
   expect(within(laneCard).queryAllByRole("textbox")).toEqual([]);
   expect(laneCard.textContent).not.toContain("gpt-6.2-sol");
   expect(laneCard.textContent).not.toContain("gemini-4-neon");
-  expect(fetchSpy).not.toHaveBeenCalled();
+  expect(await within(within(laneCard).getByRole("group", { name: "Database" })).findByText("This workflow has no database connection.")).toBeInTheDocument();
+  expect(fetchSpy.mock.calls.every(([input]) => String(input).endsWith(`/refinement/workflows/${WF}/database`))).toBe(true);
 });
 
 it("summarizes only actual saved credential overrides inline across workflow, lane, mixed and legacy agent rows and keeps errors visible when folded", async () => {

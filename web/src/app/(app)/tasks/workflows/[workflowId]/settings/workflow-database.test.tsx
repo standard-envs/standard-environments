@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { LoopSettingsCard } from "@/components/loop-settings";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
@@ -23,10 +24,10 @@ function connection(lane: string, host: string) {
 type Connection = ReturnType<typeof connection>;
 
 /** Stand in for the app: the workflow, its database routes and the caller's saved Tailscale keys. */
-function app({ owner = USER, connections = [] as Connection[], keys = [KEY] } = {}) {
+function app({ owner = USER, connections = [] as Connection[], keys = [KEY], serviceOn = true } = {}) {
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
     folder_id: WF, owner_id: owner, name: "Refactors", created_at: "2026-12-04T10:00:00Z", groups: [],
-    refinement: { repository: null },
+    refinement: serviceOn ? { repository: null } : null,
   });
   const made = {
     connections,
@@ -108,6 +109,27 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it.each([undefined, "mac"])("connects a database for lane %s while refinement is off", async (lane) => {
+  const made = app({ serviceOn: false });
+  const { Wrapper } = liveWrapper();
+  render(<LoopSettingsCard folder={{ folder_id: WF, owner_id: USER, name: "Refactors", created_at: "2026-12-04T10:00:00Z", groups: [], refinement: null }} userId={USER} lane={lane} />, { wrapper: Wrapper });
+  fireEvent.click((await screen.findByRole("region", { name: lane ? "Loop settings for mac" : "Loop settings" })).querySelector("summary")!);
+  const shown = await card();
+  fireEvent.click(await shown.findByRole("button", { name: lane ? "Connect one for this lane" : "Connect a database" }));
+  fireEvent.change(shown.getByLabelText("Server name"), { target: { value: "boards.example.ts.net" } });
+  fireEvent.change(shown.getByLabelText("Database name"), { target: { value: "boards" } });
+  fireEvent.change(shown.getByLabelText("Login"), { target: { value: "board_reader" } });
+  fireEvent.change(shown.getByLabelText("Password"), { target: { value: "made-up" } });
+  fireEvent.change(shown.getByLabelText("Reached by"), { target: { value: "tailscale" } });
+  const keys = shown.getByLabelText("Tailscale key");
+  await within(keys).findByRole("option", { name: /^Office/ });
+  fireEvent.change(keys, { target: { value: KEY.tailnet_id } });
+  fireEvent.click(shown.getByRole("button", { name: "Save" }));
+  expect(await shown.findByText("boards.example.ts.net:5432")).toBeInTheDocument();
+  expect(made.writes[0]).toMatchObject({ method: "PUT", path: lane ? `${DATABASE}?lane=mac` : DATABASE,
+    body: { host: "boards.example.ts.net", tailnet_id: KEY.tailnet_id } });
 });
 
 it("connects the database as typed, and then shows it without the password", async () => {

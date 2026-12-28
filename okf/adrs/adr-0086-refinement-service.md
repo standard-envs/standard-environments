@@ -172,11 +172,12 @@ processes that serve every page.
    ([ADR-0096](adr-0096-deleted-data-is-removed-on-a-date.md)).
 8. **Without the service.** A copy of the app with no service address shows no standalone
    refinement settings pages or refinement action buttons on workflow and lane pages. Since
-   STA-1632, workflow and lane pages show the read-only Loop settings defaults card from the
+   STA-1632, workflow and lane pages show Loop settings with read-only defaults from the
    public `print_settings.py` snapshot (`web/src/data/loop-settings-defaults.json`, `"Default"`
-   for Brief, `"—"` for unfetched Target and Database, no private brief or secrets) labeled
-   `"Refinement is not switched on yet."`; that card makes zero refinement service calls and
-   shows no refinement errors while unconfigured.
+   for Brief, `"—"` for unfetched Target, no private brief or secrets) labeled
+   `"Refinement is not switched on yet."`; that card makes no refinement service calls and
+   shows no refinement errors while unconfigured. The app's database connection controls
+   remain available for workflows and lanes without the refinement service.
 9. **One download.** A workflow's owner can download everything kept of it, the service's
    part included, as one zip (STA-1417). The app asks for that part with the call of
    decision 3 and stores none of it. When the service gives no answer there is no download,
