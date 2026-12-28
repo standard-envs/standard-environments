@@ -106,14 +106,15 @@ export function WorkflowAgentRows({ setting, inherited, place, saver }: {
 }) {
   const { workflowId, userId, lane, owned } = place;
   const serviceOn = place.serviceOn ?? true;
+  const canEdit = place.canEdit ?? (owned && serviceOn);
   const unsaved = setting.inheritedFrom === "default";
-  const asked = serviceOn && owned && (unsaved || appCli((setting.value as AgentPick).cli) !== undefined);
+  const asked = canEdit && (unsaved || appCli((setting.value as AgentPick).cli) !== undefined);
   const credentials = useRefinementCredentials(userId, workflowId, lane, asked);
   // The pick may put another agent in the row, so it isn't drawn before that is known.
   if (asked && unsaved && !credentials.isFetched) {
     return <p role="status" className="py-2.5 font-mono text-[11px] text-faint">Loading agent…</p>;
   }
-  const agent = pickedAgent(setting, serviceOn ? credentials.data : undefined);
+  const agent = pickedAgent(setting, canEdit ? credentials.data : undefined);
   const serviceCli = (agent.value as AgentPick).cli;
   const cliName = agent.choices.find((choice) => choice.value === serviceCli)?.label ?? serviceCli;
   return (

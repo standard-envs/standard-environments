@@ -24,6 +24,7 @@ import {
   type AgentPick,
   type RefinementSetting,
   type SettingModel,
+  type StagedLeft,
 } from "@/data/refinement-client";
 import { traceKeys } from "@/data/traces-client";
 import { onAccountChange } from "@/lib/early-mint";
@@ -67,8 +68,10 @@ export interface SettingPlace {
   /** Undefined on the workflow's own settings. */
   readonly lane?: string;
   readonly owned: boolean;
-  /** False when showing read-only pre-switch-on defaults without calling the service. */
+  /** False when the refinement service is not switched on yet. */
   readonly serviceOn?: boolean;
+  /** True when the owner may edit (live when serviceOn, staged while off). */
+  readonly canEdit?: boolean;
   /** `"summary"` on mounted workflow/lane pages; `"edit"` (default) on standalone `/settings`. */
   readonly credentialMode?: "edit" | "summary";
 }
@@ -171,16 +174,52 @@ function numberPlaceholder(
   return count === inherited.value ? `Same as ${workflowName}: ${count}` : `${count} (default)`;
 }
 
+/** Inline or card-level notice for one staged setting the service has not taken yet. */
+export function StagedLeftNotice({ item, label, clearing, error, onClear }: {
+  item: StagedLeft;
+  /** Optional scope/field prefix when rendered outside a specific setting row. */
+  label?: string;
+  clearing: boolean;
+  error?: string;
+  onClear: () => void;
+}) {
+  const prefix = label ? `${label}: ` : "";
+  const refused = item.reason !== null;
+  const message = refused
+    ? `${prefix}Staged value "${item.value}" was refused: ${item.reason}`
+    : `${prefix}Staged value "${item.value}" is waiting to be applied.`;
+  return (
+    <div className="space-y-1">
+      <div
+        role={refused ? "alert" : "status"}
+        className={`flex flex-wrap items-center gap-2 text-[11.5px] ${refused ? "text-err" : "text-warn"}`}
+      >
+        <span className="min-w-0 break-words">{message}</span>
+        <button type="button" className="button-secondary" disabled={clearing} onClick={onClear}>
+          {clearing ? "Clearing…" : "Clear"}
+        </button>
+      </div>
+      {error ? <p role="alert" className="text-[11.5px] text-err">{error}</p> : null}
+    </div>
+  );
+}
+
 /** One setting row: label, control (or read-only text), and help text always visible underneath. */
-export function SettingRow({ setting, inherited, place, saver }: {
+export function SettingRow({ setting, inherited, place, saver, stagedLeft, clearingStaged = false, stagedClearError, onClearStaged }: {
   setting: RefinementSetting;
   /** The workflow's record of the same setting, on a lane. */
   inherited?: RefinementSetting;
   place: SettingPlace;
   saver: SettingSaver;
+  /** Unapplied or refused staged setting matching this field, when serviceOn. */
+  stagedLeft?: StagedLeft;
+  clearingStaged?: boolean;
+  stagedClearError?: string;
+  onClearStaged?: (item: StagedLeft) => void;
 }) {
   const { workflowName, lane, owned } = place;
   const serviceOn = place.serviceOn ?? true;
+  const canEdit = place.canEdit ?? (owned && serviceOn);
   const [draft, setDraft] = useState<string | AgentDraft | null>(null);
   const draftOwnerRef = useRef<object>({});
   const agentDirtyRef = useRef(false);
@@ -231,16 +270,16 @@ export function SettingRow({ setting, inherited, place, saver }: {
       <select
         className="input max-w-full text-[12px]"
         aria-label={setting.label}
-        title={serviceOn ? undefined : OFF_TITLE}
+        title={canEdit ? undefined : OFF_TITLE}
         value={shown}
         onChange={(event) => {
-          if (!serviceOn) return;
+          if (!canEdit) return;
           const next = event.target.value;
           setDraft(next);
           saver.save(setting.name, next, 0, () => setDraft((now) => (now === next ? null : now)));
         }}
       >
-        <SelectOptions options={options} value={shown} lockOthers={!serviceOn} />
+        <SelectOptions options={options} value={shown} lockOthers={!canEdit} />
       </select>
     );
   } else {
@@ -274,7 +313,7 @@ export function SettingRow({ setting, inherited, place, saver }: {
 
     /** Debounce and queue a typed edit on this field. */
     const onTyped = (next: string) => {
-      if (!serviceOn) return;
+      if (!canEdit) return;
       setDraft(next);
       saver.markDirty(setting.name, true);
       saver.save(setting.name, next, 600, (ok) => {
@@ -287,7 +326,7 @@ export function SettingRow({ setting, inherited, place, saver }: {
         <div className="flex flex-wrap items-center gap-2 text-[12px]">
           <span>Set</span>
           <span className="text-muted">{setting.withheld}</span>
-          {serviceOn ? (
+          {canEdit ? (
             <button type="button" className="button-secondary" onClick={() => setDraft("")}>
               Replace
             </button>
@@ -301,8 +340,8 @@ export function SettingRow({ setting, inherited, place, saver }: {
           aria-label={setting.label}
           autoComplete="off"
           spellCheck={false}
-          readOnly={!serviceOn}
-          title={serviceOn ? undefined : OFF_TITLE}
+          readOnly={!canEdit}
+          title={canEdit ? undefined : OFF_TITLE}
           // Text, not a number box, which empties itself on a slip and would clear the setting.
           inputMode={number ? "numeric" : undefined}
           value={typed ?? saved}
@@ -316,8 +355,8 @@ export function SettingRow({ setting, inherited, place, saver }: {
           className="input w-full text-[12px]"
           aria-label={setting.label}
           rows={textareaRows(setting)}
-          readOnly={!serviceOn}
-          title={serviceOn ? undefined : OFF_TITLE}
+          readOnly={!canEdit}
+          title={canEdit ? undefined : OFF_TITLE}
           value={typed ?? saved}
           placeholder={placeholder}
           onChange={(event) => onTyped(event.target.value)}
@@ -331,7 +370,15 @@ export function SettingRow({ setting, inherited, place, saver }: {
       <span className="self-start text-[12px] text-muted">{setting.label}</span>
       <div className="min-w-0 space-y-1">
         {control}
-        {serviceOn && controlled && own && (setting.type === "agent" || (setting.withheld !== null && TYPED.has(setting.type))) ? (
+        {stagedLeft && onClearStaged ? (
+          <StagedLeftNotice
+            item={stagedLeft}
+            clearing={clearingStaged}
+            error={stagedClearError}
+            onClear={() => onClearStaged(stagedLeft)}
+          />
+        ) : null}
+        {canEdit && controlled && own && (setting.type === "agent" || (setting.withheld !== null && TYPED.has(setting.type))) ? (
           <button
             type="button"
             className="button-secondary"
@@ -362,7 +409,7 @@ function effortsOf(cliRecord: RefinementSetting, cli: string, model: string): re
 }
 
 /** Edit the linked agent settings and the credentials for this workflow or lane. */
-export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli, wfModel, wfEffort, serviceEfforts, place, saver, claimOpeningRepair, onAccessLost, canKeepWriting, scopeManaged }: {
+export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli, wfModel, wfEffort, serviceEfforts, place, saver, claimOpeningRepair, onAccessLost, canKeepWriting, scopeManaged, stagedLeftByField, clearingStagedKeys, clearStagedErrors, onClearStaged }: {
   cliRecord: RefinementSetting;
   modelRecord: RefinementSetting;
   effortRecord: RefinementSetting;
@@ -376,9 +423,14 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   onAccessLost?: (error: DatasetRequestError) => void;
   canKeepWriting?: () => boolean;
   scopeManaged?: boolean;
+  stagedLeftByField?: Readonly<Record<string, StagedLeft>>;
+  clearingStagedKeys?: ReadonlySet<string>;
+  clearStagedErrors?: Readonly<Record<string, string>>;
+  onClearStaged?: (item: StagedLeft) => void;
 }) {
   const { workflowId, userId, workflowName, lane, owned } = place;
   const serviceOn = place.serviceOn ?? true;
+  const canEdit = place.canEdit ?? (owned && serviceOn);
   const allDefault =
     cliRecord.inheritedFrom === "default" &&
     modelRecord.inheritedFrom === "default" &&
@@ -394,10 +446,10 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   const baseWfCli = String((wfCli ?? cliRecord).value ?? "");
   const laneCli = ownCli ? String(cliRecord.value ?? "") : "";
   const queriedCli = (pendingAgent.cli ?? (lane ? laneCli : baseWfCli)) || baseWfCli;
-  const asked = serviceOn && owned && (allDefault || appCli(queriedCli) !== undefined);
+  const asked = canEdit && (allDefault || appCli(queriedCli) !== undefined);
   const credentials = useRefinementCredentials(userId, workflowId, lane, asked);
 
-  const [pluginPick] = serviceOn && allDefault && owned ? picksFor(credentials.data, "workflow-refinement", "builder") : [];
+  const [pluginPick] = canEdit && allDefault ? picksFor(credentials.data, "workflow-refinement", "builder") : [];
   const matchedPluginCli = pluginPick
     ? cliRecord.choices.find((choice) => appCli(choice.value) === pluginPick.agent.cli)
     : undefined;
@@ -492,7 +544,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     : "The CLI's own default";
   /** Save CLI, then its first model (or empty on lane clear), then empty effort as one root agent change. */
   const onCliChange = (nextCli: string) => {
-    if (!serviceOn) return;
+    if (!canEdit) return;
     const nextEffCli = nextCli || wfCliVal;
     const firstModel = lane && !nextCli ? "" : (modelsOf(cliRecord, nextEffCli)[0]?.value ?? "");
     saver.saveAgent(
@@ -503,7 +555,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
 
   /** Save model (materializing Plugins CLI/effort on first edit), clearing effort if incompatible. */
   const onModelChange = (nextModel: string, efforts: readonly string[], credentialId?: string) => {
-    if (!serviceOn) return;
+    if (!canEdit) return;
     const nextEffModel = nextModel || effectiveWfModelVal;
     const takes = nextModel ? efforts : effortsOf(cliRecord, effectiveCli, nextEffModel);
     const { hasPendingParent } = saver.agentState();
@@ -532,7 +584,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
 
   /** Save effort (materializing Plugins CLI/model on first edit), dependent on pending CLI or model saves. */
   const onEffortChange = (nextEffort: string) => {
-    if (!serviceOn) return;
+    if (!canEdit) return;
     const { hasPendingParent } = saver.agentState();
     const expected: AgentTarget = { cli: effectiveCli, model: effectiveModel };
     const entries: (readonly [string, string])[] = usingPluginsAgent && !hasPendingParent
@@ -547,6 +599,21 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   const neutralHelp = effortRecord.help.replace(agyHelp, "").trim();
   const help = effectiveCli === "agy" ? [neutralHelp, agyHelp].filter(Boolean).join(" ") : neutralHelp;
 
+  /** Render an inline staged-left notice for *field* when present. */
+  const stagedNotice = (field: string): ReactNode => {
+    const item = stagedLeftByField?.[field];
+    if (!item || !onClearStaged) return null;
+    const itemKey = `${item.lane}\0${item.name}`;
+    return (
+      <StagedLeftNotice
+        item={item}
+        clearing={clearingStagedKeys?.has(itemKey) ?? false}
+        error={clearStagedErrors?.[itemKey]}
+        onClear={() => onClearStaged(item)}
+      />
+    );
+  };
+
   /** Keep the model and effort in separate settings rows. */
   const modelRows = (model: ReactNode, effort: ReactNode) => (
     <>
@@ -554,6 +621,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
         <span className="self-start text-[12px] text-muted">{modelRecord.label}</span>
         <div className="min-w-0 space-y-1">
           {model}
+          {stagedNotice("model")}
           {modelRecord.help ? <p className="text-[11px] text-muted">{modelRecord.help}</p> : null}
         </div>
       </div>
@@ -561,11 +629,21 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
         <span className="self-start text-[12px] text-muted">{effortRecord.label}</span>
         <div className="min-w-0 space-y-1">
           {effort}
+          {stagedNotice("effort")}
           {help ? <p className="text-[11px] text-muted">{help}</p> : null}
         </div>
       </div>
     </>
   );
+
+  const onAddCustom = serviceOn && !lane
+    ? () => {
+      if (custom.current) {
+        custom.current.open = true;
+        custom.current.querySelector("input")?.focus();
+      }
+    }
+    : undefined;
 
   return (
     <>
@@ -576,20 +654,21 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
             <select
               className="input max-w-full text-[12px]"
               aria-label={cliRecord.label}
-              title={serviceOn ? undefined : OFF_TITLE}
+              title={canEdit ? undefined : OFF_TITLE}
               value={cliShown}
               onChange={(event) => onCliChange(event.target.value)}
             >
-              <SelectOptions options={cliOptions} value={cliShown} lockOthers={!serviceOn} />
+              <SelectOptions options={cliOptions} value={cliShown} lockOthers={!canEdit} />
             </select>
           ) : (
             <p className="break-words text-[12px]">{effectiveCliLabel}</p>
           )}
+          {stagedNotice("cli")}
           {cliRecord.help ? <p className="text-[11px] text-muted">{cliRecord.help}</p> : null}
         </div>
       </div>
 
-      {owned && serviceOn ? (
+      {canEdit ? (
         <LoopModelCombobox
           userId={userId} cli={effectiveCli} models={cliModels} credentials={builder.offered?.credentials}
           active={builder.active} disabled={changingRole > 0} model={modelShown} effectiveModel={effectiveModel} label={modelRecord.label}
@@ -597,12 +676,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
           onModel={onModelChange} onEffort={onEffortChange}
           split={split} rolesToCheck={split ? roles : undefined}
           settingsLink={<Link className="text-accent underline" href={workflowSettingsHref(workflowId, lane)}>Edit credentials</Link>}
-          onAdd={lane ? undefined : () => {
-            if (custom.current) {
-              custom.current.open = true;
-              custom.current.querySelector("input")?.focus();
-            }
-          }}
+          onAdd={onAddCustom}
         >
           {modelRows}
         </LoopModelCombobox>

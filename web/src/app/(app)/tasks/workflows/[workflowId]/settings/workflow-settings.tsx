@@ -12,7 +12,7 @@ import { WorkflowFolder } from "../workflow-page";
 /** Standalone Loop settings page of a workflow, or of *lane*. */
 export function WorkflowSettingsView({ workflowId, lane }: { workflowId: string; lane?: string }) {
   return (
-    <WorkflowFolder workflowId={workflowId}>
+    <WorkflowFolder workflowId={workflowId} requireRefinement={false}>
       {(folder, userId, failed) => (
         <div className="mx-auto w-full max-w-4xl">
           <header className="space-y-1.5 border-b border-border px-4 py-3">

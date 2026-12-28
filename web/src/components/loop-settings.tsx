@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { LoopSettingsAlerts } from "@/components/loop-settings-alert";
@@ -14,6 +14,7 @@ import {
   AgentSettingsRows,
   choiceLabel,
   SettingRow,
+  StagedLeftNotice,
   useActiveFolderViewer,
   type AgentTarget,
   type LocalAgent,
@@ -23,8 +24,21 @@ import {
 } from "@/components/workflow-setting-field";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { DEFAULT_LOOP_SETTINGS } from "@/data/loop-settings-defaults";
-import { agentSettingOf, fetchRefinementSettings, refinementKeys, saveRefinementCredential, saveRefinementSetting, type AgentPick, type SettingChoice } from "@/data/refinement-client";
-import { repositoryForLane, traceKeys, type LinkedRepository, type TraceFolderDetail } from "@/data/traces-client";
+import {
+  agentSettingOf,
+  fetchRefinementSettings,
+  fetchStagedSettings,
+  handoffStagedSettings,
+  overlayStagedSettings,
+  refinementKeys,
+  saveRefinementCredential,
+  saveRefinementSetting,
+  saveStagedSetting,
+  type AgentPick,
+  type SettingChoice,
+  type StagedLeft,
+} from "@/data/refinement-client";
+import { repositoryForLane, traceKeys, workflowLinks, type LinkedRepository, type TraceFolderDetail } from "@/data/traces-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { SITE_NAME } from "@/lib/site";
 import { isViewerClientRetired } from "@/lib/viewer-cache";
@@ -199,11 +213,11 @@ export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit"
   useLayoutEffect(() => {
     activeContextRef.current = { userId, owned, serviceOn };
   }, [userId, owned, serviceOn]);
-  /** Return whether the mounted viewer still owns an enabled workflow, allowing writes and flush. */
+  /** Return whether the mounted viewer still owns the workflow in the same mode, allowing writes and flush. */
   const canKeepWriting = useCallback((expectedUserId: string) => {
     const now = activeContextRef.current;
-    return now.userId === expectedUserId && now.owned && now.serviceOn;
-  }, []);
+    return now.userId === expectedUserId && now.owned && now.serviceOn === serviceOn;
+  }, [serviceOn]);
   return (
     <LoopSettingsScope
       key={`${userId}\n${folder.folder_id}\n${lane ?? ""}\n${owned ? "owner" : "shared"}\n${serviceOn ? "on" : "off"}`}
@@ -233,14 +247,21 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
 }) {
   const workflowId = folder.folder_id;
   const owned = folder.owner_id === userId;
+  const canEdit = owned;
   useObserveQueryRefusals();
   const client = useQueryClient();
-  const scopeKey = `${userId}\n${workflowId}\n${lane ?? ""}`;
-  const key = refinementKeys.settings(userId, workflowId);
+  const scopeKey = `${userId}\n${workflowId}\n${lane ?? ""}\n${serviceOn ? "on" : "off"}`;
+  const key = serviceOn ? refinementKeys.settings(userId, workflowId) : refinementKeys.stagedSettings(userId, workflowId);
   const settingsKey = useMemo(() => [...refinementKeys.settings(userId, workflowId), lane ?? ""], [userId, workflowId, lane]);
+  const stagedKey = useMemo(
+    () => [...refinementKeys.stagedSettings(userId, workflowId), lane !== undefined ? lane : "all"],
+    [userId, workflowId, lane],
+  );
+  const activeSettingsKey = serviceOn ? settingsKey : stagedKey;
   const folderKey = useMemo(() => traceKeys.folder(userId, workflowId), [userId, workflowId]);
   const settingsRefused = useKeyRefusal(settingsKey, serviceOn);
-  const folderRefused = useKeyRefusal(folderKey, serviceOn);
+  const stagedRefused = useKeyRefusal(stagedKey, !serviceOn && owned);
+  const folderRefused = useKeyRefusal(folderKey, serviceOn || owned);
   const settings = useQuery({
     queryKey: settingsKey,
     queryFn: ({ signal }) => fetchRefinementSettings(workflowId, lane, signal),
@@ -249,16 +270,30 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
     // A successful read lifts a latched refusal even when it repeats cached data.
     notifyOnChangeProps: settingsRefused ? "all" : undefined,
   });
+  const staged = useQuery({
+    queryKey: stagedKey,
+    queryFn: ({ signal }) =>
+      fetchStagedSettings(workflowId, lane !== undefined ? { lane, signal } : { allLanes: true, signal }),
+    enabled: !serviceOn && owned,
+    refetchOnMount: "always",
+    notifyOnChangeProps: stagedRefused ? "all" : undefined,
+  });
   useLiveSubjects(
-    [serviceOn && liveSubject.refinement(workflowId), serviceOn && owned && liveSubject.refinementModels(userId)],
+    [
+      (serviceOn || owned) && liveSubject.refinement(workflowId),
+      serviceOn && owned && liveSubject.refinementModels(userId),
+    ],
     key,
   );
 
-  const settingsAccessErr = serviceOn ? accessErrorStatus(settings.error) ?? accessErrorStatus(settingsRefused) : null;
-  const folderAccessErr = serviceOn ? accessErrorStatus(folderRefused) : null;
+  let settingsAccessErr: 401 | 403 | 404 | null = null;
+  if (serviceOn) settingsAccessErr = accessErrorStatus(settings.error) ?? accessErrorStatus(settingsRefused);
+  else if (owned) settingsAccessErr = accessErrorStatus(staged.error) ?? accessErrorStatus(stagedRefused);
+  const folderAccessErr = serviceOn || owned ? accessErrorStatus(folderRefused) : null;
   const accessLost = settingsAccessErr !== null || folderAccessErr !== null;
   const accessLostRef = useRef(accessLost);
   const openingRepairHandled = useRef(false);
+  const handoffAttemptedRef = useRef(false);
   const openingReadSucceeded = settings.isSuccess && settings.isFetchedAfterMount;
   /** Claim the scope's one automatic repair check after its opening settings read. */
   const claimOpeningRepair = useCallback(() => {
@@ -270,15 +305,22 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
   const timersRef = useRef<Record<string, { timer: ReturnType<typeof setTimeout>; flush: () => void }>>({});
   const mountedRef = useRef(true);
   const folderViewerActive = useActiveFolderViewer(userId, workflowId, client);
-  const [status, setStatus] = useState<string>(() => (serviceOn ? (statusOf(coordinatorFor(client, scopeKey), false) ?? "") : ""));
-  const [, setPendingAgent] = useState<LocalAgent>(() => (serviceOn ? coordinatorFor(client, scopeKey).pendingAgent : {}));
+  const [status, setStatus] = useState<string>(() => (canEdit ? (statusOf(coordinatorFor(client, scopeKey), false) ?? "") : ""));
+  const [, setPendingAgent] = useState<LocalAgent>(() => (canEdit ? coordinatorFor(client, scopeKey).pendingAgent : {}));
   const [interrupted, setInterrupted] = useState<boolean>(
-    () => serviceOn && Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted),
+    () => canEdit && Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted),
   );
+  const [clearingStaged, setClearingStaged] = useState<ReadonlySet<string>>(() => new Set());
+  const [clearStagedErrors, setClearStagedErrors] = useState<Readonly<Record<string, string>>>({});
   // Target uses app-owned repository links strictly at the requested scope (never falling back to workflow).
-  const scopeRepository = serviceOn ? (lane !== undefined ? repositoryForLane(folder.refinement, lane) : (folder.refinement?.repository ?? null)) : null;
+  const scopeLinks = workflowLinks(folder);
+  const scopeRepository = lane !== undefined ? repositoryForLane(scopeLinks, lane) : (scopeLinks?.repository ?? null);
   const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
-  const [open, setOpen] = useState(() => (serviceOn ? (defaultOpen ?? (!scopeRepository || interrupted)) : false));
+  const [open, setOpen] = useState(() => {
+    if (defaultOpen !== undefined) return defaultOpen;
+    if (!serviceOn) return false;
+    return !scopeRepository || interrupted;
+  });
 
   /** Cancel every pending debounced timer on this scope without sending it. */
   const dropPendingTimers = useCallback(() => {
@@ -302,22 +344,85 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
     if (!(error instanceof DatasetRequestError) || accessErrorStatus(error) === null) return;
     accessLostRef.current = true;
     dropPendingTimers();
-    recordWriteRefusal(client, settingsKey, error, { persistWhenAbsent: true });
+    recordWriteRefusal(client, activeSettingsKey, error, { persistWhenAbsent: true });
     return error;
-  }, [client, dropPendingTimers, settingsKey]);
+  }, [activeSettingsKey, client, dropPendingTimers]);
 
-  /** Whether this scope's viewer still owns an enabled, accessible workflow on a live query client. */
+  /** Whether this scope's viewer still owns an editable, accessible workflow on a live query client. */
   const viewerStillActive = useCallback(() => {
     return (
-      serviceOn &&
+      canEdit &&
       !accessLostRef.current &&
-      !keyRefusal(client, settingsKey) &&
+      !keyRefusal(client, activeSettingsKey) &&
       canKeepWriting(userId) &&
       folderViewerActive()
     );
-  }, [canKeepWriting, client, folderViewerActive, serviceOn, settingsKey, userId]);
+  }, [activeSettingsKey, canEdit, canKeepWriting, client, folderViewerActive, userId]);
 
   useModelScopeHandoff(serviceOn && owned && !lane, userId, workflowId, settingsKey, refuseSettings, viewerStillActive);
+
+  const stagedLeft = useMemo(
+    () => (serviceOn && owned && !accessLost ? (settings.data?.stagedLeft ?? []) : []),
+    [accessLost, owned, serviceOn, settings.data?.stagedLeft],
+  );
+
+  const handoff = useMutation({
+    mutationFn: () => handoffStagedSettings(workflowId),
+    onSuccess: () => {
+      if (viewerStillActive()) {
+        void client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+        void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) });
+        void client.invalidateQueries({ queryKey: refinementKeys.list(userId) });
+      }
+    },
+    onError: (error) => {
+      refuseSettings(error);
+    },
+  });
+  const triggerHandoff = handoff.mutate;
+
+  // Run staged handoff at most once per mount after the opening settings read when waiting rows exist;
+  // never re-trigger on live-event refetches, which would loop on 503 or persistent waiting rows.
+  useEffect(() => {
+    if (!serviceOn || !owned || accessLost || !openingReadSucceeded) return;
+    if (handoffAttemptedRef.current) return;
+    handoffAttemptedRef.current = true;
+    if (!stagedLeft.some((item) => item.reason === null)) return;
+    triggerHandoff();
+  }, [accessLost, openingReadSucceeded, owned, serviceOn, stagedLeft, triggerHandoff]);
+
+  /** Clear one leftover staged setting by saving an empty value, then refresh settings. */
+  const clearStagedItem = useCallback((item: StagedLeft) => {
+    if (!viewerStillActive()) return;
+    const itemKey = `${item.lane}\0${item.name}`;
+    setClearingStaged((prev) => new Set(prev).add(itemKey));
+    setClearStagedErrors((prev) => {
+      if (!(itemKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[itemKey];
+      return next;
+    });
+    void saveStagedSetting(workflowId, item.name, "", item.lane || undefined).then(
+      () => {
+        if (viewerStillActive()) {
+          void client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+        }
+      },
+      (error) => {
+        const accessError = refuseSettings(error);
+        if (!accessError && mountedRef.current) {
+          setClearStagedErrors((prev) => ({ ...prev, [itemKey]: refusalOf(error) }));
+        }
+      },
+    ).finally(() => {
+      if (!mountedRef.current) return;
+      setClearingStaged((prev) => {
+        const next = new Set(prev);
+        next.delete(itemKey);
+        return next;
+      });
+    });
+  }, [client, refuseSettings, userId, viewerStillActive, workflowId]);
 
   /** Recompute the in-card status line, optimistic agent pick and outer interruption banner. */
   const refreshStatus = useCallback((savedNow: boolean) => {
@@ -349,13 +454,14 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       if (outcome.refusal?.accessError) {
         refuseSettings(outcome.refusal.accessError);
       } else if (outcome.committed) {
+        const rereadKey = serviceOn ? refinementKeys.settings(userId, workflowId) : refinementKeys.stagedSettings(userId, workflowId);
         void client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) });
         // Cancel even a cold initial GET (`data === undefined`) before invalidating so a pre-commit GET cannot win.
         void client
-          .cancelQueries({ queryKey: refinementKeys.settings(userId, workflowId) }, { silent: true })
+          .cancelQueries({ queryKey: rereadKey }, { silent: true })
           .then(() => {
             if (viewerStillActive()) {
-              void client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+              void client.invalidateQueries({ queryKey: rereadKey });
             }
           });
       }
@@ -376,7 +482,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       }
       pruneCoordinator(client, scopeKey, scope);
     };
-  }, [client, refreshStatus, refuseSettings, scopeKey, userId, viewerStillActive, workflowId]);
+  }, [client, refreshStatus, refuseSettings, scopeKey, serviceOn, userId, viewerStillActive, workflowId]);
 
   /** Post one field value and update refusal/dirty state; caller handles queue serialization and reread. */
   const postField = useCallback(async (
@@ -390,12 +496,14 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
     try {
       if (role) {
         await saveRefinementCredential(workflowId, field, value);
-      } else {
+      } else if (serviceOn) {
         await saveRefinementSetting(workflowId, field, value, lane);
+      } else {
+        await saveStagedSetting(workflowId, field, typeof value === "string" ? value : "", lane);
       }
       delete scope.failed[field];
       if (!timersRef.current[field] && scope.versions[field] === version) scope.dirty.delete(field);
-      if ((field === "group" || field === "master_start") && !isViewerClientRetired(client)) {
+      if (serviceOn && (field === "group" || field === "master_start") && !isViewerClientRetired(client)) {
         const refetchType = viewerStillActive() ? "active" : "none";
         void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId), refetchType });
         void client.invalidateQueries({ queryKey: refinementKeys.list(userId), refetchType });
@@ -411,7 +519,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       scope.failed[field] = label ? `${label}: ${refusalOf(error)}` : refusalOf(error);
       return { field, message: scope.failed[field] };
     }
-  }, [client, lane, refuseSettings, userId, viewerStillActive, workflowId]);
+  }, [client, lane, refuseSettings, serviceOn, userId, viewerStillActive, workflowId]);
 
   /** Serialize manual sign-in changes and model batches across remounts and client replacements. */
   const serialize = useCallback((key: string, write: () => Promise<void>) => {
@@ -521,16 +629,17 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
             life.interrupted = false;
           }
           if (partialSwitch) life.interrupted = true;
+          const rereadKey = serviceOn ? refinementKeys.settings(userId, workflowId) : refinementKeys.stagedSettings(userId, workflowId);
           if (!viewerInactive) {
             if (writesRoles) await client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) });
             if (anySucceeded && viewerStillActive()) {
-              await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+              await client.invalidateQueries({ queryKey: rereadKey });
             }
           } else if (life.views.size > 0 && (anySucceeded || refused)) {
             const outcome: LateBatchOutcome = { committed: anySucceeded, interrupted: partialSwitch, refusal: refused };
             for (const notify of life.views) notify(outcome);
           } else if (anySucceeded && !isViewerClientRetired(client)) {
-            await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId), refetchType: "none" });
+            await client.invalidateQueries({ queryKey: rereadKey, refetchType: "none" });
           }
         } finally {
           const viewerInactive = viewerSwitched || !viewerStillActive();
@@ -552,9 +661,9 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
           if (mountedRef.current) onSettled?.(ok);
         }
       });
-  }, [client, postField, serialize, scopeKey, userId, viewerStillActive, workflowId]);
+  }, [client, postField, serialize, scopeKey, serviceOn, userId, viewerStillActive, workflowId]);
 
-  const saver = useMemo<SettingSaver>(() => (!serviceOn ? NOOP_SAVER : {
+  const saver = useMemo<SettingSaver>(() => (!canEdit ? NOOP_SAVER : {
     save: (field, value, wait = 600, onSettled) => {
       if (timersRef.current[field]) {
         clearTimeout(timersRef.current[field].timer);
@@ -617,13 +726,18 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       notifyScope(scope, false);
       if (!dirty) pruneCoordinator(client, scopeKey, scope);
     },
-  }), [client, enqueue, refuseSettings, scopeKey, serialize, serviceOn, viewerStillActive, workflowId]);
+  }), [canEdit, client, enqueue, refuseSettings, scopeKey, serialize, viewerStillActive, workflowId]);
 
   // Never substitute DEFAULT_LOOP_SETTINGS when serviceOn is true (including during outages or access loss).
-  const source = !serviceOn ? DEFAULT_LOOP_SETTINGS : accessLost ? undefined : settings.data;
+  const source = useMemo(() => {
+    if (accessLost) return undefined;
+    if (serviceOn) return settings.data;
+    if (owned) return overlayStagedSettings(DEFAULT_LOOP_SETTINGS, staged.data ?? [], lane);
+    return DEFAULT_LOOP_SETTINGS;
+  }, [accessLost, lane, owned, serviceOn, settings.data, staged.data]);
   const workflowRows = source?.workflow ?? [];
   const rows = (lane ? source?.lane : source?.workflow) ?? [];
-  const place: SettingPlace = { workflowId, userId, workflowName: folder.name, lane, owned, serviceOn, credentialMode };
+  const place: SettingPlace = { workflowId, userId, workflowName: folder.name, lane, owned, serviceOn, canEdit, credentialMode };
 
   const stopAtRecord = rows.find((each) => each.name === "stop_at");
   const groupRecord = workflowRows.find((each) => each.name === "group");
@@ -631,13 +745,16 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
   const modelRecord = rows.find((each) => each.name === "model");
   const effortRecord = rows.find((each) => each.name === "effort");
   const catalog = useMemo(() => {
-    if (!owned || !serviceOn || !lane) return null;
-    const agent = agentSettingOf(source?.lane);
+    if (!owned || !serviceOn || !lane || accessLost) return null;
+    const liveLane = settings.data?.lane;
+    const agent = agentSettingOf(liveLane);
     const choices = agent?.choices.filter((choice) => choice.models);
     if (!agent || !choices?.length) return null;
+    const modelLabel = liveLane?.find((each) => each.name === "model")?.label ?? "Model";
+    const effortLabel = liveLane?.find((each) => each.name === "effort")?.label ?? "Effort";
     // Legacy combined Agent records have no separate field labels.
-    return { userId, workflowId, lane, cli: agent.label, model: modelRecord?.label ?? "Model", effort: effortRecord?.label ?? "Effort", choices };
-  }, [owned, serviceOn, lane, source, modelRecord, effortRecord, userId, workflowId]);
+    return { userId, workflowId, lane, cli: agent.label, model: modelLabel, effort: effortLabel, choices };
+  }, [accessLost, owned, serviceOn, lane, settings.data, userId, workflowId]);
   const wfCli = lane ? workflowRows.find((each) => each.name === "cli") : undefined;
   const wfModel = lane ? workflowRows.find((each) => each.name === "model") : undefined;
   const wfEffort = lane ? workflowRows.find((each) => each.name === "effort") : undefined;
@@ -648,13 +765,26 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
 
   const heading = lane ? `Loop settings for ${lane}` : "Loop settings";
   const summaryParts = [
-    serviceOn && !accessLost ? targetSummary(scopeRepository) : null,
+    !accessLost ? targetSummary(scopeRepository) : null,
     stopAtRecord ? `stops at ${choiceLabel(stopAtRecord, stopAtRecord.value)}` : null,
     !lane && groupRecord ? `new lanes: ${choiceLabel(groupRecord, groupRecord.value)}` : null,
   ].filter(Boolean);
 
   const visibleRows = rows.filter((setting) => !drawnElsewhere(setting.name, lane));
   const targetSetting = visibleRows.find((setting) => setting.name === "target");
+  const visibleFieldNames = new Set(visibleRows.filter((setting) => setting.name !== "target").map((setting) => setting.name));
+  const currentScopeLane = lane ?? "";
+  const inlineStagedLeft: Record<string, StagedLeft> = {};
+  const unmatchedStagedLeft: StagedLeft[] = [];
+  for (const item of stagedLeft) {
+    if (item.lane === currentScopeLane && visibleFieldNames.has(item.name)) {
+      inlineStagedLeft[item.name] = item;
+    } else {
+      unmatchedStagedLeft.push(item);
+    }
+  }
+  const collapsedRefusedStaged = !open ? stagedLeft.filter((item) => item.reason !== null) : [];
+  const footerStagedLeft = open ? unmatchedStagedLeft : collapsedRefusedStaged;
 
   // Keep Target and Database as direct keyed siblings in one flat list so pending/503 -> loaded
   // transitions never remount an open repository picker or half-typed database form.
@@ -662,21 +792,17 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
     <div key="target" role="group" aria-label={targetSetting?.label ?? "Target"} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
       <span className="self-start text-[12px] text-muted">{targetSetting?.label ?? "Target"}</span>
       <div className="min-w-0 space-y-1">
-        {!serviceOn ? (
-          <span className="font-mono text-[11px] text-faint">—</span>
-        ) : (
-          <WorkflowRepository
-            workflowId={workflowId}
-            userId={userId}
-            lane={lane}
-            repository={scopeRepository}
-            owned={owned}
-            embedded
-            canWrite={viewerStillActive}
-            embeddedSettingsKey={settingsKey}
-            onAccessLost={refuseSettings}
-          />
-        )}
+        <WorkflowRepository
+          workflowId={workflowId}
+          userId={userId}
+          lane={lane}
+          repository={scopeRepository}
+          owned={owned}
+          embedded
+          canWrite={viewerStillActive}
+          embeddedSettingsKey={activeSettingsKey}
+          onAccessLost={refuseSettings}
+        />
         {targetSetting?.help ? <p className="text-[11px] text-muted">{targetSetting.help}</p> : null}
       </div>
     </div>
@@ -707,6 +833,10 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
           onAccessLost={refuseSettings}
           canKeepWriting={viewerStillActive}
           scopeManaged
+          stagedLeftByField={inlineStagedLeft}
+          clearingStagedKeys={clearingStaged}
+          clearStagedErrors={clearStagedErrors}
+          onClearStaged={clearStagedItem}
         />,
       );
       continue;
@@ -717,7 +847,21 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       flatRows.push(<WorkflowAgentRows key={setting.name} setting={setting} inherited={inherited} place={place} saver={saver} />);
       continue;
     }
-    flatRows.push(<SettingRow key={setting.name} setting={setting} inherited={inherited} place={place} saver={saver} />);
+    const item = inlineStagedLeft[setting.name];
+    const itemKey = item ? `${item.lane}\0${item.name}` : "";
+    flatRows.push(
+      <SettingRow
+        key={setting.name}
+        setting={setting}
+        inherited={inherited}
+        place={place}
+        saver={saver}
+        stagedLeft={item}
+        clearingStaged={item ? clearingStaged.has(itemKey) : false}
+        stagedClearError={item ? clearStagedErrors[itemKey] : undefined}
+        onClearStaged={clearStagedItem}
+      />,
+    );
     if (setting.name === "linear") {
       flatRows.push(databaseRow);
       databasePlaced = true;
@@ -731,7 +875,47 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
     cardFailure = <Failure text={accessLostMessage} />;
   } else if (serviceOn && settings.isError) {
     cardFailure = <Failure text={UNAVAILABLE} onRetry={() => void settings.refetch()} />;
+  } else if (!serviceOn && owned && staged.isError) {
+    cardFailure = <Failure text="Could not load saved settings." onRetry={() => void staged.refetch()} />;
   }
+
+  const offStatusText = owned
+    ? "Refinement is not switched on yet. Edits are saved and apply automatically when it is."
+    : "Refinement is not switched on yet.";
+  const handoff409 = handoff.isError && handoff.error instanceof DatasetRequestError && handoff.error.status === 409;
+  const handoffAccessErr = handoff.isError && accessErrorStatus(handoff.error) !== null;
+  let handoffNotice: ReactNode = null;
+  if (handoff.isPending) {
+    handoffNotice = <p role="status" className="text-[11.5px] text-muted">Sending saved settings to Refinement…</p>;
+  } else if (handoff409 && stagedLeft.some((item) => item.reason === null)) {
+    handoffNotice = (
+      <p role="status" className="text-[11.5px] text-muted">
+        Saved settings are being sent to Refinement. This page will update when done.
+      </p>
+    );
+  } else if (handoff.isError && !handoff409 && !handoffAccessErr) {
+    const handoffMsg = handoff.error instanceof DatasetRequestError && handoff.error.status === 503
+      ? UNAVAILABLE
+      : refusalOf(handoff.error);
+    handoffNotice = <p role="alert" className="text-[11.5px] text-err">{handoffMsg}</p>;
+  }
+
+  let statusClass = "text-muted";
+  let statusRole: "alert" | "status" = "status";
+  if (status.startsWith("Not saved:")) {
+    statusClass = "text-err";
+    statusRole = "alert";
+  } else if (status === "Saved.") {
+    statusClass = "text-ok";
+  }
+
+  const summaryMeta = (
+    <span className="text-[11px] font-normal text-muted">
+      {!serviceOn ? <span role="status">{offStatusText}</span> : null}
+      {!serviceOn && summaryParts.length > 0 ? " · " : null}
+      {summaryParts.join(" · ")}
+    </span>
+  );
 
   const card = (
     <section aria-label={heading} className="surface-card">
@@ -739,20 +923,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
         <summary className="cursor-pointer rounded-[inherit] bg-elev/65 px-4 py-2.5 group-open:rounded-b-none group-open:border-b group-open:border-border-soft">
           <h2 className="inline-block max-w-[calc(100%-1.5rem)] break-words align-top font-mono text-[12px] font-medium">
             <span>{heading}</span>
-            {!serviceOn || summaryParts.length > 0 ? (
-              <>
-                {" "}
-                <span className="text-[11px] font-normal text-muted">
-                  {!serviceOn ? (
-                    <>
-                      <span role="status">Refinement is not switched on yet.</span>
-                      {summaryParts.length > 0 ? " · " : null}
-                    </>
-                  ) : null}
-                  {summaryParts.join(" · ")}
-                </span>
-              </>
-            ) : null}
+            {!serviceOn || summaryParts.length > 0 ? <> {summaryMeta}</> : null}
           </h2>
         </summary>
         <div className="px-4 py-3">
@@ -780,11 +951,27 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       <div ref={setOutlet} className="space-y-2 px-4 py-2 empty:hidden" />
       <div className="space-y-2 px-4 py-2 empty:hidden">
         {cardFailure}
+        {!accessLost ? handoffNotice : null}
+        {!accessLost && footerStagedLeft.length > 0 ? (
+          <div className="space-y-1.5">
+            {footerStagedLeft.map((item) => {
+              const itemKey = `${item.lane}\0${item.name}`;
+              const label = item.lane ? `Lane ${item.lane} · ${item.name}` : item.name;
+              return (
+                <StagedLeftNotice
+                  key={itemKey}
+                  item={item}
+                  label={label}
+                  clearing={clearingStaged.has(itemKey)}
+                  error={clearStagedErrors[itemKey]}
+                  onClear={() => clearStagedItem(item)}
+                />
+              );
+            })}
+          </div>
+        ) : null}
         {status && !accessLost ? (
-          <p
-            role={status.startsWith("Not saved:") ? "alert" : "status"}
-            className={`text-[11.5px] ${status.startsWith("Not saved:") ? "text-err" : status === "Saved." ? "text-ok" : "text-muted"}`}
-          >
+          <p role={statusRole} className={`text-[11.5px] ${statusClass}`}>
             {status}
           </p>
         ) : null}

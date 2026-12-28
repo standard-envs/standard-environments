@@ -67,6 +67,7 @@ function stubSettings(data: ReturnType<typeof settings>) {
     }
     if (url.pathname.endsWith("/database")) return Response.json({ is_set: false, connections: [] });
     if (url.pathname.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+    if (url.pathname.endsWith("/staged-settings")) return Response.json({ settings: [] });
     throw new Error(`Unexpected fixture request: ${url.pathname}`);
   }));
   return state;
@@ -200,8 +201,9 @@ it.each([false, true])("keeps an explicit pick made during the opening read (ref
 it("keeps a disabled card and a shared reader out of the opening repair", async () => {
   const service = stubSettings(settings("cross-cli", undefined, false));
   const disabled = mount(undefined, { ...folder, refinement: undefined });
-  expect(screen.getByText("Refinement is not switched on yet.")).toBeVisible();
+  expect(screen.getByText(/Refinement is not switched on yet\./)).toBeVisible();
   expect(service.reads).toEqual([]);
+  expect(service.writes).toEqual([]);
   disabled.unmount();
 
   mount(undefined, { ...folder, owner_id: "other-owner" });

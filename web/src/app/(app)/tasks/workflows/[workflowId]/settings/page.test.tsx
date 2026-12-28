@@ -434,3 +434,67 @@ it("keeps inherited CLI settings and credentials reads on the canonical trimmed 
   expect(made.reads).toEqual([`${SAVE}?lane=control%20plane`]);
   expect(made.saves).toEqual([]);
 });
+
+it("loads standalone workflow and lane settings cleanly when refinement is off, saving owner edits and keeping shared readers read-only", async () => {
+  const staged = new Map<string, { lane: string; name: string; value: string; saved_at: string }>();
+  const puts: { path: string; body: unknown }[] = [];
+  const reads: string[] = [];
+  let shared = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const raw = String(input);
+    const path = raw.slice(raw.indexOf("/refinement/"));
+    if (path.endsWith("/database")) return Response.json({ is_set: false, connections: shared ? null : [] });
+    if (path.includes("/credentials")) {
+      reads.push(path);
+      return Response.json({ clis: [], choices: [], picks: [] });
+    }
+    if (path.includes("/staged-settings/") && init?.method === "PUT") {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      const body = JSON.parse(String(init.body ?? "{}")) as { value: string | null; lane?: string | null };
+      puts.push({ path, body });
+      const lane = body.lane ?? "";
+      staged.set(`${lane}\0${name}`, { lane, name, value: String(body.value ?? ""), saved_at: "2026-12-28T12:00:00Z" });
+      return Response.json({ settings: Array.from(staged.values()) });
+    }
+    if (path.includes("/staged-settings")) {
+      reads.push(path);
+      return Response.json({ settings: Array.from(staged.values()) });
+    }
+    throw new Error(`unexpected off-mode fetch ${path}`);
+  }));
+
+  // 1. Owner workflow standalone /settings starts open and saves Linear without 404.
+  installFolder(OWNER, null);
+  await renderRoute({});
+  const card = await screen.findByRole("region", { name: "Loop settings" });
+  expect(card.querySelector("details")).toHaveAttribute("open");
+  expect(screen.queryByText("This page was not found.")).toBeNull();
+  const linear = within(within(card).getByRole("group", { name: "Linear" })).getByRole("textbox");
+  fireEvent.change(linear, { target: { value: "STA-1777" } });
+  await waitFor(() => expect(puts).toContainEqual({ path: `/refinement/workflows/${WF}/staged-settings/linear`, body: { value: "STA-1777" } }));
+
+  // 2. Owner lane standalone /settings?lane=mac opens and inherits workflow staged Linear.
+  cleanup();
+  installFolder(OWNER, null);
+  await renderRoute({ lane: "mac" });
+  const laneCard = await screen.findByRole("region", { name: "Loop settings for mac" });
+  expect(laneCard.querySelector("details")).toHaveAttribute("open");
+  await waitFor(() =>
+    expect(within(within(laneCard).getByRole("group", { name: "Linear" })).getByRole("textbox")).toHaveAttribute(
+      "placeholder",
+      "Same as Refactors: STA-1777",
+    ),
+  );
+
+  // 3. Shared reader standalone /settings?lane=mac stays read-only with zero /staged-settings or /credentials calls.
+  cleanup();
+  shared = true;
+  reads.length = 0;
+  installFolder(READER, null);
+  await renderRoute({ lane: "mac" });
+  const sharedCard = await screen.findByRole("region", { name: "Loop settings for mac" });
+  expect(sharedCard.querySelector("details")).toHaveAttribute("open");
+  expect(within(sharedCard).queryAllByRole("textbox")).toEqual([]);
+  expect(within(sharedCard).queryAllByRole("combobox")).toEqual([]);
+  expect(reads).toEqual([]);
+});

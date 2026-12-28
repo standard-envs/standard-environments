@@ -162,6 +162,10 @@ function service(answer: Answer = doc()) {
     }
     const path = raw.replace(/^.*?(\/refinement\/)/, "$1");
     if (!path.startsWith("/refinement/")) throw new Error(`unexpected fetch ${String(input)}`);
+    if ((init?.method ?? "GET") === "PUT" && path.includes("/staged-settings/")) {
+      made.sent.push([path, init?.body ? JSON.parse(String(init.body)) : undefined]);
+      return Response.json({ settings: [] });
+    }
     if ((init?.method ?? "GET") === "POST") {
       made.sent.push([path, init?.body ? JSON.parse(String(init.body)) : undefined]);
       const reply = made.press ? await made.press : made.answer;
@@ -169,6 +173,9 @@ function service(answer: Answer = doc()) {
       return new Response(JSON.stringify(reply.body), { status: reply.status ?? 200 });
     }
     made.calls.push(path);
+    if (path.includes("/staged-settings")) {
+      return Response.json({ settings: [] });
+    }
     if (path.includes("/settings")) {
       return Response.json(made.settings.body, { status: made.settings.status ?? 200 });
     }
@@ -296,7 +303,7 @@ it("keeps the lane's runs and Plugins link available when the credential read fa
   expect(await screen.findByRole("link", { name: "nightly" })).toHaveAttribute("href", `/tasks/workflows/${WF}/runs/r-1`);
 });
 
-it("renders crumbs, dated runs, End run for open owned runs, and no off-state controls when refinement is off", async () => {
+it("renders crumbs, dated runs, End run, and owner Settings link while keeping Refine/Refined hidden when refinement is off", async () => {
   const made = service();
   const { fetchRuns } = setup({
     lane: "control/plane team",
@@ -309,7 +316,10 @@ it("renders crumbs, dated runs, End run for open owned runs, and no off-state co
   expect(await screen.findByRole("heading", { name: "control/plane team" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
   expect(screen.getByRole("link", { name: "Rex Agent Teams" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
-  expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WF}/settings?lane=control%2Fplane%20team`,
+  );
 
   const live = await screen.findByRole("listitem", { name: "live-run" });
   expect(within(live).getByText("running")).toBeInTheDocument();
@@ -326,7 +336,9 @@ it("renders crumbs, dated runs, End run for open owned runs, and no off-state co
   expect(within(done).queryByRole("button", { name: "End run" })).toBeNull();
 
   expect(fetchRuns).toHaveBeenCalledWith(WF, undefined, expect.any(AbortSignal), "control/plane team");
-  expect(made.calls).toEqual([`/refinement/workflows/${WF}/database`]);
+  expect(made.calls).toContain(`/refinement/workflows/${WF}/database`);
+  expect(made.calls).toContain(`/refinement/workflows/${WF}/staged-settings?lane=control%2Fplane%20team`);
+  expect(made.calls.some((call) => call.includes("/settings?"))).toBe(false);
 
   await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
   expect(streamSubjects()).toContain(`gateway_calls:${USER}`);
@@ -1416,7 +1428,7 @@ it("draws its owner's buttons once an admin lets them in from another tab", asyn
   expect(await screen.findByRole("button", { name: "Refine this run" })).toBeEnabled();
 });
 
-it("mounts Loop settings defaults and database controls on level 3 before switch-on", async () => {
+it("mounts editable Loop settings, lane Target, and Database on level 3 before switch-on", async () => {
   const made = service();
   made.databaseConnections = [];
   setup({ lane: "control-plane", setUp: false });
@@ -1425,12 +1437,19 @@ it("mounts Loop settings defaults and database controls on level 3 before switch
   const details = card.querySelector("details")!;
   const summary = card.querySelector("summary")!;
   expect(details).not.toHaveAttribute("open");
-  expect(within(summary).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(within(summary).getByRole("status")).toHaveTextContent(
+    "Refinement is not switched on yet. Edits are saved and apply automatically when it is.",
+  );
   fireEvent.click(summary);
-  expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
+  expect(within(within(card).getByRole("group", { name: "Target" })).getByText("None linked for this lane.")).toBeInTheDocument();
   expect(await within(within(card).getByRole("group", { name: "Database" })).findByRole("button", { name: "Connect one for this lane" })).toBeInTheDocument();
-  expect(within(within(card).getByRole("group", { name: "Brief" })).getByRole("textbox")).toHaveAttribute("placeholder", "Default");
-  expect(made.calls).toEqual([`/refinement/workflows/${WF}/database`]);
+  const brief = within(within(card).getByRole("group", { name: "Brief" })).getByRole("textbox");
+  expect(brief).toHaveAttribute("placeholder", "Default");
+  expect(brief).not.toHaveAttribute("readonly");
+  fireEvent.change(brief, { target: { value: "Lane staged brief" } });
+  await waitFor(() =>
+    expect(made.sent).toContainEqual([`/refinement/workflows/${WF}/staged-settings/brief`, { value: "Lane staged brief", lane: "control-plane" }]),
+  );
   await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
   expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
 });

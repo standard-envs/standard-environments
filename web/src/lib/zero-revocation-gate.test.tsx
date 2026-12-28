@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { useRefinementEvalMembers } from "@/components/task-qa/refinement-eval-members";
@@ -1214,6 +1215,60 @@ it("batches QueryCache refusal delivery with parent useQuery so child useKeyRefu
   void client.refetchQueries({ queryKey, exact: true });
   const notice = await screen.findByText("You don't have access to this workflow.");
   expect(notice).toBeInTheDocument();
+  expect(notice).toHaveAttribute("data-testid", "parent-refused");
+  expect(childRenderedRefusal).toBe(false);
+});
+
+it("keeps child useKeyRefusal hidden when an unrelated child state update fires before notifyManager flushes parent useQuery", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryKey = ["trace-folder", "alice", "wf-mid-tick"];
+  let deny = false;
+  let childRenderedRefusal = false;
+  let bumpChild: (() => void) | null = null;
+
+  /** Child whose own update can render between query rejection and notifyManager flush. */
+  function Child() {
+    const [, setTick] = useState(0);
+    bumpChild = () => setTick((value) => value + 1);
+    const refused = useKeyRefusal(queryKey);
+    if (refused) {
+      childRenderedRefusal = true;
+      return <p data-testid="child-refused">You don&apos;t have access to this workflow.</p>;
+    }
+    return <span data-testid="child-ok">mounted</span>;
+  }
+
+  /** Parent mirroring `WorkflowFolder`: unmounts child once `useQuery` error flushes. */
+  function Parent() {
+    const refused = keyRefusal(client, queryKey);
+    const query = useQuery({
+      queryKey,
+      queryFn: async () => {
+        if (deny) throw new datasetApi.DatasetRequestError("Forbidden", 403);
+        return { folder_id: "wf-mid-tick" };
+      },
+    });
+    if (query.error || refused) {
+      return <p data-testid="parent-refused">You don&apos;t have access to this workflow.</p>;
+    }
+    return query.data ? <Child /> : <span>loading</span>;
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <Parent />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByTestId("child-ok")).toBeInTheDocument();
+
+  deny = true;
+  const cached = client.getQueryCache().find({ queryKey, exact: true })!;
+  act(() => {
+    cached.setState({ status: "error", error: new datasetApi.DatasetRequestError("Forbidden", 403) });
+    bumpChild?.();
+  });
+  const notice = await screen.findByText("You don't have access to this workflow.");
+  expect(notice).toBeVisible();
   expect(notice).toHaveAttribute("data-testid", "parent-refused");
   expect(childRenderedRefusal).toBe(false);
 });

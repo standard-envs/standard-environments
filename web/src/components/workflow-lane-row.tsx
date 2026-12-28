@@ -1,5 +1,6 @@
 "use client";
 
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 
 import { matchesLaneOrdering, parseExactInstant, sameInstant } from "@/app/(app)/tasks/workflows/[workflowId]/workflow-lane-order";
@@ -11,6 +12,8 @@ import { Chip } from "@/components/ui/chip";
 import {
   isOver,
   isWorking,
+  refinementKeys,
+  saveStagedSetting,
   type RefinementLane,
   type RefinementLaneOverride,
   type RefinementRound,
@@ -20,8 +23,8 @@ import type { WorkflowLane } from "@/data/workflow-runs-client";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { WorkflowLaneDeleteMenu, useWorkflowLaneDeletion } from "./workflow-lane-delete";
-import { LANE_CHIPS, LaneHeading } from "./workflow-lane-controls";
-import { counted } from "./workflow-refinement";
+import { GROUPING, LANE_CHIPS, LaneHeading } from "./workflow-lane-controls";
+import { counted, refusalOf } from "./workflow-refinement";
 import { RoundChip, roundState, STATE_MARKS } from "./workflow-round";
 
 /** Format one explicit lane setting override with its label and safe value, omitting withheld null. */
@@ -123,6 +126,15 @@ export function LaneLegend() {
   );
 }
 
+/** Pre-activation Grouping selector for an owned lane row, saving staged `group` for *name*. */
+function useStagedLaneGrouping(workflowId: string, userId: string, name: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (value: string) => saveStagedSetting(workflowId, "group", value, name),
+    onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.stagedSettings(userId, workflowId) }),
+  });
+}
+
 /** One lane row on level 2 linking to level 3; uses service records when present and app counts otherwise. */
 export function WorkflowLaneRow({
   workflowId,
@@ -133,6 +145,7 @@ export function WorkflowLaneRow({
   owned,
   linked,
   serviceOn,
+  stagedGrouping,
 }: {
   readonly workflowId: string;
   readonly userId: string;
@@ -144,8 +157,11 @@ export function WorkflowLaneRow({
   readonly linked: boolean;
   /** Whether the workflow has the refinement service configured. */
   readonly serviceOn: boolean;
+  /** Effective staged grouping choice (`on` | `review` | `off`) for owned rows while off. */
+  readonly stagedGrouping?: string;
 }) {
   const deletion = useWorkflowLaneDeletion(userId, workflowId, name);
+  const stagedGroupSave = useStagedLaneGrouping(workflowId, userId, name);
   const deleting = deletion.deleting;
   const laneHref = workflowLaneHref(workflowId, name);
   const newestRunning = lane !== undefined && lane.newest.ended_at === null;
@@ -164,21 +180,41 @@ export function WorkflowLaneRow({
       </Link>
     </>
   );
-  const serviceSettings =
-    owned && serviceOn ? (
-      <Link
-        className={cn("button-secondary h-8", deleting && "pointer-events-none opacity-40")}
-        href={workflowSettingsHref(workflowId, name)}
-        aria-label={`${name} settings`}
-        aria-disabled={deleting || undefined}
-        tabIndex={deleting ? -1 : undefined}
-        onClick={(event) => {
-          if (deleting) event.preventDefault();
-        }}
+  const serviceSettings = owned ? (
+    <Link
+      className={cn("button-secondary h-8", deleting && "pointer-events-none opacity-40")}
+      href={workflowSettingsHref(workflowId, name)}
+      aria-label={`${name} settings`}
+      aria-disabled={deleting || undefined}
+      tabIndex={deleting ? -1 : undefined}
+      onClick={(event) => {
+        if (deleting) event.preventDefault();
+      }}
+    >
+      Settings
+    </Link>
+  ) : null;
+  const effectiveStagedGrouping = stagedGrouping ?? "off";
+  const stagedGroupChoices = [...new Set(["on", "review", "off", effectiveStagedGrouping])];
+  const stagedGroupingControl = owned && !serviceOn ? (
+    <>
+      <select
+        className="input h-8 w-auto text-[12px]"
+        aria-label="Grouping"
+        value={effectiveStagedGrouping}
+        disabled={deleting || stagedGroupSave.isPending}
+        onChange={(event) => stagedGroupSave.mutate(event.target.value)}
       >
-        Settings
-      </Link>
-    ) : null;
+        {stagedGroupChoices.map((choice) => (
+          <option key={choice} value={choice}>{GROUPING[choice] ?? choice}</option>
+        ))}
+      </select>
+      {stagedGroupSave.isPending ? <span className="text-[12px] text-muted">Saving…</span> : null}
+    </>
+  ) : null;
+  const stagedGroupingError = owned && !serviceOn && stagedGroupSave.isError ? (
+    <p role="alert" className="mt-1 text-[11.5px] text-err">{refusalOf(stagedGroupSave.error)}</p>
+  ) : null;
   const deleteMenu = owned ? (
     <WorkflowLaneDeleteMenu deletion={deletion} name={name} serviceOn={serviceOn} part="menu" />
   ) : null;
@@ -242,13 +278,15 @@ export function WorkflowLaneRow({
               </div>
               {details}
             </div>
-            {serviceSettings || deleteMenu ? (
+            {serviceSettings || stagedGroupingControl || deleteMenu ? (
               <span className="flex flex-wrap items-center gap-2 self-start">
                 {serviceSettings}
+                {stagedGroupingControl}
                 {deleteMenu ? <span className="[&>span>button]:h-8">{deleteMenu}</span> : null}
               </span>
             ) : null}
           </div>
+          {stagedGroupingError}
           {deleteFeedback}
         </>
       )}

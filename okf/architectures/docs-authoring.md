@@ -858,6 +858,8 @@ leaving the form prevents its completion from redirecting back into the editor.
 Created and imported drafts retain the originating workspace and selected passage
 through the editor return link.
 
+The Evaluations guide (`tasks`, `docs_seed/tasks.json`) also describes pre-activation Loop settings staging, standalone `/settings`, lane `Settings`/`Grouping` controls while refinement is off, and once-on-open handoff with `staged_left` Clear actions once refinement is on (STA-1777).
+
 The CLI, Repositories and Custom benchmarks guides cover historical job
 discovery, duplicate handling, version labels and the private trial links.
 
