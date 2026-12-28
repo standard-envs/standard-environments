@@ -241,20 +241,18 @@ much goes unnoticed. [`infra/sandboxes`](../../infra/sandboxes/README.md) declar
 
 ### Runs
 
-Today the hosted service attempts to start a setup's [live workflow](adr-0079-live-agent-tracing.md)
-run at launch, linking it to the sandbox when the web origin is configured. It pins the lane
-and run name and ends that run when the sandbox enters a terminal state. A sandbox with no
-workflow cannot send traces.
-
 In [STA-1769](https://linear.app/standard-environments/issue/STA-1769/control-pane-pick-up-here-12282029),
-the agreed target is to create a new run on its first batch with a link to the sandbox, and
-keep the sent lane, run and seat under the normal upload rules. A batch joining an existing
-run leaves its link unchanged. Use the sent workflow when
-the launcher owns it; otherwise use the setup's workflow. Sandboxes without a setup do not
-trace. The project's `.se/workflow.json` and `SE_WORKFLOW_ID`, `SE_WORKFLOW_LANE`,
-`SE_WORKFLOW_RUN` and `SE_WORKFLOW_SEAT` overrides follow the normal tracing configuration.
-These routing and guest configuration changes are planned for the follow-on hosted work;
-the shared batch ingest accepts the optional link now.
+the hosted API, gateway and page route [live workflow](adr-0079-live-agent-tracing.md)
+traces without creating an empty run at launch. A first batch creating a run links it to
+the sandbox when the web origin is valid; a batch joining an existing run leaves its link
+unchanged. The sent lane, run and seat follow normal upload rules, and different lane or
+run names make separate runs. The requested workflow is used when live and owned by the
+launcher; otherwise the live setup workflow is used. Sandboxes without a setup do not trace.
+
+The guest reads the project's `.se/workflow.json` and supports `SE_WORKFLOW_ID`,
+`SE_WORKFLOW_LANE`, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_SEAT` under normal tracing rules.
+The guest relay and initialization changes are implemented, but forwarding a requested
+workflow ID requires a host image containing the updated relay.
 
 ### Build log
 
