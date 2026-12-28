@@ -186,7 +186,7 @@ function WorkflowRunRow({
   seededAt: number;
 }) {
   // A separate root from the list, so a list re-read does not refetch every open run.
-  const key = ["workflow-run-row", userId, run.workflow_id, run.run_id];
+  const key = workflowKeys.runRow(userId, run.workflow_id, run.run_id);
   const detail = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchWorkflowRun(run.workflow_id, run.run_id, signal),

@@ -989,10 +989,14 @@ export const refinementKeys = {
   database: (userId: string, workflowId: string) => ["refinement-database", userId, workflowId] as const,
   /** The caller's saved Tailscale keys, for a database reached over Tailscale. */
   tailnets: (userId: string) => ["refinement-tailnets", userId] as const,
+  /** Every cached round plan and subquery of one workflow. */
+  roundPrefix: (userId: string, workflowId: string) => ["refinement-round", userId, workflowId] as const,
   /** One round's plan and comments. */
   round: (userId: string, workflowId: string, roundId: string) => ["refinement-round", userId, workflowId, roundId] as const,
   /** The refinements a person asked for in one workflow, and its earlier ones under it. */
   custom: (userId: string, workflowId: string) => ["refinement-custom", userId, workflowId] as const,
+  /** Every cached eval form of one workflow. */
+  evalFormPrefix: (userId: string, workflowId: string) => ["refinement-eval-form", userId, workflowId] as const,
   /** What the form that starts an eval of one round shows. */
   evalForm: (userId: string, workflowId: string, roundId: string) => ["refinement-eval-form", userId, workflowId, roundId] as const,
   evals: (userId: string) => ["refinement-evals", userId] as const,

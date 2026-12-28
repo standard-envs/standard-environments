@@ -1388,9 +1388,32 @@ it("passes exact escaped lane scope to Loop settings on level 3 with no workflow
 
 it("lets the owner delete the lane from its header and returns to the workflow", async () => {
   const made = service(doc(refinedBy("building")));
-  const { fetchRuns, client } = setup({ setUp: true });
+  const { fetchRuns, client } = setup({ setUp: true, linked: true });
+  const wfWideRunsKey = runsApi.workflowKeys.runs(USER, WF);
+  const otherRun = makeLaneRun("r-other", "other-nightly", { lane: "ios" });
+  const deletedRun = makeLaneRun("r-1", "nightly", { lane: "control-plane" });
+  const deletedSettingsKey = [...refinementKeys.settings(USER, WF), "control-plane"];
+  const deletedCredsKey = [...refinementKeys.credentials(USER, WF), "control-plane"];
+  const dbKey = refinementKeys.database(USER, WF);
+  const deletedRoundKey = refinementKeys.round(USER, WF, "r1");
+  const evalFormKey = refinementKeys.evalForm(USER, WF, "r1");
+  client.setQueryData(wfWideRunsKey, {
+    pages: [{ runs: [deletedRun, otherRun], readAt: 100 }],
+    pageParams: [undefined],
+  });
+  client.setQueryData(deletedRoundKey, { id: "r1", lane: "control-plane" });
+  client.setQueryData(evalFormKey, { source: { repository: null, commit: null } });
+
   expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  client.setQueryData(dbKey, {
+    is_set: true,
+    connections: [
+      { lane: "control-plane", host: "lane.db", port: 5432, database: "l", login: "u", tailnet_id: null, ca_certificate: null },
+    ],
+  });
+  const callsBeforeDelete = made.calls.length;
 
   await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
   await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
@@ -1402,7 +1425,15 @@ it("lets the owner delete the lane from its header and returns to the workflow",
   await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
   expect(screen.getByText("Deleting…")).toBeInTheDocument();
   expect(fetchRuns).toHaveBeenCalledTimes(1);
+  expect(made.calls.length).toBe(callsBeforeDelete);
   expect(client.getQueryData(runsApi.workflowKeys.runs(USER, WF, "control-plane"))).toBeUndefined();
+  expect(client.getQueryData<{ pages: { runs: { run_id: string }[] }[] }>(wfWideRunsKey)?.pages[0]?.runs.map((r) => r.run_id)).toEqual(["r-other"]);
+  expect(client.getQueryState(wfWideRunsKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryData<{ is_set: boolean; connections: unknown[] }>(dbKey)).toEqual({ is_set: false, connections: [] });
+  expect(client.getQueryData(deletedSettingsKey)).toBeUndefined();
+  expect(client.getQueryData(deletedCredsKey)).toBeUndefined();
+  expect(client.getQueryData(deletedRoundKey)).toBeUndefined();
+  expect(client.getQueryData(evalFormKey)).toBeUndefined();
 });
 
 it("hides the lane delete menu from a shared reader on the lane page", async () => {

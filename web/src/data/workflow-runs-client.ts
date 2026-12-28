@@ -118,6 +118,10 @@ export const workflowKeys = {
     ["workflow-run", userId, workflowId] as const,
   run: (userId: string, workflowId: string, runId: string) =>
     ["workflow-run", userId, workflowId, runId] as const,
+  runRowPrefix: (userId: string, workflowId: string) =>
+    ["workflow-run-row", userId, workflowId] as const,
+  runRow: (userId: string, workflowId: string, runId: string) =>
+    ["workflow-run-row", userId, workflowId, runId] as const,
   runs: (userId: string, workflowId: string, lane?: string) =>
     lane === undefined
       ? (["workflow-runs", userId, workflowId] as const)
