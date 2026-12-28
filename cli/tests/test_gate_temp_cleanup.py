@@ -38,6 +38,10 @@ from scripts.gate_temp import (  # noqa: E402
     record_lane,
 )
 
+# Another test file may leave `scripts/` on `sys.path`; `run_touched_tests` would then
+# load a second `gate_temp` with its own open scopes.
+sys.modules["gate_temp"] = gate_temp
+
 #: A gate that runs one command through `run()`; its recipe writes both pids, reports
 #: ready, and the command ignores TERM so only a group stop ends it.
 GATE_WITH_A_COMMAND = (

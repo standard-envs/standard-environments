@@ -208,3 +208,10 @@
   status: unknown
   method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; every match left records a dated change, an example or a pilot's own lock. The notes were not re-read."
   details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T18:06:32.011278Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gate_temp, second copy and sys.path, from the lines added to test_gate_temp_cleanup.py; the matches describe the temp folder and its owner, which still hold. The note was not re-read."
+  details: "The cleanup tests load one copy of gate_temp whatever ran before them; no text change."
