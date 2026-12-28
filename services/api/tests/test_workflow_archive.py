@@ -8,6 +8,7 @@ import json
 import tarfile
 import threading
 import zipfile
+import zlib
 from collections.abc import AsyncIterator, Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -481,9 +482,13 @@ def test_zipped_compression_round_trip(level: int | None) -> None:
         )
         made = b"".join(body)
     assert writer.call_args.kwargs.get("compresslevel") == level
+    expected_level = zlib.Z_DEFAULT_COMPRESSION if level is None else level
+    compressed = zlib.compress(payload, expected_level, wbits=-zlib.MAX_WBITS)
     with zipfile.ZipFile(io.BytesIO(made)) as archive:
-        assert archive.getinfo("r/trace.txt").compress_type == zipfile.ZIP_DEFLATED
-        assert archive.read("r/trace.txt") == payload
+        info = archive.getinfo("r/trace.txt")
+        assert info.compress_type == zipfile.ZIP_DEFLATED
+        assert info.compress_size == len(compressed)
+        assert archive.read(info) == payload
 
 
 @pytest.mark.parametrize("changed", ["missing", "replaced", "short"])
