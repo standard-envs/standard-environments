@@ -184,8 +184,8 @@ processes that serve every page.
    shows no refinement errors while unconfigured. The app's database connection controls
    remain available for workflows and lanes without the refinement service. Since STA-1775 the
    API also takes an owner's repository links, credential choices and staged Loop settings
-   without it ([ADR-0110](adr-0110-staged-loop-settings.md)). The card does not offer those yet. The authenticated
-   `GET /refinement/status` reports whether the app has a service address, without calling the
+   without it ([ADR-0110](adr-0110-staged-loop-settings.md)). The card does not offer those yet.
+   The authenticated `GET /refinement/status` reports whether the app has a service address, without calling the
    service. Evaluations → Refinements and Evals read it before their lists: when false they show
    `"Refinement is not switched on yet."` and start no list read or live subscription. A status
    read refused with 401 or 403 shows an access message; other failures offer Retry. The last

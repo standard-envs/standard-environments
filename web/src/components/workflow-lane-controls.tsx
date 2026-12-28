@@ -75,7 +75,7 @@ function doing(records: WorkflowRecords, lane: string, loaded: readonly Pick<Wor
 }
 
 /** A lane's heading: its name, status and counts, and for the owner its grouping and On switch. */
-export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra, trailing, marker, details, hideStatus = false, compact = false, disabled = false }: {
+export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra, trailing, details, compact = false, disabled = false }: {
   workflowId: string;
   userId: string;
   name: string;
@@ -93,11 +93,9 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   extra?: ReactNode;
   /** Additional control shown after the lane's own controls. */
   trailing?: ReactNode;
-  /** Level 2's status mark and separate metadata lines. */
-  marker?: ReactNode;
+  /** Level 2's own metadata lines, shown under the refinement counts. */
   details?: ReactNode;
-  /** Omit the broad lane chip when a selected round gives a more precise state. */
-  hideStatus?: boolean;
+  /** Level 2's two-column row; the collected runs keep the single wrapping line. */
   compact?: boolean;
   /** Disable the lane's grouping and On switch while its owner deletes it. */
   disabled?: boolean;
@@ -134,6 +132,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
         value={record.grouping}
         disabled={disabled || group.isPending || !grouping.enabled}
         onChange={(event) => {
+          // An earlier refusal is not about this change.
           if (flip.isError) flip.reset();
           group.mutate(event.target.value);
         }}
@@ -151,10 +150,9 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
       <div className={compact ? "grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]" : "flex flex-wrap items-center gap-2"}>
         <div className={compact ? "min-w-0 space-y-1" : "contents"}>
           <div className={compact ? "flex flex-wrap items-center gap-2" : "contents"}>
-            {marker}
             {title ?? <h4 className="font-mono text-[10.5px] text-muted">{name}</h4>}
             {runningLabel ? <Chip tone="accent">{runningLabel}</Chip> : null}
-            {label && !hideStatus ? <Chip tone={tone}>{label}</Chip> : null}
+            {label ? <Chip tone={tone}>{label}</Chip> : null}
           </div>
           {record ? (
             <span className={compact ? "block text-xs leading-snug text-muted" : "font-mono text-[10.5px] text-faint"}>

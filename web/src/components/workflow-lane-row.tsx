@@ -65,23 +65,21 @@ function runActivity(
     const since = run.importingSince;
     return {
       saved,
-      status: "importing",
       detail: parseExactInstant(since) ? (
         <span>Import started <time dateTime={since}>{formatViewerTimestamp(since)}</time></span>
       ) : null,
     };
   }
-  if (run.round === null) return { saved, detail: null, status: null };
+  if (run.round === null) return { saved, detail: null };
   if (!run.rounds.includes(run.round)) return null;
   const round = records.rounds?.find((item) =>
     item.id === run.round && item.kind === "lane" && item.lane === name && item.run === run.folder
   );
   if (!round) return null;
   const { status } = round;
-  if (!isWorking(status) && !isOver(status) && status !== "plan_ready") return { saved, detail: null, status: null };
+  if (!isWorking(status) && !isOver(status) && status !== "plan_ready") return { saved, detail: null };
   return {
     saved,
-    status,
     detail: (
       <>
         {status !== "pr_opening" || linked ? <RoundChip status={status} /> : null}
@@ -89,33 +87,6 @@ function runActivity(
       </>
     ),
   };
-}
-
-/** Map lane activity and a matching selected round to an accessible mark. */
-function laneMark(record: RefinementLane | undefined, status: string | null | undefined, newestRunning: boolean) {
-  let symbol = "○";
-  let words = "Waiting";
-  let color = "text-muted";
-  if (!record) {
-    words = "Refinement status unknown";
-    if (newestRunning) { symbol = "●"; words = "Newest run is running"; color = "text-accent"; }
-  } else if (!record.on) {
-    words = "Off";
-  } else if (status === "importing" || (status && isWorking(status))) {
-    symbol = "●"; words = "Working"; color = "text-accent";
-  } else if (status?.endsWith("_failed")) {
-    symbol = "✕"; words = "Failed"; color = "text-err";
-  } else if (status && ["plan_ready", "plan_in_master", "built", "pr_opened"].includes(status)) {
-    symbol = "✓"; words = "Done"; color = "text-ok";
-  } else if (!status && ["working", "importing"].includes(record.status)) {
-    symbol = "●"; words = "Working"; color = "text-accent";
-  } else if (!status && record.status === "failed") {
-    symbol = "✕"; words = "Failed"; color = "text-err";
-  } else if (!status && record.status === "done") {
-    // Review finding (show ✓ here) shown invalid: the service also says done for an unpublished round or a run marked by hand.
-    words = "Result unconfirmed";
-  }
-  return <span role="img" aria-label={words} className={color}>{symbol}</span>;
 }
 
 /** One lane row on level 2 linking to level 3; uses service records when present and app counts otherwise. */
@@ -176,7 +147,6 @@ export function WorkflowLaneRow({
     <WorkflowLaneDeleteMenu deletion={deletion} name={name} serviceOn={serviceOn} part="feedback" />
   ) : null;
 
-  const marker = laneMark(record, activity?.status, newestRunning);
   const Activity = records ? "p" : "div";
   const prefix = records ? "Stored: " : "";
   const details = (
@@ -216,9 +186,7 @@ export function WorkflowLaneRow({
             runningLabel={runningLabel}
             extra={serviceSettings}
             trailing={deleteMenu ? <span className="[&>span>button]:h-8">{deleteMenu}</span> : null}
-            marker={marker}
             details={details}
-            hideStatus={activity?.status === "not_published"}
             compact
             disabled={deleting}
           />
@@ -229,7 +197,7 @@ export function WorkflowLaneRow({
           <div className="grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                {marker}{title}
+                {title}
                 {runningLabel ? <Chip tone="accent">{runningLabel}</Chip> : null}
               </div>
               {details}

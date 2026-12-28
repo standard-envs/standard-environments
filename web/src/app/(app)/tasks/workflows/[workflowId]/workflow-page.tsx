@@ -292,12 +292,6 @@ function LaneList({
         <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} count={hidden.size} />
       ) : null}
       {shown.length > 0 ? (
-        <p className="text-xs leading-snug text-muted" aria-label="Lane status legend">
-          <span className="text-ok">✓</span> done · <span className="text-accent">●</span> working ·{" "}
-          <span className="text-err">✕</span> failed · ○ waiting, off or unknown
-        </p>
-      ) : null}
-      {shown.length > 0 ? (
         <ul className="space-y-2">
           {shown.map(({ name, lane }) => (
             <WorkflowLaneRow

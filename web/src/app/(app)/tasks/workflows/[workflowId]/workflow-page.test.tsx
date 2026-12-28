@@ -566,14 +566,12 @@ it("hides off lanes with all runs ended, while keeping older-running and newest-
   renderPage();
 
   expect(await screen.findByRole("checkbox", { name: "Hide 1 inactive lane that is off" })).toBeChecked();
-  expect(screen.getByLabelText("Lane status legend")).toHaveTextContent("✓ done · ● working · ✕ failed · ○ waiting, off or unknown");
   expect(screen.getByRole("listitem", { name: "older-open lane" })).toBeInTheDocument();
   expect(screen.getByRole("listitem", { name: "newest-open lane" })).toBeInTheDocument();
   expect(screen.queryByRole("listitem", { name: "all-ended lane" })).not.toBeInTheDocument();
   // An older open run is not labeled as newest running.
   expect(within(screen.getByRole("listitem", { name: "older-open lane" })).queryByText("newest running")).toBeNull();
   expect(within(screen.getByRole("listitem", { name: "newest-open lane" })).getByText("newest running")).toBeInTheDocument();
-  expect(within(screen.getByRole("listitem", { name: "older-open lane" })).getByRole("img", { name: "Off" })).toHaveTextContent("○");
   expect(screen.getByRole("listitem", { name: "older-open lane" })).not.toHaveClass("opacity-60");
 });
 
