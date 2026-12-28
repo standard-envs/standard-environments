@@ -325,7 +325,9 @@ open, reopened, app-only and unmatched runs, and `Hide the lanes that are off`
 (available when a lane is off or checked; off lanes with open runs, imports, unfinished rounds,
 or plans held by or used in an unfinished master stay visible), uploaded trace groups kept visible
 while lanes load or fail. STA-1774 adds the hide count, the `Own settings:` label, and the lane
-marks with their legend. It covers
+marks with their legend. STA-1777 documents the owner's workflow and lane `Settings` links and
+lane `Grouping` choices (`Group`, `Group after review`, or `Separate`) before and after
+refinement is turned on. It covers
 each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
 `Show more` and `End run` for open owned runs, the compact run row and its `Usage` disclosure,
 each run's status (ordered precedence and
@@ -862,6 +864,8 @@ entered fields, an operator confirms before importing; while a request is pendin
 leaving the form prevents its completion from redirecting back into the editor.
 Created and imported drafts retain the originating workspace and selected passage
 through the editor return link.
+
+The Evaluations guide (`tasks`, `docs_seed/tasks.json`) also describes pre-activation Loop settings staging, standalone `/settings`, workflow and lane `Settings` links and lane `Grouping` choices (`Group`, `Group after review`, or `Separate`) while refinement is off, and explicit `Send saved settings` handoff with `staged_left` Clear actions once refinement is on (STA-1777).
 
 The CLI, Repositories and Custom benchmarks guides cover historical job
 discovery, duplicate handling, version labels and the private trial links.

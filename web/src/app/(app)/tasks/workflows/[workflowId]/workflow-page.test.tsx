@@ -101,19 +101,40 @@ let databaseOwner = USER;
 
 /** Stand in for the app's `/refinement/` routes. */
 function service(answer: { status?: number; body: unknown } = doc()) {
+  const staged = new Map<string, { lane: string; name: string; value: string; saved_at: string }>();
   const made = {
     answer,
     calls: [] as string[],
     sent: [] as [string, unknown][],
+    staged,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
     if (!path.startsWith("/refinement/")) throw new Error(`unexpected fetch ${String(input)}`);
-    if ((init?.method ?? "GET") === "POST") {
+    const method = init?.method ?? "GET";
+    if (method === "PUT" && path.includes("/staged-settings/")) {
+      const name = path.slice(path.lastIndexOf("/") + 1);
+      const body = JSON.parse(String(init?.body ?? "{}")) as { value: string | null; lane?: string | null };
+      made.sent.push([path, body]);
+      const lane = body.lane ?? "";
+      const key = `${lane}\0${name}`;
+      if (!body.value || !String(body.value).trim()) staged.delete(key);
+      else staged.set(key, { lane, name, value: String(body.value), saved_at: "2026-12-28T12:00:00Z" });
+      return Response.json({ settings: Array.from(staged.values()) });
+    }
+    if (method === "POST") {
       made.sent.push([path, init?.body ? JSON.parse(String(init.body)) : undefined]);
       return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
     }
     made.calls.push(path);
+    if (path.includes("/staged-settings")) {
+      const query = path.includes("?") ? path.slice(path.indexOf("?") + 1) : "";
+      const params = new URLSearchParams(query);
+      const allLanes = params.get("all_lanes") === "true";
+      const lane = params.get("lane") ?? "";
+      const rows = Array.from(staged.values()).filter((row) => allLanes || row.lane === "" || row.lane === lane);
+      return Response.json({ settings: rows });
+    }
     if (path.endsWith("/refinements")) {
       return new Response(
         JSON.stringify({ format: 1, refinements: [], refinement_texts: [], rounds: [], pull_requests: [], earlier: 0 }),
@@ -246,7 +267,7 @@ it("follows the viewer's Plugins pick in the workflow header without reloading t
   expect(lanes).toHaveBeenCalledTimes(1);
 });
 
-it("renders level 2 lanes without calling refinement or runs when refinement is off, with no disabled off-state controls", async () => {
+it("renders level 2 lanes with owner Settings and staged Grouping while refinement is off, keeping On and service controls hidden", async () => {
   const { runs } = app({
     setUp: false,
     lanes: [
@@ -256,12 +277,13 @@ it("renders level 2 lanes without calling refinement or runs when refinement is 
     ],
   });
   const made = service();
+  made.staged.set("a b\0group", { lane: "a b", name: "group", value: "review", saved_at: "2026-12-28T12:00:00Z" });
   renderPage();
 
   expect(await screen.findByRole("heading", { level: 1, name: "Refactors" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
   expect(screen.queryByRole("navigation", { name: "Workflow views" })).toBeNull();
-  expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("href", `/tasks/workflows/${WF}/settings`);
 
   const cp = await screen.findByRole("listitem", { name: "control/plane lane" });
   expect(within(cp).getByRole("link", { name: "control/plane" })).toHaveAttribute(
@@ -270,9 +292,22 @@ it("renders level 2 lanes without calling refinement or runs when refinement is 
   );
   expect(within(cp).getByText("newest running")).toBeInTheDocument();
   expect(within(cp).getByText(/^4 runs · newest /)).toBeInTheDocument();
-  expect(within(cp).queryByRole("combobox")).toBeNull();
+  expect(within(cp).getByRole("link", { name: "control/plane settings" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WF}/settings?lane=control%2Fplane`,
+  );
+  const cpGroup = await within(cp).findByRole("combobox", { name: "Grouping" });
+  expect(cpGroup).toHaveValue("off");
   expect(within(cp).queryByRole("checkbox")).toBeNull();
-  expect(within(cp).queryByRole("link", { name: /settings/i })).toBeNull();
+
+  const ab = screen.getByRole("listitem", { name: "a b lane" });
+  await waitFor(() => expect(within(ab).getByRole("combobox", { name: "Grouping" })).toHaveValue("review"));
+
+  fireEvent.change(cpGroup, { target: { value: "on" } });
+  await waitFor(() =>
+    expect(made.sent).toEqual([[`/refinement/workflows/${WF}/staged-settings/group`, { value: "on", lane: "control/plane" }]]),
+  );
+  await waitFor(() => expect(cpGroup).toHaveValue("on"));
 
   expect(screen.getByRole("link", { name: "a%20b" })).toHaveAttribute(
     "href",
@@ -282,7 +317,10 @@ it("renders level 2 lanes without calling refinement or runs when refinement is 
     "href",
     `/tasks/workflows/${WF}/lanes/a%20b`,
   );
-  expect(made.calls).toEqual([`/refinement/workflows/${WF}/database`]);
+  expect(made.calls.filter((call) => call.includes("/staged-settings"))).toEqual([
+    `/refinement/workflows/${WF}/staged-settings?all_lanes=true`,
+    `/refinement/workflows/${WF}/staged-settings?all_lanes=true`,
+  ]);
   expect(runs).not.toHaveBeenCalled();
   await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
   expect(streamSubjects()).not.toContain(`gateway_calls:${USER}`);
@@ -750,30 +788,63 @@ it("keeps the Master plan card visible with no start buttons when Settings Plugi
   expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
 });
 
-it("mounts Loop settings defaults and database controls on level 2 before switch-on", async () => {
+it("mounts editable Loop settings, Target, and Database on level 2 before switch-on and keeps shared readers read-only", async () => {
   app({ setUp: false, lanes: [laneRow("mac", 2)] });
   const made = service();
-  renderPage();
+  const ownerView = renderPage();
 
   const card = await screen.findByRole("region", { name: "Loop settings" });
   const details = card.querySelector("details")!;
   const summary = card.querySelector("summary")!;
   expect(details).not.toHaveAttribute("open");
-  expect(within(summary).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(within(summary).getByRole("status")).toHaveTextContent(
+    "Refinement is not switched on yet. Edits are saved and apply automatically when it is.",
+  );
   fireEvent.click(summary);
-  expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
+  expect(within(within(card).getByRole("group", { name: "Target" })).getByRole("button", { name: "Link a repository" })).toBeInTheDocument();
   expect(await within(within(card).getByRole("group", { name: "Database" })).findByRole("button", { name: "Connect a database" })).toBeInTheDocument();
 
   const brief = within(within(card).getByRole("group", { name: "Brief" })).getByRole("textbox");
-  expect(brief).toHaveAttribute("readonly");
+  expect(brief).not.toHaveAttribute("readonly");
   expect(brief).toHaveAttribute("placeholder", "Default");
 
   const stopAt = within(within(card).getByRole("group", { name: "Stop at" })).getByRole("combobox");
   expect(stopAt).not.toBeDisabled();
   expect(stopAt).toHaveValue("plan");
   const options = within(stopAt).getAllByRole("option") as HTMLOptionElement[];
-  expect(options.filter((option) => option.value !== "plan").every((option) => option.disabled)).toBe(true);
-  expect(made.calls).toEqual([`/refinement/workflows/${WF}/database`]);
+  expect(options.every((option) => !option.disabled)).toBe(true);
+  fireEvent.change(stopAt, { target: { value: "pr" } });
+  await waitFor(() => expect(made.sent).toContainEqual([`/refinement/workflows/${WF}/staged-settings/stop_at`, { value: "pr" }]));
+  expect(within(card).queryByRole("textbox", { name: "Custom model name" })).toBeNull();
+  ownerView.unmount();
+
+  // Shared reader off-mode: no Settings links, no lane Grouping select, zero /staged-settings or /credentials calls.
+  databaseOwner = "someone-else";
+  app({ setUp: false, owner: "someone-else", lanes: [laneRow("mac", 2)] });
+  const sharedMade = service();
+  renderPage();
+  const sharedRow = await screen.findByRole("listitem", { name: "mac lane" });
+  expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
+  expect(within(sharedRow).queryByRole("link", { name: /settings/i })).toBeNull();
+  expect(within(sharedRow).queryByRole("combobox")).toBeNull();
+  expect(sharedMade.calls).toEqual([`/refinement/workflows/${WF}/database`]);
+  databaseOwner = USER;
+});
+
+it("hides off-mode lane Grouping selects while staged settings fail so Separate is never shown falsely", async () => {
+  app({ setUp: false, lanes: [laneRow("mac", 1)] });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const raw = String(input);
+    if (raw.includes("/staged-settings")) return Response.json({ detail: "Unavailable" }, { status: 503 });
+    if (raw.endsWith("/database")) return Response.json({ is_set: false, connections: [] });
+    if (raw.includes("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+    throw new Error(`unexpected fetch ${raw}`);
+  }));
+  renderPage();
+
+  const row = await screen.findByRole("listitem", { name: "mac lane" });
+  expect(await screen.findByText("Could not load saved settings.")).toBeInTheDocument();
+  expect(within(row).queryByRole("combobox", { name: "Grouping" })).toBeNull();
 });
 
 it("unmounts cached workflow and Loop settings immediately on live 403 access loss with no Retry", async () => {

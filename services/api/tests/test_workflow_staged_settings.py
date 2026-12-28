@@ -655,6 +655,27 @@ async def test_settings_are_staged_replaced_and_cleared(world: Staging) -> None:
     assert sum(f"notify {ABOUT} " in line for line in world.store.log) == 8
 
 
+async def test_all_lanes_reads_every_staged_setting_and_rejects_lane_combination(
+    world: Staging,
+) -> None:
+    """Level 2 reads every lane's staged grouping in one call, refusing both filters."""
+    world.off()
+    world.store.rows += [
+        _staged("group", "off"),
+        _staged("group", "on", "mac"),
+        _staged("group", "review", "linux"),
+    ]
+    read = await world.call("GET", f"{STAGED}?all_lanes=true")
+    assert read.status_code == 200
+    assert [
+        (one["lane"], one["name"], one["value"]) for one in read.json()["settings"]
+    ] == [("", "group", "off"), ("linux", "group", "review"), ("mac", "group", "on")]
+    both = await world.call("GET", f"{STAGED}?all_lanes=true&lane=mac")
+    assert both.status_code == 422
+    denied = await world.call("GET", f"{STAGED}?all_lanes=true", who=SHAREE)
+    assert denied.status_code == 404
+
+
 @pytest.mark.parametrize(
     "who", [SHAREE, STRANGER, ADMIN], ids=["sharee", "stranger", "admin"]
 )

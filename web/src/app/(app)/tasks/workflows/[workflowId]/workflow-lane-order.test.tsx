@@ -289,6 +289,9 @@ function stubRefinement(initial: { status?: number; body: unknown }) {
           { status: 200 },
         );
       }
+      if (path.includes("/staged-settings")) {
+        return new Response(JSON.stringify({ settings: [] }), { status: 200 });
+      }
       if (path.includes("/settings")) {
         return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }), { status: 200 });
       }
@@ -962,7 +965,15 @@ it("keeps original order on legacy responses, revocation, stale app updates, unm
   stubApp(SHOP, appLanes, OWNER, false);
   mountWorkflow(SHOP);
   await waitFor(() => expect(renderedLaneOrder()).toEqual(appOrder));
-  await waitFor(() => expect(svc.calls.slice(callsBeforeUnmount)).toEqual([`/refinement/workflows/${SHOP}/database`]));
+  await waitFor(() =>
+    expect(new Set(svc.calls.slice(callsBeforeUnmount))).toEqual(
+      new Set([
+        `/refinement/workflows/${SHOP}/database`,
+        `/refinement/workflows/${SHOP}/staged-settings?all_lanes=true`,
+        `/refinement/workflows/${SHOP}/credentials`,
+      ]),
+    ),
+  );
   expect(recordsOf([mixedOrderingDetail(false) as never], SHOP).lanes[0]?.name).toBe("order_claimed_step_newer");
 });
 

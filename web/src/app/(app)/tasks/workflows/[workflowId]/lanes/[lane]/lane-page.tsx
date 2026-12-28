@@ -15,7 +15,7 @@ import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
 import { Failure, useWorkflowRecords } from "@/components/workflow-refinement";
 import { useRunPages } from "@/components/workflow-runs";
 import type { WorkflowRecords } from "@/data/refinement-client";
-import { repositoryForLane, type TraceFolderDetail } from "@/data/traces-client";
+import { repositoryForLane, workflowLinks, type TraceFolderDetail } from "@/data/traces-client";
 import { cn } from "@/lib/utils";
 
 import { tasksSectionHref } from "../../../../tasks-sections";
@@ -91,9 +91,9 @@ function LanePageContent({
         <fieldset disabled={deleting} className="min-w-0 space-y-3 border-0 p-0">
           <LoopSettingsCard folder={folder} userId={userId} lane={lane} credentialMode="summary">
             {serviceOn ? (
-              <RefinedLaneRuns {...runProps} linked={Boolean(repositoryForLane(folder.refinement, lane))} />
+              <RefinedLaneRuns {...runProps} linked={Boolean(repositoryForLane(workflowLinks(folder), lane))} />
             ) : (
-              <LaneRunList {...runProps} linked={false} records={null} />
+              <LaneRunList {...runProps} linked={Boolean(repositoryForLane(workflowLinks(folder), lane))} records={null} />
             )}
           </LoopSettingsCard>
         </fieldset>
@@ -123,19 +123,17 @@ function LaneHeader({
         <h1 className="min-w-0 break-words text-[15px] font-medium">{lane}</h1>
         {owned ? (
           <span className="ml-auto flex flex-wrap items-center gap-2">
-            {serviceOn ? (
-              <Link
-                className={cn("button-secondary", deleting && "pointer-events-none opacity-40")}
-                href={workflowSettingsHref(workflowId, lane)}
-                aria-disabled={deleting || undefined}
-                tabIndex={deleting ? -1 : undefined}
-                onClick={(event) => {
-                  if (deleting) event.preventDefault();
-                }}
-              >
-                Settings
-              </Link>
-            ) : null}
+            <Link
+              className={cn("button-secondary", deleting && "pointer-events-none opacity-40")}
+              href={workflowSettingsHref(workflowId, lane)}
+              aria-disabled={deleting || undefined}
+              tabIndex={deleting ? -1 : undefined}
+              onClick={(event) => {
+                if (deleting) event.preventDefault();
+              }}
+            >
+              Settings
+            </Link>
             <WorkflowLaneDeleteMenu deletion={deletion} name={lane} serviceOn={serviceOn} part="menu" />
           </span>
         ) : null}

@@ -76,13 +76,17 @@ const laneRepositoriesSchema = z
   .pipe(z.array(z.tuple([z.string(), linkedRepositorySchema])))
   .transform((entries) => new Map(entries));
 
+const refinementLinksSchema = z.object({
+  repository: linkedRepositorySchema.nullable(),
+  lane_repositories: laneRepositoriesSchema.optional(),
+});
+
 const folderDetailSchema = folderSchema.extend({
   groups: z.array(groupSchema),
   // Null, or absent from an older API, where refinement is not set up; then nothing shows.
-  refinement: z.object({
-    repository: linkedRepositorySchema.nullable(),
-    lane_repositories: laneRepositoriesSchema.optional(),
-  }).nullish(),
+  refinement: refinementLinksSchema.nullish(),
+  // App-owned repository links, also populated before refinement is switched on (ADR-0110).
+  repository_links: refinementLinksSchema.nullish(),
 });
 const groupDetailWireSchema = groupSchema.extend({ lanes: z.array(z.unknown()) });
 
@@ -118,6 +122,13 @@ export type TraceGroup = z.infer<typeof groupSchema>;
 export type LinkedRepository = z.infer<typeof linkedRepositorySchema>;
 export type TraceFolderDetail = z.infer<typeof folderDetailSchema>;
 export type TraceGroupDetail = TraceGroup & { lanes: TraceLane[] };
+
+/** The app-owned repository links of *folder*, whether refinement is switched on or not. */
+export function workflowLinks(
+  folder: Pick<TraceFolderDetail, "refinement" | "repository_links">,
+): TraceFolderDetail["refinement"] {
+  return folder.repository_links ?? folder.refinement ?? null;
+}
 
 /** The repository linked to the exact saved lane name. */
 export function repositoryForLane(refinement: TraceFolderDetail["refinement"], lane: string): LinkedRepository | null {

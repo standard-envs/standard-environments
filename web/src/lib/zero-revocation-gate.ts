@@ -31,10 +31,22 @@ const clearedRevocationByClient = new WeakMap<QueryClient, Map<string, number>>(
 const pendingResetByClient = new WeakMap<QueryClient, Map<string, PendingReset>>();
 const answersByClient = new WeakMap<QueryClient, Answers>();
 const keyListenersByClient = new WeakMap<QueryClient, Map<string, Set<() => void>>>();
+/** Keys whose new refusal awaits its own `notifyManager` batch so child hooks do not tear ahead of parent `useQuery`. */
+const pendingRefusalNotifyByClient = new WeakMap<QueryClient, Map<string, object>>();
 const zeroAnsweredByClient = new WeakMap<QueryClient, Map<string, number>>();
 const activeZeroReadersByClient = new WeakMap<QueryClient, Map<string, number>>();
 /** The refusal each query holds until a REST read of its own is answered. */
 const refusalByQuery = new WeakMap<object, unknown>();
+
+/** Return the map of query hashes to active refusal-flush tokens not yet flushed on *client*. */
+function pendingRefusalNotifyOf(client: QueryClient): Map<string, object> {
+  let pending = pendingRefusalNotifyByClient.get(client);
+  if (!pending) {
+    pending = new Map();
+    pendingRefusalNotifyByClient.set(client, pending);
+  }
+  return pending;
+}
 
 /** Wake only hooks waiting on *queryHash*. */
 function notifyRefusalListeners(client: QueryClient, queryHash: string): void {
@@ -169,16 +181,30 @@ function answersOf(client: QueryClient): Answers {
   cache.subscribe(/** Record each refusal and each REST success. */ (event) => {
     if (event.type !== "updated") return;
     const { error } = event.query.state;
+    const keyHash = event.query.queryHash;
     if (accessFailure(error)) {
+      const hadRefusal = answers.get(keyHash)?.refusal !== undefined;
       recordAnswer(answers, event.query, error);
-      notifyManager.schedule(() => notifyRefusalListeners(client, event.query.queryHash));
+      const token = !hadRefusal ? {} : undefined;
+      if (token) pendingRefusalNotifyOf(client).set(keyHash, token);
+      notifyManager.schedule(() => {
+        const pending = pendingRefusalNotifyByClient.get(client);
+        if (token) {
+          if (pending?.get(keyHash) !== token) return;
+          pending.delete(keyHash);
+        } else if (pending?.has(keyHash)) {
+          return;
+        }
+        notifyRefusalListeners(client, keyHash);
+      });
     } else if (isRestSuccess(event)) {
       // Preserve the Zero fallback marker if a pre-Zero REST request finishes while Zero is authoritative.
-      if (!hasActiveZeroReader(client, event.query.queryHash)) {
-        zeroAnsweredByClient.get(client)?.delete(event.query.queryHash);
+      if (!hasActiveZeroReader(client, keyHash)) {
+        zeroAnsweredByClient.get(client)?.delete(keyHash);
       }
+      pendingRefusalNotifyByClient.get(client)?.delete(keyHash);
       recordAnswer(answers, event.query);
-      notifyRefusalListeners(client, event.query.queryHash);
+      notifyRefusalListeners(client, keyHash);
     }
   });
   return answers;
@@ -207,6 +233,7 @@ export function recordWriteRefusal(
     return;
   }
   const keyHash = hashKey(queryKey);
+  pendingRefusalNotifyByClient.get(client)?.delete(keyHash);
   answers.delete(keyHash);
   answers.set(keyHash, { queryKey, refusal: error });
   notifyRefusalListeners(client, keyHash);
@@ -220,7 +247,10 @@ export function useKeyRefusal(queryKey: QueryKey, enabled = true): unknown {
     (onStoreChange: () => void) => (enabled ? subscribeRefusal(queryClient, keyHash, onStoreChange) : () => {}),
     [enabled, keyHash, queryClient],
   );
-  const snapshot = () => (enabled ? keyRefusal(queryClient, queryKey) : undefined);
+  const snapshot = () => {
+    if (!enabled || pendingRefusalNotifyByClient.get(queryClient)?.has(keyHash)) return undefined;
+    return keyRefusal(queryClient, queryKey);
+  };
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 

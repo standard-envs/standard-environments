@@ -175,17 +175,16 @@ processes that serve every page.
 7. **Deletion.** Deleting a workflow or an account in the app also deletes what the
    service holds for it: its jobs are told to stop at once and the rest goes 30 days later
    ([ADR-0096](adr-0096-deleted-data-is-removed-on-a-date.md)).
-8. **Without the service.** A copy of the app with no service address shows no standalone
-   refinement settings pages or refinement action buttons on workflow and lane pages. Since
-   STA-1632, workflow and lane pages show Loop settings with read-only defaults from the
-   public `print_settings.py` snapshot (`web/src/data/loop-settings-defaults.json`, `"Default"`
-   for Brief, `"—"` for unfetched Target, no private brief or secrets) labeled
-   `"Refinement is not switched on yet."`; that card makes no refinement service calls and
-   shows no refinement errors while unconfigured. The app's database connection controls
-   remain available for workflows and lanes without the refinement service. Since STA-1775 the
-   API also takes an owner's repository links, credential choices and staged Loop settings
-   without it ([ADR-0110](adr-0110-staged-loop-settings.md)). The card does not offer those yet.
-   The authenticated `GET /refinement/status` reports whether the app has a service address, without calling the
+8. **Without the service.** A copy of the app with no service address hides refinement runs/rounds,
+   `On`, `Refine`, `Start a refinement`, `Event log`, `Master & rounds`, and `Custom models`. Since
+   STA-1775 and STA-1777 ([ADR-0110](adr-0110-staged-loop-settings.md)), workflow, lane, and
+   standalone `/tasks/workflows/{id}/settings` pages let owners stage Loop settings (over
+   `web/src/data/loop-settings-defaults.json`), lane `Grouping` on level 2, `Target` repository
+   links, credentials, and `Database` connections before refinement is switched on, and hand staged
+   settings over once the service address is configured (with inline/alert `staged_left` Clear
+   actions). Shared readers remain strictly read-only with no controls, model catalog,
+   `/staged-settings`, or `/credentials` calls. The authenticated `GET /refinement/status` reports
+   whether the app has a service address, without calling the
    service. Evaluations → Refinements and Evals read it before their lists: when false they show
    `"Refinement is not switched on yet."` and start no list read or live subscription. A status
    read refused with 401 or 403 shows an access message; other failures offer Retry. The last

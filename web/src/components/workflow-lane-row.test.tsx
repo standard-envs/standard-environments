@@ -611,6 +611,73 @@ it("removes the lane row after the owner confirms deletion on the workflow page"
   expect(client.getQueryState(evalsKey)?.isInvalidated).toBe(false);
 });
 
+it("shows Settings and staged Grouping on owned off-mode lane rows, reports 409 refusals, and hides both for shared readers", async () => {
+  const puts: { path: string; body: unknown }[] = [];
+  let refuse = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const raw = String(input);
+    if (init?.method === "PUT" && raw.includes(`/refinement/workflows/${workflow}/staged-settings/group`)) {
+      puts.push({ path: raw, body: JSON.parse(String(init.body ?? "{}")) });
+      if (refuse) return Response.json({ detail: "This lane is being deleted." }, { status: 409 });
+      return Response.json({ settings: [] });
+    }
+    throw new Error(`unexpected fetch ${raw}`);
+  }));
+
+  const { Wrapper } = liveWrapper();
+  const ownedView = render(
+    <ul>
+      <WorkflowLaneRow
+        workflowId={workflow}
+        userId={identityStore.PRESETS.contributor.userId}
+        name={name}
+        lane={lane}
+        records={null}
+        owned
+        linked={false}
+        serviceOn={false}
+        stagedGrouping="review"
+      />
+    </ul>,
+    { wrapper: Wrapper },
+  );
+  const row = screen.getByRole("listitem", { name: `${name} lane` });
+  expect(within(row).getByRole("link", { name: `${name} settings` })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${workflow}/settings?lane=${name}`,
+  );
+  const select = within(row).getByRole("combobox", { name: "Grouping" });
+  expect(select).toHaveValue("review");
+  fireEvent.change(select, { target: { value: "on" } });
+  await waitFor(() =>
+    expect(puts).toEqual([{ path: expect.stringContaining(`/refinement/workflows/${workflow}/staged-settings/group`), body: { value: "on", lane: name } }]),
+  );
+
+  refuse = true;
+  fireEvent.change(select, { target: { value: "off" } });
+  expect(await within(row).findByRole("alert")).toHaveTextContent("This lane is being deleted.");
+  ownedView.unmount();
+
+  render(
+    <ul>
+      <WorkflowLaneRow
+        workflowId={workflow}
+        userId={identityStore.PRESETS.contributor.userId}
+        name={name}
+        lane={lane}
+        records={null}
+        owned={false}
+        linked={false}
+        serviceOn={false}
+      />
+    </ul>,
+    { wrapper: liveWrapper().Wrapper },
+  );
+  const sharedRow = screen.getByRole("listitem", { name: `${name} lane` });
+  expect(within(sharedRow).queryByRole("link", { name: /settings/i })).toBeNull();
+  expect(within(sharedRow).queryByRole("combobox")).toBeNull();
+});
+
 it("dropDeletedLaneCaches clears workflow detail caches, removes mounted-page caches on refetchType none, and preserves unrelated caches", async () => {
   const viewer = identityStore.PRESETS.contributor;
   const { client } = liveWrapper();

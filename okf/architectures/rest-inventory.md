@@ -92,7 +92,7 @@ STA-1402 (2026-12-23) adds two more `write` operations tagged `refinement`, call
 
 STA-1441 (2026-12-23) adds two operations tagged `refinement`: `GET /refinement/workflows/{workflow_id}/credentials` (`page-read` since the settings page calls it, the same day) and `PUT /refinement/workflows/{workflow_id}/credentials/{role}` (`write`).
 
-STA-1775 (2026-12-28) adds three operations tagged `refinement`: `GET /refinement/workflows/{workflow_id}/staged-settings` (`api-read`), `PUT /refinement/workflows/{workflow_id}/staged-settings/{name}` (`write`) and `POST /refinement/workflows/{workflow_id}/staged-settings/handoff` (`write`). No page calls any of them yet.
+STA-1775 (2026-12-28) adds three operations tagged `refinement`: `GET /refinement/workflows/{workflow_id}/staged-settings` (`page-read` since STA-1777 calls it from `web/src/data/refinement-client.ts`, with optional `lane` or `all_lanes=true`), `PUT /refinement/workflows/{workflow_id}/staged-settings/{name}` (`write`) and `POST /refinement/workflows/{workflow_id}/staged-settings/handoff` (`write`), all called from `web/src/data/refinement-client.ts`.
 
 STA-1401 (2026-12-23) adds three operations tagged `refinement`, called from `web/src/data/refinement-client.ts`: `GET /refinement/workflows/{workflow_id}/rounds/{round_id}/pull-request` (`page-read` since the plan page reads it, the same day), `GET .../patch` (`file-or-stream`) and `POST .../pull-request/retry` (`write`).
 

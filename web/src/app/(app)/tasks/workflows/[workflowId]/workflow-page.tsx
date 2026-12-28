@@ -16,8 +16,20 @@ import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
 import { Failure, useSwitchedOn, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { useFollowPlugins } from "@/data/plugin-cards-hooks";
-import type { WorkflowRecords } from "@/data/refinement-client";
-import { fetchTraceFolder, repositoryForLane, type TraceFolderDetail, type TraceGroup, traceKeys } from "@/data/traces-client";
+import {
+  fetchStagedSettings,
+  refinementKeys,
+  type StagedSetting,
+  type WorkflowRecords,
+} from "@/data/refinement-client";
+import {
+  fetchTraceFolder,
+  repositoryForLane,
+  workflowLinks,
+  type TraceFolderDetail,
+  type TraceGroup,
+  traceKeys,
+} from "@/data/traces-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
@@ -116,14 +128,10 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                 </h1>
                 {!log && owned ? (
                   <WorkflowExportMenu folder={folder}>
-                    {serviceOn ? (
-                      <>
-                        <StartRefinementLink workflowId={id} />
-                        <Link className="button-secondary" href={workflowSettingsHref(id)}>
-                          Settings
-                        </Link>
-                      </>
-                    ) : null}
+                    {serviceOn ? <StartRefinementLink workflowId={id} /> : null}
+                    <Link className="button-secondary" href={workflowSettingsHref(id)}>
+                      Settings
+                    </Link>
                   </WorkflowExportMenu>
                 ) : null}
               </div>
@@ -161,6 +169,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                       workflowId={id}
                       userId={userId}
                       owned={owned}
+                      links={workflowLinks(folder)}
                       groups={folder.groups}
                     />
                   )}
@@ -219,26 +228,44 @@ function RefinedLanes({ workflowId, userId, owned, refinement, groups }: {
   );
 }
 
-/** Stored lanes when refinement is switched off, reading only the app's lane query. */
-function UnrefinedLanes({ workflowId, userId, owned, groups }: {
+/** Stored lanes when refinement is switched off, reading app lanes plus owner-staged grouping once. */
+function UnrefinedLanes({ workflowId, userId, owned, links, groups }: {
   workflowId: string;
   userId: string;
   owned: boolean;
+  links: TraceFolderDetail["refinement"];
   groups: readonly TraceGroup[];
 }) {
   const query = useWorkflowLanes(workflowId, userId);
+  const stagedKey = refinementKeys.stagedSettingsAll(userId, workflowId);
+  const staged = useQuery({
+    queryKey: stagedKey,
+    queryFn: ({ signal }) => fetchStagedSettings(workflowId, { allLanes: true, signal }),
+    enabled: owned,
+    refetchOnMount: "always",
+  });
+  useLiveSubjects([owned && liveSubject.refinement(workflowId)], refinementKeys.stagedSettings(userId, workflowId));
   return (
     <LaneList
       workflowId={workflowId}
       userId={userId}
       owned={owned}
-      refinement={null}
+      refinement={links}
       serviceOn={false}
       records={null}
+      stagedSettings={owned && !staged.isError ? staged.data : undefined}
       query={query}
       groups={groups}
     />
   );
+}
+
+/** Resolve each lane's effective staged grouping (lane override > workflow staged > `"off"`). */
+function stagedGroupingFor(stagedSettings: readonly StagedSetting[] | undefined, lane: string): string {
+  const laneRow = stagedSettings?.find((row) => row.lane === lane && row.name === "group");
+  if (laneRow) return laneRow.value;
+  const wfRow = stagedSettings?.find((row) => row.lane === "" && row.name === "group");
+  return wfRow?.value ?? "off";
 }
 
 /** Every lane of a workflow newest activity first, plus any service-only lanes and uploaded groups. */
@@ -249,6 +276,7 @@ function LaneList({
   refinement,
   serviceOn,
   records,
+  stagedSettings,
   query,
   groups,
 }: {
@@ -258,6 +286,7 @@ function LaneList({
   refinement: TraceFolderDetail["refinement"];
   serviceOn: boolean;
   records: WorkflowRecords | null;
+  stagedSettings?: readonly StagedSetting[];
   query: ReturnType<typeof useWorkflowLanes>;
   groups: readonly TraceGroup[];
 }) {
@@ -305,6 +334,7 @@ function LaneList({
               owned={owned}
               linked={Boolean(repositoryForLane(refinement, name))}
               serviceOn={serviceOn}
+              stagedGrouping={!serviceOn && owned && stagedSettings !== undefined ? stagedGroupingFor(stagedSettings, name) : undefined}
             />
           ))}
         </ul>

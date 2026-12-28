@@ -33,7 +33,7 @@ export const LANE_CHIPS: Readonly<Record<string, readonly [string, ChipProps["to
 };
 
 /** The words of the local dashboard for how a lane's plan is grouped. */
-const GROUPING: Readonly<Record<string, string>> = { on: "Group", review: "Group after review", off: "Separate" };
+export const GROUPING: Readonly<Record<string, string>> = { on: "Group", review: "Group after review", off: "Separate" };
 
 /** Whether the lane reads on; one the service has no record of is off. */
 export function isOn(records: WorkflowRecords, lane: string): boolean {

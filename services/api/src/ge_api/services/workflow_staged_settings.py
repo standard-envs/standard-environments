@@ -102,9 +102,14 @@ class Handoff:
 
 
 async def read_staged_settings(
-    session: AsyncSession, principal: Principal, workflow_id: UUID, lane: str
+    session: AsyncSession,
+    principal: Principal,
+    workflow_id: UUID,
+    lane: str,
+    *,
+    all_lanes: bool = False,
 ) -> StagedSettingsRead:
-    """What the owner staged for the workflow and for *lane*."""
+    """What the owner staged for the workflow and for *lane* (or all lanes)."""
     # `require_owned_folder` locks the workflow, which a read has no need of.
     owned = await session.scalar(
         sa.select(TraceFolder.folder_id).where(
@@ -114,12 +119,12 @@ async def read_staged_settings(
     )
     if owned is None:
         raise TraceNotFound
+    filters = [WorkflowStagedSetting.workflow_id == workflow_id]
+    if not all_lanes:
+        filters.append(WorkflowStagedSetting.lane.in_(("", lane)))
     rows = await session.scalars(
         sa.select(WorkflowStagedSetting)
-        .where(
-            WorkflowStagedSetting.workflow_id == workflow_id,
-            WorkflowStagedSetting.lane.in_(("", lane)),
-        )
+        .where(*filters)
         .order_by(WorkflowStagedSetting.lane, WorkflowStagedSetting.name)
         .execution_options(populate_existing=True)
     )

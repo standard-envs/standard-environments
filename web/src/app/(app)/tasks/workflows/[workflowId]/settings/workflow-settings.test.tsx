@@ -63,6 +63,14 @@ function service(settings: ReturnType<typeof setting>[], texts: unknown[] = []) 
     const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
     if (!path.startsWith("/refinement/")) throw new Error(`unexpected fetch ${String(input)}`);
     if (path.endsWith("/database")) return new Response(JSON.stringify(made.database));
+    if (path.includes("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+    if (path.includes("/staged-settings")) {
+      if (init?.method === "PUT") {
+        made.saves.push({ path, body: JSON.parse(String(init.body)) });
+        return Response.json({ settings: [] });
+      }
+      return Response.json({ settings: [] });
+    }
     if (init?.method === "POST") {
       made.saves.push({ path, body: JSON.parse(String(init.body)) });
       await made.held;
@@ -608,11 +616,14 @@ it("keeps the Target repository row and offers Retry while the service does not 
   expect((await field("when")).getByRole("combobox")).toHaveValue("now");
 });
 
-it("says the page was not found, and asks the service nothing, where refinement is not set up", async () => {
+it("opens standalone Loop settings for staging and asks the refinement service nothing when refinement is off", async () => {
   app({ setUp: false });
   const made = service([when("now")]);
   renderPage();
-  expect(await screen.findByText("This page was not found.")).toBeInTheDocument();
+  const card = await screen.findByRole("region", { name: "Loop settings" });
+  expect(card.querySelector("details")).toHaveAttribute("open");
+  expect(screen.queryByText("This page was not found.")).toBeNull();
+  expect(within(card).getByRole("textbox", { name: "Linear" })).not.toHaveAttribute("readonly");
   expect(made.reads).toEqual([]);
 });
 

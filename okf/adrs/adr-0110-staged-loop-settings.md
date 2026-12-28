@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0110: The app keeps Loop settings until the refinement service is there"
-description: "A workflow's owner can save Loop settings before the app has a refinement service address. The app keeps them in workflow_staged_settings and hands them to the service, in order, once it has one: when the owner opens the Loop settings, saves one, or presses a button that starts work."
+description: "A workflow's owner can save Loop settings before the app has a refinement service address. The app keeps them in workflow_staged_settings and hands them to the service, in order, once it has one: when the owner clicks Send saved settings, saves a setting, or presses a button that starts work."
 resource: "services/api/src/ge_api/services/workflow_staged_settings.py"
 tags:
   - adr
@@ -52,7 +52,9 @@ service address kept their routes closed.
    deletes its row. The app checks neither the name nor the value against a list: the service's
    registry decides, when it is given them.
 2. **Only the owner, and only before the service is there.** The owner reads them with
-   `GET /refinement/workflows/{id}/staged-settings` and saves one with `PUT` on `.../{name}`. A save
+   `GET /refinement/workflows/{id}/staged-settings` (with optional `lane` for workflow plus one lane,
+   or `all_lanes=true` for workflow plus every lane; combining both returns 422) and saves one with
+   `PUT` on `.../{name}`. A save
    takes a signed-in browser, so an API key gets 403. Anyone else gets 404. A save for a lane that
    is being deleted gets 409. Once the app has a service address a value gets 409 too, so there is
    one place to save. Clearing still works, or a setting the service never takes could not be
@@ -63,7 +65,8 @@ service address kept their routes closed.
    as "off".
 4. **The handoff.** With an address, three things first send the workflow's staged settings through the
    service's own `POST settings/{name}`: `POST /refinement/workflows/{id}/staged-settings/handoff`,
-   for the owner's page to call when it opens with something staged, a press that saves a setting,
+   triggered only by an explicit owner click on `Send saved settings` when waiting rows remain (never
+   from a page-load effect), a press that saves a setting,
    and a press that can start work (`_starts_work`). All three need the owner's signed-in browser. The
    workflow's go before its lanes', and `cli`, `model` and `effort` go last in each, in that order,
    because the service records the CLI in force with a model. Any other press through `_owner_press`
@@ -74,8 +77,10 @@ service address kept their routes closed.
 5. **A read sends nothing.** `GET /refinement/workflows/{id}/settings` gives the owner what is still
    staged in `staged_left`, with the reason of each refused one, and changes nothing. The browser's
    bridge to the API checks where a request comes from only when it is not a `GET` or `HEAD`, so a
-   handoff in a read could be set off by a link on another site, and a staged `group` or
-   `master_start` can start paid work.
+   handoff in a read -- or a page-load effect that auto-POSTs `handoff` after a read -- could be set
+   off by a cross-site navigation to the workflow or settings URL, and a staged `group` or
+   `master_start` can start paid work. Requiring an explicit `Send saved settings` button click keeps
+   handoff gated on user intent.
 6. **What the service answers decides each row.** One it takes is deleted. One it refuses (404, 409
    or 422) stays with the service's sentence as its `reason`. After a lane's refused `cli` or `model`,
    that lane's later agent settings wait. After the workflow's, every lane's wait too, since a lane

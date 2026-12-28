@@ -1040,8 +1040,8 @@ reopened, app-only and mismatched runs, service order on tied hosted rows, app o
 and unmodified order on absent service data, legacy responses or refusals without mutating
 `query.data` or `records.lanes` for `WorkflowTracker` or other callers; it
 keeps the `Runs` and `Event log` tabs, `LaneHeading`, `HideOffLanes`, `WorkflowTracker`,
-`CustomRefinements`, `Start a refinement` and `Settings` links when `folder.refinement` is set, and renders no
-disabled refinement controls when it is not. Each lane links to level 3,
+`CustomRefinements`, and `Start a refinement` when `folder.refinement` is set. For owners, `Settings` links
+(workflow header, L2 lane rows, and L3 lane header) and each L2 lane's `Grouping` select (`PUT /refinement/workflows/{id}/staged-settings/group`, backed by one `GET /refinement/workflows/{id}/staged-settings?all_lanes=true` query shared with `LoopSettingsCard`) also render while `folder.refinement` is absent, whereas `On`, `Refine`, `Start a refinement`, `Event log`, `Master & rounds` and `Custom models` remain gated on `serviceOn` (STA-1777). Each lane links to level 3,
 `/tasks/workflows/{id}/lanes/{lane}` (`encodeURIComponent(lane)`), which reads
 `GET /workflows/{id}/runs?lane=` a page at a time via `useRunPages` (re-read on
 `trace_folder:<id>` and, when `owned`, `gateway_calls:<user_id>`, matching
@@ -1242,14 +1242,29 @@ URL decode (level 3 decodes its Next.js path param once), keeping internal space
 literal `%2F`, and legacy `/` trace lanes intact.
 
 Both level 2 (`workflow-page.tsx`, when `!log`) and level 3 (`lane-page.tsx`) mount
-`LoopSettingsCard` with `credentialMode="summary"` (STA-1632). When `folder.refinement` is
-absent (`serviceOn === false`), the card starts collapsed and renders verbatim `DEFAULT_LOOP_SETTINGS`
-(`web/src/data/loop-settings-defaults.json`) read-only with `"Refinement is not switched on yet."`
-(`role="status"`) in the disclosure summary, `"Default"` for Brief, `"—"` for unfetched Target,
-locked non-selected choice options and read-only typed inputs. The app's Database read and
-workflow change subscription remain active, while service settings and credentials are not
-requested (shared readers see plain values with no model list). When `serviceOn === true`, the
-card never substitutes defaults during errors or empty responses, distinguishes `401`/`403`
+`LoopSettingsCard` with `credentialMode="summary"` (STA-1632, STA-1777), and standalone
+`/tasks/workflows/{id}/settings` (`workflow-settings.tsx`, `requireRefinement={false}`) mounts it with
+`defaultOpen` whether `folder.refinement` is set or not. `LoopSettingsCard` separates `canEdit` (`owned`)
+from `serviceOn` (`Boolean(folder.refinement)`). When `serviceOn === false`, the card starts collapsed on
+level 2 and level 3 (and open on standalone `/settings`), showing `"Refinement is not switched on yet. Edits
+are saved and apply automatically when it is."` (`role="status"`) for owners and `"Refinement is not switched
+on yet."` for shared readers. For owners while off, it reads `GET /refinement/workflows/{id}/staged-settings`
+(`?all_lanes=true` on workflow scope, `?lane=<name>` on lane scope; subscribed to `refinement:<id>`), overlays
+staged values over `DEFAULT_LOOP_SETTINGS` (lane over workflow over defaults), saves via
+`PUT /refinement/workflows/{id}/staged-settings/{name}` (omitting `lane` at workflow scope), unlocks `Target`
+from `folder.repository_links ?? folder.refinement` (`WorkflowRepository`), and enables all three `Agent CLI`
+options plus `LoopModelCombobox`, `Effort`, credentials (`useRefinementCredentials`), and `Database` while
+keeping `YourModelsRow` (`Custom models`) hidden and opening cross-CLI auto-repair off. Shared readers stay
+strictly read-only with no controls, model catalog, `/staged-settings`, or `/credentials` requests, seeing
+read-only defaults, Target, and database presence. When `serviceOn === true`, the
+card never substitutes defaults during errors or empty responses, parses optional `staged_left` from
+`GET /refinement/workflows/{id}/settings` to display each leftover row's `reason` (or waiting notice when
+`reason` is null) beside its matching field (or in a card-level alert when no field is on screen, and in the
+footer when collapsed for refused rows) with a `Clear` action (`PUT /refinement/workflows/{id}/staged-settings/{name}`
+with `{value: ""}` and optional `lane`), and renders an explicit `"Send saved settings"` button whenever
+waiting rows (`reason === null`) are present so `POST /refinement/workflows/{id}/staged-settings/handoff`
+fires only on an explicit owner click (never from a page-load effect or live-event refetch; HTTP 409
+shows a non-error in-progress status alongside `"Send saved settings"` while waiting for the live notice), distinguishes `401`/`403`
 denied and `404` missing on reads or saves (latching
 refusals via `useObserveQueryRefusals`/`keyRefusal` and `maskRefusedQueryResult` until a real
 `200` read succeeds so a later `503` refetch cannot unmask cached private settings, credentials,

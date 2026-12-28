@@ -195,11 +195,30 @@ const settingSchema = z.object({
   inherited_from: z.string(),
   withheld: noteSchema,
 });
+const stagedLeftSchema = z.object({
+  lane: z.string(),
+  name: z.string(),
+  value: z.string(),
+  reason: z.string().nullable(),
+});
+const stagedSettingSchema = z.object({
+  lane: z.string(),
+  name: z.string(),
+  value: z.string(),
+  saved_at: z.string(),
+});
+const stagedSettingsSchema = z.object({
+  settings: z.array(stagedSettingSchema),
+});
+const stagedHandoffSchema = z.object({
+  staged_left: z.array(stagedLeftSchema),
+});
 const settingsSchema = z.object({
   settings: z.array(settingSchema),
   setting_texts: z.array(z.object({ lane: z.string().nullable(), field: z.string(), value: z.string() })),
   setting_defaults: z.array(z.object({ field: z.string(), value: z.string() })).optional().default([]),
   setting_efforts: z.array(z.object({ value: z.string() })).optional(),
+  staged_left: z.array(stagedLeftSchema).optional().default([]),
 });
 
 // The app's own read of a workflow's event log (ADR-0093): its rows, with what the service says came of each.
@@ -503,6 +522,11 @@ export interface RefinementSetting {
   readonly defaultText: string | null;
 }
 
+/** One setting staged before refinement is switched on. */
+export type StagedSetting = z.infer<typeof stagedSettingSchema>;
+/** One staged setting the refinement service has not taken yet. */
+export type StagedLeft = z.infer<typeof stagedLeftSchema>;
+
 /** A workflow's settings, and those of the lane asked for. */
 export interface RefinementSettings {
   readonly workflow: readonly RefinementSetting[];
@@ -510,6 +534,8 @@ export interface RefinementSettings {
   readonly lane: readonly RefinementSetting[];
   /** Engine-ordered efforts for the owner, or null when omitted by an older service. */
   readonly efforts?: readonly string[] | null;
+  /** Staged rows the service has not taken yet, sent to the owner alone. */
+  readonly stagedLeft?: readonly StagedLeft[];
 }
 
 /** One combined agent setting from *settings*, reading either legacy `agent` or separate `cli`/`model`/`effort`. */
@@ -979,6 +1005,14 @@ export const refinementKeys = {
   workflow: (userId: string, workflowId: string) => ["refinement-workflow", userId, workflowId] as const,
   /** Every level's settings of one workflow, so a save re-reads the lanes that inherit it too. */
   settings: (userId: string, workflowId: string) => ["refinement-settings", userId, workflowId] as const,
+  /** Pre-activation staged settings prefix of one workflow across workflow and lane scopes. */
+  stagedSettings: (userId: string, workflowId: string) => ["refinement-staged-settings", userId, workflowId] as const,
+  /** Pre-activation staged settings across workflow and every lane (`?all_lanes=true`). */
+  stagedSettingsAll: (userId: string, workflowId: string) =>
+    ["refinement-staged-settings", userId, workflowId, "all"] as const,
+  /** Pre-activation staged settings for one named lane (`?lane=`), disjoint from `stagedSettingsAll`. */
+  stagedSettingsLane: (userId: string, workflowId: string, lane: string) =>
+    ["refinement-staged-settings", userId, workflowId, "lane", lane] as const,
   /** Every search of one workflow's event log, so one notice re-reads whichever is shown. */
   events: (userId: string, workflowId: string) => ["refinement-events", userId, workflowId] as const,
   /** Every workflow's saved sign-ins and keys, which also say what is picked under Settings, Plugins. */
@@ -1224,7 +1258,63 @@ export function parseRefinementSettings(payload: unknown, lane?: string): Refine
     workflow: level(null),
     lane: lane ? level(lane) : [],
     efforts: document.setting_efforts ? document.setting_efforts.map((item) => item.value) : null,
+    stagedLeft: document.staged_left,
   };
+}
+
+const STAGED_TYPED: ReadonlySet<string> = new Set(["long_text", "text", "folders"]);
+
+/** Apply one staged string value onto a default setting record at *level*. */
+function applyStagedValue(
+  setting: RefinementSetting,
+  rawValue: string,
+  level: "workflow" | "lane",
+  clearedValue?: number,
+): RefinementSetting {
+  if (STAGED_TYPED.has(setting.type)) {
+    return { ...setting, text: rawValue, set: true, inheritedFrom: level };
+  }
+  if (setting.type === "number") {
+    const parsed = Number(rawValue);
+    const value = rawValue.trim() !== "" && Number.isSafeInteger(parsed) ? parsed : rawValue;
+    return {
+      ...setting,
+      value,
+      set: true,
+      inheritedFrom: level,
+      clearedValue: clearedValue ?? setting.clearedValue,
+    };
+  }
+  return { ...setting, value: rawValue, set: true, inheritedFrom: level };
+}
+
+/** Overlay owner-staged settings (lane over workflow over defaults) onto *defaults*. */
+export function overlayStagedSettings(
+  defaults: RefinementSettings,
+  staged: readonly StagedSetting[],
+  lane?: string,
+): RefinementSettings {
+  const byKey = new Map<string, StagedSetting>();
+  for (const row of staged) byKey.set(`${row.lane}\0${row.name}`, row);
+  const workflow = defaults.workflow.map((setting) => {
+    const wfRow = byKey.get(`\0${setting.name}`);
+    return wfRow ? applyStagedValue(setting, wfRow.value, "workflow") : setting;
+  });
+  const laneRows = lane === undefined
+    ? []
+    : defaults.lane.map((setting) => {
+      const wfRow = byKey.get(`\0${setting.name}`);
+      const laneRow = byKey.get(`${lane}\0${setting.name}`);
+      let wfCleared: number | undefined;
+      if (wfRow && setting.type === "number") {
+        const parsed = Number(wfRow.value);
+        if (wfRow.value.trim() !== "" && Number.isSafeInteger(parsed)) wfCleared = parsed;
+      }
+      if (laneRow) return applyStagedValue(setting, laneRow.value, "lane", wfCleared);
+      if (wfRow) return applyStagedValue(setting, wfRow.value, "workflow", wfCleared);
+      return setting;
+    });
+  return { workflow, lane: laneRows, efforts: defaults.efforts, stagedLeft: [] };
 }
 
 /** The settings of *workflowId*, and those of *lane* when one is asked for. */
@@ -1232,6 +1322,36 @@ export async function fetchRefinementSettings(workflowId: string, lane?: string,
   const query = lane ? `?lane=${encodeURIComponent(lane)}` : "";
   const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/settings${query}`;
   return parseRefinementSettings(await datasetJson(path, signal), lane);
+}
+
+/** Read owner-staged Loop settings for *workflowId*, optionally scoped to *lane* or all lanes. */
+export async function fetchStagedSettings(
+  workflowId: string,
+  options?: { readonly lane?: string; readonly allLanes?: boolean; readonly signal?: AbortSignal },
+): Promise<StagedSetting[]> {
+  let query = "";
+  if (options?.allLanes) query = "?all_lanes=true";
+  else if (options?.lane) query = `?lane=${encodeURIComponent(options.lane)}`;
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/staged-settings${query}`;
+  return stagedSettingsSchema.parse(await datasetJson(path, options?.signal)).settings;
+}
+
+/** Stage or clear one Loop setting for *workflowId*, omitting *lane* at workflow scope. */
+export async function saveStagedSetting(
+  workflowId: string,
+  name: string,
+  value: string | null,
+  lane?: string,
+): Promise<StagedSetting[]> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/staged-settings/${encodeURIComponent(name)}`;
+  const body = lane ? { value, lane } : { value };
+  return stagedSettingsSchema.parse(await datasetJson(path, undefined, false, "PUT", body)).settings;
+}
+
+/** Hand over staged Loop settings for *workflowId* to the refinement service once connected. */
+export async function handoffStagedSettings(workflowId: string): Promise<StagedLeft[]> {
+  const path = `/refinement/workflows/${encodeURIComponent(workflowId)}/staged-settings/handoff`;
+  return stagedHandoffSchema.parse(await datasetJson(path, undefined, false, "POST")).staged_left;
 }
 
 /** Body accepted by `POST /refinement/workflows/{workflow_id}/models`. */
