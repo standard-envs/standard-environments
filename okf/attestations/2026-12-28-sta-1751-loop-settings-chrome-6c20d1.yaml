@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1751-loop-settings-chrome"
+  at: "2026-12-28T00:44:46.632838Z"
+  kind: reread
+  status: pass
+  method: "Read the edited lines of okf/architectures/trace-data.md (lines 1004-1052, 1132-1150) and okf/architectures/docs-authoring.md (lines 368-382) against loop-settings.tsx, workflow-settings.tsx, workflow-proxy-line.tsx, and services/api/src/ge_api/docs_seed/tasks.json; unread sections of both notes were not re-audited."
+  details: "Updated Plugins pick compact summary/Change link, folded off-mode Loop settings summary status, standalone /settings defaultOpen and WorkflowCrumbs, and ADR-0099 disclosure footer placement (STA-1751)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1751-loop-settings-chrome"
+  at: "2026-12-28T00:44:46.632838Z"
+  kind: reread
+  status: pass
+  method: "Read the edited lines of okf/architectures/trace-data.md (lines 1004-1052, 1132-1150) and okf/architectures/docs-authoring.md (lines 368-382) against loop-settings.tsx, workflow-settings.tsx, workflow-proxy-line.tsx, and services/api/src/ge_api/docs_seed/tasks.json; unread sections of both notes were not re-audited."
+  details: "Updated Plugins pick compact summary/Change link, folded off-mode Loop settings summary status, standalone /settings defaultOpen and WorkflowCrumbs, and ADR-0099 disclosure footer placement (STA-1751)."

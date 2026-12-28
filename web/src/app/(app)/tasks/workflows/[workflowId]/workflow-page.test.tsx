@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -207,7 +207,7 @@ it("follows the viewer's Plugins pick in the workflow header without reloading t
   const view = renderPage();
   const row = await screen.findByRole("listitem", { name: "mac lane" });
   const header = within(screen.getByRole("banner"));
-  expect(header.getByRole("link", { name: "Settings, Plugins, Workflow refinement" })).toHaveAttribute("href", WORKFLOW_PLUGIN_HREF);
+  expect(header.getByRole("link", { name: "Change Workflow refinement plugin pick in Settings" })).toHaveAttribute("href", WORKFLOW_PLUGIN_HREF);
   expect(header.getByText("Uses your defaults")).toBeVisible();
   expect(credentials).not.toHaveBeenCalled();
 
@@ -592,7 +592,7 @@ it("gives someone the workflow is shared with the same lane statuses and counts 
   expect(screen.queryByRole("button")).not.toBeInTheDocument();
   await waitFor(() => expect(switched).toHaveResolved());
   expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
-  expect(screen.queryByText("CLI proxy / API keys")).toBeNull();
+  expect(screen.queryByText("Plugins pick:")).toBeNull();
   expect(plugins.fetchOwnPluginPicks).not.toHaveBeenCalled();
   expect(credentials).not.toHaveBeenCalled();
 });
@@ -704,7 +704,11 @@ it("mounts the read-only Loop settings defaults card on level 2 before switch-on
   renderPage();
 
   const card = await screen.findByRole("region", { name: "Loop settings" });
-  expect(within(card).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  const details = card.querySelector("details")!;
+  const summary = card.querySelector("summary")!;
+  expect(details).not.toHaveAttribute("open");
+  expect(within(summary).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  fireEvent.click(summary);
   expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
   expect(within(within(card).getByRole("group", { name: "Database" })).getByText("—")).toBeInTheDocument();
 

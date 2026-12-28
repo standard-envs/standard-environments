@@ -273,7 +273,7 @@ it("keeps the lane's runs and Plugins link available when the credential read fa
   const header = within(await screen.findByRole("banner"));
   expect(await header.findByRole("alert")).toHaveTextContent("Could not load credentials.");
   expect(screen.queryByText(/private failure detail/)).toBeNull();
-  expect(header.getByRole("link", { name: "Settings, Plugins, Workflow refinement" })).toHaveAttribute("href", WORKFLOW_PLUGIN_HREF);
+  expect(header.getByRole("link", { name: "Change Workflow refinement plugin pick in Settings" })).toHaveAttribute("href", WORKFLOW_PLUGIN_HREF);
   expect(await screen.findByRole("link", { name: "nightly" })).toHaveAttribute("href", `/tasks/workflows/${WF}/runs/r-1`);
 });
 
@@ -362,7 +362,7 @@ it("hides End run and Settings from a shared reader even when refinement is on",
   const live = await screen.findByRole("listitem", { name: "live-run" });
   expect(within(live).queryByRole("button", { name: "End run" })).toBeNull();
   expect(screen.queryByRole("link", { name: "Settings" })).toBeNull();
-  expect(screen.queryByText("CLI proxy / API keys")).toBeNull();
+  expect(screen.queryByText("Plugins pick:")).toBeNull();
   expect(plugins.fetchOwnPluginPicks).not.toHaveBeenCalled();
   expect(credentials).not.toHaveBeenCalled();
 });
@@ -1349,7 +1349,11 @@ it("mounts read-only Loop settings defaults on level 3 before switch-on with zer
   setup({ lane: "control-plane", setUp: false });
 
   const card = await screen.findByRole("region", { name: "Loop settings for control-plane" });
-  expect(within(card).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  const details = card.querySelector("details")!;
+  const summary = card.querySelector("summary")!;
+  expect(details).not.toHaveAttribute("open");
+  expect(within(summary).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  fireEvent.click(summary);
   expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
   expect(within(within(card).getByRole("group", { name: "Database" })).getByText("—")).toBeInTheDocument();
   expect(within(within(card).getByRole("group", { name: "Brief" })).getByRole("textbox")).toHaveAttribute("placeholder", "Default");
