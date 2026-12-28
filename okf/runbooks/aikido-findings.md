@@ -73,7 +73,7 @@ Then search the whole repository for the package name outside the lockfiles: ima
 - Read its publish date from the registry (`npm view <package> time`, or the PyPI release page).
   Dependencies rule 2 requires every new or updated package to be at least 7 days old when resolved; the Harbor fork's commit pin is outside this age rule, as recorded beside the pin in `packages/ge-core/pyproject.toml`.
 - A security fix newer than 7 days does not wait for approval (principal, 2026-12-28) when three things hold: the project's own release pipeline published it (PyPI or npm provenance names its repository), Aikido has not flagged it, and the tests and image builds that use it pass. Record the advisories beside the exception:
-  - uv: a cutoff under `[tool.uv.exclude-newer-package]` in `pyproject.toml` (and `infra/litellm/pyproject.toml` when it locks the package), with a comment naming the advisory and the approval date.
+  - uv: a cutoff under `[tool.uv.exclude-newer-package]` in `pyproject.toml` (and `infra/litellm/pyproject.toml` when it locks the package), with a comment naming the advisory and the date it was added.
     Both files keep `exclude-newer = "1 week"`.
   - pnpm: an exact `<package>@<version>` entry under `minimumReleaseAgeExclude` in that root's `pnpm-workspace.yaml`, with the same comment.
     Exclude every package the fixed release needs that is also younger than 7 days, not just the advisory's package (#1124 excluded `next`, `@next/env`, the `@next/swc-*` builds, `@next/eslint-plugin-next` and `eslint-config-next` at 16.4.1).
@@ -134,7 +134,7 @@ Add `okf/research/aikido-<package or date>-<date>.md` with:
 
 - the Aikido issue id and link, and every advisory with its CVE and GHSA ids;
 - each affected path with its version before and after;
-- the publish dates against the 7-day rule, and any exception with its approval;
+- the publish dates against the 7-day rule, and any exception with its advisory;
 - whether the runtime (`.nvmrc`, Dockerfiles) needs a change;
 - the deployment boundary: a merged fix changes future installs and builds, not running containers or an existing landing deployment;
 - what was verified, and what was not run.
