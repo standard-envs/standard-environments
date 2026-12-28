@@ -11,6 +11,7 @@ import CopyCode from "../components/CopyCode.astro";
 import SortTables from "../components/SortTables.astro";
 import EndBlock from "../components/EndBlock.astro";
 import Header from "../components/Header.astro";
+import JsonLd from "../components/JsonLd.astro";
 import PostCard from "../components/PostCard.astro";
 import PostComments from "../components/PostComments.astro";
 import PostMeta from "../components/PostMeta.astro";
@@ -76,7 +77,7 @@ const structuredData = isDraft
     {authors.map((a) => <meta name="author" content={a.data.name} />)}
     {isDraft && <meta name="ge-draft-source" content={sourceSha256(post.entry.filePath ?? "")} />}
     {isDraft && <meta name="ge-build-commit" content={BUILD_COMMIT} />}
-    {structuredData && <script is:inline type="application/ld+json" set:html={structuredData} />}
+    {structuredData && <JsonLd json={structuredData} />}
   </Fragment>
   <Header />
   <main id="main" class:list={["post", "blogPost", { hasToc }]}>

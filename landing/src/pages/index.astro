@@ -6,6 +6,7 @@ import BespokeDiagram from "../components/BespokeDiagram.astro";
 import ContactForm from "../components/ContactForm.astro";
 import FeatureFrames from "../components/FeatureFrames.astro";
 import Header from "../components/Header.astro";
+import JsonLd from "../components/JsonLd.astro";
 import HeroDiagram from "../components/HeroDiagram.astro";
 import LoopDiagram from "../components/LoopDiagram.astro";
 import SiteFooter from "../components/SiteFooter.astro";
@@ -35,7 +36,7 @@ const structuredData = serializeJsonLd(homeJsonLd({ name: SITE_NAME, origin: SIT
   ogDescription="Evaluate and refine agentic workflows for any business outcome. Compare the model and harness configurations you deploy side by side, with the subscriptions or API keys you already have."
 >
   <Fragment slot="head">
-    <script is:inline type="application/ld+json" set:html={structuredData} />
+    <JsonLd json={structuredData} />
   </Fragment>
   <Header />
 

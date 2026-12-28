@@ -1,0 +1,8 @@
+---
+/** Renders one inline JSON-LD script block for search structured data. */
+interface Props {
+  json: string;
+}
+const { json } = Astro.props;
+---
+<script is:inline type="application/ld+json" set:html={json} />
