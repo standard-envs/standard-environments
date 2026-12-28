@@ -373,8 +373,8 @@ grouped lane's link to each other.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396, updated in
 STA-1660, STA-1632, STA-1639 and STA-1751) covers how to open or close a workflow's or a lane's Loop settings card
 mounted on workflow and lane pages (collapsed read-only defaults before switch-on with
-`"Refinement is not switched on yet."` in the heading summary, `"Default"` for Brief, and `"—"` for unfetched
-Target/Database; live service settings after switch-on, with inline Sign-in or key summaries
+`"Refinement is not switched on yet."` in the heading summary, `"Default"` for Brief, `"—"` for unfetched
+Target, and Database, which works before switch-on; live service settings after switch-on, with inline Sign-in or key summaries
 only for saved overrides, and the owner session-retention disclosure inside the expanded footer)
 and on the standalone settings route (open by default with breadcrumbs), when it starts open, how to
 retry a failed read while closed, who sees controls, owner link/change/unlink controls and
@@ -511,8 +511,8 @@ start can redeliver a queued run. A conflicting start names the unfinished run
 The Set up a workflow guide (`workflow-setup`, a child of Evaluations, STA-1383) takes a new workflow from nothing to
 its run-ended event: what it needs, the names, when a run is over, the request for a team with a lead, for one agent
 and for a caller's own code over HTTP, the answer and the refusal codes, common mistakes and what refinement works
-from. It points at the CLI reference's team section and at Evaluations instead of repeating them. Where agents send
-through `se`, no block on it both starts an agent and sends the event: the reader checks the run in between.
+from, the workflow's own database under Loop settings included. It points at the CLI reference's team section and at
+Evaluations instead of repeating them. Where agents send through `se`, no block on it both starts an agent and sends the event: the reader checks the run in between.
 STA-1275: its background paragraph says a session says in the chat when the server refuses its key, and the CLI
 reference's `cli-workflow-notice` paragraph gives the statuses, the tools and moments, and the versions needed.
 `test_docs_seed_workflow_setup.py` runs each code block with stand-ins for `curl`, `date` and the agent CLIs, reads what

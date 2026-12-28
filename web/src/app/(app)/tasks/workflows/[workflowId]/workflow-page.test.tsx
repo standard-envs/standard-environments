@@ -97,6 +97,8 @@ function doc(over: { workflows?: unknown[]; lanes?: unknown[]; runs?: unknown[];
   };
 }
 
+let databaseOwner = USER;
+
 /** Stand in for the app's `/refinement/` routes. */
 function service(answer: { status?: number; body: unknown } = doc()) {
   const made = {
@@ -122,7 +124,7 @@ function service(answer: { status?: number; body: unknown } = doc()) {
       return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }), { status: 200 });
     }
     if (path.endsWith("/database")) {
-      return new Response(JSON.stringify({ is_set: false, connections: null }), { status: 200 });
+      return new Response(JSON.stringify({ is_set: false, connections: databaseOwner === USER ? [] : null }), { status: 200 });
     }
     if (path.includes("/credentials")) {
       return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }), { status: 200 });
@@ -140,6 +142,7 @@ function app({
   groups = [] as TraceGroup[],
   refinement = { repository: null } as tracesApi.TraceFolderDetail["refinement"],
 } = {}) {
+  databaseOwner = owner;
   const folder = { folder_id: WF, owner_id: owner, name: "Refactors", created_at: "2026-12-04T10:00:00Z" };
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([folder]);
   return {
@@ -158,6 +161,7 @@ function renderPage(client?: QueryClient) {
 }
 
 beforeEach(() => {
+  databaseOwner = USER;
   installFakeEventSource();
   vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
@@ -264,7 +268,7 @@ it("renders level 2 lanes without calling refinement or runs when refinement is 
     "href",
     `/tasks/workflows/${WF}/lanes/a%20b`,
   );
-  expect(made.calls).toEqual([]);
+  expect(made.calls).toEqual([`/refinement/workflows/${WF}/database`]);
   expect(runs).not.toHaveBeenCalled();
   await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
   expect(streamSubjects()).not.toContain(`gateway_calls:${USER}`);
@@ -699,7 +703,7 @@ it("keeps the Master plan card visible with no start buttons when Settings Plugi
   expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
 });
 
-it("mounts the read-only Loop settings defaults card on level 2 before switch-on with zero refinement calls", async () => {
+it("mounts Loop settings defaults and database controls on level 2 before switch-on", async () => {
   app({ setUp: false, lanes: [laneRow("mac", 2)] });
   const made = service();
   renderPage();
@@ -711,7 +715,7 @@ it("mounts the read-only Loop settings defaults card on level 2 before switch-on
   expect(within(summary).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
   fireEvent.click(summary);
   expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
-  expect(within(within(card).getByRole("group", { name: "Database" })).getByText("—")).toBeInTheDocument();
+  expect(await within(within(card).getByRole("group", { name: "Database" })).findByRole("button", { name: "Connect a database" })).toBeInTheDocument();
 
   const brief = within(within(card).getByRole("group", { name: "Brief" })).getByRole("textbox");
   expect(brief).toHaveAttribute("readonly");
@@ -722,7 +726,7 @@ it("mounts the read-only Loop settings defaults card on level 2 before switch-on
   expect(stopAt).toHaveValue("plan");
   const options = within(stopAt).getAllByRole("option") as HTMLOptionElement[];
   expect(options.filter((option) => option.value !== "plan").every((option) => option.disabled)).toBe(true);
-  expect(made.calls).toEqual([]);
+  expect(made.calls).toEqual([`/refinement/workflows/${WF}/database`]);
 });
 
 it("unmounts cached workflow and Loop settings immediately on live 403 access loss with no Retry", async () => {

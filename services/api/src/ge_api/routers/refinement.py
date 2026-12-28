@@ -92,6 +92,11 @@ router = APIRouter(
         503: {"description": "Refinement is unavailable"},
     },
 )
+database_router = APIRouter(
+    prefix="/refinement",
+    tags=["refinement"],
+    responses={404: {"description": "Workflow not found"}},
+)
 
 
 async def _one_workflow(
@@ -1613,7 +1618,7 @@ async def cancel_refinement_eval(
     )
 
 
-@router.get(
+@database_router.get(
     "/workflows/{workflow_id}/database",
     summary="The team database saved for a workflow and its lanes",
 )
@@ -1628,7 +1633,7 @@ async def get_workflow_database(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
 
 
-@router.put(
+@database_router.put(
     "/workflows/{workflow_id}/database",
     responses={
         409: {"description": "The targeted lane is currently being deleted"},
@@ -1660,7 +1665,7 @@ async def put_workflow_database(
     return saved
 
 
-@router.delete(
+@database_router.delete(
     "/workflows/{workflow_id}/database",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Forget the team database of the caller's workflow, or of one of its lanes",

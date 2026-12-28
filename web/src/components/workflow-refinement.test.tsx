@@ -262,7 +262,7 @@ it("never calls the service where refinement is not set up", async () => {
   renderWorkflow();
 
   await laneSection("mac");
-  expect(made.calls).toEqual([]);
+  expect(made.calls).toEqual([{ method: "GET", path: `/refinement/workflows/${FIRST}/database`, body: undefined }]);
 });
 
 it("reads the initial batch after the stream covers a change before admission", async () => {

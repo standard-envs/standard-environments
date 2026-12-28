@@ -47,26 +47,22 @@ export function WorkflowDatabase({ place, embedded = false }: {
   embedded?: boolean;
 }) {
   const { workflowId, userId, lane } = place;
-  const serviceOn = place.serviceOn ?? true;
   useObserveQueryRefusals();
   const client = useQueryClient();
   const key = refinementKeys.database(userId, workflowId);
-  const refused = serviceOn ? keyRefusal(client, key) : undefined;
+  const refused = keyRefusal(client, key);
   const databases = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchWorkflowDatabases(workflowId, signal),
-    enabled: serviceOn,
     notifyOnChangeProps: refused ? "all" : undefined,
   });
   // A save and a removal are announced as a change of the workflow's folder.
-  useLiveSubjects([serviceOn && liveSubject.traceFolder(workflowId)], key);
+  useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
   const heading = lane ? `Database · ${lane}` : "Database";
-  const errStatus = serviceOn ? (accessErrorStatus(databases.error) ?? accessErrorStatus(refused)) : null;
+  const errStatus = accessErrorStatus(databases.error) ?? accessErrorStatus(refused);
   const accessLost = errStatus !== null;
   const data = accessLost ? undefined : databases.data;
-  const content = !serviceOn ? (
-    <span className="font-mono text-[11px] text-faint">—</span>
-  ) : (
+  const content = (
     <div className="space-y-2 text-[12px]">
       {accessLost ? (
         <SettingFailure

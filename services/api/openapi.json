@@ -55738,7 +55738,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Workflow not found, or refinement is not set up"
+            "description": "Workflow not found"
           },
           "422": {
             "content": {
@@ -55749,9 +55749,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "503": {
-            "description": "Refinement is unavailable"
           }
         },
         "summary": "Forget the team database of the caller's workflow, or of one of its lanes",
@@ -55786,7 +55783,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Workflow not found, or refinement is not set up"
+            "description": "Workflow not found"
           },
           "422": {
             "content": {
@@ -55797,9 +55794,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "503": {
-            "description": "Refinement is unavailable"
           }
         },
         "summary": "The team database saved for a workflow and its lanes",
@@ -55854,16 +55848,13 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Workflow not found, or refinement is not set up"
+            "description": "Workflow not found"
           },
           "409": {
             "description": "The targeted lane is currently being deleted"
           },
           "422": {
             "description": "The database could not be reached this way"
-          },
-          "503": {
-            "description": "Refinement is unavailable"
           }
         },
         "summary": "Save the team database of the caller's workflow, or of one of its lanes",

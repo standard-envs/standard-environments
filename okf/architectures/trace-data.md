@@ -755,8 +755,10 @@ owner-only `source_id` visibility. A lane with no row in `workflow_lane_reposito
 `workflow_databases` keeps a workflow's team database (STA-1431,
 [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)): one row for the workflow, whose
 `lane` is empty, and one for each lane that has its own. The password is in the vault and
-the row holds its place there. `close_trace_folder` deletes these rows when the workflow is
-deleted, 30 days before its other rows, and hands their passwords to the cleanup.
+the row holds its place there. The owner can read, save and remove these connections via
+`/refinement/workflows/{id}/database` even while the refinement service is unconfigured;
+shared readers see only whether a connection exists. `close_trace_folder` deletes these rows
+when the workflow is deleted, 30 days before its other rows, and hands their passwords to the cleanup.
 
 The app passes on what the refinement service knows (STA-1380,
 [ADR-0086](../adrs/adr-0086-refinement-service.md)) through two routes of its own:
@@ -1181,11 +1183,12 @@ Both level 2 (`workflow-page.tsx`, when `!log`) and level 3 (`lane-page.tsx`) mo
 `LoopSettingsCard` with `credentialMode="summary"` (STA-1632). When `folder.refinement` is
 absent (`serviceOn === false`), the card starts collapsed and renders verbatim `DEFAULT_LOOP_SETTINGS`
 (`web/src/data/loop-settings-defaults.json`) read-only with `"Refinement is not switched on yet."`
-(`role="status"`) in the disclosure summary, `"Default"` for Brief, `"—"` for unfetched Target and
-Database (no absent-repo/DB claims), locked non-selected choice options, read-only typed inputs,
-and zero `/refinement/*` or `/credentials` requests (shared readers see plain values with no
-model list). When `serviceOn === true`, the card never substitutes defaults during errors or
-empty responses, distinguishes `401`/`403` denied and `404` missing on reads or saves (latching
+(`role="status"`) in the disclosure summary, `"Default"` for Brief, `"—"` for unfetched Target,
+locked non-selected choice options and read-only typed inputs. The app's Database read and
+workflow change subscription remain active, while service settings and credentials are not
+requested (shared readers see plain values with no model list). When `serviceOn === true`, the
+card never substitutes defaults during errors or empty responses, distinguishes `401`/`403`
+denied and `404` missing on reads or saves (latching
 refusals via `useObserveQueryRefusals`/`keyRefusal` and `maskRefusedQueryResult` until a real
 `200` read succeeds so a later `503` refetch cannot unmask cached private settings, credentials,
 or database rows, hiding cached rows and dropping delayed writes without Retry, visible even

@@ -1,0 +1,154 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T15:58:26.708150Z"
+  kind: reread
+  status: pass
+  method: "Read changed database and off-mode passages against the database router, workflow database component, and authorization service; other passages were not reread."
+  details: "Database connection management remains available with refinement unconfigured."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T15:58:26.708150Z"
+  kind: reread
+  status: pass
+  method: "Read changed database and off-mode passages against the database router, workflow database component, and authorization service; other passages were not reread."
+  details: "Database connection management remains available with refinement unconfigured."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T15:58:26.708150Z"
+  kind: reread
+  status: pass
+  method: "Read changed database and off-mode passages against the database router, workflow database component, and authorization service; other passages were not reread."
+  details: "Database connection management remains available with refinement unconfigured."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T15:58:26.708150Z"
+  kind: reread
+  status: pass
+  method: "Read changed database and off-mode passages against the database router, workflow database component, and authorization service; other passages were not reread."
+  details: "Database connection management remains available with refinement unconfigured."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T15:58:26.708150Z"
+  kind: reread
+  status: pass
+  method: "Read changed database and off-mode passages against the database router, workflow database component, and authorization service; other passages were not reread."
+  details: "Database connection management remains available with refinement unconfigured."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T15:58:35.208413Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for database_router, workflow_databases and the workflow database route; no matches. Other content was not reread."
+  details: "main.py registers an additional database router; unrelated behavior is unchanged."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T15:58:35.208413Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for database_router, workflow_databases and the workflow database route; no matches. Other content was not reread."
+  details: "main.py registers an additional database router; unrelated behavior is unchanged."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T15:58:35.208413Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for database_router, workflow_databases and the workflow database route; no matches. Other content was not reread."
+  details: "main.py registers an additional database router; unrelated behavior is unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T15:58:35.208413Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for database_router, workflow_databases and the workflow database route; no matches. Other content was not reread."
+  details: "main.py registers an additional database router; unrelated behavior is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T15:58:35.208413Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for database_router, workflow_databases and the workflow database route; no matches. Other content was not reread."
+  details: "main.py registers an additional database router; unrelated behavior is unchanged."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T16:00:25.081595Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited off-mode and database passages against the route decorators and database authorization service; other passages were not reread."
+  details: "Clarified the read-only defaults and the independently available database controls."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T16:00:25.081595Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited off-mode and database passages against the route decorators and database authorization service; other passages were not reread."
+  details: "Clarified the read-only defaults and the independently available database controls."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-1773"
+  at: "2026-12-28T16:26:22.935137Z"
+  kind: reread
+  status: pass
+  method: "Read the URL and claim-key rows against require_refinement, the database route decorators, and the service claim-header failure; other passages were not reread."
+  details: "Distinguish the database API from calls requiring the refinement service claim key."
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T16:42:35.381946Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (ADR-0088 decision 5, the docs-authoring Loop settings and Set up a workflow paragraphs, the runbook's two empty-setting rows and its key replacement note) against require_refinement, the database router, RefinementService._headers and loop-settings.tsx; other passages were not reread."
+  details: "The off state names the read-only Loop settings card and the Target dash, and says Database works without the service or its claim key."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T16:42:35.381946Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (ADR-0088 decision 5, the docs-authoring Loop settings and Set up a workflow paragraphs, the runbook's two empty-setting rows and its key replacement note) against require_refinement, the database router, RefinementService._headers and loop-settings.tsx; other passages were not reread."
+  details: "The off state names the read-only Loop settings card and the Target dash, and says Database works without the service or its claim key."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T16:42:35.381946Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (ADR-0088 decision 5, the docs-authoring Loop settings and Set up a workflow paragraphs, the runbook's two empty-setting rows and its key replacement note) against require_refinement, the database router, RefinementService._headers and loop-settings.tsx; other passages were not reread."
+  details: "The off state names the read-only Loop settings card and the Target dash, and says Database works without the service or its claim key."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."

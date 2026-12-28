@@ -143,6 +143,7 @@ function service(answer: Answer = doc()) {
     answer,
     credentialStatus: 200,
     credentials: { clis: [], choices: [], picks: [] } as object,
+    databaseConnections: null as [] | null,
     calls: [] as string[],
     sent: [] as [string, unknown][],
     deleted: [] as string[],
@@ -172,7 +173,7 @@ function service(answer: Answer = doc()) {
       return Response.json(made.settings.body, { status: made.settings.status ?? 200 });
     }
     if (path.endsWith("/database")) {
-      return new Response(JSON.stringify({ is_set: false, connections: null }), { status: 200 });
+      return new Response(JSON.stringify({ is_set: false, connections: made.databaseConnections }), { status: 200 });
     }
     if (path.includes("/credentials")) {
       return new Response(JSON.stringify(made.credentials), { status: made.credentialStatus });
@@ -325,7 +326,7 @@ it("renders crumbs, dated runs, End run for open owned runs, and no off-state co
   expect(within(done).queryByRole("button", { name: "End run" })).toBeNull();
 
   expect(fetchRuns).toHaveBeenCalledWith(WF, undefined, expect.any(AbortSignal), "control/plane team");
-  expect(made.calls).toEqual([]);
+  expect(made.calls).toEqual([`/refinement/workflows/${WF}/database`]);
 
   await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
   expect(streamSubjects()).toContain(`gateway_calls:${USER}`);
@@ -1413,8 +1414,9 @@ it("draws its owner's buttons once an admin lets them in from another tab", asyn
   expect(await screen.findByRole("button", { name: "Refine this run" })).toBeEnabled();
 });
 
-it("mounts read-only Loop settings defaults on level 3 before switch-on with zero refinement or trace_run traffic", async () => {
+it("mounts Loop settings defaults and database controls on level 3 before switch-on", async () => {
   const made = service();
+  made.databaseConnections = [];
   setup({ lane: "control-plane", setUp: false });
 
   const card = await screen.findByRole("region", { name: "Loop settings for control-plane" });
@@ -1424,9 +1426,9 @@ it("mounts read-only Loop settings defaults on level 3 before switch-on with zer
   expect(within(summary).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
   fireEvent.click(summary);
   expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
-  expect(within(within(card).getByRole("group", { name: "Database" })).getByText("—")).toBeInTheDocument();
+  expect(await within(within(card).getByRole("group", { name: "Database" })).findByRole("button", { name: "Connect one for this lane" })).toBeInTheDocument();
   expect(within(within(card).getByRole("group", { name: "Brief" })).getByRole("textbox")).toHaveAttribute("placeholder", "Default");
-  expect(made.calls).toEqual([]);
+  expect(made.calls).toEqual([`/refinement/workflows/${WF}/database`]);
   await waitFor(() => expect(streamSubjects()).toContain(`trace_folder:${WF}`));
   expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
 });
