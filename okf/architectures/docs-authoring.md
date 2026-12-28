@@ -756,10 +756,15 @@ names a private proxy's key for such a run beside an ordinary run's. The Tasks g
 the authored run a submission needs, so a change to `services/authored_runs.py` updates it.
 
 Every other guide that shows a `$ se` command (Validate and push, API keys, Harnesses, Grading, Import from GitHub)
-links the CLI guide's Set up before its first one, because `se` is not published and a reader would not otherwise know
-where it comes from; `test_docs_seed_content.py` checks this for every guide (a block before the first command that links
-`/docs/cli` and says Set up), so a new one that runs `se` needs the link. The CLI guide's Set up says those bare `se`
-commands are `uv run se` from the checkout, or `se` once its `.venv` is activated (issue #1658).
+links the CLI guide's Set up before its first one and says `se` installs from PyPI; the version pin lives only in the
+CLI guide's two install commands, and `test_docs_seed_content.py` checks the link for every guide (a block before the
+first command that links `/docs/cli` and says Set up), so a new one that runs `se` needs the link. The CLI guide's Set
+up also says those bare `se` commands are `uv run se` from the checkout, or `se` once its `.venv` is activated (issue #1658).
+The Set up a workflow guide's Trace your first run section points a reader at the three ways to follow a run (`se trace
+live` for gateway calls, `se trace trial` for one hosted trial, `se traces push` for saved uploads), and the CLI guide
+links it. The Agent Control Plane guide says the released app lets only the platform owner launch a sandbox, that a
+GitHub trigger takes a pull request opened, a comment, an issue labeled and a push, and that a schedule run missed while
+its timer was down still starts within 10 minutes.
 Dataset imports also explains when a registered import reuses an earlier release,
 which imports require full validation and which checks can refuse publication.
 It distinguishes a run ID used for recovery from the dataset ID used at launch.
