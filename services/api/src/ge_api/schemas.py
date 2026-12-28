@@ -1929,6 +1929,8 @@ class RunGroupLaneRead(BaseModel):
     takes_provisioning_model: bool = False
     #: False when the lane refuses a launch with a `team_lineup`.
     supports_team_harness: bool = False
+    #: False when the lane refuses a version that starts its own agents.
+    supports_start_sh: bool = False
     ready: bool
     can_prepare: bool = False
     reason: str | None = None

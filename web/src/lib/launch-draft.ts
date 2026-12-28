@@ -1,4 +1,5 @@
 import type { RunTargetSelection } from "@/contracts";
+import type { LineupPicks } from "@/components/team-lineup";
 
 /** A benchmark launcher's picks, kept for one browser tab so a reload reopens the form as it was left. */
 export interface LaunchDraft {
@@ -7,8 +8,12 @@ export interface LaunchDraft {
   readonly maxConcurrency: string | null;
   readonly useActiveSkill: boolean;
   readonly skillOverlay: { readonly overlayId: string; readonly compare: boolean };
-  readonly automaticRetries: number;
+  /** Null until picked, as the default depends on the tasks selected. */
+  readonly automaticRetries: number | null;
   readonly runLane: string | null;
+  readonly provisioning?: string;
+  /** Seats picked for team tasks. */
+  readonly lineup?: LineupPicks;
   readonly judge: { readonly backend: string; readonly model: string; readonly effort: string; readonly credentialId: string };
 }
 
@@ -34,7 +39,7 @@ function parseDraft(value: unknown): LaunchDraft | null {
   const { targets, rounds, maxConcurrency, useActiveSkill, skillOverlay, automaticRetries, runLane, judge } = value;
   const shaped =
     Array.isArray(targets) && targets.every((target) => isRecord(target) && typeof target.harness === "string") &&
-    Number.isSafeInteger(rounds) && Number.isSafeInteger(automaticRetries) &&
+    Number.isSafeInteger(rounds) && (automaticRetries === null || Number.isSafeInteger(automaticRetries)) &&
     (maxConcurrency === null || typeof maxConcurrency === "string") &&
     typeof useActiveSkill === "boolean" &&
     typeof skillOverlay.overlayId === "string" && typeof skillOverlay.compare === "boolean" &&

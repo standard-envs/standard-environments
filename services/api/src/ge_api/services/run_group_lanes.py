@@ -190,6 +190,8 @@ class ExecutionLane:
     takes_provisioning_model: bool = False
     #: Read at request time: every lane runs teams once the release has their package.
     supports_team_harness: bool = False
+    #: True when a run gets a machine of its own, which a version's start.sh controls.
+    supports_start_sh: bool = False
     #: Sandbox kwargs admission derives per task, so a group's children may differ.
     per_task_kwargs: frozenset[str] = frozenset({"images", "resources"})
 
@@ -211,6 +213,7 @@ EXECUTION_LANES: tuple[ExecutionLane, ...] = (
         images=ImagePullPolicy("environment_images", "gcp_identity", "gcp_identity"),
         sizes_boot_disk=True,
         takes_provisioning_model=True,
+        supports_start_sh=True,
         # Each task's own task.toml decides whether its one phase grades in place
         # and which GPUs its VMs take; every child boots its own VMs.
         per_task_kwargs=frozenset(
@@ -262,9 +265,9 @@ def team_lane_refusal(provider: str) -> str | None:
 
 
 def start_sh_lane_refusal(provider: str | None) -> str | None:
-    """Return the package launcher refusal outside its private Batch lane."""
-    batch = RunnerEnvironment.GCPBATCH.value
-    return None if provider == batch else f"start.sh runs on {batch} only"
+    """Why a version that starts its own agents cannot use this lane."""
+    able = [lane.provider for lane in EXECUTION_LANES if lane.supports_start_sh]
+    return None if provider in able else f"start.sh runs on {', '.join(able)} only"
 
 
 def lane_for(provider: str) -> ExecutionLane:

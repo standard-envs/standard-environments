@@ -295,6 +295,7 @@ const laneWireSchema = z.object({
   sizes_boot_disk: z.boolean().default(false),
   takes_provisioning_model: z.boolean().default(false),
   supports_team_harness: z.boolean().default(false),
+  supports_start_sh: z.boolean().default(false),
   ready: z.boolean(),
   can_prepare: z.boolean().optional().default(false),
   reason: z.string().nullable(),
@@ -633,6 +634,8 @@ export interface RunGroupLane {
   /** True when a launch may pick the lane's VM provisioning. */
   readonly takesProvisioningModel?: boolean;
   readonly supportsTeamHarness?: boolean;
+  /** Whether a version that starts its own agents can run here. */
+  readonly supportsStartSh?: boolean;
   readonly ready: boolean;
   readonly canPrepare?: boolean;
   readonly reason: string | null;
@@ -1109,6 +1112,7 @@ export async function fetchRunGroupLaneReadiness(
       sizesBootDisk: lane.sizes_boot_disk,
       takesProvisioningModel: lane.takes_provisioning_model,
       supportsTeamHarness: lane.supports_team_harness,
+      supportsStartSh: lane.supports_start_sh,
       ready: lane.ready,
       canPrepare: lane.can_prepare,
       reason: lane.reason,
