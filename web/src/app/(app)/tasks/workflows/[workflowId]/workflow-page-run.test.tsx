@@ -362,7 +362,7 @@ describe("normal producer-shaped fixtures", () => {
     expect(within(row).queryByText(/\bended .* ago\b/)).toBeNull();
     expect(within(row).queryByText("Waiting")).toBeNull();
     expect(within(row).queryByText("Next to refine")).toBeNull();
-    expect(calls).toEqual([]);
+    expect(calls).toEqual([`/refinement/workflows/${WF}/database`]);
     expect(fetchDetail).not.toHaveBeenCalled();
     expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
   });

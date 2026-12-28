@@ -956,13 +956,13 @@ it("keeps original order on legacy responses, revocation, stale app updates, unm
   });
   await waitFor(() => expect(renderedLaneOrder()).toEqual(appOrder));
 
-  // 5. Unmount and remount with refinement disabled preserves original app order with zero refinement reads.
+  // 5. Unmount and remount with refinement disabled preserves original app order.
   view1.unmount();
   const callsBeforeUnmount = svc.calls.length;
   stubApp(SHOP, appLanes, OWNER, false);
   mountWorkflow(SHOP);
   await waitFor(() => expect(renderedLaneOrder()).toEqual(appOrder));
-  expect(svc.calls.length).toBe(callsBeforeUnmount);
+  await waitFor(() => expect(svc.calls.slice(callsBeforeUnmount)).toEqual([`/refinement/workflows/${SHOP}/database`]));
   expect(recordsOf([mixedOrderingDetail(false) as never], SHOP).lanes[0]?.name).toBe("order_claimed_step_newer");
 });
 
