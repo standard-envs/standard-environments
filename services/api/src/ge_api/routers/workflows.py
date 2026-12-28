@@ -88,9 +88,9 @@ from ge_api.services.trial_stream import (
 from ge_api.services.workflow_archive import (
     WorkflowArchive,
     WorkflowArchiveResponse,
+    prepare_archive_traces,
     read_ended_sessions,
     read_uploads,
-    skip_covered_live,
 )
 from ge_api.services.workflow_repositories import (
     TargetLane,
@@ -750,8 +750,7 @@ async def download_workflow(
     # Review note: every name is read before the first byte on purpose, so a bucket that
     # can't be read is a plain error, not a zip that breaks off. No credit is asked and
     # no bytes are counted: the product's owner decided it is free (ADR-0048).
-    listed = [path.removeprefix(prefix) async for path in store.names(prefix)]
-    traces = await skip_covered_live(store, prefix, listed, ended_sessions)
+    traces, listed = await prepare_archive_traces(store, prefix, ended_sessions)
     refined = bool(config.refinement_service_url)
     archive = WorkflowArchive(
         workflow_id,
@@ -763,6 +762,7 @@ async def download_workflow(
         await refinement.archive(OwnedWorkflows(owner, (workflow_id,)))
         if refined
         else None,
+        listed=listed,
     )
     return WorkflowArchiveResponse(archive, cast(WorkflowSaveStore, store), storage)
 

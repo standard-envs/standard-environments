@@ -6,18 +6,31 @@ from __future__ import annotations
 import io
 import json
 import tarfile
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections import deque
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Generator,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from concurrent.futures import Future, wait
+from contextlib import closing
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
-from typing import IO, Any
+from itertools import islice, takewhile
+from typing import IO, Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from anyio import CancelScope, from_thread
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.concurrency import iterate_in_threadpool
+from starlette._utils import create_collapsing_task_group
+from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
 from ge_api.db.tables import TraceGroup, TraceLane, TraceRun, TraceSession
@@ -26,13 +39,19 @@ from ge_api.services.refinement_linear import REPORT_PREFIX
 from ge_api.services.refinement_service import OpenArchive
 from ge_api.services.zip_stream import Incomplete, Member, inside_folder, zipped
 from ge_core.gcp_batch.objects import (
+    ListedNamedObject,
+    ListedNamedObjectStore,
     NamedObjectMissing,
     NamedObjectStore,
     WorkflowSaveStore,
 )
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import blocking_pool
 
 _CHUNK = 1024 * 1024
+# The 2026-12-28 sample projected 196 s of serial GETs for 7,052 raw batches.
+# Four requests overlap those waits and buffer at most 8 MiB ahead of the writer.
+_PREFETCH_CHUNKS = 4
 #: What every whole tar ends with.
 _END = bytes(2 * tarfile.BLOCKSIZE)
 #: What an upload's group and each of its lanes say of themselves in `group.json`.
@@ -311,6 +330,92 @@ async def skip_covered_live(
     return kept
 
 
+async def prepare_archive_traces(
+    store: NamedObjectStore,
+    prefix: str,
+    ended_sessions: dict[str, list[EndedSession]],
+) -> tuple[list[str], dict[str, ListedNamedObject] | None]:
+    """Apply the coverage rule to listed paths and keep GCS metadata for the ZIP."""
+    if isinstance(store, ListedNamedObjectStore):
+        listed = {
+            entry.name.removeprefix(prefix): entry
+            for entry in await store.list_objects(prefix)
+        }
+        kept = await skip_covered_live(store, prefix, list(listed), ended_sessions)
+        return kept, {name: listed[name] for name in kept}
+    names = [name.removeprefix(prefix) async for name in store.names(prefix)]
+    return await skip_covered_live(store, prefix, names, ended_sessions), None
+
+
+def _prefetched_chunks(
+    store: ListedNamedObjectStore,
+    traces: Iterator[ListedNamedObject],
+) -> Generator[bytes]:
+    """Read ahead on the storage pool and deliver results in request order."""
+    reads = ((entry, offset) for entry in traces for offset in entry.chunk_offsets())
+    pending: deque[Future[bytes]] = deque()
+    pool = blocking_pool()
+
+    def submit(entry: ListedNamedObject, offset: int) -> None:
+        """Keep the request context on the storage worker."""
+        pending.append(
+            pool.submit(copy_context().run, store.read_object_chunk, entry, offset)
+        )
+
+    try:
+        for entry, offset in islice(reads, _PREFETCH_CHUNKS):
+            submit(entry, offset)
+        while pending:
+            data = pending.popleft().result()
+            if (next_read := next(reads, None)) is not None:
+                submit(*next_read)
+            yield data
+    finally:
+        wait([future for future in pending if not future.cancel()])
+
+
+class _ChunkReader(io.RawIOBase):
+    """Expose one prefetched member as a file for the ZIP writer."""
+
+    def __init__(self, chunks: Iterator[bytes]) -> None:
+        """Start before the member's first chunk."""
+        super().__init__()
+        self._chunks = chunks
+        self._left = b""
+
+    def readable(self) -> bool:
+        """The ZIP writer can read this file."""
+        return True
+
+    def readinto(self, target: Any) -> int:
+        """Fill from the current chunk, fetching the next when it is used up."""
+        if not self._left:
+            self._left = next(self._chunks, b"")
+        count = min(len(target), len(self._left))
+        target[:count], self._left = self._left[:count], self._left[count:]
+        return count
+
+
+def archive_trace_members(
+    store: WorkflowSaveStore,
+    prefix: str,
+    traces: Sequence[str],
+    listed: Mapping[str, ListedNamedObject] | None,
+) -> Generator[Member]:
+    """Open trace files in ZIP order, with read-ahead when the listing pins them."""
+    if listed is None or not isinstance(store, ListedNamedObjectStore):
+        for name in traces:
+            yield f"traces/{name}", partial(store.open_read, prefix + name)
+        return
+    # The ZIP writer rejects an unsafe member. Stop read-ahead before its path.
+    safe = takewhile(lambda name: inside_folder(f"traces/{name}"), traces)
+    with closing(_prefetched_chunks(store, (listed[name] for name in safe))) as chunks:
+        for name in traces:
+            count = len(listed[name].chunk_offsets())
+            opened = partial(_ChunkReader, islice(chunks, count))
+            yield f"traces/{name}", cast(Callable[[], IO[bytes]], opened)
+
+
 def _run_forms(traces: Sequence[str]) -> list[tuple[str, str]]:
     """Summarize each run folder in *traces* as `(run_dir, packed_form)`."""
     flags: dict[str, list[bool]] = {}
@@ -354,6 +459,7 @@ class WorkflowArchive:
     #: Whether this copy of the app has a refinement service at all.
     refined: bool
     refinement: OpenArchive | None
+    listed: Mapping[str, ListedNamedObject] | None = None
 
     def __post_init__(self) -> None:
         """Keep report reservations out of the file count and the download."""
@@ -404,7 +510,7 @@ class WorkflowArchive:
 
     def members(
         self, store: WorkflowSaveStore, storage: ObjectStorage
-    ) -> Iterator[Member]:
+    ) -> Generator[Member]:
         """Every file, the service's first since its call is open already."""
         readme = self.readme(datetime.now(UTC)).encode()
         yield "README.md", partial(io.BytesIO, readme)
@@ -414,8 +520,14 @@ class WorkflowArchive:
             yield path, partial(io.BytesIO, about)
         for path, digest in self.uploads.files.items():
             yield path, partial(_stored, storage, digest)
-        for name in self.traces:
-            yield f"traces/{name}", partial(store.open_read, self.prefix + name)
+        yield from archive_trace_members(store, self.prefix, self.traces, self.listed)
+
+    def chunks(
+        self, store: WorkflowSaveStore, storage: ObjectStorage
+    ) -> Generator[bytes]:
+        """Close the active member source when the ZIP body stops."""
+        with closing(self.members(store, storage)) as members:
+            yield from zipped(members, self.root, whole=True)
 
 
 class WorkflowArchiveResponse(StreamingResponse):
@@ -426,10 +538,9 @@ class WorkflowArchiveResponse(StreamingResponse):
     ) -> None:
         """Nothing is opened until the response is sent."""
         self._refinement = archive.refinement
+        self._chunks = archive.chunks(store, storage)
         super().__init__(
-            iterate_in_threadpool(
-                zipped(archive.members(store, storage), archive.root, whole=True)
-            ),
+            self._chunks,
             media_type="application/zip",
             headers={
                 "Content-Disposition": f'attachment; filename="{archive.root}.zip"',
@@ -438,10 +549,15 @@ class WorkflowArchiveResponse(StreamingResponse):
         )
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Send it, and hang up on the service also when the reader leaves."""
+        """Let the writer exit before closing its ZIP and the refinement stream."""
         try:
-            await super().__call__(scope, receive, send)
+            # Cancel the writer's scope even when the server cancels this ASGI task.
+            async with create_collapsing_task_group() as group:
+                group.start_soon(super().__call__, scope, receive, send)
         finally:
-            if self._refinement:
-                with CancelScope(shield=True):
-                    await self._refinement.aclose()
+            with CancelScope(shield=True):
+                try:
+                    await run_in_threadpool(self._chunks.close)
+                finally:
+                    if self._refinement:
+                        await self._refinement.aclose()

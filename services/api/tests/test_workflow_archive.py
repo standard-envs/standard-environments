@@ -6,6 +6,7 @@ import asyncio
 import io
 import json
 import tarfile
+import threading
 import zipfile
 from collections.abc import AsyncIterator, Callable, Iterable
 from datetime import UTC, datetime
@@ -20,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from custom_benchmarks_unit_support import Result, Scalars
 from fastapi import FastAPI
 from selected_reads_support import selected_rows
+from starlette.types import Message, Scope
 
 from ge_api import deps
 from ge_api.db.tables import (
@@ -33,12 +35,22 @@ from ge_api.db.tables import (
 from ge_api.db.tables.traces import TraceGroupStatus, TraceSource
 from ge_api.routers import workflows
 from ge_api.routers.settings import zipped_run_files
+from ge_api.services import workflow_archive
 from ge_api.services.refinement_service import RefinementService
 from ge_api.settings import ApiSettings
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
+from ge_core.gcp_batch.objects import (
+    GcsNamedObjectStore,
+    LocalNamedObjectStore,
+    NamedObjectMissing,
+)
 from ge_core.live_relay import workflow_prefix
 from ge_core.ports.identity import Principal, Role
+from ge_core.storage_stream import (
+    SMALL_OBJECT_BYTES,
+    STREAM_CHUNK_BYTES,
+    CorruptObject,
+)
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
 WORKFLOW = UUID(int=1)
@@ -139,7 +151,9 @@ class World:
 
     def __init__(self, folder: Path) -> None:
         """Keep the files where the app reads them."""
-        self.traces = LocalNamedObjectStore(folder / "traces")
+        self.traces: LocalNamedObjectStore | GcsNamedObjectStore = (
+            LocalNamedObjectStore(folder / "traces")
+        )
         self.storage = LocalFileStorage(folder / "cas")
         self.answers: dict[str, Callable[[], httpx.Response]] = {
             "/archive": lambda: httpx.Response(200, stream=Body(_tar(KEPT)))
@@ -244,6 +258,260 @@ def _unzipped(answer: httpx.Response) -> dict[str, bytes]:
             info.filename.removeprefix(f"{ROOT}/"): archive.read(info)
             for info in archive.infolist()
         }
+
+
+class _Bucket:
+    """An in-memory bucket where an object can change after it is listed."""
+
+    def __init__(self, files: dict[str, bytes]) -> None:
+        """Start each object at generation seven."""
+        self.files = {PREFIX + name: data for name, data in files.items()}
+        self.generations = dict.fromkeys(self.files, 7)
+        self.reads: dict[str, list[tuple[int | None, int | None, int | None]]] = {}
+        self.lookups: list[str] = []
+        self.before_read: Callable[[str], None] | None = None
+
+    def bucket(self, name: str) -> _Bucket:
+        """Expose this bucket to the store."""
+        return self
+
+    def blob(self, name: str) -> _Blob:
+        """Address the live object by name."""
+        return _Blob(self, name)
+
+    def list_blobs(
+        self, bucket: _Bucket, *, prefix: str, **options: Any
+    ) -> list[_Blob]:
+        """Return listing metadata in reverse order to exercise ZIP order."""
+        return [
+            self.blob(name)
+            for name in reversed(sorted(self.files))
+            if name.startswith(prefix)
+        ]
+
+
+class _Blob:
+    """The portion of the GCS blob API used to list and download traces."""
+
+    def __init__(self, bucket: _Bucket, name: str) -> None:
+        """Capture listing metadata while leaving downloads addressed by name."""
+        self.bucket, self.name = bucket, name
+        self.generation = bucket.generations.get(name)
+        self.size = len(bucket.files.get(name, b""))
+
+    def exists(self) -> bool:
+        """Check the live name as the prior ZIP reader did."""
+        self.bucket.lookups.append(self.name)
+        return self.name in self.bucket.files
+
+    def open(self, mode: str) -> io.BytesIO:
+        """Read the live name as the prior ZIP reader did."""
+        return io.BytesIO(self.bucket.files[self.name])
+
+    def download_as_bytes(
+        self,
+        *,
+        start: int | None = None,
+        end: int | None = None,
+        if_generation_match: int | None = None,
+        **options: Any,
+    ) -> bytes:
+        """Apply the GCS generation precondition and inclusive byte range."""
+        from google.api_core.exceptions import NotFound, PreconditionFailed
+
+        self.bucket.reads.setdefault(self.name, []).append(
+            (start, end, if_generation_match)
+        )
+        if self.bucket.before_read:
+            self.bucket.before_read(self.name)
+        if self.name not in self.bucket.files:
+            raise NotFound(self.name)
+        if if_generation_match not in (None, self.bucket.generations[self.name]):
+            raise PreconditionFailed(self.name)
+        data = self.bucket.files[self.name]
+        return data[start : None if end is None else end + 1]
+
+
+async def test_workflow_zip_reads_the_listed_gcs_generation(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The GCS body matches the legacy ZIP and fetches only the listed bytes."""
+    readme = workflow_archive.WorkflowArchive.readme
+    monkeypatch.setattr(
+        workflow_archive.WorkflowArchive, "readme", lambda self, now: readme(self, NOW)
+    )
+    traces = TRACES | {
+        f"{RUN}/atif/codex/empty.json": b"",
+        f"{RUN}/atif/codex/large.json": b"x" * (SMALL_OBJECT_BYTES + 13),
+    }
+    for name in traces.keys() - TRACES.keys():
+        await world.traces.write(PREFIX + name, traces[name])
+    legacy = await world.get()
+    bucket = _Bucket(traces)
+    world.traces = GcsNamedObjectStore("traces", project="fixture", client=bucket)
+    cloud = await world.get()
+
+    assert cloud.content == legacy.content
+    assert bucket.lookups == []
+    expected: dict[str, list[tuple[int | None, int | None, int | None]]] = {
+        PREFIX + name: (
+            [(None, None, 7)]
+            if len(data) <= SMALL_OBJECT_BYTES
+            else [
+                (0, STREAM_CHUNK_BYTES - 1, 7),
+                (STREAM_CHUNK_BYTES, SMALL_OBJECT_BYTES - 1, 7),
+                (SMALL_OBJECT_BYTES, len(data) - 1, 7),
+            ]
+        )
+        for name, data in traces.items()
+    }
+    assert bucket.reads == expected
+
+
+@pytest.mark.parametrize("changed", ["missing", "replaced", "short"])
+async def test_listed_gcs_trace_failure_breaks_the_zip(
+    world: World, changed: str
+) -> None:
+    """A ZIP cannot finish successfully if a listed trace can't be read exactly."""
+    name = f"{RUN}/atif/codex/one.json"
+    full = PREFIX + name
+    bucket = _Bucket({name: b"x" * (SMALL_OBJECT_BYTES + 13)})
+    world.traces = GcsNamedObjectStore("traces", project="fixture", client=bucket)
+
+    async def after_listing() -> None:
+        """Change the only trace before the ZIP begins reading it."""
+        if changed == "missing":
+            del bucket.files[full]
+        elif changed == "replaced":
+            bucket.generations[full] += 1
+        else:
+            bucket.files[full] = bucket.files[full][:-1]
+
+    sent = Body(_tar(KEPT), after_listing)
+    world.answers["/archive"] = lambda: httpx.Response(200, stream=sent)
+    error = NamedObjectMissing if changed == "missing" else CorruptObject
+    with pytest.raises(error, match=name):
+        await world.get()
+    assert sent.closed
+
+
+async def test_gcs_zip_checks_owner_and_never_reads_an_unsafe_path(
+    world: World,
+) -> None:
+    """Read-ahead is subject to the same owner and path checks as the ZIP."""
+    bucket = _Bucket({"../escape.json": b"bad path"})
+    world.traces = GcsNamedObjectStore("traces", project="fixture", client=bucket)
+    assert (await world.get(SHAREE)).status_code == 404
+    with pytest.raises(workflow_archive.Incomplete, match="outside its folder"):
+        await world.get()
+    assert bucket.reads == {}
+    assert bucket.lookups == []
+
+
+async def test_concurrent_gcs_exports_have_independent_ordered_reads(
+    world: World,
+) -> None:
+    """Two response writers can read the same prefix without sharing their cursors."""
+    bucket = _Bucket(TRACES)
+    both_reading = threading.Barrier(2, timeout=0.5)
+    first_name = PREFIX + min(TRACES)
+
+    def await_other_export(name: str) -> None:
+        """Require both requests for their first member to overlap."""
+        if name == first_name:
+            both_reading.wait()
+
+    bucket.before_read = await_other_export
+    world.traces = GcsNamedObjectStore("traces", project="fixture", client=bucket)
+    async with asyncio.timeout(1):
+        first, second = await asyncio.gather(world.get(), world.get())
+    expected = {f"traces/{name}": data for name, data in sorted(TRACES.items())}
+    for response in (first, second):
+        actual = {
+            name: data
+            for name, data in _unzipped(response).items()
+            if name.startswith("traces/")
+        }
+        assert list(actual.items()) == list(expected.items())
+
+
+@pytest.mark.parametrize("cancel_request", [False, True], ids=["disconnect", "cancel"])
+async def test_cancelled_gcs_zip_finishes_outstanding_reads(
+    world: World, monkeypatch: pytest.MonkeyPatch, cancel_request: bool
+) -> None:
+    """A reader going away closes the writer and drains the prefetched requests."""
+    loop = asyncio.get_running_loop()
+    later_read = asyncio.Event()
+    first_sent = asyncio.Event()
+    joining = asyncio.Event()
+    allow_disconnect = asyncio.Event()
+    release = threading.Event()
+    first = f"{RUN}/atif/codex/aa.json"
+    bucket = _Bucket(
+        {first: b"first"}
+        | {f"{RUN}/atif/codex/zz-{index}.json": b"later" for index in range(8)}
+    )
+    joined = threading.Event()
+    original_wait = workflow_archive.wait
+
+    def observe_join(futures: Any) -> Any:
+        """Allow the outstanding read to finish once response teardown owns it."""
+        loop.call_soon_threadsafe(joining.set)
+        result = original_wait(futures)
+        joined.set()
+        return result
+
+    def block_next_read(name: str) -> None:
+        """Pause the second trace read while the ZIP is sending the first."""
+        if name != PREFIX + first:
+            loop.call_soon_threadsafe(later_read.set)
+            assert release.wait(2)
+
+    async def send(message: Message) -> None:
+        """Wait like a blocked connection once trace bytes have been produced."""
+        if b"/atif/codex/aa.json" in message.get("body", b""):
+            first_sent.set()
+            await asyncio.Event().wait()
+
+    async def receive() -> dict[str, Any]:
+        """Deliver the disconnect after the first trace went out."""
+        await allow_disconnect.wait()
+        return {"type": "http.disconnect"}
+
+    monkeypatch.setattr(workflow_archive, "wait", observe_join)
+    bucket.before_read = block_next_read
+    world.traces = GcsNamedObjectStore("traces", project="fixture", client=bucket)
+    path = f"/workflows/{WORKFLOW}/archive"
+    scope: Scope = {
+        "type": "http",
+        "method": "GET",
+        "path": path,
+        "query_string": b"",
+        "headers": [],
+    }
+    if cancel_request:
+        scope["asgi"] = {"spec_version": "2.4"}
+    request = asyncio.create_task(world.app(OWNER)(scope, receive, send))
+    try:
+        async with asyncio.timeout(2):
+            await later_read.wait()
+            await first_sent.wait()
+            if cancel_request:
+                request.cancel()
+            else:
+                allow_disconnect.set()
+            await joining.wait()
+            assert not request.done()
+    finally:
+        release.set()
+        await asyncio.wait_for(
+            asyncio.gather(request, return_exceptions=True), timeout=1
+        )
+    assert joined.is_set()
+    assert request.cancelled() is cancel_request
+    assert len(bucket.reads) <= 5  # The current chunk and at most four read ahead.
+    if not cancel_request:
+        assert request.result() is None
 
 
 async def test_the_zip_has_every_file_that_is_kept(world: World) -> None:
@@ -489,7 +757,20 @@ async def test_covered_ended_session_skips_live_batches(tmp_path: Path) -> None:
     assert f"{run_dir}: saved atif/" in readme
 
 
-async def test_open_run_keeps_live_batches(tmp_path: Path) -> None:
+async def _move_fixture_to_gcs(world: World) -> _Bucket:
+    """Serve the local fixture's exact stored trace paths from GCS."""
+    bucket = _Bucket(
+        {
+            name.removeprefix(PREFIX): await world.traces.read(name)
+            async for name in world.traces.names(PREFIX)
+        }
+    )
+    world.traces = GcsNamedObjectStore("traces", project="fixture", client=bucket)
+    return bucket
+
+
+@pytest.mark.parametrize("use_gcs", [False, True], ids=["local", "gcs"])
+async def test_open_run_keeps_live_batches(tmp_path: Path, use_gcs: bool) -> None:
     """Break: an open run loses its `live/` batches even when `run.json` exists."""
     world = await _add_clean_world(tmp_path)
     run_id, sid = UUID(int=110), UUID(int=111)
@@ -516,6 +797,8 @@ async def test_open_run_keeps_live_batches(tmp_path: Path) -> None:
         f"{PREFIX}{run_dir}/live/{sid}/batches/00000001.jsonl", b"1\n"
     )
 
+    if use_gcs:
+        await _move_fixture_to_gcs(world)
     files = _unzipped(await world.get())
     assert f"traces/{run_dir}/live/{sid}/batches/00000001.jsonl" in files
     assert f"traces/{run_dir}/atif/codex/cli-open.json" in files
@@ -594,7 +877,10 @@ async def test_unsaved_or_unreadable_ended_run_keeps_live_batches(
     assert f"{run_dir}: {expected_form}" in files["README.md"].decode()
 
 
-async def test_without_atif_session_keeps_live_batches(tmp_path: Path) -> None:
+@pytest.mark.parametrize("use_gcs", [False, True], ids=["local", "gcs"])
+async def test_without_atif_session_keeps_live_batches(
+    tmp_path: Path, use_gcs: bool
+) -> None:
     """Break: a `without_atif` session (even also listed in `seats`) loses `live/`."""
     world = await _add_clean_world(tmp_path)
     run_id = UUID(int=130)
@@ -635,6 +921,7 @@ async def test_without_atif_session_keeps_live_batches(tmp_path: Path) -> None:
             f"{PREFIX}{run_dir}/live/{sid}/batches/00000001.jsonl", b"1\n"
         )
 
+    bucket = await _move_fixture_to_gcs(world) if use_gcs else None
     files = _unzipped(await world.get())
     assert f"traces/{run_dir}/live/{covered}/batches/00000001.jsonl" not in files
     assert f"traces/{run_dir}/live/{raw_only}/batches/00000001.jsonl" in files
@@ -643,6 +930,11 @@ async def test_without_atif_session_keeps_live_batches(tmp_path: Path) -> None:
     assert (
         f"{run_dir}: saved atif/ and live/ raw batches" in files["README.md"].decode()
     )
+    if bucket is not None:
+        assert (
+            f"{PREFIX}{run_dir}/live/{covered}/batches/00000001.jsonl"
+            not in bucket.reads
+        )
 
 
 async def test_session_with_newer_batches_keeps_all_live_batches(

@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1786-workflow-archive-prefetch"
+  at: "2026-12-28T19:40:43.529893Z"
+  kind: reread
+  status: pass
+  method: "Read the Downloading a workflow section against workflows.download_workflow, prepare_archive_traces, ListedNamedObject, GcsNamedObjectStore.list_objects and read_object_chunk, archive_trace_members, WorkflowArchiveResponse, and zip_stream.zipped. The rest of the note was not re-read."
+  details: "Read trace members against the generation and size from the GCS listing and prefetch chunks in ZIP order."
