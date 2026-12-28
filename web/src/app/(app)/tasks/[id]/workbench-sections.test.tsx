@@ -11,6 +11,7 @@ import * as datasetApi from "@/data/dataset-client";
 import * as personNamesApi from "@/data/person-names-client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as lanesApi from "@/data/run-groups-client";
+import * as startEnvApi from "@/data/start-env-client";
 import { IdentityProvider } from "@/lib/identity";
 import type { TaskSection } from "@/lib/task-links";
 import { loads, loadsSent, visitFresh } from "@/test/beacons";
@@ -117,6 +118,8 @@ function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?:
   vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
   vi.spyOn(lanesApi, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
   vi.spyOn(benchmarks, "fetchCustomBenchmarks").mockResolvedValue([]);
+  // No start.sh launches this task, which the server answers with a 404.
+  vi.spyOn(startEnvApi, "fetchStartEnv").mockResolvedValue(null);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
   options.arrange?.();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
