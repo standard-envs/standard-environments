@@ -97,6 +97,19 @@ it("keeps the openrouter/ model a harness switch fills from a saved key offered"
   expect(await listed("codex", "aion-labs/aion-2.0")).toHaveTextContent("✓ Selected model");
 });
 
+it("opens a gateway key's seat on that key's route, and picks nothing when the same model is chosen again", async () => {
+  const change = vi.fn<(pick?: SeatPick) => void>();
+  const seat = { ...authored.seat, cli: "goose", harnesses: ["goose"], model: "aion-labs/aion-2.0" };
+  render(<TeamSeatPicker {...authored} seat={seat} user="dev" credentials={[]} endpoints={[]} vaultError={false} resolvedId={CREDENTIAL_ID} change={change} />);
+  await listed("goose", "aion-labs/aion-2.0");
+  expect(screen.getByRole("combobox", { name: "goose route" })).toHaveDisplayValue(/Mine/);
+
+  await userEvent.click(await screen.findByRole("option", { name: /Display aion-labs\/aion-2.0/ }));
+  expect(change).not.toHaveBeenCalled();
+  await userEvent.click(await screen.findByRole("option", { name: /Display z-ai\/glm/ }));
+  expect(change.mock.lastCall?.[0]).toMatchObject({ harness: "goose", credentialId: CREDENTIAL_ID, gateway: "litellm" });
+});
+
 it("offers one model on two of the viewer's servers under each server's name", async () => {
   const change = show("hosted", "aion-labs/aion-2.0");
   const route = await screen.findByRole("combobox", { name: "hosted route" });

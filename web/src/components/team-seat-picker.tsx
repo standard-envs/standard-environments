@@ -17,6 +17,12 @@ import { cardRowKey } from "@/lib/harness-versions";
 import { EFFORT_OPTION } from "@/lib/launch-options";
 import { gatewayLoginGoesTo, loginGoesTo, startShRow } from "@/lib/start-sh-picks";
 
+/** Whether two targets run the same thing. */
+function sameSetup(a: RunTargetSelection, b: RunTargetSelection) {
+  return a.harness === b.harness && a.providerModelId === b.providerModelId && a.credentialId === b.credentialId &&
+    a.gateway === b.gateway && a.options?.[EFFORT_OPTION] === b.options?.[EFFORT_OPTION];
+}
+
 /** The ordinary harness card, filled with what the task gives the seat, or a credential for a CLI no harness runs. */
 export function TeamSeatPicker({ user, credentials: saved, credentialOptions, endpoints, vaultError, pick, change,
   seat, defaultDescription, effort, level, varied = false, resolvedId, offer, harnesses }: {
@@ -36,22 +42,24 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
   const picked = pick && "harness" in pick ? pick : undefined;
   const own = seat.harnesses?.[0];
   const source = saved?.find(({ id }) => id === credentialId)?.credentialSource;
-  const gateway = Boolean(offer && credentialId && own && !loginGoesTo(offer.agent_logins, credentialId, own) &&
-    gatewayLoginGoesTo(offer, seat.name, credentialId, seat.cli));
   // What runs while no harness is picked. It becomes a pick only once the person changes it.
   const suggestion = useMemo((): RunTargetSelection | undefined => picked || !own ? undefined : {
     harness: own,
     ...(!varied && seat.model && { providerModelId: seat.model }),
     ...(credentialId && { credentialId, credentialSource: source }),
-    ...(gateway && { gateway: "litellm" as const }),
     ...(!varied && level && { options: { [EFFORT_OPTION]: level } }),
-  }, [picked, own, varied, seat.model, credentialId, source, gateway, level]);
+  }, [picked, own, varied, seat.model, credentialId, source, level]);
   const wanted = useMemo(() => picked ? [picked] : suggestion ? [suggestion] : [], [picked, suggestion]);
   const agents = usePickerRoster(user, wanted);
   const catalog = useAgentCatalog(user);
   const options = selectorVerdictsWithCatalog(agents, catalog.data?.items).filter(({ name }) => !harnesses || harnesses.includes(name));
   const opens = suggestion && (agents.isPending || options.some(({ name }) => name === own));
-  const targets = useMemo(() => picked || opens ? wanted : [], [picked, opens, wanted]);
+  const row = own ? agents.rows.get(cardRowKey({ harness: own })) : undefined;
+  // A key the harness takes only through the gateway shows as that route, as a pick of it would.
+  const viaGateway = Boolean(credentialId && row?.modelRoutes?.some((route) => route.credentialId === credentialId) &&
+    ![...(row.credentialChoices ?? []), ...(row.namedProxies ?? [])].some((choice) => choice.credentialId === credentialId));
+  const targets = useMemo((): readonly RunTargetSelection[] => picked ? wanted
+    : opens ? [viaGateway ? { ...suggestion, gateway: "litellm" } : suggestion] : [], [picked, opens, wanted, suggestion, viaGateway]);
   const authored = !browsing && !targets.length;
   const credentials = offer
     ? saved?.filter(({ id }) => loginGoesTo(offer.agent_logins, id, authored ? seat.cli : targets[0]?.harness) ||
@@ -72,6 +80,8 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
   /** A route uses the task login until the user picks a credential. */
   function chooseTarget(target?: SeatPick) {
     setBrowsing(false);
+    // Choosing again what the card already shows picks nothing.
+    if (opens && target && "harness" in target && sameSetup(target, targets[0]!)) return;
     // Another login alone keeps the model each task gives a seat they set up differently.
     if (varied && opens && target && "harness" in target && target.harness === own && !target.gateway &&
       target.credentialId !== suggestion.credentialId) {

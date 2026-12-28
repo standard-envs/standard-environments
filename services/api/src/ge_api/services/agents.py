@@ -661,7 +661,9 @@ async def list_agent_roster(
         named_proxies = [
             _credential_choice(key, _proxy_list(definition, key), preferred=False)
             for key in credentials
-            if include_models
+            # Only a row read by itself has them: a page of every harness repeats them.
+            if only is not None
+            and include_models
             and not plugin_picks
             and definition.error is None
             and key.kind is CredentialKind.API_PROXY

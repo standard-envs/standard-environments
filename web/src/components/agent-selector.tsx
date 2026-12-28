@@ -2352,7 +2352,7 @@ export function AgentSelector({
                       }
                     />
                   </>
-                ) : target.providerModelId ? (
+                ) : target.providerModelId && (suggested || unpickedLogin !== undefined) ? (
                   <>
                     <p className="font-mono text-[12px] text-text">{target.providerModelId}</p>
                     <LaunchOptionControls agent={agent} target={target} onChange={(next) =>
