@@ -19,3 +19,10 @@
   status: pass
   method: "Reread docs-authoring.md:340-420 and trace-data.md:1295-1360 against refine-form.tsx:1-246, eval-form.tsx:1-721, eval-role-field.tsx:1-135, workflow-agent-field.tsx:30-90, refinement-client.ts:1768-1795, and tasks.json:104,127 uncut after rebase onto origin/sta-1759-model-combobox (09d7256f0). Other sections outside this reread."
   details: "Rebased onto STA-1759, container-scoped Model/Effort at 22rem with 52rem role rows, and kept legacy long_text help text visible while typing."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1763-refine-eval-polish"
+  at: "2026-12-28T10:04:36.225188Z"
+  kind: reread
+  status: pass
+  method: "Reread docs-authoring.md:340-430 and trace-data.md:1295-1380 against refine-form.tsx:1-246, eval-form.tsx:1-720, eval-role-field.tsx:1-137, workflow-agent-field.tsx:30-90, refinement-client.ts:1765-1795, and tasks.json:106,129 uncut after rebase onto origin/main (2b41649b5). Other sections outside this reread."
+  details: "Rebased onto origin/main (2b41649b5) after STA-1759 merge; preserved STA-1759 rolesToCheck/credential fallback and STA-1763 Round 2 redesign."
