@@ -495,8 +495,9 @@ another: every job's machine runs as the same Google account.
     The app checks these facts and the [selected key](adr-0103-plugin-service-credential-choices.md)
     before vault access, before provider calls and before returning results.
 
-    The app accepts an issue identifier such as `EX-2` or an HTTPS issue URL
-    under `linear.app/<workspace>/issue/EX-2` with an optional title slug.
+    The app accepts an uppercase issue identifier such as `EX-2` or an HTTPS issue URL
+    under `linear.app/<workspace>/issue/EX-2` with an optional title slug
+    and no query string or fragment.
     It parses the URL locally. It checks the returned identifier and issue URL,
     including the workspace for a URL input, and rejects archived or trashed issues.
     A read returns the identifier, title, state name, description and comment bodies.
@@ -510,8 +511,11 @@ another: every job's machine runs as the same Google account.
     This covers retries, revisions of the same phase and duplicate slots.
     A confirmed post returns `posted`. A later request that finds confirmation
     returns `duplicate`. A reservation without confirmation returns `unknown`.
-    A crash after reservation can prevent delivery. The app never retries a reserved
-    mutation. A refusal or loss of access cannot recall a comment already sent.
+    If the final access check fails before dispatch, the app tries to release
+    its reservation so a later authorized request can send the comment.
+    A crash or failed cleanup can prevent delivery. Once dispatch starts,
+    the app keeps the reservation even if Linear refuses the comment or the
+    caller disconnects. A loss of access cannot recall a comment already sent.
 
 ## Alternatives considered
 

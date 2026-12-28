@@ -42,6 +42,9 @@ TARGETS = [
     "https://linear.app/example/issue/EX-2/example",
     "EX-2",
     "https://elsewhere.example/issue/EX-2",
+    "ex-2",
+    "https://linear.app/example/issue/EX-2/example#comment-abc",
+    "https://linear.app/example/issue/EX-2/example?x=1",
 ]
 ISSUE = str(UUID(int=543))
 PATH = f"/{FIRST}/linear"
@@ -165,9 +168,9 @@ async def provider(
         yield fake
 
 
-@pytest.mark.parametrize("slot", [4, 5])
+@pytest.mark.parametrize("slot", [4, 5, 6, 7, 8])
 async def test_unlisted_slot_never_reaches_linear(provider: Linear, slot: int) -> None:
-    """An otherwise valid planner cannot ask for an unsupported URL or missing slot."""
+    """A planner cannot use an unsupported reference or missing slot."""
     answer = await provider.call(PATH, _body(slot))
     assert answer.status_code == 403
     assert answer.json()["detail"]["code"] == "no-access"
@@ -339,6 +342,34 @@ async def test_reports_are_per_phase_and_issue(app: App, provider: Linear) -> No
             "body": f"Automated workflow refinement update: {phase} started.",
             "doNotSubscribeToIssue": True,
         }
+
+
+async def test_retry_after_pre_send_refusal(
+    app: App, provider: Linear, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Re-selecting the pinned key permits a first send after a pre-send refusal."""
+    pick = app.store.of(UserPluginCredential)[0]
+    store = provider.api.dependency_overrides[deps.get_workflow_trace_store]()
+    write = store.write_new
+
+    async def clear_selection(name: str, data: bytes) -> bool:
+        """Clear the key while the app waits for the reservation."""
+        won = await write(name, data)
+        app.store.rows.remove(pick)
+        return won
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, "write_new", clear_selection)
+        answer = await provider.call(PATH, _body(1, "report"))
+    assert answer.status_code == 403 and provider.posts == []
+    app.store.rows.append(pick)
+    assert (await provider.call(PATH, _body(2, "report"))).json() == {
+        "status": "posted"
+    }
+    assert (await provider.call(PATH, _body(1, "report"))).json() == {
+        "status": "duplicate"
+    }
+    assert len(provider.posts) == 1
 
 
 @pytest.mark.parametrize("mode", ["lost", "denied", "revoked"])

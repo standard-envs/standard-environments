@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -103,23 +105,32 @@ async def _scope(
     session: AsyncSession, job_id: UUID, key: str | None, ask: LinearAsk
 ) -> _Scope:
     """Select a single issue locally, preserving the list's order and duplicates."""
-    row, phase, ref = await linear_job(session, job_id, key)
-    targets = row.linear_targets
-    if not row.workflow_id or not targets or ask.slot > len(targets):
-        raise _denied()
-    encoded = json.dumps(targets, ensure_ascii=False, separators=(",", ":")).encode()
-    if hashlib.sha256(encoded).hexdigest() != ask.targets_sha256:
-        raise _denied()
-    identifier, workspace = targets[ask.slot - 1], None
-    if match := _URL.fullmatch(identifier):
-        workspace, identifier = match.groups()
-    elif not re.fullmatch(_IDENTIFIER, identifier):
-        raise _denied()
-    scope = _Scope(
-        row.user_id, row.workflow_id, row.round_id, phase, identifier, workspace, ref
-    )
-    await session.close()
-    return scope
+    try:
+        row, phase, ref = await linear_job(session, job_id, key)
+        targets = row.linear_targets
+        if not row.workflow_id or not targets or ask.slot > len(targets):
+            raise _denied()
+        encoded = json.dumps(
+            targets, ensure_ascii=False, separators=(",", ":")
+        ).encode()
+        if hashlib.sha256(encoded).hexdigest() != ask.targets_sha256:
+            raise _denied()
+        identifier, workspace = targets[ask.slot - 1], None
+        if match := _URL.fullmatch(identifier):
+            workspace, identifier = match.groups()
+        elif not re.fullmatch(_IDENTIFIER, identifier):
+            raise _denied()
+        return _Scope(
+            row.user_id,
+            row.workflow_id,
+            row.round_id,
+            phase,
+            identifier,
+            workspace,
+            ref,
+        )
+    finally:
+        await session.close()
 
 
 async def _graphql(
@@ -143,6 +154,8 @@ async def _graphql(
                     return data
     except (httpx.HTTPError, ValueError, RecursionError):
         pass
+    # The issue query is non-null. Its errors do not reliably distinguish
+    # missing issues from provider failures, so keep their details private.
     raise _unavailable()
 
 
@@ -235,7 +248,14 @@ async def _report(
         "body": _REPORTS[scope.phase],
         "doNotSubscribeToIssue": True,
     }
-    await recheck()
+    try:
+        await recheck()
+    except (Exception, asyncio.CancelledError):
+        # Only the winner can release an unsent report. Once dispatch starts,
+        # even a cancellation can leave a comment on the issue.
+        with suppress(Exception):
+            await store.delete_prefix(name)
+        raise
     try:
         result = (await _graphql(secret, _REPORT, {"input": fields}))["commentCreate"]
         comment = result["comment"]

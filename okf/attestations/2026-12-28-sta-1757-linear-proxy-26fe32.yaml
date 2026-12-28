@@ -46,3 +46,15 @@
   kind: reread
   status: pass
   method: "STA-1757 partial reread. Compared the changed job access, key selection and issue scope passages with internal_refinement, refinement_jobs and refinement_linear. Checked the marker path against workflow_archive, write_new and workflow_prefix. Compared the route count and three matcher literals and checked settings-plugins guide text. Did not review unrelated sections or deployed behavior."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1757-linear-proxy"
+  at: "2026-12-28T01:11:27.123442Z"
+  kind: reread
+  status: pass
+  method: "Partial reread after review. Checked decision 19 and the Plugins guide coverage against settings-plugins.json, local issue parsing, access rechecks, reservation release before dispatch and confirmation handling in refinement_linear.py. Did not verify deployed storage or unrelated sections."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1757-linear-proxy"
+  at: "2026-12-28T01:11:27.123442Z"
+  kind: reread
+  status: pass
+  method: "Partial reread after review. Checked decision 19 and the Plugins guide coverage against settings-plugins.json, local issue parsing, access rechecks, reservation release before dispatch and confirmation handling in refinement_linear.py. Did not verify deployed storage or unrelated sections."

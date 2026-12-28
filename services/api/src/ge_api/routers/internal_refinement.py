@@ -250,6 +250,7 @@ async def linear(
         return await job_linear(session, services.secrets, store, job_id, key, body)
     except (RefinementRefused, RefinementJobMissing) as exc:
         error = _answer(exc)
+        # Only role sign-in waits carry Retry-After. Linear uses a pinned API key.
         error.headers = {"Cache-Control": "no-store"}
         raise error from None
 
