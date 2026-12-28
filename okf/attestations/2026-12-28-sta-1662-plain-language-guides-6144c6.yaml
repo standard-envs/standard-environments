@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1662-plain-language-guides"
+  at: "2026-12-28T00:04:45.661165Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md lines 240-450 (rest not re-read), okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md (full), edited blocks in services/api/src/ge_api/docs_seed/tasks.json and settings-plugins.json, refinement_collected.py (1-158), routers/refinement_sessions.py (1-100), services/traces.py (415-470), refinement-sessions.tsx (1-59), workflow-page.tsx (230-310), workflow-lane-controls.tsx (1-196), workflow-page-run.tsx (1-198), workflow-round.tsx (1-91), refinement-client.ts (780-815), workflow-models-row.tsx (1-599), and loop-settings.tsx (580-757). Searched with rg (not opened in full): deps.py (require_owner), data_removals.py (KEPT_DAYS), plugins.tsx (RefinementSessions), and workflow-setting-field.tsx (YourModelsRow)."
+  details: "Updated summaries for tasks-agent-traces-refinement-kept-p (30 days), Hide the lanes that are off (hideOff || anyOff and hideable exceptions), tasks-agent-traces-workflow-page-status-p (precedence and Not published), and tasks-agent-traces-loop-settings-models-p (plain wording)."
