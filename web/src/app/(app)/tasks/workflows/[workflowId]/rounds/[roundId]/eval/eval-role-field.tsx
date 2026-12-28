@@ -2,10 +2,15 @@
 
 import { useId } from "react";
 
-import { AgentSettingField } from "@/components/workflow-agent-field";
+import { HarnessSelect } from "@/components/workflow-agent-field";
 import { choiceName } from "@/components/workflow-credential-field";
 import { credentialLabel, LoopModelCombobox } from "@/components/loop-model-combobox";
 import { roleCredential, type CredentialChoice, type RefinementCredentials, type RefinementSetting } from "@/data/refinement-client";
+
+/** Shared container-width grid template for the Agents column header and every role row. */
+export const ROLE_ROW_GRID = "@[52rem]:grid-cols-[5.5rem_9.5rem_minmax(0,1fr)_minmax(10rem,13rem)] @[52rem]:gap-2.5";
+/** Shared container-width split for Model and Effort inside the Model + Effort cell. */
+export const MODEL_EFFORT_GRID = "@[22rem]:grid-cols-[minmax(13rem,1fr)_8.5rem]";
 
 /** One role's CLI and model as the form holds them; `model` is null until one is picked. */
 export interface RoleAgent {
@@ -71,46 +76,62 @@ export function EvalRoleField({ userId, setting, agent, onAgent, onCli, signIn, 
   const id = useId();
   const active = picked || signIn?.active;
   return (
-    <div role="group" aria-label={setting.label} className="grid gap-2 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
-      <span className="self-start text-[12px] text-muted">{setting.label}</span>
-      <div className="min-w-0 space-y-2">
-        <AgentSettingField
-          setting={{ ...setting, value: agent }}
-          draft={null}
-          onDraft={(draft) => draft && onCli(draft.cli)}
-          onPick={onAgent}
+    <div role="group" aria-label={setting.label} className={`grid gap-2 py-2.5 @[52rem]:items-center ${ROLE_ROW_GRID}`}>
+      <span className="text-[12px] font-medium text-muted">{setting.label}</span>
+      <HarnessSelect
+        setting={setting}
+        value={agent.cli}
+        savedCli={agent.cli}
+        onChange={onCli}
+        labelClassName="font-mono text-[10.5px] text-faint @[52rem]:sr-only"
+        selectClassName="input h-8 w-full text-[12px]"
+      />
+      <div className="@container min-w-0">
+        <LoopModelCombobox
+          userId={userId}
+          cli={agent.cli}
+          credentials={signIn?.offered}
+          active={active}
+          rolesToCheck={active && (picked || !signIn?.problem) ? [{ label: setting.label, active }] : undefined}
+          models={setting.choices.find((choice) => choice.value === agent.cli)?.models ?? []}
+          model={agent.model}
+          effort={agent.effort}
+          defaultEffort="CLI's default"
+          onModel={(model, levels, credentialId) => onAgent({
+            ...agent,
+            model,
+            credentialId,
+            effort: levels.includes(agent.effort) ? agent.effort : "",
+          })}
+          onEffort={(effort) => onAgent({ ...agent, effort })}
         >
-          <LoopModelCombobox
-            userId={userId} cli={agent.cli} credentials={signIn?.offered} active={active}
-            rolesToCheck={active && (picked || !signIn?.problem) ? [{ label: setting.label, active }] : undefined}
-            models={setting.choices.find((choice) => choice.value === agent.cli)?.models ?? []}
-            model={agent.model} effort={agent.effort} defaultEffort="CLI's default"
-            onModel={(model, levels, credentialId) => onAgent({
-              ...agent, model, credentialId, effort: levels.includes(agent.effort) ? agent.effort : "",
-            })}
-            onEffort={(effort) => onAgent({ ...agent, effort })}
-          >
-            {(model, effort) => <div className="flex min-w-0 flex-wrap items-start gap-2"><div className="min-w-0 flex-1">{model}</div>{effort}</div>}
-          </LoopModelCombobox>
-        </AgentSettingField>
-        {signIn ? (
-          <div className="space-y-1">
-            <label htmlFor={id} className="block font-mono text-[10.5px] text-faint">
-              Sign-in or key
-            </label>
-            <select id={id} className="input max-w-full text-[12px]" value={picked} onChange={(event) => onPick(event.target.value)}>
-              <option value="">{signIn.unpicked}</option>
-              {signIn.offered.map((each) => (
-                <option key={each.credential_id} value={each.credential_id}>
-                  {credentialLabel(each)}
-                </option>
-              ))}
-            </select>
-            {!picked && signIn.problem ? <p className="text-[11.5px] text-warn">{signIn.problem}</p> : null}
-          </div>
-        ) : null}
-        {help ? <p className="text-[11px] text-muted">{help}</p> : null}
+          {(model, effort) => (
+            <div className={`grid min-w-0 gap-2 ${MODEL_EFFORT_GRID}`}>
+              <div className="min-w-0">{model}</div>
+              <div className="min-w-0">{effort}</div>
+            </div>
+          )}
+        </LoopModelCombobox>
       </div>
+      {signIn ? (
+        <div className="grid min-w-0 gap-1">
+          <label htmlFor={id} className="font-mono text-[10.5px] text-faint @[52rem]:sr-only">
+            Sign-in or key
+          </label>
+          <select id={id} className="input h-8 w-full text-[12px]" value={picked} onChange={(event) => onPick(event.target.value)}>
+            <option value="">{signIn.unpicked}</option>
+            {signIn.offered.map((each) => (
+              <option key={each.credential_id} value={each.credential_id}>
+                {credentialLabel(each)}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
+      {signIn && !picked && signIn.problem ? (
+        <p className="text-[11.5px] text-warn @[52rem]:col-span-3 @[52rem]:col-start-2">{signIn.problem}</p>
+      ) : null}
+      {help ? <p className="text-[11px] text-muted @[52rem]:col-span-3 @[52rem]:col-start-2">{help}</p> : null}
     </div>
   );
 }

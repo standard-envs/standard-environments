@@ -387,3 +387,59 @@ it("renders WorkflowCrumbs in the header", async () => {
   expect(crumbs.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
   expect(crumbs.getByRole("link", { name: "shop" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
 });
+
+it("shows example placeholders and keeps the untouched validation hint muted until interaction", async () => {
+  renderForm();
+  await screen.findByRole("button", { name: "Start" });
+  expect(screen.getByLabelText("What went wrong")).toHaveAttribute(
+    "placeholder",
+    "the lead gave lanes tasks that were too hard; lanes stopped without reporting back",
+  );
+  expect(screen.getByLabelText("Goal")).toHaveAttribute("placeholder", "refine the plugin from this run's failures");
+  expect(screen.getByLabelText("Notes")).toHaveAttribute("placeholder", "Optional context or constraints");
+  const hint = screen.getByText("Say what went wrong, or give a goal.");
+  expect(hint).toHaveClass("text-muted");
+  expect(hint).not.toHaveClass("text-warn");
+
+  type("Goal", "Faster reviews");
+  expect(screen.queryByText("Say what went wrong, or give a goal.")).toBeNull();
+  type("Goal", "");
+  const warned = screen.getByText("Say what went wrong, or give a goal.");
+  expect(warned).toHaveClass("text-warn");
+});
+
+it("clears the run, text, error, and draft id on Start over without sending a request", async () => {
+  const { sent } = renderForm([{ status: 409, body: { detail: "conflict" } }]);
+  await pickLane("mac");
+  type("What went wrong", "Late review");
+  type("Goal", "Faster reviews");
+  type("Notes", "Keep thread");
+  const firstId = restoreDraft(USER, WF).id;
+
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Conflict");
+  expect(screen.getByRole("button", { name: "Start again" })).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Start over" }));
+  expect(sent).toHaveLength(1);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Start again" })).toBeNull();
+  expect(screen.getByLabelText("Run")).toHaveValue("");
+  expect(screen.getByLabelText("What went wrong")).toHaveValue("");
+  expect(screen.getByLabelText("Goal")).toHaveValue("");
+  expect(screen.getByLabelText("Notes")).toHaveValue("");
+  expect(screen.getByText("Say what went wrong, or give a goal.")).toHaveClass("text-muted");
+  expect(screen.getByRole("button", { name: "Start" })).toBeDisabled();
+  const fresh = restoreDraft(USER, WF);
+  expect(fresh.id).not.toBe(firstId);
+  expect(fresh).toMatchObject({ run: null, wrong: "", goal: "", notes: "" });
+});
+
+it("disables Start over while a start is pending and after it succeeds", async () => {
+  renderForm([{ status: 200, body: {} }]);
+  await pickLane("mac");
+  type("Goal", "Faster reviews");
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
+  expect(screen.getByRole("button", { name: "Start over" })).toBeDisabled();
+});
