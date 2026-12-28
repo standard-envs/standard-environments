@@ -315,18 +315,17 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       const sameable = role.role === "solver" && builds !== null && role.clis.some((cli) => cli.value === builds.cli);
       const same = sameable && kept.sameSolver;
       const agent = same ? builds! : own(role);
-      const key = `${role.role} ${agent.cli}`;
+      const key = `${same ? "builder" : role.role} ${agent.cli}`;
       const cliName = role.clis.find((cli) => cli.value === agent.cli)?.label ?? agent.cli;
       const signIn = signInOf(credentials, { role: role.role, cli: agent.cli, cliName, lane, workflowName });
       /** A pick kept in the tab, unless it is no longer one of the sign-ins offered. */
       const still = (id = "") => (signIn && !signIn.offered.some((each) => each.credential_id === id) ? "" : id);
-      let credential = still(agent.credentialId ?? kept.picks[key]);
-      if (same) {
+      let credential = still(agent.credentialId) || still(kept.picks[key]);
+      if (same && !credential) {
         // The solver that is the builder signs in as the builder does: what is picked, else what is
         // saved for it. Settings save none for the solver, so sending none leaves both on the default.
         const theirs = signInOf(credentials, { role: "builder", cli: agent.cli, cliName, lane, workflowName });
-        const saved = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
-        credential = still(agent.credentialId ?? kept.picks[`builder ${agent.cli}`]) || saved;
+        credential = theirs?.saved?.problem ? "" : (theirs?.saved?.credential?.credential_id ?? "");
       }
       return { role, sameable, same, agent, key, signIn, credential };
     });

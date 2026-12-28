@@ -163,6 +163,7 @@ function targetSummary(repository: LinkedRepository | null): string {
 const NOOP_SAVER: SettingSaver = {
   save: () => {},
   saveAgent: () => {},
+  /** Ignore credential changes while refinement is off. */
   saveRole: async () => {},
   agentState: () => ({ hasPendingParent: false, suppressedRepair: false, pendingAgent: {} }),
   markDirty: () => {},
@@ -571,6 +572,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       const timer = setTimeout(() => { delete timersRef.current[field]; fire(); }, wait);
       timersRef.current[field] = { timer, flush: fire };
     },
+    /** Queue a manual role change alongside model and effort changes. */
     saveRole: (role, choice) => serialize("agent", async () => {
       if (!viewerStillActive()) throw new Error(INTERRUPTED_NOTICE);
       await saveRefinementCredential(workflowId, role, choice);

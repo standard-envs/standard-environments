@@ -270,6 +270,41 @@ it("pairs a gateway model and key for the builder and the matching solver", asyn
   await waitFor(() => expect(made.sent[0]?.roles).toMatchObject({ builder: pick, solver: pick }));
 });
 
+it.each(["refresh", "remount", "absent", "removed"])("resolves both roles after the model key disappears (%s)", async (mode) => {
+  const made = app();
+  const offered = offerModels();
+  const saved = { ...login, credential_id: "f0000000-0000-4000-8000-000000000002", label: "Work" };
+  const choices = [{ lane: "", role: "builder", cli: "codex", credential: saved, problem: null }];
+  made.keys = { choices, clis: [{ ...offered, credentials: [...offered.credentials, saved] }, KEYS.clis[1]] };
+  const first = renderForm();
+  await startButton();
+  await chooseJudge();
+  const builder = part("Builder");
+  if (mode !== "absent") fireEvent.change(builder.getByLabelText("Sign-in or key"), { target: { value: login.credential_id } });
+  fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.click(await builder.findByRole("option", { name: "deepseek-v4-pro" }));
+  expect(builder.getByLabelText("Sign-in or key")).toHaveValue(key.credential_id);
+
+  const credentials = mode === "removed" ? [saved] : [login, saved];
+  made.keys = { choices, clis: [{ ...offered, credentials, default_id: saved.credential_id }, KEYS.clis[1]] };
+  if (mode === "remount") {
+    first.unmount();
+    renderForm();
+    await startButton();
+  } else {
+    await act(async () => first.client.invalidateQueries({ queryKey: refinementKeys.credentials(USER, WF) }));
+    await waitFor(() => expect(builder.queryByRole("option", { name: /Lab/ })).toBeNull());
+  }
+  const manual = mode === "refresh" || mode === "remount";
+  expect(part("Builder").getByLabelText("Sign-in or key")).toHaveValue(manual ? login.credential_id : "");
+  fireEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  const roles = made.sent[0].roles as Record<string, object>;
+  const pick = { cli: "codex", model: "deepseek-v4-pro", effort: "" };
+  expect(roles.builder).toEqual(manual ? { ...pick, credential_id: login.credential_id } : pick);
+  expect(roles.solver).toEqual({ ...pick, credential_id: manual ? login.credential_id : saved.credential_id });
+});
+
 it("warns when a manual sign-in lacks the selected model without changing the eval or blocking Start", async () => {
   const made = app();
   made.keys = { ...KEYS, clis: [offerModels(), KEYS.clis[1]] };

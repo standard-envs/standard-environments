@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -50,10 +50,73 @@ it("keeps the active sign-in first and selects the filtered key by keyboard with
   expect(screen.getByRole("combobox")).toHaveTextContent("low");
 });
 
+it("checks active and split keys before opening and loads other lists only in the open menu", async () => {
+  const { client, Wrapper } = liveWrapper();
+  const planner = { ...key, credential_id: login.credential_id, label: "Planner key" };
+  const idle = { ...key, credential_id: "f0000000-0000-4000-8000-000000000009", label: "Other key" };
+  stubAgentRoster({ items: [openRouterAgent("codex", [])] });
+  vi.spyOn(api, "fetchCredentialModels").mockImplementation(async (id) => ({
+    freshness: "fresh", total: 1, items: [{ ...model(id === idle.credential_id ? "other" : "saved"), efforts: ["low"] }],
+  }));
+  render(
+    <LoopModelCombobox
+      userId="alice" cli="codex" credentials={[idle, planner, key]} active={key.credential_id}
+      rolesToCheck={[{ label: "Planner", active: planner.credential_id }]} models={[]} model="saved" effort=""
+      onModel={vi.fn()} onEffort={vi.fn()}
+    >
+      {(model, effort) => <>{model}{effort}</>}
+    </LoopModelCombobox>, { wrapper: Wrapper },
+  );
+  await screen.findByRole("option", { name: "low" });
+  const cache = ["loop-models", "alice"];
+  expect(client.getQueryData([...cache, planner.credential_id])).toBeDefined();
+  expect(client.getQueryData([...cache, idle.credential_id])).toBeUndefined();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Model: saved" }), { key: "ArrowDown" });
+  expect(await screen.findByRole("option", { name: /Display other/ })).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" });
+  await act(async () => client.invalidateQueries({ queryKey: cache }));
+  expect(client.getQueryState([...cache, idle.credential_id])?.isInvalidated).toBe(true);
+  expect(client.getQueryState([...cache, planner.credential_id])?.isInvalidated).toBe(false);
+});
+
+it("keeps shared OpenRouter results on the gateway keys that offer them, including beyond a cut page", async () => {
+  const keys = [login, key].map((item) => ({ ...item, provider: "openrouter", kind: "api_key" }));
+  const row = openRouterAgent("codex", []);
+  stubAgentRoster({ items: [{
+    ...row, credentialProvider: "openai", satisfyingCredentialId: undefined,
+    modelRoutes: keys.map(({ credential_id }) => ({
+      credentialId: credential_id, provider: "openrouter", gateway: "litellm",
+      catalog: { state: "gateway_proven", choices: ["vendor/first"], freshness: "fresh", truncated: true },
+    })),
+  }] });
+  vi.spyOn(api, "fetchCredentialModels").mockImplementation(async (id) => ({
+    freshness: "fresh", total: 2, items: [model("vendor/first"), model(id === key.credential_id ? "vendor/lab" : "vendor/home")],
+  }));
+  vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
+    items: [model("vendor/lab"), model("vendor/home"), model("vendor/gone")], offset: 0, limit: 50, total: 3, providerTotal: 4,
+  });
+  render(<Picker credentials={keys} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  await screen.findAllByRole("option", { name: /vendor\/first/ });
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "vendor" } });
+  const lab = within(screen.getByRole("group", { name: /Lab/ }));
+  const option = await lab.findByRole("option", { name: /vendor\/lab/ });
+  expect(screen.queryAllByRole("option", { name: /vendor\/gone/ })).toHaveLength(0);
+  expect(lab.queryByRole("option", { name: /vendor\/home/ })).toBeNull();
+  expect(screen.getAllByRole("option", { name: /vendor\/home/ })).toHaveLength(1);
+  fireEvent.click(option);
+  expect(screen.getByRole("status")).toHaveTextContent(key.credential_id);
+});
+
 it("searches a truncated OpenRouter catalog on demand and keeps the query when showing more", async () => {
   const router = { ...key, provider: "openrouter" };
   const row = openRouterAgent("codex", [model("vendor/first")], key.credential_id);
   stubAgentRoster({ items: [{ ...row, modelCatalog: { ...row.modelCatalog, truncated: true, providerTotal: 3 } }] });
+  vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({
+    freshness: "fresh", total: 3, items: [model("vendor/first"), ...[0, 1].map((i) => ({
+      ...model(`vendor/needle-${i}`), displayName: "A friendly name",
+    }))],
+  });
   const search = vi.spyOn(api, "fetchOpenRouterModelSearch").mockImplementation(async ({ q, offset = 0 } = {}) => ({
     items: [{ ...model(`vendor/${q}-${offset}`), displayName: "A friendly name" }],
     offset, limit: 1, total: 2, providerTotal: 3,
@@ -75,6 +138,9 @@ it("searches a truncated OpenRouter catalog on demand and keeps the query when s
 it("keeps effort editable when a saved OpenRouter model is beyond the embedded page", async () => {
   const row = openRouterAgent("codex", [model("vendor/first")], key.credential_id);
   stubAgentRoster({ items: [{ ...row, modelCatalog: { ...row.modelCatalog, truncated: true, providerTotal: 3 } }] });
+  vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({
+    freshness: "fresh", total: 2, items: [model("vendor/first"), model("vendor/later")],
+  });
   render(
     <LoopModelCombobox
       userId="alice" cli="codex" credentials={[{ ...key, provider: "openrouter" }]} active={key.credential_id}
@@ -93,6 +159,9 @@ it("keeps effort editable when a saved OpenRouter model is beyond the embedded p
 it("shares one OpenRouter search across keys and selects the key from the chosen group", async () => {
   const row = openRouterAgent("codex", [model("vendor/first")]);
   stubAgentRoster({ items: [{ ...row, modelCatalog: { ...row.modelCatalog, truncated: true } }] });
+  vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({
+    freshness: "fresh", total: 2, items: [model("vendor/first"), model("vendor/shared")],
+  });
   const search = vi.spyOn(api, "fetchOpenRouterModelSearch").mockResolvedValue({
     items: [model("vendor/shared")], offset: 0, limit: 50, total: 1, providerTotal: 2,
   });

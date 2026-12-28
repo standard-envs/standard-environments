@@ -434,6 +434,8 @@ another: every job's machine runs as the same Google account.
     has no matching offer. Refine uses the saved credentials for both roles.
     An eval pairs the selected credential with the model for that role in the form.
     A built-in or custom model drops the pair and restores the manual choice or fallback.
+    If the paired credential disappears, the form uses the manual choice for the role
+    and CLI while it is still offered. A shared Solver follows Builder's choice.
     Changing the eval credential keeps the model and effort.
     Split settings, Refine and Eval warn when a role's complete list lacks the model.
     The warning leaves admission to the server.

@@ -1143,10 +1143,12 @@ checked efforts and errors. The Custom models section opens for saved additions 
 off, the card omits the section and makes no credential or model requests.
 
 For owners, `LoopModelCombobox` (STA-1759) groups models by the credentials the
-workflow API offers for that CLI. It reads the plugin roster with their IDs, reads
-account lists for non-OpenRouter API keys and searches longer OpenRouter lists on demand.
-OpenRouter keys share search pages by viewer and query. Each result still selects
-the key of its group. Built-in and custom choices in Loop settings leave role
+workflow API offers for that CLI. It reads the plugin roster with their IDs.
+The picker requests account lists for the active API key and keys used for role
+checks on mount. Opening Model loads the other API key lists.
+OpenRouter keys share search pages by viewer and query. Each group shows matches
+from its own list, including local matches after the last search page.
+Each result selects the key of its group. Built-in and custom choices in Loop settings leave role
 credentials unchanged. Catalog efforts take precedence over the service list.
 A saved model missing from both lists uses CLI levels. When a custom entry
 shadows a built-in, the defaults snapshot supplies that built-in's levels for

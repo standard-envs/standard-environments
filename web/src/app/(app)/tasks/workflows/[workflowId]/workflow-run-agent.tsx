@@ -74,6 +74,7 @@ export function useRunAgent(offered: boolean, disabled: boolean) {
   const model = pick?.credentialId ? pick.model : selected?.value ?? "";
   const levels = pick?.levels ?? selected?.efforts ?? [];
   const effort = pick && levels.includes(pick.effort) ? pick.effort : "";
+  // Refine checks the saved roles at admission. A pending or failed picker read must leave the override usable.
   const agent = cli ? { cli: cli.value, model, effort } : undefined;
 
   // Forget removed service choices so a later catalog cannot silently restore them.

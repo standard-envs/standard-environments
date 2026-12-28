@@ -97,6 +97,7 @@ export interface SettingSaver {
     wait?: number,
     onSettled?: (ok: boolean) => void,
   ) => void;
+  /** Save one role’s credential on the agent queue. */
   readonly saveRole: (role: string, choice: RoleWrite) => Promise<void>;
   /** Dispatch one agent change on the shared scope coordinator, checking *expected* against pending parents. */
   readonly saveAgent: (

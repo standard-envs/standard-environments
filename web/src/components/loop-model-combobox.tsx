@@ -30,7 +30,7 @@ interface Model {
 interface Group {
   credential: CredentialRead;
   models: Model[];
-  more: boolean;
+  preview?: Model[];
   complete: boolean;
 }
 
@@ -84,13 +84,17 @@ function CredentialModels({ props, harness, credentials }: {
   const picks = useMemo(() => credentials.map(({ credential_id }) => ({ harness, credentialId: credential_id })), [credentials, harness]);
   const { rows, rowErrors } = usePickerRoster(props.userId, picks, true);
   const row = rows.get(harness);
-  const keys = credentials.filter((each) => each.kind === "api_key" && each.provider !== "openrouter");
+  const [open, setOpen] = useState(false);
+  const eager = new Set([props.active, ...(props.rolesToCheck ?? []).map((role) => role.active)]);
+  const keys = credentials.filter((each) => each.kind === "api_key")
+    .sort((a, b) => Number(eager.has(b.credential_id)) - Number(eager.has(a.credential_id)));
   const prefix = ["loop-models", props.userId];
   useLiveSubjects([liveSubject.credentials(props.userId), liveSubject.listings(props.userId), liveSubject.platformModels], prefix);
-  // The tab shares account reads across roles. Saved efforts and split warnings need them before the menu opens.
+  // Effort and role warnings need their keys even with the menu closed.
   const reads = useQueries({
     queries: keys.map(({ credential_id }) => ({
       queryKey: [...prefix, credential_id],
+      enabled: open || eager.has(credential_id),
       queryFn: ({ signal }: { signal: AbortSignal }) => fetchCredentialModels(credential_id, signal),
     })),
   });
@@ -109,9 +113,14 @@ function CredentialModels({ props, harness, credentials }: {
     else if (full) models = listed(listing.items);
     else if (catalog?.freshness === "unavailable") models = [];
     else models = listed(catalog?.models ?? [], catalog?.choices);
-    const more = credential.provider === "openrouter" && Boolean(!catalog || catalog.truncated || !models.length);
+    // The embedded page can omit valid choices. Use the account list to check matches beyond it.
+    let preview: Model[] | undefined;
+    if (credential.provider === "openrouter" && models.length && (!catalog || catalog.truncated)) {
+      const first = new Set(listed(catalog?.models ?? [], catalog?.choices).map((item) => item.value));
+      preview = models.filter((item) => first.has(item.value));
+    }
     const complete = !unavailable && Boolean(full || (catalog?.freshness === "fresh" && !catalog.truncated));
-    return { credential, models, more, complete };
+    return { credential, models, preview, complete };
   });
   /** Put the active account first, then sign-ins and proxies before API keys. */
   const order = ({ credential }: Group) => {
@@ -120,7 +129,7 @@ function CredentialModels({ props, harness, credentials }: {
     return 1;
   };
   groups.sort((a, b) => order(a) - order(b));
-  return <Picker props={props} groups={groups} failed={rowErrors.has(harness) || reads.some((read) => read.isError)} />;
+  return <Picker props={props} groups={groups} onOpenChange={setOpen} failed={rowErrors.has(harness) || reads.some((read) => read.isError)} />;
 }
 
 /** One selectable model, with its credential supplied by the group. */
@@ -142,20 +151,32 @@ function Option({ model, selected, onPick }: { model: Model; selected: boolean; 
   );
 }
 
-/** Search the retained account catalog on demand, keeping pages apart by viewer and query. */
+/** Share OpenRouter pages by viewer and query, then keep each key's own matches. */
 function RouterGroup({ userId, group, render }: { userId: string; group: Group; render: (model: Model) => ReactNode }) {
-  const query = useDropdownList()!.query.trim();
+  const list = useDropdownList()!;
+  const query = list.query.trim();
   const [expanded, setExpanded] = useState(false);
   const pages = useInfiniteQuery({
     queryKey: ["loop-models", userId, "openrouter-search", query],
-    enabled: Boolean(query || expanded),
+    enabled: list.open && Boolean(query || expanded),
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) => fetchOpenRouterModelSearch({ q: query, offset: pageParam }, signal),
     getNextPageParam: (last) => last.offset + last.limit < last.total ? last.offset + last.limit : undefined,
   });
-  let models: Model[] = [];
-  if (pages.data) models = listed(pages.data.pages.flatMap((page) => page.items));
-  else if (!query) models = group.models;
+  let models = query ? [] : group.preview ?? [];
+  if (pages.data) {
+    const offered = new Map(group.models.map((model) => [model.value, model]));
+    models = listed(pages.data.pages.flatMap((page) => page.items)).flatMap((item) => {
+      const match = offered.get(item.value);
+      if (!match) return [];
+      offered.delete(item.value);
+      return [match];
+    });
+    // An account can list models missing from the public search, including ones without public prices.
+    if (!pages.hasNextPage) {
+      models.push(...[...offered.values()].filter((model) => matches(model, query.toLowerCase())));
+    }
+  }
   let label = "Show more";
   if (pages.isFetching) label = "Searching…";
   else if (pages.isError) label = "Retry search";
@@ -179,6 +200,11 @@ function RouterGroup({ userId, group, render }: { userId: string; group: Group; 
   );
 }
 
+/** Match the model id or distinct display name. */
+function matches(model: Model, query: string) {
+  return !query || [model.value, model.display].some((name) => name?.toLowerCase().includes(query));
+}
+
 /** Filter the default, credential and custom rows inside the shared keyboard navigator. */
 function Results({ props, groups, pick }: {
   props: PickerProps;
@@ -187,8 +213,6 @@ function Results({ props, groups, pick }: {
 }) {
   const list = useDropdownList()!;
   const query = list.query.trim().toLowerCase();
-  /** Match the model id or distinct display name. */
-  const matches = (model: Model) => !query || [model.value, model.display].some((name) => name?.toLowerCase().includes(query));
   const active = groups.find((group) => group.credential.credential_id === props.active && group.models.some((model) => model.value === props.model));
   return (
     <div className="grid max-h-[50vh] min-w-0 gap-1 overflow-y-auto">
@@ -201,9 +225,10 @@ function Results({ props, groups, pick }: {
           const render = (model: Model) => (
             <Option key={model.value} model={model} selected={id === props.active && model.value === props.model} onPick={() => pick(model, id)} />
           );
-          const rows = group.models.filter(matches);
-          if (!rows.length && !group.more) return null;
-          if (!group.more) return <DropdownGroup key={id} title={title}>{rows.map(render)}</DropdownGroup>;
+          if (!group.preview) {
+            const rows = group.models.filter((model) => matches(model, query));
+            return rows.length ? <DropdownGroup key={id} title={title}>{rows.map(render)}</DropdownGroup> : null;
+          }
           return (
             <div key={id} role="group" aria-label={title} className="grid min-w-0 gap-0.5 [&:not(:has(button))]:hidden">
               <div aria-hidden className="px-1.5 pt-1.5 pb-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide text-faint">{title}</div>
@@ -213,7 +238,7 @@ function Results({ props, groups, pick }: {
         })}
         <div className="min-w-0 text-muted">
           <DropdownGroup title="Built-in and custom models">
-            {props.models.filter(matches).map((model) => (
+            {props.models.filter((model) => matches(model, query)).map((model) => (
               <Option key={model.value} model={model} selected={!active && props.model === model.value} onPick={() => pick(model)} />
             ))}
           </DropdownGroup>
@@ -229,7 +254,12 @@ function Results({ props, groups, pick }: {
 }
 
 /** Resolve effort from the selected credential before falling back to the service list. */
-function Picker({ props, groups, failed }: { props: PickerProps; groups: Group[]; failed?: boolean }) {
+function Picker({ props, groups, failed, onOpenChange }: {
+  props: PickerProps;
+  groups: Group[];
+  failed?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
   const [picked, setPicked] = useState<{ model: Model; id: string; cli: string }>();
   const value = props.effectiveModel ?? props.model;
   const applies = picked && (props.split ? props.rolesToCheck?.some((role) => role.active === picked.id) : picked.id === props.active);
@@ -250,7 +280,7 @@ function Picker({ props, groups, failed }: { props: PickerProps; groups: Group[]
   });
   const model = (
     <>
-      <AgentDropdown summary={summary} disabled={props.disabled} names={{ held: props.label ?? "Model", searched: "models" }}>
+      <AgentDropdown summary={summary} onOpenChange={onOpenChange} disabled={props.disabled} names={{ held: props.label ?? "Model", searched: "models" }}>
         <Results props={props} groups={groups} pick={(item, id) => {
           setPicked(id ? { cli: props.cli, id, model: item } : undefined);
           props.onModel(item.value, levels(props, item), id);
