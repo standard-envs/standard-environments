@@ -188,7 +188,7 @@ function RoundDetails({
       {data.approved === null && <RoundSteps stages={data.stages} />}
       {hasDetails && (
         <details className="text-[11px]">
-          <summary className="cursor-pointer font-medium text-muted hover:text-ink">
+          <summary className="cursor-pointer font-medium text-accent hover:text-ink">
             Round details &amp; index
           </summary>
           <div className="mt-2 space-y-2">

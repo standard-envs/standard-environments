@@ -179,7 +179,7 @@ export function RetryBuild({ userId, workflowId, round }: {
     costLine = (
       <p className="text-[11px] text-muted">
         Each retry runs on a new machine. Its time is charged to your balance; only building runs a model on your saved{" "}
-        <Link className="underline" href={settingsSectionHref("credentials")}>key or sign-in</Link>.
+        <Link className="text-accent underline" href={settingsSectionHref("credentials")}>key or sign-in</Link>.
       </p>
     );
   } else if (buildShown) {

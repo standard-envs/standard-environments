@@ -464,6 +464,7 @@ it("shows the saved repository after relinking and keeps it through comment save
   expect(screen.queryByText(ONE_VERSION)).toBeNull();
   expect(screen.getByText(/Version 1 of 1.*Not approved/)).toBeVisible();
   const detailsToggle = facts.getByText("Round details & index");
+  expect(detailsToggle).toHaveClass("text-accent");
   const detailsEl = detailsToggle.closest("details")!;
   expect(detailsEl).not.toHaveAttribute("open");
   await user.click(detailsToggle);

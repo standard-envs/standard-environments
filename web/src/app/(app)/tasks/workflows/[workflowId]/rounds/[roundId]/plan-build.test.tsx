@@ -359,8 +359,7 @@ it("shows one shared cost line when both retry buttons are offered", async () =>
   const costLines = within(build).getAllByText(/runs on a new machine/i);
   expect(costLines).toHaveLength(1);
   expect(costLines[0]).toHaveTextContent(/only building runs a model/i);
-  expect(within(costLines[0]).getByRole("link", { name: "key or sign-in" })).toHaveAttribute(
-    "href",
-    "/settings",
-  );
+  const credentials = within(costLines[0]).getByRole("link", { name: "key or sign-in" });
+  expect(credentials).toHaveClass("text-accent");
+  expect(credentials).toHaveAttribute("href", "/settings");
 });
