@@ -110,3 +110,45 @@
   status: pass
   method: "Reread the edited passages (ADR-0088 decision 5, the docs-authoring Loop settings and Set up a workflow paragraphs, the runbook's two empty-setting rows and its key replacement note) against require_refinement, the database router, RefinementService._headers and loop-settings.tsx; other passages were not reread."
   details: "The off state names the read-only Loop settings card and the Target dash, and says Database works without the service or its claim key."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T17:10:25.625210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for /database, workflow_databases, \"Refinement is unavailable\" and \"refinement is not set up\". The hits (rest-inventory line 99, workos-auth-foundation line 532) name routes only, not their error answers. The rest was not re-read."
+  details: "services/api/openapi.json: the three workflow database operations no longer list the refinement service among their 404 and 503 answers."

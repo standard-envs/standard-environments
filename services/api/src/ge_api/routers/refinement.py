@@ -93,7 +93,9 @@ router = APIRouter(
     },
 )
 database_router = APIRouter(
-    prefix="/refinement", tags=["refinement"], responses=router.responses
+    prefix="/refinement",
+    tags=["refinement"],
+    responses={404: {"description": "Workflow not found"}},
 )
 
 

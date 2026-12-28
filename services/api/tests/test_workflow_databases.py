@@ -411,6 +411,20 @@ def world(app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> World:
     return built
 
 
+def test_the_api_reference_names_no_service_the_database_routes_need() -> None:
+    """They never ask it, so a client must not be told it can be missing or down."""
+    served = FastAPI()
+    served.include_router(refinement.router)
+    served.include_router(refinement.database_router)
+    paths = served.openapi()["paths"]
+    one = "/refinement/workflows/{workflow_id}"
+    for operation in paths[f"{one}/database"].values():
+        assert "503" not in operation["responses"]
+        assert operation["responses"]["404"]["description"] == "Workflow not found"
+    gated = paths[f"{one}/settings"]["get"]["responses"]
+    assert "not set up" in gated["404"]["description"] and "503" in gated
+
+
 @pytest.mark.parametrize("lane", ["", "nightly"])
 @pytest.mark.parametrize(
     ("empty", "address", "refused"),
