@@ -58,6 +58,10 @@ export function useWorkflowLaneDeletion(
       const dropRuns = () => {
         queryClient.removeQueries({ queryKey: runsKey });
         for (const runId of runIds) queryClient.removeQueries({ queryKey: workflowKeys.run(userId, workflowId, runId) });
+        queryClient.removeQueries({
+          queryKey: workflowKeys.runPrefix(userId, workflowId),
+          predicate: (query) => (query.state.data as { lane?: string } | undefined)?.lane === name,
+        });
       };
       if (onDeleted) {
         // The lane page navigates away before any mounted lane read can refetch it.

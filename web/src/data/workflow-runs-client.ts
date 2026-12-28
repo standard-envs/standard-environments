@@ -114,6 +114,8 @@ type ParsedWorkflowEvent =
 
 /** Query keys for workflow run reads, scoped by signed-in user id. */
 export const workflowKeys = {
+  runPrefix: (userId: string, workflowId: string) =>
+    ["workflow-run", userId, workflowId] as const,
   run: (userId: string, workflowId: string, runId: string) =>
     ["workflow-run", userId, workflowId, runId] as const,
   runs: (userId: string, workflowId: string, lane?: string) =>

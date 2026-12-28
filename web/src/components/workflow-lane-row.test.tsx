@@ -10,6 +10,7 @@ import { recordsOf, type RefinementDocument } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowLane } from "@/data/workflow-runs-client";
+import { makeRun } from "@/data/workflow-runs.test-support";
 import * as identityStore from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import { formatViewerTimestamp } from "@/lib/utils";
@@ -399,7 +400,11 @@ it("removes the lane row after the owner confirms deletion on the workflow page"
     if (path.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
     throw new Error(`Unexpected read ${path}`);
   }));
-  const { Wrapper } = liveWrapper();
+  const { Wrapper, client } = liveWrapper();
+  const olderKey = runsApi.workflowKeys.run(viewer.userId, workflow, "older-run");
+  const otherKey = runsApi.workflowKeys.run(viewer.userId, workflow, "other-lane-run");
+  client.setQueryData(olderKey, makeRun({ run_id: "older-run", workflow_id: workflow, lane: name }));
+  client.setQueryData(otherKey, makeRun({ run_id: "other-lane-run", workflow_id: workflow, lane: "other" }));
   render(<WorkflowPageView workflowId={workflow} />, { wrapper: Wrapper });
   const row = await screen.findByRole("listitem", { name: "evals-prod lane" });
 
@@ -409,4 +414,6 @@ it("removes the lane row after the owner confirms deletion on the workflow page"
 
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "evals-prod lane" })).toBeNull());
   expect(deleted).toEqual([`/api/ge/workflows/${workflow}/lanes?lane=evals-prod`]);
+  expect(client.getQueryData(olderKey)).toBeUndefined();
+  expect(client.getQueryData(otherKey)).toBeDefined();
 });
