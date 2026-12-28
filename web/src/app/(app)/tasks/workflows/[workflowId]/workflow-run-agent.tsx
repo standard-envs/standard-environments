@@ -12,7 +12,6 @@ import type { AgentPick, SettingChoice } from "@/data/refinement-client";
 
 interface RunPick extends AgentPick {
   credentialId?: string;
-  levels?: readonly string[];
 }
 
 /** Read the lane credentials once a run has a CLI override. */
@@ -40,7 +39,7 @@ function RunModel({ userId, workflowId, lane, cli, pick, setPick, modelLabel, ef
       rolesToCheck={isError || !offered ? undefined : roles} settingsLink={other ? undefined : settingsLink}
       onModel={(model, levels, credentialId) => setPick({
         cli: pick.cli, model, effort: levels.includes(pick.effort) ? pick.effort : "",
-        ...(credentialId ? { credentialId, levels } : {}),
+        credentialId,
       })}
       onEffort={(effort) => setPick({ ...pick, effort })}
     >
@@ -72,8 +71,8 @@ export function useRunAgent(offered: boolean, disabled: boolean) {
   const models = cli?.models ?? [];
   const selected = models.find((model) => model.value === pick?.model) ?? models[0];
   const model = pick?.credentialId ? pick.model : selected?.value ?? "";
-  const levels = pick?.levels ?? selected?.efforts ?? [];
-  const effort = pick && levels.includes(pick.effort) ? pick.effort : "";
+  // The picker offers the account's current levels. Only service choices need rechecking against the lane list.
+  const effort = pick && (pick.credentialId || selected?.efforts.includes(pick.effort)) ? pick.effort : "";
   // Refine checks the saved roles at admission. A pending or failed picker read must leave the override usable.
   const agent = cli ? { cli: cli.value, model, effort } : undefined;
 

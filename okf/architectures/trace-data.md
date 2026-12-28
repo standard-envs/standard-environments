@@ -889,6 +889,7 @@ model lists in service order. A disabled or pending Refine disables the picker.
 Each row keeps its choice across redraws within the current viewer, workflow and
 lane. A missing built-in or custom choice selects the first remaining model and keeps
 a supported effort. A credential pick keeps its model ID outside the service list.
+Choosing a newly listed effort uses the refreshed account options for that model.
 Refine sends the CLI, model and effort for one run. If either role uses a different
 credential, the picker links to lane settings. Clearing or losing the CLI removes the override.
 Missing settings or lost settings access hide the picker and leave the run
@@ -1157,7 +1158,8 @@ shadows a built-in, the defaults snapshot supplies that built-in's levels for
 other models. For split roles, the picker uses a recent
 account selection for effort while that account still belongs to either role.
 Manual credential changes share the agent save queue, including on legacy agent
-rows. Refine shows Retry when the credential read fails.
+rows. A manual role save that returns 401, 403 or 404 hides this scope's fields
+and cancels delayed edits. A 409 stays on the role. Refine shows Retry when the credential read fails.
 An Antigravity model with no separate levels
 disables Effort and clears it on selection. See [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)
 for what each picker saves.

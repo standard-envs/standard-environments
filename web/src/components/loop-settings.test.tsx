@@ -208,7 +208,10 @@ function stubService(doc: RawSettingsDoc, opts: { owner?: boolean; credentials?:
         if (init?.method === "PUT") {
           made.credSaves.push({ path, body: JSON.parse(String(init.body)) });
           const refusal = made.refusals[path.split("/").at(-1)!];
-          if (refusal) return Response.json({ detail: { code: "choice_not_offered", message: refusal.detail } }, { status: refusal.status });
+          if (refusal) {
+            const detail = refusal.status === 409 ? { code: "choice_not_offered", message: refusal.detail } : refusal.detail;
+            return Response.json({ detail }, { status: refusal.status });
+          }
           return new Response(JSON.stringify({ ok: true }));
         }
         made.credReads += 1;
@@ -642,6 +645,37 @@ it("opens the workflow custom model form from the picker with only this CLI's ef
   expect(within(disclosure).getByRole("checkbox", { name: "xhigh" })).toBeVisible();
   expect(within(disclosure).queryByRole("checkbox", { name: "max" })).toBeNull();
   expect(screen.queryByText(/Antigravity runs at high/)).toBeNull();
+});
+
+it.each([
+  { status: 401, lane: undefined, detail: "no valid identity on request" },
+  { status: 403, lane: "web", detail: "Add your first and last name in Settings → Profile to contribute." },
+  { status: 404, lane: "web", detail: "Workflow not found" },
+  { status: 409, lane: undefined, detail: "Key removed." },
+])("distinguishes a manual role save refusal from lost settings access ($status)", async ({ status, lane, detail }) => {
+  const made = stubService(serviceDoc({ lane, wfOverrides: {
+    cli: { value: "codex", inherited_from: "workflow" },
+    model: { value: "gpt-6.2-sol", inherited_from: "workflow" },
+  } }), { credentials: { clis: [offerModels()], choices: [] } });
+  made.refusals.planner = { status, detail };
+  renderCard({}, lane);
+  const planner = await screen.findByRole("combobox", { name: "Planner" });
+  vi.useFakeTimers();
+  fireEvent.change(screen.getByRole("textbox", { name: "Notes" }), { target: { value: "pending" } });
+  fireEvent.change(planner, { target: { value: key.credential_id } });
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  vi.useRealTimers();
+  const alert = await screen.findByRole("alert");
+  if (status === 409) {
+    expect(alert).toHaveTextContent("Key removed.");
+    expect(planner).toBeEnabled();
+    expect(made.saves).toEqual([{ path: `${SAVE}/notes`, body: { value: "pending" } }]);
+    return;
+  }
+  expect(screen.queryByRole("textbox", { name: "Notes" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Planner" })).toBeNull();
+  expect(alert).toHaveTextContent(status === 404 ? "Loop settings were not found." : "You don't have access to these settings.");
+  expect(made.saves).toEqual([]);
 });
 
 it("reports a refused workflow Planner key and skips Builder after the model saved", async () => {

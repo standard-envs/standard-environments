@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { model as catalogModel } from "@/components/agent-selector.test-support";
 import { chooseModel, offerModels } from "@/components/loop-model-combobox.test-support";
 import { AGY_ID, WORKFLOW_PLUGIN_HREF, workflowCredential, workflowPluginCard } from "@/components/workflow-proxy-line.test-support";
 import * as analysesApi from "@/data/analyses-client";
@@ -580,7 +581,7 @@ it("retries a failed lane credential read from the Refine row", async () => {
   expect(await row.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
 });
 
-it("keeps a credential model on one Refine override without changing lane credentials", async () => {
+it.each(["low", "high"])("keeps a credential model on one Refine override with %s effort and no lane writes", async (effort) => {
   const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
   made.settings = catalog();
   made.credentials = { clis: [offerModels()], choices: [], picks: [] };
@@ -594,11 +595,24 @@ it("keeps a credential model on one Refine override without changing lane creden
   expect(row.queryByText(/Planner.*doesn.t list deepseek-v4-pro/)).toBeVisible();
   expect(row.queryByText(/Builder.*doesn.t list deepseek-v4-pro/)).toBeVisible();
   expect(row.getByRole("link", { name: /lane settings/i })).toHaveAttribute("href", `/tasks/workflows/${WF}/settings?lane=control-plane`);
-  fireEvent.change(row.getByRole("combobox", { name: "Round effort" }), { target: { value: "low" } });
+  const levels = row.getByRole("combobox", { name: "Round effort" });
+  if (effort === "high") {
+    expect(within(levels).queryByRole("option", { name: "high" })).toBeNull();
+    vi.mocked(api.fetchCredentialModels).mockResolvedValue({
+      freshness: "fresh", total: 1, items: [{
+        ...catalogModel("deepseek-v4-pro"), provider: "deepseek", harborModelName: "deepseek/deepseek-v4-pro",
+        displayName: "deepseek-v4-pro", efforts: ["low", "high"],
+      }],
+    });
+    await act(async () => emitChange([`listings:${USER}`]));
+    await within(levels).findByRole("option", { name: "high" }, { timeout: 400 });
+  }
+  fireEvent.change(levels, { target: { value: effort } });
   fireEvent.click(row.getByRole("button", { name: "Refine this run" }));
-  await waitFor(() => expect(made.sent).toEqual([[`/refinement/workflows/${WF}/refine`, {
-    lane: "control-plane", run: "f-nightly", seen: null, agent: { cli: "codex", model: "deepseek-v4-pro", effort: "low" },
-  }]]));
+  await waitFor(() => expect(made.sent).toHaveLength(1), { timeout: 400 });
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/refine`, {
+    lane: "control-plane", run: "f-nightly", seen: null, agent: { cli: "codex", model: "deepseek-v4-pro", effort },
+  }]]);
 });
 
 it("shares one lane catalog across run picks and sends only the chosen row's override", async () => {

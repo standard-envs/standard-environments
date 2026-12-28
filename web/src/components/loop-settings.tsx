@@ -297,11 +297,13 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
     if (accessLost) dropPendingTimers();
   }, [accessLost, dropPendingTimers]);
 
-  /** Stop pending saves now and keep the refusal across remounts of this scope. */
-  const refuseSettings = useCallback((error: DatasetRequestError) => {
+  /** On access loss, stop pending saves and keep the refusal across remounts of this scope. */
+  const refuseSettings = useCallback((error: unknown) => {
+    if (!(error instanceof DatasetRequestError) || accessErrorStatus(error) === null) return;
     accessLostRef.current = true;
     dropPendingTimers();
     recordWriteRefusal(client, settingsKey, error, { persistWhenAbsent: true });
+    return error;
   }, [client, dropPendingTimers, settingsKey]);
 
   /** Whether this scope's viewer still owns an enabled, accessible workflow on a live query client. */
@@ -400,11 +402,10 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       }
       return null;
     } catch (error) {
-      const lost = accessErrorStatus(error);
-      if (lost !== null && error instanceof DatasetRequestError) {
-        refuseSettings(error);
-        scope.failed[field] = lost === 404 ? "Loop settings were not found." : "You don't have access to these settings.";
-        return { field, message: scope.failed[field], accessError: error };
+      const accessError = refuseSettings(error);
+      if (accessError) {
+        scope.failed[field] = accessError.status === 404 ? "Loop settings were not found." : "You don't have access to these settings.";
+        return { field, message: scope.failed[field], accessError };
       }
       const label = role && REFINEMENT_ROLES.find(([name]) => name === field)?.[1];
       scope.failed[field] = label ? `${label}: ${refusalOf(error)}` : refusalOf(error);
@@ -575,7 +576,12 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
     /** Queue a manual role change alongside model and effort changes. */
     saveRole: (role, choice) => serialize("agent", async () => {
       if (!viewerStillActive()) throw new Error(INTERRUPTED_NOTICE);
-      await saveRefinementCredential(workflowId, role, choice);
+      try {
+        await saveRefinementCredential(workflowId, role, choice);
+      } catch (error) {
+        refuseSettings(error);
+        throw error;
+      }
       const scope = coordinatorFor(client, scopeKey);
       if (scope.failed[role]) {
         delete scope.failed[role];
@@ -611,7 +617,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       notifyScope(scope, false);
       if (!dirty) pruneCoordinator(client, scopeKey, scope);
     },
-  }), [client, enqueue, scopeKey, serialize, serviceOn, viewerStillActive, workflowId]);
+  }), [client, enqueue, refuseSettings, scopeKey, serialize, serviceOn, viewerStillActive, workflowId]);
 
   // Never substitute DEFAULT_LOOP_SETTINGS when serviceOn is true (including during outages or access loss).
   const source = !serviceOn ? DEFAULT_LOOP_SETTINGS : accessLost ? undefined : settings.data;
