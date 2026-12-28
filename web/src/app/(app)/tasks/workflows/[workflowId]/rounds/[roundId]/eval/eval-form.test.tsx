@@ -892,7 +892,7 @@ it("groups sections, shows prefill counts beside Source, and uses STA-1762 place
   expect(within(limitsDetails).getAllByText(stageHint)).toHaveLength(1);
 });
 
-it("falls back to help text as placeholder and hoists repeated stage time-limit help for older responses", async () => {
+it("keeps persistent help text visible on older responses without placeholder and hoists repeated stage time-limit help", async () => {
   const doc = formDoc();
   const stageHint = "In minutes. Empty: the limit of builder and review calls. 0: no limit.";
   doc.form.fields = [
@@ -910,28 +910,48 @@ it("falls back to help text as placeholder and hoists repeated stage time-limit 
   await startButton();
 
   expect(screen.queryByText(/findings/)).toBeNull();
-  expect(screen.getByLabelText("Scenarios")).toHaveAttribute("placeholder", "Concrete situations");
-  expect(screen.queryByText("Concrete situations")).toBeNull();
-  expect(screen.getByLabelText("What success looks like")).toHaveAttribute("placeholder", "Observable artifacts");
-  expect(screen.queryByText("Observable artifacts")).toBeNull();
+  const scenarios = screen.getByLabelText("Scenarios");
+  expect(scenarios).not.toHaveAttribute("placeholder");
+  expect(screen.getByText("Concrete situations")).toBeVisible();
+  await userEvent.type(scenarios, "a rollback");
+  expect(screen.getByText("Concrete situations")).toBeVisible();
+  expect(screen.getByLabelText("What success looks like")).not.toHaveAttribute("placeholder");
+  expect(screen.getByText("Observable artifacts")).toBeVisible();
 
   const limitsDetails = screen.getByText("Time limits").closest("details")!;
   await userEvent.click(screen.getByText("Time limits"));
   expect(within(limitsDetails).getAllByText(stageHint)).toHaveLength(1);
 });
 
-it("scopes the horizontal Agents role grid to the section container instead of viewport breakpoints", async () => {
+it("scopes the horizontal Agents role grid to 52rem and the Model/Effort split to its own 22rem container", async () => {
   app();
   renderForm();
   await startButton();
   const agents = screen.getByRole("region", { name: "Agents" });
   expect(agents).toHaveClass("@container");
+  const header = agents.querySelector('[aria-hidden="true"]')!;
+  expect(header.className).toMatch(/@\[52rem\]:grid\b/);
+  expect(header.className).not.toMatch(/@\[50rem\]:/);
+  const headerModelEffort = within(header as HTMLElement).getByText("Effort").parentElement!;
+  expect(headerModelEffort.className).toMatch(/@\[22rem\]:/);
+  expect(headerModelEffort.className).not.toMatch(/@\[24rem\]:/);
+  expect(headerModelEffort.parentElement).toHaveClass("@container");
+
   const builder = part("Builder");
   const group = screen.getByRole("group", { name: "Builder" });
-  expect(group.className).not.toMatch(/\blg:/);
-  expect(group.className).toMatch(/@\[50rem\]:/);
-  expect(builder.getByLabelText("Harness").closest("div")?.querySelector("label")?.className).not.toMatch(/\blg:/);
-  expect(builder.getByLabelText("Sign-in or key").closest("div")?.querySelector("label")?.className).not.toMatch(/\blg:/);
-  expect(screen.getByRole("group", { name: "Judge" }).querySelector("p")?.className).not.toMatch(/\blg:/);
-  expect(builder.getByLabelText("Effort").closest("div")?.parentElement?.className).not.toMatch(/\bsm:/);
+  expect(group.className).not.toMatch(/\blg:|@\[50rem\]:/);
+  expect(group.className).toMatch(/@\[52rem\]:/);
+  const harnessLabel = builder.getByLabelText("Harness").closest("div")?.querySelector("label");
+  expect(harnessLabel?.className).toMatch(/@\[52rem\]:sr-only/);
+  expect(harnessLabel?.className).not.toMatch(/\blg:|@\[50rem\]:/);
+  const signInLabel = builder.getByLabelText("Sign-in or key").closest("div")?.querySelector("label");
+  expect(signInLabel?.className).toMatch(/@\[52rem\]:sr-only/);
+  expect(signInLabel?.className).not.toMatch(/\blg:|@\[50rem\]:/);
+  const judgeHelp = screen.getByRole("group", { name: "Judge" }).querySelector("p");
+  expect(judgeHelp?.className).toMatch(/@\[52rem\]:col-span-3/);
+  expect(judgeHelp?.className).not.toMatch(/\blg:|@\[50rem\]:/);
+  const modelEffortGrid = builder.getByLabelText("Effort").closest("div")!.parentElement!;
+  expect(modelEffortGrid.className).toMatch(/@\[22rem\]:/);
+  expect(modelEffortGrid.className).not.toMatch(/\bsm:|@\[24rem\]:/);
+  expect(modelEffortGrid.parentElement).toHaveClass("@container");
 });

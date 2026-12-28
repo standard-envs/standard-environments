@@ -509,12 +509,14 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         </section>
         <section aria-labelledby={agentsId} className="@container surface-card space-y-1 p-4">
           <h2 id={agentsId} className="text-[12.5px] font-medium">Agents</h2>
-          <div aria-hidden="true" className={`hidden pb-1 font-mono text-[10.5px] text-faint @[50rem]:grid ${ROLE_ROW_GRID}`}>
+          <div aria-hidden="true" className={`hidden pb-1 font-mono text-[10.5px] text-faint @[52rem]:grid ${ROLE_ROW_GRID}`}>
             <span>Role</span>
             <span>CLI</span>
-            <div className={`grid gap-2 ${MODEL_EFFORT_GRID}`}>
-              <span>Model</span>
-              <span>Effort</span>
+            <div className="@container min-w-0">
+              <div className={`grid min-w-0 gap-2 ${MODEL_EFFORT_GRID}`}>
+                <span>Model</span>
+                <span>Effort</span>
+              </div>
             </div>
             <span>Sign-in or key</span>
           </div>
@@ -676,15 +678,12 @@ function FieldControl({ field, value, hideHelp = false, onValue }: {
   }
   const shared = { value: String(value), "aria-label": field.label };
   let control;
-  let shownHelp = hideHelp ? "" : field.help;
+  const shownHelp = hideHelp ? "" : field.help;
   if (field.type === "long_text") {
-    const hasPlaceholder = Boolean(field.placeholder);
-    const placeholder = hasPlaceholder ? field.placeholder : (field.help || undefined);
-    if (!hasPlaceholder && field.help) shownHelp = "";
     control = (
       <textarea
         {...shared}
-        placeholder={placeholder}
+        placeholder={field.placeholder || undefined}
         className="input min-h-16 w-full text-[12px]"
         onChange={(event) => onValue(event.target.value)}
       />
