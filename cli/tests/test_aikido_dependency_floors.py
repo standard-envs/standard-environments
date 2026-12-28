@@ -88,6 +88,23 @@ def test_no_python_lock_installs_orjson(lock: str) -> None:
     assert "orjson" not in names and "meteorjson" in names
 
 
+def test_every_hashed_image_install_leaves_out_dependencies() -> None:
+    """pip would look for orjson again, which dspy and langsmith declare and the lock
+    excludes, and refuse it for having no hash."""
+    installs = [
+        (dockerfile.parent.name, command)
+        for dockerfile in (ROOT / "images").glob("*/Dockerfile")
+        for command in dockerfile.read_text().replace("\\\n", " ").split(";")
+        if "--require-hashes" in command
+    ]
+    assert {name for name, _ in installs} >= {
+        "batch-runner",
+        "control-plane",
+        "runtime",
+    }
+    assert not [name for name, command in installs if "--no-deps" not in command]
+
+
 def _node_locked_versions(lock: Path, package: str) -> list[str]:
     """Return every version of a package in a pnpm or npm lockfile."""
     import json

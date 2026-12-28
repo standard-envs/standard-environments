@@ -64,8 +64,9 @@ RUN set -eux; \
     deno --version
 
 COPY .ge-data/batch-runner-stage/toolchain /stage
+# `--no-deps`: the export is complete, and pip would put back orjson, which the lock leaves out.
 RUN set -eux; \
-    pip install --no-cache-dir --require-hashes --only-binary=:all: --requirement /stage/requirements.txt; \
+    pip install --no-cache-dir --no-deps --require-hashes --only-binary=:all: --requirement /stage/requirements.txt; \
     pip install --no-cache-dir --no-deps \
       "/stage/${HARBOR_WHEEL}" "/stage/${REWARDKIT_WHEEL}"; \
     install -D -m 0644 /stage/runner_bootstrap.py /opt/ge/runner_bootstrap.py; \

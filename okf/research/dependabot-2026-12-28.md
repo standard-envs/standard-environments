@@ -36,6 +36,9 @@ generated:
 `meteorjson` is Trail of Bits' fork of orjson. Its `orjson` extra answers `import orjson`, which
 dspy, langsmith and langgraph-sdk use, and `exclude-dependencies` keeps orjson itself out of the
 root lock. LiteLLM uses `meteorjson` directly since 1.112.5, so the image's stand-in is deleted.
+The runtime, control-plane and batch-runner images now install the lock's export with
+`--no-deps`: pip read dspy's and langsmith's own metadata, looked for orjson again and refused
+it for having no hash, so none of the three would have built.
 
 LiteLLM 1.112.9 was 10 days old. Its proxy extra pins `litellm-enterprise`, `litellm-proxy` and
 `litellm-proxy-extras` exactly, so each has its own cutoff in `infra/litellm/pyproject.toml`.

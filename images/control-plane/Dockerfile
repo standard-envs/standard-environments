@@ -21,8 +21,9 @@ RUN --mount=type=cache,target=/var/cache/ge-clis,sharing=locked \
     rm -rf /opt/ge/clis/check-homes
 
 COPY stage /stage
+# `--no-deps`: the export is complete, and pip would put back orjson, which the lock leaves out.
 RUN set -eux; \
-    pip install --no-cache-dir --require-hashes --requirement /stage/requirements.txt; \
+    pip install --no-cache-dir --no-deps --require-hashes --requirement /stage/requirements.txt; \
     pip install --no-cache-dir --no-deps /stage/*.whl; \
     rm -rf /stage; \
     python -c "import ge_api.main, ge_worker.main, ge_orchestrator.main; print('control plane import ok')"
