@@ -929,7 +929,8 @@ def test_sandboxes_guide_says_who_launches_and_covers_github_and_catchup():
     github = _section("sandboxes", "sandboxes-trig-github")
     for event in ("PR opened", "Comment", "Issue labeled", "Push"):
         assert event in github, event
-    assert "command word" in github and "deleted branch does not fire" in github
+    assert "case-sensitive" in github and "deleted branch does not fire" in github
+    assert "github" in _inline(_block("sandboxes", "sandboxes-trig-source")["content"])
     catchup = _inline(_block("sandboxes", "sandboxes-schedules-catchup-p")["content"])
     assert "within the last 10 minutes" in catchup
 
