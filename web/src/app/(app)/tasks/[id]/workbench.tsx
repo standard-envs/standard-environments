@@ -249,11 +249,9 @@ export function Workbench({
     setConfiguring(false);
     start();
   }, [start, taskRunRefusal]);
-  // A team package runs its own start.sh unless it is switched off here; the header's Run then cannot start an agent beside it.
-  const [startShChoice, setStartShChoice] = useState<{ taskId: string; on: boolean } | null>(null);
+  // A version that runs its own start.sh is started from its form, so the header's Run cannot start an agent beside it.
   const startEnv = useQuery({ ...startEnvQuery(taskId, identity.userId), enabled: task?.contributorId === identity.userId });
-  const startShOn = startShChoice?.taskId === taskId ? startShChoice.on : Boolean(task?.tags?.includes(TEAM_HARNESS));
-  const startShPicked = showRunSetup && startShOn && Boolean(startEnv.data);
+  const runsStartSh = showRunSetup && Boolean(startEnv.data);
   // The run whose open live log has a line, so its reader has a place to keep when the run fails.
   const [loggedJob, setLoggedJob] = useState<string>();
   const markLogged = useCallback(() => setLoggedJob(run.job?.id), [run.job?.id]);
@@ -282,7 +280,6 @@ export function Workbench({
   /** Start a team or the version's own start.sh; a refused start leaves the setup and its picks open. */
   const startTask = useCallback(async (request: RunLaunchRequest) => {
     await launch(request);
-    setStartShChoice(null);
     setConfiguring(false);
   }, [launch]);
 
@@ -480,7 +477,7 @@ export function Workbench({
           onClick={startRun}
           disabled={
             runBlocked ||
-            startShPicked ||
+            runsStartSh ||
             selectedTargets.length === 0 ||
             Boolean(targetRefusal)
           }
@@ -772,8 +769,7 @@ export function Workbench({
               taskId={task.id}
               contributorId={task.contributorId}
               devUserId={identity.userId}
-              on={startShPicked}
-              onToggle={(on) => setStartShChoice({ taskId, on })}
+              team={task.tags?.includes(TEAM_HARNESS)}
               start={startTask}
               disabled={runBlocked}
               refusal={taskRunRefusal ?? run.unavailableReason}

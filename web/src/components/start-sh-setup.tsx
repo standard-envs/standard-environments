@@ -54,24 +54,21 @@ function filledEnvNames(offer: StartEnvOptions, names: Names, hiddenJudgeNames: 
   return filled;
 }
 
-/** The option to run this version's own start.sh, over the setup that shows its form. */
-export function StartShSetup({ taskId, contributorId, devUserId, on, onToggle, verifierModes, children, ...launch }: {
+/** The setup of a version, given its start.sh form when that is what launches it; *team* waits for that answer. */
+export function StartShSetup({ taskId, contributorId, devUserId, team, verifierModes, children, ...launch }: {
   taskId: string; contributorId: string; devUserId: string; children: (startSh?: StartSh) => ReactNode;
-  on: boolean; onToggle: (on: boolean) => void; verifierModes?: VerifierModes | null;
+  team?: boolean; verifierModes?: VerifierModes | null;
 } & Launch) {
   const own = contributorId === devUserId;
   const query = startEnvQuery(taskId, devUserId);
   const offer = useQuery({ ...query, enabled: own });
   useLiveSubjects([own && Boolean(offer.data) && liveSubject.credentials(devUserId)], [...query.queryKey]);
-  // Held here, so switching the option loses nothing picked or typed.
   const [names, setNames] = useState<Names>({ picks: {}, added: [], draft: "" });
   const [args, setArgs] = useState<ArgsState>({ exact: false, items: [], nextId: 0 });
-  const options = on ? offer.data : undefined;
+  const options = offer.data;
+  if (own && team && offer.isPending) return <p className="p-3 text-xs text-muted">Reading team workflows…</p>;
   return <>
-    {offer.data ? <label className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs text-text">
-      <input type="checkbox" checked={on} onChange={(event) => onToggle(event.target.checked)} />
-      Run the package&apos;s start.sh
-    </label> : offer.isError && <p role="alert" className="p-3 text-xs text-err">
+    {offer.isError && <p role="alert" className="p-3 text-xs text-err">
       {offer.error.message} <Button type="button" size="sm" onClick={() => void offer.refetch()}>Retry</Button>
     </p>}
     {children(options ? {

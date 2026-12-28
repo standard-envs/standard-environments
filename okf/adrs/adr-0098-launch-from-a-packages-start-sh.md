@@ -56,11 +56,34 @@ Each team plan reports whether the stored manifest lists a file at
 `team/launcher/start.sh`. The task version determines this independently of
 the roster. The existing contributor check still governs script execution.
 
-The task page, a private benchmark and a Tasks selection run a team package by its own
-`start.sh` unless the person turns that off, since the package's launcher is what its author
-ran. They send the default arguments. A version with no team keeps the option off, because an
-ordinary agent can run it. The pages offer it to the version's contributor alone, as before.
-The CLI's `se task team-run` still launches the ordinary team.
+### The task names its launcher (2026-12-28, STA-1736)
+
+A version says who starts its agents, and every launch follows it:
+
+```toml
+[metadata.ge]
+launcher = "package"
+```
+
+| Value | Who starts the agents |
+|---|---|
+| `agent` | Harbor starts the one agent picked at launch. |
+| `team` | We start each member of the roster. |
+| `package` | The version's own `start.sh` does. |
+
+Without the key, or with another value, a team that holds a `start.sh` is `package`, a team
+that holds none is `team`, and any other task is `agent` (`task_launcher`,
+`ge_cli_core/repo_manifest.py`). The key is in `task.toml` because that file is stored with
+each version. `se.toml` only says how a repository is imported.
+
+The API decides, so no page, client or saved request can pick the wrong launcher.
+`POST /jobs` and `POST /run-groups` turn a request for the version's own team into its
+`start_sh` run, with its picks and default arguments (`services/task_launcher.py`). A request
+that already names `start_sh` is unchanged. A group that mixes `package` tasks with others is
+refused, naming the tasks to launch apart. The pages have no option to switch: they show the
+`start.sh` form when `GET /tasks/{id}/start-env` answers, which it does only for `package`.
+The contributor rule stands, and anyone else gets its reason. `se task team-run` follows the
+same rule, but cannot yet fill the names of a package's `.env`.
 
 After contributor and sandbox admission, `resolve_start_sh_launch` resolves any
 named lineup picks and the final grading placement before the job is written.

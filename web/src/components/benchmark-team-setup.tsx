@@ -43,7 +43,6 @@ export function BenchmarkTeamSetup({ tasks, source, children, ...shared }: {
 
 /** One package's start.sh setup; Run submits it as a run group of its own. */
 function PackageSetup({ task, devUserId, source, onLaunchingChange }: { task: Version; source: BenchmarkSource } & Shared) {
-  const [on, setOn] = useState(true);
   const [rounds, setRounds] = useState("1");
   const [parallel, setParallel] = useState("1");
   const [busy, setBusy] = useState(false);
@@ -84,7 +83,7 @@ function PackageSetup({ task, devUserId, source, onLaunchingChange }: { task: Ve
 
   return <section aria-label={`${task.title} setup`} className="border-b border-border">
     <StartShSetup taskId={task.id} contributorId={devUserId} devUserId={devUserId} verifierModes={task.verifierModes}
-      on={on} onToggle={setOn} start={start} disabled={busy || !valid}
+      start={start} disabled={busy || !valid}
       refusal={valid ? null : "Enter positive whole numbers for rounds and concurrency."}>
       {(startSh) => <>
         {startSh && <div className="flex flex-wrap items-end gap-3 px-4 pt-3 text-xs">

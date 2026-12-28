@@ -1,4 +1,4 @@
-"""Who starts a task's agents: the `launcher` its version names in task.toml (ADR-0098)."""
+"""Launch a team the way its version names in task.toml (ADR-0098)."""
 
 from __future__ import annotations
 

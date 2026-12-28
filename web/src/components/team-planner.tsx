@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   applyStudioEndpointDetail,
@@ -156,19 +156,9 @@ function StartShAlone({ user, startSh }: { user: string; startSh: StartSh }) {
   </div>;
 }
 
-/** `StartShAlone` from the first time the option is on, hidden while it is off so its judge stays picked. */
-function StartShKept({ user, startSh }: { user: string; startSh?: StartSh }) {
-  const [last, setLast] = useState(startSh);
-  if (startSh && startSh !== last) setLast(startSh);
-  return last && <Activity mode={startSh ? "visible" : "hidden"}><StartShAlone user={user} startSh={last} /></Activity>;
-}
-
-/** The ordinary launcher, or a start.sh run's names over it while it keeps its state. */
+/** The ordinary launcher, or a start.sh run's names in its place. */
 function Ordinary({ user, startSh, children }: { user: string; startSh?: StartSh; children: ReactNode }) {
-  return <>
-    <StartShKept user={user} startSh={startSh} />
-    <Activity mode={startSh ? "hidden" : "visible"}>{children}</Activity>
-  </>;
+  return startSh ? <StartShAlone user={user} startSh={startSh} /> : children;
 }
 
 /** Launch the current edits. Only estimates and downloads depend on the last plan read. */
@@ -391,7 +381,7 @@ function Planner({ versions, user, children, selection, source, job, onLaunching
     {/* A start.sh run needs none of this read, so its names stay when it fails. Review finding (show
         them while it loads too) declined, PR 4762: the panel fills some of these names, so their
         rows would show and then vanish, and a start before that would carry no picks. */}
-    {initial.isError && <StartShKept user={user} startSh={startSh} />}
+    {initial.isError && startSh && <StartShAlone user={user} startSh={startSh} />}
   </>;
   const plans = initial.data.tasks;
   const teams = versions.filter(({ id }) => plans[id]);

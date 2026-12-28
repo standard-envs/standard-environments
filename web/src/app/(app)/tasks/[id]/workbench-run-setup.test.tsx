@@ -126,14 +126,10 @@ describe("workbench run actions", () => {
   it("starts the package's start.sh from the setup and holds the header's Run meanwhile", async () => {
     const { taskId, posted } = openPackage([]);
 
-    // An agent is picked and ready to start before the option goes on.
-    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "aider");
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "▸ Run" })[0]).toBeEnabled());
-    await userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
+    const run = await screen.findByRole("button", { name: "▸ Run start.sh" });
     expect(screen.queryByRole("heading", { name: "Set up a run" })).toBeNull();
     expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
     await userEvent.type(screen.getByLabelText("JUDGE value"), "claude-code");
-    const run = screen.getByRole("button", { name: "▸ Run start.sh" });
     await waitFor(() => expect(run).toBeEnabled());
     await userEvent.click(run);
 
@@ -157,10 +153,9 @@ describe("workbench run actions", () => {
     }));
   }
 
-  it("runs a team package by its own start.sh unless it is switched off, with the login picked for one agent", async () => {
+  it("runs a team package by its own start.sh, with the login picked for one agent", async () => {
     stubTeam();
     const { posted, credentialId } = openPackage(["team-harness"]);
-    expect(await screen.findByRole("checkbox", { name: "Run the package's start.sh" })).toBeChecked();
     await userEvent.click(await screen.findByLabelText("Configure lead"));
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
     const run = screen.getByRole("button", { name: "▸ Run start.sh" });

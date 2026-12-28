@@ -118,7 +118,7 @@ def test_the_launcher_line_is_added_for_a_script_the_server_never_saw(
 
     (tmp_path / "outer" / "start.sh").write_text("#!/bin/sh\n")
     (added,) = _push.with_launcher(_LINES, task)[len(_LINES) :]
-    assert added["text"].startswith("An ordinary launch does not run `start.sh`.")
+    assert added["text"].startswith("A launch does not run `start.sh`.")
     assert "environment/docker-compose.yaml" in added["fix"]
     assert _push.with_launcher([*_LINES, added], task) == [*_LINES, added]
 
@@ -164,7 +164,7 @@ def test_validate_prints_the_sheet_when_asked(
     assert result.exit_code == plain.exit_code
     assert "Containers: main: image x [2J." in result.output
     assert "Keys: Missing: TOKEN.\n      fix: Add one." in result.output
-    assert "Launcher: An ordinary launch does not run `start.sh`." in result.output
+    assert "Launcher: A launch does not run `start.sh`." in result.output
 
 
 def test_validate_json_stays_one_document_with_the_sheet_on_stderr(

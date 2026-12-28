@@ -1,6 +1,5 @@
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, Credential, VerifierModes } from "@/contracts";
@@ -113,10 +112,9 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-/** The page around the option, which holds whether it is on. *modes* are what its task.toml says of the verifier. */
+/** The page around the setup. *modes* are what its task.toml says of the verifier. */
 function Page({ modes, tags = ["team-harness"] }: { modes?: VerifierModes; tags?: string[] }) {
-  const [on, setOn] = useState(false);
-  return <StartShSetup taskId={TASK} contributorId="me" devUserId="me" on={on} onToggle={setOn}
+  return <StartShSetup taskId={TASK} contributorId="me" devUserId="me" team
     start={start} disabled={false} refusal={null} verifierModes={modes}>
     {(startSh) => <TeamSetup devUserId="me" startSh={startSh}
       tasks={[{ id: TASK, title: "Team", version: 1, tags }]}>Ordinary</TeamSetup>}
@@ -127,8 +125,11 @@ async function show(modes?: VerifierModes) {
   render(<Page modes={modes} />, { wrapper: liveWrapper().Wrapper });
   await screen.findByRole("region", { name: "Team lineup" });
 }
-/** Switch the option on or off. */
-const toggle = async () => userEvent.click(await screen.findByRole("checkbox", { name: "Run the package's start.sh" }));
+/** Answer that the version is not launched by a start.sh, so its team is an ordinary one. */
+function ordinary() {
+  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/start-env")
+    ? Response.json({ detail: "no start.sh to run" }, { status: 404 }) : Response.json({ tasks: { [TASK]: PLAN }, trials: "1" }));
+}
 /** Open one agent's editor, or close it. */
 const edit = (name: string) => userEvent.click(screen.getByLabelText(`Configure ${name}`));
 /** Open a member's replacement picker and choose the requested harness. */
@@ -153,11 +154,7 @@ it("keeps the team panel on, with the package's names in place of rounds and the
     } } } }, trials: "1",
   }));
   await show();
-  expect(screen.getByLabelText("Rounds")).toBeVisible();
   await edit("lead");
-  expect(screen.getByLabelText("Credential")).toHaveValue(KEY);
-  expect(screen.getByLabelText("Reasoning effort")).toHaveValue("low");
-  await toggle();
 
   expect(screen.getByLabelText("Credential")).toHaveDisplayValue("Task default");
   expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
@@ -175,7 +172,6 @@ it("keeps the team panel on, with the package's names in place of rounds and the
 
 it("keeps a picked agent on the package's login until one is picked for it", async () => {
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   const route = await screen.findByRole("combobox", { name: "codex route" });
   expect(route).toHaveDisplayValue("Task default");
@@ -206,12 +202,7 @@ it("starts an agent that several logins fit and none was picked for, on the pack
     String(url).endsWith("/start-env") ? { ...OFFER, agent_logins: both } : { tasks: { [TASK]: PLAN }, trials: "1" }));
   await show();
   await replaceAgent("lead", "codex");
-  // An ordinary run has no login of its own, so it asks for one.
-  expect(await screen.findByRole("combobox", { name: "codex route" })).toHaveDisplayValue("choose a credential…");
-  expect(await screen.findByText("Choose a credential for codex.")).toBeVisible();
-
-  await toggle();
-  expect(screen.getByRole("combobox", { name: "codex route" })).toHaveDisplayValue("Task default");
+  expect(await screen.findByRole("combobox", { name: "codex route" })).toHaveDisplayValue("Task default");
   expect(options("codex route")).toEqual(["Task default", expect.stringContaining("work key"), expect.stringContaining("claude token")]);
   await waitFor(() => expect(screen.queryByText("Choose a credential for codex.")).toBeNull());
   expect(screen.getByRole("button", { name: "▸ Run start.sh" })).toBeEnabled();
@@ -224,23 +215,20 @@ it("offers no model of a harness whose only list is our gateway's", async () => 
     satisfyingCredentialSource: undefined, modelCatalog: list, gatewayModels: list }]);
   lead({}, { cli: "pi", harnesses: ["pi"] });
   await show();
-  await toggle();
   await replaceAgent("lead", "pi");
   expect(await screen.findByRole("combobox", { name: "pi route" })).toHaveDisplayValue("Task default");
   expect(screen.queryByRole("combobox", { name: "pi model" })).toBeNull();
   expect((await run()).teamSeats).toEqual({ lead: { harness: "pi" } });
 });
 
-it("offers an agent only the harnesses the package's own roster starts, and an ordinary team every one", async () => {
+it.each([true, false])("offers an agent only the harnesses its package's roster starts, and an ordinary team every one: %s", async (own) => {
   roster = selectorRoster([CODEX, openRouterAgent("aider")]);
+  if (!own) ordinary();
   await show();
   await edit("lead");
   await userEvent.click(screen.getByRole("button", { name: "Change harness or model" }));
-  expect(options("Harness").join()).toMatch(/aider/i);
-
-  await toggle();
-  await waitFor(() => expect(options("Harness").join()).not.toMatch(/aider/i));
   expect(options("Harness").join()).toMatch(/codex/i);
+  expect(/aider/i.test(options("Harness").join())).toBe(!own);
 });
 
 const effort = () => screen.queryByLabelText("codex reasoning effort");
@@ -249,7 +237,6 @@ const startButton = () => screen.getByRole("button", { name: "▸ Run start.sh" 
 it("keeps the package's effort for an agent left on its CLI until one is picked", async () => {
   roster = selectorRoster([tiered(["low", "high"])]);
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
   expect(effort()).toHaveDisplayValue("Task default (high)");
@@ -274,7 +261,6 @@ it.each([
   roster = selectorRoster([tiered(["low", "high"])]);
   lead(seat, { cli: "codex", harnesses: ["codex"] });
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   // The site admits any agent on the package's own login, so nothing is asked for yet.
   expect(await screen.findByRole("combobox", { name: "codex route" })).toHaveDisplayValue("Task default");
@@ -298,7 +284,6 @@ it.each([
 it("asks no effort of a model that lists none, whatever the package names", async () => {
   roster = selectorRoster([tiered([])]);
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
   await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveTextContent("work key"));
@@ -311,7 +296,6 @@ it("waits with the ordinary words while an agent with a login has no model", asy
   const other = { ...listed, models: [{ ...listed.models[0]!, providerModelId: "gpt-7", efforts: [] }] };
   roster = selectorRoster([{ ...row, credentialChoices: [row.credentialChoices![0]!, { ...row.credentialChoices![1]!, kind: "api_proxy", modelCatalog: other }] }]);
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
   expect(screen.getByRole("combobox", { name: "codex model" })).toHaveDisplayValue("choose a model…");
@@ -342,7 +326,6 @@ it.each([
     credentialChoices: [row.credentialChoices![0]!, { ...row.credentialChoices![1]!, kind }] }]);
   lead({ reasoning: "max", ...("seat" in more ? more.seat as object : {}) }, { cli: "codex", harnesses: ["codex"] });
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
   if (screen.getByRole("combobox", { name: "codex model" }).textContent?.includes("choose a model"))
@@ -363,7 +346,6 @@ it("says a level picked earlier does not fit a proxy's model that lists none, an
   roster = selectorRoster([{ ...row, launchOptions: [{ ...option!, catalogField: undefined }],
     credentialChoices: [row.credentialChoices![0]!, { ...row.credentialChoices![1]!, kind: "api_proxy" }] }]);
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   await userEvent.selectOptions(effort()!, "low");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
@@ -378,7 +360,6 @@ it("judges the effort a person picked, not the package's in its place", async ()
   roster = selectorRoster([tiered(["low", "high"])]);
   lead({ reasoning: "low" });
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
   roster = selectorRoster([tiered(["low"])]);
@@ -391,7 +372,6 @@ it("judges the same pick by each agent's own package", async () => {
   roster = selectorRoster([tiered(["low", "high"])]);
   lead({}, { cli: "codex", harnesses: ["codex"], reasoning: "ultra" });
   await show();
-  await toggle();
   for (const name of ["lead", "worker"]) {
     await replaceAgent(name, "codex");
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
@@ -404,7 +384,6 @@ it("leaves Start to the site where the page could not read the login's models", 
   const row = tiered(["low", "high"]);
   roster = selectorRoster([row]);
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
   const unread = { ...row.modelCatalog, freshness: "unavailable" as const, reason: "provider_timeout" as const };
@@ -419,7 +398,6 @@ it("waits for a model where a login's harness lists none, as the site takes no l
   const choices = CODEX.credentialChoices!.map((choice) => ({ ...choice, modelCatalog: none }));
   roster = selectorRoster([{ ...CODEX, modelCatalog: none, gatewayModels: undefined, credentialChoices: choices, launchOptions: [] }]);
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   expect(startButton()).toBeEnabled();
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), KEY);
@@ -429,7 +407,6 @@ it("waits for a model where a login's harness lists none, as the site takes no l
 
 it("claims no effort for a picked agent whose effort was left to the package", async () => {
   await show();
-  await toggle();
   await replaceAgent("lead", "codex");
   await waitFor(() => expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("high"));
   expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("default effort");
@@ -437,40 +414,16 @@ it("claims no effort for a picked agent whose effort was left to the package", a
 
 it("offers an agent kept on its own CLI only the logins that can go to that CLI", async () => {
   await show();
-  await toggle();
   await edit("worker");
   expect(options("Credential")).toEqual(["Task default", expect.stringContaining("claude token")]);
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "Credential" }), TOKEN);
   expect((await run()).teamSeats).toEqual({ worker: { credentialId: TOKEN } });
 });
 
-it("carries over what was picked before the option went on, without what start.sh cannot take", async () => {
-  await show();
-  await replaceAgent("lead", "codex");
-  await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveTextContent("codex sign-in"));
-  await toggle();
-  expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("codex sign-in");
-  expect((await run()).teamSeats).toEqual({ lead: { harness: "codex", providerModelId: "gpt-5" } });
-});
-
-it("keeps what start.sh cannot take for the ordinary run when another agent is edited", async () => {
-  await show();
-  await replaceAgent("worker", "codex");
-  await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex route" }), "owner_keys:openrouter");
-  const picked = screen.getByLabelText("Configure worker").textContent;
-  await toggle();
-  await replaceAgent("lead", "codex");
-  expect((await run()).teamSeats).toEqual({ lead: { harness: "codex", providerModelId: "gpt-5" } });
-  await toggle();
-  expect(screen.getByLabelText("Configure worker")).toHaveTextContent(picked!);
-  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("codex");
-});
-
 it("still starts a package whose team the panel cannot read", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/start-env")
     ? Response.json(OFFER) : Response.json({ detail: "a hosted team cannot use members.0.image" }, { status: 409 })));
   render(<Page />, { wrapper: liveWrapper().Wrapper });
-  await toggle();
   await screen.findByRole("button", { name: "Retry team setup" });
   await userEvent.type(screen.getByLabelText("REWARDKIT_JUDGE value"), "codex");
   expect(await run()).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: { REWARDKIT_JUDGE: { value: "codex" } } });
@@ -478,7 +431,6 @@ it("still starts a package whose team the panel cannot read", async () => {
 
 it("leaves a judge its package's login until one its grader can reach is picked", async () => {
   await show();
-  await toggle();
   const picker = screen.getByRole("combobox", { name: "judge" });
   // Self-hosted and DeepSeek judges run only through our own gateway.
   expect(options("judge")).toEqual(["Task default", "Judge claude-code", "Judge codex", "Judge openrouter"]);
@@ -496,7 +448,6 @@ it("leaves a judge its package's login until one its grader can reach is picked"
 
 it("names a judge by its provider's own route, never our gateway's", async () => {
   await show();
-  await toggle();
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge" }), "openrouter");
   expect(screen.getByRole("button", { name: "▸ Run start.sh" })).toBeDisabled();
   await userEvent.selectOptions(screen.getByRole("combobox", { name: /^judge model/ }), "m1");

@@ -243,12 +243,11 @@ async def test_a_launcher_team_task_names_what_the_site_will_not_do(tmp_path) ->
     lines = await _sheet(_local_grader(tmp_path))
 
     (launcher,) = _under(lines, "Launcher")
-    assert launcher.text.startswith("An ordinary launch does not run `start.sh`.")
-    assert "environment/docker-compose.yaml" in launcher.fix
-    assert "[environment.healthcheck]" in launcher.fix
+    assert launcher.text.startswith("A launch runs this version's own `start.sh`")
+    assert launcher.fix is None
     (before,) = _under(lines, "Before the agents")
     assert before.text == "No start-up step is set ([environment.healthcheck])."
-    assert "`start.sh`" in before.fix and "[environment.healthcheck]" in before.fix
+    assert before.fix is None
     (refusal,) = [line for line in _under(lines, "Images") if line.fix]
     assert refusal.text.startswith(LEGACY) and "grader-env:0.4.8" in refusal.text
     assert "by digest" in refusal.fix and "grader-env:0.4.8" in refusal.fix

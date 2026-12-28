@@ -241,6 +241,8 @@ def _read(root: TaskPath, *, uploader_id: str | None = None) -> _Files:
         config = TaskConfig.model_validate(raw)
     except ValueError as exc:
         lines = [_line(CONTAINERS, "Harbor cannot read task.toml.", _where(exc))]
+        if launcher:
+            lines.append(_line(**launcher_line({})))
         return _Files(lines, [], [], None)
     services = _services(root)
     images, local_images, sources = _images(root, config)
