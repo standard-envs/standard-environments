@@ -149,13 +149,16 @@ async def _create_identity(
         sa.cast(sa.literal(Role.CONTRIBUTOR, User.role.type), User.role.type),
         sa.true(),
         sa.literal(email, sa.Text()),
+        sa.true(),
     )
     if session_revoked is not None:
         values = values.where(~session_revoked)
     user = (
         await session.execute(
             sa.insert(User)
-            .from_select(["user_id", "role", "is_active", "email"], values)
+            .from_select(
+                ["user_id", "role", "is_active", "email", "onboarding_pending"], values
+            )
             .returning(User)
         )
     ).scalar_one_or_none()
@@ -173,7 +176,7 @@ async def _create_identity(
     )
     await session.flush()
     await ensure_personal_organization(session, user.user_id)
-    await ensure_account_profile(session, user.user_id)
+    await ensure_account_profile(session, user.user_id, onboarding_pending=True)
     return user
 
 

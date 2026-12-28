@@ -8,6 +8,7 @@ import {
   fetchProfile,
   PROFILE_FIELDS,
   writeProfile,
+  type OnboardingDraft,
   type Profile,
   type ProfileDraft,
 } from "./profile-client";
@@ -40,11 +41,14 @@ function profileFromZero(row: ZeroViewerProfile, owner: ProfileOwner): Profile {
     email: owner.email ?? null,
     role: owner.role,
     profileComplete: row.profileComplete,
+    onboardingPending: row.onboardingPending,
+    building: row.building,
+    heardAbout: row.heardAbout,
   };
 }
 
-/** The profile fields a save writes: the form's five and the completion flag the API derives. */
-const PROFILE_WRITE_FIELDS = [...PROFILE_FIELDS.map(/** The form field's key. */ (field) => field.key), "profileComplete"] as const;
+/** A skipped response changes only onboardingPending when the names were prefilled. */
+const PROFILE_WRITE_FIELDS = [...PROFILE_FIELDS.map(/** The form field's key. */ (field) => field.key), "profileComplete", "onboardingPending", "building", "heardAbout"] as const;
 
 /** Whether two profile-shaped values agree on every field a save writes. */
 function sameProfileFields(
@@ -84,10 +88,11 @@ export function useProfile(userId: string, owner: ProfileOwner) {
   return { ...rest, ...(expired ? rest : zeroQueryStatus(fromZero, rest, zero === ZERO_PENDING)), data };
 }
 
+/** Save either form and hold its answer until the replica acknowledges it. */
 export function useWriteProfile(userId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: /** Save through REST; the replica row follows from its commit. */ (draft: ProfileDraft) => writeProfile(draft),
+    mutationFn: /** Save through REST; the replica row follows from its commit. */ (draft: ProfileDraft | OnboardingDraft) => writeProfile(draft),
     onMutate: /** The request's start order, so a late answer cannot win. */ () => ({ sequence: nextWriteSequence() }),
     onSuccess: /** Keep the save answer until its commit reaches the replica. */ async (profile: Profile, _draft, context) => {
       // A REST read still in flight may predate the save; cancelled, it cannot land over it.

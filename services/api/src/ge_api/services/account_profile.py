@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.identity import AccountProfileRow
-from ge_api.profile_schemas import profile_complete
+from ge_api.profile_schemas import OnboardingAnswers, profile_complete
 
 
 #: A column a write does not name, so the projection keeps its stored value.
@@ -17,14 +17,6 @@ class _Unset:
 
 
 _UNSET = _Unset()
-#: The profile columns the projection carries; `profile_complete` is derived from three.
-_PROFILE_COLUMNS = (
-    "first_name",
-    "last_name",
-    "github_username",
-    "linkedin_url",
-    "website_url",
-)
 
 
 def account_profile_values(
@@ -69,11 +61,9 @@ async def write_account_profile(
     linkedin_url: str | None | _Unset = _UNSET,
     website_url: str | None | _Unset = _UNSET,
     record_gateway_calls: bool | _Unset = _UNSET,
+    onboarding: OnboardingAnswers | None = None,
 ) -> None:
-    """Upsert the owner's projection row in the caller's transaction; the one writer.
-
-    Names only the columns it changes; `ensure_account_profile` inserts the empty row.
-    """
+    """Project the named changes in the same transaction as the account write."""
     values = account_profile_values(
         first_name=first_name,
         last_name=last_name,
@@ -81,16 +71,14 @@ async def write_account_profile(
         linkedin_url=linkedin_url,
         website_url=website_url,
     )
+    if onboarding is not None:
+        values.update(onboarding.model_dump(), onboarding_pending=False)
     if record_gateway_calls is not _UNSET:
         values["record_gateway_calls"] = record_gateway_calls
     if not values:
         return
-    insert_values: dict[str, object] = {"user_id": user_id}
-    for key in _PROFILE_COLUMNS:
-        insert_values[key] = values.get(key)
-    insert_values["profile_complete"] = values.get("profile_complete", False)
-    insert_values["record_gateway_calls"] = values.get("record_gateway_calls", True)
-    statement = pg_insert(AccountProfileRow).values(**insert_values)
+    insert_values = {"profile_complete": False, "record_gateway_calls": True, **values}
+    statement = pg_insert(AccountProfileRow).values(user_id=user_id, **insert_values)
     await session.execute(
         statement.on_conflict_do_update(
             index_elements=[AccountProfileRow.user_id],
@@ -99,10 +87,13 @@ async def write_account_profile(
     )
 
 
-async def ensure_account_profile(session: AsyncSession, user_id: str) -> None:
-    """Insert the owner's empty projection row, if it has none yet."""
+async def ensure_account_profile(
+    session: AsyncSession, user_id: str, *, onboarding_pending: bool = False
+) -> None:
+    """Create the owner row once, marking new sign-ins for the questions."""
+    statement = pg_insert(AccountProfileRow).values(user_id=user_id)
+    if onboarding_pending:
+        statement = statement.values(onboarding_pending=True)
     await session.execute(
-        pg_insert(AccountProfileRow)
-        .values(user_id=user_id)
-        .on_conflict_do_nothing(index_elements=[AccountProfileRow.user_id])
+        statement.on_conflict_do_nothing(index_elements=[AccountProfileRow.user_id])
     )

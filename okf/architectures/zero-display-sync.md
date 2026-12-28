@@ -149,9 +149,10 @@ keyed queries that take no argument and filter on the token's account:
 `viewer.profile`, `apiKeys.own` (which includes nullable `workflow_id` since 2026-12-22,
 STA-1138) and `repoSources.own`. The profile row is
 `account_profile_rows`, written by `write_account_profile` in the same transaction as
-the user write (names, links, `profile_complete` from the API's own rule and the
-record switch; no email, hash or token), and the page's email comes from the verified
-WorkOS session. Since 2026-12-01 (STA-145) an application writer owns that
+the user write. It carries names, links, the API's `profile_complete` flag, the
+record switch and the [first sign-in questions](../adrs/adr-0115-new-user-onboarding-questions.md)
+(`building`, `heard_about` and `onboarding_pending`). Email, hashes and tokens stay
+out of this row. The page's email comes from the verified WorkOS session. Since 2026-12-01 (STA-145) an application writer owns that
 row and all its callers use it. Since 2026-12-01 (STA-150) the database trigger and its two SQL
 functions are gone (revision `e5b8c2a7d419`; the writer it relies on shipped in #3096,
 deployed 2026-12-01 16:40 UTC); its downgrade recreates them as the creating revision

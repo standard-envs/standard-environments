@@ -16,6 +16,8 @@ const accountProfile = table('accountProfile').from('account_profile_rows').colu
   userId: string().from('user_id'), firstName: string().from('first_name').optional(),
   lastName: string().from('last_name').optional(), githubUsername: string().from('github_username').optional(),
   linkedinUrl: string().from('linkedin_url').optional(), websiteUrl: string().from('website_url').optional(),
+  building: string().optional(), heardAbout: string().from('heard_about').optional(),
+  onboardingPending: boolean().from('onboarding_pending').optional(),
   profileComplete: boolean().from('profile_complete'), recordGatewayCalls: boolean().from('record_gateway_calls'),
 }).primaryKey('userId');
 // Owner-only Activity counts and uncontended deltas; per-row launch sources stay out of Zero.

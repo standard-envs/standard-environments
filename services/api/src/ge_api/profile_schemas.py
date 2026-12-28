@@ -75,14 +75,30 @@ def normalize_profile_name(value: str | None) -> str:
     return name
 
 
+class OnboardingAnswers(BaseModel):
+    """An explicit first submission, including a pair of skipped questions."""
+
+    building: str | None = None
+    heard_about: str | None = None
+
+    @field_validator("building", "heard_about")
+    @classmethod
+    def _answer(cls, value: str | None) -> str | None:
+        """Trim answers and reject null bytes that PostgreSQL text cannot store."""
+        if value and "\x00" in value:
+            raise _refuse("An answer cannot contain a null character")
+        return _typed(value)
+
+
 class ProfileWrite(BaseModel):
-    """Required names and optional links an account saves in its profile."""
+    """Required names with either the sign-up answers or the usual profile links."""
 
     first_name: str
     last_name: str
     github_username: str | None = None
     linkedin_url: str | None = None
     website_url: str | None = None
+    onboarding: OnboardingAnswers | None = None
 
     @field_validator("first_name", "last_name")
     @classmethod
@@ -155,6 +171,9 @@ class ProfileRead(BaseModel):
     github_username: str | None
     linkedin_url: str | None
     website_url: str | None
+    building: str | None
+    heard_about: str | None
+    onboarding_pending: bool | None
     display_name: str | None
     email: str | None
     role: Role
