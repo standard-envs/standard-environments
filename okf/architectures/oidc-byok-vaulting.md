@@ -454,8 +454,7 @@ add form explains when a task can use the token.
 
 On Docker, GKE and GCP Batch, the worker checks required names left after
 launcher overrides against the [raw judge rule](../adrs/adr-0066-grader-credential-boundary.md).
-A refusal stops the launch before the token read or usage stamp. A stored
-task’s Start Sheet checks the same rule before suggesting a saved token.
+A refusal stops the launch before the token read or usage stamp.
 
 `resolve_task_secrets` reads the submitter's live, runnable rows of the registry's
 kinds and picks the default or the only one (`task_secret_choice`, which reads no

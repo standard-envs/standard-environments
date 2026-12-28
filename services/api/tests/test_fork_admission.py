@@ -1337,6 +1337,7 @@ async def test_same_version_update_preserves_restricted_catchup(
     refused: bool,
 ) -> None:
     """Keep restricted sources and prevent new private inputs on published copies."""
+    from ge_api.services import canonical_task_counts
     from ge_api.services import fork_updates as updates
 
     fork = _task(
@@ -1364,12 +1365,15 @@ async def test_same_version_update_preserves_restricted_catchup(
         fork.task_id, 3, updates._source_snapshot(sources), bundle, True, differs
     )
     session = AsyncMock(spec=AsyncSession)
+    lock_keys = AsyncMock()
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_keys)
     # Publication may change after preparation and before the locked reload.
     if audience == "published":
         fork.visibility = TaskVisibility.PUBLIC_FORK
 
     def lookup(statement: Any) -> str | bool | None:
         """Match the exact catch-up lookup or the independent public grants."""
+        lock_keys.assert_awaited_once_with(session, keys=[fork.task_id])
         sql = str(statement)
         if "fork_catchups" in sql:
             return {"previous": base.digest, "same": target.digest}.get(prior)
@@ -1408,6 +1412,7 @@ async def test_same_version_update_preserves_restricted_catchup(
         if differs:
             assert fork.archive_digest == bundle.stored.digest
             follow.assert_awaited_once()
+    lock_keys.assert_awaited_once_with(session, keys=[fork.task_id])
     if audience != "private" and not differs:
         can_publish.assert_awaited_once_with(
             session,

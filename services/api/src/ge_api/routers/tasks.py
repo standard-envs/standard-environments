@@ -645,9 +645,7 @@ async def get_task_start_sheet(
         ) from exc
     # A task page's own slots: a very large task takes seconds of processor time.
     async with _projection_semaphore():
-        lines = await stored_start_sheet(
-            session, principal.user_id, storage, digest, task_id
-        )
+        lines = await stored_start_sheet(session, principal.user_id, storage, digest)
     return StartSheetRead(lines=lines)
 
 

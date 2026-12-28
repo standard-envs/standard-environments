@@ -11,22 +11,16 @@ import logging
 import tarfile
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
-from uuid import uuid4
 
 import httpx
 import pytest
 from fastapi import FastAPI, HTTPException, Request
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import deps
-from ge_api.db.tables import Task
 from ge_api.routers import bundles
 from ge_api.services import start_sheet
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.review import ReviewState
-from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
 PINNED = "python:3.13-slim@sha256:" + "a" * 64
@@ -507,19 +501,9 @@ async def test_saved_and_missing_are_the_readers_own(
 
     async def keys(user_id: str) -> list:
         """The Keys lines the task page gets for one reader."""
-        task = Task(
-            task_id=uuid4(),
-            contributor_id="author",
-            state=ReviewState.ACCEPTED,
-            visibility=TaskVisibility.SHARED,
-            archive_digest=digest,
-        )
-        session = AsyncMock(spec=AsyncSession)
-        session.get.return_value = task
-        principal = Principal(user_id=user_id, role=Role.CONTRIBUTOR)
-        read = await tasks.get_task_start_sheet(
-            principal, session, storage, task.task_id
-        )
+        session = SimpleNamespace(close=_nothing)
+        principal = SimpleNamespace(user_id=user_id)
+        read = await tasks.get_task_start_sheet(principal, session, storage, "t1")
         return _under(read.lines, "Keys")
 
     (mine,) = await keys("author")
@@ -939,9 +923,7 @@ async def test_unsent_files_get_the_sheet_and_leave_nothing(
     lines = response.json()["lines"]
     storage = LocalFileStorage(tmp_path / "store")
     digest = (await storage.put_dir_layered(task)).digest
-    stored = await start_sheet.stored_start_sheet(
-        AsyncMock(spec=AsyncSession), "author", storage, digest, uuid4()
-    )
+    stored = await start_sheet.stored_start_sheet(object(), "author", storage, digest)
     assert lines == [line.model_dump() for line in stored]
     assert lines[0]["text"].startswith("main: image plain-env:0.1.0")
     assert MARKER not in caplog.text and "plain-env" not in caplog.text
@@ -1036,7 +1018,7 @@ async def test_the_upload_answer_carries_the_sheet_of_what_was_sent(
         bundles, "ValidityGateRead", SimpleNamespace(model_validate=lambda _: None)
     )
     result = SimpleNamespace(
-        task=SimpleNamespace(task_id=uuid4(), archive_digest="sha256:" + "0" * 64),
+        task=SimpleNamespace(archive_digest="sha256:" + "0" * 64),
         digest="sha256:" + "1" * 64,
         archive_digest=digest,
         size_bytes=1,
@@ -1072,97 +1054,3 @@ async def test_a_task_the_reader_cannot_see_has_no_sheet(monkeypatch) -> None:
         )
 
     assert refused.value.status_code == 404
-
-
-@pytest.mark.parametrize("section", ["environment", "verifier"])
-async def test_sheet_does_not_offer_saved_tokens_on_foreign_forks(
-    tmp_path, catalog, monkeypatch, section
-) -> None:
-    """A reader with a saved token sees the review requirement on their private copy."""
-    from ge_api.routers import tasks
-
-    toml = _plain(tmp_path / "task") / "task.toml"
-    toml.write_text(toml.read_text() + f'[{section}.env]\nTOKEN = "${{HF_TOKEN}}"\n')
-    storage = LocalFileStorage(tmp_path / "store")
-    digest = (await storage.put_dir_layered(toml.parent)).digest
-    catalog.saved["writer"] = [_token()]
-    monkeypatch.setattr(
-        tasks, "read_visible_task_digest", AsyncMock(return_value=digest)
-    )
-    task = Task(
-        task_id=uuid4(),
-        contributor_id="writer",
-        state=ReviewState.DRAFT,
-        visibility=TaskVisibility.PRIVATE,
-        archive_digest=digest,
-        forked_from_digest="sha256:" + "c" * 64,
-    )
-    parent = SimpleNamespace(
-        digest=task.forked_from_digest,
-        contributor_id="other",
-        state="draft",
-        visibility="public_fork",
-        parent_digest="sha256:" + "d" * 64,
-    )
-    session = AsyncMock(spec=AsyncSession)
-    session.get.return_value = task
-    session.execute.return_value = SimpleNamespace(all=lambda: [parent])
-    writer = Principal(user_id="writer", role=Role.CONTRIBUTOR)
-    read = await tasks.get_task_start_sheet(writer, session, storage, task.task_id)
-    (key,) = _under(read.lines, "Keys")
-    assert key.text.startswith("Missing: HF_TOKEN")
-    assert "unreviewed" in key.fix
-
-
-@pytest.mark.parametrize(
-    ("name", "org", "parent_state"),
-    [
-        ("plain", "author", "draft"),
-        ("acme/plain", "acme", "draft"),
-        ("plain", "author", "accepted"),
-        ("plain", "author", None),
-    ],
-)
-async def test_unsent_sheet_checks_the_parent_of_the_uploaders_next_version(
-    tmp_path, monkeypatch, name, org, parent_state
-) -> None:
-    """A new upload inherits the latest parent on the reader's own task line."""
-    toml = (_plain(tmp_path) / "task.toml").read_text().replace("acme/plain", name)
-    toml += '[environment.env]\nTOKEN = "${HF_TOKEN}"\n'
-
-    async def body():
-        """Stream the preview as the CLI does."""
-        yield _tar({"task.toml": toml, "tests/Dockerfile": "FROM plain-env:0.1.0\n"})
-
-    credentials = AsyncMock(return_value=[_token()])
-    monkeypatch.setattr(start_sheet, "list_credentials", credentials)
-    session = AsyncMock(spec=AsyncSession)
-    parent = SimpleNamespace(
-        digest="sha256:" + "c" * 64,
-        contributor_id="other",
-        state=parent_state,
-        visibility="public_fork",
-        parent_digest="sha256:" + "d" * 64,
-    )
-    session.scalar.return_value = parent.digest if parent_state else None
-    session.execute.return_value = SimpleNamespace(all=lambda: [parent])
-    lines, _ = await start_sheet.unsent_sheet(session, "author", body())
-    (key,) = _under(lines, "Keys")
-    if parent_state == "draft":
-        assert key.text.startswith("Missing: HF_TOKEN")
-        assert key.fix == start_sheet.TASK_SECRET_REFUSAL
-        credentials.assert_not_awaited()
-    else:
-        assert key.text == "Saved, filled from your Credentials: HF_TOKEN."
-        credentials.assert_awaited_once_with(session, user_id="author")
-    session.scalar.assert_awaited_once()
-    query = session.scalar.await_args.args[0]
-    sql = str(query.compile(compile_kwargs={"literal_binds": True}))
-    assert f"tasks.org = '{org}'" in sql
-    assert "tasks.name = 'plain'" in sql
-    assert "tasks.contributor_id = 'author'" in sql
-    assert "ORDER BY tasks.version DESC" in sql and "LIMIT 1" in sql
-    if parent_state:
-        assert session.execute.await_args.args[1]["start_digests"] == [parent.digest]
-    else:
-        session.execute.assert_not_awaited()

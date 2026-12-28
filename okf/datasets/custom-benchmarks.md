@@ -1467,6 +1467,9 @@ digest ignores file modes, so a draft that only changed a mode would have been d
 every conflict kept the fork's copy), the save writes no version.
 Before changing the manifest, following a draft or recording a catch-up,
 `_check_in_place_update` checks the locked version's current audience.
+After `_sources` locks the relevant benchmarks, Update locks the fork's evidence
+key with `lock_task_writes` before reading that audience. Membership changes,
+benchmark publication and run returns take the same key.
 For a `public_fork` or a version covered by `public_task()` (a Library task,
 an accepted listed task, a returned fork or an approved member of a live published
 benchmark), Update returns 409 if any file or directory entry would change, even for an admin.

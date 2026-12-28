@@ -827,6 +827,11 @@ async def _check_in_place_update(
     differs: bool,
 ) -> None:
     """Check the locked version's audience before changing files or update sources."""
+    from ge_api.services.canonical_task_counts import lock_task_writes
+
+    # Membership and run returns can take a key share on the locked task. Take their
+    # evidence key after _sources locks benchmarks and before reading the audience.
+    await lock_task_writes(session, keys=[fork.task_id])
     if fork.visibility is TaskVisibility.PUBLIC_FORK or await session.scalar(
         sa.select(public_task()).where(Task.task_id == fork.task_id)
     ):
