@@ -91,30 +91,30 @@ function ConfiguredEvalsList({ userId }: { userId: string }) {
   } else if (list.data) {
     content = (
       <>
-          {list.isError && !list.isFetchNextPageError ? (
-            <Failure text="Could not refresh your evals." onRetry={retry} />
-          ) : null}
-          {evals.length > 0 ? (
-            <ul aria-label="Evals" className="surface-card divide-y divide-border-soft px-4">
-              {evals.map((record) => (
-                <EvalRow key={record.id} record={record} />
-              ))}
-            </ul>
-          ) : (
-            <p className="font-mono text-[11px] text-faint">No evals yet.</p>
-          )}
-          {/* Retry reads the list again from the top, so a page never asks after an eval that is gone. */}
-          {list.isFetchNextPageError ? <Failure text="Could not load more evals." onRetry={retry} /> : null}
-          {list.hasNextPage ? (
-            <button
-              type="button"
-              className="button-secondary justify-self-start"
-              disabled={list.isFetchingNextPage}
-              onClick={() => void list.fetchNextPage()}
-            >
-              Show more
-            </button>
-          ) : null}
+        {list.isError && !list.isFetchNextPageError ? (
+          <Failure text="Could not refresh your evals." onRetry={retry} />
+        ) : null}
+        {evals.length > 0 ? (
+          <ul aria-label="Evals" className="surface-card divide-y divide-border-soft px-4">
+            {evals.map((record) => (
+              <EvalRow key={record.id} record={record} />
+            ))}
+          </ul>
+        ) : (
+          <p className="font-mono text-[11px] text-faint">No evals yet.</p>
+        )}
+        {/* Retry reads the list again from the top, so a page never asks after an eval that is gone. */}
+        {list.isFetchNextPageError ? <Failure text="Could not load more evals." onRetry={retry} /> : null}
+        {list.hasNextPage ? (
+          <button
+            type="button"
+            className="button-secondary justify-self-start"
+            disabled={list.isFetchingNextPage}
+            onClick={() => void list.fetchNextPage()}
+          >
+            Show more
+          </button>
+        ) : null}
       </>
     );
   }

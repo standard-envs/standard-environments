@@ -100,7 +100,7 @@ function RefinementList({ viewer }: { viewer: string }) {
   );
 }
 
-/** Show a refused, unconfigured or failed read in place of its results. */
+/** Show a refused or failed read in place of its results. */
 function ListNotice({ error, retry }: { error: Error; retry: () => void }) {
   const status = error instanceof DatasetRequestError ? error.status : undefined;
   if (status === 401 || status === 403) {
