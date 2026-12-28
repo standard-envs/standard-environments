@@ -709,11 +709,11 @@ async def test_no_job_works_on_the_collected_sessions_not_even_an_admins(
 
 
 async def test_an_admission_holds_its_workflow_against_a_deletion() -> None:
-    """The deletion keeps the row, so a job's foreign key no longer notices it."""
+    """FOR SHARE serializes with workflow and lane deletion (FOR NO KEY UPDATE)."""
     session = AsyncMock()
     await refinement_jobs._check_owned(session, WORKFLOW, OWNER)
     (read,) = session.scalar.await_args.args
-    assert str(read.compile(dialect=postgresql.dialect())).endswith("FOR KEY SHARE")
+    assert str(read.compile(dialect=postgresql.dialect())).endswith("FOR SHARE")
 
 
 SECOND_JOB = _asked(job_id=str(SECOND), key_sha256=_sha256(OTHER_KEY))
@@ -1380,3 +1380,58 @@ async def test_the_service_may_finish_a_dead_job_and_the_first_end_stands(store,
         FIRST: NOW + timedelta(minutes=5),
         SECOND: None,
     }
+
+
+async def test_admit_job_refuses_open_lane_removal_for_job_or_run_lane(
+    store, call
+) -> None:
+    """Admitting a job on a deleting lane (or reading a run on one) returns 409."""
+    from ge_api.db.tables import DataRemoval, TraceRun
+
+    store.rows.extend(
+        [
+            DataRemoval(
+                removal_id=UUID(int=99),
+                scope="lane",
+                owner_id=OWNER,
+                workflow_id=WORKFLOW,
+                lane="mac",
+                remove_at=NOW,
+                attempts=0,
+                created_at=NOW,
+            ),
+            TraceRun(
+                run_id=UUID(int=88),
+                workflow_id=WORKFLOW,
+                lane="mac",
+                name="Run 1",
+                folder="run-1",
+                started_at=NOW,
+                last_event_at=NOW,
+                ended_at=NOW,
+            ),
+        ]
+    )
+    lane_job = await call("/jobs", _asked(lane="mac"))
+    assert _code(lane_job) == (409, "lane_deleting")
+    run_job = await call(
+        "/jobs",
+        _asked(
+            job_id=str(SECOND),
+            key_sha256=_sha256(OTHER_KEY),
+            lane="",
+            run={"lane": "mac", "folder": "run-1"},
+        ),
+    )
+    assert _code(run_job) == (409, "lane_deleting")
+    # Lane-less Master jobs also block while any lane of the workflow is deleting.
+    master_job = await call(
+        "/jobs",
+        _asked(
+            job_id=str(UUID(int=300)),
+            key_sha256=_sha256(OTHER_KEY),
+            lane="",
+            run=None,
+        ),
+    )
+    assert _code(master_job) == (409, "lane_deleting")

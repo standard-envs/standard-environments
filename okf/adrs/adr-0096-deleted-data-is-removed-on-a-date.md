@@ -22,6 +22,7 @@ related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0093-workflow-run-ended-event.md"
   - "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  - "okf/adrs/adr-0108-workflow-lane-deletion.md"
   - "okf/architectures/trace-data.md"
   - "okf/runbooks/refinement-service.md"
   - "okf/runbooks/workos-identity-lifecycle.md"
@@ -57,10 +58,11 @@ running job is still writing. A person may also want a copy of their data before
 | The files of its uploaded traces | at the first content-store sweep after that, which an operator runs |
 
 1. **Kept for 30 days.** The number is `KEPT_DAYS` in `services/data_removals.py`, once.
-2. **One row for each removal.** `data_removals` holds the owner, the workflow (empty for an
-   account), its name, the date and how far it came. It has no foreign key: it is still
-   needed when the workflow and the account are gone. A workflow's row is written in the
-   transaction that deletes it.
+2. **One row for each removal.** `data_removals` holds `scope` (`account`, `workflow`, or
+   `lane` per [ADR-0108](adr-0108-workflow-lane-deletion.md)), the owner, the workflow (empty
+   for an account), optional `lane`, its name, the date and how far it came. It has no foreign
+   key: it is still needed when the workflow and the account are gone. A workflow's row is
+   written in the transaction that deletes it.
 3. **It is shut at once.** In that same transaction the keys made for the workflow are
    revoked, its shares and saved database connections deleted, and its `owner_id` moves to
    `former_owner_id`. Whatever asks for the owner then refuses it, to the people it was

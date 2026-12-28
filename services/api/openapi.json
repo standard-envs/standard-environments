@@ -55829,6 +55829,9 @@
           "404": {
             "description": "Workflow not found, or refinement is not set up"
           },
+          "409": {
+            "description": "The targeted lane is currently being deleted"
+          },
           "422": {
             "description": "The database could not be reached this way"
           },
@@ -56651,20 +56654,20 @@
         "parameters": [
           {
             "in": "path",
-            "name": "round_id",
-            "required": true,
-            "schema": {
-              "title": "Round Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
             "name": "workflow_id",
             "required": true,
             "schema": {
               "format": "uuid",
               "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "round_id",
+            "required": true,
+            "schema": {
+              "title": "Round Id",
               "type": "string"
             }
           }
@@ -70673,6 +70676,56 @@
       }
     },
     "/workflows/{workflow_id}/lanes": {
+      "delete": {
+        "description": "Delete the lane's runs, saved config and, when configured, refinement state.",
+        "operationId": "deleteWorkflowLane",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": true,
+            "schema": {
+              "title": "Lane",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Delete one lane of the caller's workflow",
+        "tags": [
+          "workflows"
+        ]
+      },
       "get": {
         "description": "Every lane with a run, with the runs list's access rule and 404.",
         "operationId": "listWorkflowLanes",
@@ -70816,6 +70869,9 @@
           },
           "404": {
             "description": "Not the caller's workflow or repository"
+          },
+          "409": {
+            "description": "The targeted lane is currently being deleted"
           },
           "422": {
             "content": {

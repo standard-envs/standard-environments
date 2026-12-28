@@ -44,6 +44,8 @@ from ge_api.services.local_transfer import (
     paid_download,
 )
 from ge_api.services.refinement_claim import OwnedWorkflows
+from ge_api.services.refinement_roles import RefinementRefused
+from ge_api.services.refinement_service import UNAVAILABLE
 from ge_api.services.repo_sources import RepoSourceNotFound
 from ge_api.services.run_end_calls import (
     EventRefused,
@@ -61,13 +63,23 @@ from ge_api.services.trace_ingest import (
     RunEnd,
     SessionBatch,
 )
+from ge_api.services.trace_ingest import (
+    Lane as TraceLane,
+)
 from ge_api.services.trace_reads import (
     WorkflowLanesRead,
     WorkflowRunDetailRead,
     WorkflowRunsRead,
     WorkflowSessionRead,
 )
-from ge_api.services.traces import TraceNotFound, require_owned_folder
+from ge_api.services.traces import (
+    TraceNotFound,
+    TraceServiceUnavailable,
+    require_owned_folder,
+)
+from ge_api.services.traces import (
+    delete_workflow_lane as remove_workflow_lane,
+)
 from ge_api.services.transfer_metering import MeteredStreamingResponse
 from ge_api.services.trial_stream import (
     open_trial_stream_wakes,
@@ -410,7 +422,10 @@ async def _end(
     "/{workflow_id}/repository",
     response_model=WorkflowRepositoryRead,
     dependencies=[Depends(require_refinement)],
-    responses={404: {"description": "Not the caller's workflow or repository"}},
+    responses={
+        404: {"description": "Not the caller's workflow or repository"},
+        409: {"description": "The targeted lane is currently being deleted"},
+    },
     summary="Link the caller's workflow or lane to a connected repository and folder",
 )
 async def put_workflow_repository(
@@ -430,6 +445,8 @@ async def put_workflow_repository(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     except RepoSourceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    except RefinementRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     await session.commit()
     return link
 
@@ -509,6 +526,103 @@ async def list_workflow_lanes(
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
     return WorkflowLanesRead(lanes=lanes)
+
+
+def _service_lane_state(
+    document: dict[str, Any], workflow_id: UUID, lane: str
+) -> tuple[bool, list[str]]:
+    """Whether *document* holds *lane* and every hosted round ID targeting it."""
+    wf_id = str(workflow_id)
+    has_lane = any(
+        isinstance(item, dict)
+        and item.get("workflow") == wf_id
+        and item.get("name") == lane
+        for item in document.get("lanes") or []
+    ) or any(
+        isinstance(item, dict)
+        and item.get("workflow") == wf_id
+        and item.get("lane") == lane
+        for item in document.get("runs") or []
+    )
+    rounds: list[str] = []
+    for item in document.get("rounds") or []:
+        if not isinstance(item, dict) or item.get("workflow") != wf_id:
+            continue
+        matches = item.get("lane") == lane or any(
+            isinstance(src, dict) and src.get("lane") == lane
+            for src in item.get("sources") or []
+        )
+        if matches:
+            has_lane = True
+            if isinstance(item.get("id"), str):
+                rounds.append(item["id"])
+    return has_lane, rounds
+
+
+@router.delete(
+    "/{workflow_id}/lanes",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={
+        404: {"description": "Workflow not found"},
+        503: {"description": "Refinement is unavailable"},
+    },
+    summary="Delete one lane of the caller's workflow",
+)
+async def delete_workflow_lane(
+    workflow_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    config: ApiConfig,
+    refinement: Refinement,
+    lane: Annotated[TraceLane, Query()],
+) -> None:
+    """Delete the lane's runs, saved config and, when configured, refinement state."""
+    refinement_configured = bool(config.refinement_service_url)
+    service_has_lane: bool | None = False
+    affected_rounds: list[str] = []
+    if refinement_configured:
+        owned = await session.scalar(
+            sa.select(TraceFolder.folder_id).where(
+                TraceFolder.folder_id == workflow_id,
+                TraceFolder.owner_id == principal.user_id,
+            )
+        )
+        # Release the DB connection before querying the refinement service.
+        await session.commit()
+        if owned is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found")
+        try:
+            # Review, shown invalid: reading service state before inserting a removal
+            # prevents unbounded rows on nonexistent lanes; a concurrent create on one
+            # linearizes after delete, matching delete_trace_folder.
+            document = await refinement.read(
+                principal.user_id,
+                OwnedWorkflows(principal.user_id, (workflow_id,)),
+                f"/v1/workflows/{workflow_id}",
+            )
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_503_SERVICE_UNAVAILABLE:
+                raise
+            service_has_lane = None
+        else:
+            service_has_lane, affected_rounds = _service_lane_state(
+                document, workflow_id, lane
+            )
+    try:
+        await remove_workflow_lane(
+            session,
+            principal,
+            workflow_id,
+            lane,
+            refinement_configured=refinement_configured,
+            service_has_lane=service_has_lane,
+            affected_rounds=affected_rounds,
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    except TraceServiceUnavailable as exc:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE) from exc
+    await session.commit()
 
 
 @router.get(

@@ -22,7 +22,13 @@ from selected_reads_support import selected_rows
 
 import ge_api.main as main_module
 from ge_api import deps
-from ge_api.db.tables import RefinementRound, TraceFolder, TraceFolderShare, TraceRun
+from ge_api.db.tables import (
+    DataRemoval,
+    RefinementRound,
+    TraceFolder,
+    TraceFolderShare,
+    TraceRun,
+)
 from ge_api.routers import refinement
 from ge_api.services import refinement_service
 from ge_api.services.refinement_service import RefinementService
@@ -900,3 +906,232 @@ async def test_the_app_says_at_start_that_the_audience_is_missing(
     named = "GE_API_REFINEMENT_SERVICE_AUDIENCE is empty"
     assert caplog.text.count(named) == warned
     assert isinstance(app.state.refinement_service, RefinementService)
+
+
+async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
+    world: World,
+) -> None:
+    """Deleting lanes disappear immediately from workflow, card, and round reads."""
+    world.store.rows.extend(
+        [
+            DataRemoval(
+                removal_id=UUID(int=90),
+                scope="lane",
+                owner_id=OWNER.user_id,
+                workflow_id=WORKFLOW,
+                lane="mac",
+                remove_at=NOW,
+                attempts=0,
+                created_at=NOW,
+            ),
+            DataRemoval(
+                removal_id=UUID(int=91),
+                scope="lane",
+                owner_id=OWNER.user_id,
+                workflow_id=WORKFLOW,
+                lane="off-lane",
+                remove_at=NOW,
+                attempts=0,
+                created_at=NOW,
+            ),
+            DataRemoval(
+                removal_id=UUID(int=92),
+                scope="lane",
+                owner_id=OWNER.user_id,
+                workflow_id=WORKFLOW,
+                lane="orphan-lane",
+                remove_at=NOW,
+                attempts=0,
+                created_at=NOW,
+            ),
+        ]
+    )
+    wf_id = str(WORKFLOW)
+    workflow_doc = {
+        "workflows": [
+            {
+                "id": wf_id,
+                "status": "on",
+                "lanes": 3,
+                "lanes_on": 2,
+                "runs": 7,
+                "open": 3,
+                "active": [
+                    {"kind": "round", "lane": "mac", "phase": "plan"},
+                    {"kind": "round", "lane": "linux", "phase": "plan"},
+                ],
+                "review": [
+                    {"kind": "round", "lane": "mac"},
+                    {"kind": "round", "lane": "linux"},
+                ],
+                "group": {
+                    "number": 1,
+                    "done": [
+                        {"lane": "mac", "round": "r-mac"},
+                        {"lane": "linux", "round": "r-linux"},
+                    ],
+                    "review": [],
+                    "waiting": [],
+                    "failed": [],
+                    "missing": ["mac", "linux"],
+                },
+            }
+        ],
+        "lanes": [
+            {"workflow": wf_id, "name": "mac", "on": True, "runs": 2, "open": 1},
+            {"workflow": wf_id, "name": "off-lane", "on": False, "runs": 3, "open": 3},
+            {"workflow": wf_id, "name": "linux", "on": True, "runs": 1, "open": 2},
+        ],
+        "runs": [
+            {"workflow": wf_id, "lane": "mac", "name": "r1"},
+            {"workflow": wf_id, "lane": "orphan-lane", "name": "r-orphan"},
+            {"workflow": wf_id, "lane": "linux", "name": "r2"},
+        ],
+        "rounds": [
+            {
+                "id": "r-mac",
+                "workflow": wf_id,
+                "kind": "lane",
+                "lane": "mac",
+                "sources": [],
+            },
+            {
+                "id": "r-linux",
+                "workflow": wf_id,
+                "kind": "lane",
+                "lane": "linux",
+                "sources": [],
+            },
+            {
+                "id": "r-master",
+                "workflow": wf_id,
+                "kind": "master",
+                "lane": None,
+                "sources": [{"lane": "mac", "run": "f1", "round": "r-mac"}],
+            },
+        ],
+        "tracker": [
+            {"round": "r-mac", "role": "planner"},
+            {"round": "r-linux", "role": "planner"},
+            {"round": "r-master", "role": "planner"},
+        ],
+    }
+    world.answer = lambda _r: httpx.Response(200, json=workflow_doc)
+    one = (await world.get(OWNER, ONE)).json()
+    assert [lane["name"] for lane in one["lanes"]] == ["linux"]
+    assert [run["lane"] for run in one["runs"]] == ["linux"]
+    assert [r["id"] for r in one["rounds"]] == ["r-linux"]
+    assert [t["round"] for t in one["tracker"]] == ["r-linux"]
+    summary = one["workflows"][0]
+    assert (
+        summary["lanes"],
+        summary["lanes_on"],
+        summary["runs"],
+        summary["open"],
+    ) == (
+        1,
+        1,
+        1,
+        2,
+    )
+    assert [a["lane"] for a in summary["active"]] == ["linux"]
+    assert [r["lane"] for r in summary["review"]] == ["linux"]
+    assert summary["group"]["done"] == [{"lane": "linux", "round": "r-linux"}]
+    assert summary["group"]["missing"] == ["linux"]
+
+    listed = (await world.get(OWNER, "/refinement/workflows")).json()
+    assert [lane["name"] for lane in listed[0]["lanes"]] == ["linux"]
+
+    cards_doc = {
+        "format": 1,
+        "cards": [
+            {"workflow": wf_id, "rounds": ["r-mac"], "latest": "r-mac"},
+            {"workflow": wf_id, "rounds": ["r-master"], "latest": "r-master"},
+            {
+                "workflow": wf_id,
+                "rounds": ["r-mac", "r-linux-new", "r-linux-old"],
+                "latest": "r-mac",
+            },
+        ],
+        "card_texts": [
+            {"round": "r-mac", "title": "Mac"},
+            {"round": "r-master", "title": "Master"},
+            {"round": "r-linux-new", "title": "Linux new"},
+            {"round": "r-linux-old", "title": "Linux old"},
+        ],
+        "rounds": [
+            *workflow_doc["rounds"],
+            {
+                "id": "r-linux-new",
+                "workflow": wf_id,
+                "kind": "lane",
+                "lane": "linux",
+                "sources": [],
+            },
+            {
+                "id": "r-linux-old",
+                "workflow": wf_id,
+                "kind": "lane",
+                "lane": "linux",
+                "sources": [],
+            },
+        ],
+        "refinements": [
+            {"id": "ref-mac", "workflow": wf_id, "lane": "mac"},
+            {"id": "ref-linux", "workflow": wf_id, "lane": "linux"},
+        ],
+        "refinement_texts": [
+            {"workflow": wf_id, "id": "ref-mac"},
+            {"workflow": wf_id, "id": "ref-linux"},
+        ],
+    }
+    world.answer = lambda _r: httpx.Response(200, json=cards_doc)
+    cards = (await world.get(OWNER, "/refinement/refinements")).json()[0]
+    assert cards["cards"] == [
+        {
+            "workflow": wf_id,
+            "rounds": ["r-linux-new", "r-linux-old"],
+            "latest": "r-linux-new",
+        }
+    ]
+    assert [t["round"] for t in cards["card_texts"]] == ["r-linux-new", "r-linux-old"]
+    assert [r["id"] for r in cards["rounds"]] == [
+        "r-linux",
+        "r-linux-new",
+        "r-linux-old",
+    ]
+    assert [r["id"] for r in cards["refinements"]] == ["ref-linux"]
+    assert [t["id"] for t in cards["refinement_texts"]] == ["ref-linux"]
+
+    rounds_list: list[dict[str, Any]] = workflow_doc["rounds"]  # type: ignore[assignment]
+    for hidden in (rounds_list[0], rounds_list[2]):
+
+        def _one_round(
+            _r: httpx.Request, item: dict[str, Any] = hidden
+        ) -> httpx.Response:
+            """Return one hosted round record."""
+            return httpx.Response(200, json={"rounds": [item]})
+
+        world.answer = _one_round
+        missing = await world.get(OWNER, f"{ONE}/rounds/{hidden['id']}")
+        assert (missing.status_code, missing.json()) == (
+            404,
+            {"detail": "Plan not found"},
+        )
+
+    world.answer = lambda _r: httpx.Response(200, json={"rounds": [rounds_list[1]]})
+    visible = await world.get(OWNER, f"{ONE}/rounds/r-linux")
+    assert visible.status_code == 200
+
+    # Pull-request, eval-form, and lane-scoped settings reads also 404 while deleting.
+    world.answer = lambda _r: httpx.Response(200, json={"rounds": [rounds_list[0]]})
+    assert (
+        await world.get(OWNER, f"{ONE}/rounds/r-mac/pull-request")
+    ).status_code == 404
+    assert (await world.get(OWNER, f"{ONE}/rounds/r-mac/eval-form")).status_code == 404
+    world.calls.clear()
+    settings_hidden = await world.get(OWNER, f"{ONE}/settings?lane=mac")
+    assert (settings_hidden.status_code, world.calls) == (404, [])
+    world.answer = lambda _r: httpx.Response(200, json={"settings": []})
+    assert (await world.get(OWNER, f"{ONE}/settings?lane=linux")).status_code == 200
+    assert (await world.get(OWNER, f"{ONE}/settings")).status_code == 200

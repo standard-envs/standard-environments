@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import TraceRun, WorkflowDatabase
 from ge_api.services.credentials import lock_secret_registry
+from ge_api.services.data_removals import LANE_DELETING, has_open_lane_removal
 from ge_api.services.gateway_cleanup import discard_secret
 from ge_api.services.live_changes import notify_trace_folder
 from ge_api.services.refinement_jobs import working_job
@@ -263,6 +264,8 @@ async def save_workflow_database(
 ) -> WorkflowDatabaseRead:
     """Connect once, then keep the connection in the place of an earlier one."""
     await require_owned_folder(session, principal, workflow_id)
+    if lane and await has_open_lane_removal(session, workflow_id, lane):
+        raise RefinementRefused("lane_deleting", LANE_DELETING)
     ref = None
     if body.tailnet_id is not None:
         ref = await tailnet_ref(session, principal.user_id, body.tailnet_id)
@@ -279,6 +282,8 @@ async def save_workflow_database(
 
     await lock_secret_registry(session)
     await require_owned_folder(session, principal, workflow_id)
+    if lane and await has_open_lane_removal(session, workflow_id, lane):
+        raise RefinementRefused("lane_deleting", LANE_DELETING)
     if body.tailnet_id is not None:
         await check_tailnet(session, principal.user_id, body.tailnet_id, ref)
     earlier = await session.scalar(

@@ -266,7 +266,7 @@ Plugins → Workflow refinement (ADR-0099). `settings-plugins-refinement-li-6` n
 It says how to create a workflow and follow its Setup panel, and `tasks-agent-traces-connected-p`
 (STA-1215) says a session's first send starts at the beginning of its transcript, that a clone
 naming your saved workflow sends to it too, and where `se workflow off` and `status` are explained.
-The folder instructions cover what deleting a workflow or an account does at once and what goes later (STA-1417); a test ties the number of days to `KEPT_DAYS`.
+The folder instructions cover what deleting a workflow or an account does at once and what goes later (STA-1417); a test ties the number of days to `KEPT_DAYS`. `tasks-agent-traces-lane-delete-p` (STA-1755) covers owner single-lane deletion via `DELETE /workflows/{id}/lanes?lane=<name>`, what it removes immediately versus keeps, nonexistent-lane handling, and the 409 / event-holding cleanup window.
 It also says what a group row and each status
 show, that live updates refresh folder groups when a group is uploaded or deleted, and how the
 group page plays the lead lane or a picked lane, shows a step's thinking and a call's whole input,

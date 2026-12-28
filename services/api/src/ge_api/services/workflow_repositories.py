@@ -17,7 +17,9 @@ from ge_api.db.tables import (
     WorkflowLaneRepository,
     WorkflowRepository,
 )
+from ge_api.services.data_removals import LANE_DELETING, has_open_lane_removal
 from ge_api.services.live_changes import notify_trace_folder
+from ge_api.services.refinement_roles import RefinementRefused
 from ge_api.services.repo_sources import load_own_repo_source
 from ge_api.services.traces import require_owned_folder
 from ge_cli_core.workflow_names import clean_lane
@@ -162,6 +164,8 @@ async def link_workflow_repository(
     """Set or replace the link for a workflow or one explicit *lane* owned by caller."""
     cleaned = target_lane(lane)
     await require_owned_folder(session, principal, workflow_id)
+    if cleaned and await has_open_lane_removal(session, workflow_id, cleaned):
+        raise RefinementRefused("lane_deleting", LANE_DELETING)
     source = await load_own_repo_source(session, principal, body.source_id, lock=True)
     shared = {"source_id": source.source_id, "folder": body.folder}
     updated = {**shared, "linked_at": sa.func.now()}

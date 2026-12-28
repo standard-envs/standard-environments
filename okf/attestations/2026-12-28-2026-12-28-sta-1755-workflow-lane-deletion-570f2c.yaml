@@ -1,0 +1,140 @@
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:34.061518Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-102 of adr-0108, lines 1-80 of adr-0096, lines 2150-2190 of trace-data.md, lines 195-235 of refinement-service.md, lines 115-155 of workos-identity-lifecycle.md, and lines 95-105 of rest-inventory.md against the edited migration, table, service, router, worker, and rest-inventory.json; other sections not re-read."
+  details: "Documented owner single-lane deletion (DELETE /workflows/{workflow_id}/lanes), scoped data_removals schema, worker delivery, in-flight guards, and operator recovery SQL."
+- note: "okf/adrs/adr-0096-deleted-data-is-removed-on-a-date.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:34.061518Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-102 of adr-0108, lines 1-80 of adr-0096, lines 2150-2190 of trace-data.md, lines 195-235 of refinement-service.md, lines 115-155 of workos-identity-lifecycle.md, and lines 95-105 of rest-inventory.md against the edited migration, table, service, router, worker, and rest-inventory.json; other sections not re-read."
+  details: "Documented owner single-lane deletion (DELETE /workflows/{workflow_id}/lanes), scoped data_removals schema, worker delivery, in-flight guards, and operator recovery SQL."
+- note: "okf/architectures/trace-data.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:34.061518Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-102 of adr-0108, lines 1-80 of adr-0096, lines 2150-2190 of trace-data.md, lines 195-235 of refinement-service.md, lines 115-155 of workos-identity-lifecycle.md, and lines 95-105 of rest-inventory.md against the edited migration, table, service, router, worker, and rest-inventory.json; other sections not re-read."
+  details: "Documented owner single-lane deletion (DELETE /workflows/{workflow_id}/lanes), scoped data_removals schema, worker delivery, in-flight guards, and operator recovery SQL."
+- note: "okf/runbooks/refinement-service.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:34.061518Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-102 of adr-0108, lines 1-80 of adr-0096, lines 2150-2190 of trace-data.md, lines 195-235 of refinement-service.md, lines 115-155 of workos-identity-lifecycle.md, and lines 95-105 of rest-inventory.md against the edited migration, table, service, router, worker, and rest-inventory.json; other sections not re-read."
+  details: "Documented owner single-lane deletion (DELETE /workflows/{workflow_id}/lanes), scoped data_removals schema, worker delivery, in-flight guards, and operator recovery SQL."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:34.061518Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-102 of adr-0108, lines 1-80 of adr-0096, lines 2150-2190 of trace-data.md, lines 195-235 of refinement-service.md, lines 115-155 of workos-identity-lifecycle.md, and lines 95-105 of rest-inventory.md against the edited migration, table, service, router, worker, and rest-inventory.json; other sections not re-read."
+  details: "Documented owner single-lane deletion (DELETE /workflows/{workflow_id}/lanes), scoped data_removals schema, worker delivery, in-flight guards, and operator recovery SQL."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:34.061518Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-102 of adr-0108, lines 1-80 of adr-0096, lines 2150-2190 of trace-data.md, lines 195-235 of refinement-service.md, lines 115-155 of workos-identity-lifecycle.md, and lines 95-105 of rest-inventory.md against the edited migration, table, service, router, worker, and rest-inventory.json; other sections not re-read."
+  details: "Documented owner single-lane deletion (DELETE /workflows/{workflow_id}/lanes), scoped data_removals schema, worker delivery, in-flight guards, and operator recovery SQL."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:35.911655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check only because openapi.json or workos-identity-lifecycle.md changed. Searched all six files with rg for 'data_removals|delete_workflow_lane|/lanes' (0 hits except an unrelated historical attestation entry in security-threat-model.md line 165); bodies were not re-read."
+  details: "Dependency-only attestation for STA-1755 lane deletion."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:35.911655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check only because openapi.json or workos-identity-lifecycle.md changed. Searched all six files with rg for 'data_removals|delete_workflow_lane|/lanes' (0 hits except an unrelated historical attestation entry in security-threat-model.md line 165); bodies were not re-read."
+  details: "Dependency-only attestation for STA-1755 lane deletion."
+- note: "okf/architectures/run-submission.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:35.911655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check only because openapi.json or workos-identity-lifecycle.md changed. Searched all six files with rg for 'data_removals|delete_workflow_lane|/lanes' (0 hits except an unrelated historical attestation entry in security-threat-model.md line 165); bodies were not re-read."
+  details: "Dependency-only attestation for STA-1755 lane deletion."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:35.911655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check only because openapi.json or workos-identity-lifecycle.md changed. Searched all six files with rg for 'data_removals|delete_workflow_lane|/lanes' (0 hits except an unrelated historical attestation entry in security-threat-model.md line 165); bodies were not re-read."
+  details: "Dependency-only attestation for STA-1755 lane deletion."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:35.911655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check only because openapi.json or workos-identity-lifecycle.md changed. Searched all six files with rg for 'data_removals|delete_workflow_lane|/lanes' (0 hits except an unrelated historical attestation entry in security-threat-model.md line 165); bodies were not re-read."
+  details: "Dependency-only attestation for STA-1755 lane deletion."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T00:58:35.911655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact check only because openapi.json or workos-identity-lifecycle.md changed. Searched all six files with rg for 'data_removals|delete_workflow_lane|/lanes' (0 hits except an unrelated historical attestation entry in security-threat-model.md line 165); bodies were not re-read."
+  details: "Dependency-only attestation for STA-1755 lane deletion."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T01:22:45.060707Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0092-refinement-job-admission.md lines 1-540 in full before editing and lines 25-115 after editing against services/api/src/ge_api/services/refinement_jobs.py:440-470 (open lane removal refusal 409 lane_deleting in _admission), workflow_databases.py:255-300, and refinement_credentials.py:450-475."
+  details: "Added open-lane-removal 409 lane_deleting admission check and ADR-0108 cross-reference to ADR-0092 decision 1."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:01:45.397015Z"
+  kind: reread
+  status: pass
+  method: "Read lines 265-285 of docs-authoring.md, lines 45-105 of adr-0108, lines 2170-2205 of trace-data.md, and lines 225-238 of refinement-service.md against the PR #4964 round-1 review fixes (detail notices, nonexistent-lane service check, FOR SHARE + pending GatewayCallWork prefix guard, round-scoped 409/404 guards, downgrade refusal, and docs_seed/tasks.json); other sections not re-read."
+  details: "Updated docs-authoring.md, ADR-0108, trace-data.md, and refinement-service.md for PR #4964 round-1 review fixes."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:01:45.397015Z"
+  kind: reread
+  status: pass
+  method: "Read lines 265-285 of docs-authoring.md, lines 45-105 of adr-0108, lines 2170-2205 of trace-data.md, and lines 225-238 of refinement-service.md against the PR #4964 round-1 review fixes (detail notices, nonexistent-lane service check, FOR SHARE + pending GatewayCallWork prefix guard, round-scoped 409/404 guards, downgrade refusal, and docs_seed/tasks.json); other sections not re-read."
+  details: "Updated docs-authoring.md, ADR-0108, trace-data.md, and refinement-service.md for PR #4964 round-1 review fixes."
+- note: "okf/architectures/trace-data.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:01:45.397015Z"
+  kind: reread
+  status: pass
+  method: "Read lines 265-285 of docs-authoring.md, lines 45-105 of adr-0108, lines 2170-2205 of trace-data.md, and lines 225-238 of refinement-service.md against the PR #4964 round-1 review fixes (detail notices, nonexistent-lane service check, FOR SHARE + pending GatewayCallWork prefix guard, round-scoped 409/404 guards, downgrade refusal, and docs_seed/tasks.json); other sections not re-read."
+  details: "Updated docs-authoring.md, ADR-0108, trace-data.md, and refinement-service.md for PR #4964 round-1 review fixes."
+- note: "okf/runbooks/refinement-service.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:01:45.397015Z"
+  kind: reread
+  status: pass
+  method: "Read lines 265-285 of docs-authoring.md, lines 45-105 of adr-0108, lines 2170-2205 of trace-data.md, and lines 225-238 of refinement-service.md against the PR #4964 round-1 review fixes (detail notices, nonexistent-lane service check, FOR SHARE + pending GatewayCallWork prefix guard, round-scoped 409/404 guards, downgrade refusal, and docs_seed/tasks.json); other sections not re-read."
+  details: "Updated docs-authoring.md, ADR-0108, trace-data.md, and refinement-service.md for PR #4964 round-1 review fixes."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:57:36.460518Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0092-refinement-job-admission.md lines 85-115 after editing against services/api/src/ge_api/services/refinement_jobs.py lines 445-545 and services/api/src/ge_api/services/data_removals.py lines 108-142."
+  details: "Documented FOR SHARE workflow lock in _check_owned and workflow-wide lane_deleting guard for lane-less Master jobs."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:57:38.304882Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0108-workflow-lane-deletion.md lines 1-111 before editing and lines 45-114 after editing against traces.py:400-490, trace_ingest.py:285-315, refinement_jobs.py:445-545, data_removals.py:108-142, and routers/refinement.py:170-210,800-865,1135-1165."
+  details: "Documented FOR SHARE in _check_owned, files_owner in GCS run cleanup, enabled-only workflow open count adjustment, and workflow-wide /master, /replan, and Master admission blocking."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T04:22:29.727599Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0108-workflow-lane-deletion.md lines 85-105 after editing against services/api/src/ge_api/routers/refinement.py lines 140-235 and 555-605."
+  details: "Documented 404 on lane-scoped settings?lane=<name> during open lane removal and orphan dropped-run subtraction from wf.runs."

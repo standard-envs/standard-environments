@@ -35,6 +35,7 @@ related:
   - "okf/adrs/adr-0086-refinement-service.md"
   - "okf/adrs/adr-0088-workflow-repository-link.md"
   - "okf/adrs/adr-0099-refinement-sessions-kept-for-the-admins.md"
+  - "okf/adrs/adr-0108-workflow-lane-deletion.md"
   - "okf/architectures/live-events.md"
   - "okf/architectures/compute-usage-metering.md"
   - "okf/architectures/repo-sources.md"
@@ -95,7 +96,11 @@ another: every job's machine runs as the same Google account.
    job may push, the job's roles, and the hash of a new key. The machine is the id and
    region of the Google Batch job it will create, the machine type, the disk size and
    whether it has a public address. The app checks that the
-   account is active, that it owns the workflow, that its organization may launch
+   account is active, locks the owned workflow `FOR SHARE` (serializing with lane
+   deletion's `FOR NO KEY UPDATE`), checks that neither the job's lane nor its run's lane
+   has an open removal—and for lane-less Master jobs (`lane == ""`), that no lane in the
+   workflow has an open removal (`409 lane_deleting`,
+   [ADR-0108](adr-0108-workflow-lane-deletion.md))—that its organization may launch
    ([ADR-0046](adr-0046-prepaid-launch-gate.md)), and that every role has a credential it
    can use (decision 10). A refusal records nothing. The lane belongs to the round, so a
    job with another lane cannot join it.

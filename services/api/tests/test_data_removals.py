@@ -24,12 +24,25 @@ from ge_api.db.tables import (
     Identity,
     IdentityDeletion,
     TraceFolder,
+    TraceRun,
     User,
+    WorkflowRunEvent,
 )
 from ge_api.routers import workflows
-from ge_api.services.data_removals import ACCOUNTS_SINCE, KEPT_DAYS, remove_now
+from ge_api.services.data_removals import (
+    ACCOUNTS_SINCE,
+    KEPT_DAYS,
+    date_lane_removal,
+    has_blocking_lane_removal,
+    has_open_lane_removal,
+    kept_workflows,
+    open_lane_removals,
+    open_lane_removals_by_workflow,
+    remove_now,
+)
 from ge_api.services.worker_wakes import (
     DATA_REMOVALS_SUBJECT,
+    RUN_END_EVENTS_SUBJECT,
     wait_for_change,
     worker_wakes,
 )
@@ -65,17 +78,26 @@ class World:
         self.sent: list[tuple[datetime, str, dict[str, str]]] = []
         self.answers: list[int | None] = []
         self.wakes = 0
+        self.notices: list[str] = []
         self.wait: float | None = None
         self.idle = asyncio.Event()
 
     def removal(self, **more: Any) -> DataRemoval:
         """One stored removal of Ann's workflow, dated 30 days from NOW."""
+        workflow_id = more.get("workflow_id", WORKFLOW)
+        default_scope = (
+            "account"
+            if workflow_id is None
+            else ("lane" if more.get("lane") is not None else "workflow")
+        )
         row = DataRemoval(
             **{
                 "removal_id": UUID(int=len(self.rows) + 1),
+                "scope": default_scope,
                 "owner_id": "ann",
                 "workflow_id": WORKFLOW,
-                "name": "Nightly",
+                "lane": None,
+                "name": None if default_scope != "workflow" else "Nightly",
                 "remove_at": DATE,
                 "attempts": 0,
                 "created_at": self.now,
@@ -100,10 +122,24 @@ class World:
 
     async def get(self, _table: Any, key: UUID, **_lock: Any) -> DataRemoval | None:
         """The stored row *key*."""
-        return next((row for row in self.rows if row.removal_id == key), None)
+        return next(
+            (
+                row
+                for row in self.rows
+                if isinstance(row, DataRemoval) and row.removal_id == key
+            ),
+            None,
+        )
 
     async def scalars(self, statement: Any) -> list[Any]:
         """The first value of each row a read finds, once where it is DISTINCT."""
+        if isinstance(statement, sa.CompoundSelect):
+            found = [
+                row[0]
+                for part in statement.selects
+                for row in selected_rows(part, self.rows, now=self.now)
+            ]
+            return list(dict.fromkeys(found))
         once, statement = statement._distinct, statement._generate()
         statement._distinct = False
         found = [row[0] for row in selected_rows(statement, self.rows, now=self.now)]
@@ -118,7 +154,11 @@ class World:
         assert str(values.pop("remove_at").compile(dialect=postgresql.dialect())) == (
             "least(data_removals.remove_at, now())"
         )
-        picked = [row for row in self.rows if passes(row, statement)]
+        picked = [
+            row
+            for row in self.rows
+            if isinstance(row, DataRemoval) and passes(row, statement)
+        ]
         for row in picked:
             row.remove_at = min(row.remove_at, self.now)
             for name, value in values.items():
@@ -126,27 +166,70 @@ class World:
         return picked[0].removal_id if picked else None
 
     async def execute(self, statement: Any) -> Any:
-        """Store what an insert gives, drop what a delete picks, or count a wake."""
+        """Store what an insert gives, update or drop picked rows, or record wakes."""
         if isinstance(statement, sa.sql.dml.Delete):
             picked = sa.select(DataRemoval).where(statement.whereclause)
             gone = await self.scalars(picked)
             self.rows = [row for row in self.rows if row not in gone]
             return None
+        if isinstance(statement, sa.Update):
+            model = (
+                WorkflowRunEvent
+                if statement.table.name == "workflow_run_events"
+                else DataRemoval
+            )
+            picked = await self.scalars(sa.select(model).where(statement.whereclause))
+            for row in picked:
+                for column, value in statement._values.items():
+                    setattr(row, column.key, getattr(value, "value", None))
+            return None
         if isinstance(statement, sa.sql.dml.Insert):
-            for values in statement._multi_values[0]:
+            entries = (
+                statement._multi_values[0]
+                if statement._multi_values
+                else [statement._values]
+            )
+            for values in entries:
+                raw = {
+                    column.key: getattr(value, "value", value)
+                    for column, value in values.items()
+                }
+                scope = raw.get("scope") or (
+                    "account" if raw.get("workflow_id") is None else "workflow"
+                )
+                if scope == "lane" and any(
+                    isinstance(row, DataRemoval)
+                    and row.scope == "lane"
+                    and row.owner_id == raw["owner_id"]
+                    and row.workflow_id == raw["workflow_id"]
+                    and row.lane == raw["lane"]
+                    and row.removed_at is None
+                    for row in self.rows
+                ):
+                    continue
                 self.removal(
-                    workflow_id=None,
-                    name=None,
-                    remove_at=self.now + timedelta(days=KEPT_DAYS),
-                    **{
-                        column.key: value
-                        for column, value in values.items()
-                        if column.key == "owner_id"
-                    },
+                    scope=scope,
+                    owner_id=raw["owner_id"],
+                    workflow_id=raw.get("workflow_id"),
+                    lane=raw.get("lane"),
+                    name=raw.get("name"),
+                    remove_at=(
+                        self.now
+                        if scope == "lane"
+                        else self.now + timedelta(days=KEPT_DAYS)
+                    ),
                 )
             return None
-        assert DATA_REMOVALS_SUBJECT in statement.compile().params.values()
-        self.wakes += 1
+        if isinstance(statement, sa.Select) and "pg_notify" not in str(statement):
+            return selected_rows(statement, self.rows, now=self.now)
+        params = list(statement.compile(dialect=postgresql.dialect()).params.values())
+        for value in params:
+            if isinstance(value, list):
+                self.notices.extend(value)
+            elif isinstance(value, str):
+                self.notices.append(value)
+        if DATA_REMOVALS_SUBJECT in params:
+            self.wakes += 1
         return None
 
     async def answer(self, request: httpx.Request) -> httpx.Response:
@@ -214,6 +297,129 @@ async def test_a_closed_account_is_removed_whole(world: World) -> None:
     world.removal(workflow_id=None, name=None, stopped_at=NOW - HOUR, remove_at=NOW)
     assert await world.at(NOW) == ["remove"]
     assert world.sent[0][2] == {"type": "account", "owner": "ann"}
+
+
+async def test_a_deleted_lane_is_stopped_and_removed_and_wakes_run_end_events(
+    world: World,
+) -> None:
+    """A lane removal stops at once, waits an hour, scrubs lane, and wakes events."""
+    world.rows.append(TraceFolder(folder_id=WORKFLOW, owner_id="ann", name="Nightly"))
+    recreated = TraceRun(
+        run_id=UUID(int=90),
+        workflow_id=WORKFLOW,
+        lane="mac",
+        name="Run 90",
+        folder="run-90",
+        started_at=NOW,
+        last_event_at=NOW,
+        ended_at=NOW,
+    )
+    held_event = WorkflowRunEvent(
+        event_id=UUID(int=91),
+        workflow_id=WORKFLOW,
+        run_id=recreated.run_id,
+        at=NOW,
+        ended_at=NOW,
+        attempts=2,
+        next_attempt_at=NOW + timedelta(hours=6),
+    )
+    other_run = TraceRun(
+        run_id=UUID(int=92),
+        workflow_id=WORKFLOW,
+        lane="linux",
+        name="Run 92",
+        folder="run-92",
+        started_at=NOW,
+        last_event_at=NOW,
+        ended_at=NOW,
+    )
+    other_event = WorkflowRunEvent(
+        event_id=UUID(int=93),
+        workflow_id=WORKFLOW,
+        run_id=other_run.run_id,
+        at=NOW,
+        ended_at=NOW,
+        attempts=2,
+        next_attempt_at=NOW + timedelta(hours=6),
+    )
+    world.rows += [recreated, held_event, other_run, other_event]
+    row = world.removal(scope="lane", lane="mac", name=None, remove_at=NOW)
+    assert await world.at(NOW) == ["stop"]
+    assert (row.stopped_at, world.wait) == (NOW, HOUR.total_seconds())
+    assert f"refinement:{WORKFLOW}" in world.notices
+    assert RUN_END_EVENTS_SUBJECT not in world.notices
+    assert await world.at(NOW + HOUR - timedelta(seconds=1)) == []
+    world.notices.clear()
+    assert await world.at(NOW + HOUR) == ["remove"]
+    assert (row.removed_at, row.lane, row.name) == (NOW + HOUR, None, None)
+    assert held_event.next_attempt_at is None
+    assert other_event.next_attempt_at == NOW + timedelta(hours=6)
+    assert f"refinement:{WORKFLOW}" in world.notices
+    assert RUN_END_EVENTS_SUBJECT in world.notices
+    body = {"type": "lane", "owner": "ann", "workflow": str(WORKFLOW), "lane": "mac"}
+    assert [sent for _, _, sent in world.sent] == [body, body]
+
+
+async def test_a_lane_removal_never_triggers_kept_workflow_deletion_or_kept_routes(
+    world: World, traces: dict[str, list[int]]
+) -> None:
+    """Lane removals stay separate from 30-day workflow retention and kept APIs."""
+    world.rows.append(
+        TraceFolder(folder_id=WORKFLOW, former_owner_id="ann", name="Nightly")
+    )
+    world.removal(scope="lane", lane="mac", remove_at=NOW)
+    world.removal(scope="workflow", remove_at=DATE)
+    assert await remove_kept_workflows(world.session) == 0  # type: ignore[arg-type]
+    assert traces["removed"] == []
+    assert [r.workflow_id for r in await kept_workflows(world, "ann")] == [WORKFLOW]  # type: ignore[arg-type]
+    world.rows = [r for r in world.rows if getattr(r, "scope", None) != "workflow"]
+    assert await remove_now(world, "ann", WORKFLOW) is False  # type: ignore[arg-type]
+
+
+async def test_open_lane_removal_helpers_ignore_completed_and_other_workflows() -> None:
+    """Lane removal lookups return only open rows for the requested workflow."""
+    world = World()
+    other = UUID(int=8)
+    await date_lane_removal(world, "ann", WORKFLOW, "mac")  # type: ignore[arg-type]
+    await date_lane_removal(world, "ann", WORKFLOW, "mac")  # type: ignore[arg-type]
+    world.removal(scope="lane", workflow_id=WORKFLOW, lane="done", removed_at=NOW)
+    world.removal(scope="lane", workflow_id=other, lane="linux", remove_at=NOW)
+    world.removal(scope="workflow", workflow_id=WORKFLOW, remove_at=DATE)
+
+    assert await open_lane_removals(world, WORKFLOW) == {"mac"}  # type: ignore[arg-type]
+    assert await open_lane_removals_by_workflow(world, [WORKFLOW, other]) == {  # type: ignore[arg-type]
+        WORKFLOW: {"mac"},
+        other: {"linux"},
+    }
+    assert await has_open_lane_removal(world, WORKFLOW, "mac") is True  # type: ignore[arg-type]
+    assert await has_open_lane_removal(world, WORKFLOW, "done") is False  # type: ignore[arg-type]
+    assert await has_open_lane_removal(world, WORKFLOW, "linux") is False  # type: ignore[arg-type]
+    assert await has_open_lane_removal(world, WORKFLOW, "") is False  # type: ignore[arg-type]
+    assert await has_blocking_lane_removal(world, WORKFLOW, ("mac",)) is True  # type: ignore[arg-type]
+    assert await has_blocking_lane_removal(world, WORKFLOW, ("linux",)) is False  # type: ignore[arg-type]
+    assert (
+        await has_blocking_lane_removal(world, WORKFLOW, (), workflow_wide=True)  # type: ignore[arg-type]
+        is True
+    )
+    assert (
+        await has_blocking_lane_removal(world, UUID(int=99), (), workflow_wide=True)  # type: ignore[arg-type]
+        is False
+    )
+    assert world.wakes == 2
+
+
+async def test_date_lane_removal_uses_literal_partial_index_predicate() -> None:
+    """ON CONFLICT index_where must emit literal SQL so Postgres matches the index."""
+    executed: list[Any] = []
+
+    class _Recorder:
+        async def execute(self, stmt: Any) -> None:
+            executed.append(stmt)
+
+    await date_lane_removal(_Recorder(), "ann", WORKFLOW, "mac")  # type: ignore[arg-type]
+    sql = str(executed[0].compile(dialect=postgresql.dialect()))
+    assert "ON CONFLICT (owner_id, workflow_id, lane) " in sql
+    assert "WHERE scope = 'lane' AND removed_at IS NULL DO NOTHING" in sql
 
 
 async def test_an_account_opened_again_is_left_alone(world: World) -> None:

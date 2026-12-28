@@ -12,11 +12,24 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import DataRemoval, IdentityDeletion, TraceFolder, User
+from ge_api.db.tables import (
+    DataRemoval,
+    IdentityDeletion,
+    TraceFolder,
+    TraceRun,
+    User,
+    WorkflowRunEvent,
+)
 from ge_api.services.data_removals import ACCOUNTS_SINCE, date_removals, wake
 from ge_api.services.identity import tombstoned
+from ge_api.services.live_changes import notify_refinement
 from ge_api.services.traces import close_trace_folder, remove_trace_folder
-from ge_api.services.worker_wakes import DATA_REMOVALS_SUBJECT, DELIVERY_BACKOFF_SECONDS
+from ge_api.services.worker_wakes import (
+    DATA_REMOVALS_SUBJECT,
+    DELIVERY_BACKOFF_SECONDS,
+    QUEUE_CHANNEL,
+    RUN_END_EVENTS_SUBJECT,
+)
 from ge_api.settings import ApiSettings
 from ge_worker.run_end_events import Answer, Outbox, RefinementSender, worker_identity
 from ge_worker.settings import sends_to_refinement
@@ -38,12 +51,12 @@ def _closed(owner: sa.ColumnExpressionArgument[Any]) -> sa.ColumnElement[bool]:
 
 
 def _stands() -> sa.ColumnElement[bool]:
-    """Whether a row's date still holds: a workflow's always, an account's until it is
-    opened again, so closed a second time it needs a new one."""
+    """Whether a row's date still holds: a workflow's or lane's always, an account's
+    until it is opened again, so closed a second time it needs a new one."""
     owner = DataRemoval.owner_id
     before = IdentityDeletion.recorded_at <= DataRemoval.created_at
     return sa.or_(
-        DataRemoval.workflow_id.is_not(None),
+        DataRemoval.scope != "account",
         tombstoned(owner).where(before),
         ~sa.exists().where(User.user_id == owner),
     )
@@ -87,9 +100,23 @@ class DataRemovals(Outbox[UUID]):
         due = _due(row)
         if due is not None and due > self._clock():  # Another worker took it further.
             return
-        body = {"type": "account", "owner": row.owner_id}
-        if row.workflow_id is not None:
-            body |= {"type": "workflow", "workflow": str(row.workflow_id)}
+        if row.scope == "lane":
+            assert row.workflow_id is not None and row.lane is not None
+            body = {
+                "type": "lane",
+                "owner": row.owner_id,
+                "workflow": str(row.workflow_id),
+                "lane": row.lane,
+            }
+        elif row.scope == "workflow":
+            assert row.workflow_id is not None
+            body = {
+                "type": "workflow",
+                "owner": row.owner_id,
+                "workflow": str(row.workflow_id),
+            }
+        else:
+            body = {"type": "account", "owner": row.owner_id}
         path = STOP_PATH if row.stopped_at is None else REMOVE_PATH
         await self._keep(row, await self._send(path, body))
 
@@ -107,8 +134,34 @@ class DataRemovals(Outbox[UUID]):
             if answer.error is None:
                 if row.stopped_at is None:
                     row.stopped_at = now
+                    if row.scope == "lane" and row.workflow_id is not None:
+                        await notify_refinement(session, row.workflow_id)
                 else:
-                    row.removed_at, row.name = now, None
+                    deleted_lane = row.lane
+                    row.removed_at, row.name, row.lane = now, None, None
+                    if row.scope == "lane" and row.workflow_id is not None:
+                        if deleted_lane is not None:
+                            await session.execute(
+                                sa.update(WorkflowRunEvent)
+                                .where(
+                                    WorkflowRunEvent.workflow_id == row.workflow_id,
+                                    WorkflowRunEvent.delivered_at.is_(None),
+                                    WorkflowRunEvent.refused_at.is_(None),
+                                    sa.exists().where(
+                                        TraceRun.run_id == WorkflowRunEvent.run_id,
+                                        TraceRun.workflow_id == row.workflow_id,
+                                        TraceRun.lane == deleted_lane,
+                                    ),
+                                )
+                                .values(next_attempt_at=None)
+                                .execution_options(synchronize_session=False)
+                            )
+                        await notify_refinement(session, row.workflow_id)
+                        await session.execute(
+                            sa.select(
+                                sa.func.pg_notify(QUEUE_CHANNEL, RUN_END_EVENTS_SUBJECT)
+                            )
+                        )
                 row.attempts, row.next_attempt_at, row.last_error = 0, None, None
                 return
             error = _ERRORS.get(answer.status, answer.error)
@@ -153,7 +206,7 @@ async def date_closed_accounts(sessions: async_sessionmaker[AsyncSession]) -> in
     """Date the removal of each closed account that has no date yet and close its
     workflows, after taking away the date of each one opened again; how many dated."""
     dated = sa.exists().where(
-        DataRemoval.owner_id == User.user_id, DataRemoval.workflow_id.is_(None)
+        DataRemoval.owner_id == User.user_id, DataRemoval.scope == "account"
     )
     closed = sa.select(User.user_id).where(_closed(User.user_id), ~dated)
     async with sessions() as session, session.begin():
@@ -169,7 +222,12 @@ async def date_closed_accounts(sessions: async_sessionmaker[AsyncSession]) -> in
         await date_removals(
             session,
             [
-                {"owner_id": owner, "workflow_id": None, "name": None}
+                {
+                    "scope": "account",
+                    "owner_id": owner,
+                    "workflow_id": None,
+                    "name": None,
+                }
                 for owner in owners
             ],
         )
@@ -186,10 +244,13 @@ async def date_closed_accounts(sessions: async_sessionmaker[AsyncSession]) -> in
 async def remove_kept_workflows(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Remove the traces of each deleted workflow whose date has come, or its closed
     account's, each on its own; how many. The service is asked separately."""
-    its_own = DataRemoval.workflow_id == TraceFolder.folder_id
+    its_own = sa.and_(
+        DataRemoval.scope == "workflow",
+        DataRemoval.workflow_id == TraceFolder.folder_id,
+    )
     its_row = sa.and_(
         DataRemoval.owner_id == TraceFolder.former_owner_id,
-        sa.or_(its_own, DataRemoval.workflow_id.is_(None)),
+        sa.or_(its_own, DataRemoval.scope == "account"),
     )
     late = (
         sa.select(TraceFolder.folder_id)

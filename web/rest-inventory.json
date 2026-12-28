@@ -506,6 +506,7 @@
     {"method":"POST","path":"/workflows/{workflow_id}/end","tag":"workflows","summary":"End a live run, or one session of it, or say that a run has ended","kind":"write","files":["src/data/workflow-runs-client.ts"]},
     {"method":"DELETE","path":"/workflows/{workflow_id}/kept","tag":"workflows","summary":"Remove the caller's deleted workflow now instead of on its date","kind":"write","files":[]},
     {"method":"GET","path":"/workflows/{workflow_id}/lanes","tag":"workflows","summary":"List a workflow's lanes, each with its run count and newest run","kind":"page-read","files":["src/data/workflow-runs-client.ts"]},
+    {"method":"DELETE","path":"/workflows/{workflow_id}/lanes","tag":"workflows","summary":"Delete one lane of the caller's workflow","kind":"write","files":[]},
     {"method":"PUT","path":"/workflows/{workflow_id}/repository","tag":"workflows","summary":"Link the caller's workflow or lane to a connected repository and folder","kind":"write","files":["src/data/workflow-runs-client.ts"]},
     {"method":"DELETE","path":"/workflows/{workflow_id}/repository","tag":"workflows","summary":"Unlink the caller's workflow or lane from its repository","kind":"write","files":["src/data/workflow-runs-client.ts"]},
     {"method":"GET","path":"/workflows/{workflow_id}/runs","tag":"workflows","summary":"List a workflow's live runs, newest start first","kind":"page-read","files":["src/data/workflow-runs-client.ts"]},

@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    RefinementCredentialChoice,
     RefinementJob,
     RefinementRound,
     TraceFolder,
@@ -21,19 +22,27 @@ from ge_api.db.tables import (
     TraceGroup,
     TraceLane,
     TraceRun,
+    TraceSession,
     UploadSession,
     User,
     WorkflowDatabase,
+    WorkflowLaneRepository,
 )
+from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.services.api_keys import revoke_workflow_keys
-from ge_api.services.data_removals import date_removals
+from ge_api.services.data_removals import date_lane_removal, date_removals
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.gateway_cleanup import discard_secret
-from ge_api.services.live_changes import notify_trace_folder
+from ge_api.services.live_changes import (
+    notify_refinement,
+    notify_trace_folder,
+    notify_trace_run,
+)
 from ge_api.services.share_accounts import resolve_share_account
 from ge_api.services.transcript_projection import run_read_in_projection_slot
 from ge_api.services.trial_display import MAX_PLAYBACK_BYTES, playback_chunks
 from ge_cli_core.scrubber import scrub
+from ge_cli_core.workflow_names import clean_lane
 from ge_core.layer_manifest import LayerEntry
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 from ge_core.ports.storage import ObjectStorage
@@ -50,6 +59,10 @@ class TraceConflict(Exception):
 
 class TraceDisplayTooLarge(Exception):
     """The ATIF exceeds the existing trial playback limits."""
+
+
+class TraceServiceUnavailable(Exception):
+    """Refinement service could not be reached to confirm a zero-run lane."""
 
 
 def _listed(principal: Principal) -> sa.ColumnElement[bool]:
@@ -372,6 +385,129 @@ async def delete_trace_folder(
         [{"owner_id": folder.owner_id, "workflow_id": folder_id, "name": folder.name}],
     )
     await close_trace_folder(session, folder)
+
+
+async def delete_workflow_lane(
+    session: AsyncSession,
+    principal: Principal,
+    workflow_id: UUID,
+    lane: str,
+    *,
+    refinement_configured: bool,
+    service_has_lane: bool | None = True,
+    affected_rounds: Collection[str] = (),
+) -> None:
+    """Delete one lane's runs, config, and service state in the caller's transaction."""
+    cleaned = clean_lane(lane)
+    # FOR NO KEY UPDATE serializes folder deletes and FOR SHARE run creation while
+    # staying compatible with end_run's FK FOR KEY SHARE.
+    folder = await session.scalar(
+        sa.select(TraceFolder)
+        .where(
+            TraceFolder.folder_id == workflow_id,
+            TraceFolder.owner_id == principal.user_id,
+        )
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if folder is None:
+        raise TraceNotFound
+    owner_id = folder.owner_id
+    files_owner = folder.files_owner
+    assert owner_id is not None and files_owner is not None
+    runs = list(
+        await session.scalars(
+            sa.select(TraceRun)
+            .where(TraceRun.workflow_id == workflow_id, TraceRun.lane == cleaned)
+            .order_by(TraceRun.run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    sessions_by_run: dict[UUID, list[UUID]] = {}
+    if runs:
+        run_ids = [run.run_id for run in runs]
+        for run_id, session_id in await session.execute(
+            sa.select(TraceSession.run_id, TraceSession.session_id).where(
+                TraceSession.run_id.in_(run_ids)
+            )
+        ):
+            sessions_by_run.setdefault(run_id, []).append(session_id)
+        await session.execute(sa.delete(TraceRun).where(TraceRun.run_id.in_(run_ids)))
+        session.add_all(
+            [
+                GatewayCallWork(
+                    kind="workflow",
+                    subject=json.dumps(
+                        [files_owner, str(workflow_id), cleaned, run.folder],
+                        ensure_ascii=False,
+                    ),
+                )
+                for run in runs
+            ]
+        )
+    deleted_repos = list(
+        await session.scalars(
+            sa.delete(WorkflowLaneRepository)
+            .where(
+                WorkflowLaneRepository.workflow_id == workflow_id,
+                WorkflowLaneRepository.lane == cleaned,
+            )
+            .returning(WorkflowLaneRepository.lane)
+        )
+    )
+    deleted_db_refs = list(
+        await session.scalars(
+            sa.delete(WorkflowDatabase)
+            .where(
+                WorkflowDatabase.workflow_id == workflow_id,
+                WorkflowDatabase.lane == cleaned,
+            )
+            .returning(WorkflowDatabase.secret_ref)
+        )
+    )
+    for ref in deleted_db_refs:
+        discard_secret(session, ref)
+    deleted_creds = list(
+        await session.scalars(
+            sa.delete(RefinementCredentialChoice)
+            .where(
+                RefinementCredentialChoice.workflow_id == workflow_id,
+                RefinementCredentialChoice.lane == cleaned,
+                RefinementCredentialChoice.eval_id.is_(None),
+            )
+            .returning(RefinementCredentialChoice.choice_id)
+        )
+    )
+    nulled_rounds = list(
+        await session.scalars(
+            sa.update(RefinementRound)
+            .where(
+                RefinementRound.workflow_id == workflow_id,
+                RefinementRound.lane == cleaned,
+            )
+            .values(workflow_id=None)
+            .returning(RefinementRound.round_id)
+            .execution_options(synchronize_session=False)
+        )
+    )
+    had_app_rows = bool(
+        runs or deleted_repos or deleted_db_refs or deleted_creds or nulled_rounds
+    )
+    if refinement_configured:
+        if not had_app_rows and service_has_lane is None:
+            raise TraceServiceUnavailable
+        if had_app_rows or service_has_lane:
+            # Review, shown invalid: per-owner lane-removal and worker concurrency caps
+            # are omitted without a measured incident (CLAUDE.md Code rules 12 & 14;
+            # see ge_worker/data_removals.py _waiting).
+            await date_lane_removal(session, owner_id, workflow_id, cleaned)
+            await notify_refinement(session, workflow_id, rounds=affected_rounds)
+    for run in runs:
+        await notify_trace_run(
+            session, run.run_id, session_ids=sessions_by_run.get(run.run_id, ())
+        )
+    await notify_trace_folder(session, workflow_id)
 
 
 async def close_trace_folder(session: AsyncSession, folder: TraceFolder) -> None:
