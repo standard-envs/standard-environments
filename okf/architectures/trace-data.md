@@ -1541,10 +1541,10 @@ folder, groups and lanes before collecting their addresses. The existing stopped
 content-store sweep reclaims eligible objects from the shared CAS while
 preserving objects that another live record or its manifest still references.
 
-## Agent traces under Workflows on Evaluations
+## The Workflows panel on Evaluations
 
 `/tasks?section=workflows` (the **Workflows** sidebar section on Evaluations) shows the
-Agent traces section (`web/src/components/agent-traces.tsx`) for every signed-in
+Workflows panel (`web/src/components/agent-traces.tsx`, labeled "Workflows") for every signed-in
 user. Neither the section nor a group's page checks the refinement plugin's
 launch switch or saved conversations. Both use the API's folder permissions
 on every lane. After the first successful folder list read, the section shows

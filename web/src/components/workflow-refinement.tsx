@@ -326,12 +326,16 @@ export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRef
         <p className="font-mono text-[11px] text-faint">No refinement records yet.</p>
       ) : null}
       {workflow?.active?.length === 0 ? <Chip tone="neutral">Nothing running</Chip> : null}
-      {workflow?.active?.map(({ kind, lane, phase }, index) => (
-        <p key={index} className="flex items-center gap-2 text-[11px]">
-          {lane ?? kind}
-          {activePhaseChip(phase)}
-        </p>
-      ))}
+      {workflow?.active?.length ? (
+        <ul aria-label="Active phases" className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {workflow.active.map(({ kind, lane, phase }, index) => (
+            <li key={index} className="flex items-center gap-2 text-[11px]">
+              {lane ?? kind}
+              {activePhaseChip(phase)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {workflow?.review?.length ? (
         <p className="text-[11px] text-warn">
           {counted(workflow.review.length, "plan")} waiting for review: {workflow.review.map(({ kind, lane }) => lane ?? kind).join(", ")}

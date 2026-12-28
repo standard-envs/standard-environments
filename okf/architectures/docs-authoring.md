@@ -314,7 +314,7 @@ STA-1364) and a request between them (`tasks-agent-traces-run-ended-example`, ST
 when and how a workflow sends its run-ended event, and what each answer means.
 Its subsection "A workflow's page" (`tasks-agent-traces-workflow-page`, STA-1395, STA-1612, STA-1699, STA-1707) covers
 opening `/tasks/workflows/<workflowId>` from any workflow's name (with `Stored:` lane, run and
-upload counts on `Agent traces` when refinement counts also appear), the workflow's lanes with
+upload counts on the Workflows panel when refinement counts also appear), the workflow's lanes with
 stored counts and newest times alongside any refinement controls, each lane's own settings
 (including zero values, label-only hidden values, and Grouping kept separate), hosted lane
 ordering for matched newest ended runs and service-only lanes while preserving app activity for
