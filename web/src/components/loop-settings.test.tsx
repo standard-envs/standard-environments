@@ -4198,7 +4198,7 @@ it("stages owner edits across workflow and lane while off and keeps shared reade
   expect(reads).toEqual([]);
 });
 
-it("displays staged_left notices with Clear and runs staged handoff once on open without looping", async () => {
+it("displays staged_left notices with Clear and runs staged handoff only on explicit Send saved settings click", async () => {
   let stagedLeft: { lane: string; name: string; value: string; reason: string | null }[] = [
     { lane: "", name: "linear", value: "BAD-1", reason: "Invalid Linear issue." },
     { lane: "", name: "notes", value: "Wait note", reason: null },
@@ -4239,23 +4239,27 @@ it("displays staged_left notices with Clear and runs staged handoff once on open
   const { Wrapper } = liveWrapper();
   render(<LoopSettingsCard folder={folder()} userId={USER} defaultOpen />, { wrapper: Wrapper });
 
-  // Waiting row triggers handoff once on open; 409 shows calm status (no error alert) and waits for live notice.
-  await waitFor(() => expect(handoffCalls).toBe(1));
-  expect(await screen.findByText(/Saved settings are being sent to Refinement/i)).toBeInTheDocument();
-
   // Refused row beside its field + unrecognized row in an alert, each with a Clear action.
   const linearGroup = await screen.findByRole("group", { name: "Linear" });
   expect(within(linearGroup).getByRole("alert")).toHaveTextContent("Invalid Linear issue.");
   expect(screen.getByText(/database_env/)).toBeInTheDocument();
   expect(screen.getByText(/The service has no such setting\./)).toBeInTheDocument();
 
-  // A live-event refetch while waiting rows remain MUST NOT auto-retrigger handoff (no loop),
-  // while keeping the explicit Send saved settings action available.
+  // Opening the page and live-event refetches MUST NOT auto-POST handoff; user must click Send saved settings.
+  const sendBtn = await screen.findByRole("button", { name: "Send saved settings" });
+  expect(screen.getByText(/Saved settings are waiting to be sent to Refinement\./i)).toBeInTheDocument();
+  expect(handoffCalls).toBe(0);
   act(() => emitChange([`refinement:${WF}`]));
-  const resend = await screen.findByRole("button", { name: "Send saved settings" });
-  expect(handoffCalls).toBe(1);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Send saved settings" })).toBeInTheDocument());
+  expect(handoffCalls).toBe(0);
 
-  // Explicit click retries handoff once and clears the waiting notice on 200.
+  // First explicit click gets 409 -> calm in-progress status, keeping Send saved settings available.
+  fireEvent.click(sendBtn);
+  await waitFor(() => expect(handoffCalls).toBe(1));
+  expect(await screen.findByText(/Saved settings are being sent to Refinement/i)).toBeInTheDocument();
+  const resend = screen.getByRole("button", { name: "Send saved settings" });
+
+  // Second explicit click retries handoff once and clears the waiting notice on 200.
   handoffStatus = 200;
   fireEvent.click(resend);
   await waitFor(() => expect(handoffCalls).toBe(2));

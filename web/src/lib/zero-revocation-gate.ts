@@ -187,7 +187,7 @@ function answersOf(client: QueryClient): Answers {
       recordAnswer(answers, event.query, error);
       if (!hadRefusal) pendingRefusalNotifyOf(client).add(keyHash);
       notifyManager.schedule(() => {
-        pendingRefusalNotifyOf(client).delete(keyHash);
+        pendingRefusalNotifyByClient.get(client)?.delete(keyHash);
         notifyRefusalListeners(client, keyHash);
       });
     } else if (isRestSuccess(event)) {
@@ -195,7 +195,7 @@ function answersOf(client: QueryClient): Answers {
       if (!hasActiveZeroReader(client, keyHash)) {
         zeroAnsweredByClient.get(client)?.delete(keyHash);
       }
-      pendingRefusalNotifyOf(client).delete(keyHash);
+      pendingRefusalNotifyByClient.get(client)?.delete(keyHash);
       recordAnswer(answers, event.query);
       notifyRefusalListeners(client, keyHash);
     }
@@ -226,7 +226,7 @@ export function recordWriteRefusal(
     return;
   }
   const keyHash = hashKey(queryKey);
-  pendingRefusalNotifyOf(client).delete(keyHash);
+  pendingRefusalNotifyByClient.get(client)?.delete(keyHash);
   answers.delete(keyHash);
   answers.set(keyHash, { queryKey, refusal: error });
   notifyRefusalListeners(client, keyHash);
@@ -241,7 +241,7 @@ export function useKeyRefusal(queryKey: QueryKey, enabled = true): unknown {
     [enabled, keyHash, queryClient],
   );
   const snapshot = () => {
-    if (!enabled || pendingRefusalNotifyOf(queryClient).has(keyHash)) return undefined;
+    if (!enabled || pendingRefusalNotifyByClient.get(queryClient)?.has(keyHash)) return undefined;
     return keyRefusal(queryClient, queryKey);
   };
   return useSyncExternalStore(subscribe, snapshot, snapshot);

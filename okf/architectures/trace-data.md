@@ -1261,9 +1261,10 @@ card never substitutes defaults during errors or empty responses, parses optiona
 `GET /refinement/workflows/{id}/settings` to display each leftover row's `reason` (or waiting notice when
 `reason` is null) beside its matching field (or in a card-level alert when no field is on screen, and in the
 footer when collapsed for refused rows) with a `Clear` action (`PUT /refinement/workflows/{id}/staged-settings/{name}`
-with `{value: ""}` and optional `lane`), and triggers `POST /refinement/workflows/{id}/staged-settings/handoff`
-once on mount/opening read when waiting rows (`reason === null`) are present (never re-triggered by live-event
-refetches; HTTP 409 shows a non-error in-progress status waiting for the live notice), distinguishes `401`/`403`
+with `{value: ""}` and optional `lane`), and renders an explicit `"Send saved settings"` button whenever
+waiting rows (`reason === null`) are present so `POST /refinement/workflows/{id}/staged-settings/handoff`
+fires only on an explicit owner click (never from a page-load effect or live-event refetch; HTTP 409
+shows a non-error in-progress status alongside `"Send saved settings"` while waiting for the live notice), distinguishes `401`/`403`
 denied and `404` missing on reads or saves (latching
 refusals via `useObserveQueryRefusals`/`keyRefusal` and `maskRefusedQueryResult` until a real
 `200` read succeeds so a later `503` refetch cannot unmask cached private settings, credentials,

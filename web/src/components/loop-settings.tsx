@@ -297,7 +297,6 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
   const accessLost = settingsAccessErr !== null || folderAccessErr !== null;
   const accessLostRef = useRef(accessLost);
   const openingRepairHandled = useRef(false);
-  const handoffAttemptedRef = useRef(false);
   const openingReadSucceeded = settings.isSuccess && settings.isFetchedAfterMount;
   /** Claim the scope's one automatic repair check after its opening settings read. */
   const claimOpeningRepair = useCallback(() => {
@@ -383,17 +382,6 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       refuseSettings(error);
     },
   });
-  const triggerHandoff = handoff.mutate;
-
-  // Run staged handoff at most once per mount after the opening settings read when waiting rows exist;
-  // never re-trigger on live-event refetches, which would loop on 503 or persistent waiting rows.
-  useEffect(() => {
-    if (!serviceOn || !owned || accessLost || !openingReadSucceeded) return;
-    if (handoffAttemptedRef.current) return;
-    handoffAttemptedRef.current = true;
-    if (!stagedLeft.some((item) => item.reason === null)) return;
-    triggerHandoff();
-  }, [accessLost, openingReadSucceeded, owned, serviceOn, stagedLeft, triggerHandoff]);
 
   /** Clear one leftover staged setting by saving an empty value, then refresh settings. */
   const clearStagedItem = useCallback((item: StagedLeft) => {
@@ -904,11 +892,20 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
         </button>
       </div>
     );
-  } else if (handoff.isError && !handoff409 && !handoffAccessErr) {
+  } else if (handoff.isError && !handoff409 && !handoffAccessErr && hasWaitingStaged) {
     const handoffMsg = handoff.error instanceof DatasetRequestError && handoff.error.status === 503
       ? UNAVAILABLE
       : refusalOf(handoff.error);
     handoffNotice = <Failure text={handoffMsg} onRetry={() => handoff.mutate()} />;
+  } else if (hasWaitingStaged && !accessLost) {
+    handoffNotice = (
+      <div role="status" className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted">
+        <span>Saved settings are waiting to be sent to Refinement.</span>
+        <button type="button" className="button-secondary" onClick={() => handoff.mutate()}>
+          Send saved settings
+        </button>
+      </div>
+    );
   }
 
   let statusClass = "text-muted";

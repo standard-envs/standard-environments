@@ -61,3 +61,31 @@
   status: unknown
   method: "Dependency-only: Searched both notes with rg for useKeyRefusal, pendingRefusal, staged-settings, and loop-settings (0 matches); the bodies of both notes were not read."
   details: "No change needed: STA-1777 only added useKeyRefusal notifyManager batching to okf/architectures/zero-display-sync.md."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "agent3/sta-1777-staged-loop-settings-ui"
+  at: "2026-12-28T21:54:11.602054Z"
+  kind: reread
+  status: pass
+  method: "Read updated sections of loop-settings.tsx, zero-revocation-gate.ts, docs_seed/tasks.json, and all 4 edited OKF notes uncut in this session"
+  details: "STA-1777 Round 1: require explicit Send saved settings click for handoff (no page-load auto-POST), document off-state workflow/lane Settings and Grouping in tasks.json, and keep useKeyRefusal snapshot non-mutating"
+- note: "okf/architectures/trace-data.md"
+  by: "agent3/sta-1777-staged-loop-settings-ui"
+  at: "2026-12-28T21:54:11.602054Z"
+  kind: reread
+  status: pass
+  method: "Read updated sections of loop-settings.tsx, zero-revocation-gate.ts, docs_seed/tasks.json, and all 4 edited OKF notes uncut in this session"
+  details: "STA-1777 Round 1: require explicit Send saved settings click for handoff (no page-load auto-POST), document off-state workflow/lane Settings and Grouping in tasks.json, and keep useKeyRefusal snapshot non-mutating"
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-1777-staged-loop-settings-ui"
+  at: "2026-12-28T21:54:11.602054Z"
+  kind: reread
+  status: pass
+  method: "Read updated sections of loop-settings.tsx, zero-revocation-gate.ts, docs_seed/tasks.json, and all 4 edited OKF notes uncut in this session"
+  details: "STA-1777 Round 1: require explicit Send saved settings click for handoff (no page-load auto-POST), document off-state workflow/lane Settings and Grouping in tasks.json, and keep useKeyRefusal snapshot non-mutating"
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent3/sta-1777-staged-loop-settings-ui"
+  at: "2026-12-28T21:54:11.602054Z"
+  kind: reread
+  status: pass
+  method: "Read updated sections of loop-settings.tsx, zero-revocation-gate.ts, docs_seed/tasks.json, and all 4 edited OKF notes uncut in this session"
+  details: "STA-1777 Round 1: require explicit Send saved settings click for handoff (no page-load auto-POST), document off-state workflow/lane Settings and Grouping in tasks.json, and keep useKeyRefusal snapshot non-mutating"

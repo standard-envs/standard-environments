@@ -2015,6 +2015,12 @@ def test_tasks_and_plugins_guides_use_plain_language_and_match_current_rules():
         "off lanes with open runs, imports, unfinished rounds, or plans needed by a "
         "master stay visible" in wf_page
     )
+    assert "both before and after refinement is turned on" in wf_page
+    assert "Group, Group after review, or Separate" in wf_page
+
+    loop_p = _inline(_block("tasks", "tasks-agent-traces-loop-settings-p")["content"])
+    assert "Send saved settings" in loop_p
+    assert "opening Loop settings sends any waiting" not in loop_p
 
     upload = _inline(_block("tasks", "tasks-agent-traces-upload-p")["content"])
     assert "—" not in upload
