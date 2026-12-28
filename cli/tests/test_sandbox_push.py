@@ -26,6 +26,9 @@ ADDRESSES = {
     "cdn.example": ["8.8.4.4"],
     "internal.example": ["10.0.0.5"],
     "mixed.example": ["8.8.8.8", "10.0.0.5"],
+    "nat64.example": ["64:ff9b::a00:4"],
+    "compatible.example": ["::10.0.0.4"],
+    "site.example": ["fec0::1"],
     "registry.example": ["10.0.0.6"],
 }
 
@@ -341,6 +344,11 @@ def test_anonymous_check_exchanges_a_bearer_token(
         ("https://mixed.example/token", None),
         ("https://127.0.0.1/token", None),
         ("https://[::1]/token", None),
+        ("https://nat64.example/token", None),
+        ("https://compatible.example/token", None),
+        ("https://site.example/token", None),
+        ("https://auth.example/token", "https://nat64.example/secret"),
+        (None, "https://nat64.example/v2/"),
         ("https://auth.example/token", "http://auth.example/plain"),
         ("https://auth.example/token", "http://127.0.0.1:8080/secret"),
         ("https://auth.example/token", "https://169.254.169.254/latest"),

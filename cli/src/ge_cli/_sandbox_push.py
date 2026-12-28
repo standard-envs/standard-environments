@@ -30,6 +30,13 @@ _ACCEPT = ", ".join(
 )
 
 
+#: IPv6 ranges Python calls global that can lead inside a network: NAT64 (refused by
+#: `workflow_databases.py` too), IPv4-compatible and site-local.
+_PRIVATE_V6 = tuple(
+    ipaddress.IPv6Network(net) for net in ("64:ff9b::/96", "::/96", "fec0::/10")
+)
+
+
 class _NeedsCredential(_push.PushRefused):
     """The anonymous check did not pass, and a pull credential would skip it."""
 
@@ -145,7 +152,7 @@ def _not_anonymous(server: str, reason: str, instead: str) -> _push.PushRefused:
 
 def _check_hop(request: httpx.Request, server: str) -> None:
     """Refuse a hop off the named registry unless it is HTTPS to a public address.
-    Matches `address_is_public` in ge_core, which this package cannot import."""
+    `address_is_public` in ge_core, which we cannot import, plus `_PRIVATE_V6`."""
     # Review, shown invalid: pinning the checked address needs a direct connection,
     # which proxy-only networks refuse. TLS already stops DNS rebinding: a server
     # reached under a rebound name failed the hostname check (2026-12-28). Accepted
@@ -166,7 +173,12 @@ def _check_hop(request: httpx.Request, server: str) -> None:
                 "Retry where that name resolves.",
             ) from None
         found = [ipaddress.ip_address(str(record[4][0])) for record in records]
-        if all(address.is_global and not address.is_multicast for address in found):
+        if all(
+            address.is_global
+            and not address.is_multicast
+            and not any(address in net for net in _PRIVATE_V6)
+            for address in found
+        ):
             return
     raise _push.PushRefused(
         f"The registry sent the anonymous check to {_sandbox._cell(url.host)}, "
