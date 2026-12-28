@@ -42,6 +42,9 @@ if ! command -v nft >/dev/null; then
   apt-get install -y --no-install-recommends nftables
 fi
 
+# Debian's default nftables unit flushes the host ruleset on restart.
+systemctl mask nftables.service
+
 image="$(metadata se-gateway-image)"
 audience="$(metadata se-gateway-audience)"
 outside_port="$(metadata se-gateway-outside-port)"
@@ -172,6 +175,7 @@ After=docker.service network-online.target se-gateway-proxy-firewall.service san
 Requires=docker.service se-gateway-proxy-firewall.service
 
 [Service]
+ExecStartPre=/usr/local/bin/sandbox-gateway-control-env
 ExecStartPre=-/usr/bin/docker rm -f sandbox-gateway-proxy
 ExecStart=/usr/bin/docker run --rm --name sandbox-gateway-proxy --network host --log-driver=gcplogs --user 65533:65533 --cap-drop=ALL --security-opt=no-new-privileges:true --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,mode=0700,uid=65533,gid=65533 --env-file /run/se-gateway-control.env --env-file /etc/se-gateway/proxy.env ${image}
 ExecStop=-/usr/bin/docker stop sandbox-gateway-proxy

@@ -91,6 +91,8 @@ readable version, so the version comes before the gateway:
    [main VM runbook](../../okf/runbooks/main-vm.md#sandbox-gateway-rollouts).
    The proxy (UID 65533) fetches the CA from core over `127.0.0.1:8082` using a
    per-boot token. Its service requires the host firewall before it starts.
+   Startup masks Debian's generic `nftables.service` because restarting it would
+   flush the gateway rules. The dedicated unit is `se-gateway-proxy-firewall.service`.
    See [ADR-0090](../../okf/adrs/adr-0090-sandboxes.md#web-proxy) for the egress rules.
 
 ```sh

@@ -71,6 +71,7 @@ def test_split_gateway_units_and_environment(boot: Path) -> None:
         "GE_SANDBOX_GATEWAY_PROXY_CONTROL_URL=http://127.0.0.1:8082",
     }
     enabled = (boot / "systemctl.log").read_text()
+    assert enabled.startswith("mask nftables.service\n")
     for service in (
         "sandbox-gateway",
         "sandbox-gateway-proxy",
@@ -79,9 +80,12 @@ def test_split_gateway_units_and_environment(boot: Path) -> None:
         assert service + ".service" in enabled
 
 
-def test_control_token_survives_restarts_within_one_boot(boot: Path) -> None:
+@pytest.mark.parametrize("service", ["sandbox-gateway", "sandbox-gateway-proxy"])
+def test_control_token_survives_restarts_within_one_boot(
+    boot: Path, service: str
+) -> None:
     """A new /run on reboot rotates the shared ephemeral credential."""
-    unit = (boot / "etc/systemd/system/sandbox-gateway.service").read_text()
+    unit = (boot / f"etc/systemd/system/{service}.service").read_text()
     helper = boot / "usr/local/bin/sandbox-gateway-control-env"
     assert f"ExecStartPre={helper}" in unit
     token = boot / "run/se-gateway-control.env"

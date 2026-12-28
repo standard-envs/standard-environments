@@ -242,11 +242,16 @@ if [[ "${mode}" == sandbox-gateway-input-hash ]]; then
   # Rollbacks skip Terraform and use the last successfully applied template inputs.
   if [[ -z "$want" ]]; then
     applied="$(newest_success production "&task=terraform-release")"
-    [[ -z "$applied" ]] && exit 0
     want="${applied#*:}"
   fi
-  git show "$want:infra/sandboxes/gateway-startup.sh" "$want:infra/sandboxes/gateway.tf" |
-    sha256sum | cut -d ' ' -f 1
+  template="${SANDBOX_GATEWAY_TEMPLATE:-}"
+  [[ -z "$want$template" ]] && exit 0
+  {
+    if [[ -n "$want" ]]; then
+      git show "$want:infra/sandboxes/gateway-startup.sh" "$want:infra/sandboxes/gateway.tf" || exit 1
+    fi
+    printf '%s' "$template"
+  } | sha256sum | cut -d ' ' -f 1
   exit 0
 fi
 

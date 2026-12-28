@@ -917,8 +917,9 @@ def test_sandbox_gateway_digest_returns_newest_successful_image(
     assert _last(github, "sandbox-gateway-startup-hash").stdout.strip() == "b" * 64
 
 
+@pytest.mark.parametrize("template", ["", "se-gateway-previous"])
 def test_gateway_hash_uses_selected_or_successfully_applied_files(
-    github: dict[str, str], tmp_path: Path
+    github: dict[str, str], tmp_path: Path, template: str
 ) -> None:
     """Hash the template inputs in order, ignoring failed Terraform attempts."""
     repo = "repos/davidbzyk/general-environments"
@@ -946,10 +947,14 @@ def test_gateway_hash_uses_selected_or_successfully_applied_files(
         )
         for name in ("gateway-startup.sh", "gateway.tf")
     )
+    github["SANDBOX_GATEWAY_TEMPLATE"] = template
     for args in ((sha,), ()):
         result = _last(github, "sandbox-gateway-input-hash", *args, cwd=ROOT)
         assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == hashlib.sha256(inputs).hexdigest()
+        assert (
+            result.stdout.strip()
+            == hashlib.sha256(inputs + template.encode()).hexdigest()
+        )
 
 
 def test_a_failed_terraform_attempt_names_its_commit_so_a_tick_reapplies_it(

@@ -1993,7 +1993,9 @@ The job compares the image and `startup_hash` against the newest successful
 `sandbox-gateway-release` Deployment. The hash covers the bytes of
 `infra/sandboxes/gateway-startup.sh` followed by `infra/sandboxes/gateway.tf`
 at the selected infrastructure commit. Dispatch skips Terraform and uses the last
-successful `terraform-release` commit for the hash, or an empty value if absent.
+successful `terraform-release` commit, omitting file bytes if there is no such record.
+The gateway job appends the template override name before hashing. With neither
+a revision nor an override, the hash is empty.
 A changed image or hash triggers replacement. The scheduled no-op check also
 compares both when a project and candidate image are configured, so a failed
 replacement can retry after Terraform has succeeded.
@@ -2018,9 +2020,10 @@ Before rolling back to an image without core and proxy roles, set
 `SANDBOX_GATEWAY_TEMPLATE` to a compatible pre-split template. Verify it still
 exists or restore it, and verify the deployer has access to that template.
 Terraform replaces the managed template and scopes its use grant to the managed name.
-The startup hash describes repository files, not a template override. Remove the
-override when returning to a dual-role image and verify the rollout uses the split
-template. Changing the override alone does not trigger a rollout.
+Remove the override when returning to a dual-role image. The scheduled check
+runs outside the production environment and hashes the repository files alone.
+While the recorded hash includes an override, the gateway job makes the final
+comparison so removing the override can trigger replacement even at the same digest.
 
 With `gateway_enabled = true`, the deployer can read and change IAM policies on `se-gateway-` instances in the sandbox project. Deploy passes `GCP_DEPLOYER_SERVICE_ACCOUNT` as `--deployer-account`. The script leaves the VM's OS Admin Login grant in place so the deployer can signal the gateway during a later rollout.
 
