@@ -419,6 +419,8 @@ it("removes the lane row after the owner confirms deletion on the workflow page"
   const eventsKey = [...refinementApi.refinementKeys.events(viewer.userId, workflow), { run: "", outcome: "", from: "", to: "" }];
   const deletedRoundKey = refinementApi.refinementKeys.round(viewer.userId, workflow, "round-ep-queued");
   const deletedRoundEvalOfferKey = [...deletedRoundKey, "eval-offer"];
+  const masterRoundKey = refinementApi.refinementKeys.round(viewer.userId, workflow, "master-1");
+  const masterEvalFormKey = refinementApi.refinementKeys.evalForm(viewer.userId, workflow, "master-1");
   const otherRoundKey = refinementApi.refinementKeys.round(viewer.userId, workflow, "round-other");
   const customEarlierKey = [...refinementApi.refinementKeys.custom(viewer.userId, workflow), "earlier", "c1"];
   const evalFormKey = refinementApi.refinementKeys.evalForm(viewer.userId, workflow, "round-ep-queued");
@@ -464,6 +466,8 @@ it("removes the lane row after the owner confirms deletion on the workflow page"
   });
   client.setQueryData(deletedRoundKey, { id: "round-ep-queued", lane: name });
   client.setQueryData(deletedRoundEvalOfferKey, { offered: true });
+  client.setQueryData(masterRoundKey, { id: "master-1", lane: null, sources: [{ lane: name, run: folder, round: "round-ep-queued" }] });
+  client.setQueryData(masterEvalFormKey, { source: { repository: null, commit: null } });
   client.setQueryData(otherRoundKey, { id: "round-other", lane: "other" });
   client.setQueryData(customEarlierKey, { pages: [{ rows: [], earlier: 0 }], pageParams: ["c1"] });
   client.setQueryData(evalFormKey, { source: { repository: null, commit: null } });
@@ -483,11 +487,11 @@ it("removes the lane row after the owner confirms deletion on the workflow page"
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "evals-prod lane" })).toBeNull());
   expect(deleted).toEqual([`/api/ge/workflows/${workflow}/lanes?lane=evals-prod`]);
   expect(client.getQueryData(olderKey)).toBeUndefined();
-  expect(client.getQueryData(otherKey)).toBeDefined();
+  expect(client.getQueryData(otherKey)).toBeUndefined();
   expect(client.getQueryData(deletedRowKey)).toBeUndefined();
-  expect(client.getQueryData(otherRowKey)).toBeDefined();
-  expect(client.getQueryData<{ pages: { runs: { run_id: string }[] }[] }>(wfWideRunsKey)?.pages[0]?.runs.map((r) => r.run_id)).toEqual(["other-lane-run"]);
-  expect(client.getQueryState(wfWideRunsKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryData(otherRowKey)).toBeUndefined();
+  expect(client.getQueryData(wfWideRunsKey)).toBeUndefined();
+  expect(client.getQueryData(otherLaneRunsKey)).toBeDefined();
   expect(client.getQueryState(otherLaneRunsKey)?.isInvalidated).toBe(false);
   expect(client.getQueryData(deletedSettingsKey)).toBeUndefined();
   expect(client.getQueryData(otherSettingsKey)).toBeDefined();
@@ -495,26 +499,26 @@ it("removes the lane row after the owner confirms deletion on the workflow page"
   expect(client.getQueryData(deletedCredsKey)).toBeUndefined();
   expect(client.getQueryData(otherCredsKey)).toBeDefined();
   expect(client.getQueryState(otherCredsKey)?.isInvalidated).toBe(true);
-  expect(client.getQueryData<{ pages: { events: { id: string }[] }[] }>(eventsKey)?.pages[0]?.events.map((e) => e.id)).toEqual(["e2"]);
-  expect(client.getQueryState(eventsKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryData(eventsKey)).toBeUndefined();
   expect(client.getQueryData(deletedRoundKey)).toBeUndefined();
   expect(client.getQueryData(deletedRoundEvalOfferKey)).toBeUndefined();
-  expect(client.getQueryData(otherRoundKey)).toBeDefined();
-  expect(client.getQueryState(otherRoundKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryData(masterRoundKey)).toBeUndefined();
+  expect(client.getQueryData(masterEvalFormKey)).toBeUndefined();
+  expect(client.getQueryData(otherRoundKey)).toBeUndefined();
   expect(client.getQueryData(customEarlierKey)).toBeUndefined();
   expect(client.getQueryData(evalFormKey)).toBeUndefined();
-  expect(client.getQueryData(otherEvalFormKey)).toBeDefined();
-  expect(client.getQueryState(otherEvalFormKey)?.isInvalidated).toBe(true);
+  expect(client.getQueryData(otherEvalFormKey)).toBeUndefined();
   expect(client.getQueryState(listKey)?.isInvalidated).toBe(true);
   expect(client.getQueryState(cardsKey)?.isInvalidated).toBe(true);
   expect(client.getQueryState(traceGroupKey)?.isInvalidated).toBe(false);
   expect(client.getQueryState(evalsKey)?.isInvalidated).toBe(false);
 });
 
-it("dropDeletedLaneCaches filters lane-affected caches and preserves unrelated caches", async () => {
+it("dropDeletedLaneCaches clears workflow detail caches, removes mounted-page caches on refetchType none, and preserves unrelated caches", async () => {
   const viewer = identityStore.PRESETS.contributor;
   const { client } = liveWrapper();
   const repo = { full_name: "acme/repo", folder: "", linked_at: saved, source_id: "src-1" };
+  const lanesKey = runsApi.workflowKeys.lanes(viewer.userId, workflow);
   const folderKey = tracesApi.traceKeys.folder(viewer.userId, workflow);
   const foldersKey = tracesApi.traceKeys.folders(viewer.userId);
   const sharesKey = tracesApi.traceKeys.shares(viewer.userId, workflow);
@@ -522,20 +526,15 @@ it("dropDeletedLaneCaches filters lane-affected caches and preserves unrelated c
   const workflowKey = refinementApi.refinementKeys.workflow(viewer.userId, workflow);
   const dbKey = refinementApi.refinementKeys.database(viewer.userId, workflow);
   const customKey = refinementApi.refinementKeys.custom(viewer.userId, workflow);
-  const roundFromPlanOnly = refinementApi.refinementKeys.round(viewer.userId, workflow, "r-plan-only");
-  const roundPullRequestKey = [...roundFromPlanOnly, "pull-request", "https://example.test/pr/1"];
-  const roundFromCustom = refinementApi.refinementKeys.round(viewer.userId, workflow, "r-custom");
+  const masterRoundKey = refinementApi.refinementKeys.round(viewer.userId, workflow, "master-1");
+  const roundPullRequestKey = [...masterRoundKey, "pull-request", "https://example.test/pr/1"];
+  const masterEvalFormKey = refinementApi.refinementKeys.evalForm(viewer.userId, workflow, "master-1");
   const tailnetsKey = refinementApi.refinementKeys.tailnets(viewer.userId);
   const evalKey = refinementApi.refinementKeys.eval(viewer.userId, "eval-1");
   const taskFileKey = refinementApi.refinementKeys.taskFile(viewer.userId, "eval-1", "t-1", "a.py");
   const targetKey = refinementApi.refinementKeys.target(viewer.userId, "eval-1", "t-1");
 
-  const doc = ownerDoc();
-  doc.lanes.push({ ...doc.lanes[0], name: "other" });
-  doc.rounds!.push({ ...doc.rounds![0], id: "round-other", lane: "other" });
-  doc.tracker!.push({ round: "round-other", role: "newest", phase: "build", at: null, queued_at: queued, pr_url: null });
-  const records = { ...recordsOf([doc], workflow), readOrder: 7 };
-
+  client.setQueryData(lanesKey, [lane]);
   client.setQueryData(folderKey, {
     folder_id: workflow,
     owner_id: viewer.userId,
@@ -547,48 +546,27 @@ it("dropDeletedLaneCaches filters lane-affected caches and preserves unrelated c
   client.setQueryData(foldersKey, []);
   client.setQueryData(sharesKey, []);
   client.setQueryData(traceLaneKey, { steps: [] });
-  client.setQueryData(workflowKey, records);
-  client.setQueryData(dbKey, {
-    is_set: true,
-    connections: [
-      { lane: name, host: "a.db", port: 5432, database: "a", login: "u", tailnet_id: null, ca_certificate: null },
-      { lane: "", host: "wf.db", port: 5432, database: "wf", login: "u", tailnet_id: null, ca_certificate: null },
-    ],
-  });
-  client.setQueryData(customKey, {
-    earlier: 1,
-    rows: [
-      { id: "c1", lane: name, run: "f1", runName: "r1", goal: "g", wrong: "w", notes: "", requestedAt: saved, status: "started", waiting: null, round: "r-custom", roundStatus: "planning", tryAgain: null, pullRequest: null },
-      { id: "c2", lane: "other", run: "f2", runName: "r2", goal: "g", wrong: "w", notes: "", requestedAt: saved, status: "started", waiting: null, round: "round-other", roundStatus: "planning", tryAgain: null, pullRequest: null },
-    ],
-  });
-  client.setQueryData(roundFromPlanOnly, { id: "r-plan-only", lane: name });
+  client.setQueryData(workflowKey, recordsOf([ownerDoc()], workflow));
+  client.setQueryData(dbKey, { is_set: true, connections: [] });
+  client.setQueryData(customKey, { earlier: 0, rows: [] });
+  client.setQueryData(masterRoundKey, { id: "master-1", lane: null, sources: [{ lane: name, run: folder, round: "round-ep-queued" }] });
   client.setQueryData(roundPullRequestKey, "open");
-  client.setQueryData(roundFromCustom, { id: "r-custom", lane: null });
+  client.setQueryData(masterEvalFormKey, { source: { repository: null, commit: null } });
   client.setQueryData(tailnetsKey, []);
   client.setQueryData(evalKey, { eval: { id: "eval-1" } });
   client.setQueryData(taskFileKey, { text: "x" });
   client.setQueryData(targetKey, { repository: "acme/repo" });
 
-  await dropDeletedLaneCaches(client, viewer.userId, workflow, name);
+  await dropDeletedLaneCaches(client, viewer.userId, workflow, name, { refetchType: "none" });
 
-  const nextFolder = client.getQueryData<tracesApi.TraceFolderDetail>(folderKey);
-  expect(nextFolder?.refinement?.lane_repositories?.has(name)).toBe(false);
-  expect(nextFolder?.refinement?.lane_repositories?.has("other")).toBe(true);
-  const nextWorkflow = client.getQueryData<refinementApi.WorkflowRecords & { readOrder?: number }>(workflowKey);
-  expect(nextWorkflow?.readOrder).toBe(7);
-  expect(nextWorkflow?.lanes.map((each) => each.name)).toEqual(["other"]);
-  expect(nextWorkflow?.runs?.map((each) => each.lane)).toEqual([]);
-  expect(nextWorkflow?.rounds?.map((each) => each.id)).toEqual(["round-other"]);
-  expect(nextWorkflow?.tracker?.map((each) => each.round)).toEqual(["round-other"]);
-  expect(client.getQueryData<{ is_set: boolean; connections: { lane: string }[] }>(dbKey)).toMatchObject({
-    is_set: true,
-    connections: [{ lane: "" }],
-  });
-  expect(client.getQueryData<refinementApi.CustomRefinements>(customKey)?.rows.map((row) => row.id)).toEqual(["c2"]);
-  expect(client.getQueryData(roundFromPlanOnly)).toBeUndefined();
+  expect(client.getQueryData(lanesKey)).toBeUndefined();
+  expect(client.getQueryData(folderKey)).toBeUndefined();
+  expect(client.getQueryData(workflowKey)).toBeUndefined();
+  expect(client.getQueryData(dbKey)).toBeUndefined();
+  expect(client.getQueryData(customKey)).toBeUndefined();
+  expect(client.getQueryData(masterRoundKey)).toBeUndefined();
   expect(client.getQueryData(roundPullRequestKey)).toBeUndefined();
-  expect(client.getQueryData(roundFromCustom)).toBeUndefined();
+  expect(client.getQueryData(masterEvalFormKey)).toBeUndefined();
   for (const untouched of [foldersKey, sharesKey, traceLaneKey, tailnetsKey, evalKey, taskFileKey, targetKey]) {
     expect(client.getQueryState(untouched)?.isInvalidated).toBe(false);
   }

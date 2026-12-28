@@ -61,3 +61,10 @@
   status: pass
   method: "Read edited okf/architectures/trace-data.md lines 1002-1010 against web/src/components/workflow-lane-delete.tsx:215-260, web/src/components/workflow-runs.tsx:25-60, and web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx:195-215; other sections not re-read."
   details: "Documented unconditional refinementKeys.workflow pruning in dropDeletedLaneCaches with useRunPages paused via enabled: !disabled on level 3."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1760-delete-lane-ui"
+  at: "2026-12-28T07:47:19.067706Z"
+  kind: reread
+  status: pass
+  method: "Read edited okf/architectures/trace-data.md lines 1002-1010 against web/src/components/workflow-lane-delete.tsx:1-186; other sections not re-read."
+  details: "Simplified dropDeletedLaneCaches to clear workflow-scoped detail caches and rely on server invalidation instead of client-side filtering."

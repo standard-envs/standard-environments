@@ -1399,13 +1399,17 @@ it("lets the owner delete the lane from its header and returns to the workflow",
   const deletedCredsKey = [...refinementKeys.credentials(USER, WF), "control-plane"];
   const dbKey = refinementKeys.database(USER, WF);
   const deletedRoundKey = refinementKeys.round(USER, WF, "r1");
+  const masterRoundKey = refinementKeys.round(USER, WF, "master-1");
   const evalFormKey = refinementKeys.evalForm(USER, WF, "r1");
+  const masterEvalFormKey = refinementKeys.evalForm(USER, WF, "master-1");
   client.setQueryData(wfWideRunsKey, {
     pages: [{ runs: [deletedRun, otherRun], readAt: 100 }],
     pageParams: [undefined],
   });
   client.setQueryData(deletedRoundKey, { id: "r1", lane: "control-plane" });
+  client.setQueryData(masterRoundKey, { id: "master-1", lane: null, sources: [{ lane: "control-plane", run: "f-nightly", round: "r1" }] });
   client.setQueryData(evalFormKey, { source: { repository: null, commit: null } });
+  client.setQueryData(masterEvalFormKey, { source: { repository: null, commit: null } });
 
   expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
@@ -1429,18 +1433,18 @@ it("lets the owner delete the lane from its header and returns to the workflow",
   expect(screen.getByText("Deleting…")).toBeInTheDocument();
   expect(fetchRuns).toHaveBeenCalledTimes(1);
   expect(made.calls.length).toBe(callsBeforeDelete);
+  expect(client.getQueryData(runsApi.workflowKeys.lanes(USER, WF))).toBeUndefined();
   expect(client.getQueryData(runsApi.workflowKeys.runs(USER, WF, "control-plane"))).toBeUndefined();
-  expect(client.getQueryData<{ pages: { runs: { run_id: string }[] }[] }>(wfWideRunsKey)?.pages[0]?.runs.map((r) => r.run_id)).toEqual(["r-other"]);
-  expect(client.getQueryState(wfWideRunsKey)?.isInvalidated).toBe(true);
-  const prunedWorkflow = client.getQueryData<{ lanes: { name: string }[]; runs: { lane: string }[] | null; rounds: { lane: string | null }[] | null }>(refinementKeys.workflow(USER, WF));
-  expect(prunedWorkflow?.lanes.map((each) => each.name)).toEqual(["ios"]);
-  expect(prunedWorkflow?.runs).toEqual([]);
-  expect(prunedWorkflow?.rounds).toEqual([]);
-  expect(client.getQueryData<{ is_set: boolean; connections: unknown[] }>(dbKey)).toEqual({ is_set: false, connections: [] });
+  expect(client.getQueryData(wfWideRunsKey)).toBeUndefined();
+  expect(client.getQueryData(tracesApi.traceKeys.folder(USER, WF))).toBeUndefined();
+  expect(client.getQueryData(refinementKeys.workflow(USER, WF))).toBeUndefined();
+  expect(client.getQueryData(dbKey)).toBeUndefined();
   expect(client.getQueryData(deletedSettingsKey)).toBeUndefined();
   expect(client.getQueryData(deletedCredsKey)).toBeUndefined();
   expect(client.getQueryData(deletedRoundKey)).toBeUndefined();
+  expect(client.getQueryData(masterRoundKey)).toBeUndefined();
   expect(client.getQueryData(evalFormKey)).toBeUndefined();
+  expect(client.getQueryData(masterEvalFormKey)).toBeUndefined();
 });
 
 it("hides the lane delete menu from a shared reader on the lane page", async () => {
