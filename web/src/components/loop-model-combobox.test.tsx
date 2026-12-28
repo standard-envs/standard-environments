@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
+import { onlineManager } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { model, openRouterAgent } from "@/components/agent-selector.test-support";
@@ -12,6 +13,7 @@ import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-supp
 
 beforeEach(installFakeEventSource);
 afterEach(() => {
+  onlineManager.setOnline(true);
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -337,6 +339,41 @@ it("keeps the active credential scope while its list is still loading", async ()
   }));
   expect(await screen.findByRole("option", { name: /deepseek-v4-pro/ })).toBeVisible();
   expect(screen.queryByRole("option", { name: /gpt-6\.2-sol/ })).toBeNull();
+});
+
+it("waits for pending keys in the search scope before reporting no matches", async () => {
+  const offered = offerModels();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.fetchCredentialModels>>>();
+  vi.mocked(api.fetchCredentialModels).mockImplementation(() => pending.promise);
+  render(<Picker credentials={offered.credentials} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  await screen.findByRole("option", { name: /gpt-6\.2-sol/ });
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deepseek" } });
+  expect(screen.queryByText("No models match.")).toBeNull();
+  await waitFor(() => expect(api.fetchCredentialModels).toHaveBeenCalled());
+  await act(async () => pending.resolve({
+    freshness: "fresh", total: 1, items: [{ ...model("deepseek-v4-pro"), displayName: "deepseek-v4-pro" }],
+  }));
+  expect(await screen.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
+});
+
+it("falls back instead of waiting when the active key read is paused offline", async () => {
+  const offered = offerModels();
+  vi.mocked(api.fetchCredentialModels).mockImplementation(() => new Promise(() => {}));
+  const { Wrapper } = liveWrapper();
+  const props = { userId: "alice", cli: "codex", credentials: offered.credentials,
+    models: [{ value: "initial", efforts: ["high"] }], model: "initial", effort: "high",
+    onModel: vi.fn(), onEffort: vi.fn() };
+  const combobox = (active: string) => (
+    <LoopModelCombobox {...props} active={active}>{(model, effort) => <>{model}{effort}</>}</LoopModelCombobox>
+  );
+  const { rerender } = render(combobox(login.credential_id), { wrapper: Wrapper });
+  await screen.findByText(/Personal.*OpenAI/);
+  onlineManager.setOnline(false);
+  rerender(combobox(key.credential_id));
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  expect(await screen.findByRole("option", { name: /gpt-6\.2-sol/ })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Credential filter" })).toHaveValue("all");
 });
 
 it("keeps a failed key out of search without losing the native sign-in or the saved model", async () => {

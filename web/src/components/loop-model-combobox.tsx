@@ -121,7 +121,7 @@ function CredentialModels({ props, harness, credentials }: {
     else if (catalog?.freshness === "unavailable") models = [];
     else models = listed(catalog?.models ?? [], catalog?.choices);
     const complete = !unavailable && Boolean(full || (catalog?.freshness === "fresh" && !catalog.truncated));
-    return { credential, models, complete, pending: Boolean(read?.isPending) };
+    return { credential, models, complete, pending: Boolean(read?.isFetching && !read?.data) };
   });
   /** Put the active account first, then sign-ins and proxies before API keys. */
   const order = ({ credential }: Group) => {
@@ -181,8 +181,10 @@ function Results({ props, groups, pick, pinned, onPin }: {
     : pinned === "all" ? "all"
     : query ? "all"
     : activeGroup?.models.length || activePending ? activeGroup?.credential.credential_id ?? "all" : "all";
-  const credentialGroups = groups.filter((group) => (scope === "all" || group.credential.credential_id === scope)
-    && group.models.some((model) => matches(model, query, group.credential)));
+  const scopeGroups = groups.filter((group) => scope === "all" || group.credential.credential_id === scope);
+  const scopePending = scopeGroups.some((group) => group.pending && !group.models.length);
+  const credentialGroups = scopeGroups.filter((group) =>
+    group.models.some((model) => matches(model, query, group.credential)));
   const catalogModels = props.models.filter((model) => matches(model, query));
   const hasRows = Boolean(credentialGroups.length || catalogModels.length || (props.inherit && !query));
   return (
@@ -219,7 +221,7 @@ function Results({ props, groups, pick, pinned, onPin }: {
               ))}
             </DropdownGroup>
           </div>
-          {!hasRows && !activePending ? <div role="status" className="px-1.5 py-1 text-xs text-muted">{query ? "No models match." : "No models available."}</div> : null}
+          {!hasRows && !scopePending ? <div role="status" className="px-1.5 py-1 text-xs text-muted">{query ? "No models match." : "No models available."}</div> : null}
         </div>
         {props.onAdd ? (
           <button type="button" className="px-1.5 py-1 text-left text-xs text-accent" onClick={() => { list.close(); props.onAdd?.(); }}>

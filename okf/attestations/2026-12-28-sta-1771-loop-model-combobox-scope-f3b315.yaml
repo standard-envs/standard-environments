@@ -19,3 +19,17 @@
   status: pass
   method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 156-267 (matches, filter scope and pending guard, status, pinned reset and stable onOpenChange), and the added native-select sentence against web/src/components/agent-dropdown.tsx lines 97-106; ran the seven focused Vitest files. The rest of each note was not re-read."
   details: "LoopModelCombobox scopes empty queries to the active credential, pins a credential filter per open session, matches credential/provider names, and treats a loading active list as active; native selects inside AgentDropdown keep their own keys."
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T15:58:00.603038Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 124, 156-224 and 243-269 (matches, filter scope, in-scope pending guard, status, pinned reset and stable onOpenChange), and the added native-select sentence against web/src/components/agent-dropdown.tsx lines 97-106; ran loop-model-combobox.test.tsx (20 tests) after the last edit. The rest of each note was not re-read."
+  details: "LoopModelCombobox scopes empty queries to the active credential while its list is actively loading, pins a credential filter per open session, matches credential/provider names, and suppresses the status while in-scope lists load; native selects inside AgentDropdown keep their own keys."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T15:58:00.603038Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 124, 156-224 and 243-269 (matches, filter scope, in-scope pending guard, status, pinned reset and stable onOpenChange), and the added native-select sentence against web/src/components/agent-dropdown.tsx lines 97-106; ran loop-model-combobox.test.tsx (20 tests) after the last edit. The rest of each note was not re-read."
+  details: "LoopModelCombobox scopes empty queries to the active credential while its list is actively loading, pins a credential filter per open session, matches credential/provider names, and suppresses the status while in-scope lists load; native selects inside AgentDropdown keep their own keys."
