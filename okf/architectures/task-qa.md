@@ -1254,8 +1254,8 @@ concurrent retries. Both lanes admit only changes to instructions declared by th
 immutable task base; undeclared instruction, code/grading and unlisted skill changes
 refuse preparation. The launcher requires equal model, effort, judge, repetitions and
 lane across committed and edited arms and at least one task affected by the proposal.
-When that comparison uses the selection launcher for a team task, Team lineup
-offers preview and download only: team run groups cannot carry comparison arms.
+The selection launcher refuses that comparison while a team task is selected, and says how
+many to remove: team run groups cannot carry comparison arms.
 An approved edit is not evidence of improvement; inspect completed evaluations before
 the existing manual PR flow.
 

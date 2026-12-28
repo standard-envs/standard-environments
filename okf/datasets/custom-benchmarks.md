@@ -1019,27 +1019,19 @@ the push first binds the new version to the superseded one's images it still nam
 
 ## Runs
 
-A selected team version that runs its own `start.sh`, added by the viewer, has a setup of its own
-above the others, and its Run makes one run group for it (`BenchmarkTeamSetup`, ADR-0098). The
-rest of this section is about the other team versions.
-
-In My Benchmarks the launcher previews a selected team version through
-`POST /tasks/team-plans`. Select every task includes team versions across
-pages. The client sends up to 500 versions per request, resumes after the
-last complete task on a short roster page and sums the pages. If a request
-exceeds 2 MiB or 16,384 seat overrides, the client splits it between tasks.
-A single oversized set of overrides shows a preview error.
-The planner counts only team tasks when ordinary versions are selected
-alongside them. A preview saves no run group and starts no trial. The judge selection applies to every team across pages. Each download contains
-one version's seat choices and the shared judge when selected.
-The preview counts self-hosted seats as unpriced and shows no rate for
-a self-hosted judge, including when the model ID has a provider prefix.
-After a confirmed preview, a ready lane that advertises team support can submit
-one run group per selected team task. Each request keeps that task's seat choices
-and a key reused when retrying its failure; successful groups remain linked.
-A lane advertises it when the release carries the team package
-([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)). A standalone workbench keeps
-preview and download without submission.
+In My Benchmarks a version whose `task.toml` names a team launches from the same form as any
+other task (`BenchmarkRunLauncher`, [ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md#one-launcher-2026-12-28-sta-1766)). The
+form reads the selected teams through `POST /tasks/team-plans`, up to 500 versions per
+request; it resumes after the last complete task on a short roster page. A read saves no
+run group and starts no trial. Select every task includes team versions across pages, and
+ordinary and team versions can be selected together. One lineup and one judge apply to the
+whole selection, and one task can be given a lineup of its own.
+A launch makes one run group for the ordinary versions and one for each set of teams that share
+a roster, picks and grading. Each keeps its own key, a retry sends only those that did not
+start, and all of them share the concurrency cap.
+A lane runs teams the site starts when the release carries the team package
+([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)), and a version that starts its own agents when its row says
+`supports_start_sh`.
 
 Runs using private Task QA skill revisions retain owner-only groups and execution
 evidence. The ordinary admin override does not expose those revisions through

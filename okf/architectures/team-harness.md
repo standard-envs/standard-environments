@@ -6,7 +6,7 @@ resource: "packages/ge-core/src/ge_core/harbor/team_contract.py"
 status: draft
 tags: [teams, harbor, gcp-batch]
 sources:
-  - resource: "web/src/components/team-launch.tsx"
+  - resource: "web/src/components/team-lineup.tsx"
   - resource: "services/api/src/ge_api/services/team_submission.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/team.py"
   - resource: "packages/ge-core/src/ge_core/adapters/local_runner.py"

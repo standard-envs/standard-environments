@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import {
   fetchOpenRouterModelSearch,
   type CredentialModelListing,
   type JudgeSourceCatalog,
+  type ProvisioningModel,
   type SandboxProvider,
 } from "@/data/client";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
@@ -66,6 +67,7 @@ import {
 } from "@/lib/harness-routing";
 import { cardRow, cardRowKey, rowKeyOf, listingStalledMessage } from "@/lib/harness-versions";
 import { launchOptionRefusal, pickedCatalogModel } from "@/lib/launch-options";
+import { cn } from "@/lib/utils";
 
 import { gatewayCredentialRefusal, ownKeyRoute, routeLacksModelRefusal, selectedKeyRefusal } from "./target-refusal";
 
@@ -713,6 +715,13 @@ export function useRunSetupController(
     (gb: number | undefined) => setDisk(gb === undefined ? undefined : { lane: sandboxProvider, gb }),
     [sandboxProvider],
   );
+  // So does the VM type, for the same reason.
+  const [machine, setMachine] = useState<{ lane: SandboxProvider; model: ProvisioningModel }>();
+  const provisioning = machine?.lane === sandboxProvider ? machine.model : undefined;
+  const setProvisioning = useCallback(
+    (model: ProvisioningModel | undefined) => setMachine(model && { lane: sandboxProvider, model }),
+    [sandboxProvider],
+  );
   const judge = useJudgeSetup(devUserId);
   const {
     judgeSources,
@@ -731,6 +740,7 @@ export function useRunSetupController(
   // answered is no snapshot (Codex, PR 346).
   const credentialSnapshot = vaultCredentials;
   const run = usePlatformRun(subject, devUserId, initialJobId);
+  const { start: submitRun } = run;
   const { agents, roster, picker, selectedTargets, pickRefusal } = useTargetPick(
     devUserId,
     chosenTargets,
@@ -786,7 +796,7 @@ export function useRunSetupController(
       judgeCatalogRefusal,
       sandboxProvider,
       sandboxDiskGb,
-      start: run.start,
+      start: (picked) => submitRun({ ...picked, ...(provisioning && { sandboxProvisioningModel: provisioning }) }),
     });
     void request?.catch(() => undefined);
   }, [
@@ -796,8 +806,9 @@ export function useRunSetupController(
     judgeEffort,
     judgeModel,
     judgeSources,
+    provisioning,
     roster,
-    run.start,
+    submitRun,
     sandboxDiskGb,
     sandboxProvider,
     selectedTargets,
@@ -825,6 +836,8 @@ export function useRunSetupController(
     setSandboxProvider,
     sandboxDiskGb,
     setSandboxDiskGb,
+    provisioning,
+    setProvisioning,
     setTarget,
     setCredentialListings,
     start,
@@ -1218,6 +1231,8 @@ export interface ExecutionLaneOption {
   readonly reason?: string | null;
   /** True when the lane boots a VM disk a launch may size (415). */
   readonly sizesBootDisk?: boolean;
+  /** True when a launch may pick the lane's VM type. */
+  readonly takesProvisioningModel?: boolean;
 }
 
 interface LaneReadinessRecheckProps {
@@ -1234,8 +1249,20 @@ export function LaneReadinessRecheck({ disabled, onRecheck }: LaneReadinessReche
   );
 }
 
+/** What a task that names its own agents puts into the form's sections. */
+export type TeamParts = {
+  /** The roster, in place of the agent picker. */
+  readonly agent: ReactNode;
+  /** The names its launcher leaves open. */
+  readonly settings: ReactNode;
+  readonly judge: { readonly taskDefault?: boolean; readonly judgeTaskDefault?: boolean };
+  readonly notices: readonly string[];
+};
+
 /** Keep single-task agent, grading and execution choices visible before launch. */
 export function EmptyRun({
+  team,
+  alert,
   picker,
   agentsLoading,
   agentsError,
@@ -1251,6 +1278,8 @@ export function EmptyRun({
   onPickSandbox,
   sandboxDiskGb,
   onPickSandboxDiskGb,
+  provisioning,
+  onPickProvisioning,
   lanes,
   lanesLoading,
   lanesError,
@@ -1277,6 +1306,10 @@ export function EmptyRun({
   jobError,
   unavailableReason,
 }: {
+  /** Set for a task with a team or a launcher of its own. */
+  team?: TeamParts;
+  /** A failed read that decides what the form holds. */
+  alert?: ReactNode;
   picker: PickerView;
   /** True while the roster query is still in flight (distinct from a
    *  resolved, possibly-empty roster). */
@@ -1305,6 +1338,9 @@ export function EmptyRun({
   /** GCP Batch boot disk (GB); the input shows only with a handler (415). */
   sandboxDiskGb?: number;
   onPickSandboxDiskGb?: (gb: number | undefined) => void;
+  /** The VM type picked on a lane that takes one; none is the deployment's default. */
+  provisioning?: ProvisioningModel;
+  onPickProvisioning?: (model: ProvisioningModel | undefined) => void;
   /** The server's lane registry; the select offers exactly these. */
   lanes: readonly ExecutionLaneOption[];
   /** True while the readiness query is still in flight -- `lanes` reads
@@ -1347,9 +1383,8 @@ export function EmptyRun({
       ),
     [picker.rows, target, endpoints, judgeModel],
   );
-  const loadNoticeText = loadNotices.length > 0
-    ? loadNotices.map(studioLoadNoticeText).join(" ")
-    : null;
+  const loadNoticeText = [...(team?.notices ?? []), ...(team?.notices.length ? [] : loadNotices.map(studioLoadNoticeText))]
+    .join(" ") || null;
 
   const selectedLane = lanes.find((lane) => lane.provider === sandboxProvider);
   // Missing readiness (pending or failed query) must block Run, not read as
@@ -1371,7 +1406,7 @@ export function EmptyRun({
     : null;
 
   return (
-    <div className="grid min-h-0 flex-1 place-content-center-safe justify-items-center gap-3 overflow-y-auto p-10 text-center text-faint">
+    <div className="@container grid min-h-0 flex-1 place-content-center-safe justify-items-center gap-3 overflow-y-auto p-10 text-center text-faint">
       <div className="text-[26px] opacity-35">◈</div>
       <h3 className="text-sm font-medium text-muted">
         {running ? "Run in progress" : "Set up a run"}
@@ -1387,7 +1422,8 @@ export function EmptyRun({
           finishes.
         </p>
       ) : (
-        <div className="grid w-[340px] gap-5 text-left">
+        <div className={cn("grid gap-5 text-left", team ? "w-[min(720px,100cqw)]" : "w-[340px]")}>
+          {alert}
           {agentsError ? (
             <p role="alert" className="font-mono text-[10.5px] text-err">
               Failed to load harnesses: {agentsError.message}
@@ -1397,7 +1433,7 @@ export function EmptyRun({
             <legend className="mb-2 text-sm font-semibold text-text">Agent</legend>
             {/* Workbench has no Studio settings editor; admission verifies saved preferences
                 against live loaded context, lanes and explicit variant. */}
-            <AgentSelector
+            {team ? team.agent : <AgentSelector
               agents={picker.agents}
               rows={picker.rows}
               rowErrors={picker.rowErrors}
@@ -1412,7 +1448,7 @@ export function EmptyRun({
               onCredentialListingsChange={onCredentialListingsChange}
               onLoadAgentModels={loadAgentModels}
               heldAgentModels={heldAgentModels}
-            />
+            />}
           </fieldset>
           <fieldset data-docs-target="run-grading" tabIndex={-1} className="min-w-0 grid gap-3">
             <legend className="mb-2 text-sm font-semibold text-text">Grading</legend>
@@ -1433,6 +1469,7 @@ export function EmptyRun({
               judgeCredentialsLoading={judgeCredentialsLoading}
               judgeCredentialsError={judgeCredentialsError}
               onRetryJudgeCredentials={onRetryJudgeCredentials}
+              {...team?.judge}
             />
           </fieldset>
           <fieldset data-docs-target="run-execution" tabIndex={-1} className="min-w-0 grid gap-3 border-t border-border-soft pt-3">
@@ -1473,7 +1510,7 @@ export function EmptyRun({
                   min={BOOT_DISK_GB.min}
                   max={BOOT_DISK_GB.max}
                   step={10}
-                  placeholder="50"
+                  placeholder={team ? "Default" : "50"}
                   value={sandboxDiskGb ?? ""}
                   onChange={(event) => {
                     const next = Number.parseInt(event.target.value, 10);
@@ -1482,6 +1519,21 @@ export function EmptyRun({
                 />
               </label>
             ) : null}
+            {selectedLane?.takesProvisioningModel && onPickProvisioning ? (
+              <label className="grid min-w-0 gap-1 text-xs text-muted">
+                VM provisioning
+                <select
+                  className="input w-full min-w-0"
+                  value={provisioning ?? ""}
+                  onChange={(event) => onPickProvisioning((event.target.value || undefined) as ProvisioningModel | undefined)}
+                >
+                  <option value="">Default</option>
+                  <option value="STANDARD">Standard</option>
+                  <option value="SPOT">Spot</option>
+                </select>
+              </label>
+            ) : null}
+            {team?.settings}
           </fieldset>
           {unavailableReason ?? selectedLaneReason ?? diskRefusal ?? loadNoticeText ? (
             <p className="font-mono text-[10.5px] text-warn">

@@ -20,6 +20,13 @@ it("reads back what it wrote, without the stored model freshness", () => {
   expect(readLaunchDraft(launchDraftSlot("dev-contributor", "custom:b1", "prompts"))).toBeNull();
 });
 
+it("reopens on the seats picked for team tasks, with no retry count until one is picked", () => {
+  const teams: LaunchDraft = { ...DRAFT, automaticRetries: null, provisioning: "SPOT",
+    lineup: { shared: { seats: { lead: { credentialId: "c1" } } }, own: { t1: {} } } };
+  writeLaunchDraft(SLOT, teams);
+  expect(readLaunchDraft(SLOT)).toEqual(teams);
+});
+
 it("reads a draft saved while the launcher still had a continuation pick, without it", () => {
   const slot = launchDraftSlot("dev-contributor", "dataset:old", "tasks");
   window.sessionStorage.setItem(slot, JSON.stringify({ ...DRAFT, continuation: "on" }));
@@ -31,7 +38,8 @@ it("reads a draft saved while the launcher still had a continuation pick, withou
 });
 
 it("reads a malformed or foreign value as no draft", () => {
-  for (const stored of ["{", "[]", JSON.stringify({ ...DRAFT, rounds: "2" }), JSON.stringify({ ...DRAFT, targets: [{}] })]) {
+  for (const stored of ["{", "[]", JSON.stringify({ ...DRAFT, rounds: "2" }), JSON.stringify({ ...DRAFT, targets: [{}] }),
+    JSON.stringify({ ...DRAFT, lineup: "x" }), JSON.stringify({ ...DRAFT, lineup: { shared: {} } })]) {
     window.sessionStorage.setItem(SLOT, stored);
     expect(readLaunchDraft(SLOT)).toBeNull();
   }

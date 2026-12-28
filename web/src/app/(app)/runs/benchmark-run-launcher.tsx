@@ -10,6 +10,8 @@ import { useModelSettings } from "@/lib/use-model-settings";
 import { ModelSettingsForm } from "@/components/model-settings-form";
 import { findStudioLoadModel } from "@/lib/self-hosted";
 import { AgentSelector } from "@/components/agent-selector";
+import { TeamLineup, TeamNames, teamGroupRun, teamLane, useTeamLineup, type LineupTask } from "@/components/team-lineup";
+import { collectTeamModelSettings, TeamModelSettingsPanel } from "@/components/team-model-settings";
 import {
   JudgeControls,
   LaneReadinessRecheck,
@@ -29,7 +31,7 @@ import {
   siblingDuplicateRefusal,
   siblingRunGroups,
 } from "@/lib/harness-versions";
-import { ApiRequestError, fetchEndpoint, HarnessVersionRequestError, type CredentialModelListing } from "@/data/client";
+import { ApiRequestError, fetchEndpoint, HarnessVersionRequestError, type CredentialModelListing, type ProvisioningModel } from "@/data/client";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
 import { queryKeys, useCorpusTasks, usePickerRoster, useVault, useVersionFallbackRows } from "@/data/hooks";
 import {
@@ -82,6 +84,7 @@ const MAX_ROUNDS = 8;
 const MAX_AUTOMATIC_RETRIES = 8;
 const TASK_PAGE_SIZE = 500;
 export const MAX_SUBSET_TASKS = 500;
+const NO_TASKS: readonly LineupTask[] = [];
 
 type TaskSelectionMode = "all" | "subset";
 /** A lane provider from the server registry; the radios render whatever it lists. */
@@ -96,13 +99,24 @@ interface PendingLaunch {
 /** A reload after a lost response picks the launch up; a later launch is a new one. */
 const PENDING_LAUNCH_TTL_MS = 15 * 60 * 1000;
 
-/** FNV-1a over the request fingerprint: a short, stable storage-slot suffix. */
-function fingerprintHash(fingerprint: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < fingerprint.length; index += 1) {
-    hash = Math.imul(hash ^ fingerprint.charCodeAt(index), 0x01000193);
-  }
-  return (hash >>> 0).toString(16);
+/** One submission of a launch: the ordinary tasks, or teams that share a roster. */
+interface LaunchPart {
+  /** What its error is told by when the launch has several parts. */
+  readonly label: string;
+  readonly selection: SubmitRunGroupInput["selection"];
+  readonly requests: readonly SubmitRunGroupInput["run"][];
+}
+
+/** The part of *cap* that runs *from* to *from + count* of *runs* take, so a launch never passes its own cap. */
+function capShare(cap: number, runs: number, from: number, count = 1): number {
+  const upTo = (index: number) => index * Math.floor(cap / runs) + Math.min(index, cap % runs);
+  return upTo(from + count) - upTo(from);
+}
+
+/** SHA-256 of one exact request: the browser keeps this, since the request can hold a value the user typed. */
+async function requestDigest(request: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(request));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** The launch still waiting on a response for one exact request; storage may be off. */
@@ -198,6 +212,7 @@ export function BenchmarkRunLauncher({
   source,
   devUserId,
   taskSelection,
+  tasks,
   selectedTaskCount,
   totalTaskCount,
   resultKey,
@@ -209,6 +224,8 @@ export function BenchmarkRunLauncher({
   source: BenchmarkSource;
   devUserId: string;
   taskSelection?: SubmitRunGroupInput["selection"];
+  /** The selected versions, so those whose task.toml names a team get its roster. */
+  tasks?: readonly LineupTask[];
   selectedTaskCount?: number;
   totalTaskCount?: number;
   /** What a result is shown under, when it is not the submitted selection itself; a
@@ -229,6 +246,7 @@ export function BenchmarkRunLauncher({
       source={source}
       devUserId={devUserId}
       taskSelection={taskSelection}
+      tasks={tasks}
       selectedTaskCount={selectedTaskCount}
       totalTaskCount={totalTaskCount}
       resultKey={resultKey}
@@ -245,6 +263,7 @@ function BenchmarkRunLauncherIntent({
   source,
   devUserId,
   taskSelection,
+  tasks: selectedTasks = NO_TASKS,
   selectedTaskCount: controlledSelectedCount,
   totalTaskCount: controlledTotalCount,
   resultKey,
@@ -260,6 +279,7 @@ function BenchmarkRunLauncherIntent({
   promptArms?: PromptArms;
   onLaunched?: (groups: readonly RunGroup[]) => void;
   taskSelection?: SubmitRunGroupInput["selection"];
+  tasks?: readonly LineupTask[];
   selectedTaskCount?: number;
   totalTaskCount?: number;
   resultKey?: string;
@@ -278,7 +298,7 @@ function BenchmarkRunLauncherIntent({
     },
     !controlled && source.kind === "dataset",
   );
-  const judge = useJudgeSetup(devUserId);
+  const rawJudge = useJudgeSetup(devUserId);
   // Shares the query cache with `useJudgeSetup`'s own vault call; this one
   // reads the endpoint list the studio load form and launch gate both need.
   const vault = useVault(devUserId);
@@ -297,6 +317,13 @@ function BenchmarkRunLauncherIntent({
   // The kept judge stays stored until it is back on the form, so an early write cannot clear it.
   // A join's judge is restored the same way, and a launch is refused until either is back on the form.
   const [judgeRestored, setJudgeRestored] = useState(!locked && keptJudge === null);
+  // task.toml says which versions name their own agents; those run its roster, the rest the agent picked here.
+  const lineup = useTeamLineup({ user: devUserId, tasks: selectedTasks, judge: rawJudge, kept: draft?.lineup,
+    onEdit: () => changeIntent(() => undefined) });
+  const { judge } = lineup;
+  const teamIds = new Set([...lineup.teams.map(({ task }) => task.id), ...lineup.unread]);
+  const hasTeams = teamIds.size > 0 && !promptArms;
+  const hasSingles = !hasTeams || selectedTasks.length > teamIds.size;
   const [rawTargets, setTargets] = useState<readonly RunTargetSelection[]>(
     locked ? [seedTarget(locked)] : (draft?.targets ?? []),
   );
@@ -333,11 +360,13 @@ function BenchmarkRunLauncherIntent({
   // 488: a target built before the roster could name its credential reads with
   // the roster's satisfying one, so the selector's listing discovery sees it too.
   const targets = useMemo(() => {
+    // Picks for ordinary tasks wait while none is selected.
+    if (!hasSingles) return [];
     const resolved = withRosterCredentials(roster, rawTargets);
     return locked
       ? resolved.map((target) => lockedTarget(target, locked, cardRow(roster, target)))
       : resolved;
-  }, [roster, rawTargets, locked]);
+  }, [hasSingles, roster, rawTargets, locked]);
   // Run reads each key as the user picked it; the fill above attaches one they never chose (PR 2707 r2).
   const chosenTargets = useMemo(
     () => targets.map((target, index) => asPicked(target, rawTargets[index])),
@@ -372,9 +401,13 @@ function BenchmarkRunLauncherIntent({
     setPendingSampling((prev) =>
       withSamplingPending(prev, formId, gatewayAlias, pending),
     );
-  // 194: default budget is 1 automatic retry, matching the server default.
-  const [automaticRetries, setAutomaticRetries] = useState(draft?.automaticRetries ?? 1);
-  const [runLane, setRunLane] = useState<RunLane | null>(locked?.lane ?? draft?.runLane ?? null);
+  // 194: default budget is 1 automatic retry, matching the server default. A version that starts its own agents
+  // would run and bill its whole team again, so a person asks for that.
+  const [retriesPicked, setAutomaticRetries] = useState<number | null>(draft?.automaticRetries ?? null);
+  const automaticRetries = retriesPicked ?? (lineup.hasPackage ? 0 : 1);
+  const [pickedLane, setRunLane] = useState<RunLane | null>(locked?.lane ?? draft?.runLane ?? null);
+  const [provisioning, setProvisioning] = useState(draft?.provisioning ?? "");
+  const [activeTeamLoads, setActiveTeamLoads] = useState<ReadonlySet<string>>(() => new Set());
   const [isSubmitting, setIsSubmitting] = useState(false);
   // A launch captures the selection it was given; the owning page holds it until done.
   useEffect(() => {
@@ -383,10 +416,12 @@ function BenchmarkRunLauncherIntent({
   // An unmounted launcher can no longer report its outcome, so it releases the lock.
   useEffect(() => () => onLaunchingChange?.(false), [onLaunchingChange]);
   const [error, setError] = useState<Error | null>(null);
-  const [launched, setLaunched] = useState<string | null>(null);
+  const [launched, setLaunched] = useState<readonly string[]>([]);
   const [launchNotice, setLaunchNotice] = useState<string | null>(null);
   // The key of the last unsettled launch, reused only for that exact request.
-  const idempotencyKey = useRef<{ key: string; fingerprint: string } | null>(null);
+  const idempotencyKeys = useRef(new Map<string, string>());
+  /** Parts of the last launch that started while another failed, so a retry never starts them twice. */
+  const started = useRef<ReadonlyMap<string, readonly RunGroup[]>>(new Map());
   const laneReadiness = useExecutionLanes(devUserId);
   const controlledSelectionKey = resultKey ?? (taskSelection
     ? JSON.stringify(
@@ -401,11 +436,23 @@ function BenchmarkRunLauncherIntent({
   const currentSelectionKey = useRef(controlledSelectionKey);
   const studioAliasHandoff = useStudioAliasHandoff(
     vault.resources.endpoints ?? [],
-    [...targets.map((target) => target.providerModelId), judge.judgeModel],
+    [...targets.map((target) => target.providerModelId), ...lineup.aliases, judge.judgeModel],
     `${devUserId}:${controlledSelectionKey}`,
   );
   const endpoints = studioAliasHandoff.endpoints;
-  const studioJudgeModels = useStudioModelBindings(endpoints, [judge.judgeModel], `${devUserId}:${controlledSelectionKey}`);
+  const studioJudgeModels = useStudioModelBindings(endpoints, [...lineup.aliases, judge.judgeModel], `${devUserId}:${controlledSelectionKey}`);
+  const teamModelActions = {
+    setSampling: vault.actions?.["endpoints.setSampling"], load: vault.actions?.["endpoints.load"],
+    unload: vault.actions?.["endpoints.unload"], loadProgress: vault.actions?.["endpoints.loadProgress"],
+  };
+  const teamModels = collectTeamModelSettings({
+    teams: lineup.chosen, judgeBackend: lineup.aliases.includes(judge.judgeModel) ? judge.judgeBackend : "",
+    judgeModel: judge.judgeModel, endpoints, studioBindings: studioJudgeModels, actions: teamModelActions,
+    disabled: !lineup.aliases.length, editedElsewhere: targets.map((target) => target.providerModelId),
+  });
+  const reloading = new Set([
+    ...activeStudioLoads, ...teamModels.flatMap((entry) => activeTeamLoads.has(entry.key) ? entry.aliases : []),
+  ]);
   const currentStudioPicks = useRef({ targets, judgeModel: judge.judgeModel });
   const page = tasks.data;
   const rows = page?.items ?? [];
@@ -424,7 +471,9 @@ function BenchmarkRunLauncherIntent({
   // closes on success, so no zero shows after a launch.
   const [held, setHeld] = useState<{ count: number; key: string | null } | null>(null);
   const selectedCount = held && held.key === controlledSelectionKey ? held.count : liveCount;
-  const plannedTrials = selectedCount * targets.length * rounds;
+  const ordinaryCount = hasTeams ? Math.max(0, selectedCount - teamIds.size) : selectedCount;
+  const teamLaunches = hasTeams ? lineup.launches() : [];
+  const plannedTrials = (ordinaryCount * targets.length + (hasTeams ? teamIds.size : 0)) * rounds;
   const confirmedDelisted = useDelistedTargetConfirmation(
     devUserId,
     roster,
@@ -438,11 +487,18 @@ function BenchmarkRunLauncherIntent({
   const comparesSkills = Boolean(skillOverlay.compare && skillOverlay.overlayId && comparedVersions <= 1);
   const runsPerGroup = promptArms || comparesSkills ? 2 : 1;
   const comparedRuns = runsPerGroup * (runsPerGroup === 2 ? Math.max(comparedVersions, 1) : comparedVersions);
+  /** Run groups one launch makes, which share its concurrency cap. */
+  const launchRuns = (hasSingles ? Math.max(comparedRuns, 1) : 0) + teamLaunches.length;
+  // Review finding (send these as "all" past the subset limit) shown invalid: "all" would run the agent picked
+  // here on the team tasks too. Beside a team they go by id, under the limit any part of a benchmark has.
+  const ordinaryIds = hasTeams
+    ? selectedTasks.flatMap(({ id }) => teamIds.has(id) ? [] : [id])
+    : taskSelection?.mode === "subset" ? taskSelection.taskIds : [];
   // A pick that turns runnable again can take a page's subset past the cap.
   const overCap =
-    taskSelection?.mode === "subset" && taskSelection.taskIds.length > MAX_SUBSET_TASKS
+    ordinaryIds.length > MAX_SUBSET_TASKS
       ? `Over the ${MAX_SUBSET_TASKS}-task subset limit: remove ${
-          taskSelection.taskIds.length - MAX_SUBSET_TASKS
+          ordinaryIds.length - MAX_SUBSET_TASKS
         } to launch.`
       : null;
   // Each version runs twice with prompt arms, and a comparison takes at most 4 runs.
@@ -457,13 +513,18 @@ function BenchmarkRunLauncherIntent({
       ? "A campaign runs on your own API key or sign-in."
       : null) ??
     overCap ??
+    (promptArms && teamIds.size > 0
+      ? `A prompt comparison runs one agent. Remove the ${teamIds.size} team ${teamIds.size === 1 ? "task" : "tasks"} to launch.`
+      : null) ??
     (promptArms?.qaProposalId && comparedVersions > 1
       ? "Task QA comparisons require exactly one target version. Remove extra versions to launch the committed and edited arms."
       : null) ??
     armsOverCap ??
+    (hasTeams ? lineup.refusal ?? samplingPendingRefusal(
+      lineup.aliases.map((providerModelId) => ({ harness: "", providerModelId })), pendingSampling) : null) ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
     siblingDuplicateRefusal(roster, targets) ??
-    (chosenTargets.length === 0 ? [chosenTargets] : siblingRunGroups(chosenTargets))
+    (!hasSingles ? [] : chosenTargets.length === 0 ? [chosenTargets] : siblingRunGroups(chosenTargets))
       .map((group) =>
         resolveRunTargetRefusal(roster, group, confirmedDelisted, credentialSnapshot),
       )
@@ -473,18 +534,19 @@ function BenchmarkRunLauncherIntent({
     credentialListingRefusal(roster, targets, credentialListings) ??
     studioLoadRefusal(roster, targets, vault.resources.endpoints ? endpoints : undefined, activeStudioLoads) ??
     samplingPendingRefusal(targets, pendingSampling) ??
-    judge.judgeCatalogRefusal ??
+    // A launch of teams alone asks only what its own graders need of the judge, in `lineup.refusal`.
+    (hasSingles ? judge.judgeCatalogRefusal : null) ??
     // Review findings shown invalid: a loaded catalog is never empty (see the seeding effect below), so that
     // effect always runs and this wait ends; the text is the refusal that shipped in cd298abb1e, so the
     // in-app guide gains no new check.
     (judgeRestored ? null : "Wait for the judge catalog to load.") ??
-    judgeConfigurationRefusal(
+    (hasSingles ? judgeConfigurationRefusal(
       judge.judgeSources,
       judge.judgeBackend,
       judge.judgeModel,
       judge.judgeEffort,
       judge.judgeCredentialId,
-    ) ??
+    ) : null) ??
     judgeRouteRefusal(
       judge.judgeSources,
       judge.judgeBackend,
@@ -499,8 +561,10 @@ function BenchmarkRunLauncherIntent({
     [roster, targets, vault.resources.endpoints, endpoints, judge.judgeModel],
   );
   const loadNoticeText =
-    loadNotices.length > 0 ? loadNotices.map(studioLoadNoticeText).join(" ") : null;
+    [...new Set([...loadNotices.map(studioLoadNoticeText), ...(hasTeams ? lineup.notices : [])])].join(" ") || null;
   const lanes = laneReadiness.data?.lanes ?? [];
+  // A team opens on the first lane that can run it, since most lanes cannot.
+  const runLane = hasTeams && !locked ? teamLane(lineup, lanes, pickedLane) : pickedLane;
   const selectedLaneStatus =
     lanes.find((lane) => lane.provider === runLane) ?? null;
   // 429: a subscription target or judge pre-fills the cap; every route shows it.
@@ -540,8 +604,8 @@ function BenchmarkRunLauncherIntent({
     maxConcurrency &&
     (!Number.isSafeInteger(Number(maxConcurrency)) || Number(maxConcurrency) < 1)
       ? "Enter a positive whole number for the concurrency cap."
-      : maxConcurrency && comparedRuns > 1 && Number(maxConcurrency) < comparedRuns
-        ? `A cap of ${maxConcurrency} cannot be shared across the ${comparedRuns} compared versions; raise it.`
+      : maxConcurrency && launchRuns > 1 && Number(maxConcurrency) < launchRuns
+        ? `A cap of ${maxConcurrency} cannot be shared across the ${launchRuns} ${teamLaunches.length ? "run groups" : "compared versions"}; raise it.`
         : null;
   const laneRefusal =
     laneReadiness.error && lanes.length === 0
@@ -554,6 +618,8 @@ function BenchmarkRunLauncherIntent({
         ? "Checking execution lane readiness…"
         : laneReadiness.error
           ? laneReadiness.error.message
+          : hasTeams && selectedLaneStatus && !lineup.fitsLane(selectedLaneStatus)
+            ? `${selectedLaneStatus.label} cannot run the selected teams.`
           : (selectedLaneStatus?.ready || selectedLaneStatus?.canPrepare)
             ? null
             : (selectedLaneStatus?.reason ?? "Selected execution lane is unavailable.");
@@ -601,30 +667,31 @@ function BenchmarkRunLauncherIntent({
     if (locked) return;
     writeLaunchDraft(draftSlot, {
       targets: rawTargets, rounds, maxConcurrency: maxConcurrencyInput, useActiveSkill,
-      skillOverlay, automaticRetries, runLane,
+      skillOverlay, automaticRetries: retriesPicked, runLane: pickedLane, provisioning, lineup: lineup.picks,
       judge: judgeRestored || !keptJudge
         ? { backend: judgeBackend, model: judgeModel, effort: judgeEffort, credentialId: judgeCredentialId }
         : keptJudge,
     });
   }, [locked, draftSlot, rawTargets, rounds, maxConcurrencyInput, useActiveSkill, skillOverlay,
-    automaticRetries, runLane, judgeRestored, keptJudge, judgeBackend, judgeModel, judgeEffort, judgeCredentialId]);
+    retriesPicked, pickedLane, provisioning, lineup.picks, judgeRestored, keptJudge, judgeBackend, judgeModel, judgeEffort, judgeCredentialId]);
 
   useEffect(() => {
     if (previousControlledSelectionKey.current === controlledSelectionKey) {
       return;
     }
     previousControlledSelectionKey.current = controlledSelectionKey;
-    idempotencyKey.current = null;
+    idempotencyKeys.current.clear();
+    started.current = new Map();
     setError(null);
-    setLaunched(null);
+    setLaunched([]);
     setLaunchNotice(null);
   }, [controlledSelectionKey]);
 
   // This event helper invokes the callback directly; it is not a React state updater.
   function changeIntent(change: () => void) {
-    idempotencyKey.current = null;
+    idempotencyKeys.current.clear();
     setError(null);
-    setLaunched(null);
+    setLaunched([]);
     setLaunchNotice(null);
     change();
   }
@@ -680,15 +747,16 @@ function BenchmarkRunLauncherIntent({
           return alias ? { ...target, providerModelId: alias } : target;
         }));
         if (judgeAlias) judge.pickJudgeModel(judgeAlias);
-        return rekeyed;
+        return lineup.rekey(aliases) || rekeyed;
       },
     });
 
   /** Reconcile the model's new alias before a settings save can release a launch. */
-  const refreshStudioSettings = (endpointId: string, selectedModel: EndpointModel) =>
+  const refreshStudioSettings = (endpointId: string, selectedModel: EndpointModel, extraPreviousAliases?: readonly string[]) =>
     refreshStudioEndpointSettings({
       endpointId,
       selectedModel,
+      extraPreviousAliases,
       endpoints,
       isMounted: () => mounted.current,
       isSelectionStale: () => currentSelectionKey.current !== controlledSelectionKey,
@@ -721,6 +789,12 @@ function BenchmarkRunLauncherIntent({
     );
     if (configuredGroups.some((configured) => !configured)) return;
     if (selectedCount === 0 || refusal) return;
+    const cap = maxConcurrency ? Number(maxConcurrency) : undefined;
+    const machine = {
+      sandbox: runLane,
+      ...(provisioning && selectedLaneStatus?.takesProvisioningModel && !campaign
+        ? { sandboxProvisioningModel: provisioning as ProvisioningModel } : {}),
+    };
     const launchedFor = controlledSelectionKey;
     const stale = () => !mounted.current || currentSelectionKey.current !== launchedFor;
     const runFor = (
@@ -750,18 +824,16 @@ function BenchmarkRunLauncherIntent({
         : {}),
       ...(configured.env ? { env: configured.env } : {}),
       nAttempts: rounds,
-      ...(maxConcurrency
-        ? { maxConcurrency: Number(maxConcurrency) }
-        : {}),
+      ...(cap ? { maxConcurrency: capShare(cap, launchRuns, 0, launchRuns - teamLaunches.length) } : {}),
       ...(configured.compaction ? { compaction: configured.compaction } : {}),
       ...(Object.keys(harnessVersionsFor(roster, group)).length > 0
         ? { harnessVersions: harnessVersionsFor(roster, group) }
         : {}),
       automaticRetryMaxRetries: automaticRetries,
-      sandbox: runLane,
+      ...machine,
     });
     const chosen =
-      taskSelection ??
+      (hasTeams ? { mode: "subset" as const, taskIds: ordinaryIds } : taskSelection) ??
       (selectionMode === "all"
         ? ({ mode: "all" } as const)
         : { mode: "subset" as const, taskIds: [...selectedIds] });
@@ -790,33 +862,27 @@ function BenchmarkRunLauncherIntent({
       : comparesSkills
         ? [launches[0]!, overlaid(launches[0]!)]
         : launches.map(overlaid);
-    // Review note (PR 1368): `origin` stays out on purpose. A retry after a lost response must
-    // replay the runs it may have started, which did test that change; a new key pays twice.
-    const fingerprint = JSON.stringify({ selection, requests, campaign: campaign?.intent });
-    // One slot per exact request, so another launch or tab never touches this one.
-    const pendingSlot = `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprintHash(fingerprint)}`;
-    // A launch whose response was lost, even across a reload, replays under its key.
-    const decideKey = () => {
-      const pending = readPendingLaunch(pendingSlot);
-      const inPage =
-        idempotencyKey.current?.fingerprint === fingerprint
-          ? idempotencyKey.current.key
-          : null;
-      const decided =
-        pending?.fingerprint === fingerprint ? pending.key : (inPage ?? crypto.randomUUID());
-      idempotencyKey.current = { key: decided, fingerprint };
-      writePendingLaunch(pendingSlot, { key: decided, fingerprint, savedAt: Date.now() });
-      return decided;
-    };
+    const parts: LaunchPart[] = [
+      ...(hasSingles ? [{ label: "Single-agent tasks", selection, requests }] : []),
+      ...teamLaunches.map((team, index): LaunchPart => ({
+        label: lineup.teams.flatMap(({ task }) => team.taskIds.includes(task.id) ? [task.title] : []).join(", "),
+        selection: { mode: "subset", taskIds: [...team.taskIds].sort() },
+        requests: [{
+          ...teamGroupRun(team), nAttempts: rounds, automaticRetryMaxRetries: automaticRetries, ...machine,
+          ...(cap ? { maxConcurrency: capShare(cap, launchRuns, launchRuns - teamLaunches.length + index) } : {}),
+        }],
+      })),
+    ];
     setHeld({ count: selectedCount, key: controlledSelectionKey });
     setIsSubmitting(true);
     setError(null);
-    let created: readonly RunGroup[] = [];
+    const created: RunGroup[] = [];
     const save = createStudioSave();
     studioSave.current = save;
     try {
       const verified = await verifyLaunchStudioRefreshes({
-        groups,
+        // One server may load one model per run group, so each group is checked alone.
+        groups: [...groups, ...teamLaunches.map(({ seats }) => Object.values(seats ?? {}).filter((pick) => "harness" in pick))],
         judgeBackend: judge.judgeBackend,
         judgeModel: judge.judgeModel,
         endpoints,
@@ -842,57 +908,41 @@ function BenchmarkRunLauncherIntent({
         throw new Error("The Studio judge needs certification after its settings changed. Open Servers, choose Certify judge for this model, then retry launch.");
       }
       if (stale()) return;
-      // Another tab deciding the same request waits here, then reuses this key.
-      const key =
-        typeof navigator !== "undefined" && navigator.locks
-          ? await navigator.locks.request(pendingSlot, async () => decideKey())
-          : decideKey();
-      if (campaign) {
-        const run = requests[0]!;
-        await campaign.submit(run, key);
-        writePendingLaunch(pendingSlot, null);
-        if (!stale()) idempotencyKey.current = null;
-        return;
+      const landed = new Map<string, readonly RunGroup[]>();
+      const failures: { part: LaunchPart; cause: Error }[] = [];
+      for (const part of parts) {
+        const fingerprint = await partFingerprint(part);
+        try {
+          const groups = started.current.get(fingerprint) ?? await submitPart(part, fingerprint);
+          if (!started.current.has(fingerprint)) created.push(...groups);
+          landed.set(fingerprint, groups);
+        } catch (cause) {
+          failures.push({ part, cause: cause instanceof Error ? cause : new Error("Run group launch failed") });
+        }
+        if (stale()) break;
       }
-      created =
-        requests.length > 1
-          ? (
-              await submitComparison({
-                source,
-                selection,
-                idempotencyKey: key,
-                runs: requests,
-                qaProposalId: promptArms?.qaProposalId,
-                // Verdicts read every run against the first, so only one pair tests the origin.
-                origin: requests.length === 2 ? promptArms?.origin : undefined,
-              })
-            ).groups
-          : [
-              await submitRunGroup({
-                source,
-                selection,
-                idempotencyKey: key,
-                run: requests[0]!,
-              }),
-            ];
-      writePendingLaunch(pendingSlot, null);
+      // A part that landed keeps its key until every part has, so a launch repeated after a reload replays it.
+      if (landed.size === parts.length) for (const fingerprint of landed.keys()) forget(fingerprint);
       if (stale()) return;
-      idempotencyKey.current = null;
       for (const group of created) {
         queryClient.setQueryData(["run-group", devUserId, group.groupId], group);
       }
-      setLaunched(created[0]!.groupId);
-      onLaunched?.(created);
+      setLaunched([...landed.values()].flatMap((groups) => groups[0]?.groupId ?? []));
+      if (created.length > 0) onLaunched?.(created);
+      started.current = failures.length > 0 ? landed : new Map();
+      if (failures.length > 0) {
+        // One refusal keeps its own kind, which marks the card it is about.
+        throw parts.length === 1 ? failures[0]!.cause
+          : new Error(failures.map(({ part, cause }) => `${part.label}: ${cause.message}`).join("\n"));
+      }
       setLaunchNotice(
-        created.length > 1
+        parts.length > 1
+          ? `Submitted ${[...landed.values()].flat().length} run groups. Trials start as capacity becomes available.`
+          : created.length > 1
           ? `Submitted ${created.length} linked run groups to compare ${promptArms ? "committed prompts with edited prompts" : comparesSkills ? "the image's skills with the uploaded ones" : "harness versions"}. Trials start as capacity becomes available.`
           : null,
       );
     } catch (cause) {
-      // Only an API refusal proves nothing launched; otherwise the key waits for a retry.
-      if (cause instanceof ApiRequestError && cause.status < 500) {
-        writePendingLaunch(pendingSlot, null);
-      }
       if (stale()) return;
       setError(cause instanceof Error ? cause : new Error("Run group launch failed"));
     } finally {
@@ -909,6 +959,64 @@ function BenchmarkRunLauncherIntent({
       // Launch stays disabled until the request settles, even after a selection change.
       setIsSubmitting(false);
       setHeld(null);
+    }
+  }
+
+  // Review note (PR 1368): `origin` stays out on purpose. A retry after a lost response must
+  // replay the runs it may have started, which did test that change; a new key pays twice.
+  /** What makes a part the same launch again. */
+  const partFingerprint = ({ selection, requests }: LaunchPart) =>
+    requestDigest(JSON.stringify({ selection, requests, campaign: campaign?.intent }));
+
+  /** One slot per exact request, so another launch or tab never touches this one. */
+  const pendingSlotOf = (fingerprint: string) =>
+    `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprint.slice(0, 16)}`;
+
+  /** Let the same request be launched anew. */
+  function forget(fingerprint: string) {
+    writePendingLaunch(pendingSlotOf(fingerprint), null);
+    idempotencyKeys.current.delete(fingerprint);
+  }
+
+  /** Submit one part under a key that a retry of this exact request reuses; a campaign makes no group. */
+  async function submitPart({ selection, requests }: LaunchPart, fingerprint: string): Promise<readonly RunGroup[]> {
+    const pendingSlot = pendingSlotOf(fingerprint);
+    // A launch whose response was lost, even across a reload, replays under its key.
+    const decideKey = () => {
+      const pending = readPendingLaunch(pendingSlot);
+      const decided = pending?.fingerprint === fingerprint
+        ? pending.key : (idempotencyKeys.current.get(fingerprint) ?? crypto.randomUUID());
+      idempotencyKeys.current.set(fingerprint, decided);
+      writePendingLaunch(pendingSlot, { key: decided, fingerprint, savedAt: Date.now() });
+      return decided;
+    };
+    // Another tab deciding the same request waits here, then reuses this key.
+    const key =
+      typeof navigator !== "undefined" && navigator.locks
+        ? await navigator.locks.request(pendingSlot, async () => decideKey())
+        : decideKey();
+    try {
+      if (campaign) {
+        await campaign.submit(requests[0]!, key);
+        return [];
+      }
+      if (requests.length > 1) {
+        const { groups } = await submitComparison({
+          source,
+          selection,
+          idempotencyKey: key,
+          runs: requests,
+          qaProposalId: promptArms?.qaProposalId,
+          // Verdicts read every run against the first, so only one pair tests the origin.
+          origin: requests.length === 2 ? promptArms?.origin : undefined,
+        });
+        return groups;
+      }
+      return [await submitRunGroup({ source, selection, idempotencyKey: key, run: requests[0]! })];
+    } catch (cause) {
+      // Only an API refusal proves nothing launched; otherwise the key waits for a retry.
+      if (cause instanceof ApiRequestError && cause.status < 500) writePendingLaunch(pendingSlot, null);
+      throw cause;
     }
   }
 
@@ -1046,7 +1154,8 @@ function BenchmarkRunLauncherIntent({
         <div className="grid items-start gap-6 lg:grid-cols-2">
           <fieldset className="min-w-0 grid gap-3">
             <legend className="mb-3 text-sm font-semibold text-text">Agent</legend>
-            <AgentSelector
+            {hasTeams && hasSingles ? <h3 className="text-xs text-muted">{ordinaryCount} single-agent {ordinaryCount === 1 ? "task" : "tasks"}</h3> : null}
+            {hasSingles ? <AgentSelector
               agents={selectorAgents}
               rows={pickerRows}
               rowErrors={agents.rowErrors}
@@ -1077,7 +1186,25 @@ function BenchmarkRunLauncherIntent({
               targetLocked={Boolean(locked)}
               onLoadAgentModels={agents.loadAgentModels}
               heldAgentModels={agents.heldAgentModels}
-            />
+            /> : null}
+            {hasTeams && hasSingles ? <h3 className="text-xs text-muted">{teamIds.size} team {teamIds.size === 1 ? "task" : "tasks"}</h3> : null}
+            {hasTeams ? <>
+              <TeamLineup lineup={lineup} user={devUserId} endpoints={endpoints} activeStudioLoads={reloading} disabled={isSubmitting} />
+              <TeamModelSettingsPanel
+                entries={teamModels}
+                actions={teamModelActions}
+                onModelSettingsReady={modelSettings.register}
+                onModelSamplingPending={onModelSamplingPending}
+                onStudioLoadSettled={refreshStudioSettings}
+                onStudioLoadActive={(key, active) => setActiveTeamLoads((previous) => {
+                  if (previous.has(key) === active) return previous;
+                  const next = new Set(previous);
+                  if (active) next.add(key);
+                  else next.delete(key);
+                  return next;
+                })}
+              />
+            </> : null}
           </fieldset>
           <fieldset data-launch-step="judge" className="min-w-0 grid gap-3">
             <legend className="mb-3 text-sm font-semibold text-text">Grading</legend>
@@ -1108,6 +1235,7 @@ function BenchmarkRunLauncherIntent({
               onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
               disabled={isSubmitting}
               judgeLocked={Boolean(locked)}
+              {...(hasSingles ? {} : lineup.judgeDefaults)}
             />
 
             {(() => {
@@ -1117,7 +1245,7 @@ function BenchmarkRunLauncherIntent({
               const onLoadProgress = vault.actions["endpoints.loadProgress"];
               if (!onSave || !onLoad || !onUnload || !onLoadProgress) return null;
               const found = studioJudgeModels.get(judge.judgeModel);
-              if (!judge.judgeBackend || !found || targets.some((target) =>
+              if (!judge.judgeBackend || !found || lineup.aliases.includes(judge.judgeModel) || targets.some((target) =>
                 target.providerModelId === found.model.gatewayAlias)) return null;
               return <ModelSettingsForm
                 key={`${found.endpointId}:${found.model.modelId}`}
@@ -1186,8 +1314,8 @@ function BenchmarkRunLauncherIntent({
                 ? "A subscription credential shares one account's rate limit across every concurrent trial; cap it to avoid self-inflicted 429s."
                 : "Leave blank to start every trial at once."}
             </span>
-            {comparedRuns > 1 ? (
-              <span>{`The cap is shared across the ${comparedRuns} compared versions.`}</span>
+            {launchRuns > 1 ? (
+              <span>{`The cap is shared across the ${launchRuns} ${teamLaunches.length ? "run groups" : "compared versions"}.`}</span>
             ) : null}
           </label>
           <div
@@ -1223,13 +1351,14 @@ function BenchmarkRunLauncherIntent({
                 : `retries a rate-limited or transient system failure up to ${automaticRetries} ${automaticRetries === 1 ? "time" : "times"}`}
             </span>
           </div>
-          {!campaign && !promptArms && source.kind !== "dataset" && !skillOverlay.overlayId ? (
+          {hasTeams ? <div className="sm:col-span-2 lg:col-span-3"><TeamNames lineup={lineup} disabled={isSubmitting} /></div> : null}
+          {hasSingles && !campaign && !promptArms && source.kind !== "dataset" && !skillOverlay.overlayId ? (
             <label className="text-xs sm:col-span-2 lg:col-span-3">
               <input type="checkbox" checked={useActiveSkill} disabled={isSubmitting} onChange={(event) => changeIntent(() => setUseActiveSkill(event.target.checked))} />{" "}
               Use my active skill revision for this benchmark (otherwise use image skills)
             </label>
           ) : null}
-          {campaign ? null : promptArms ? (
+          {campaign || !hasSingles ? null : promptArms ? (
             <p className="font-mono text-[11px] text-muted sm:col-span-2 lg:col-span-3">
               Runs each version twice, as Committed prompts and Edited prompts, linked
               for comparison.
@@ -1263,6 +1392,7 @@ function BenchmarkRunLauncherIntent({
                     type="radio"
                     name="benchmark-run-lane"
                     checked={runLane === lane.provider}
+                    disabled={hasTeams && !lineup.fitsLane(lane)}
                     aria-describedby={`benchmark-run-lane-${lane.provider}-state`}
                     onChange={() =>
                       changeIntent(() => setRunLane(lane.provider))
@@ -1272,12 +1402,27 @@ function BenchmarkRunLauncherIntent({
                   <span
                     id={`benchmark-run-lane-${lane.provider}-state`}
                     aria-hidden="true"
-                    className={lane.ready ? "text-ok" : "text-warn"}
+                    className={lane.ready && !(hasTeams && !lineup.fitsLane(lane)) ? "text-ok" : "text-warn"}
                   >
-                    {lane.ready ? "ready" : lane.canPrepare ? "prepares automatically" : "unavailable"}
+                    {hasTeams && !lineup.fitsLane(lane) ? "does not run teams" : lane.ready ? "ready" : lane.canPrepare ? "prepares automatically" : "unavailable"}
                   </span>
                 </label>
               ))}
+              {selectedLaneStatus?.takesProvisioningModel && !campaign ? (
+                <label className="flex items-center gap-1.5">
+                  VM provisioning
+                  <select
+                    aria-label="VM provisioning"
+                    className="input w-28"
+                    value={provisioning}
+                    onChange={(event) => changeIntent(() => setProvisioning(event.target.value))}
+                  >
+                    <option value="">Default</option>
+                    <option value="STANDARD">Standard</option>
+                    <option value="SPOT">Spot</option>
+                  </select>
+                </label>
+              ) : null}
           </fieldset>
         </div>
         </fieldset>
@@ -1330,22 +1475,25 @@ function BenchmarkRunLauncherIntent({
         </p>
       ) : null}
       {error && refusedVersionIndex < 0 ? (
-        <p role="alert" className="mb-2 font-mono text-[11px] text-err">
+        <p role="alert" className="mb-2 whitespace-pre-line font-mono text-[11px] text-err">
           {error.message}
         </p>
       ) : null}
-      {launched ? (
+      {launched.length > 0 ? (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-3 font-mono text-[11px] text-ok">
           <span>
             {launchNotice ??
-              `Run group ${launched} submitted. Trials start as capacity becomes available.`}
+              `Run group ${launched.join(", ")} submitted. Trials start as capacity becomes available.`}
           </span>
-          <Link
-            href={`${sourceHref(source)}?view=runs&group=${launched}`}
-            className="underline"
-          >
-            Open run group
-          </Link>
+          {launched.map((groupId) => (
+            <Link
+              key={groupId}
+              href={`${sourceHref(source)}?view=runs&group=${groupId}`}
+              className="underline"
+            >
+              {launched.length > 1 ? `Open run group ${groupId.slice(0, 8)}` : "Open run group"}
+            </Link>
+          ))}
           <Link href={`${sourceHref(source)}?view=runs`} className="underline">
             View runs
           </Link>

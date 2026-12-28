@@ -1,14 +1,14 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, Credential, VerifierModes } from "@/contracts";
 import type { StartEnvOptions } from "@/data/start-env-client";
-import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 
 import { model, openRouterAgent, selectorRoster } from "./agent-selector.test-support";
-import { StartShSetup } from "./start-sh-setup";
-import { TeamSetup } from "./team-planner";
+import { teamJob } from "./team-lineup";
+import { LineupHost } from "./team-lineup.test-support";
 
 const TASK = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const KEY = "9a9e3327-38ae-451e-a486-cebc7ce60ff5";
@@ -113,17 +113,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 /** The page around the setup. *modes* are what its task.toml says of the verifier. */
-function Page({ modes, tags = ["team-harness"] }: { modes?: VerifierModes; tags?: string[] }) {
-  return <StartShSetup taskId={TASK} contributorId="me" devUserId="me" team
-    start={start} disabled={false} refusal={null} verifierModes={modes}>
-    {(startSh) => <TeamSetup devUserId="me" startSh={startSh}
-      tasks={[{ id: TASK, title: "Team", version: 1, tags }]}>Ordinary</TeamSetup>}
-  </StartShSetup>;
+function Page({ modes, tags = ["team-harness"], contributor = "me" }: { modes?: VerifierModes; tags?: string[]; contributor?: string }) {
+  return <LineupHost user="me" start={start} tasks={[{ id: TASK, title: "Team", tags, contributorId: contributor, verifierModes: modes }]}>
+    Agent and judge
+  </LineupHost>;
 }
 /** A team package's setup as its own page shows it. */
 async function show(modes?: VerifierModes) {
   render(<Page modes={modes} />, { wrapper: liveWrapper().Wrapper });
-  await screen.findByRole("region", { name: "Team lineup" });
+  await screen.findByLabelText("Configure lead");
 }
 /** Answer that the version is not launched by a start.sh, so its team is an ordinary one. */
 function ordinary() {
@@ -141,13 +139,14 @@ async function replaceAgent(name: string, harness: string) {
 /** The words one select offers. */
 const options = (name: string) =>
   within(screen.getByRole("combobox", { name })).getAllByRole("option").map((option) => option.textContent);
+const startButton = () => screen.getByRole("button", { name: "Run" });
 /** Start the run and return what the page asked for. */
 async function run() {
-  await userEvent.click(screen.getByRole("button", { name: "▸ Run start.sh" }));
-  return start.mock.lastCall?.[0];
+  await userEvent.click(startButton());
+  return teamJob(start.mock.lastCall?.[0][0]) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
 
-it("keeps the team panel on, with the package's names in place of rounds and the preview", async () => {
+it("asks beside the roster only for the names nothing else fills", async () => {
   vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url).endsWith("/start-env") ? OFFER : {
     tasks: { [TASK]: { ...PLAN, seat_keys: { lead: {
       id: KEY, provider: "openai", label: "work key", effort: "low", refusal: null,
@@ -160,14 +159,12 @@ it("keeps the team panel on, with the package's names in place of rounds and the
   expect(screen.getByLabelText("Reasoning effort")).toHaveValue("high");
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent("codex · gpt-5 · high");
   expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Task default");
-  for (const gone of ["Rounds", "Max concurrent trials"]) expect(screen.queryByLabelText(gone)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Show details" })).toBeNull();
-  expect(screen.queryByText("Preview only")).toBeNull();
-  // The panel's own judge picker fills these names, so the form does not ask for them again.
+  // The judge picker fills these names, so the form does not ask for them again.
   expect(screen.getByLabelText("PROXY value")).toBeVisible();
   expect(screen.queryByLabelText("REWARDKIT_JUDGE value")).toBeNull();
   expect(screen.queryByLabelText("CLAUDE_CODE_MODEL_EFFORT value")).toBeNull();
-  expect(await run()).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: {} });
+  // Nothing about start.sh is sent: the API reads the launcher from the version's task.toml.
+  expect(await run()).toEqual({ selection: [], teamSeats: {} });
 });
 
 it("keeps a picked agent on the package's login until one is picked for it", async () => {
@@ -205,7 +202,7 @@ it("starts an agent that several logins fit and none was picked for, on the pack
   expect(await screen.findByRole("combobox", { name: "codex route" })).toHaveDisplayValue("Task default");
   expect(options("codex route")).toEqual(["Task default", expect.stringContaining("work key"), expect.stringContaining("claude token")]);
   await waitFor(() => expect(screen.queryByText("Choose a credential for codex.")).toBeNull());
-  expect(screen.getByRole("button", { name: "▸ Run start.sh" })).toBeEnabled();
+  expect(startButton()).toBeEnabled();
   expect((await run()).teamSeats).toEqual({ lead: { harness: "codex" } });
 });
 
@@ -231,8 +228,28 @@ it.each([true, false])("offers an agent only the harnesses its package's roster 
   expect(/aider/i.test(options("Harness").join())).toBe(!own);
 });
 
+it("offers a lineup for several packages only the harnesses and logins each of them takes", async () => {
+  roster = selectorRoster([CODEX, openRouterAgent("aider")]);
+  const other = "0b6f7c1e-3f0a-4c55-8a3d-3a7f5f0f2c11";
+  const aider = { ...PLAN, members: [{ ...member, harnesses: ["codex"] }, { ...member, name: "worker", cli: "aider", harnesses: ["aider"] }] };
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url).includes(`${other}/start-env`)
+    ? { ...OFFER, agent_logins: OFFER.agent_logins.slice(1) } : String(url).endsWith("/start-env") ? OFFER
+      : { tasks: { [TASK]: PLAN, [other]: aider }, trials: "2" }));
+  render(<LineupHost user="me" start={start} tasks={[TASK, other].map((id) => ({ id, title: id, tags: ["team-harness"], contributorId: "me" }))} />,
+    { wrapper: liveWrapper().Wrapper });
+  await userEvent.click(await screen.findByLabelText("Configure lead"));
+  // The second package takes no key for codex, so one lineup for both cannot either.
+  await waitFor(() => expect(options("Credential")).toEqual(["Task default"]));
+  await userEvent.click(screen.getByRole("button", { name: "Change harness or model" }));
+  expect(options("Harness").join()).toMatch(/codex/i);
+  expect(options("Harness").join()).not.toMatch(/aider|claude/i);
+
+  await userEvent.selectOptions(screen.getByLabelText("Lineup for"), TASK);
+  await userEvent.click(screen.getByLabelText("Configure lead"));
+  expect(options("Credential")).toEqual(["Task default", expect.stringContaining("work key")]);
+});
+
 const effort = () => screen.queryByLabelText("codex reasoning effort");
-const startButton = () => screen.getByRole("button", { name: "▸ Run start.sh" });
 
 it("keeps the package's effort for an agent left on its CLI until one is picked", async () => {
   roster = selectorRoster([tiered(["low", "high"])]);
@@ -424,9 +441,9 @@ it("still starts a package whose team the panel cannot read", async () => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => url.endsWith("/start-env")
     ? Response.json(OFFER) : Response.json({ detail: "a hosted team cannot use members.0.image" }, { status: 409 })));
   render(<Page />, { wrapper: liveWrapper().Wrapper });
-  await screen.findByRole("button", { name: "Retry team setup" });
-  await userEvent.type(screen.getByLabelText("REWARDKIT_JUDGE value"), "codex");
-  expect(await run()).toEqual({ selection: "team-harness", sandbox: "gcpbatch", startEnv: { REWARDKIT_JUDGE: { value: "codex" } } });
+  expect(await screen.findByRole("button", { name: "Retry" })).toBeVisible();
+  await userEvent.type(await screen.findByLabelText("PROXY value"), "box");
+  expect(await run()).toEqual({ selection: "team-harness", startEnv: { PROXY: { value: "box" } } });
 });
 
 it("leaves a judge its package's login until one its grader can reach is picked", async () => {
@@ -449,11 +466,104 @@ it("leaves a judge its package's login until one its grader can reach is picked"
 it("names a judge by its provider's own route, never our gateway's", async () => {
   await show();
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge" }), "openrouter");
-  expect(screen.getByRole("button", { name: "▸ Run start.sh" })).toBeDisabled();
+  expect(startButton()).toBeDisabled();
   await userEvent.selectOptions(screen.getByRole("combobox", { name: /^judge model/ }), "m1");
   expect((await run()).startEnv).toEqual({ REWARDKIT_JUDGE: { value: "openrouter/m1" } });
 
   // An ordinary run on the person's own key adds our gateway's prefix here.
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "judge credential" }), ROUTER);
   expect((await run()).startEnv).toEqual({ REWARDKIT_JUDGE: { value: "openrouter/m1" }, ...OFFER.judge_logins[1]!.env });
+});
+
+it("holds the launch and names the task when one added later cannot take a shared pick", async () => {
+  const other = "0b6f7c1e-3f0a-4c55-8a3d-3a7f5f0f2c11";
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url).includes(`${other}/start-env`)
+    ? { ...OFFER, agent_logins: [] } : String(url).endsWith("/start-env") ? OFFER : { tasks: { [TASK]: PLAN, [other]: PLAN }, trials: "2" }));
+  /** The section with these tasks selected. */
+  const page = (...ids: string[]) => <LineupHost user="me" start={start}
+    tasks={ids.map((id) => ({ id, title: id === TASK ? "Roll call" : "Sprint", tags: ["team-harness"], contributorId: "me" }))} />;
+  const { rerender } = render(page(TASK), { wrapper: liveWrapper().Wrapper });
+  await userEvent.click(await screen.findByLabelText("Configure lead"));
+  await userEvent.selectOptions(await screen.findByLabelText("Credential"), KEY);
+  await waitFor(() => expect(startButton()).toBeEnabled());
+
+  rerender(page(TASK, other));
+  expect(await screen.findByText("lead: this pick does not fit Sprint. Give that task its own lineup.")).toBeVisible();
+  expect(startButton()).toBeDisabled();
+  expect(screen.getByLabelText("Configure lead")).toHaveTextContent("work key");
+
+  // Its own lineup is what the task can run, and frees the other to keep the pick.
+  await userEvent.selectOptions(screen.getByLabelText("Lineup for"), "Sprint");
+  await userEvent.click(screen.getByLabelText("Configure worker"));
+  await userEvent.click(screen.getByRole("button", { name: "Change harness or model" }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  await userEvent.click(startButton());
+  const launches = start.mock.lastCall?.[0];
+  expect(launches.map(({ taskIds, seats }: { taskIds: string[]; seats: object }) => [taskIds, Object.keys(seats)]))
+    .toEqual([[[TASK], ["lead"]], [[other], ["worker"]]]);
+});
+
+it.each([["a team", ["team-harness"]], ["no team", ["start-sh"]]])("holds a version with %s until its own launcher's settings are read", async (_what, tags) => {
+  vi.mocked(fetch).mockImplementation(async (url) => String(url).endsWith("/start-env")
+    ? new Response(null, { status: 503 }) : Response.json({ tasks: { [TASK]: PLAN }, trials: "1" }));
+  render(<Page tags={tags} />, { wrapper: liveWrapper().Wrapper });
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(startButton()).toBeDisabled();
+  expect(screen.queryByText("Agent and judge")).toBeNull();
+  vi.mocked(fetch).mockImplementation(async (url) =>
+    Response.json(String(url).endsWith("/start-env") ? OFFER : { tasks: { [TASK]: PLAN }, trials: "1" }));
+  await userEvent.click(retry);
+  await waitFor(() => expect(startButton()).toBeEnabled());
+});
+
+it("says which tasks one answer goes to when several ask for the same name", async () => {
+  const other = "0b6f7c1e-3f0a-4c55-8a3d-3a7f5f0f2c11";
+  render(<LineupHost user="me" start={start} tasks={[TASK, other].map((id) => ({
+    id, title: id === TASK ? "Roll call" : "Sprint", tags: ["start-sh"], contributorId: "me" }))} />, { wrapper: liveWrapper().Wrapper });
+  expect(await screen.findByText("PROXY · for Roll call, Sprint")).toBeVisible();
+});
+
+/** Answer for a package with no team, whose `.env.example` leaves *names* open. */
+function solo(names: StartEnvOptions["names"], logins: StartEnvOptions["logins"] = OFFER.logins) {
+  vi.mocked(fetch).mockImplementation(async () => Response.json({ ...OFFER, names, logins }));
+}
+
+it("sends each filled name as a saved login or a plain value, and leaves out the empty and the commented ones", async () => {
+  solo(["PROXY", "TOKEN", "EMPTY", "__proto__"].map((name) => ({ name, optional: false })).concat({ name: "SEAT", optional: true }));
+  render(<Page tags={[]} />, { wrapper: liveWrapper().Wrapper });
+  await userEvent.selectOptions(await screen.findByLabelText("TOKEN login"), "work key · key");
+  await userEvent.type(screen.getByLabelText("PROXY value"), "box");
+  await userEvent.type(screen.getByLabelText("__proto__ value"), "kept");
+  expect(screen.queryByLabelText("SEAT value")).toBeNull();
+  const sent = await run();
+  expect(sent.selection).toBe("team-harness");
+  expect(JSON.stringify(sent.startEnv)).toBe(
+    `{"PROXY":{"value":"box"},"TOKEN":{"credential":"${KEY}","part":"key"},"__proto__":{"value":"kept"}}`);
+});
+
+it("offers a login saved after the page opened, and drops one that was removed", async () => {
+  solo([{ name: "PROXY", optional: false }]);
+  render(<Page tags={[]} />, { wrapper: liveWrapper().Wrapper });
+  await userEvent.selectOptions(await screen.findByLabelText("PROXY login"), "work key · key");
+  act(markReady);
+  solo([{ name: "PROXY", optional: false }], [{ credential_id: TOKEN, label: "new", part: "key" }]);
+  act(() => emitChange(["credentials:me"]));
+  await waitFor(() => expect(within(screen.getByLabelText("PROXY login")).getByText("new · key")).toBeInTheDocument());
+  expect(await run()).toEqual({ selection: "team-harness" });
+});
+
+it("never asks for a version another person added", () => {
+  render(<Page tags={[]} contributor="someone-else" />, { wrapper: liveWrapper().Wrapper });
+  expect(screen.getByText("Agent and judge")).toBeVisible();
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it("keeps the ordinary form for a version that starts nothing itself", async () => {
+  ordinary();
+  const { client, Wrapper } = liveWrapper();
+  render(<Page tags={[]} />, { wrapper: Wrapper });
+  await waitFor(() => expect(client.getQueryState(["start-env", "me", TASK])?.fetchStatus).toBe("idle"));
+  expect(screen.getByText("Agent and judge")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
 });

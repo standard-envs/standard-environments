@@ -53,7 +53,11 @@ from ge_api.services import run_group_retries as retries
 from ge_api.services import run_groups, team_submission
 from ge_api.services.credentials import CredentialNotFound, CredentialUnusable
 from ge_api.services.owner_key_spend import group_spends_owner_keys
-from ge_api.services.run_group_lanes import EXECUTION_LANES, team_lane_refusal
+from ge_api.services.run_group_lanes import (
+    EXECUTION_LANES,
+    start_sh_lane_refusal,
+    team_lane_refusal,
+)
 from ge_api.services.run_groups import (
     PreparedRunGroup,
     RunGroupRefused,
@@ -1740,6 +1744,11 @@ async def test_every_lane_runs_teams_once_the_release_has_their_package(
         assert (team_lane_refusal(provider) is None) == enabled
     # gke has no lane row, whatever the release carries.
     assert team_lane_refusal("gke") is not None
+    # Only a lane that gives a run its own machine starts a version's own launcher.
+    assert [s.lane.provider for s in lanes if s.lane.supports_start_sh] == ["gcpbatch"]
+    assert start_sh_lane_refusal("gcpbatch") is None
+    assert start_sh_lane_refusal("docker") == "start.sh runs on gcpbatch only"
+    assert start_sh_lane_refusal(None) == "start.sh runs on gcpbatch only"
 
 
 async def test_a_lane_with_teams_admits_the_own_key_price_check(

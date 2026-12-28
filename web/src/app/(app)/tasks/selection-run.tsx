@@ -1,7 +1,5 @@
 "use client";
 
-import { BenchmarkTeamSetup } from "@/components/benchmark-team-setup";
-
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
@@ -207,20 +205,18 @@ export function SelectionRun({
           </p>
           {/* Another create's navigation would drop a launch started under it. */}
           <fieldset disabled={locked} className="contents">
-            <BenchmarkTeamSetup devUserId={devUserId} tasks={tasks}
-              source={promptArms ? undefined : customBenchmarkSource(step.benchmark.benchmarkId)} onLaunchingChange={setLaunching}>
-              <BenchmarkRunLauncher
-                source={customBenchmarkSource(step.benchmark.benchmarkId)}
-                devUserId={devUserId}
-                // By id, never "all": a benchmark changed since the match is refused, not run.
-                taskSelection={{ mode: "subset", taskIds: tasks.map((task) => task.id) }}
-                selectedTaskCount={count}
-                totalTaskCount={count}
-                onLaunchingChange={setLaunching}
-                promptArms={promptArms}
-                onLaunched={onLaunched}
-              />
-            </BenchmarkTeamSetup>
+            <BenchmarkRunLauncher
+              source={customBenchmarkSource(step.benchmark.benchmarkId)}
+              devUserId={devUserId}
+              // By id, never "all": a benchmark changed since the match is refused, not run.
+              taskSelection={{ mode: "subset", taskIds: tasks.map((task) => task.id) }}
+              tasks={tasks}
+              selectedTaskCount={count}
+              totalTaskCount={count}
+              onLaunchingChange={setLaunching}
+              promptArms={promptArms}
+              onLaunched={onLaunched}
+            />
           </fieldset>
         </div>
       ) : null}

@@ -15,12 +15,14 @@ sources:
   - "packages/ge-cli-core/src/ge_cli_core/repo_manifest.py"
   - "services/api/src/ge_api/routers/team_plans.py"
   - "services/api/src/ge_api/services/owner_trust.py"
+  - "services/api/src/ge_api/services/run_group_lanes.py"
   - "services/api/src/ge_api/services/sandbox.py"
   - "services/api/src/ge_api/services/start_env.py"
   - "services/api/src/ge_api/services/team_submission.py"
   - "services/api/tests/test_start_sh_grading.py"
   - "services/api/tests/test_start_sh_launch.py"
   - "services/api/tests/test_start_sh_picks.py"
+  - "web/src/components/team-lineup.tsx"
 related:
   - "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
   - "okf/adrs/adr-0073-committed-team-packages.md"
@@ -28,6 +30,7 @@ related:
   - "okf/architectures/two-vm-gcp-batch.md"
   - "okf/architectures/security-threat-model.md"
 links:
+  - "https://linear.app/standard-environments/issue/STA-1766"
   - "https://linear.app/standard-environments/issue/STA-1736"
   - "https://linear.app/standard-environments/issue/STA-1565"
   - "https://linear.app/standard-environments/issue/STA-1585"
@@ -81,12 +84,30 @@ The API decides, so no page, client or saved request can pick the wrong launcher
 `start_sh` run, with its picks and default arguments (`services/task_launcher.py`). A request
 that already names `start_sh` is unchanged, whatever the key says. Run again and Retry repeat
 the launch they were given. Campaigns and comparisons take no team. A group that mixes `package` tasks with others is
-refused, naming the tasks to launch apart. The pages have no option to switch: they show the
-`start.sh` form when `GET /tasks/{id}/start-env` answers, which it does only for `package`.
-A benchmark page
-reads that answer only for versions tagged `team-harness`, or `start-sh`, which indexing gives a
-`package` version with no team (`bundles.py`). The contributor rule stands, and anyone else gets its reason. `se task team-run` follows the
+refused, naming the tasks to launch apart. The pages have no option to switch and no form of
+their own for a `package` ([one launcher](#one-launcher-2026-12-28-sta-1766)). They read
+`GET /tasks/{id}/start-env`, which answers only for `package`, to know what its launcher can
+take. With several versions selected they read it only for those tagged `team-harness`, or
+`start-sh`, which indexing gives a `package` version with no team (`bundles.py`). The contributor rule stands, and anyone else gets its reason. `se task team-run` follows the
 same rule.
+
+### One launcher (2026-12-28, STA-1766)
+
+A package had a form, a button and a run group of its own beside the ordinary launcher, so the
+two drifted apart in options, buttons and logins, and ten packages took ten forms. The pages now
+have one run form for every task. A version whose `task.toml` names a team fills the form's
+Agent section with its seats, and everything else is the form a single agent has.
+
+- The page sends a team launch and never names a launcher. The API reads that from `task.toml`.
+- One lineup, held by seat name, serves every selected team. One task can be given its own.
+- Ordinary and team tasks launch together. The page splits them into the run groups the API takes
+  and shares one concurrency cap between them.
+- What only a package needs sits in the ordinary sections: its open names, its lanes
+  (`supports_start_sh` on the lane row) and a judge its grader can call.
+- Exact arguments, a name added by hand, run details and the TOML download left the pages. The
+  API and `se` keep the first two, and `se task team-plan` shows a lineup.
+
+[Primary UI Lab Consoles](../architectures/ui-lab-consoles.md) describes the parts.
 
 ### The site fills what it already knows (2026-12-28, STA-1736)
 
@@ -103,7 +124,7 @@ name that has a live line and that nothing else fills.
   with it (`proxy_key`). A public proxy goes out as its own key, so it is used only when the
   launch gave it to an agent.
 - **No name that starts with `LANE_PROXY` has a row.** The proxy is already in the vault.
-- **Commented names** have no row. **Advanced** can still add one by hand.
+- **Commented names** have no row. The API still takes one.
 - **Not covered.** The two Rex evals need a proxy for Open Code Review even when every agent has a
   key of its own, so a person with no saved proxy cannot run them yet.
 
@@ -202,8 +223,8 @@ launcher, which gets the proxy's own key.
 [ADR-0040](adr-0040-cli-api-proxy.md#the-key-of-a-startsh-run-and-geminis-own-path-2026-12-24-sta-1585)
 says what the platform checks on each call.
 
-The person picks this run's agents and judge in the task page's team panel, as for any
-team run. Submit takes `team_lineup` beside `start_sh` and turns each agent's pick into
+The person picks this run's agents and judge in the ordinary run form, as for any
+run. Submit takes `team_lineup` beside `start_sh` and turns each agent's pick into
 what a launcher already reads. The [ordinary team API's named override](adr-0063-team-evaluations.md#implementation-boundary)
 is outside this contract. A request with both `start_sh` and `seats.<name>.override`
 is refused. A harness, model or effort becomes that agent's changed
@@ -235,8 +256,7 @@ picks from `task/task.toml` itself.
 
 When `GET /tasks/{id}/start-env` reports `site_grades: true` (from `resolve_sandbox` with
 `image_publisher=None` and `_verifier_rules` on `task.toml`, failing closed on transient
-errors), `task.toml` has a separate verifier and no `[[steps]]` (`siteCanGrade`), **Pass exact
-arguments** is off, no filled `.env` name outside the picked judge's supplied names matches
+errors), `task.toml` has a separate verifier and no `[[steps]]` (`siteCanGrade`), no filled `.env` name outside the picked judge's supplied names matches
 `verifier_in_place_names` or starts with `judge_env_prefix`, and any complete picked judge
 satisfies `verifier_required_names`, the page uses the ordinary judge picker and sends the
 judge in `env` and `judge_credential_id`, for a package with no team too. When
@@ -248,9 +268,8 @@ provides a default judge); picking a judge switches to site grading, fills in th
 default login, and holds Start while the picked judge has none, and clearing restores the unset
 **Task default** state without sending hidden judge or login entries. Self-hosted judges are
 left out, as they take no login. Otherwise the script grades: the page offers what a script can
-take, asks for no login, and writes the judge to `start_sh.env` (hiding the standalone judge
-picker when there is no team or an unreadable team). Clearing **Pass exact arguments** or a
-verifier `.env` input restores the ordinary picker without sending hidden judge names. If a
+take, asks for no login, and writes the judge to `start_sh.env`. Clearing a verifier `.env` input restores the ordinary
+picker without sending hidden judge names. If a
 direct API launch or an admission change between page load and submit still makes the launcher
 grade, the API writes the picked login into `.env`. A sign-in that is a file does not fit
 there, nor does a Codex judge's API proxy, whose address needs `/v1` added. A judge only our

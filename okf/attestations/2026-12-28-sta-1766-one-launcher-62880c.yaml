@@ -1,0 +1,93 @@
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:53.313077Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against team-lineup.tsx, benchmark-run-launcher.tsx, run-setup.tsx EmptyRun, workbench.tsx, start-sh-picks.ts, run_group_lanes.py, task_launcher.py, plan_group and _resolve_package_group. The rest of each note was not re-read."
+  details: "Teams launch from the ordinary run forms; the start.sh form, the second launcher and the run preview are gone."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:53.313077Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against team-lineup.tsx, benchmark-run-launcher.tsx, run-setup.tsx EmptyRun, workbench.tsx, start-sh-picks.ts, run_group_lanes.py, task_launcher.py, plan_group and _resolve_package_group. The rest of each note was not re-read."
+  details: "Teams launch from the ordinary run forms; the start.sh form, the second launcher and the run preview are gone."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:53.313077Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against team-lineup.tsx, benchmark-run-launcher.tsx, run-setup.tsx EmptyRun, workbench.tsx, start-sh-picks.ts, run_group_lanes.py, task_launcher.py, plan_group and _resolve_package_group. The rest of each note was not re-read."
+  details: "Teams launch from the ordinary run forms; the start.sh form, the second launcher and the run preview are gone."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:53.313077Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against team-lineup.tsx, benchmark-run-launcher.tsx, run-setup.tsx EmptyRun, workbench.tsx, start-sh-picks.ts, run_group_lanes.py, task_launcher.py, plan_group and _resolve_package_group. The rest of each note was not re-read."
+  details: "Teams launch from the ordinary run forms; the start.sh form, the second launcher and the run preview are gone."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:53.313077Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against team-lineup.tsx, benchmark-run-launcher.tsx, run-setup.tsx EmptyRun, workbench.tsx, start-sh-picks.ts, run_group_lanes.py, task_launcher.py, plan_group and _resolve_package_group. The rest of each note was not re-read."
+  details: "Teams launch from the ordinary run forms; the start.sh form, the second launcher and the run preview are gone."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:53.313077Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against team-lineup.tsx, benchmark-run-launcher.tsx, run-setup.tsx EmptyRun, workbench.tsx, start-sh-picks.ts, run_group_lanes.py, task_launcher.py, plan_group and _resolve_package_group. The rest of each note was not re-read."
+  details: "Teams launch from the ordinary run forms; the start.sh form, the second launcher and the run preview are gone."
+- note: "okf/architectures/team-harness.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:53.313077Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against team-lineup.tsx, benchmark-run-launcher.tsx, run-setup.tsx EmptyRun, workbench.tsx, start-sh-picks.ts, run_group_lanes.py, task_launcher.py, plan_group and _resolve_package_group. The rest of each note was not re-read."
+  details: "Teams launch from the ordinary run forms; the start.sh form, the second launcher and the run preview are gone."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:53.313077Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against team-lineup.tsx, benchmark-run-launcher.tsx, run-setup.tsx EmptyRun, workbench.tsx, start-sh-picks.ts, run_group_lanes.py, task_launcher.py, plan_group and _resolve_package_group. The rest of each note was not re-read."
+  details: "Teams launch from the ordinary run forms; the start.sh form, the second launcher and the run preview are gone."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:53.313077Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against team-lineup.tsx, benchmark-run-launcher.tsx, run-setup.tsx EmptyRun, workbench.tsx, start-sh-picks.ts, run_group_lanes.py, task_launcher.py, plan_group and _resolve_package_group. The rest of each note was not re-read."
+  details: "Teams launch from the ordinary run forms; the start.sh form, the second launcher and the run preview are gone."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:54.624980Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for team, start.sh, launcher, run form, EmptyRun, provisioning and llms.txt; none describes how a team is launched from a page. None was re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:54.624980Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for team, start.sh, launcher, run form, EmptyRun, provisioning and llms.txt; none describes how a team is launched from a page. None was re-read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:54.624980Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for team, start.sh, launcher, run form, EmptyRun, provisioning and llms.txt; none describes how a team is launched from a page. None was re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:54.624980Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for team, start.sh, launcher, run form, EmptyRun, provisioning and llms.txt; none describes how a team is launched from a page. None was re-read."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "claude/sta-1766-one-launcher"
+  at: "2026-12-28T11:56:54.624980Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for team, start.sh, launcher, run form, EmptyRun, provisioning and llms.txt; none describes how a team is launched from a page. None was re-read."

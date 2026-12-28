@@ -119,24 +119,38 @@ describe("workbench run actions", () => {
       site_grades: true, verifier_in_place_names: ["REWARDKIT_JUDGE"], verifier_required_names: [],
       judge_env_prefix: "JUDGE_ENV_",
     });
+    vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [
+      { provider: "docker", label: "Local Docker", description: "local", acceptsDrafts: true, ready: true, reason: null, supportsTeamHarness: true },
+      { provider: "gcpbatch", label: "GCP Batch", description: "batch", acceptsDrafts: true, ready: true, reason: null, supportsTeamHarness: true, supportsStartSh: true,
+        takesProvisioningModel: true, sizesBootDisk: true },
+    ] });
     const posted = vi.spyOn(api, "startRun").mockRejectedValue(new Error("Batch is full"));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<LiveQueryProvider client={client}><Workbench taskId={taskId} /></LiveQueryProvider>);
     return { taskId, posted, credentialId };
   }
 
-  it("starts the package's start.sh from the setup and holds the header's Run meanwhile", async () => {
+  it("runs a version that starts its own agents from the ordinary form, on the lane that can take it", async () => {
     const { taskId, posted } = openPackage([]);
-
-    const run = await screen.findByRole("button", { name: "▸ Run start.sh" });
-    expect(screen.queryByRole("heading", { name: "Set up a run" })).toBeNull();
-    expect(screen.getByRole("button", { name: "▸ Run" })).toBeDisabled();
-    await userEvent.type(screen.getByLabelText("JUDGE value"), "claude-code");
-    await waitFor(() => expect(run).toBeEnabled());
-    await userEvent.click(run);
+    await userEvent.type(await screen.findByLabelText("JUDGE value"), "claude-code");
+    expect(screen.getByRole("heading", { name: "Set up a run" })).toBeVisible();
+    expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
+    expect(document.body).not.toHaveTextContent("start.sh");
+    expect(screen.getByRole("combobox", { name: "run on" })).toHaveValue("gcpbatch");
+    // A lane that cannot run the version is not offered.
+    expect(screen.queryByRole("option", { name: "local" })).toBeNull();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "VM provisioning" }), "SPOT");
+    // The header's Run and the form's are one launch.
+    const [header, form] = screen.getAllByRole("button", { name: "▸ Run" });
+    await waitFor(() => expect(form).toBeEnabled());
+    // Either one waits for what the other does.
+    fireEvent.change(screen.getByLabelText("boot disk (GB)"), { target: { value: "1" } });
+    for (const button of [header!, form!]) expect(button).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("boot disk (GB)"), { target: { value: "" } });
+    await userEvent.click(header!);
 
     expect(posted.mock.calls[0]?.[0]).toEqual({
-      taskId, agent: "team-harness", sandbox: "gcpbatch", startEnv: { JUDGE: { value: "claude-code" } },
+      taskId, agent: "team-harness", sandbox: "gcpbatch", sandboxProvisioningModel: "SPOT", startEnv: { JUDGE: { value: "claude-code" } },
     });
     // A refused start says why and keeps what was filled in.
     expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();
@@ -155,16 +169,17 @@ describe("workbench run actions", () => {
     }));
   }
 
-  it("runs a team package by its own start.sh, with the login picked for one agent", async () => {
+  it("runs a team from the ordinary form, with the login picked for one agent", async () => {
     stubTeam();
-    const { posted, credentialId } = openPackage(["team-harness"]);
+    const { taskId, posted, credentialId } = openPackage(["team-harness"]);
     await userEvent.click(await screen.findByLabelText("Configure lead"));
     await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Credential" }), credentialId);
-    const run = screen.getByRole("button", { name: "▸ Run start.sh" });
+    const run = screen.getAllByRole("button", { name: "▸ Run" })[1]!;
     await waitFor(() => expect(run).toBeEnabled());
     await userEvent.click(run);
 
-    expect(posted.mock.calls[0]?.[0]).toMatchObject({ startEnv: {}, teamSeats: { lead: { credentialId } } });
+    // Nothing says how it starts: the API reads that from task.toml.
+    expect(posted.mock.calls[0]?.[0]).toEqual({ taskId, targets: [], sandbox: "gcpbatch", teamSeats: { lead: { credentialId } } });
     expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();
     expect(screen.getByLabelText("Configure lead")).toHaveTextContent("Test key");
   });

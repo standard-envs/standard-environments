@@ -1,7 +1,5 @@
 "use client";
 
-import { TeamSetup } from "@/components/team-planner";
-
 import { TranscriptReadContext, type TranscriptReadState } from "@/data/prepared-display-hooks";
 import { TranscriptReadStatus } from "@/components/transcript-read-status";
 
@@ -38,8 +36,8 @@ import { ForkUpdateButton } from "@/components/fork-update";
 import { StateChip } from "@/components/state-chip";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { ForkToEditButton } from "@/components/fork-to-edit";
-import { EmptyRun, useRunSetupController } from "@/components/run-setup";
-import { StartShSetup } from "@/components/start-sh-setup";
+import { bootDiskRefusal, EmptyRun, useRunSetupController } from "@/components/run-setup";
+import { TeamLineup, TeamNames, TeamReadError, teamJob, teamLane, useTeamLineup } from "@/components/team-lineup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
 import {
   openTaskDraft,
@@ -63,14 +61,13 @@ import { fetchTrialTraces, taskLogOf, tracesQueryKey } from "@/data/trial-stream
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 import { trialDetailQuery } from "@/data/trial-detail-query";
 import type { RunLaunchRequest } from "@/data/run-setup";
-import { startEnvQuery } from "@/data/start-env-query";
 import { useIdentity } from "@/lib/identity";
 import { canForkTask } from "@/lib/task-forks";
 import { useMarkContent } from "@/lib/page-reads";
 import { useRestoreFocus } from "@/lib/modal-focus";
 import { displayModelName } from "@/lib/self-hosted";
 import type { TaskSection } from "@/lib/task-links";
-import { isTeamRun, mayRunStartSh } from "@/lib/team-run";
+import { isTeamRun } from "@/lib/team-run";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { STAGE_TONE, STATUS_TONE, stageTone } from "@/app/(app)/runs/stage-tone";
@@ -164,8 +161,6 @@ export function Workbench({
     heldAgentModels,
     vaultCredentials,
     endpoints,
-    judgeChoices,
-    judgeSources,
     judgeCatalogLoading,
     judgeCatalogError,
     retryJudgeCatalog,
@@ -180,8 +175,9 @@ export function Workbench({
     setSandboxProvider,
     sandboxDiskGb,
     setSandboxDiskGb,
+    provisioning,
+    setProvisioning,
     judgeBackend,
-    pickJudgeBackend,
     judgeModel,
     pickJudgeModel,
     judgeEffort,
@@ -283,15 +279,23 @@ export function Workbench({
   const people = usePersonNames(task ? [task.org] : []);
   const taskRunRefusal = task?.canRun === false ? "You do not have permission to run this task." : null;
   const runHasError = run.job?.status === "failed" || resources.transcript?.status === "error";
-  const startRun = useCallback(() => {
-    if (taskRunRefusal) return;
-    setConfiguring(false);
-    start();
-  }, [start, taskRunRefusal]);
-  // A version that runs its own start.sh is started from its form, so the header's Run cannot start an agent beside it.
-  // While a team's answer is read no agent can be picked, which keeps Run off as well.
-  const startEnv = useQuery({ ...startEnvQuery(taskId, identity.userId), enabled: task?.contributorId === identity.userId });
-  const runsStartSh = showRunSetup && Boolean(startEnv.data);
+  // task.toml says whether the version names its own agents; the form then holds its roster in place of the agent picker.
+  const lineup = useTeamLineup({ user: identity.userId, tasks: task ? [task] : [], judge: setup, enabled: showRunSetup });
+  const { judge } = lineup;
+  const namesAgents = lineup.teams.length > 0 || lineup.unread.size > 0;
+  const teamLanes = lanes.filter(lineup.fitsLane);
+  const currentLane = lanes.find((lane) => lane.provider === sandboxProvider);
+  /** Why no team can start on the lane shown, which the header's Run needs as much as the form's. */
+  const teamLaneRefusal = () => {
+    if (!lanes.length) return executionLanes.error?.message ?? "Checking execution lane readiness…";
+    if (!teamLanes.length) return "No lane here can run this team.";
+    if (!currentLane?.ready && !currentLane?.canPrepare) return currentLane?.reason ?? "Selected execution lane is unavailable.";
+    return currentLane.sizesBootDisk ? bootDiskRefusal(sandboxDiskGb) : null;
+  };
+  const setupRefusal = namesAgents ? lineup.refusal ?? teamLaneRefusal() : targetRefusal;
+  // The page opens on Docker before anyone picks a lane, so one that is down gives way to one that can start the team.
+  const lane = teamLane(lineup, lanes, currentLane?.ready || currentLane?.canPrepare ? sandboxProvider : null);
+  if (lane && lane !== sandboxProvider) setSandboxProvider(lane as typeof sandboxProvider);
   // The run whose open live log has a line, so its reader has a place to keep when the run fails.
   const [loggedJob, setLoggedJob] = useState<string>();
   const markLogged = useCallback(() => setLoggedJob(run.job?.id), [run.job?.id]);
@@ -317,11 +321,27 @@ export function Workbench({
   // Fetched is answered or refused at least once, so a re-read after a failure never takes the control away.
   const retryWaits = !trialRead.isFetched || listFirst && !teamList.isFetched;
   const launch = run.start;
-  /** Start a team or the version's own start.sh; a refused start leaves the setup and its picks open. */
+  /** Start a team; a refused start leaves the setup and its picks open. */
   const startTask = useCallback(async (request: RunLaunchRequest) => {
     await launch(request);
     setConfiguring(false);
   }, [launch]);
+  /** Run what the form holds, from the header or the form itself. */
+  const startRun = () => {
+    if (taskRunRefusal) return;
+    if (!namesAgents) {
+      setConfiguring(false);
+      start();
+      return;
+    }
+    const [team] = lineup.launches();
+    if (!team || setupRefusal) return;
+    // The page already shows the submission error beside its run.
+    void startTask({
+      ...teamJob(team), sandbox: sandboxProvider, sandboxDiskGb,
+      ...(provisioning && { sandboxProvisioningModel: provisioning }),
+    }).catch(() => undefined);
+  };
 
   // A teammate's run, opened by its link, is not the viewer's to cancel or wait for.
   const controlsRun = run.job?.submittedBy === identity.userId || capabilities.isAdmin;
@@ -521,13 +541,12 @@ export function Workbench({
           onClick={startRun}
           disabled={
             runBlocked ||
-            runsStartSh ||
-            selectedTargets.length === 0 ||
-            Boolean(targetRefusal)
+            (!namesAgents && selectedTargets.length === 0) ||
+            Boolean(setupRefusal)
           }
           title={
             taskRunRefusal ??
-            targetRefusal ??
+            setupRefusal ??
             run.unavailableReason ??
             (targetStudioLoadNotices.length > 0
               ? targetStudioLoadNotices.map(studioLoadNoticeText).join(" ")
@@ -808,20 +827,14 @@ export function Workbench({
             />
             </TranscriptReadContext.Provider>
           ) : (
-            <StartShSetup
-              key={`${identity.userId}:${task.id}`}
-              taskId={task.id}
-              contributorId={task.contributorId}
-              devUserId={identity.userId}
-              team={mayRunStartSh(task.tags)}
-              start={startTask}
-              disabled={runBlocked}
-              refusal={taskRunRefusal ?? run.unavailableReason}
-              verifierModes={task.verifierModes}
-            >{(startSh) =>
-            <TeamSetup devUserId={identity.userId} tasks={[task]} startSh={startSh}
-              job={{ start: startTask, disabled: runBlocked, refusal: taskRunRefusal ?? run.unavailableReason }}>
               <EmptyRun
+                alert={namesAgents ? null : <TeamReadError lineup={lineup} />}
+                team={namesAgents ? {
+                  agent: <TeamLineup lineup={lineup} user={identity.userId} endpoints={endpoints} />,
+                  settings: <TeamNames lineup={lineup} />,
+                  judge: lineup.judgeDefaults,
+                  notices: lineup.notices,
+                } : undefined}
                 picker={picker}
                 agentsLoading={agentsLoading}
                 agentsError={agentsError}
@@ -842,23 +855,25 @@ export function Workbench({
                 onPickSandbox={setSandboxProvider}
                 sandboxDiskGb={sandboxDiskGb}
                 onPickSandboxDiskGb={setSandboxDiskGb}
-                lanes={lanes}
+                provisioning={provisioning}
+                onPickProvisioning={setProvisioning}
+                lanes={teamLanes.length ? teamLanes : lanes}
                 lanesLoading={executionLanes.isPending}
                 lanesError={executionLanes.error}
                 readinessRecheck={{
                   disabled: executionLanes.isFetching,
                   onRecheck: /** Refresh the lane verdicts from the saved-task setup form. */ () => void executionLanes.refetch(),
                 }}
-                judgeCredentialId={judgeCredentialId}
+                judgeCredentialId={judge.judgeCredentialId}
                 onPickJudgeCredential={setJudgeCredentialId}
-                judgeBackend={judgeBackend}
-                onPickJudgeBackend={pickJudgeBackend}
+                judgeBackend={judge.judgeBackend}
+                onPickJudgeBackend={judge.pickJudgeBackend}
                 judgeModel={judgeModel}
                 onPickJudgeModel={pickJudgeModel}
                 judgeEffort={judgeEffort}
                 onPickJudgeEffort={setJudgeEffort}
-                judgeChoices={judgeChoices}
-                judgeSources={judgeSources}
+                judgeChoices={judge.judgeChoices}
+                judgeSources={judge.judgeSources}
                 judgeCatalogLoading={judgeCatalogLoading}
                 judgeCatalogError={judgeCatalogError}
                 onRetryJudgeCatalog={() => void retryJudgeCatalog()}
@@ -868,15 +883,13 @@ export function Workbench({
                 onRun={startRun}
                 disabled={
                   runBlocked ||
-                  selectedTargets.length === 0 ||
-                  Boolean(targetRefusal)
+                  (!namesAgents && selectedTargets.length === 0) ||
+                  Boolean(setupRefusal)
                 }
                 status={run.isReentering ? "pending" : run.job?.status}
                 jobError={run.job?.lastError ?? null}
-                unavailableReason={taskRunRefusal ?? targetRefusal ?? run.unavailableReason}
+                unavailableReason={taskRunRefusal ?? setupRefusal ?? run.unavailableReason}
               />
-            </TeamSetup>
-            }</StartShSetup>
           )}
           </div>
           {/* task.toml shares the run pane, so the run stays in view while it is open. */}

@@ -16,8 +16,7 @@ sources:
   - "services/api/src/ge_api/services/bundles.py"
   - "services/api/src/ge_api/routers/team_plans.py"
   - "services/api/src/ge_api/services/team_submission.py"
-  - "web/src/components/team-planner.tsx"
-  - "web/src/components/team-launch.tsx"
+  - "web/src/components/team-lineup.tsx"
   - "web/src/components/team-seat-picker.tsx"
   - "web/src/components/trial-team-members.tsx"
   - "web/src/components/trial-team.tsx"
@@ -106,13 +105,14 @@ seat on any lane says the key does not offer the model. A team launch still refu
 an unlisted model. The planner re-reads those rows when the viewer's model lists
 change.
 [STA-1704](https://linear.app/standard-environments/issue/STA-1704) makes Launch submit the current choices
-directly. Show details remains optional. Benchmarks submit one run group per task. The standalone workbench
+directly. Since [STA-1766](https://linear.app/standard-environments/issue/STA-1766) a team launches from the
+ordinary run form, whose Agent section holds its seats, and one lineup serves every selected team
+([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md#one-launcher-2026-12-28-sta-1766)). A benchmark submits one run group for each set of teams that
+share a roster, picks and grading. The standalone workbench
 submits one lineup through `POST /jobs`. The lane must advertise team support and be ready or able to
-prepare its runner image. A contributor can still choose the package's own `start.sh`.
-The planner's seats then go to that script, its judge to our grader when the site
-grades the run, and it asks for no preview, so a seat
-with no credential picked shows Task default ([ADR-0098](adr-0098-launch-from-a-packages-start-sh.md)).
-On a lane whose registry row takes a provisioning model, GCP Batch today, the planner and
+prepare its runner image. In a version that starts its own agents the seats go to its script and a seat
+with no credential picked shows Task default.
+On a lane whose registry row takes a provisioning model, GCP Batch today, the run forms and
 `se task team-run --provisioning-model` may name STANDARD or SPOT VMs. A launch that names
 neither takes the deployment's default.
 
@@ -155,7 +155,7 @@ transcript with a download, and no longer lists the hub's raw messages (which st
 A script seat has no effort, and a seat with no plan, such as an imported one whose version is unknown, shows only a level its run
 recorded (`seatEffortLabel`, `web/src/lib/effort-label.ts`). The planner writes no
 `default effort` for a pick whose line is Run setup's `needs a reasoning effort` (`seatLine`,
-`web/src/components/team-planner.tsx`). The normalized persistence schema (`run_group_team_target_seats`,
+`web/src/components/team-lineup.tsx`). The normalized persistence schema (`run_group_team_target_seats`,
 `job_team_lineups`, `job_team_seats`, `job_seat_credentials`, and
 `trial_team_members`, plus nullable `lineup_digest`/`lineup_label` on
 `run_group_targets`, `grader_task_digest`/`rubric_revision`/`grade_status` on

@@ -11,7 +11,7 @@ import type {
   StudioLoadRequest,
   StudioLoadStatus,
 } from "@/contracts";
-import type { TeamRequest } from "@/data/team-plans-client";
+import type { Choices } from "@/data/team-plans-client";
 import {
   findSelfHostedModel,
   serverKindLabel,
@@ -50,20 +50,21 @@ export interface TeamModelSettingEntry {
 }
 
 type BoundModel = { readonly endpointId: string; readonly model: EndpointModel };
-type TeamSummary = { readonly id: string; readonly title: string };
+type TeamSummary = { readonly title: string; readonly seats: NonNullable<Choices["seats"]> };
 
 /** Group selected unkeyed self-hosted seats and judge into one editor per model. */
 export function collectTeamModelSettings(options: {
   readonly teams: readonly TeamSummary[];
-  readonly draft: TeamRequest;
   readonly judgeBackend: string;
   readonly judgeModel: string;
   readonly endpoints: readonly ModelEndpoint[] | undefined;
   readonly studioBindings: ReadonlyMap<string, BoundModel>;
   readonly actions: TeamModelActions;
   readonly disabled: boolean;
+  /** Aliases another editor on the page already has: a model takes one, or the two overwrite each other's save. */
+  readonly editedElsewhere?: readonly (string | undefined)[];
 }): readonly TeamModelSettingEntry[] {
-  const { teams, draft, judgeBackend, judgeModel, endpoints, studioBindings, actions, disabled } = options;
+  const { teams, judgeBackend, judgeModel, endpoints, studioBindings, actions, disabled, editedElsewhere = [] } = options;
   if (disabled || !endpoints) return [];
   const hasLoad = Boolean(actions.load && actions.unload && actions.loadProgress);
   const byKey = new Map<string, {
@@ -131,8 +132,7 @@ export function collectTeamModelSettings(options: {
   };
 
   for (const team of teams) {
-    const seats = draft.tasks[team.id]?.seats ?? {};
-    for (const [seatName, pick] of Object.entries(seats)) {
+    for (const [seatName, pick] of Object.entries(team.seats)) {
       if ("harness" in pick && pick.gateway === "litellm" && !pick.credentialId && pick.providerModelId) {
         addAlias(pick.providerModelId, teams.length > 1 ? `${team.title}: ${seatName}` : seatName);
       }
@@ -141,7 +141,7 @@ export function collectTeamModelSettings(options: {
   if (judgeBackend && judgeModel) {
     addAlias(judgeModel, "judge");
   }
-  return [...byKey.values()];
+  return [...byKey.values()].filter((entry) => !entry.aliases.some((alias) => editedElsewhere.includes(alias)));
 }
 
 /** Render one shared settings or load editor per selected self-hosted model across seats and judge. */

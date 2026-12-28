@@ -241,6 +241,8 @@ function DraftRunControls({
     setSandboxProvider,
     sandboxDiskGb,
     setSandboxDiskGb,
+    provisioning,
+    setProvisioning,
     judgeBackend,
     pickJudgeBackend,
     judgeModel,
@@ -424,6 +426,8 @@ function DraftRunControls({
         onPickSandbox={setSandboxProvider}
         sandboxDiskGb={sandboxDiskGb}
         onPickSandboxDiskGb={setSandboxDiskGb}
+        provisioning={provisioning}
+        onPickProvisioning={setProvisioning}
         // A draft subject is never ReviewState.ACCEPTED, so a lane that
         // refuses drafts (229d, derived from the registry) is not offered.
         lanes={(executionLanes.data?.lanes ?? []).filter(

@@ -27194,6 +27194,11 @@
             "title": "Sizes Boot Disk",
             "type": "boolean"
           },
+          "supports_start_sh": {
+            "default": false,
+            "title": "Supports Start Sh",
+            "type": "boolean"
+          },
           "supports_team_harness": {
             "default": false,
             "title": "Supports Team Harness",

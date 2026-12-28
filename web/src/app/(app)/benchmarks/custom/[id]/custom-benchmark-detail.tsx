@@ -3,7 +3,6 @@
 import { TrainingExport } from "@/components/training-export/drawer";
 import type { Scope } from "@/components/training-export/source";
 
-import { BenchmarkTeamSetup } from "@/components/benchmark-team-setup";
 
 import { BenchmarkDetails } from "@/components/benchmark-details";
 import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
@@ -986,18 +985,16 @@ function MemberTable({
       ) : null}
       {canLaunch && launcherShown ? (
         <div hidden={!launchable}>
-          <BenchmarkTeamSetup devUserId={devUserId} tasks={launchIds.flatMap((id) => byId.get(id)?.task ?? [])}
-            source={customBenchmarkSource(benchmark.benchmarkId)} onLaunchingChange={setLaunching}>
-            <BenchmarkRunLauncher
-              source={customBenchmarkSource(benchmark.benchmarkId)}
-              devUserId={devUserId}
-              taskSelection={liveSelection}
-              selectedTaskCount={launchIds.length}
-              resultKey={nextHeld?.key ?? liveKey}
-              totalTaskCount={order.length}
-              onLaunchingChange={setLaunching}
-            />
-          </BenchmarkTeamSetup>
+          <BenchmarkRunLauncher
+            source={customBenchmarkSource(benchmark.benchmarkId)}
+            devUserId={devUserId}
+            taskSelection={liveSelection}
+            tasks={launchIds.flatMap((id) => byId.get(id)?.task ?? [])}
+            selectedTaskCount={launchIds.length}
+            resultKey={nextHeld?.key ?? liveKey}
+            totalTaskCount={order.length}
+            onLaunchingChange={setLaunching}
+          />
         </div>
       ) : null}
 

@@ -424,6 +424,7 @@ describe("BenchmarkRunLauncher", () => {
       const launch = screen.getByRole("button", { name: "Launch run group" });
       expect(launch).toBeEnabled();
       await act(async () => { fireEvent.click(launch); });
+      await waitFor(() => expect(submit).toHaveBeenCalledOnce());
       expect(submit.mock.calls[0]?.[0].run).toMatchObject({
         targets: [{ harness: "aider", providerModelId: id }], gateway: "litellm",
         credentialId: CREDENTIAL_ID, agentOptions: { reasoning_effort: "high" },

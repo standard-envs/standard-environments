@@ -6029,7 +6029,8 @@ Each distinct lineup is one target, and each task, lineup and round is one job w
 and `max_concurrency`, pause and cancel act on those jobs as on any others. The judge comes from `env` and
 `judge_credential_id`. `services/team_submission.py` plans, checks and writes the launch.
 
-`GET /run-groups/readiness` reports `supports_team_harness` for GCP Batch and local Docker
+`GET /run-groups/readiness` reports `supports_start_sh` for GCP Batch, the lane that gives a run a
+machine of its own (`start_sh_lane_refusal` reads the same row), and `supports_team_harness` for GCP Batch and local Docker
 when the release carries the team package (`release_runs_teams`,
 [ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md#what-turns-it-on)). It is false
 on every release without it and in a checkout. On an unsupported lane,
@@ -6045,12 +6046,12 @@ launch. A single-lineup dry run calls the hosted preview; a profile or grid dry
 run counts against a local task file and cannot estimate compute or prices. A
 dry run refuses an empty experiment when `authored` is false and no other lineup
 was selected, or when profile credentials and seat selections are combined. The
-web planner makes one group per selected team task, keeping its reviewed choices
-and a separate key for retrying that task. It disables launch unless the chosen
-lane supports teams and is ready or has `can_prepare` true, when it shows "prepares
-automatically". Standalone task workbenches stay preview-only.
+web launcher makes one group for each set of selected teams that share a roster, picks and
+grading, each with its own key for a retry ([one launcher](ui-lab-consoles.md)). It disables
+launch unless the chosen lane can run every team and is ready or has `can_prepare` true, when
+it shows "prepares automatically".
 Both may name the Batch VM's `sandbox.provisioning_model`: the CLI with
-`--provisioning-model`, the planner with a VM provisioning select, shown when the lane row's
+`--provisioning-model`, the run forms with a VM provisioning select, shown when the lane row's
 `takes_provisioning_model` is true. The sandbox validator reads the same field. Left out, the
 worker's `GE_GCPBATCH__PROVISIONING_MODEL` applies.
 
@@ -6259,7 +6260,7 @@ start_sh=True, image_publisher=None)` and the same `_verifier_rules` helper, fai
 to `site_grades: false` on transient errors, and returns `site_grades`,
 `verifier_in_place_names`, `verifier_required_names` and `judge_env_prefix`. The task page
 sends the judge in `env` and `judge_credential_id` when `site_grades` is true, the task has
-a separate verifier and no `[[steps]]` (`siteCanGrade`), **Pass exact arguments** is off,
+a separate verifier and no `[[steps]]` (`siteCanGrade`),
 no filled `.env` name outside the picked judge triggers `verifier_in_place_names` or
 `judge_env_prefix`, and any complete picked judge satisfies `verifier_required_names`
 (`startShSiteGrades`), and in `start_sh.env` otherwise. When `verifier_required_names` is

@@ -14,6 +14,33 @@ type JudgePick = {
   pickJudgeBackend: (backend: string) => void; setJudgeCredentialId: (id: string) => void;
 };
 
+/** What one lineup can use across several packages: only what each of them takes, and every name any of them asks for. */
+// Review finding (`site_grades` comes from the first package) shown invalid: who grades is asked of each package
+// (`startShSiteGrades`) and passed beside this offer, whose own `site_grades` and in-place names nothing reads.
+export function sharedOffer(offers: readonly StartEnvOptions[]): StartEnvOptions | undefined {
+  const [first, ...rest] = offers;
+  if (!first || !rest.length) return first;
+  const names = new Map(offers.flatMap((offer) => offer.names).map((row) => [row.name, row]));
+  for (const { name, optional } of offers.flatMap((offer) => offer.names)) {
+    if (!optional) names.set(name, { name, optional });
+  }
+  const agentLogins = first.agent_logins.flatMap((login) => {
+    const others = rest.map((offer) => offer.agent_logins.find((item) => item.credential_id === login.credential_id));
+    const clis = login.clis.filter((cli) => others.every((other) => other?.clis.includes(cli)));
+    const gatewayClis = login.gateway_clis?.filter((cli) => others.every((other) => other?.gateway_clis?.includes(cli)));
+    return clis.length || gatewayClis?.length ? [{ ...login, clis, gateway_clis: gatewayClis }] : [];
+  });
+  return {
+    ...first,
+    names: [...names.values()],
+    agent_logins: agentLogins,
+    gateway_seats: first.gateway_seats?.filter((name) => rest.every((offer) => offer.gateway_seats?.includes(name))),
+    judge_logins: first.judge_logins.filter((login) =>
+      rest.every((offer) => offer.judge_logins.some((item) => item.credential_id === login.credential_id))),
+    verifier_required_names: [...new Set(offers.flatMap((offer) => offer.verifier_required_names ?? []))],
+  };
+}
+
 /** Whether start.sh can give a saved login to an agent on *cli*. */
 export function loginGoesTo(logins: AgentLogins, credentialId: string, cli?: string): boolean {
   return logins.some((login) => login.credential_id === credentialId && cli !== undefined && login.clis.includes(cli));
@@ -151,16 +178,15 @@ export function siteCanGrade(modes?: VerifierModes | null): boolean {
   return modes?.task === "separate" && !modes.steps.length;
 }
 
-/** Whether the site grades this start.sh run: server admission, verifier mode, default
- *  args, and no filled `.env` or unmet `[verifier.env]` need forcing script grading. */
+/** Whether the site grades this start.sh run: server admission, verifier mode, and no
+ *  filled `.env` or unmet `[verifier.env]` need forcing script grading. */
 export function startShSiteGrades(
   offer: StartEnvOptions,
   modes: VerifierModes | null | undefined,
-  exactArgs: boolean,
   filledNames: ReadonlySet<string>,
   suppliedJudgeNames?: ReadonlySet<string>,
 ): boolean {
-  if (!offer.site_grades || !siteCanGrade(modes) || exactArgs) return false;
+  if (!offer.site_grades || !siteCanGrade(modes)) return false;
   const inPlace = new Set(offer.verifier_in_place_names ?? []);
   const prefix = offer.judge_env_prefix ?? "";
   for (const name of filledNames) {
