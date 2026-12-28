@@ -43,6 +43,7 @@ def _fake_runner(
     *,
     wait_codes: list[int] | None = None,
     health_code: str = "200",
+    proxy_result: tuple[int, str] = (0, "407"),
     identity_rc: int = 0,
     identity_out: str = "ok\n",
     boot_code: str = "401",
@@ -104,6 +105,8 @@ def _fake_runner(
                 return _proc(args, returncode=rc)
             if "/healthz" in cmd:
                 return _proc(args, stdout=health_code)
+            if "--proxy-user" in cmd:
+                return _proc(args, *proxy_result)
             if cmd == "python3 -":
                 return _proc(args, returncode=identity_rc, stdout=identity_out)
             if "/v1/boot" in cmd:
@@ -194,6 +197,13 @@ def test_deploy_verifies_health_identity_boot_and_dns_before_signalling_old() ->
     health_idx = next(
         i for i, (a, _) in enumerate(calls) if any("/healthz" in x for x in a)
     )
+    assert any(
+        "--proxy http://127.0.0.1:8444" in arg
+        and "--proxy-user 00000000-0000-0000-0000-000000000000:invalid-probe" in arg
+        and "--noproxy ''" in arg
+        for args, _ in calls[health_idx + 1 : add_idx]
+        for arg in args
+    )
     grants = [a for a, _ in calls if "add-iam-policy-binding" in a]
     assert grants == [
         [
@@ -274,6 +284,9 @@ def test_denied_login_grant_deletes_the_replacement_before_ssh() -> None:
         ("draining-healthz", {"health_code": "503"}, False),
         ("identity-401", {"identity_rc": 1, "identity_out": "status=401\n"}, False),
         ("identity-403", {"identity_rc": 1, "identity_out": "status=403\n"}, False),
+        ("proxy-503", {"proxy_result": (0, "503")}, False),
+        ("proxy-refused", {"proxy_result": (7, "000")}, False),
+        ("proxy-failed", {"proxy_result": (1, "407")}, False),
         ("boot-503", {"boot_code": "503"}, False),
         ("wait-timeout", {"wait_codes": [1, 1, 1]}, True),
     ],
@@ -285,7 +298,7 @@ def test_failed_check_removes_only_new_instance_and_keeps_dns_and_old(
     mod = _load()
     existing = [{"name": "se-gateway-us-east1-b-old1", "status": "RUNNING"}]
     run, calls = _fake_runner(existing_instances=existing, **runner_kwargs)
-    ticks = iter([0.0, 1.0, 2.0, 601.0, 602.0])
+    ticks = iter([0.0, 1.0, 2.0, 3.0, 4.0, 601.0, 602.0])
 
     with pytest.raises(mod.DeployError):
         mod.deploy(
@@ -535,7 +548,7 @@ def test_post_cutover_list_failure_warns_without_failing_deploy(
 
 
 def test_wait_healthy_passes_timeout_and_surfaces_probe_stderr() -> None:
-    """Both retry waits pass a bounded timeout and report stderr on timeout."""
+    """Bound SSH attempts by the shared deadline and report the last error."""
     mod = _load()
     seen_timeouts: list[float | None] = []
     base_run, _ = _fake_runner()
@@ -555,6 +568,9 @@ def test_wait_healthy_passes_timeout_and_surfaces_probe_stderr() -> None:
         if "/healthz" in cmd:
             seen_timeouts.append(timeout)
             return _proc(args, stdout="200")
+        if "--proxy-user" in cmd:
+            seen_timeouts.append(timeout)
+            return _proc(args, stdout="503" if len(seen_timeouts) == 2 else "407")
         if "/admin/wait-healthy" in cmd:
             seen_timeouts.append(timeout)
             return _proc(args, returncode=255, stderr="ssh handshake failed")
@@ -565,11 +581,11 @@ def test_wait_healthy_passes_timeout_and_surfaces_probe_stderr() -> None:
             **_deploy_kwargs(
                 run,
                 wait_timeout_seconds=120,
-                monotonic=iter([0.0, 10.0, 20.0, 130.0]).__next__,
+                monotonic=iter([0.0, 10.0, 20.0, 21.0, 40.0, 50.0, 130.0]).__next__,
             )
         )
 
-    assert len(seen_timeouts) == 2
+    assert seen_timeouts == [90.0, 90.0, 80.0, 70.0]
     assert all(t is not None and 0 < t <= 90.0 for t in seen_timeouts)
 
 
@@ -586,10 +602,13 @@ def test_default_ports_match_terraform_locals() -> None:
     assert 'variable "gateway_outside_port"' not in variables_tf
     inside_match = re.search(r"\bgateway_inside_port\s*=\s*(\d+)", gateway_tf)
     outside_match = re.search(r"\bgateway_outside_port\s*=\s*(\d+)", gateway_tf)
+    proxy_match = re.search(r"\bgateway_proxy_port\s*=\s*(\d+)", gateway_tf)
+    assert proxy_match
     assert inside_match and outside_match
     expected_inside = int(inside_match.group(1))
     expected_outside = int(outside_match.group(1))
     params = inspect.signature(mod.deploy).parameters
+    assert params["proxy_port"].default == int(proxy_match.group(1))
     assert params["inside_port"].default == expected_inside
     assert params["outside_port"].default == expected_outside
     captured: dict[str, Any] = {}
@@ -628,6 +647,7 @@ def test_default_ports_match_terraform_locals() -> None:
         mod.deploy = original_deploy
     assert rc == 0
     assert captured["deployer_account"] == DEPLOYER
+    assert captured["proxy_port"] == int(proxy_match.group(1))
     assert captured["inside_port"] == expected_inside
     assert captured["outside_port"] == expected_outside
 
@@ -659,6 +679,7 @@ def test_create_instance_passes_all_metadata_in_one_flag() -> None:
         "se-gateway-outside-port": "8080",
         "se-gateway-inside-port": "8443",
         "se-gateway-proxy-port": "8444",
+        "se-gateway-proxy-control-port": "8082",
         "se-gateway-proxy-ca-secret": "projects/p/secrets/ge-sandbox-proxy-ca",
         "startup-script": startup_script,
     }
@@ -841,12 +862,13 @@ def test_every_ssh_call_passes_deployer_account() -> None:
     mod.deploy(**_deploy_kwargs(run))
 
     ssh_calls = [args for args, _ in calls if args[:3] == ["gcloud", "compute", "ssh"]]
-    assert len(ssh_calls) == 5
+    assert len(ssh_calls) == 6
     commands = [
         next(a.removeprefix("--command=") for a in args if a.startswith("--command="))
         for args in ssh_calls
     ]
     assert any("/healthz" in cmd for cmd in commands)
+    assert any("--proxy-user" in cmd for cmd in commands)
     assert "python3 -" in commands
     assert any("/v1/boot" in cmd for cmd in commands)
     assert any("/admin/wait-healthy" in cmd for cmd in commands)

@@ -70,7 +70,7 @@ every builder's lines.
 
 ## Proxy certificate authority
 
-The gateway's `:8444` web proxy reads its certificate authority from the Secret Manager
+The gateway core (UID 65532) reads the proxy CA from the Secret Manager
 secret `ge-sandbox-proxy-ca` in the app project. The `proxy_ca_secret` output names that
 secret without a version; the gateway appends `/versions/latest` itself. The gateway
 template passes the name in `GE_SANDBOX_PROXY_CA_SECRET`, and Terraform stores no version.
@@ -87,8 +87,13 @@ readable version, so the version comes before the gateway:
    Manager, prints nothing, and deletes the directory when the subshell exits. Run it
    once: running it again adds another version and rotates the CA, so sandboxes that
    already booted keep the old certificate and stop trusting the proxy.
-3. The first gateway rollout (main VM runbook) starts the container with the proxy on
-   port 8444; the gateway refuses to start until the secret has a readable version.
+3. Roll out a gateway image that supports both roles using the
+   [main VM runbook](../../okf/runbooks/main-vm.md#sandbox-gateway-rollouts).
+   The proxy (UID 65533) fetches the CA from core over `127.0.0.1:8082` using a
+   per-boot token. Its service requires the host firewall before it starts.
+   Startup masks Debian's generic `nftables.service` because restarting it would
+   flush the gateway rules. The dedicated unit is `se-gateway-proxy-firewall.service`.
+   See [ADR-0090](../../okf/adrs/adr-0090-sandboxes.md#web-proxy) for the egress rules.
 
 ```sh
 (

@@ -531,6 +531,13 @@ run "gateway_enabled_plans_lb_dns_startup_and_scoped_deployer_grants" {
       && startswith(google_compute_instance_template.gateway["enabled"].name_prefix, "se-gateway-")
       && google_compute_instance_template.gateway["enabled"].machine_type == "e2-small"
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-audience"] == "https://app.example.com"
+      && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-proxy-control-port"] == "8082"
+      && alltrue([for flag in [
+        "Before=docker.service sandbox-gateway-proxy.service",
+        "Requires=docker.service se-gateway-proxy-firewall.service",
+        "--user 65532:65532", "--user 65533:65533", "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true", "--read-only",
+      ] : strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], flag)])
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-proxy-port"] == "8444"
       && google_compute_instance_template.gateway["enabled"].metadata["se-gateway-proxy-ca-secret"] == "projects/app-test/secrets/ge-sandbox-proxy-ca"
       && strcontains(google_compute_instance_template.gateway["enabled"].metadata["startup-script"], "proxy_port=\"$(metadata se-gateway-proxy-port)\"")
