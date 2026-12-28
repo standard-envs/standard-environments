@@ -324,7 +324,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
     if (!mountedRef.current) return;
     const scope = coordinatorFor(client, scopeKey);
     const next = statusOf(scope, savedNow);
-    setStatus((prev) => (next !== null ? next : prev === "Saving…" ? "" : prev));
+    setStatus((prev) => next ?? (prev === "Saved." ? prev : ""));
     setPendingAgent(scope.pendingAgent);
     setInterrupted(Boolean(SCOPE_LIFECYCLES.get(scopeKey)?.interrupted));
   }, [client, scopeKey]);

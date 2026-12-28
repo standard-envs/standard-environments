@@ -678,11 +678,12 @@ it.each([
   expect(made.saves).toEqual([]);
 });
 
-it("reports a refused workflow Planner key and skips Builder after the model saved", async () => {
+it("skips Builder on Planner refusal and keeps the error until Planner saves", async () => {
+  const clis = [offerModels()];
   const made = stubService(serviceDoc({ wfOverrides: {
     cli: { value: "codex", inherited_from: "workflow" },
     model: { value: "gpt-6.2-sol", inherited_from: "workflow" },
-  } }), { credentials: { clis: [offerModels()], choices: [] } });
+  } }), { credentials: { clis, choices: [] } });
   made.refusals.planner = { status: 409, detail: "Key removed." };
   renderCard();
   fireEvent.click(await screen.findByRole("button", { name: /^Model:/ }));
@@ -693,6 +694,17 @@ it("reports a refused workflow Planner key and skips Builder after the model sav
     path: `/refinement/workflows/${WF}/credentials/planner`,
     body: { lane: "", cli: "codex", credential_id: key.credential_id },
   }]);
+
+  chooseModel(screen.getByRole("button", { name: /^Model:/ }), "gpt-6.2-mini");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Planner: Key removed.");
+  expect(made.saves.at(-1)).toEqual({ path: `${SAVE}/model`, body: { value: "gpt-6.2-mini" } });
+
+  delete made.refusals.planner;
+  made.credentials = { clis, choices: [{ lane: "", role: "planner", cli: "codex", credential: login, problem: null }] };
+  const roles = within(screen.getByRole("group", { name: "Sign-in or key" }));
+  fireEvent.change(roles.getByRole("combobox", { name: "Planner" }), { target: { value: login.credential_id } });
+  expect(await roles.findByText("Saved.")).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull();
 });
 
 it.each(["planner", "builder"])("keeps a saved %s key when the other role uses a different default", async (role) => {

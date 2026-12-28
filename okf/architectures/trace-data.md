@@ -1159,7 +1159,9 @@ other models. For split roles, the picker uses a recent
 account selection for effort while that account still belongs to either role.
 Manual credential changes share the agent save queue, including on legacy agent
 rows. A manual role save that returns 401, 403 or 404 hides this scope's fields
-and cancels delayed edits. A 409 stays on the role. Refine shows Retry when the credential read fails.
+and cancels delayed edits. A 409 stays on the role. A successful manual
+role save clears that role’s earlier error from a model change.
+Refine shows Retry when the credential read fails.
 An Antigravity model with no separate levels
 disables Effort and clears it on selection. See [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)
 for what each picker saves.

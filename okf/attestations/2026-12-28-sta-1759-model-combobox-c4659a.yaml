@@ -243,3 +243,10 @@
   status: pass
   method: "Reread docs-authoring:397-402 and trace-data:890-894,1160-1165,1185-1192 (edits at 892,1161-1162) against tasks.json:103,142, workflow-run-agent.tsx:13-15,37-45,66-81, loop-model-combobox.tsx:96-123,206-216,238-247, lane-page.test.tsx:584-616, loop-settings.tsx:240-260,283-307,405-412,576-590,620-625,726-734, loop-settings.test.tsx:211-214,650-679, workflow-setting-field.tsx:35-39, workflow-credential-field.tsx:320-330,347-369, refinement-client.ts:1122-1138, routers/refinement.py:689-717 and refinement_credentials.py:471-504. Other sections outside this reread."
   details: "Refine keeps the account model when the user chooses a newly listed effort. Manual role saves share the settings access handler for 401, 403 and 404. A 409 remains a role error."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T09:25:51.945577Z"
+  kind: reread
+  status: pass
+  method: "Reread trace-data:1160-1167 (edits at 1162-1164) against tasks.json:141, workflow-setting-field.tsx:524-531,636-648, loop-settings.tsx:137-149,322-330,389-397,410-412,499-513,549-552,576-590,783-790, workflow-credential-field.tsx:320-330,347-369 and loop-settings.test.tsx:681-708. Other sections outside this reread."
+  details: "A successful manual role save clears the earlier error for that role. Picking a built-in model leaves the role refusal in place."
