@@ -52247,7 +52247,7 @@
     },
     "/forks": {
       "post": {
-        "description": "Forks up to 50 execution-authorized tasks as private copies.\nThey may join an existing benchmark or a new one.",
+        "description": "Copy up to 50 runnable tasks or published forks as private versions.\nThey may join an existing benchmark or a new one.",
         "operationId": "createForks",
         "requestBody": {
           "content": {
@@ -52283,7 +52283,7 @@
             "description": "The new benchmark's fields are invalid"
           }
         },
-        "summary": "Fork execution-authorized tasks into private copies",
+        "summary": "Make private copies of runnable tasks or published forks",
         "tags": [
           "forks"
         ]
@@ -66469,7 +66469,7 @@
     },
     "/tasks/{task_id}/fork": {
       "post": {
-        "description": "Create or resume a private fork draft from an execution-authorized task.",
+        "description": "Create or resume a private draft from a runnable task or published fork.",
         "operationId": "forkAuthoringDraft",
         "parameters": [
           {
@@ -66592,7 +66592,7 @@
             "description": "Layered authoring storage unavailable"
           }
         },
-        "summary": "Fork one execution-authorized task into a private authoring draft",
+        "summary": "Create a private draft from a runnable task or published fork",
         "tags": [
           "authoring"
         ]
@@ -67216,7 +67216,7 @@
     },
     "/tasks/{task_id}/visibility": {
       "patch": {
-        "description": "Set private, shared or collaborative access. Only a fork's contributor can switch\nthat version between private and public_fork, which grants signed-in read access.",
+        "description": "Set private, shared or collaborative access. Only a fork's contributor can switch\na version to public_fork. Signed-in users can read it and writers can copy it.",
         "operationId": "updateVisibility",
         "parameters": [
           {

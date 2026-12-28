@@ -21,8 +21,9 @@ from ge_core.task_tree import TaskPath
 
 def validate_task_compose(
     root: TaskPath, *, allow_privileged_verifier: bool = False
-) -> None:
-    """Apply Harbor's Compose safety policy to root and declared-step files."""
+) -> bool:
+    """Validate root and step files and report whether an agent needs host privilege."""
+    needs_privilege = False
     task_toml = root / "task.toml"
     egress = egress_controlled_phases(root)
     verifiers = dedicated_verifier_phases(root)
@@ -51,14 +52,20 @@ def validate_task_compose(
                     root, phase, egress_controlled=phase in egress
                 )
             )
-            validate_compose_networks(
+            document = validate_compose_networks(
                 path,
                 egress_controlled=sidecar,
                 dedicated_verifier=phase in verifiers,
                 privileged_environment=privileged,
                 allow_privileged_verifier=allow_privileged_verifier,
             )
+            if privileged and document is not None:
+                needs_privilege = needs_privilege or any(
+                    service.get("privileged") is True
+                    for service in document.get("services", {}).values()
+                )
         except VerifierApprovalRequired as exc:
             raise VerifierApprovalRequired(f"{compose}: {exc}") from exc
         except ValueError as exc:
             raise ValueError(f"{compose}: {exc}") from exc
+    return needs_privilege

@@ -64,6 +64,7 @@ import { useChatAccess } from "@/data/chat-access";
 import { accessFailure } from "@/lib/benchmark-query";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { useIdentity } from "@/lib/identity";
+import { canForkTask } from "@/lib/task-forks";
 import { afterCurrentQueryReads, liveSubject, oneAtATime, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { useMarkContent, ViewShown } from "@/lib/page-reads";
 import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
@@ -1118,7 +1119,7 @@ function MemberTable({
             ]}
             actions={({ task, index, canRun }) => (
               <span className="flex items-center gap-1.5">
-                <TaskRowActions task={task} canFork={capabilities.canWrite && canRun} onFork={setForking} />
+                <TaskRowActions task={task} canFork={canForkTask(capabilities.canWrite, task.visibility, canRun)} onFork={setForking} />
                 {editable ? (
                     deleting?.taskId === task.id ? (
                       <TaskDeleteConfirm

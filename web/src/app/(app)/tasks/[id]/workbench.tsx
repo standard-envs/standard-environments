@@ -65,6 +65,7 @@ import { trialDetailQuery } from "@/data/trial-detail-query";
 import type { RunLaunchRequest } from "@/data/run-setup";
 import { startEnvQuery } from "@/data/start-env-query";
 import { useIdentity } from "@/lib/identity";
+import { canForkTask } from "@/lib/task-forks";
 import { useMarkContent } from "@/lib/page-reads";
 import { useRestoreFocus } from "@/lib/modal-focus";
 import { displayModelName } from "@/lib/self-hosted";
@@ -572,7 +573,7 @@ export function Workbench({
             {openingDraft ? "Opening…" : "Edit"}
           </Button>
         ) : null}
-        {capabilities.canWrite && task.canRun !== false && !ownsPrivately && !offersSubmit ? (
+        {canForkTask(capabilities.canWrite, task.visibility, task.canRun !== false) && !ownsPrivately && !offersSubmit ? (
           <ForkToEditButton taskId={task.id} />
         ) : null}
         {!offersSubmit ? null : (

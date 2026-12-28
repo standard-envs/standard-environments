@@ -1122,9 +1122,8 @@ class LocalHarborRunner:
             # on the VM's protected mount, including credentials declared by tasks.
             return env
         env.update(spec.extra_env)
-        # Harbor resolves `[environment.env]` from this env before any override. No
-        # per-task grant, by design: a declaring section gets the submitter's own token,
-        # the trust their judge credential already has, as the Settings add form says.
+        # Harbor resolves [environment.env] before overrides using the worker's
+        # admitted task secrets.
         env.update(
             environment_fills(
                 job_required_host_vars(spec.harbor_job_config), spec.task_secrets

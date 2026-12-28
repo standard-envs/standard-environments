@@ -492,9 +492,7 @@ async def test_a_denying_fork_policy_refuses_a_new_named_draft_before_storing_it
         raise _refusal()
 
     policy = AsyncMock(side_effect=denied)
-    monkeypatch.setattr(
-        authoring, "_runnable_fork_parent", AsyncMock(return_value=parent)
-    )
+    monkeypatch.setattr(authoring, "_fork_parent", AsyncMock(return_value=parent))
     monkeypatch.setattr(authoring, "lock_task_identities", lock)
     monkeypatch.setattr(authoring, "org_refusal", org_check)
     monkeypatch.setattr(authoring, "_derive_fork_bundle", derive)
@@ -527,9 +525,7 @@ async def test_exact_fork_draft_resume_stays_200_when_the_policy_denies(
         gets={(DraftRevision, revision.revision_id): revision},
     )
     policy = AsyncMock(side_effect=_refusal())
-    monkeypatch.setattr(
-        authoring, "_runnable_fork_parent", AsyncMock(return_value=parent)
-    )
+    monkeypatch.setattr(authoring, "_fork_parent", AsyncMock(return_value=parent))
     monkeypatch.setattr(authoring, "lock_task_identities", AsyncMock())
     with fork_admission_scope(policy):
         result = await authoring.create_or_resume_fork_draft(
@@ -561,9 +557,7 @@ async def test_collision_and_explicit_prefix_refusals_stay_409(
     parent = _task("alpha")
     session = _Session(scalar=[None, task_exists])
     policy = AsyncMock(return_value=uuid4())
-    monkeypatch.setattr(
-        authoring, "_runnable_fork_parent", AsyncMock(return_value=parent)
-    )
+    monkeypatch.setattr(authoring, "_fork_parent", AsyncMock(return_value=parent))
     monkeypatch.setattr(
         authoring,
         "_derive_fork_bundle",
@@ -1128,11 +1122,19 @@ def test_openapi_names_the_contributor_fork_402_on_review_decision() -> None:
     assert "contributor's fork was refused" in response["description"].lower()
 
 
-async def test_fork_source_checks_exclude_public_fork_and_returned_forks() -> None:
-    """Fork creation, fork drafts, origin reads and updates require runnable_to."""
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.LAB])
+async def test_only_writers_can_copy_a_public_fork_without_run_rights(
+    role: Role,
+) -> None:
+    """Writers can copy published forks. Updates still need run rights."""
     from sqlalchemy.dialects import postgresql
 
-    parent = _task("alpha", visibility=TaskVisibility.PUBLIC_FORK)
+    principal = Principal(user_id="user-1", role=role)
+    parent = _task(
+        "alpha",
+        visibility=TaskVisibility.PUBLIC_FORK,
+        forked_from_digest="sha256:" + "d" * 64,
+    )
     compiled: list[str] = []
 
     class _CaptureSession(_Session):
@@ -1166,18 +1168,22 @@ async def test_fork_source_checks_exclude_public_fork_and_returned_forks() -> No
 
     session = _CaptureSession(scalars=[[parent], [parent.task_id]])
     await forks.lock_fork_sources(
-        cast(AsyncSession, session), _principal(), [parent.task_id]
+        cast(AsyncSession, session), principal, [parent.task_id]
     )
     fork_sql = compiled[-1]
-    assert "public_fork" not in fork_sql
+    assert ("tasks.visibility = 'public_fork'" in fork_sql) is (
+        role is Role.CONTRIBUTOR
+    )
     assert "task_run_returns" not in fork_sql
 
     draft_session = _CaptureSession(scalar=[parent])
-    await authoring._runnable_fork_parent(
-        cast(AsyncSession, draft_session), _principal(), parent.task_id
+    await authoring._fork_parent(
+        cast(AsyncSession, draft_session), principal, parent.task_id
     )
     draft_sql = compiled[-1]
-    assert "public_fork" not in draft_sql
+    assert ("tasks.visibility = 'public_fork'" in draft_sql) is (
+        role is Role.CONTRIBUTOR
+    )
     assert "task_run_returns" not in draft_sql
 
     from ge_api.services.task_reads import fork_origins_query
@@ -1213,3 +1219,210 @@ async def test_fork_source_checks_exclude_public_fork_and_returned_forks() -> No
     update_sql = compiled[-1]
     assert "public_fork" not in update_sql
     assert "task_run_returns" not in update_sql
+
+
+@pytest.mark.parametrize(
+    ("owned", "reviewed", "published", "retain"),
+    [
+        (True, False, True, True),
+        (True, True, False, True),
+        (True, True, True, False),
+        (False, False, False, False),
+    ],
+)
+async def test_mixed_update_preserves_restricted_origin(
+    monkeypatch: pytest.MonkeyPatch,
+    owned: bool,
+    reviewed: bool,
+    published: bool,
+    retain: bool,
+) -> None:
+    """Keeping files must preserve both private and unreviewed origins."""
+    from ge_api.services import fork_updates as updates
+
+    base = _task(
+        "source",
+        digest="sha256:" + "a" * 64,
+        state=ReviewState.ACCEPTED if reviewed else ReviewState.DRAFT,
+        visibility=TaskVisibility.PUBLIC_FORK if published else TaskVisibility.PRIVATE,
+        forked_from_digest="sha256:" + "e" * 64,
+    )
+    target = _task("source", version=2, digest="sha256:" + "b" * 64)
+    fork = _task(
+        "copy",
+        contributor_id="user-1",
+        digest="sha256:" + "c" * 64,
+        forked_from_digest=base.digest,
+        visibility=TaskVisibility.PRIVATE,
+        state=ReviewState.DRAFT,
+    )
+    new = _task("copy", version=2, contributor_id="user-1", digest="sha256:" + "d" * 64)
+    sources = fork, base, target
+    bundle = PreparedBundle(
+        metadata=BundleMetadata(org="acme", name="copy", title="Copy"),
+        digest=new.digest,
+        stored=SimpleNamespace(digest=new.archive_digest, size_bytes=1),  # type: ignore[arg-type]
+    )
+    prepared = updates.PreparedForkUpdate(
+        fork.task_id, 2, updates._source_snapshot(sources), bundle, owned, True
+    )
+    index = AsyncMock(return_value=SimpleNamespace(task=new))
+    catch_up = AsyncMock()
+    monkeypatch.setattr(updates, "_sources", AsyncMock(return_value=sources))
+    monkeypatch.setattr(updates, "_require_saved_draft", AsyncMock(return_value=None))
+    monkeypatch.setattr(updates, "index_prepared_bundle", index)
+    monkeypatch.setattr(updates, "_catch_up", catch_up)
+    monkeypatch.setattr(updates, "_bind_images", AsyncMock())
+    monkeypatch.setattr(updates, "inherit_task_taxonomy", AsyncMock(return_value=True))
+    monkeypatch.setattr(updates, "repoint_members", AsyncMock())
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = None
+    session.execute.return_value = _Rows(
+        [
+            SimpleNamespace(
+                digest=fork.digest,
+                contributor_id=fork.contributor_id,
+                parent_digest=base.digest,
+                state=fork.state.value,
+                visibility=fork.visibility.value,
+                signed_in_readable=False,
+                catchup_digests=[],
+            ),
+            SimpleNamespace(
+                digest=base.digest,
+                contributor_id=base.contributor_id,
+                parent_digest=base.forked_from_digest,
+                state=base.state.value,
+                visibility=base.visibility.value,
+                signed_in_readable=published,
+                catchup_digests=[],
+            ),
+        ]
+    )
+    await updates.apply_prepared_update(session, _principal(), prepared=prepared)
+    expected_parent = base.digest if retain else target.digest
+    assert index.await_args is not None
+    assert index.await_args.kwargs["forked_from_digest"] == expected_parent
+    assert new.state == (ReviewState.DRAFT if owned else ReviewState.ACCEPTED)
+    if retain:
+        catch_up.assert_awaited_once_with(session, new, target)
+    else:
+        catch_up.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("audience", "prior", "publishable", "differs", "refused"),
+    [
+        ("private", "previous", False, False, True),
+        ("private", "previous", False, True, True),
+        ("private", "previous", True, False, False),
+        ("private", "none", False, False, False),
+        ("private", "same", False, False, False),
+        ("private", "none", False, True, False),
+        ("published", "none", False, False, True),
+        ("published", "previous", False, False, True),
+        ("published", "none", True, True, True),
+        ("published", "previous", True, False, False),
+        ("benchmark", "none", True, True, True),
+        ("benchmark", "none", False, False, True),
+        ("benchmark", "none", True, False, False),
+    ],
+)
+async def test_same_version_update_preserves_restricted_catchup(
+    monkeypatch: pytest.MonkeyPatch,
+    audience: str,
+    prior: str,
+    publishable: bool,
+    differs: bool,
+    refused: bool,
+) -> None:
+    """Keep restricted sources and prevent new private inputs on published copies."""
+    from ge_api.services import canonical_task_counts
+    from ge_api.services import fork_updates as updates
+
+    fork = _task(
+        "copy",
+        contributor_id="user-1",
+        version=3,
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest="sha256:" + "a" * 64,
+        digest="sha256:" + "b" * 64,
+        archive_digest="sha256:" + "c" * 64,
+    )
+    base = _task("source", version=2, digest="sha256:" + "d" * 64)
+    target = _task("source", version=3, digest="sha256:" + "e" * 64)
+    sources = fork, base, target
+    archive = fork.archive_digest
+    bundle = PreparedBundle(
+        metadata=BundleMetadata(org=fork.org, name=fork.name, title="Copy"),
+        digest=fork.digest,
+        stored=SimpleNamespace(  # type: ignore[arg-type]
+            digest="sha256:" + "f" * 64 if differs else archive, size_bytes=1
+        ),
+    )
+    prepared = updates.PreparedForkUpdate(
+        fork.task_id, 3, updates._source_snapshot(sources), bundle, True, differs
+    )
+    session = AsyncMock(spec=AsyncSession)
+    lock_keys = AsyncMock()
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", lock_keys)
+    # Publication may change after preparation and before the locked reload.
+    if audience == "published":
+        fork.visibility = TaskVisibility.PUBLIC_FORK
+
+    def lookup(statement: Any) -> str | bool | None:
+        """Match the exact catch-up lookup or the independent public grants."""
+        lock_keys.assert_awaited_once_with(session, keys=[fork.task_id])
+        sql = str(statement)
+        if "fork_catchups" in sql:
+            return {"previous": base.digest, "same": target.digest}.get(prior)
+        assert "custom_benchmarks" in sql and "task_run_returns" in sql
+        return audience == "benchmark"
+
+    session.scalar.side_effect = lookup
+    can_publish = AsyncMock(return_value=publishable)
+    catch_up = AsyncMock(return_value=fork)
+    monkeypatch.setattr(updates, "_sources", AsyncMock(return_value=sources))
+    monkeypatch.setattr(
+        updates,
+        "_require_saved_draft",
+        AsyncMock(return_value=TaskDraft(base_task_id=fork.task_id)),
+    )
+    monkeypatch.setattr(updates, "fork_lineage_publishable", can_publish)
+    monkeypatch.setattr(updates, "_refuse_kept", AsyncMock())
+    monkeypatch.setattr(updates, "_catch_up", catch_up)
+    follow = AsyncMock()
+    monkeypatch.setattr(updates, "_follow_draft", follow)
+    principal = (
+        Principal(user_id="user-1", role=Role.ADMIN)
+        if audience == "benchmark"
+        else _principal()
+    )
+    update = updates.apply_prepared_update(session, principal, prepared=prepared)
+    if refused:
+        with pytest.raises(updates.ForkUpdateRefused, match="publication"):
+            await update
+        assert fork.archive_digest == archive
+        catch_up.assert_not_awaited()
+        follow.assert_not_awaited()
+    else:
+        await update
+        catch_up.assert_awaited_once_with(session, fork, target)
+        if differs:
+            assert fork.archive_digest == bundle.stored.digest
+            follow.assert_awaited_once()
+    lock_keys.assert_awaited_once_with(session, keys=[fork.task_id])
+    if audience != "private" and not differs:
+        can_publish.assert_awaited_once_with(
+            session,
+            publisher_id="user-1",
+            task_digest=fork.digest,
+            extra_origins=(target.digest,),
+        )
+    elif prior == "previous":
+        can_publish.assert_awaited_once_with(
+            session, publisher_id="user-1", task_digest=fork.digest
+        )
+    else:
+        can_publish.assert_not_awaited()

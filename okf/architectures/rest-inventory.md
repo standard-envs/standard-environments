@@ -51,6 +51,7 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 `POST /analyses/by-jobs` is a read (`routes` mark, STA-759): the web lists a jobs target's analyses with the job ids in the body, because a model row names more than a URL can carry. `web/src/data/analyses-client.ts` calls it. The browser batches concurrent job histories by viewer and query client in `analysis-history-loader.ts` (STA-1242).
 
 `PATCH /tasks/{task_id}/visibility` is a write from `web/src/data/authoring-client.ts`. The fork owner sends `public_fork` to publish a version to signed-in readers and `private` to withdraw it.
+The summaries for `POST /forks` and `POST /tasks/{task_id}/fork` include published forks as sources for private copies and drafts. Both operations remain writes.
 
 `POST /agents/reprobe` includes `web/src/data/client.ts` for the roster's stale-endpoint refresh.
 

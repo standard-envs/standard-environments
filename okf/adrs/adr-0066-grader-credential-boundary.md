@@ -78,6 +78,11 @@ tasks closes all four channels without reversing the 2026-10-27 public
   no explicit `judge_credential_id`, Harbor checks skips auto-picking a raw
   judge credential from the saved checker pick so the press still runs with
   Oracle void; an explicit raw `judge_credential_id` is refused.
+- **Saved task tokens:** on Docker, GKE and GCP Batch, `_task_secrets` applies
+  the raw judge rule to required registry variables after removing names
+  supplied by `start.sh`. A refusal ends the job with `credential_unusable`
+  before the task token lookup. Gate jobs use the task or draft recorded
+  in `ValidityGateRun`. Agent logins remain separate (TM-05).
 - **Worker defense-in-depth:** before `resolve_job_credentials`,
   `ge_worker/service.py` re-checks `raw_judge_credential_admitted_for_job`
   (checking `DraftRevisionRun` before any base `task_id` so draft bytes never

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from graphlib import CycleError, TopologicalSorter
 from typing import Any, cast
 from uuid import UUID
 
@@ -545,7 +546,6 @@ async def set_visibility(
         if not await fork_lineage_publishable(
             session,
             publisher_id=principal.user_id,
-            parent_digest=task.forked_from_digest,
             task_digest=task.digest,
         ):
             raise VisibilityForbidden(
@@ -647,62 +647,31 @@ async def fork_lineage_publishable(
     session: AsyncSession,
     *,
     publisher_id: str,
-    parent_digest: str,
-    task_digest: str | None = None,
+    task_digest: str,
+    extra_origins: tuple[str, ...] = (),
 ) -> bool:
-    """Whether every non-signed-in-readable ancestor from *parent_digest* up is owned
-    by *publisher_id*; missing, cyclic or nonpublic foreign ancestors refuse."""
+    """Check the parent, stored updates and proposed sources up to readable ancestors.
+    Reject foreign private sources, gaps and cycles."""
     lineage = sa.text(
         """
-        WITH RECURSIVE chain(
-            task_id, digest, contributor_id, visibility, state,
-            generated_origin, parent_digest, visited
-        ) AS (
-            SELECT
-                t.task_id,
-                t.digest,
-                t.contributor_id,
-                t.visibility::text,
-                t.state::text,
-                t.generated_origin,
-                t.forked_from_digest,
-                ARRAY[t.digest]
-            FROM tasks t
-            WHERE t.digest = :start_digest
-            UNION ALL
-            SELECT
-                p.task_id,
-                p.digest,
-                p.contributor_id,
-                p.visibility::text,
-                p.state::text,
-                p.generated_origin,
-                p.forked_from_digest,
-                c.visited || p.digest
-            FROM chain c
-            JOIN tasks p ON p.digest = c.parent_digest
-            WHERE c.parent_digest IS NOT NULL
-              AND NOT (p.digest = ANY(c.visited))
-              AND c.contributor_id = :publisher_id
-              AND NOT (
-                  c.generated_origin IS DISTINCT FROM :unapproved
-                  AND (
-                      c.visibility = :benchmark
-                      OR (c.visibility = :listed AND c.state = :accepted)
-                      OR c.visibility = :public_fork
-                  )
-              )
-        )
-        SELECT DISTINCT
-            c.digest,
-            c.contributor_id,
-            c.parent_digest,
+        WITH RECURSIVE chain_sources AS NOT MATERIALIZED (
+            SELECT c.digest, c.contributor_id, c.forked_from_digest AS parent_digest,
+            ARRAY(
+                SELECT f.origin_digest
+                FROM fork_catchups f
+                WHERE f.org = c.org AND f.name = c.name
+                  AND f.forked_from_digest = c.forked_from_digest
+                  AND f.from_version <= c.version
+                ORDER BY f.from_version
+            ) || CASE WHEN c.digest = :start_digest
+                      THEN CAST(:extra_origins AS text[])
+                      ELSE ARRAY[]::text[] END AS catchup_digests,
             (
                 c.generated_origin IS DISTINCT FROM :unapproved
                 AND (
-                    c.visibility = :benchmark
-                    OR (c.visibility = :listed AND c.state = :accepted)
-                    OR c.visibility = :public_fork
+                    c.visibility::text = :benchmark
+                    OR (c.visibility::text = :listed AND c.state::text = :accepted)
+                    OR c.visibility::text = :public_fork
                     OR EXISTS (
                         SELECT 1
                         FROM task_run_returns x
@@ -721,14 +690,28 @@ async def fork_lineage_publishable(
                     )
                 )
             ) AS signed_in_readable
-        FROM chain c
+            FROM tasks c
+        ), chain AS (
+            SELECT * FROM chain_sources WHERE digest = :start_digest
+            UNION
+            SELECT p.*
+            FROM chain c
+            CROSS JOIN LATERAL unnest(
+                array_prepend(c.parent_digest, c.catchup_digests)
+            ) AS source(digest)
+            JOIN chain_sources p ON p.digest = source.digest
+            WHERE c.contributor_id = :publisher_id
+              AND (c.digest = :start_digest OR NOT c.signed_in_readable)
+        )
+        SELECT * FROM chain
         """
     )
     rows = (
         await session.execute(
             lineage,
             {
-                "start_digest": parent_digest,
+                "start_digest": task_digest,
+                "extra_origins": list(extra_origins),
                 "publisher_id": publisher_id,
                 "unapproved": GENERATED_ORIGIN_UNAPPROVED,
                 "benchmark": TaskVisibility.BENCHMARK.value,
@@ -738,21 +721,24 @@ async def fork_lineage_publishable(
             },
         )
     ).all()
-    by_digest = {row.digest: row for row in rows}
-    cur: str | None = parent_digest
-    visited: set[str] = {task_digest} if task_digest is not None else set()
-    while cur is not None:
-        if cur in visited:
-            return False
-        visited.add(cur)
-        row = by_digest.get(cur)
-        if row is None:
-            return False
-        if row.signed_in_readable:
-            return True
+    parents: dict[str, list[str]] = {}
+    for row in rows:
+        parents[row.digest] = []
+        if row.digest != task_digest and row.signed_in_readable:
+            continue
         if row.contributor_id != publisher_id:
             return False
-        cur = row.parent_digest
+        if row.parent_digest is not None:
+            parents[row.digest] = [row.parent_digest, *row.catchup_digests]
+    if not parents.get(task_digest) or any(
+        digest not in parents for sources in parents.values() for digest in sources
+    ):
+        return False
+    # Two update paths may meet at one source without forming a cycle.
+    try:
+        TopologicalSorter(parents).prepare()
+    except CycleError:
+        return False
     return True
 
 

@@ -22,7 +22,7 @@ from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.organization_access import own_organizations
 from ge_core.models.review import ReviewState
 from ge_core.models.task import SHARE_SCOPED, TaskProvenance, TaskVisibility
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import Principal, Role, principal_has_any_role
 
 
 class QueryViewer(Protocol):
@@ -221,6 +221,15 @@ def runnable_to(principal: Principal) -> sa.ColumnElement[bool]:
     """Preserve task execution rights while requiring Edit for benchmark grants; a
     published benchmark's members run for any signed-in account."""
     return _task_access(principal, benchmark_edit=True)
+
+
+def forkable_to(principal: Principal) -> sa.ColumnElement[bool]:
+    """Writers can copy a runnable task or a contributor's published fork."""
+    if not principal_has_any_role(principal, (Role.CONTRIBUTOR,)):
+        return sa.false()
+    # Review (PR 4973), shown invalid: ADR-0066 keeps agent logins separate from
+    # judge credentials and task tokens. TM-05 records the risk on unreviewed copies.
+    return sa.or_(runnable_to(principal), Task.visibility == TaskVisibility.PUBLIC_FORK)
 
 
 def _task_access(

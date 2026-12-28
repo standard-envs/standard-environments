@@ -901,7 +901,7 @@ async def update_visibility(
     body: VisibilityUpdate,
 ) -> TaskRead:
     """Set private, shared or collaborative access. Only a fork's contributor can switch
-    that version between private and public_fork, which grants signed-in read access."""
+    a version to public_fork. Signed-in users can read it and writers can copy it."""
     task = await _own_task(session, principal, task_id)
     try:
         await set_visibility(session, task, principal, body.visibility)

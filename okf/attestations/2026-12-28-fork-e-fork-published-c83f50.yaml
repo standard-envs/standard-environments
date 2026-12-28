@@ -1,0 +1,78 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:53:11.955592Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR decision against the custom benchmark paragraph in landing/public/llms.txt. The text describes copying and running a published version separately, without adding prices, steps or internal paths."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:53:13.861050Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the runbook for llms.txt and published fork and the live log ADR for fork and authoring.py. Read the static file serving paragraph. The landing edit changes product wording and the authoring route edits change fork descriptions. Did not reread the remaining deployment or logging guidance."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:53:13.861050Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the runbook for llms.txt and published fork and the live log ADR for fork and authoring.py. Read the static file serving paragraph. The landing edit changes product wording and the authoring route edits change fork descriptions. Did not reread the remaining deployment or logging guidance."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:53:15.635652Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents of run submission and custom benchmarks for public_fork, published fork, privileged_environment, HF_TOKEN, task secrets, task-secret, forkable_to, runnable_to, fork_catchups and execution-authorized. Read the worker loop passage on how a resolved token reaches Harbor. The lineage check precedes that delivery. Other sections were not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:53:15.635652Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents of run submission and custom benchmarks for public_fork, published fork, privileged_environment, HF_TOKEN, task secrets, task-secret, forkable_to, runnable_to, fork_catchups and execution-authorized. Read the worker loop passage on how a resolved token reaches Harbor. The lineage check precedes that delivery. Other sections were not read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:53:15.635652Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents of run submission and custom benchmarks for public_fork, published fork, privileged_environment, HF_TOKEN, task secrets, task-secret, forkable_to, runnable_to, fork_catchups and execution-authorized. Read the worker loop passage on how a resolved token reaches Harbor. The lineage check precedes that delivery. Other sections were not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:53:15.635652Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents of run submission and custom benchmarks for public_fork, published fork, privileged_environment, HF_TOKEN, task secrets, task-secret, forkable_to, runnable_to, fork_catchups and execution-authorized. Read the worker loop passage on how a resolved token reaches Harbor. The lineage check precedes that delivery. Other sections were not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:53:15.635652Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents of run submission and custom benchmarks for public_fork, published fork, privileged_environment, HF_TOKEN, task secrets, task-secret, forkable_to, runnable_to, fork_catchups and execution-authorized. Read the worker loop passage on how a resolved token reaches Harbor. The lineage check precedes that delivery. Other sections were not read."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:53:15.635652Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents of run submission and custom benchmarks for public_fork, published fork, privileged_environment, HF_TOKEN, task secrets, task-secret, forkable_to, runnable_to, fork_catchups and execution-authorized. Read the worker loop passage on how a resolved token reaches Harbor. The lineage check precedes that delivery. Other sections were not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:53:15.635652Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependents of run submission and custom benchmarks for public_fork, published fork, privileged_environment, HF_TOKEN, task secrets, task-secret, forkable_to, runnable_to, fork_catchups and execution-authorized. Read the worker loop passage on how a resolved token reaches Harbor. The lineage check precedes that delivery. Other sections were not read."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:54:28.143762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these benchmark builder dependencies for public_fork, published fork, forked_from_digest, fork_catchups, unedited_forks, followed_origin, runnable_to, forkable_to and kept edit. Read the catalog search passage on published forks against catalog_tasks and the member selection calls. No other sections reread."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:54:28.143762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these benchmark builder dependencies for public_fork, published fork, forked_from_digest, fork_catchups, unedited_forks, followed_origin, runnable_to, forkable_to and kept edit. Read the catalog search passage on published forks against catalog_tasks and the member selection calls. No other sections reread."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "codex/fork-e-fork-published"
+  at: "2026-12-28T02:54:28.143762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these benchmark builder dependencies for public_fork, published fork, forked_from_digest, fork_catchups, unedited_forks, followed_origin, runnable_to, forkable_to and kept edit. Read the catalog search passage on published forks against catalog_tasks and the member selection calls. No other sections reread."

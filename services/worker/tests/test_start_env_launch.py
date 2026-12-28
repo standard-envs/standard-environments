@@ -10,8 +10,11 @@ from uuid import uuid4
 import pytest
 
 import ge_worker.service as worker_service
+from ge_api.db.tables import Task
 from ge_api.services.api_proxy import ProxyUse
 from ge_api.services.credentials import TaskSecretMissing
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_worker.service import JobService
 
 TASK_KEY, LOGIN = uuid4(), uuid4()
@@ -22,6 +25,8 @@ def _job(config: dict[str, Any], submitted_by: str | None = "owner") -> Any:
     """A claimed job with this Harbor config."""
     return SimpleNamespace(
         job_id=uuid4(),
+        task_id=uuid4(),
+        kind=worker_service.HARBOR_RUN_KIND,
         harbor_job_config=config,
         submitted_by=submitted_by,
         workflow_run_id="run-1",
@@ -51,7 +56,16 @@ def resolvers(monkeypatch: pytest.MonkeyPatch) -> tuple[AsyncMock, AsyncMock]:
 async def _secrets(job: Any, names: set[str]) -> tuple[dict[str, str], set[Any]]:
     """The launch's own step on a service holding only its vault."""
     service = SimpleNamespace(_services=SimpleNamespace(secrets=None))
-    return await JobService._task_secrets(service, None, job, names)  # type: ignore[arg-type]
+    task = Task(
+        task_id=job.task_id,
+        contributor_id="owner",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+    )
+    session = SimpleNamespace(
+        get=AsyncMock(side_effect=lambda model, key: task if model is Task else None)
+    )
+    return await JobService._task_secrets(service, session, job, names)  # type: ignore[arg-type]
 
 
 @pytest.mark.anyio

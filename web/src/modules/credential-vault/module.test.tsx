@@ -810,6 +810,7 @@ describe("adding a credential", () => {
     expect(
       screen.getByText(/also given to a task that declares HF_TOKEN/),
     ).toBeVisible();
+    expect(screen.getByText(/unreviewed.*another contributor/i)).toBeVisible();
   });
 
   it("says a task-only token goes only to tasks that declare its variable", async () => {
@@ -828,6 +829,7 @@ describe("adding a credential", () => {
     expect(
       screen.getByText(/given only to a task that declares HF_TOKEN/),
     ).toBeVisible();
+    expect(screen.getByText(/unreviewed.*another contributor/i)).toBeVisible();
     expect(screen.queryByText(/injected into runs/)).toBeNull();
     expect(screen.queryByText(/also given/)).toBeNull();
   });

@@ -4,12 +4,12 @@ from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from pathlib import Path
 from threading import get_ident
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
-from uuid import uuid4
+from unittest.mock import AsyncMock, Mock
+from uuid import UUID, uuid4
 
 import pytest
 
-from ge_api.db.tables import DraftRevisionRun, Task, ValidityGateRun
+from ge_api.db.tables import DraftRevisionRun, JobSubmission, Task, ValidityGateRun
 from ge_api.services import sandbox, trial_analysis
 from ge_api.services.bundle_restore import restore_layered_bundles
 from ge_api.services.bundles import harbor_content_digest
@@ -608,3 +608,63 @@ async def test_only_a_launcher_that_grades_skips_the_compose_policy(
     service._services = SimpleNamespace(storage=storage)
     with pytest.raises(TaskComposeRunRefused) if refused else nullcontext():
         await service._require_job_compose(AsyncMock(), job)
+
+
+@pytest.mark.parametrize("environment", ["docker", "gke", "gcpbatch"])
+@pytest.mark.parametrize("gate", [True, False])
+async def test_worker_checks_foreign_agent_privilege_on_retained_jobs(
+    tmp_path, environment, gate
+):
+    """The retained job's task or gate association controls privileged Compose."""
+    from ge_core.models.task import TaskVisibility
+
+    storage = LocalFileStorage(tmp_path / "store")
+    source = tmp_path / "task"
+    (source / "environment").mkdir(parents=True)
+    (source / "task.toml").write_text("[metadata.ge]\nprivileged_environment = true\n")
+    (source / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    privileged: true\n"
+    )
+    stored = await storage.put_dir_layered(source)
+    cache = tmp_path / "cache"
+    await materialise_bundle(storage, stored.digest, cache)
+    parent = SimpleNamespace(
+        digest="sha256:" + "a" * 64,
+        state="draft",
+        visibility="public_fork",
+        contributor_id="other",
+        parent_digest="sha256:" + "b" * 64,
+    )
+    task = Task(
+        task_id=uuid4(),
+        archive_digest=stored.digest,
+        contributor_id="writer",
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=parent.digest,
+        digest="sha256:" + "c" * 64,
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        kind=worker.GATE_KIND if gate else worker.HARBOR_RUN_KIND,
+        task_id=None if gate else task.task_id,
+        environment=environment,
+        submitted_by="teammate",
+        harbor_job_config={"tasks": [{"path": task_reference(stored.digest)}]},
+    )
+    rows: dict[tuple[type, UUID], object] = {(Task, task.task_id): task}
+    if gate:
+        rows[ValidityGateRun, job.job_id] = ValidityGateRun(
+            job_id=job.job_id, task_id=task.task_id, digest=task.digest
+        )
+    session = AsyncMock()
+    session.get.side_effect = lambda model, key: rows.get((model, key))
+    session.execute.return_value = SimpleNamespace(all=lambda: [parent])
+    service = object.__new__(worker.JobService)
+    service._services = Mock(
+        storage=storage, settings=SimpleNamespace(bundle_root=cache)
+    )
+    with pytest.raises(TaskComposeRunRefused, match="privileged"):
+        await service._require_job_compose(session, job)
+    parent.state = "accepted"
+    await service._require_job_compose(session, job)

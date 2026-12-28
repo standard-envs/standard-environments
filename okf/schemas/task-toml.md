@@ -188,7 +188,8 @@ services:
 A task opts its own agent environment into `privileged: true` services, for example a
 Docker-in-Docker daemon the agent builds and runs containers on: give that service
 `privileged: true` in `environment/docker-compose.yaml`, set the flag, and keep the agent
-network public, as above. The in-app guide's "Docker inside a task" section
+network public, as above. At launch, [agent privilege approval](../architectures/run-submission.md)
+also applies on Docker, GKE and GCP Batch. Sysbox alone skips that approval. The in-app guide's "Docker inside a task" section
 (`services/api/src/ge_api/docs_seed/task-format.json`) says the same for task authors. Only the boolean
 `privileged` key and `runtime: sysbox-runc` open, only in `environment/docker-compose.yaml`; cgroup, stack limits,
 devices, capabilities, host paths and the Docker socket stay refused, and a tests folder

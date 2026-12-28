@@ -5384,7 +5384,7 @@ async def _run_fork(args: argparse.Namespace) -> int:
                 )
                 parents = await lock_fork_sources(session, principal, [parent.task_id])
             except ForkSourceMissing:
-                print(f"error: no runnable task {args.task_id}", file=sys.stderr)
+                print(f"error: no forkable task {args.task_id}", file=sys.stderr)
                 return 2
             parent = parents[parent.task_id]
         try:

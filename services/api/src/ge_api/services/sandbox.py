@@ -37,7 +37,10 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     image_publish_hold,
 )
-from ge_api.services.owner_trust import privileged_verifier_approved
+from ge_api.services.owner_trust import (
+    privileged_environment_approved,
+    privileged_verifier_approved,
+)
 from ge_api.services.regrade import config_regrade_reasons, regrade_reasons
 from ge_api.services.run_admission import source_build_admitted
 from ge_api.services.run_group_lanes import start_sh_lane_refusal
@@ -159,7 +162,7 @@ class TaskComposeRunRefused(JobSubmissionRefused):
 
 async def _validate_task_compose_off_loop(
     root: TaskPath, *, allow_privileged_verifier: bool = False
-) -> None:
+) -> bool:
     """Keep the admission view open until the validator leaves its worker thread."""
     validate = (
         partial(validate_task_compose, allow_privileged_verifier=True)
@@ -168,7 +171,7 @@ async def _validate_task_compose_off_loop(
     )
     worker = asyncio.create_task(asyncio.to_thread(validate, root))
     try:
-        await asyncio.shield(worker)
+        return await asyncio.shield(worker)
     except asyncio.CancelledError:
         while not worker.done():
             try:
@@ -183,18 +186,29 @@ async def _validate_task_compose_off_loop(
 
 
 async def require_task_compose(
-    root: TaskPath, lane: str, *, approve_verifier: Callable[[], Awaitable[bool]] | None
+    root: TaskPath,
+    lane: str,
+    *,
+    approve_verifier: Callable[[], Awaitable[bool]] | None,
+    approve_environment: Callable[[], Awaitable[bool]] | None = None,
 ) -> None:
-    """Apply Compose policy and consult the catalog only for a restricted verifier."""
+    """Check agent and verifier host privileges independently."""
     try:
         try:
-            await _validate_task_compose_off_loop(root)
+            privileged = await _validate_task_compose_off_loop(root)
         except VerifierApprovalRequired as exc:
             if approve_verifier is None or not await approve_verifier():
                 raise TaskComposeRunRefused(f"{lane} refused task: {exc}") from exc
-            await _validate_task_compose_off_loop(root, allow_privileged_verifier=True)
+            privileged = await _validate_task_compose_off_loop(
+                root, allow_privileged_verifier=True
+            )
     except ValueError as exc:
         raise TaskComposeRunRefused(f"{lane} refused task: {exc}") from exc
+    if privileged and (approve_environment is None or not await approve_environment()):
+        raise TaskComposeRunRefused(
+            f"{lane} refused task: privileged agent services require review, a curated "
+            "benchmark or a task without unreviewed ancestry from another contributor"
+        )
 
 
 async def _enter_view(
@@ -614,6 +628,9 @@ async def _resolve_sandbox(
                         approve_verifier=partial(
                             _approve_subject_verifier, session, task
                         ),
+                        approve_environment=partial(
+                            privileged_environment_approved, session, task
+                        ),
                     )
                     default_toml = root / "task.toml"
                     if environment == GCPBATCH and default_toml.is_file():
@@ -699,6 +716,9 @@ async def _resolve_sandbox(
                     root,
                     GCPBATCH,
                     approve_verifier=partial(_approve_subject_verifier, session, task),
+                    approve_environment=partial(
+                        privileged_environment_approved, session, task
+                    ),
                 )
             elif not (root / LAUNCHER / "start.sh").is_file():
                 reasons.append("this task version has no start.sh")
@@ -1028,6 +1048,7 @@ async def _docker_admission_view(
             root,
             "docker",
             approve_verifier=partial(_approve_subject_verifier, session, task),
+            approve_environment=partial(privileged_environment_approved, session, task),
         )
         yield root
 
@@ -1390,6 +1411,11 @@ async def resolve_run_group_sandboxes(
         async with approval_lookup:
             return await _approve_subject_verifier(session, task)
 
+    async def approve_environment(task: StoredRunSubject) -> bool:
+        """Share the group's session lock with verifier approval."""
+        async with approval_lookup:
+            return await privileged_environment_approved(session, task)
+
     async def inspect(task: StoredRunSubject) -> _GroupFacts:
         """Read immutable bundle facts with the preloaded exact-version receipt."""
         assert storage is not None and task.archive_digest is not None
@@ -1399,6 +1425,7 @@ async def resolve_run_group_sandboxes(
                 storage,
                 trusted_runtime=_trusted_runtime(task, trusted_ids),
                 approve_verifier=partial(approve_verifier, task),
+                approve_environment=partial(approve_environment, task),
             )
 
     budget = _GroupImageBudget()
@@ -1563,12 +1590,18 @@ async def _group_facts(
     *,
     trusted_runtime: bool = False,
     approve_verifier: Callable[[], Awaitable[bool]] | None = None,
+    approve_environment: Callable[[], Awaitable[bool]] | None = None,
 ) -> _GroupFacts:
     """Read immutable admission facts for one exact task version."""
     assert task.archive_digest is not None
     with image_work_budget() as budget:
         return await _group_facts_with_budget(
-            task, storage, trusted_runtime, budget, approve_verifier
+            task,
+            storage,
+            trusted_runtime,
+            budget,
+            approve_verifier,
+            approve_environment,
         )
 
 
@@ -1578,11 +1611,17 @@ async def _group_facts_with_budget(
     trusted_runtime: bool,
     budget: ImageWorkBudget,
     approve_verifier: Callable[[], Awaitable[bool]] | None,
+    approve_environment: Callable[[], Awaitable[bool]] | None,
 ) -> _GroupFacts:
     """Read one task's immutable facts under its shared image budget."""
     assert task.archive_digest is not None
     async with _admission(storage, task.archive_digest, GCPBATCH) as root:
-        await require_task_compose(root, GCPBATCH, approve_verifier=approve_verifier)
+        await require_task_compose(
+            root,
+            GCPBATCH,
+            approve_verifier=approve_verifier,
+            approve_environment=approve_environment,
+        )
         sources, refs = await asyncio.to_thread(
             _admission_images, root, GCPBATCH, trusted_runtime
         )
