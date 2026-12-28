@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { refinementKeys } from "@/data/refinement-client";
+import * as statusApi from "@/data/refinement-status-client";
 import * as identityStore from "@/lib/identity-store";
 import { loads, loadsSent, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
@@ -52,6 +53,7 @@ function rows() {
 }
 
 beforeEach(() => {
+  vi.spyOn(statusApi, "fetchRefinementStatus").mockResolvedValue({ configured: true });
   installFakeEventSource();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -90,14 +92,13 @@ it("says there are no evals only when the service says there are none", async ()
   expect(await screen.findByText("No evals yet.")).toBeVisible();
 });
 
-it("stays blank before the first answer and where refinement is off", async () => {
+it("shows a retryable error when a configured service returns 404", async () => {
   app({ "": { status: 404, body: { detail: "Not Found" } } });
   const client = renderList();
 
-  expect(screen.getByRole("region", { name: "Evals" })).toBeEmptyDOMElement();
   await waitFor(() => expect(client.getQueryState(refinementKeys.evals(USER))?.status).toBe("error"));
-  await act(() => Promise.resolve());
-  expect(screen.getByRole("region", { name: "Evals" })).toBeEmptyDOMElement();
+  expect(await screen.findByText("Could not load your evals.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
 });
 
 it("says an outage is one and reads again on Retry, never that there are no evals", async () => {

@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { documentOf, saved, workflowId } from "@/data/refinement-cards.test-support";
+import * as statusApi from "@/data/refinement-status-client";
 import { PRESETS, setIdentity } from "@/lib/identity-store";
 import { emitChange, FakeSource, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
@@ -27,12 +28,14 @@ function renderCards() {
 }
 
 beforeEach(() => {
+  vi.spyOn(statusApi, "fetchRefinementStatus").mockResolvedValue({ configured: true });
   setIdentity(VIEWER);
   installFakeEventSource();
 });
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -255,7 +258,7 @@ it("counts only visible cards, omits Goal on empty text, and shows no count whil
 
 it.each([
   [403, "You don’t have access to refinements.", false],
-  [404, "Refinement service is not configured.", false],
+  [404, "Could not read refinements.", true],
   [503, "Could not read refinements.", true],
 ])("distinguishes HTTP %s from a successful empty list", async (status, notice, retry) => {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => {

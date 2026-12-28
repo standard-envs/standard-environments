@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1774"
+  at: "2026-12-28T18:20:39.687128Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status, lane display and inventory sections against refinement.py, refinement-availability.tsx, workflow-page.tsx, workflow-lane-row.tsx and web/rest-inventory.json; unrelated sections were not rechecked."
+  details: "Document service availability, counted lane hiding, status marks and the new REST inventory row."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1774"
+  at: "2026-12-28T18:20:39.687128Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status, lane display and inventory sections against refinement.py, refinement-availability.tsx, workflow-page.tsx, workflow-lane-row.tsx and web/rest-inventory.json; unrelated sections were not rechecked."
+  details: "Document service availability, counted lane hiding, status marks and the new REST inventory row."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1774"
+  at: "2026-12-28T18:20:39.687128Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status, lane display and inventory sections against refinement.py, refinement-availability.tsx, workflow-page.tsx, workflow-lane-row.tsx and web/rest-inventory.json; unrelated sections were not rechecked."
+  details: "Document service availability, counted lane hiding, status marks and the new REST inventory row."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1774"
+  at: "2026-12-28T18:37:11.227671Z"
+  kind: reread
+  status: pass
+  method: "Read the changed unpublished-round sentence against runActivity and the hideStatus prop in workflow-lane-row.tsx and workflow-lane-controls.tsx; unrelated sections were not rechecked."
+  details: "Document the selected unpublished round suppressing the broader lane status chip."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1774"
+  at: "2026-12-28T18:55:24.389333Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status refresh and refusal sentences against refinement-availability.tsx and its tests; unrelated sections were not rechecked."
+  details: "Document stable lists during refresh and distinct 401/403 access messages."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1774"
+  at: "2026-12-28T18:55:24.389333Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status refresh and refusal sentences against refinement-availability.tsx and its tests; unrelated sections were not rechecked."
+  details: "Document stable lists during refresh and distinct 401/403 access messages."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1774"
+  at: "2026-12-28T19:45:59.881268Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status-read sentences against web/src/components/refinement-availability.tsx and the changed lane-mark sentence against laneMark and runActivity in workflow-lane-row.tsx and lane_status in trace-to-skill page_records.py; other sections were not rechecked."
+  details: "The last status answer stays in force through a failed refresh; a done lane with no confirmed round is named Result unconfirmed."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1774"
+  at: "2026-12-28T19:45:59.881268Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status-read sentences against web/src/components/refinement-availability.tsx and the changed lane-mark sentence against laneMark and runActivity in workflow-lane-row.tsx and lane_status in trace-to-skill page_records.py; other sections were not rechecked."
+  details: "The last status answer stays in force through a failed refresh; a done lane with no confirmed round is named Result unconfirmed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1774"
+  at: "2026-12-28T19:46:01.490594Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences on the Evals and Refinements guide sections against docs_seed/tasks.json; other sections were not rechecked."
+  details: "The guide now says a list already shown stays when a later status check fails."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1774"
+  at: "2026-12-28T19:54:01.276456Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto STA-1775, read this PR's sentences in each note against refinement-availability.tsx, the status route in refinement.py, HideOffLanes and hideable in workflow-lane-controls.tsx, workflow-page.tsx, workflow-lane-row.tsx and docs_seed/tasks.json; other sections were not rechecked."
+  details: "The lane status marks, legend and unpublished-round sentences are removed with their code; they move to a later change."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1774"
+  at: "2026-12-28T19:54:01.276456Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto STA-1775, read this PR's sentences in each note against refinement-availability.tsx, the status route in refinement.py, HideOffLanes and hideable in workflow-lane-controls.tsx, workflow-page.tsx, workflow-lane-row.tsx and docs_seed/tasks.json; other sections were not rechecked."
+  details: "The lane status marks, legend and unpublished-round sentences are removed with their code; they move to a later change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1774"
+  at: "2026-12-28T19:54:01.276456Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto STA-1775, read this PR's sentences in each note against refinement-availability.tsx, the status route in refinement.py, HideOffLanes and hideable in workflow-lane-controls.tsx, workflow-page.tsx, workflow-lane-row.tsx and docs_seed/tasks.json; other sections were not rechecked."
+  details: "The lane status marks, legend and unpublished-round sentences are removed with their code; they move to a later change."

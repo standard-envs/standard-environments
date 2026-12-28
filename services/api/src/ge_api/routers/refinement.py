@@ -123,6 +123,20 @@ _WORKFLOW_NOT_FOUND: dict[int | str, dict[str, Any]] = {
 }
 
 
+class RefinementStatus(BaseModel):
+    """Whether the app has a refinement service address."""
+
+    configured: bool
+
+
+@app_owned_router.get("/status", summary="Whether the refinement service is configured")
+async def refinement_status(
+    _principal: CurrentUser, config: ApiConfig
+) -> RefinementStatus:
+    """Report whether the app has a refinement service address."""
+    return RefinementStatus(configured=bool(config.refinement_service_url))
+
+
 async def _one_workflow(
     workflow_id: UUID, principal: CurrentUser, session: DbSession
 ) -> OwnedWorkflows:

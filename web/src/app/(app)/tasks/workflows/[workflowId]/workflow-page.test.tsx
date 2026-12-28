@@ -565,13 +565,26 @@ it("hides off lanes with all runs ended, while keeping older-running and newest-
   }));
   renderPage();
 
-  expect(await screen.findByRole("checkbox", { name: "Hide the lanes that are off" })).toBeChecked();
+  expect(await screen.findByRole("checkbox", { name: "Hide 1 inactive lane that is off" })).toBeChecked();
   expect(screen.getByRole("listitem", { name: "older-open lane" })).toBeInTheDocument();
   expect(screen.getByRole("listitem", { name: "newest-open lane" })).toBeInTheDocument();
   expect(screen.queryByRole("listitem", { name: "all-ended lane" })).not.toBeInTheDocument();
   // An older open run is not labeled as newest running.
   expect(within(screen.getByRole("listitem", { name: "older-open lane" })).queryByText("newest running")).toBeNull();
   expect(within(screen.getByRole("listitem", { name: "newest-open lane" })).getByText("newest running")).toBeInTheDocument();
+  expect(screen.getByRole("listitem", { name: "older-open lane" })).not.toHaveClass("opacity-60");
+});
+
+it("keeps a saved hide preference reversible when no lanes are hideable", async () => {
+  app({ lanes: [laneRow("running", 1, { ended_at: null }, true)] });
+  service(doc({
+    workflows: [workflowRecord({ hide_off: true })],
+    lanes: [laneRecord("running", { on: false, status: "off" })],
+  }));
+  renderPage();
+
+  expect(await screen.findByRole("checkbox", { name: "Hide the lanes that are off" })).toBeChecked();
+  expect(screen.getByRole("listitem", { name: "running lane" })).toBeVisible();
 });
 
 it("shows the workflow's problem on level 2", async () => {

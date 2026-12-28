@@ -784,7 +784,7 @@ it("hides the lanes that are off, but not one with a run going or being imported
 
   renderWorkflow();
 
-  expect(await screen.findByRole("checkbox", { name: "Hide the lanes that are off" })).toBeChecked();
+  expect(await screen.findByRole("checkbox", { name: "Hide 2 inactive lanes that are off" })).toBeChecked();
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "idle lane" })).not.toBeInTheDocument());
   expect(screen.queryByRole("listitem", { name: "held lane" })).not.toBeInTheDocument();
   for (const name of ["running", "importing", "building", "review", "on"]) {
@@ -847,7 +847,7 @@ it("offers Hide while a lane is off, one it would keep listed too, and not where
   ]);
   renderWorkflow(SECOND);
   await screen.findByRole("listitem", { name: "web lane" });
-  expect(screen.queryByRole("checkbox", { name: "Hide the lanes that are off" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: /^Hide .*off$/ })).not.toBeInTheDocument();
 });
 
 it.each(["group", "hide_off"])("limits a refused %s settings write to its viewer, workflow and lane", async (field) => {
@@ -867,7 +867,7 @@ it.each(["group", "hide_off"])("limits a refused %s settings write to its viewer
   if (field === "group") {
     await userEvent.selectOptions(within(mac).getByRole("combobox", { name: "Grouping" }), "Group");
   } else {
-    await userEvent.click(screen.getByRole("checkbox", { name: "Hide the lanes that are off" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Hide 1 inactive lane that is off" }));
   }
   await screen.findByText("Refinement is unavailable. Try again later.");
   expect(client.getQueryData(key)).toBeUndefined();
@@ -889,10 +889,10 @@ it("saves the hide tick for the workflow and hides once the workflow is read aga
   });
 
   renderWorkflow();
-  await userEvent.click(await screen.findByRole("checkbox", { name: "Hide the lanes that are off" }));
+  await userEvent.click(await screen.findByRole("checkbox", { name: "Hide 1 inactive lane that is off" }));
 
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "mac lane" })).not.toBeInTheDocument());
-  expect(screen.getByRole("checkbox", { name: "Hide the lanes that are off" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Hide 1 inactive lane that is off" })).toBeChecked();
   expect(made.calls.filter((call) => call.method === "POST")).toEqual([
     { method: "POST", path: `/refinement/workflows/${FIRST}/settings/hide_off`, body: { value: "on" } },
   ]);

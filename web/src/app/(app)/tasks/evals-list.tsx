@@ -2,8 +2,10 @@
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
+import type { ReactNode } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
+import { RefinementAvailability } from "@/components/refinement-availability";
 import { Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { fetchEvals, type RefinementEval, refinementKeys } from "@/data/refinement-client";
@@ -60,8 +62,17 @@ export function evalHref(evalId: string): string {
   return `/tasks/evals/${encodeURIComponent(evalId)}`;
 }
 
-/** The Evals section: the caller's evals, newest first. Blank where refinement is not set up. */
+/** The Evals section waits for service configuration before reading the caller's evals. */
 export function EvalsList({ userId }: { userId: string }) {
+  return (
+    <section aria-label="Evals" data-docs-target="tasks-evals" tabIndex={-1} className="grid min-h-0 content-start gap-3">
+      <RefinementAvailability userId={userId}><ConfiguredEvalsList userId={userId} /></RefinementAvailability>
+    </section>
+  );
+}
+
+/** Read and follow the caller's evals once refinement is configured. */
+function ConfiguredEvalsList({ userId }: { userId: string }) {
   const key = refinementKeys.evals(userId);
   const list = useInfiniteQuery({
     queryKey: key,
@@ -74,43 +85,40 @@ export function EvalsList({ userId }: { userId: string }) {
   const retry = () => void list.refetch();
   const evals = list.data?.pages.flatMap((page) => page.evals) ?? [];
   const status = list.error instanceof DatasetRequestError ? list.error.status : undefined;
-  return (
-    <section aria-label="Evals" data-docs-target="tasks-evals" className="grid min-h-0 content-start gap-3">
-      {!list.data ? (
-        // Blank until the service answers, so a copy without it never shows a loading line.
-        list.isError && status !== 404 ? (
-          <Failure text={status === 503 ? UNAVAILABLE : "Could not load your evals."} onRetry={retry} />
-        ) : null
-      ) : (
-        <>
-          {list.isError && !list.isFetchNextPageError ? (
-            <Failure text="Could not refresh your evals." onRetry={retry} />
-          ) : null}
-          {evals.length > 0 ? (
-            <ul aria-label="Evals" className="surface-card divide-y divide-border-soft px-4">
-              {evals.map((record) => (
-                <EvalRow key={record.id} record={record} />
-              ))}
-            </ul>
-          ) : (
-            <p className="font-mono text-[11px] text-faint">No evals yet.</p>
-          )}
-          {/* Retry reads the list again from the top, so a page never asks after an eval that is gone. */}
-          {list.isFetchNextPageError ? <Failure text="Could not load more evals." onRetry={retry} /> : null}
-          {list.hasNextPage ? (
-            <button
-              type="button"
-              className="button-secondary justify-self-start"
-              disabled={list.isFetchingNextPage}
-              onClick={() => void list.fetchNextPage()}
-            >
-              Show more
-            </button>
-          ) : null}
-        </>
-      )}
-    </section>
-  );
+  let content: ReactNode = null;
+  if (!list.data && list.isError) {
+    content = <Failure text={status === 503 ? UNAVAILABLE : "Could not load your evals."} onRetry={retry} />;
+  } else if (list.data) {
+    content = (
+      <>
+        {list.isError && !list.isFetchNextPageError ? (
+          <Failure text="Could not refresh your evals." onRetry={retry} />
+        ) : null}
+        {evals.length > 0 ? (
+          <ul aria-label="Evals" className="surface-card divide-y divide-border-soft px-4">
+            {evals.map((record) => (
+              <EvalRow key={record.id} record={record} />
+            ))}
+          </ul>
+        ) : (
+          <p className="font-mono text-[11px] text-faint">No evals yet.</p>
+        )}
+        {/* Retry reads the list again from the top, so a page never asks after an eval that is gone. */}
+        {list.isFetchNextPageError ? <Failure text="Could not load more evals." onRetry={retry} /> : null}
+        {list.hasNextPage ? (
+          <button
+            type="button"
+            className="button-secondary justify-self-start"
+            disabled={list.isFetchingNextPage}
+            onClick={() => void list.fetchNextPage()}
+          >
+            Show more
+          </button>
+        ) : null}
+      </>
+    );
+  }
+  return content;
 }
 
 /** One eval's line, which opens its page. */

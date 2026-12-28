@@ -24452,6 +24452,20 @@
         "title": "RefinementSessionsWrite",
         "type": "object"
       },
+      "RefinementStatus": {
+        "description": "Whether the app has a refinement service address.",
+        "properties": {
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "RefinementStatus",
+        "type": "object"
+      },
       "RejectIn": {
         "additionalProperties": false,
         "description": "Require a concise explanation when rejecting an editorial proposal.",
@@ -55735,6 +55749,28 @@
           }
         },
         "summary": "Refinement cards across workflows the caller can read",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/status": {
+      "get": {
+        "description": "Report whether the app has a refinement service address.",
+        "operationId": "refinementStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefinementStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Whether the refinement service is configured",
         "tags": [
           "refinement"
         ]

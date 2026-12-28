@@ -15,11 +15,16 @@ import { formatViewerDate, formatViewerTime } from "@/lib/utils";
 
 import { RoundChip, RoundSteps } from "./workflow-round";
 import { counted } from "./workflow-refinement";
+import { RefinementAvailability } from "./refinement-availability";
 
 /** Keep each viewer's mounted list and live revision together. */
 export function Refinements() {
   const { identity } = useIdentity();
-  return <RefinementList key={identity.userId} viewer={identity.userId} />;
+  return (
+    <RefinementAvailability userId={identity.userId}>
+      <RefinementList key={identity.userId} viewer={identity.userId} />
+    </RefinementAvailability>
+  );
 }
 
 /** Read one signed list and refresh it on scope changes or a readable workflow's notices. */
@@ -73,7 +78,7 @@ function RefinementList({ viewer }: { viewer: string }) {
         {showList && <span className="text-[11px] text-muted">{`${counted(visible.length, "refinement")}, newest first.`}</span>}
       </div>
       {error ? (
-        <ListNotice error={error} cardsRead={!folders.error} retry={() => {
+        <ListNotice error={error} retry={() => {
           if (folders.error) void folders.refetch({ cancelRefetch: false });
           else void cards.refetch({ cancelRefetch: false });
         }} />
@@ -95,14 +100,11 @@ function RefinementList({ viewer }: { viewer: string }) {
   );
 }
 
-/** Show a refused, unconfigured or failed read in place of its results. */
-function ListNotice({ error, cardsRead, retry }: { error: Error; cardsRead: boolean; retry: () => void }) {
+/** Show a refused or failed read in place of its results. */
+function ListNotice({ error, retry }: { error: Error; retry: () => void }) {
   const status = error instanceof DatasetRequestError ? error.status : undefined;
   if (status === 401 || status === 403) {
     return <p role="alert" className="p-4 text-[12.5px] text-err">You don’t have access to refinements.</p>;
-  }
-  if (cardsRead && status === 404) {
-    return <p role="status" className="p-4 text-[12.5px] text-muted">Refinement service is not configured.</p>;
   }
   return (
     <div role="alert" className="flex items-center gap-3 p-4 text-[12.5px] text-err">
