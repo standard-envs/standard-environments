@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1817"
+  at: "2026-12-28T23:31:27.306542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for viewer.profile, account_profile_rows, onboarding, first sign-in and zero-display-sync.md. Reviewed their references to Zero display sync and its owner profile change. Did not reread the campaign implementation or comparison experiment."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1817"
+  at: "2026-12-28T23:31:27.306542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for viewer.profile, account_profile_rows, onboarding, first sign-in and zero-display-sync.md. Reviewed their references to Zero display sync and its owner profile change. Did not reread the campaign implementation or comparison experiment."

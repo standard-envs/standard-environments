@@ -100,6 +100,7 @@ The Runs guide says a failed workbench recheck shows its message once, and that 
 Its `runs-row-updates-p-4` paragraph says Tokens and Cost for a table's first four group rows fill first, and the remaining rows fill as their reads finish.
 The Workbench guide explains when a batched rubric with separate evidence files needs a CLI judge and why its source stays read-only.
 Its Criteria section explains how to distinguish read-only rows with the same ID by their source paths and where to check a Python syntax error.
+The Settings guide’s Profile section explains how to save a name and answer or skip the [first sign-in questions](../adrs/adr-0115-new-user-onboarding-questions.md).
 The Settings detail guides sit in tab order by `position`: `settings-credentials` 0, `settings-api-keys` 1, `settings-repositories` 2,
 `settings-organizations` 4 (Task orgs), `settings-plugins` 5 and `settings-admin` 6; the top-level `credentials` (`Settings`) guide also binds `settings-profile` and `settings-databases` (STA-1778). The guides for Organizations, Usage, People, Charges and Compute usage are not checked in here (STA-1062): a build that registers those Settings sections adds them through `guide_folders`, as `settings-billing-organizations` at 3 and `settings-people-usage` at 7, and `DOCS_TARGETS` names those two slugs for the sections' keys.
 A checked-in guide names one of those guides in plain text and never links to it, because a build without it has no page there. The Runs guide's Runs in a shared organization says which of a teammate's runs you see.
