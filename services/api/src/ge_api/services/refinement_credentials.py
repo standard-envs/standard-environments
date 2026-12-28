@@ -541,10 +541,12 @@ async def save_eval_choices(
     """Keep *owner*'s picks for one eval; a role with none uses the workflow's again.
     Picks of a refused press stay, even over an eval already made: the same owner's."""
     checked: list[tuple[dict[str, object], UUID | None]] = []
-    keys = await list_credentials(session, user_id=owner) if gateway else []
+    keys: list[UserCredential] | None = None if gateway else []
     for role, (named, credential_id) in picks.items():
         cli = _app_cli(named, role)
         if credential_id is not None:
+            if keys is None:
+                keys = await list_credentials(session, user_id=owner)
             offered = await _offered(session, owner, cli, keys)
             if credential_id not in {one.credential_id for one in offered}:
                 raise RefinementRefused("choice_not_offered", f"{role}: {_NOT_OFFERED}")

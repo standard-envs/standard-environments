@@ -30,7 +30,12 @@ from test_refinement_routes import (
 )
 
 from ge_api.db.tables import TraceFolderShare, UserCredential
-from ge_api.services import credentials, refinement_claim, refinement_service
+from ge_api.services import (
+    credentials,
+    refinement_claim,
+    refinement_credentials,
+    refinement_service,
+)
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal
 
@@ -551,12 +556,21 @@ async def test_a_refusal_after_a_lost_answer_keeps_the_picks(form: Presses) -> N
 
 async def test_a_pick_sent_again_without_one_goes_back_to_what_was_saved(
     form: Presses,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Break: a pick the person took back still used by the eval."""
+    """Clearing an eval override needs no list of gateway keys."""
+    form.services.settings.cheaperinference_byok_enabled = True
     builds = _save(form)
     await form.press(OWNER, START, _sent(builder=_role("codex", builds)))
     assert len(_kept(form)) == 1
-    await form.press(OWNER, START, _sent(builder=_role("codex")))
+
+    async def unavailable(*args: Any, **kwargs: Any) -> None:
+        """The owner need not load saved keys to clear a choice."""
+        raise AssertionError("Default roles should not list gateway keys")
+
+    monkeypatch.setattr(refinement_credentials, "list_credentials", unavailable)
+    answer = await form.press(OWNER, START, _sent(builder=_role("codex")))
+    assert answer.status_code == 200
     assert _kept(form) == []
 
 
