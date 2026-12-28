@@ -362,7 +362,7 @@ export function TeamLineup({ lineup, user, endpoints, activeStudioLoads = NO_LOA
       {teams.length > 1 && <div className="mb-3 flex flex-wrap items-end gap-2">
         <label className="grid min-w-0 gap-1 text-muted">Lineup for
           <select className="input max-w-full" value={scope} onChange={(event) => lineup.setScope(event.target.value)}>
-            <option value="">All {teams.length} team tasks</option>
+            <option value="">Every team task selected ({teams.length})</option>
             {teams.map(({ task }) => <option key={task.id} value={task.id}>{task.title}</option>)}
           </select>
         </label>

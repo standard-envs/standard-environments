@@ -113,13 +113,10 @@ function capShare(cap: number, runs: number, from: number, count = 1): number {
   return upTo(from + count) - upTo(from);
 }
 
-/** FNV-1a over the request fingerprint: a short, stable storage-slot suffix. */
-function fingerprintHash(fingerprint: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < fingerprint.length; index += 1) {
-    hash = Math.imul(hash ^ fingerprint.charCodeAt(index), 0x01000193);
-  }
-  return (hash >>> 0).toString(16);
+/** SHA-256 of one exact request: the browser keeps this, since the request can hold a value the user typed. */
+async function requestDigest(request: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(request));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /** The launch still waiting on a response for one exact request; storage may be off. */
@@ -911,7 +908,7 @@ function BenchmarkRunLauncherIntent({
       const opened: string[] = [];
       const failures: { part: LaunchPart; cause: Error }[] = [];
       for (const part of parts) {
-        const fingerprint = partFingerprint(part);
+        const fingerprint = await partFingerprint(part);
         try {
           const groups = started.current.get(fingerprint) ?? await submitPart(part, fingerprint);
           if (groups) {
@@ -966,12 +963,12 @@ function BenchmarkRunLauncherIntent({
   // replay the runs it may have started, which did test that change; a new key pays twice.
   /** What makes a part the same launch again. */
   const partFingerprint = ({ selection, requests }: LaunchPart) =>
-    JSON.stringify({ selection, requests, campaign: campaign?.intent });
+    requestDigest(JSON.stringify({ selection, requests, campaign: campaign?.intent }));
 
   /** Submit one part under a key that a retry of this exact request reuses; a campaign makes no group. */
   async function submitPart({ selection, requests }: LaunchPart, fingerprint: string): Promise<readonly RunGroup[] | null> {
     // One slot per exact request, so another launch or tab never touches this one.
-    const pendingSlot = `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprintHash(fingerprint)}`;
+    const pendingSlot = `ge.pending-launch:${devUserId}:${sourceKey(source)}:${fingerprint.slice(0, 16)}`;
     // A launch whose response was lost, even across a reload, replays under its key.
     const decideKey = () => {
       const pending = readPendingLaunch(pendingSlot);

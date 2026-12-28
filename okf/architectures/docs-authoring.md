@@ -116,7 +116,7 @@ from interrupted downloads. It directs clients to verify the gzip trailer before
 STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP and
 Read a trial.
 Evaluations locates the tag list under Task metadata. Custom benchmarks covers
-seat defaults, catalog overrides, the shared judge, optional run details and direct launch. Run setup explains how Launch starts one workbench trial or a group per selected team task.
+seat defaults, catalog overrides, the shared judge, the one lineup for every selected team, a lineup of one task's own, mixed selections and the shared cap (STA-1766). Run setup says that a team opens in the ordinary run form.
 Its `custom-benchmarks-team-axes` paragraph says which options a replaced seat takes, and which effort a
 seat on its task default runs with. Its `custom-benchmarks-team-selection` paragraph says how large a team can be.
 Its `custom-benchmarks-team-launch` paragraph says how to give a seat a self-hosted model, when the launch is refused, how many lanes the team takes and when it waits (STA-1072). `custom-benchmarks-team-modes` says what such a seat shows.
@@ -720,12 +720,10 @@ the scan and trust options and the layout restored by pull. Its section
 "Run a package's own start.sh" (STA-1585) starts with which versions run theirs and who may
 launch them (`task_launcher`, which the Task format guide's Launcher section sets out), which
 names the page asks for, that the team's proxy is the saved one, what a saved login or a plain value fills, what a
-private proxy's key opens, which logins are not listed, `Pass exact arguments` (STA-1669:
-off by default, literal tokens with add/remove controls, zero-argument `literal_args: true`,
-plaintext warning and `start.sh` grading), where the `.env` goes, the machine the run gets,
+private proxy's key opens, which logins are not listed, where the `.env` goes, the machine the run gets,
 who grades the run and when the script does (`start_sh_grading`, STA-1597), what is kept
-and what a regrade does. "Pick its agents and judge" follows: what the team panel's
-picks change in the run's `task.toml`, the `cli` name a script finds there, when an agent needs an effort and Run start.sh
+and what a regrade does. "Pick its agents and judge" follows: what the seats'
+picks change in the run's `task.toml`, the `cli` name a script finds there, when an agent needs an effort and the launch
 waits for it, the names a picked login and judge are written
 under, which this guide alone lists, the declared names and reachable HTTPS origin
 needed for a saved gateway API key, when the judge picker is an ordinary run's (`siteCanGrade`),

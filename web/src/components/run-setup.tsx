@@ -18,6 +18,7 @@ import {
   fetchOpenRouterModelSearch,
   type CredentialModelListing,
   type JudgeSourceCatalog,
+  type ProvisioningModel,
   type SandboxProvider,
 } from "@/data/client";
 import { useAgentCatalog } from "@/data/agent-catalog-hooks";
@@ -714,6 +715,13 @@ export function useRunSetupController(
     (gb: number | undefined) => setDisk(gb === undefined ? undefined : { lane: sandboxProvider, gb }),
     [sandboxProvider],
   );
+  // So does the VM type, for the same reason.
+  const [machine, setMachine] = useState<{ lane: SandboxProvider; model: ProvisioningModel }>();
+  const provisioning = machine?.lane === sandboxProvider ? machine.model : undefined;
+  const setProvisioning = useCallback(
+    (model: ProvisioningModel | undefined) => setMachine(model && { lane: sandboxProvider, model }),
+    [sandboxProvider],
+  );
   const judge = useJudgeSetup(devUserId);
   const {
     judgeSources,
@@ -732,6 +740,7 @@ export function useRunSetupController(
   // answered is no snapshot (Codex, PR 346).
   const credentialSnapshot = vaultCredentials;
   const run = usePlatformRun(subject, devUserId, initialJobId);
+  const { start: submitRun } = run;
   const { agents, roster, picker, selectedTargets, pickRefusal } = useTargetPick(
     devUserId,
     chosenTargets,
@@ -787,7 +796,7 @@ export function useRunSetupController(
       judgeCatalogRefusal,
       sandboxProvider,
       sandboxDiskGb,
-      start: run.start,
+      start: (picked) => submitRun({ ...picked, ...(provisioning && { sandboxProvisioningModel: provisioning }) }),
     });
     void request?.catch(() => undefined);
   }, [
@@ -797,8 +806,9 @@ export function useRunSetupController(
     judgeEffort,
     judgeModel,
     judgeSources,
+    provisioning,
     roster,
-    run.start,
+    submitRun,
     sandboxDiskGb,
     sandboxProvider,
     selectedTargets,
@@ -826,6 +836,8 @@ export function useRunSetupController(
     setSandboxProvider,
     sandboxDiskGb,
     setSandboxDiskGb,
+    provisioning,
+    setProvisioning,
     setTarget,
     setCredentialListings,
     start,
@@ -1219,6 +1231,8 @@ export interface ExecutionLaneOption {
   readonly reason?: string | null;
   /** True when the lane boots a VM disk a launch may size (415). */
   readonly sizesBootDisk?: boolean;
+  /** True when a launch may pick the lane's VM type. */
+  readonly takesProvisioningModel?: boolean;
 }
 
 interface LaneReadinessRecheckProps {
@@ -1264,6 +1278,8 @@ export function EmptyRun({
   onPickSandbox,
   sandboxDiskGb,
   onPickSandboxDiskGb,
+  provisioning,
+  onPickProvisioning,
   lanes,
   lanesLoading,
   lanesError,
@@ -1322,6 +1338,9 @@ export function EmptyRun({
   /** GCP Batch boot disk (GB); the input shows only with a handler (415). */
   sandboxDiskGb?: number;
   onPickSandboxDiskGb?: (gb: number | undefined) => void;
+  /** The VM type picked on a lane that takes one; none is the deployment's default. */
+  provisioning?: ProvisioningModel;
+  onPickProvisioning?: (model: ProvisioningModel | undefined) => void;
   /** The server's lane registry; the select offers exactly these. */
   lanes: readonly ExecutionLaneOption[];
   /** True while the readiness query is still in flight -- `lanes` reads
@@ -1491,13 +1510,27 @@ export function EmptyRun({
                   min={BOOT_DISK_GB.min}
                   max={BOOT_DISK_GB.max}
                   step={10}
-                  placeholder="50"
+                  placeholder={team ? "Default" : "50"}
                   value={sandboxDiskGb ?? ""}
                   onChange={(event) => {
                     const next = Number.parseInt(event.target.value, 10);
                     onPickSandboxDiskGb(Number.isNaN(next) ? undefined : next);
                   }}
                 />
+              </label>
+            ) : null}
+            {selectedLane?.takesProvisioningModel && onPickProvisioning ? (
+              <label className="grid min-w-0 gap-1 text-xs text-muted">
+                VM provisioning
+                <select
+                  className="input w-full min-w-0"
+                  value={provisioning ?? ""}
+                  onChange={(event) => onPickProvisioning((event.target.value || undefined) as ProvisioningModel | undefined)}
+                >
+                  <option value="">Default</option>
+                  <option value="STANDARD">Standard</option>
+                  <option value="SPOT">Spot</option>
+                </select>
               </label>
             ) : null}
             {team?.settings}

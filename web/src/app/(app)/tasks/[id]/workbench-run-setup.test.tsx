@@ -121,7 +121,8 @@ describe("workbench run actions", () => {
     });
     vi.spyOn(runGroupsApi, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [
       { provider: "docker", label: "Local Docker", description: "local", acceptsDrafts: true, ready: true, reason: null, supportsTeamHarness: true },
-      { provider: "gcpbatch", label: "GCP Batch", description: "batch", acceptsDrafts: true, ready: true, reason: null, supportsTeamHarness: true, supportsStartSh: true },
+      { provider: "gcpbatch", label: "GCP Batch", description: "batch", acceptsDrafts: true, ready: true, reason: null, supportsTeamHarness: true, supportsStartSh: true,
+        takesProvisioningModel: true },
     ] });
     const posted = vi.spyOn(api, "startRun").mockRejectedValue(new Error("Batch is full"));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -136,13 +137,16 @@ describe("workbench run actions", () => {
     expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
     expect(document.body).not.toHaveTextContent("start.sh");
     expect(screen.getByRole("combobox", { name: "run on" })).toHaveValue("gcpbatch");
+    // A lane that cannot run the version is not offered.
+    expect(screen.queryByRole("option", { name: "local" })).toBeNull();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "VM provisioning" }), "SPOT");
     // The header's Run and the form's are one launch.
     const [header, form] = screen.getAllByRole("button", { name: "▸ Run" });
     await waitFor(() => expect(form).toBeEnabled());
     await userEvent.click(header!);
 
     expect(posted.mock.calls[0]?.[0]).toEqual({
-      taskId, agent: "team-harness", sandbox: "gcpbatch", startEnv: { JUDGE: { value: "claude-code" } },
+      taskId, agent: "team-harness", sandbox: "gcpbatch", sandboxProvisioningModel: "SPOT", startEnv: { JUDGE: { value: "claude-code" } },
     });
     // A refused start says why and keeps what was filled in.
     expect(await screen.findByText(/Batch is full/)).toBeInTheDocument();

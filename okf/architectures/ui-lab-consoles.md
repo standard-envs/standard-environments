@@ -95,51 +95,41 @@ Full-height layout frames use `overflow-clip`, never `overflow-hidden`. They are
 The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual authoring environment for Harbor evaluation tasks:
 - **Run discovery**: published-task and draft workbenches re-read the active job when one of the viewer's runs appears, finishes or goes (a `user_runs:` live event, `okf/architectures/live-events.md`), and the shown job when it changes (`job:`). The web lookup asks `GET /jobs/active` with `empty_if_idle=true`, so no active run answers 204 and the page shows Set up a run; a request without it still answers 404 with the no-active-job detail, and the page reads that the same way (2026-12-12, STA-875). Launching from the page refreshes discovery immediately; a run started elsewhere appears as soon as its job is written. An exact-run page skips discovery and stops listening to its job once terminal. On a run someone else started, an account that is not an admin gets New run and no Cancel (2026-12-08, STA-598).
 - Recheck readiness in Set up a run refreshes the lane picker on both task and draft workbenches.
-- **Run the package's start.sh (`/tasks/{id}`, STA-1585)**: `StartShSetup` (`components/start-sh-setup.tsx`) sits over
-  Set up a run and the team lineup. It asks `GET /tasks/{id}/start-env` only when the viewer added the version, and
-  shows its form when that answers, which it does only for a version launched by its `start.sh` (ADR-0098, STA-1736); a
-  404 leaves the page as it was. There is no option to switch. A team version waits for the answer. The form has one row
-  (a saved login or a typed value) for each `.env.example` name on a live line that nothing else fills. The team's
-  proxy never has one, since the launch takes it from the agents' picks or the vault. A commented name has none until it is added under
-  Advanced, which is closed and also holds Pass exact arguments. While the form shows,
-  the header's Run is disabled so it cannot start an agent beside it. A task with a team keeps its one team panel
-  (`TeamSetup`) over the form, which takes the place of the team lane and Launch controls.
-  Show details, the trial count and Download TOML go too. A task with no team shows the form in place of the agent and lane
-  pickers, under the judge picker when the site grades (`StartShAlone`). The form's Run sends `team-harness` on
-  `gcpbatch` with `start_sh.env`, leaving out empty names, and the agents changed as `team_lineup`. Pass exact arguments
-  (STA-1669) is off by default, omitting `args` and `literal_args`; turning it on sends one literal one-row textarea per
-  token with no trimming or splitting (including embedded LF), sends `args: []` with `literal_args: true` for zero
-  arguments, keeps drafts across toggles within one `user:task` mount, includes arguments in the plaintext visibility
-  warning, and notes that `start.sh` grades the run. Where the site grades (`startShSiteGrades`:
-  `GET /tasks/{id}/start-env` returns `site_grades: true`, `siteCanGrade` sees a separate
-  verifier and no `[[steps]]`, Pass exact arguments is off, no filled `.env` name outside the
-  picked judge matches `verifier_in_place_names` or `judge_env_prefix`, and any complete picked
-  judge satisfies `verifier_required_names`; STA-1597, 2026-12-25), the judge picker is the
-  ordinary one: `"none — judge-graded runs finish unscored"` when `verifier_required_names` is
-  empty, or `"Task default"` when `verifier_required_names` is non-empty
-  (`startShUnsetTaskDefault` / `judgeTaskDefault`, matching server fallback to running the
-  package's script when unset, without assuming the script defines a default judge),
-  with the default login filled in, a sign-in that is a file offered, incomplete routed-judge
-  picks kept in the ordinary picker while choosing a model, and Run held while a picked judge
-  has no login (`"choose a judge credential…"`). The judge then goes in the request's
-  `env` and `judge_credential_id`, and clearing it returns to the unset option without sending
-  hidden judge or login entries. Where the script grades (including exact arguments, a
-  verifier `.env` input, or a server-reported in-place fallback), the picker keeps to what the
-  script can take and hides the standalone judge picker when there is no team or an unreadable
-  team; clearing exact arguments or the verifier `.env` input restores ordinary mode without
-  sending hidden judge names. Either way the judge picker fills its own names (`judgeNames`),
-  so the form does not ask for them, and its value wins over the same name added by hand. A refused start keeps the form and what was filled
-  in. An edit made in the panel changes that agent
-  alone (`editedChoices`), so another agent keeps a pick start.sh cannot take for an ordinary run. When the team cannot
-  be read, the form stays under Retry team setup, without the panel's agents, and with the judge picker when the site
-  grades. The list of logins re-reads on the viewer's `credentials:` live event. Drafts do not offer it: the API runs a
-  stored version's launcher only.
-- **Run the package's start.sh (My Benchmarks and a Tasks selection, STA-1736)**: `BenchmarkTeamSetup`
-  (`components/benchmark-team-setup.tsx`) gives each selected team package the viewer added its own `StartShSetup` over that
-  version's team panel. Rounds and Max concurrent trials sit above it. Run start.sh sends
-  `POST /run-groups` for that one version with `run.start_sh`, its named lineup and `max_retries: 0`, and shows the group's
-  link. An unchanged request that failed goes again under its first key. Other team tasks keep the shared team lineup. Ordinary tasks selected beside a package are left out, with the
-  existing notice. A prompt comparison names no source and offers no package setup.
+- **One launcher for single agents and teams (STA-1766)**: `EmptyRun` (`/tasks/{id}`) and `BenchmarkRunLauncher` (My
+  Benchmarks and a Tasks selection) are the only two run forms. `useTeamLineup` (`components/team-lineup.tsx`) tells each
+  which selected versions name their own agents, and `TeamLineup` fills the Agent section with their seats. It reads
+  `POST /tasks/team-plans` for versions tagged `team-harness`, and `GET /tasks/{id}/start-env` for those the viewer added
+  that are tagged `team-harness` or `start-sh`, or for a lone version whatever its tags, since one indexed before the tag
+  can still start its own agents. That second read answers only for a version launched by its `start.sh` (ADR-0098). An
+  untagged version keeps the ordinary form while it is asked. A selection with none of these sends neither read.
+  - **What it sends.** `teamJob` and `teamGroupRun` send an ordinary team launch (`team_lineup`), and the API gives it the
+    launcher that `task.toml` names. The page never says which. `start_sh.env` goes along only when a name was filled, or
+    when the script grades and a judge was picked.
+  - **One lineup.** Picks are held by seat name for every selected team, and `sharedOffer` narrows the choices to what each
+    package takes. A seat whose own setup differs between tasks reads Set by each task. Lineup for gives one task its own
+    copy, and Use the shared lineup drops it. A shared pick that one task cannot take holds the launch and is named; it is
+    never dropped silently.
+  - **Run groups.** `launches()` returns one entry for each set of teams with the same kind of launcher, grader, roster and
+    picks, because `plan_group` and `_resolve_package_group` refuse a group that mixes them. The benchmark form adds one for the ordinary
+    tasks, splits Max concurrent trials between them all (`capShare`), and submits them in turn, each under its own key. A
+    retry sends only the ones that did not start. The browser keeps a SHA-256 of an unanswered request, not its text, which
+    can hold a value the user typed.
+  - **Lanes.** `fitsLane` reads `supports_team_harness` and `supports_start_sh` from the lane row. `teamLane` opens a team on
+    the first lane that can run it. The task page lists only such lanes, and the benchmark form disables the others as
+    "does not run teams".
+  - **Settings.** `TeamNames` has one row (a saved login or a typed value) for each `.env.example` name on a live line that
+    nothing else fills, under Execution. The team's proxy never has one, since the launch takes it from the agents' picks or
+    the vault, and a commented name has none. Exact arguments (STA-1669) and a name added by hand are API and CLI only.
+  - **Judge.** `startShJudge` keeps the picker to what a package's grader can take. Where the site grades
+    (`startShSiteGrades`: `site_grades` is true, `siteCanGrade` sees a separate verifier and no `[[steps]]`, no filled name
+    forces the script, and a complete pick covers `verifier_required_names`; STA-1597) it is the ordinary picker, and the judge goes in
+    `env` and `judge_credential_id`. Otherwise it goes in `start_sh.env`, with no login filled in. The unset option reads Task
+    default when the script grades or `verifier_required_names` is not empty (`startShUnsetTaskDefault`).
+  - **Retries.** Automatic retries start at 0 while a selected version starts its own agents, since a retry runs and bills
+    the whole team again, and at 1 otherwise.
+  - **Refusals.** A failed read shows Retry and holds the launch, unless the version starts its own agents, which can launch as
+    written. A prompt comparison refuses a team task by count. Drafts and published dataset pages keep the agent picker: the
+    API runs stored versions only, and no dataset holds a team task.
 - **What the team panel leaves out for a start.sh run** (`lib/start-sh-picks.ts`; `gcpbatch`, the one lane that runs it):
   every harness that no agent of the package's roster uses (`TeamSeatPicker`'s `harnesses`, STA-1736), since the package
   starts its agents itself;
@@ -660,49 +650,22 @@ filter text, server messages, or a dataset or benchmark identifier, which stay a
 The Benchmarks index shows only the published catalog, without a private "Mine"
 section. Custom collections remain in My tasks; access permissions are unchanged.
 
-In the task workbench, My tasks selection and My Benchmarks, a selected
-`team-harness` tag asks `POST /tasks/team-plans` for the visible task versions.
-A declared team opens Team lineup in place of the ordinary run form. A mixed
-selection counts only team tasks. Select ordinary tasks separately to run them.
-While reading a tagged version, the launcher waits for its workflow. An error
-offers Retry team setup. A tag with no team in the stored file restores the
-ordinary form. A team preview mounts no ordinary submission controls.
-Each team has independent choices. Copying them requires matching seat names,
-roles, start rules and runtime labels in the same order. Changing the selection
-starts a fresh plan. Reordering the same versions keeps edits. Editing the
-plan hides stale counts and downloads.
+In the task workbench, My tasks selection and My Benchmarks, a version whose `task.toml`
+names a team fills the Agent section of the ordinary form with its seats (One launcher for
+single agents and teams, above). A tag with no team in the stored file keeps the agent picker.
 The API reports which fields the command uses without exposing its text.
 Each workflow starts with its task defaults. Opening a seat leaves them intact.
 For an authored command the editor shows the harness or CLI, model and effort
-beside a credential picker. An untouched seat uses its initial task and member
-key when another edit hides the preview, except in package mode.
-Changing just the credential keeps the original effort on the Task default
-line when the initial plan resolved it. Change harness
+beside a credential picker. A seat nobody changed names the key the launch would use, and
+its effort on that key, except in a version that starts its own agents.
+Changing just the credential keeps the original effort. Change harness
 or model opens the catalog. Keep task harness returns without dropping the login. Each editable row shows the selected credential
 label and provider or the applicable default. An unavailable key stays
 visible. An empty list of usable keys links to Settings. A replacement opens one
 AgentSelector card with the viewer's catalog, model routes and launch options.
 Use task default removes just that seat's override. Scripts stay fixed.
-The page plans one trial per team version per round. Grids remain CLI-only.
-Grading uses the standard judge picker once for the selection. Show details
-opens a review of the judge, rounds, concurrency and rosters even when the plan
-has not changed. Each task shows its estimated per-trial machine and per-task peak
-concurrent footprint when available, or an unavailable-shape notice otherwise.
-The estimate uses the roster and `task.toml` with a separate verifier phase.
-It excludes Compose services and operator requests. GPU demand, invalid kernel
-metadata or a machine family that cannot fit the request leave no estimate.
-Available seat and judge token rates are shown per million input and output
-tokens; unavailable seats are counted as unpriced. In a custom benchmark or a
-normal selection prepared as a custom benchmark, Team lineup offers a lane and an
-automatic retry toggle. Launch creates one run group per team task
-with the current seat choices, judge, rounds and concurrency. A lane must
-advertise team support and be ready or able to prepare its runner image, which the
-form shows as "prepares automatically". GCP Batch and local Docker advertise team support
-when the release includes the team package. Each task
-shows its group link or error; Retry failed tasks reuses the failed requests' keys.
-Edit setup discards that batch. The standalone workbench uses the same lane and provisioning controls,
-then Launch starts one trial via the existing job callback. Neither path requires opening run details.
-Task QA comparisons opened from a task selection remain preview-only for team tasks.
+Grids remain CLI-only. Changing the selection keeps the picks by seat name.
+VM provisioning (Standard or Spot) shows in both forms for any run on a lane whose row takes it.
 The published dataset launch form is unchanged.
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom

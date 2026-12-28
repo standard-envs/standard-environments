@@ -175,6 +175,8 @@ export function Workbench({
     setSandboxProvider,
     sandboxDiskGb,
     setSandboxDiskGb,
+    provisioning,
+    setProvisioning,
     judgeBackend,
     judgeModel,
     pickJudgeModel,
@@ -281,7 +283,9 @@ export function Workbench({
   const lineup = useTeamLineup({ user: identity.userId, tasks: task ? [task] : [], judge: setup, enabled: showRunSetup });
   const { judge } = lineup;
   const namesAgents = lineup.teams.length > 0 || lineup.unread.size > 0;
-  const setupRefusal = namesAgents ? lineup.refusal : targetRefusal;
+  const teamLanes = lanes.filter(lineup.fitsLane);
+  const setupRefusal = !namesAgents ? targetRefusal
+    : lineup.refusal ?? (lanes.length > 0 && !teamLanes.length ? "No lane here can run this team." : null);
   const lane = teamLane(lineup, lanes, sandboxProvider);
   if (lane && lane !== sandboxProvider) setSandboxProvider(lane as typeof sandboxProvider);
   // The run whose open live log has a line, so its reader has a place to keep when the run fails.
@@ -323,9 +327,12 @@ export function Workbench({
       return;
     }
     const [team] = lineup.launches();
-    if (!team || lineup.refusal) return;
+    if (!team || setupRefusal) return;
     // The page already shows the submission error beside its run.
-    void startTask({ ...teamJob(team), sandbox: sandboxProvider, sandboxDiskGb }).catch(() => undefined);
+    void startTask({
+      ...teamJob(team), sandbox: sandboxProvider, sandboxDiskGb,
+      ...(provisioning && { sandboxProvisioningModel: provisioning }),
+    }).catch(() => undefined);
   };
 
   // A teammate's run, opened by its link, is not the viewer's to cancel or wait for.
@@ -840,7 +847,9 @@ export function Workbench({
                 onPickSandbox={setSandboxProvider}
                 sandboxDiskGb={sandboxDiskGb}
                 onPickSandboxDiskGb={setSandboxDiskGb}
-                lanes={lanes}
+                provisioning={provisioning}
+                onPickProvisioning={setProvisioning}
+                lanes={teamLanes.length ? teamLanes : lanes}
                 lanesLoading={executionLanes.isPending}
                 lanesError={executionLanes.error}
                 readinessRecheck={{
