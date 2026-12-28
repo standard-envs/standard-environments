@@ -1403,13 +1403,15 @@ export interface PickedAgentRows {
   readonly rows: ReadonlyMap<string, AgentRosterEntry>;
   /** Picked cards whose full read failed with no row to fall back on. */
   readonly rowErrors: ReadonlyMap<string, Error>;
+  /** Picked cards awaiting their first roster row. */
+  readonly pendingRows: ReadonlySet<string>;
 }
 
 /** Everything a card's row is built from that sends a live event. */
 const cardSubjects = (devUserId: string): string[] => [liveSubject.credentials(devUserId), liveSubject.endpoints(devUserId),
   liveSubject.listings(devUserId), liveSubject.platformModels].filter((subject) => subject !== null);
 
-const NO_PICKED_ROWS: PickedAgentRows = { rows: new Map(), rowErrors: new Map() };
+const NO_PICKED_ROWS: PickedAgentRows = { rows: new Map(), rowErrors: new Map(), pendingRows: new Set() };
 
 /** One card's full row at its release, stamped with its wait on the main VM; a read
  *  that fails past the deadline still marks that wait stalled, then rethrows. */
@@ -1479,21 +1481,6 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
   // Only picked cards stay observed, so a roster invalidation never re-reads
   // an agent that was loaded and then dropped (CodeRabbit, PR 554).
   const keys = useMemo(() => Array.from(new Set(picks.map(cardRowKey))).sort(), [picks]);
-  // A stable `combine` keeps these maps' identity until a picked row changes.
-  const combine = useCallback(
-    (results: readonly { data?: AgentRosterEntry; error: Error | null }[]): PickedAgentRows => {
-      const rows = new Map<string, AgentRosterEntry>();
-      const rowErrors = new Map<string, Error>();
-      results.forEach((result, index) => {
-        const key = keys[index];
-        if (key === undefined) return;
-        if (result.data) rows.set(key, result.data);
-        else if (result.error) rowErrors.set(key, result.error);
-      });
-      return { rows, rowErrors };
-    },
-    [keys],
-  );
   const reads = useMemo(() => keys.map((key) => {
     const pick = picks.find((candidate) => cardRowKey(candidate) === key) ?? {
       harness: key,
@@ -1512,6 +1499,24 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     // `cardDropTick` re-reads the cache after withdrawn Zero cards are removed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [cardDropTick, cardsPending, devUserId, keys, picks, pluginPicks, queryClient, storedCards]);
+  const combine = useCallback(
+    /** Keep results keyed by their picked card, including rows waiting on Zero or REST. */
+    (results: readonly UseQueryResult<AgentRosterEntry, Error>[]): PickedAgentRows => {
+      const rows = new Map<string, AgentRosterEntry>();
+      const rowErrors = new Map<string, Error>();
+      const pendingRows = new Set<string>();
+      results.forEach((result, index) => {
+        const item = reads[index];
+        if (!item) return;
+        const key = cardRowKey(item.pick);
+        if (result.data) rows.set(key, result.data);
+        else if (result.error) rowErrors.set(key, result.error);
+        else if (result.isFetching || (item.held && !item.card)) pendingRows.add(key);
+      });
+      return { rows, rowErrors, pendingRows };
+    },
+    [reads],
+  );
   useEffect(/** Cache covered cards and drop withdrawn Zero cards before REST re-reads them. */ () => {
     if (!storedCards || revoked) return undefined;
     let dropped = false;
@@ -1567,7 +1572,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     if (withdrawnKeys.size === 0) return read;
     const rows = new Map(read.rows);
     for (const key of withdrawnKeys) rows.delete(key);
-    return { rows, rowErrors: read.rowErrors };
+    return { ...read, rows };
   }, [read, revoked, withdrawnKeys]);
   const waits = [...picked.rows.values()].flatMap((row) =>
     row.listingWait && !row.listingWait.stalled ? [row.listingWait.since] : []);
@@ -1646,6 +1651,7 @@ export function usePickerRoster(devUserId: string, picks: readonly CardPick[], p
     unreadable: list.data?.unreadable ?? NO_UNREADABLE,
     rows: picked.rows,
     rowErrors: picked.rowErrors,
+    pendingRows: picked.pendingRows,
     error: list.error,
     isError: list.isError,
     isFetching: list.isFetching,

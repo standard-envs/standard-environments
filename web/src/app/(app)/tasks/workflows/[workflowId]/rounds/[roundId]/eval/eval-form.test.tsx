@@ -269,6 +269,7 @@ it("pairs a gateway model and key for the builder and the matching solver", asyn
   await chooseJudge();
   const builder = part("Builder");
   fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.change(builder.getByRole("searchbox"), { target: { value: "deepseek" } });
   await waitFor(() => expect(builder.queryByRole("option", { name: "deepseek-v4-pro" })).toBeVisible());
   fireEvent.click(builder.getByRole("option", { name: "deepseek-v4-pro" }));
   expect(builder.getByLabelText("Sign-in or key")).toHaveValue(key.credential_id);
@@ -290,6 +291,7 @@ it.each(["refresh", "remount", "absent", "removed"])("resolves both roles after 
   const builder = part("Builder");
   if (mode !== "absent") fireEvent.change(builder.getByLabelText("Sign-in or key"), { target: { value: login.credential_id } });
   fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.change(builder.getByRole("searchbox"), { target: { value: "deepseek" } });
   fireEvent.click(await builder.findByRole("option", { name: "deepseek-v4-pro" }));
   expect(builder.getByLabelText("Sign-in or key")).toHaveValue(key.credential_id);
 
@@ -321,6 +323,7 @@ it("warns when a manual sign-in lacks the selected model without changing the ev
   await chooseJudge();
   const builder = part("Builder");
   fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.change(builder.getByRole("searchbox"), { target: { value: "deepseek" } });
   fireEvent.click(await builder.findByRole("option", { name: "deepseek-v4-pro" }));
   fireEvent.change(builder.getByLabelText("Effort"), { target: { value: "low" } });
   fireEvent.change(builder.getByLabelText("Sign-in or key"), { target: { value: login.credential_id } });
@@ -340,6 +343,7 @@ it.each([false, true])("drops the previous model's key on a built-in pick and re
   const signIn = builder.getByLabelText("Sign-in or key");
   if (manual) fireEvent.change(signIn, { target: { value: login.credential_id } });
   fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.change(builder.getByRole("searchbox"), { target: { value: "deepseek" } });
   fireEvent.click(await builder.findByRole("option", { name: "deepseek-v4-pro" }));
   fireEvent.change(builder.getByLabelText("Effort"), { target: { value: "low" } });
   expect(signIn).toHaveValue(key.credential_id);

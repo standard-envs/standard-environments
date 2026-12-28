@@ -256,6 +256,9 @@ TTL), `usePickerRoster` hides and removes that cached card before `GET /agents`
 answers. The run launcher's picked-card read, and a plugin pick's that no card covers
 ([agent roster](../schemas/agent-roster.md)), stay on REST and are invalidated by
 credential, endpoint and platform-model events.
+`usePickerRoster` marks a card as waiting for its first row while Zero has yet to
+answer or its REST read is fetching without a row or error. Loop Settings, Refine
+and Eval use this state for the [model picker's status](trace-data.md#routes-and-access).
 
 `vault.endpoints` (STA-248) reads the token owner's live endpoint display rows
 oldest first. The source transaction deletes the published display when an

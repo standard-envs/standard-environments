@@ -1,0 +1,124 @@
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T15:49:15.079409Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 154-264 (matches, filter scope, reset and status) and ran the six focused Vitest files; the rest of the note was not re-read."
+  details: "LoopModelCombobox scopes an empty query to the active credential, offers a session-pinned credential filter, and matches model, credential label and provider names."
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T15:54:27.137382Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 156-267 (matches, filter scope and pending guard, status, pinned reset and stable onOpenChange), and the added native-select sentence against web/src/components/agent-dropdown.tsx lines 97-106; ran the seven focused Vitest files. The rest of each note was not re-read."
+  details: "LoopModelCombobox scopes empty queries to the active credential, pins a credential filter per open session, matches credential/provider names, and treats a loading active list as active; native selects inside AgentDropdown keep their own keys."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T15:54:27.137382Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 156-267 (matches, filter scope and pending guard, status, pinned reset and stable onOpenChange), and the added native-select sentence against web/src/components/agent-dropdown.tsx lines 97-106; ran the seven focused Vitest files. The rest of each note was not re-read."
+  details: "LoopModelCombobox scopes empty queries to the active credential, pins a credential filter per open session, matches credential/provider names, and treats a loading active list as active; native selects inside AgentDropdown keep their own keys."
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T15:58:00.603038Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 124, 156-224 and 243-269 (matches, filter scope, in-scope pending guard, status, pinned reset and stable onOpenChange), and the added native-select sentence against web/src/components/agent-dropdown.tsx lines 97-106; ran loop-model-combobox.test.tsx (20 tests) after the last edit. The rest of each note was not re-read."
+  details: "LoopModelCombobox scopes empty queries to the active credential while its list is actively loading, pins a credential filter per open session, matches credential/provider names, and suppresses the status while in-scope lists load; native selects inside AgentDropdown keep their own keys."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T15:58:00.603038Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 124, 156-224 and 243-269 (matches, filter scope, in-scope pending guard, status, pinned reset and stable onOpenChange), and the added native-select sentence against web/src/components/agent-dropdown.tsx lines 97-106; ran loop-model-combobox.test.tsx (20 tests) after the last edit. The rest of each note was not re-read."
+  details: "LoopModelCombobox scopes empty queries to the active credential while its list is actively loading, pins a credential filter per open session, matches credential/provider names, and suppresses the status while in-scope lists load; native selects inside AgentDropdown keep their own keys."
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T16:05:31.647304Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 124, 156-224 and 243-269 (matches by model/credential label/provider only, filter scope, in-scope pending guard, warn-colour status, pinned reset and stable onOpenChange), and the added native-select sentence against web/src/components/agent-dropdown.tsx lines 97-106; ran the seven focused Vitest files (357 tests). The rest of each note was not re-read."
+  details: "LoopModelCombobox scopes empty queries to the active credential while its list loads, pins a credential filter per open session, matches credential label and provider names without credential kind words, and shows a warn-colour status after in-scope reads settle; native selects keep their own keys."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T16:05:31.647304Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 124, 156-224 and 243-269 (matches by model/credential label/provider only, filter scope, in-scope pending guard, warn-colour status, pinned reset and stable onOpenChange), and the added native-select sentence against web/src/components/agent-dropdown.tsx lines 97-106; ran the seven focused Vitest files (357 tests). The rest of each note was not re-read."
+  details: "LoopModelCombobox scopes empty queries to the active credential while its list loads, pins a credential filter per open session, matches credential label and provider names without credential kind words, and shows a warn-colour status after in-scope reads settle; native selects keep their own keys."
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T16:40:07.171638Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 39-51 and 155-243 (duplicate label ids, pinned/missing scope, loading/empty status, matches, filter options) and the native-select sentence against web/src/components/agent-dropdown.tsx lines 100-106; ran the seven focused Vitest files (360 tests) after the last edit. The rest of each note was not re-read."
+  details: "LoopModelCombobox keeps pinned credentials scoped when their group disappears, disambiguates duplicate labels with a short credential id, and shows a loading status while in-scope reads are pending with no rows; native selects keep their own keys."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T16:40:07.171638Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 39-51 and 155-243 (duplicate label ids, pinned/missing scope, loading/empty status, matches, filter options) and the native-select sentence against web/src/components/agent-dropdown.tsx lines 100-106; ran the seven focused Vitest files (360 tests) after the last edit. The rest of each note was not re-read."
+  details: "LoopModelCombobox keeps pinned credentials scoped when their group disappears, disambiguates duplicate labels with a short credential id, and shows a loading status while in-scope reads are pending with no rows; native selects keep their own keys."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T17:24:08.564531Z"
+  kind: reread
+  status: pass
+  method: "Re-read the picker paragraph and compared the changed claims with loop-model-combobox.tsx lines 103\u2013138, 169\u2013206, 221\u2013257 and 277\u2013282. Other trace-data sections were not re-read."
+  details: "The filter remains available for a missing pin while the picker stays open. Empty results show loading for in-scope reads without response data, including when the roster already supplied a partial catalog."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T17:27:00.530932Z"
+  kind: reread
+  status: pass
+  method: "Compared the picker paragraph at docs-authoring.md lines 397\u2013400 with tasks.json line 142 and the related trace-data.md paragraph at lines 1146\u20131164. Other sections were not re-read."
+  details: "The guide describes credential filter choices and recovery, cross-credential search, and loading and empty result messages."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:02:29.937236Z"
+  kind: reread
+  status: pass
+  method: "Read the changed picker loading sentences against hooks.ts lines 1484-1516 and 1564-1576, and loop-model-combobox.tsx lines 98-103, 127-140 and 267-272. Other sections were not re-read."
+  details: "The picker keeps the active credential scoped and shows loading while its first roster row is pending. A status beside the listbox announces loading or empty results."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:02:29.937236Z"
+  kind: reread
+  status: pass
+  method: "Read the changed picker loading sentences against hooks.ts lines 1484-1516 and 1564-1576, and loop-model-combobox.tsx lines 98-103, 127-140 and 267-272. Other sections were not re-read."
+  details: "The picker keeps the active credential scoped and shows loading while its first roster row is pending. A status beside the listbox announces loading or empty results."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:04:54.970790Z"
+  kind: reread
+  status: pass
+  method: "Re-read the relevant display, recorded status and Dataset Library read passages. Compared the hooks.ts diff to their named functions and checked that the dataset hooks, useWorkspace and withRecordedVersion are unchanged. The rest of each note was not re-read."
+  details: "Only usePickerRoster gains initial roster-row state for credential model pickers; dataset, trial and run outcome reads are unaffected."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:04:54.970790Z"
+  kind: reread
+  status: pass
+  method: "Re-read the relevant display, recorded status and Dataset Library read passages. Compared the hooks.ts diff to their named functions and checked that the dataset hooks, useWorkspace and withRecordedVersion are unchanged. The rest of each note was not re-read."
+  details: "Only usePickerRoster gains initial roster-row state for credential model pickers; dataset, trial and run outcome reads are unaffected."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:04:54.970790Z"
+  kind: reread
+  status: pass
+  method: "Re-read the relevant display, recorded status and Dataset Library read passages. Compared the hooks.ts diff to their named functions and checked that the dataset hooks, useWorkspace and withRecordedVersion are unchanged. The rest of each note was not re-read."
+  details: "Only usePickerRoster gains initial roster-row state for credential model pickers; dataset, trial and run outcome reads are unaffected."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:04:57.062351Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for zero-display-sync, usePickerRoster, agentPickCards and the credential filter. Only the shared Zero note is named, and only its plugin-picker passage changed. The campaign and benchmark comparison details were not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:04:57.062351Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for zero-display-sync, usePickerRoster, agentPickCards and the credential filter. Only the shared Zero note is named, and only its plugin-picker passage changed. The campaign and benchmark comparison details were not re-read."

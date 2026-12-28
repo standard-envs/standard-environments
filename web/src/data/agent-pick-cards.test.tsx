@@ -63,6 +63,8 @@ function mountPicker(first: unknown, picks: Parameters<typeof usePickerRoster>[1
     shown: () => picker.result.current.rows.get(key!)?.modelCatalog.models?.[0]?.providerModelId,
     /** The picked card's row. */
     row: () => picker.result.current.rows.get(key!),
+    /** Whether the picker still waits for the first row. */
+    pending: () => picker.result.current.pendingRows.has(key!),
     /** Read a row as the selector does when a pick is added. */
     load: (name: string, credentialId: string) => picker.result.current.loadAgentModels(name, credentialId),
     /** Change what Zero answers. */
@@ -162,8 +164,10 @@ it("waits for Zero on a first load, then reads GET /agents once it gives up", as
     await act(async () => {});
     expect(get).not.toHaveBeenCalled();
     expect(page.row()).toBeUndefined();
+    expect(page.pending()).toBe(true);
     page.answer(undefined);
     await waitFor(() => expect(page.shown()).toBe("get-model"));
+    expect(page.pending()).toBe(false);
   } finally { page.close(); }
 });
 
@@ -175,6 +179,7 @@ it("keeps a shown card through a mark and an outage until the GET arrives", asyn
     page.answer(ZERO_PENDING);
     await act(async () => {});
     expect(page.shown()).toBe("card-model");
+    expect(page.pending()).toBe(false);
     expect(get).not.toHaveBeenCalled();
     page.answer(undefined);
     await waitFor(() => expect(get).toHaveBeenCalledTimes(1));

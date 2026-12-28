@@ -699,6 +699,7 @@ it("skips Builder on Planner refusal and keeps the error until Planner saves", a
   made.refusals.planner = { status: 409, detail: "Key removed." };
   renderCard();
   fireEvent.click(await screen.findByRole("button", { name: /^Model:/ }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deepseek" } });
   fireEvent.click(await screen.findByRole("option", { name: "deepseek-v4-pro" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Planner: Key removed.");
   expect(screen.getByRole("button", { name: "Model: deepseek-v4-pro" })).toBeVisible();
@@ -728,6 +729,7 @@ it.each(["planner", "builder"])("keeps a saved %s key when the other role uses a
   } });
   renderCard();
   fireEvent.click(await screen.findByRole("button", { name: /^Model:/ }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deepseek" } });
   fireEvent.click(await screen.findByRole("option", { name: "deepseek-v4-pro" }));
   await screen.findByText("Saved.");
   expect(made.credSaves).toEqual([]);
@@ -767,6 +769,7 @@ it("replaces the previous Planner's effort options with CLI levels when the role
   } }), { credentials: { clis: [offered], choices: [planner, builder] } });
   renderCard();
   fireEvent.click(await screen.findByRole("button", { name: /^Model:/ }));
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deepseek" } });
   fireEvent.click(await screen.findByRole("option", { name: "deepseek-v4-pro" }));
   await screen.findByText("Saved.");
   const effort = screen.getByRole("combobox", { name: "Effort" });
@@ -800,6 +803,7 @@ it.each([false, true])("saves a gateway model in the lane and respects split rol
   const button = screen.queryByRole("button", { name: /^Model:/ });
   expect(button).toBeVisible();
   fireEvent.click(button!);
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "deepseek" } });
   const row = await screen.findByRole("option", { name: "deepseek-v4-pro" });
   expect(row.closest('[role="group"]')).toHaveAccessibleName(/Lab.*DeepSeek.*API key/i);
   fireEvent.click(row);
