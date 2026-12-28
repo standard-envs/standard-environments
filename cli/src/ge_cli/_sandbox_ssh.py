@@ -451,13 +451,24 @@ def _set_exception(future: asyncio.Future[None], exc: BaseException) -> None:
         future.set_exception(exc)
 
 
+def _is_clean_close(exc: BaseException) -> bool:
+    """True for a normal close, even if the peer drops TCP before echoing."""
+    from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
+    from websockets.frames import CloseCode
+
+    if isinstance(exc, ConnectionClosedOK):
+        return True
+    if not isinstance(exc, ConnectionClosedError):
+        return False
+    normal = CloseCode.NORMAL_CLOSURE
+    sent_ok = exc.sent is not None and exc.sent.code == normal
+    rcvd_ok = exc.rcvd is not None and exc.rcvd.code == normal
+    return (sent_ok and exc.rcvd is None) or rcvd_ok
+
+
 async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:
     """Copy binary frames between *ws* and *stdin_fd*/*stdout_fd*; Close ends both."""
-    from websockets.exceptions import (
-        ConnectionClosed,
-        ConnectionClosedError,
-        ConnectionClosedOK,
-    )
+    from websockets.exceptions import ConnectionClosed
 
     loop = asyncio.get_running_loop()
     in_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
@@ -532,13 +543,16 @@ async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
-        for task in done:
-            task.result()
+        for result in await asyncio.gather(*done, return_exceptions=True):
+            if isinstance(result, BrokenPipeError):
+                continue
+            if isinstance(result, ConnectionClosed):
+                if not _is_clean_close(result):
+                    raise _push.PushRefused(f"SSH relay closed: {result}") from result
+                continue
+            if isinstance(result, BaseException):
+                raise result
         return 0
-    except (BrokenPipeError, ConnectionClosedOK):
-        return 0
-    except ConnectionClosedError as exc:
-        raise _push.PushRefused(f"SSH relay closed: {exc}") from exc
     finally:
         stop.set()
         in_ready.set()
@@ -556,7 +570,11 @@ def _signals_to_handle() -> list[signal.Signals]:
 async def _open_and_relay(url: str, ticket: str, stdin_fd: int, stdout_fd: int) -> int:
     """Connect to the sandbox SSH WebSocket and relay until either side closes."""
     import websockets.asyncio.client as ws_client
-    from websockets.exceptions import InvalidStatus, WebSocketException
+    from websockets.exceptions import (
+        ConnectionClosed,
+        InvalidStatus,
+        WebSocketException,
+    )
 
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
@@ -585,6 +603,10 @@ async def _open_and_relay(url: str, ticket: str, stdin_fd: int, stdout_fd: int) 
     except asyncio.CancelledError:
         # Review note: `ssh` does not read this code; it ends with 255 by itself.
         return 0
+    except ConnectionClosed as exc:
+        if _is_clean_close(exc):
+            return 0
+        raise _push.PushRefused(f"SSH relay failed: {exc}") from exc
     except InvalidStatus as exc:
         if exc.response.status_code == 403:
             raise _push.PushRefused(
