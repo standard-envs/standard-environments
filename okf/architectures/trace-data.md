@@ -1929,8 +1929,11 @@ shown model name; only on a miss is a trailing `-xhigh`, `-high`, `-medium` or `
 row's provider when `provider/name` is also in the list, since `cost_per_token` cannot infer
 one and raises; a name the list lacks stays unpriced.
 A `github_copilot` or `chatgpt` name stays unpriced, because pricing it starts a sign-in.
-The bundled list still wins where it has the model, so `gemini/gemini-4-argon` keeps
-LiteLLM 1.109.0's $2/$10/$0.10 per 1M promotional rate rather than Vertex AI's
+The table's Google rows (Neon, Carbon and Hydrogen under `gemini/` and `vertex_ai/`) win over
+the bundled list, because LiteLLM 1.112.9 holds Carbon at the half price Google ended on
+2026-11-30 and prices Gemini 4 cache writes that have no price yet (2026-12-28).
+The bundled list wins for every other model it has, so `gemini/gemini-4-argon` keeps
+LiteLLM 1.112.9's $2/$10/$0.10 per 1M promotional rate rather than Vertex AI's
 $4/$20/$0.20 rate starting 2026-12-01. The `us.`, `eu.`, `apac.`, `au.`, `jp.`, `ca.` and
 `in.` Bedrock forms are 1.1x and `global.` and the plain `anthropic.` and `anthropic/` forms are
 1x, as the bundled list prices Sonnet 5.5 and Haiku 5.5. AWS's Bedrock offer file of that day

@@ -19,8 +19,9 @@ RUN groupadd --gid 65532 ge \
 
 COPY runner-code /opt/ge/runner-code
 COPY stage /stage
+# `--no-deps`: the export is complete, and pip would put back orjson, which the lock leaves out.
 RUN set -eux; \
-    pip install --no-cache-dir --require-hashes --requirement /stage/requirements.txt; \
+    pip install --no-cache-dir --no-deps --require-hashes --requirement /stage/requirements.txt; \
     pip install --no-cache-dir --no-deps /stage/*.whl; \
     pip install --no-cache-dir --no-deps /opt/ge/runner-code/*.whl; \
     install -D -m 0644 /stage/harbor-wheels.json /opt/ge/harbor-wheels.json; \

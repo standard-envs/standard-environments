@@ -111,7 +111,7 @@ Every check is a `SELECT`, and every output is a count or a timestamp.
 **Gateway.** The check reads the master key inside its own process
 (`gcloud secrets versions access latest --secret=ge-litellm-poc-master-key --project=$P --account=$A`),
 keeps it in memory only, and drops it at exit. The gateway sets no `LITELLM_SALT_KEY`, so the
-pinned LiteLLM (1.109.0, `infra/litellm/pyproject.toml`) encrypts with the master key.
+pinned LiteLLM (1.112.9, `infra/litellm/pyproject.toml`) encrypts with the master key.
 Every string value in `LiteLLM_CredentialsTable.credential_values` and
 `LiteLLM_ProxyModelTable.litellm_params` goes through LiteLLM's own
 `litellm.proxy.common_utils.encrypt_decrypt_utils.decrypt_if_encrypted_with(value, key)`,
@@ -240,7 +240,7 @@ and obtain a verified isolated import before this recovery path is accepted.
 
 `scripts/cloud_sql_clone_drill_check.py` sets the clone-only password and runs the checks.
 Run it from the repository root, whose locked environment has the Cloud SQL connector,
-`asyncpg`, LiteLLM 1.109.0 and PyNaCl 1.6.2. `--locked` refuses to run when `uv.lock` is
+`asyncpg`, LiteLLM 1.112.9 and PyNaCl 1.6.2. `--locked` refuses to run when `uv.lock` is
 out of date, so the process that holds the master key imports only hash-locked packages:
 
 ```sh

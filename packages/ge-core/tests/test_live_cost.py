@@ -305,6 +305,22 @@ def test_gemini_api_other_gemini_4_models_use_published_prices() -> None:
     ) == pytest.approx(0.75 + 0.75 + 0.0375)
 
 
+@pytest.mark.parametrize("provider", ["gemini", "vertex_ai"])
+def test_carbon_keeps_googles_price_over_the_bundled_promotion(provider: str) -> None:
+    """The bundled list holds Carbon's ended $2/$10 promotion; Google charges $4/$20."""
+    name = f"{provider}/gemini-4-carbon"
+    assert live_cost.litellm.model_cost[name]["input_cost_per_token"] == 2e-06
+    assert live_cost.estimate_live_cost(
+        name, {"input_tokens": 1_000_000, "output_tokens": 100_000}
+    ) == pytest.approx(4.0 + 2.0)
+
+
+@pytest.mark.parametrize("model", ["neon", "carbon", "hydrogen"])
+def test_vertex_gemini_4_cache_writes_are_unpriced(model: str) -> None:
+    """Google prices no Gemini 4 cache write yet, on Vertex AI as on AI Studio."""
+    assert _writes(f"vertex_ai/gemini-4-{model}", 1_000) is None
+
+
 def test_gemini_api_argon_with_effort_uses_bundled_price() -> None:
     """Argon with an effort suffix falls back to the bundled gemini/gemini-4-argon."""
     usage = {
@@ -312,7 +328,7 @@ def test_gemini_api_argon_with_effort_uses_bundled_price() -> None:
         "cached_input_tokens": 400_000,
         "output_tokens": 100_000,
     }
-    # Bundled Argon (litellm 1.109.0): 600k @ $2/M, 100k @ $10/M, 400k @ $0.10/M.
+    # Bundled Argon (litellm 1.112.9): 600k @ $2/M, 100k @ $10/M, 400k @ $0.10/M.
     assert live_cost.estimate_live_cost(
         "gemini-api://gemini-4-argon-low", usage
     ) == pytest.approx(1.2 + 1.0 + 0.04)

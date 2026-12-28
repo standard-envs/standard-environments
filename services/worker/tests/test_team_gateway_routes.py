@@ -1402,7 +1402,7 @@ async def test_each_seat_carries_an_ordinary_runs_agent_entry(
         *("a", "b", "c", "login", "proxy", "gemini", "cursor", "native", "agy")
     }
     for run in runs.values():
-        assert "registry.npmjs.org" in run.pop("setup_hosts")
+        assert {"registry.npmjs.org"} <= set(run.pop("setup_hosts"))
     openai = {"OPENAI_API_KEY": "{key}", "OPENAI_BASE_URL": "{base_url}/v1"}
     assert runs["login"] == {
         "name": "codex",
