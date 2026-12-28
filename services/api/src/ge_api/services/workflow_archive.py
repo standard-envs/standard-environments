@@ -30,7 +30,7 @@ from anyio import CancelScope, from_thread
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette._utils import create_collapsing_task_group
-from starlette.concurrency import run_in_threadpool
+from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
 from ge_api.db.tables import TraceGroup, TraceLane, TraceRun, TraceSession
@@ -181,9 +181,15 @@ class EndedSession:
 
 
 async def read_ended_sessions(
-    session: AsyncSession, workflow_id: UUID
+    session: AsyncSession,
+    workflow_id: UUID,
+    *,
+    run_id: UUID | None = None,
 ) -> dict[str, list[EndedSession]]:
-    """Ended runs' sessions for *workflow_id*, keyed by `<lane>/<folder>`."""
+    """Ended runs' sessions for *workflow_id* (or *run_id*), by `<lane>/<folder>`."""
+    conditions = [TraceRun.workflow_id == workflow_id, TraceRun.ended_at.is_not(None)]
+    if run_id is not None:
+        conditions.append(TraceRun.run_id == run_id)
     rows = await session.execute(
         sa.select(
             TraceRun.lane,
@@ -194,10 +200,7 @@ async def read_ended_sessions(
             TraceSession.last_batch,
         )
         .join(TraceRun, TraceRun.run_id == TraceSession.run_id)
-        .where(
-            TraceRun.workflow_id == workflow_id,
-            TraceRun.ended_at.is_not(None),
-        )
+        .where(*conditions)
     )
     by_run: dict[str, list[EndedSession]] = {}
     for lane, folder, session_id, cli, cli_session_id, last_batch in rows:
@@ -561,3 +564,69 @@ class WorkflowArchiveResponse(StreamingResponse):
                 finally:
                     if self._refinement:
                         await self._refinement.aclose()
+
+
+@dataclass(frozen=True)
+class RunArchive:
+    """One workflow run's `.zip`, reusing the workflow archive's trace read path."""
+
+    run_id: UUID
+    workflow_id: UUID
+    workflow_name: str
+    lane: str
+    folder: str
+    run_name: str
+    prefix: str
+    traces: Sequence[str]
+
+    @property
+    def root(self) -> str:
+        """The one folder that the single-run zip unpacks to."""
+        return f"run-{self.run_id}"
+
+    def readme(self, now: datetime) -> str:
+        """Describe what is in the run zip and which form its files are packed in."""
+        lines = [
+            f"# {self.run_name}",
+            "",
+            f"Run {self.run_id} in lane `{self.lane}` of workflow {self.workflow_name} "
+            f"({self.workflow_id}), downloaded {now:%Y-%m-%d %H:%M} UTC.",
+            "",
+            f"Files: {len(self.traces)}. For an ended run, each session listed in "
+            "`run.json` with a saved `atif/` file whose `batches` count equals its "
+            "current batch count is packed as `atif/` only (its `live/` raw step "
+            "batches are omitted). Open runs, unsaved runs, `without_atif` sessions, "
+            "and sessions with newer batches keep their `live/` raw step batches.",
+        ]
+        run_forms = _run_forms(
+            [f"{self.lane}/{self.folder}/{name}" for name in self.traces]
+        )
+        if run_forms:
+            _, form = run_forms[0]
+            lines += ["", f"Packed form: {form}."]
+        lines += ["", "Its keys and workflow refinement records are not included."]
+        return "\n".join(lines) + "\n"
+
+    def members(self, store: WorkflowSaveStore) -> Iterator[Member]:
+        """Yield `README.md` and each run object through `store.open_read`."""
+        readme = self.readme(datetime.now(UTC)).encode()
+        yield "README.md", partial(io.BytesIO, readme)
+        for name in self.traces:
+            yield name, partial(store.open_read, self.prefix + name)
+
+
+class RunArchiveResponse(StreamingResponse):
+    """Stream one run's `.zip` without storing it or caching it."""
+
+    def __init__(self, archive: RunArchive, store: WorkflowSaveStore) -> None:
+        """Nothing is opened until the response is sent."""
+        super().__init__(
+            iterate_in_threadpool(
+                zipped(archive.members(store), archive.root, whole=True)
+            ),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{archive.root}.zip"',
+                "Cache-Control": "private, no-store",
+            },
+        )

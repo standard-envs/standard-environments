@@ -4,6 +4,7 @@ import { trimLane } from "@/app/(app)/tasks/workflows/workflow-lane-name";
 import type { AtifStep } from "@/contracts/atif";
 import { requestErrorDetail } from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
+import { fetchZip } from "@/data/traces-client";
 import { stepSchema } from "@/data/trial-stream";
 import { API_BASE_URL } from "@/lib/api-base";
 import {
@@ -251,6 +252,16 @@ export async function fetchWorkflowLanes(
     throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
   }
   return workflowLaneListSchema.parse(payload).lanes;
+}
+
+/** One run of a workflow the caller owns, as one zip. */
+export async function fetchWorkflowRunArchive(
+  workflowId: string,
+  runId: string,
+): Promise<Blob> {
+  return fetchZip(
+    `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}/archive`,
+  );
 }
 
 /** Delete one lane of the caller's workflow; its runs, saved traces and lane config go at once. */

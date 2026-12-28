@@ -71521,6 +71521,56 @@
         ]
       }
     },
+    "/workflows/{workflow_id}/runs/{run_id}/archive": {
+      "get": {
+        "description": "Owner only: stream one run's files as a zip, skipping covered `live/` batches.",
+        "operationId": "downloadWorkflowRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not a run of a workflow the caller owns"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download one workflow run, as one .zip",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/workflows/{workflow_id}/runs/{run_id}/files/{path}": {
       "get": {
         "description": "Stream run.json or an ATIF file in the run's folder to an authorized reader.",

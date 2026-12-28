@@ -1,0 +1,35 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1779-download-single-run"
+  at: "2026-12-28T19:32:14.005647Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 2372-2387 and checked against read_ended_sessions, RunArchive, RunArchiveResponse, download_workflow_run, WorkflowExportMenu, fetchWorkflowRunArchive and workflow-run.tsx. Other sections were not re-read."
+  details: "Documented GET /workflows/{workflow_id}/runs/{run_id}/archive, RunArchive/RunArchiveResponse, Download run (.zip), and Level 2 \u22ef menu placement of Export workflow (.zip)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent4/sta-1779-download-single-run"
+  at: "2026-12-28T19:32:15.965157Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 288-295 and 308-315 and checked against docs_seed/tasks.json edits in tasks-agent-traces-p, tasks-agent-traces-folders-p and tasks-agent-traces-live-run-p. Other sections were not re-read."
+  details: "Updated STA-1779 summary for Export workflow (.zip) in Level 2 \u22ef menu and owner-only Download run (.zip)."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent4/sta-1779-download-single-run"
+  at: "2026-12-28T19:32:17.690080Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 70-76 and checked against download_workflow_run, web/src/data/workflow-runs-client.ts and web/rest-inventory.json. Other sections were not re-read."
+  details: "Recorded GET /workflows/{workflow_id}/runs/{run_id}/archive (file-or-stream)."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agent4/sta-1779-download-single-run"
+  at: "2026-12-28T19:32:19.459024Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 271-285 and checked against download_workflow_run, RunArchive and read_ended_sessions. Other decisions were not re-read."
+  details: "Added bullet for GET /workflows/{workflow_id}/runs/{run_id}/archive (STA-1779)."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "agent4/sta-1779-download-single-run"
+  at: "2026-12-28T19:32:21.269044Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched adr-0093 for archive, download, export and workflow-runs-client (only sources line 20 matched). Note body was not re-read."
+  details: "Named because fetchWorkflowRunArchive was added to web/src/data/workflow-runs-client.ts."

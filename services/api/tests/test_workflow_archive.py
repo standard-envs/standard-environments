@@ -242,6 +242,13 @@ class World:
         ) as client:
             return await client.get(f"/workflows/{WORKFLOW}/archive")
 
+    async def get_run(self, run_id: UUID, who: Principal = OWNER) -> httpx.Response:
+        """One run's download, whole; what breaks it off is raised."""
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=self.app(who)), base_url="http://test"
+        ) as client:
+            return await client.get(f"/workflows/{WORKFLOW}/runs/{run_id}/archive")
+
 
 @pytest.fixture
 async def world(tmp_path: Path) -> World:
@@ -1007,3 +1014,169 @@ async def test_batch_arriving_after_db_read_is_kept(tmp_path: Path) -> None:
     files = _unzipped(await world.get())
     assert f"traces/{run_dir}/live/{sid}/batches/00000001.jsonl" not in files
     assert f"traces/{run_dir}/live/{sid}/batches/00000002.jsonl" in files
+
+
+def _unzipped_run(answer: httpx.Response, run_id: UUID) -> dict[str, bytes]:
+    """Every file of one run's zip, stripped of its `run-<id>/` root folder."""
+    prefix = f"run-{run_id}/"
+    with zipfile.ZipFile(io.BytesIO(answer.content)) as archive:
+        return {
+            info.filename.removeprefix(prefix): archive.read(info)
+            for info in archive.infolist()
+        }
+
+
+async def test_single_run_archive_skips_covered_live_batches(tmp_path: Path) -> None:
+    """Break: a single-run download packs covered `live/` batches or omits headers."""
+    world = await _add_clean_world(tmp_path)
+    run_id, other_run_id, sid = UUID(int=200), UUID(int=201), UUID(int=202)
+    run_dir = "review/2026-12-24-one"
+    other_dir = "review/2026-12-24-other"
+    world.rows.extend(
+        [
+            _run_row(run_id, folder="2026-12-24-one"),
+            _run_row(other_run_id, folder="2026-12-24-other"),
+            _session_row(sid, run_id, "cli-one", last_batch=2),
+        ]
+    )
+    manifest = _run_json(
+        [
+            {
+                "cli": "codex",
+                "sessions": [
+                    {"id": "cli-one", "atif": "atif/codex/cli-one.json", "batches": 2}
+                ],
+            }
+        ]
+    )
+    await world.traces.write(f"{PREFIX}{run_dir}/run.json", manifest)
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/atif/codex/cli-one.json", b'{"steps": []}'
+    )
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000001.jsonl", b"1\n"
+    )
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000002.jsonl", b"2\n"
+    )
+    await world.traces.write(f"{PREFIX}{other_dir}/run.json", b'{"other": true}')
+
+    answer = await world.get_run(run_id)
+    assert answer.status_code == 200
+    assert answer.headers["cache-control"] == "private, no-store"
+    assert (
+        answer.headers["content-disposition"]
+        == f'attachment; filename="run-{run_id}.zip"'
+    )
+    files = _unzipped_run(answer, run_id)
+    readme = files.pop("README.md").decode()
+    assert files == {
+        "run.json": manifest,
+        "atif/codex/cli-one.json": b'{"steps": []}',
+    }
+    assert "2026-12-24-one" in readme
+    assert "Night shift" in readme
+    assert "saved atif/" in readme
+    assert world.asked == []
+
+
+@pytest.mark.parametrize(
+    ("ended_at", "last_batch", "without_atif", "expected_form"),
+    [
+        (None, 1, None, "saved atif/ and live/ raw batches"),
+        (
+            NOW,
+            1,
+            [{"cli": "codex", "session": "cli-x", "reason": "bad"}],
+            "saved atif/ and live/ raw batches",
+        ),
+        (NOW, 2, None, "saved atif/ and live/ raw batches"),
+    ],
+    ids=["open-run", "without-atif", "moved-last-batch"],
+)
+async def test_single_run_archive_keeps_uncovered_live_batches(
+    tmp_path: Path,
+    ended_at: datetime | None,
+    last_batch: int,
+    without_atif: list[dict[str, Any]] | None,
+    expected_form: str,
+) -> None:
+    """Break: an open, `without_atif` or moved-batch run loses `live/` batches."""
+    world = await _add_clean_world(tmp_path)
+    run_id, sid = UUID(int=210), UUID(int=211)
+    run_dir = "review/2026-12-24-keep"
+    world.rows.extend(
+        [
+            _run_row(run_id, folder="2026-12-24-keep", ended_at=ended_at),
+            _session_row(sid, run_id, "cli-x", last_batch=last_batch),
+        ]
+    )
+    manifest = _run_json(
+        [
+            {
+                "cli": "codex",
+                "sessions": [
+                    {"id": "cli-x", "atif": "atif/codex/cli-x.json", "batches": 1}
+                ],
+            }
+        ],
+        without_atif=without_atif,
+    )
+    await world.traces.write(f"{PREFIX}{run_dir}/run.json", manifest)
+    await world.traces.write(f"{PREFIX}{run_dir}/atif/codex/cli-x.json", b"{}")
+    await world.traces.write(
+        f"{PREFIX}{run_dir}/live/{sid}/batches/00000001.jsonl", b"1\n"
+    )
+
+    files = _unzipped_run(await world.get_run(run_id), run_id)
+    assert f"live/{sid}/batches/00000001.jsonl" in files
+    assert "atif/codex/cli-x.json" in files
+    assert expected_form in files["README.md"].decode()
+
+
+async def test_single_run_archive_refuses_sharee_and_missing_run(
+    tmp_path: Path,
+) -> None:
+    """Break: a sharee downloads a run or a missing run does not return 404."""
+    world = await _add_clean_world(tmp_path)
+    run_id = UUID(int=220)
+    world.rows.append(_run_row(run_id, folder="2026-12-24-priv"))
+    assert (await world.get_run(run_id, SHAREE)).status_code == 404
+    assert (await world.get_run(UUID(int=221), OWNER)).status_code == 404
+    assert world.asked == []
+
+
+async def test_single_run_archive_skips_refinement_service_when_down(
+    tmp_path: Path,
+) -> None:
+    """Break: a single-run download fails when the refinement service returns 503."""
+    world = await _add_clean_world(tmp_path)
+    run_id = UUID(int=230)
+    run_dir = "review/2026-12-24-noref"
+    world.rows.append(_run_row(run_id, folder="2026-12-24-noref"))
+    await world.traces.write(f"{PREFIX}{run_dir}/run.json", b"{}")
+    world.answers = {"/archive": lambda: httpx.Response(503, json={})}
+
+    files = _unzipped_run(await world.get_run(run_id), run_id)
+    assert files["run.json"] == b"{}"
+    assert world.asked == []
+
+
+async def test_single_run_archive_missing_file_breaks_off(tmp_path: Path) -> None:
+    """Break: a missing run file yields a truncated zip instead of raising."""
+    world = await _add_clean_world(tmp_path)
+    run_id = UUID(int=240)
+    run_dir = "review/2026-12-24-gone"
+    world.rows.append(_run_row(run_id, folder="2026-12-24-gone"))
+    await world.traces.write(f"{PREFIX}{run_dir}/run.json", b"{}")
+    original_open = world.traces.open_read
+
+    def vanish(name: str) -> Any:
+        """Simulate the object disappearing between listing and zip read."""
+        if name.endswith("/run.json"):
+            raise NamedObjectMissing(name)
+        return original_open(name)
+
+    world.traces.open_read = vanish  # type: ignore[method-assign]
+    with pytest.raises(NamedObjectMissing):
+        await world.get_run(run_id)

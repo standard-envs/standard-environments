@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 
+import { RowMenu } from "@/components/ui/row-menu";
 import { fetchWorkflowArchive, type TraceFolder } from "@/data/traces-client";
 import { saveBlob } from "@/lib/download";
 
@@ -38,9 +39,9 @@ export function useZipDownload(name: string, read: () => Promise<Blob>): Workflo
   return { running, error, start };
 }
 
-/** Export workflow (.zip) in the header of a workflow's own page, in one group with the *children* beside it.
- * Why the last one failed stands under them. */
-export function WorkflowDownloadButton({
+/** Header actions group with Export workflow (.zip) inside the workflow's `⋯` menu.
+ * Progress and any download failure show on a line beneath the group. */
+export function WorkflowExportMenu({
   folder,
   children,
 }: {
@@ -50,17 +51,24 @@ export function WorkflowDownloadButton({
   const download = useWorkflowDownload(folder);
   return (
     <>
-      <div className="ml-auto flex gap-2">
-        <button
-          type="button"
-          className="button-secondary"
-          disabled={download.running}
-          onClick={() => void download.start()}
-        >
-          {download.running ? "Downloading…" : "Export workflow (.zip)"}
-        </button>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
         {children}
+        <RowMenu
+          label={`Actions for ${folder.name}`}
+          items={[
+            {
+              label: "Export workflow (.zip)",
+              disabled: download.running,
+              onSelect: () => void download.start(),
+            },
+          ]}
+        />
       </div>
+      {download.running ? (
+        <p role="status" className="w-full font-mono text-[11px] text-muted">
+          Downloading…
+        </p>
+      ) : null}
       {download.error ? (
         <p role="alert" className="w-full font-mono text-[11.5px] text-err">
           {download.error}

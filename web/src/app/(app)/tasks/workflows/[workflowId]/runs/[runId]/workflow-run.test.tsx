@@ -1037,3 +1037,60 @@ it("links a collected run back to Workflow refinement under Settings Plugins", a
   expect(container.firstElementChild).toHaveClass("h-full");
   expect(container.firstElementChild?.className).not.toContain("100dvh");
 });
+
+it("offers the owner Download run (.zip) beside Source and shows a failure alert", async () => {
+  const ownerId = identityStore.PRESETS.contributor.userId;
+  const fixture = makeRun({ sessions: [], source_url: "https://example.com/run/1" });
+  const calls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      calls.push(url);
+      if (url.endsWith(`/workflows/${WORKFLOW_ID}/runs/${RUN_ID}/archive`)) {
+        return Response.json({ detail: "Run archive failed." }, { status: 503 });
+      }
+      if (url.endsWith(`/trace-folders/${WORKFLOW_ID}`)) {
+        return Response.json({
+          folder_id: WORKFLOW_ID,
+          name: "Workflow",
+          owner_id: ownerId,
+          groups: [],
+          refinement: null,
+          created_at: fixture.started_at,
+        });
+      }
+      return Response.json(fixture);
+    }),
+  );
+  renderRun();
+  const button = await screen.findByRole("button", { name: "Download run (.zip)" });
+  const source = screen.getByRole("link", { name: "Source" });
+  expect(button.parentElement).toBe(source.parentElement);
+  await userEvent.click(button);
+  expect(await screen.findByText("Run archive failed.")).toHaveAttribute("role", "alert");
+  expect(screen.getByRole("button", { name: "Download run (.zip)" })).toBeEnabled();
+  expect(calls.some((url) => url.endsWith(`/workflows/${WORKFLOW_ID}/runs/${RUN_ID}/archive`))).toBe(true);
+});
+
+it("hides Download run (.zip) from a shared reader", async () => {
+  const fixture = makeRun({ sessions: [] });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith(`/trace-folders/${WORKFLOW_ID}`)) {
+        return Response.json({
+          folder_id: WORKFLOW_ID,
+          name: "Workflow",
+          owner_id: "someone-else",
+          groups: [],
+          refinement: null,
+          created_at: fixture.started_at,
+        });
+      }
+      return Response.json(fixture);
+    }),
+  );
+  renderRun();
+  await screen.findByRole("heading", { name: fixture.name });
+  expect(screen.queryByRole("button", { name: "Download run (.zip)" })).toBeNull();
+});

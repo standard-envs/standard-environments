@@ -19,6 +19,7 @@ import {
 import { fetchTraceFolder } from "@/data/traces-client";
 import {
   fetchWorkflowRun,
+  fetchWorkflowRunArchive,
   safeSourceUrl,
   workflowKeys,
   type WorkflowSession,
@@ -197,6 +198,12 @@ function WorkflowRunBody({
     enabled: !collected,
   });
   const owned = folder.data?.owner_id === identity.userId;
+  const showDownload = collected || owned;
+  const downloadLabel = collected ? "Download" : "Download run (.zip)";
+  const download = useZipDownload(run.data?.name || `run-${runId}`, () => {
+    if (collected) return fetchCollectedRunArchive(runId);
+    return fetchWorkflowRunArchive(workflowId, runId);
+  });
   useLiveSubjects(
     [liveSubject.traceRun(runId), owned ? liveSubject.gatewayCalls(identity.userId) : null],
     key,
@@ -312,17 +319,35 @@ function WorkflowRunBody({
               onEnded={() => void run.refetch()}
             />
           ) : null}
-          {sourceUrl ? (
-            <a
-              className="button-secondary ml-auto"
-              href={sourceUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Source
-            </a>
+          {sourceUrl || showDownload ? (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {sourceUrl ? (
+                <a
+                  className="button-secondary"
+                  href={sourceUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Source
+                </a>
+              ) : null}
+              {showDownload ? (
+                <button
+                  type="button"
+                  className="button-secondary"
+                  disabled={download.running}
+                  onClick={() => void download.start()}
+                >
+                  {download.running ? "Downloading…" : downloadLabel}
+                </button>
+              ) : null}
+            </div>
           ) : null}
-          {collected ? <CollectedRunDownload runId={runId} name={run.data.name} /> : null}
+          {showDownload && download.error ? (
+            <p role="alert" className="w-full font-mono text-[11.5px] text-err">
+              {download.error}
+            </p>
+          ) : null}
         </div>
       </header>
       {run.isError ? (
@@ -379,28 +404,6 @@ function WorkflowRunBody({
         </div>
       )}
     </div>
-  );
-}
-
-/** Download of a collected run, and why the last one failed. */
-function CollectedRunDownload({ runId, name }: { runId: string; name: string }) {
-  const download = useZipDownload(name, () => fetchCollectedRunArchive(runId));
-  return (
-    <>
-      <button
-        type="button"
-        className="button-secondary ml-auto"
-        disabled={download.running}
-        onClick={() => void download.start()}
-      >
-        {download.running ? "Downloading…" : "Download"}
-      </button>
-      {download.error ? (
-        <p role="alert" className="w-full font-mono text-[11.5px] text-err">
-          {download.error}
-        </p>
-      ) : null}
-    </>
   );
 }
 
