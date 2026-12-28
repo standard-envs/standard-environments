@@ -29,13 +29,22 @@ function OwnerProxyLine() {
   const card = plugins.data?.find(/** The workflow card. */ (each) => each.plugin === REFINEMENT_PLUGIN);
   if (!card) return null;
   const pick = card.roles?.find(/** One pick for planner and builder. */ (role) => role.role === REFINEMENT_ROLE);
+  const agentSummary = [pick?.agent, pick?.pickedModel ?? pick?.model].filter(Boolean).join(" · ");
   return (
     <p className="flex flex-wrap items-center gap-1.5 font-mono text-[11.5px]">
       <span className="text-muted">{LABEL}:</span>
       {card.launch === "off" ? (
         <span className="text-muted">Off</span>
       ) : pick?.credentialId ? (
-        <PickedCredential credentialId={pick.credentialId} />
+        <>
+          {agentSummary ? (
+            <>
+              <span className="text-text">{agentSummary}</span>
+              <span aria-hidden="true" className="text-faint">·</span>
+            </>
+          ) : null}
+          <PickedCredential credentialId={pick.credentialId} />
+        </>
       ) : (
         <span className="text-muted">Uses your defaults</span>
       )}
@@ -63,7 +72,7 @@ function PickedCredential({ credentialId }: { credentialId: string }) {
   if (live) {
     return (
       <span className={live.usable ? "text-ok" : "text-warn"}>
-        {live.label} · {KIND_LABEL[live.kind]}{live.usable ? null : " · Unavailable"}
+        {live.label} ({KIND_LABEL[live.kind]}){live.usable ? null : " · Unavailable"}
       </span>
     );
   }

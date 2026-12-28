@@ -80,7 +80,8 @@ it("shows the viewer’s Plugins pick above a shared-only workflow list", async 
   const link = await screen.findByRole("link", { name: "Change Workflow refinement plugin pick in Settings" });
   expect(link).toHaveAttribute("href", WORKFLOW_PLUGIN_HREF);
   expect(link.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(await screen.findByText("my-agy-login · OAuth subscription")).toBeVisible();
+  expect(await screen.findByText("antigravity-cli · gemini-3-pro")).toBeVisible();
+  expect(await screen.findByText("my-agy-login (OAuth subscription)")).toBeVisible();
 });
 
 it("summarizes lane and run counts on level 1 without calling runs or inferring running totals", async () => {
