@@ -842,6 +842,26 @@ async def apply_prepared_update(
     # _prepare writes one content-addressed manifest over objects already stored, and
     # the digest compared here is read from that stored view, so it is not known first.
     if bundle.digest == fork.digest:
+        # Replacing this version's catch-up can erase a private source of kept files.
+        prior = await session.scalar(
+            sa.select(ForkCatchup.origin_digest).where(
+                ForkCatchup.org == fork.org,
+                ForkCatchup.name == fork.name,
+                ForkCatchup.forked_from_digest == fork.forked_from_digest,
+                ForkCatchup.from_version == fork.version,
+            )
+        )
+        if (
+            prior is not None
+            and prior != target.digest
+            and not await fork_lineage_publishable(
+                session, publisher_id=principal.user_id, task_digest=fork.digest
+            )
+        ):
+            raise ForkUpdateRefused(
+                "This update would replace a source needed to check publication "
+                "of this version. Choose changes that create a new version."
+            )
         # The task digest skips modes and files outside its hashed folders, so a merge
         # differing only there goes onto this version, since tasks.digest is unique.
         if prepared.differs:

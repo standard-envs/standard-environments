@@ -1465,6 +1465,10 @@ follows the update as after a save: it gets a revision holding the new version's
 `base_task_id` moves to the new version. The manifest is compared, not Harbor's digest, because that
 digest ignores file modes, so a draft that only changed a mode would have been dropped. When the merged digest is the fork's own (the fork already made every change the origin made, or
 every conflict kept the fork's copy), the save writes no version.
+Before changing the manifest or recording a catch-up, the save checks for an existing
+catch-up keyed by this fork's org, name, parent digest and exact version. If it names
+a different target and the current fork fails `fork_lineage_publishable`, Update returns
+409. This preserves the source of private files inside a folder the owner kept.
 Harbor's digest ignores file modes and files outside its hashed folders, so when the stored
 manifests differ, `_differs_from_fork` compares the decoded entries (content, size, mode) path by path, stopping at the first difference.
 A fork stored in the older version-2 format decodes every file as 0644 and holds the same entries
@@ -1489,7 +1493,7 @@ the update materialises the manifest its job config pins (`gate.prepare_gate_run
 quality check the one its oracle rung pinned (`draft_quality._quality_subject`). In both cases it then records a `fork_catchups` row
 `(org, name, forked_from_digest, from_version, origin_digest)` keyed by its lookup (a CHECK keeps `from_version` at 1 or above, as `tasks.version` is), returns the fork
 with 200 (version, state, images, labels and memberships untouched; a new version answers 201, and both carry the task read, which `openapi.json` declares for each) and logs
-"now follows origin vN (no new version)". Lineage stays fixed: trigger
+"now follows origin vN". Lineage stays fixed: trigger
 `trg_tasks_source_fork_lineage` refuses any change to it. A concurrent Update waits on the identity
 lock, reads the origin the first recorded and is refused as "current with its origin", as a repeat after it is
 (untested since STA-107). A later save or push copies the lineage, so

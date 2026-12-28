@@ -346,3 +346,17 @@ async def test_source_built_start_checks_before_building(
     finally:
         if env._source_builder:
             await env._source_builder.close()
+
+
+def test_privilege_survives_a_later_unprivileged_compose(tmp_path, monkeypatch):
+    """A second agent Compose file cannot clear the first file's privilege request."""
+    from ge_core.harbor import task_compose
+
+    directory = task(tmp_path, OPT_IN)
+    (directory / "extra-compose.yaml").write_text(SYSBOX)
+    monkeypatch.setattr(
+        task_compose,
+        "COMPOSE_FILES",
+        ("environment/docker-compose.yaml", "environment/extra-compose.yaml"),
+    )
+    assert validate_task_compose(tmp_path) is True

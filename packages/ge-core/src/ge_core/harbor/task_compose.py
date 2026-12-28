@@ -60,7 +60,7 @@ def validate_task_compose(
                 allow_privileged_verifier=allow_privileged_verifier,
             )
             if privileged and document is not None:
-                needs_privilege = any(
+                needs_privilege = needs_privilege or any(
                     service.get("privileged") is True
                     for service in document.get("services", {}).values()
                 )

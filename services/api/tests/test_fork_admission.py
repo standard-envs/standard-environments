@@ -1308,3 +1308,75 @@ async def test_mixed_update_preserves_restricted_origin(
         catch_up.assert_awaited_once_with(session, new, target)
     else:
         catch_up.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("prior", "publishable", "differs", "refused"),
+    [
+        ("private", False, False, True),
+        ("private", False, True, True),
+        ("private", True, False, False),
+        ("none", False, False, False),
+        ("same", False, False, False),
+    ],
+)
+async def test_same_version_update_preserves_restricted_catchup(
+    monkeypatch: pytest.MonkeyPatch,
+    prior: str,
+    publishable: bool,
+    differs: bool,
+    refused: bool,
+) -> None:
+    """Keeping a folder must not erase the private source of files inside it."""
+    from ge_api.services import fork_updates as updates
+
+    fork = _task(
+        "copy",
+        contributor_id="user-1",
+        version=3,
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest="sha256:" + "a" * 64,
+        digest="sha256:" + "b" * 64,
+        archive_digest="sha256:" + "c" * 64,
+    )
+    base = _task("source", version=2, digest="sha256:" + "d" * 64)
+    target = _task("source", version=3, digest="sha256:" + "e" * 64)
+    sources = fork, base, target
+    archive = fork.archive_digest
+    bundle = PreparedBundle(
+        metadata=BundleMetadata(org=fork.org, name=fork.name, title="Copy"),
+        digest=fork.digest,
+        stored=SimpleNamespace(  # type: ignore[arg-type]
+            digest="sha256:" + "f" * 64 if differs else archive, size_bytes=1
+        ),
+    )
+    prepared = updates.PreparedForkUpdate(
+        fork.task_id, 3, updates._source_snapshot(sources), bundle, True, differs
+    )
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.return_value = {"private": base.digest, "same": target.digest}.get(
+        prior
+    )
+    can_publish = AsyncMock(return_value=publishable)
+    catch_up = AsyncMock(return_value=fork)
+    monkeypatch.setattr(updates, "_sources", AsyncMock(return_value=sources))
+    monkeypatch.setattr(updates, "_require_saved_draft", AsyncMock(return_value=None))
+    monkeypatch.setattr(updates, "fork_lineage_publishable", can_publish)
+    monkeypatch.setattr(updates, "_refuse_kept", AsyncMock())
+    monkeypatch.setattr(updates, "_catch_up", catch_up)
+    update = updates.apply_prepared_update(session, _principal(), prepared=prepared)
+    if refused:
+        with pytest.raises(updates.ForkUpdateRefused, match="publication"):
+            await update
+        assert fork.archive_digest == archive
+        catch_up.assert_not_awaited()
+    else:
+        await update
+        catch_up.assert_awaited_once_with(session, fork, target)
+    if prior == "private":
+        can_publish.assert_awaited_once_with(
+            session, publisher_id="user-1", task_digest=fork.digest
+        )
+    else:
+        can_publish.assert_not_awaited()
