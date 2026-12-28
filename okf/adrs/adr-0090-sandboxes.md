@@ -87,6 +87,24 @@ and kept by default; a trigger's or schedule's sandbox is saved and deleted by d
 as is a sandbox whose `finish.when` is `"time"`.
 The configuration, API and `create --on-timeout` can choose the timeout action.
 
+### Connected repository access
+
+A personal launch may opt in to a personal repository connection as its GitHub
+access. It sends `github_app: {"source_id": "<UUID>", "scope": "read" | "write"}`
+to `POST /sandboxes`; `scope` defaults to `read`. The repository must be one the
+caller connected in Settings -> Repositories, and `repo` must match its `owner/name`
+ignoring case. The option is for personal launches only: shared organization
+workspaces, shared setups, triggers and schedules cannot use it, and it cannot be
+combined with the `GITHUB`, `GH_TOKEN` or `GITHUB_TOKEN` secrets. Read asks for
+contents and metadata read access; write adds pull-request write access; neither asks
+for `workflows: write`. The service checks the connection and the caller's current
+GitHub permission, mints a fresh installation token for each request, and requests its
+revocation when the request ends, including on errors and disconnects.
+
+`se sandbox create` and `se sandbox run` accept `--github-app-source UUID` and
+`--github-app-scope read|write`; the scope defaults to `read` and is refused without a
+source. Without these options the launch uses saved keys as before.
+
 `stop` keeps the sandbox; `rm` and Delete end it. The lifecycle distinguishes
 `stopping`, `stopped` and `ended`. The TTL clock stands still while stopped: a stopped
 sandbox's `expires_at` is not cleared but set to the day the sandbox is kept to, and a

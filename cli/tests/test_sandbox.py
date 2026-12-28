@@ -25,6 +25,7 @@ from ge_cli.main import app
 MINIMAL = '[sandbox]\nname="build"\nsize="large"\n'
 FIRST = "11111111-1111-4111-8111-111111111111"
 SECOND = "22222222-2222-4222-8222-222222222222"
+SOURCE = "9b2c1f6e-3a4d-4e5f-8a7b-1c2d3e4f5a6b"
 
 
 @pytest.fixture
@@ -2607,7 +2608,7 @@ KEYED = (
 )
 _LAUNCH_KEYS = {"setup_id", "revision_id", "size", "disk_gb", "stop_after", "name"}
 _LAUNCH_KEYS |= {"prompt", "network", "privileged", "secrets", "mcp", "tailnet"}
-_LAUNCH_KEYS |= {"repo", "branch", "on_timeout"}
+_LAUNCH_KEYS |= {"repo", "branch", "on_timeout", "github_app"}
 
 
 class _LaunchServer(_BuildServer):
@@ -2763,6 +2764,70 @@ def test_create_and_run_from_folder_never_send_pull(
     assert server.image_calls == [{"revision_id": server.revision_id}] * 2
 
 
+def test_run_sends_github_app_option_too(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`run` from a folder sends the same connected-repository launch field."""
+    folder, server = _launch_setup(tmp_path, monkeypatch)
+    _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(
+        app,
+        [
+            "sandbox",
+            "run",
+            str(folder),
+            "--github-app-source",
+            SOURCE,
+            "--github-app-scope",
+            "write",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    ids = {"setup_id": server.setup_id, "revision_id": server.revision_id}
+    assert server.launch_calls == [
+        ids | {"github_app": {"source_id": SOURCE, "scope": "write"}}
+    ]
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        "--github-app-scope write",
+        "--github-app-source not-a-uuid",
+        f"--github-app-source {SOURCE} --github-app-scope admin",
+    ],
+)
+def test_run_refuses_bad_github_app_option_before_any_call(
+    tmp_path: Path,
+    sandbox_env: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: str,
+) -> None:
+    """A bad option on `run` fails before listing or launching a sandbox."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    res = CliRunner().invoke(app, ["sandbox", "run", "my-team", *flags.split()])
+    assert res.exit_code == 2, res.output
+    assert server.paths == []
+
+
+def test_run_existing_name_notes_github_app_options_unused(
+    tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A running name uses no launch options and says so."""
+    _folder, server = _launch_setup(tmp_path, monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    server.rows = [server.ready()]
+    _fake_ssh(monkeypatch)
+    res = CliRunner().invoke(
+        app,
+        ["sandbox", "run", "my-team", "--github-app-source", SOURCE],
+    )
+    assert res.exit_code == 0, res.output
+    assert "the options are not used" in res.stderr
+    assert server.launch_calls == []
+
+
 def test_create_builds_launches_once_and_prints_ssh(
     tmp_path: Path, sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2872,6 +2937,14 @@ def test_the_price_of_sent_data_is_said_under_the_price(
         # Taken by the server, though the file itself could not say either.
         ("--name My_Team", {"name": "My_Team"}),
         ("--branch ghp_" + "a1B2" * 9, {"branch": "ghp_" + "a1B2" * 9}),
+        (
+            f"--github-app-source {SOURCE}",
+            {"github_app": {"source_id": SOURCE, "scope": "read"}},
+        ),
+        (
+            f"--github-app-source {SOURCE} --github-app-scope write",
+            {"github_app": {"source_id": SOURCE, "scope": "write"}},
+        ),
     ],
 )
 def test_create_sends_only_the_options_given(
@@ -2897,6 +2970,9 @@ def test_create_sends_only_the_options_given(
         "--network invalid",
         "--repo nodir",
         "--on-timeout pause",
+        "--github-app-scope write",
+        "--github-app-source not-a-uuid",
+        f"--github-app-source {SOURCE} --github-app-scope admin",
     ],
 )
 def test_create_refuses_a_bad_option_before_any_call(

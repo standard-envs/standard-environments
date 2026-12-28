@@ -852,7 +852,9 @@ options, the `on_timeout` choice and
 expiry and save behavior, the site's launch form, browser terminal, triggers, Schedules
 tab and its CLI commands, Setups tab and builds, and lost-machine row, as the CLI, the
 sandbox routes and the pages do today. The local Linux Docker section covers GitHub
-access for one repository with `se github docker` and `se github pr create`.
+access for one repository with `se github docker` and `se github pr create`,
+including the connected-repository `--source` option. The guide also names
+`--github-app-source` and `--github-app-scope` on `se sandbox create` and `run`.
 It says that the data a sandbox sends is charged
 and where the price of a GiB is shown. It names no price, machine type, region, private
 repository or ticket, and leaves out the MCP tab page, ports, and making or editing a

@@ -36,6 +36,7 @@ GRANTS = "/api/ge/github-grants"
 PULLS = "/api/github-git/org/lib/pulls"
 URL = "https://github.com/org/lib/pull/7"
 ID = "4f836ef8-f701-41be-81bc-0fd787240a40"
+SOURCE = "9b2c1f6e-3a4d-4e5f-8a7b-1c2d3e4f5a6b"
 
 
 @pytest.fixture
@@ -176,7 +177,11 @@ def test_pr_host(calls: list[httpx.Request]) -> None:
     result = runner.invoke(app, [*CREATE, "--draft", "--body", "Details"])
     assert result.exit_code == 0 and result.stdout.strip() == URL
     assert [r.url.path for r in calls] == [GRANTS, PULLS, f"{GRANTS}/{ID}"]
-    assert json.loads(calls[0].content)["scope"] == "write"
+    assert json.loads(calls[0].content) == {
+        "repo": "Org/Lib",
+        "secret": "GITHUB",
+        "scope": "write",
+    }
     assert json.loads(calls[1].content) == {
         "title": "Fix",
         "body": "Details",
@@ -306,3 +311,111 @@ def test_interrupted_launch(
     assert result.exit_code == 143
     child.send_signal.assert_called_once_with(signal.SIGTERM)
     child.wait.assert_called_once_with()
+
+
+@pytest.mark.parametrize(("flags", "scope"), [([], "read"), (["--push"], "write")])
+def test_docker_source(
+    calls: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    scope: str,
+) -> None:
+    """Use a connected repository source instead of a saved secret."""
+    monkeypatch.setattr(
+        subprocess, "Popen", lambda *a, **k: Mock(wait=Mock(return_value=0))
+    )
+    result = runner.invoke(
+        app,
+        [
+            "github",
+            "docker",
+            "--repo",
+            "Org/Lib",
+            "--source",
+            SOURCE,
+            *flags,
+            *COMMAND,
+        ],
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert [r.method for r in calls] == ["POST", "DELETE"]
+    assert json.loads(calls[0].content) == {
+        "repo": "Org/Lib",
+        "source_id": SOURCE,
+        "scope": scope,
+    }
+
+
+def test_pr_source(calls: list[httpx.Request]) -> None:
+    """Open a pull request with a connected repository's write grant."""
+    result = runner.invoke(app, [*CREATE, "--source", SOURCE])
+    assert result.exit_code == 0 and result.stdout.strip() == URL
+    assert [r.url.path for r in calls] == [GRANTS, PULLS, f"{GRANTS}/{ID}"]
+    assert json.loads(calls[0].content) == {
+        "repo": "Org/Lib",
+        "source_id": SOURCE,
+        "scope": "write",
+    }
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        [
+            "github",
+            "docker",
+            "--repo",
+            "Org/Lib",
+            "--source",
+            SOURCE,
+            "--secret",
+            "GITHUB",
+            *COMMAND,
+        ],
+        [*CREATE, "--source", SOURCE, "--secret", "GITHUB"],
+    ],
+)
+def test_source_with_explicit_secret_refused(
+    calls: list[httpx.Request], args: list[str]
+) -> None:
+    """A connected repository source cannot be combined with a saved key."""
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2 and "not both" in result.output
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["github", "docker", "--repo", "Org/Lib", "--source", "not-a-uuid", *COMMAND],
+        [*CREATE, "--source", "not-a-uuid"],
+    ],
+)
+def test_invalid_source_uuid_refused(
+    calls: list[httpx.Request], args: list[str]
+) -> None:
+    """A malformed repository connection id stops before any request."""
+    result = runner.invoke(app, args)
+    assert result.exit_code == 2 and "--source" in result.output
+    assert calls == []
+
+
+def test_docker_needs_secret_or_source(calls: list[httpx.Request]) -> None:
+    """Docker requires exactly one of the two saved-key choices."""
+    result = runner.invoke(app, ["github", "docker", "--repo", "Org/Lib", *COMMAND])
+    assert result.exit_code == 2 and "--secret" in result.output
+    assert calls == []
+
+
+def test_pr_mounted_ignores_source(
+    calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A mounted container grant keeps precedence when --source is also given."""
+    grant = tmp_path / "grant"
+    grant.write_text("delegated")
+    monkeypatch.setenv("SE_GITHUB_GRANT_FILE", str(grant))
+    monkeypatch.setenv("SE_GITHUB_SITE", SITE)
+    monkeypatch.setattr(_push, "load_login", Mock(side_effect=AssertionError))
+    result = runner.invoke(app, [*CREATE, "--source", SOURCE])
+    assert result.exit_code == 0 and result.stdout.strip() == URL
+    assert [r.url.path for r in calls] == [PULLS]

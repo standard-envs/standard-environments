@@ -418,6 +418,17 @@ def _launch_fields(**given: Any) -> dict[str, Any]:
     return {key: value for key, value in given.items() if value not in (None, [])}
 
 
+def _github_app(source: UUID | None, scope: str | None) -> dict[str, str] | None:
+    """Check and shape the optional personal connected-repository launch field."""
+    if scope is not None and scope not in ("read", "write"):
+        raise _push.PushRefused("--github-app-scope must be read or write.")
+    if source is None:
+        if scope is not None:
+            raise _push.PushRefused("--github-app-scope requires --github-app-source.")
+        return None
+    return {"source_id": str(source), "scope": scope or "read"}
+
+
 def _check_options(section: SandboxSection, fields: dict[str, Any]) -> None:
     """Refuse, in the file's words, an option value the launch would refuse."""
     table = section.model_dump()
@@ -738,6 +749,21 @@ _RepoOption = Annotated[
     str | None, typer.Option("--repo", help="Repository to clone, as owner/name.")
 ]
 _BranchOption = Annotated[str | None, typer.Option("--branch", help="Branch to clone.")]
+_GithubAppSourceOption = Annotated[
+    UUID | None,
+    typer.Option(
+        "--github-app-source",
+        metavar="UUID",
+        help="Connected repository source_id for this personal launch.",
+    ),
+]
+_GithubAppScopeOption = Annotated[
+    str | None,
+    typer.Option(
+        "--github-app-scope",
+        help="GitHub App scope: read (default) or write.",
+    ),
+]
 _SecretOption = Annotated[
     list[str] | None,
     typer.Option("--secret", help="Secret to give it. Repeat; replaces the file's."),
@@ -786,6 +812,8 @@ def create(
     prompt: _PromptOption = None,
     repo: _RepoOption = None,
     branch: _BranchOption = None,
+    github_app_source: _GithubAppSourceOption = None,
+    github_app_scope: _GithubAppScopeOption = None,
     secret: _SecretOption = None,
     static_mcp: _McpOption = None,
     network: _NetworkOption = None,
@@ -798,6 +826,7 @@ def create(
 ) -> None:
     """Build a sandbox from a folder, start it and print how to reach it."""
     with _errors():
+        github_app = _github_app(github_app_source, github_app_scope)
         fields = _launch_fields(
             name=name,
             size=size,
@@ -805,6 +834,7 @@ def create(
             prompt=prompt,
             repo=repo,
             branch=branch,
+            github_app=github_app,
             secrets=secret,
             mcp=static_mcp,
             network=network,
@@ -891,6 +921,8 @@ def run_sandbox(
     prompt: _PromptOption = None,
     repo: _RepoOption = None,
     branch: _BranchOption = None,
+    github_app_source: _GithubAppSourceOption = None,
+    github_app_scope: _GithubAppScopeOption = None,
     secret: _SecretOption = None,
     static_mcp: _McpOption = None,
     network: _NetworkOption = None,
@@ -903,6 +935,7 @@ def run_sandbox(
 ) -> None:
     """Start a sandbox and open its shell, or open one that is already there."""
     with _errors():
+        github_app = _github_app(github_app_source, github_app_scope)
         fields = _launch_fields(
             name=name,
             size=size,
@@ -910,6 +943,7 @@ def run_sandbox(
             prompt=prompt,
             repo=repo,
             branch=branch,
+            github_app=github_app,
             secrets=secret,
             mcp=static_mcp,
             network=network,

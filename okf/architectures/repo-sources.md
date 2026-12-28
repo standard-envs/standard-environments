@@ -131,8 +131,13 @@ alone is refused as `no-access`, and an owner who can still read the repository 
 read. When the installation's account has not approved the write
 permissions, `GithubPermissionsNotApproved` names the account and links the page that
 approves them. Every read keeps the read token
-([ADR-0085](../adrs/adr-0085-app-write-token.md)). Only `services/refinement_jobs.py` asks for
-the write token. It hands one to a refinement job the service admitted to write, while that
+([ADR-0085](../adrs/adr-0085-app-write-token.md)). The write token also backs the
+opt-in personal connected-repository access for cloud sandboxes and local Docker grants
+([ADR-0090](../adrs/adr-0090-sandboxes.md),
+[ADR-0107](../adrs/adr-0107-local-docker-github.md)): each request checks the
+connection and the person's GitHub access, mints a fresh installation token, and requests
+revocation when the request ends. `services/refinement_jobs.py` also asks for the write
+token, handing one to a refinement job the service admitted to write, while that
 job runs and its workflow exists, for the repository its round started on, even if the
 workflow was unlinked or linked elsewhere since. Each request makes the owner's checks
 again, and nothing is stored
@@ -183,7 +188,11 @@ the rest, and `--secret` or `--static-mcp` replaces the file's list. In a shared
 organization, the caller's own keys that the file names are confirmed once before
 anything is built; with no terminal the command exits 2 and prints every
 `--secret` to add. `--on-timeout stop|delete` on either is sent only when given,
-so the setup's own choice stands without it. `--carry-in FILE` on either opens
+so the setup's own choice stands without it. `--github-app-source UUID` and
+`--github-app-scope read|write` (default `read`, refused without a source) send
+`github_app: {"source_id": "<UUID>", "scope": "read"|"write"}` in the launch body;
+`create` and `run` take the same options, and `run` of an existing sandbox reports them
+as unused. `--carry-in FILE` on either opens
 that file without following a symlink in any path component (descriptor walk
 with `O_NOFOLLOW` on POSIX; refused on Windows where `O_NOFOLLOW` or `dir_fd`
 is unavailable), refuses anything but a regular file, excludes that opened file

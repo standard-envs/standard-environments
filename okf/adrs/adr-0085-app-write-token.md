@@ -43,6 +43,16 @@ repository out of reach. On that answer the platform reads the installation's
 permissions, and when a write permission is missing it names the account and links the
 installation's page on GitHub.
 
+The same App token also backs explicit personal connected-repository access for cloud
+sandboxes and local Docker grants. A launch or grant names a repository connection's
+`source_id` and a scope of `read` (default) or `write`. Read asks for contents and
+metadata read access. Write asks for contents and pull-request write access as well;
+neither scope asks for `workflows: write`. The platform checks the connection and the
+person's current GitHub permission before use, mints a fresh installation token for
+each request, and requests its revocation when the request ends, including on errors
+and disconnects. The token is not stored. Shared organization workspaces, shared
+setups, triggers and schedules cannot use this opt-in.
+
 ## Alternatives
 
 - **One token with both permissions for every caller.** Every import and manifest read

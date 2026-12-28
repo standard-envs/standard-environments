@@ -43,6 +43,20 @@ pull request route. In the container it borrows the mounted grant. On the host
 it acquires its own write grant. This avoids giving a local container a
 general GitHub API credential.
 
+Both `se github docker` and `se github pr create` also accept `--source UUID` in
+place of `--secret NAME`, to use a personal repository connected in Settings ->
+Repositories. An explicit `--secret` cannot be combined with `--source`, and
+`--repo` must match the connection. With `--source`, the host sends `repo`,
+`source_id` and `scope` to `POST /github-grants` without `secret` or
+`organization_id`. `se github docker` requests read scope unless `--push`
+requests write scope; `se github pr create` always requests write scope. Neither
+scope asks for `workflows: write`. The service checks the person's GitHub access
+for the requested scope, mints a fresh installation token for each request, and
+requests its revocation when the request ends, including on errors and
+disconnects. Without `--source`, `se github pr create` keeps the saved `GITHUB`
+key and `se github docker` requires `--secret NAME`. Inside a container `se github
+pr create` still borrows `SE_GITHUB_GRANT_FILE` when it is set.
+
 The host attempts revocation on exit. A machine failure, a forced kill or
 a lost connection can prevent cleanup. Turn access off for the key to revoke
 outstanding grants. The service's default grant lifetime is 24 hours.
