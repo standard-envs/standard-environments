@@ -972,7 +972,9 @@ async def _owner_press(
             else []
         )
         refused = next((one.reason for one in left if one.reason), None)
-        # A round must not run on settings its owner did not choose (ADR-0110).
+        # A round must not run on settings its owner did not choose (ADR-0110). Review
+        # note: another lane's refused row counts too, as a press on a round names no
+        # lane, and a save goes through, as it may be what puts the setting right.
         if refused and not saves:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, refused)
         if saves and any((lane or "", setting) == (one.lane, one.name) for one in left):

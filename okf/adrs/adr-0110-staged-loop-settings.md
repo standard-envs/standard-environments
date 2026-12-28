@@ -78,7 +78,9 @@ service address kept their routes closed.
    is harmless.
 6. **A refused setting holds back new work.** Until the owner saves or clears it, a press that can
    start work answers 422 with the service's sentence, whichever lane the setting is for, so no
-   round runs, and is paid for, on settings its owner did not choose. The owner's own save of that
+   round runs, and is paid for, on settings its owner did not choose. A press on a round names no
+   lane, so the rule is one for the whole workflow. A refused setting never holds back a save, one of
+   `group` or `master_start` included, since the save may be what puts it right. The owner's own save of that
    setting deletes the old row in the transaction that is open while the service answers. If the
    service refuses the save, or the save could not be sent, the old row stays. If it was sent and got
    no answer the row goes, since the save may have landed. So the old value can never overwrite the

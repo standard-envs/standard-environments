@@ -143,7 +143,7 @@ ORDER BY workflow_id, lane, name;
 
 A row that stays after its owner has done so is one the service refused, or one that waits for a
 refused CLI or model. The owner's settings read says why in `staged_left`. Until the owner saves or
-clears it, that workflow's presses that start work answer 422.
+clears it, that workflow's presses that start work, saves aside, answer 422.
 
 The control worker reads the address and the audience from the same file as the API. It
 calls as the Batch worker's account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`), which needs

@@ -774,11 +774,11 @@ key gets 403 on the save, and a lane being deleted 409. A save queues `refinemen
 address a value gets 409 and only clearing works. The owner's settings read, and each press that
 saves a setting or can start work, then first call `hand_over`, which sends the rows to the
 service's `POST settings/{name}` in order and deletes each one it takes. A refused one stays, is
-listed in the settings read's `staged_left`, and makes a press that can start work answer 422 with
-the service's sentence. The owner's own save of it deletes the old row, unless the service refuses
-that save. With no answer all rows stay and the read or press answers 503. Any other press, such as
-turning a lane off, sends no staged setting, nor does a settings read by a shared reader or with an
-API key.
+listed in the settings read's `staged_left`, and makes a press that can start work, other than a
+save, answer 422 with the service's sentence. The owner's own save of it deletes the old row, unless
+the service refuses that save. With no answer all rows stay and the read or press answers 503. Any
+other press, such as turning a lane off, sends no staged setting, nor does a settings read by a
+shared reader or with an API key.
 
 The app passes on what the refinement service knows (STA-1380,
 [ADR-0086](../adrs/adr-0086-refinement-service.md)) through two routes of its own:

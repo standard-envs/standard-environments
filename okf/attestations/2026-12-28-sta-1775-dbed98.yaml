@@ -117,3 +117,24 @@
   status: pass
   method: "Read the staged-settings passages again after their last edits, against _owner_press and get_refinement_settings in routers/refinement.py and hand_over in services/workflow_staged_settings.py; the rest of each note was not re-read."
   details: "Second review: which presses hand settings over, and when an old row goes."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:45:27.779083Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on refused settings again after their last edits, against _owner_press in routers/refinement.py, and save_setting in trace-to-skill at 6f9a3221; the rest of each note was not re-read for this record."
+  details: "Third review: the notes say again that a refused setting holds back no save, and why the rule covers the whole workflow."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:45:27.779083Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on refused settings again after their last edits, against _owner_press in routers/refinement.py, and save_setting in trace-to-skill at 6f9a3221; the rest of each note was not re-read for this record."
+  details: "Third review: the notes say again that a refused setting holds back no save, and why the rule covers the whole workflow."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:45:27.779083Z"
+  kind: reread
+  status: pass
+  method: "Read the passages on refused settings again after their last edits, against _owner_press in routers/refinement.py, and save_setting in trace-to-skill at 6f9a3221; the rest of each note was not re-read for this record."
+  details: "Third review: the notes say again that a refused setting holds back no save, and why the rule covers the whole workflow."
