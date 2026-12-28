@@ -1,3 +1,4 @@
+/* eslint-disable @next/next/no-html-link-for-pages -- the test follows plain anchors */
 import { useCallback } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";

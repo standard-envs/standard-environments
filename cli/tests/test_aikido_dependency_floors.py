@@ -67,6 +67,7 @@ SCANS = {
         # GHSA-6g5v-v6mm-qqfv, GHSA-pr9m-xfj5-j534 and more: fixed in 1.112.9.
         ("uv.lock", "litellm", "1.112.9"),
         ("infra/litellm/uv.lock", "litellm", "1.112.9"),
+        ("uv.lock", "diskcache", "5.6.4"),
     ],
 )
 def test_aikido_security_floor(lock: str, package: str, floor: str) -> None:

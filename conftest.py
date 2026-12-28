@@ -46,7 +46,8 @@ def _selects_live_dotenv(markexpr: str) -> bool:
         )
 
     try:
-        return positive_live(expression(Scanner(markexpr)))
+        tree, _ = expression(Scanner(markexpr))
+        return positive_live(tree)
     except SyntaxError as exc:
         raise pytest.UsageError(f"invalid marker expression: {markexpr!r}") from exc
 

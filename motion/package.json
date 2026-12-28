@@ -10,16 +10,16 @@
     "test": "node --test \"tests/*.test.mts\""
   },
   "dependencies": {
-    "@remotion/bundler": "4.0.549",
-    "@remotion/cli": "4.0.549",
-    "@remotion/tailwind-v4": "4.0.549",
+    "@remotion/bundler": "4.0.551",
+    "@remotion/cli": "4.0.551",
+    "@remotion/tailwind-v4": "4.0.551",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "remotion": "4.0.549"
+    "remotion": "4.0.551"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
-    "@types/react": "19.3.0",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
     "typescript": "6.0.3"
   },
   "pnpm": {

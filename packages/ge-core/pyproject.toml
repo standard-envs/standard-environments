@@ -63,15 +63,15 @@ requires-python = ">=3.12"
 # at all, so there is nothing left to drift from.
 dependencies = [
     "cryptography==50.0.2",
-    "docker==7.1.0",
+    "docker==7.2.0",
     "standardenvs-core",
     "ge-cloud-run-identity",
-    "google-cloud-batch==0.22.2",
-    "google-cloud-compute==1.51.0",
-    "google-cloud-secret-manager==2.30.0",
-    "google-cloud-storage==3.13.1",
-    "google-crc32c==1.8.0",
-    "google-auth==2.57.0",
+    "google-cloud-batch==0.22.8",
+    "google-cloud-compute==1.59.0",
+    "google-cloud-secret-manager==2.34.0",
+    "google-cloud-storage==3.18.2",
+    "google-crc32c==1.9.1",
+    "google-auth==2.63.7",
     # The fork pin is adopted when its harbor-patches PR merges (104d81c8 the same day,
     # 2026-09-09), not after 14 days: it moves daily (principal, 2026-09-30). The 14-day
     # rule (2026-10-06) covers index packages: check_dependency_policy.py accepts this
@@ -89,35 +89,35 @@ dependencies = [
     # commands get a 60 s deadline (#155); Codex/agy cuts, Claude limits and Gemini blocks (#153).
     "harbor[dspy] @ git+https://github.com/standard-envs/harbor-patches@c3ed93c3f929eea97e677164ef53fa744bcdcb7b",
     "harbor-rewardkit @ git+https://github.com/standard-envs/harbor-patches@c3ed93c3f929eea97e677164ef53fa744bcdcb7b#subdirectory=packages/rewardkit",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "jsonschema==4.26.0",
     # Stands in for orjson, which the root pyproject.toml keeps out of the lock. Images install
     # the lock's export with `--no-deps`, so pip cannot put orjson back.
     "meteorjson[orjson]==3.13.0",
     "pathspec==1.1.1",
     "pydantic==2.14.4",
-    "pydantic-settings==2.15.0",
-    "pyjwt[crypto]==2.15.0",
+    "pydantic-settings==2.16.4",
+    "pyjwt[crypto]==2.15.1",
     "pyyaml==6.0.3",
     # Partial matching finds a shape match a streamed window's cut leaves open (PR 1899).
-    "regex==2026.7.19",
+    "regex==2026.12.19",
     "requests==2.34.2",
-    "tomlkit==0.13.3",
-    "watchfiles==1.2.0",
+    "tomlkit==0.15.3",
+    "watchfiles==1.3.0",
 ]
 
 [project.optional-dependencies]
 # The API package requests this extra. A ge-core export, which is what the
 # batch runner installs, does not include the bundled CLI.
-anthropic-usage = ["claude-agent-sdk==0.2.169"]
+anthropic-usage = ["claude-agent-sdk==0.2.200"]
 # What a LangGraph plugin's graph imports; the plugin-run image builds on the API's.
 langgraph-runner = [
-    "deepagents==0.7.30",
+    "deepagents==0.7.54",
     # `langchain.mcp` imports it: alert triage's graph and its after step reach GitHub
     # through the GitHub MCP server.
     "fastmcp==4.1.6",
-    "langchain-anthropic==1.7.6",
-    "langchain-openai==1.7.2",
+    "langchain-anthropic==1.9.2",
+    "langchain-openai==1.8.11",
 ]
 
 [build-system]
@@ -139,8 +139,8 @@ path = "hatch_build.py"
 
 [dependency-groups]
 dev = [
-    "pytest==9.1.1",
-    "pytest-asyncio==1.4.0",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
 ]
 
 [tool.pytest.ini_options]

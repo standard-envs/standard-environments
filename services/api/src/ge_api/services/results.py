@@ -3438,12 +3438,12 @@ async def ingest_trial_result(
         and not is_team
     ):
         harbor_totals = _token_cost_totals(usage_record)
-        for index, field in enumerate(
+        for index, token_field in enumerate(
             ("prompt_tokens", "cached_tokens", "completion_tokens")
         ):
             if (
                 not harbor_totals[index]
-                and retained.get(f"{field}_covered_trajectories", 0)
+                and retained.get(f"{token_field}_covered_trajectories", 0)
                 < retained["total_trajectories"]
             ):
                 if index == 0:

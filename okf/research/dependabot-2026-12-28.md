@@ -75,7 +75,8 @@ its 2 GiB, against 1.17 GiB. Neither version returned an error.
 | Package | Alerts | Why |
 | --- | --- | --- |
 | pillow 13.0.0 | 3 | No fixed release. |
-| diskcache 5.6.3 | 1 | 5.6.4 reaches 14 days on 2026-12-29 at 06:08 UTC. |
+
+diskcache's alert closed the same day with 5.6.4 ([package-updates-2026-12-28](package-updates-2026-12-28.md)).
 
 ## Not run
 

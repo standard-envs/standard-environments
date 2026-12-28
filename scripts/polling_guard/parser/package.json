@@ -7,8 +7,8 @@
     "node": ">=24.22.1"
   },
   "dependencies": {
-    "@astrojs/compiler-rs": "0.5.1",
-    "@typescript-eslint/parser": "8.75.0",
+    "@astrojs/compiler-rs": "0.6.0",
+    "@typescript-eslint/parser": "8.76.0",
     "eslint": "9.39.5",
     "typescript": "6.0.3"
   }

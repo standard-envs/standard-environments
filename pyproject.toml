@@ -14,7 +14,7 @@ dependencies = [
     "ge-worker",
     "ge-orchestrator",
     "standardenvs",
-    "python-dotenv==1.2.3",
+    "python-dotenv==1.2.4",
     "ge-okf",
     "ge-gateway-runtime",
 ]
@@ -25,26 +25,6 @@ exclude-newer = "1 week"
 # No orjson release fixes GHSA-x24x-6cph-g679 (Critical) and three more; ge-core installs
 # `meteorjson[orjson]`, which answers `import orjson` for dspy, langsmith and langgraph-sdk.
 exclude-dependencies = ["orjson"]
-
-[tool.uv.exclude-newer-package]
-# GHSA-6g5v-v6mm-qqfv, GHSA-pr9m-xfj5-j534 (Critical) and more; principal approved 1.112.9 on 2026-12-28.
-litellm = "2026-12-18T03:45:00Z"
-# GHSA-6q48-6c7w-9gw2 (Critical, eMudhra/emSign keys); principal approved 2026.10.19 on 2026-10-23.
-certifi = "2026-10-20T02:30:00Z"
-# GHSA-w889-685w-c8fh, GHSA-8g5g-8vmr-9782 and 38 more (Critical); principal approved 13.0.0 on 2026-10-23.
-pillow = "2026-10-16T22:30:00Z"
-google-api-core = "2026-08-30T15:30:00Z"
-google-auth = "2026-08-30T15:30:00Z"
-google-cloud-compute = "2026-08-25T00:00:00Z"
-google-cloud-core = "2026-08-30T15:30:00Z"
-# GHSA-2xm2-c8xx-p9vh (Critical, eMudhra roots) and GHSA-7jmm-cgrp-9cvh: 1.83.2, published 2026-11-03.
-grpcio = "2026-11-03T05:30:00Z"
-# grpcio-status keeps its cutoff: no advisory names it, and 1.83.1 requires only grpcio>=1.83.1.
-grpcio-status = "2026-08-30T15:30:00Z"
-protobuf = "2026-08-30T15:30:00Z"
-pygments = "2026-08-30T15:30:00Z"
-python-dotenv = "2026-08-30T15:30:00Z"
-types-protobuf = "2026-08-30T15:30:00Z"
 
 [tool.uv.workspace]
 # Globs, so a new package is a directory with a pyproject.toml and nothing
@@ -69,17 +49,17 @@ ge-gateway-runtime = { workspace = true }
 dev = [
     "ge-core",
     "mypy==1.17.1",
-    "pytest==9.1.1",
-    "pytest-asyncio==1.4.0",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
     "pytest-timeout==2.4.0",
     # Parallel test execution.
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
     # The clone drill check needs nacl to decrypt gateway keys (scripts/cloud_sql_clone_drill_check.py).
     # Review, shown invalid: it need not track infra/litellm/uv.lock, since SecretBox is
     # XSalsa20-Poly1305 in every PyNaCl release, and uv run includes this default group.
     "pynacl==1.6.2",
-    "ruff==0.16.3",
+    "ruff==0.17.8",
     "graphql-core==3.3.2",
 ]
 
