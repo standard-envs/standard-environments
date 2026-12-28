@@ -522,8 +522,8 @@ describe("TasksSurface sidebar and category views", () => {
         </QueryClientProvider>,
       );
       const evalsSection = screen.getByRole("region", { name: "Evals" });
-      await act(() => Promise.resolve());
-      expect(evalsSection).toBeEmptyDOMElement();
+      expect(await within(evalsSection).findByText("Could not load your evals.")).toBeVisible();
+      expect(screen.queryByTestId("probe-body")).toBeNull();
     } finally {
       vi.doUnmock("./tasks-extensions");
       vi.doUnmock("./tasks-surface-extensions");
