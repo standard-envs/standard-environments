@@ -450,8 +450,11 @@ another: every job's machine runs as the same Google account.
     order above. [Trace data](../architectures/trace-data.md) covers visibility on each list.
 
 17. **A job opens the team database itself.** A workflow's owner may save one Postgres
-    connection for the workflow, and another for any of its lanes, even before the refinement
-    service is configured. A job asks for it and gets
+    connection for the workflow, and another for any of its lanes, from `Loop settings → Database`
+    or `Settings → Databases`, even before the refinement service is configured. `GET /refinement/databases`
+    lists all saved connections across workflows the caller owns (with workflow name and active
+    Tailscale key label, never passwords, excluding shared and other users' workflows even for
+    admins), while saves and removals reuse `/refinement/workflows/{id}/database`. A job asks for it and gets
     its lane's, or the workflow's when that lane has none. For a job admitted with a run, the
     run's own lane decides: the round's says which settings apply, and the rows belong to the
     run. A job without a run, such as a build's or an eval's, goes by its round's lane, and

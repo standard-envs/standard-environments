@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -21,15 +21,15 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 /** What a save is given to work on: all of a connection but its password. */
-type Sent = Omit<DatabaseWrite, "password">;
+export type DatabaseSavePayload = Omit<DatabaseWrite, "password">;
 
 /** A saved key by its name, with the day it was saved where one was kept. */
-function keyName({ label, saved_at }: SavedTailnet): string {
+export function keyName({ label, saved_at }: SavedTailnet): string {
   return saved_at ? `${label} (saved ${new Date(saved_at).toLocaleDateString()})` : label;
 }
 
 /** The caller's saved Tailscale keys, read only while one is to be shown or picked. */
-function useTailnetKeys(userId: string, wanted: boolean) {
+export function useTailnetKeys(userId: string, wanted: boolean) {
   return useQuery({
     queryKey: refinementKeys.tailnets(userId),
     // With no change to make, the call answers the list.
@@ -108,15 +108,19 @@ function OwnerDatabase({ connections, place }: { connections: SavedDatabase[]; p
   const [step, setStep] = useState<"view" | "form" | "removal">("view");
   const own = connections.find((each) => each.lane === lane);
   const inherited = lane ? connections.find((each) => each.lane === "") : undefined;
-  /** Read the connections again after a change. */
+  /** Read the connections again after a change, syncing Settings -> Databases too. */
   // Review note: a re-read that fails is not silent. The query turns to error with its old data kept,
   // and `WorkflowDatabase` shows "Could not load the database." with Retry above this view.
-  const reread = () => client.invalidateQueries({ queryKey: refinementKeys.database(userId, workflowId) });
+  const reread = () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: refinementKeys.database(userId, workflowId) }),
+      client.invalidateQueries({ queryKey: refinementKeys.databases(userId) }),
+    ]);
   /** The password of a save not yet sent: the query client keeps a mutation's argument, so it isn't in it. */
   const unsent = useRef("");
   const save = useMutation({
     /** Let go of the password as the request starts. */
-    mutationFn: (connection: Sent) => {
+    mutationFn: (connection: DatabaseSavePayload) => {
       const password = unsent.current;
       unsent.current = "";
       return saveWorkflowDatabase(workflowId, { ...connection, password }, lane);
@@ -219,10 +223,10 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** The fields of one connection. The password starts empty and is emptied again by a refusal. */
-function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
+export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
   saved: SavedDatabase | undefined;
   userId: string;
-  save: UseMutationResult<void, Error, Sent>;
+  save: { readonly isPending: boolean; readonly isError: boolean; readonly error: Error | null };
   onSave: (connection: DatabaseWrite, refused: () => void) => void;
   onCancel: () => void;
 }) {

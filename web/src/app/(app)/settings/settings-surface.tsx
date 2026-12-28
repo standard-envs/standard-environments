@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { Activity } from "./activity";
 import { ApiKeys } from "./api-keys";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
+import { Databases } from "./databases";
 import { DatasetImports } from "./dataset-imports";
 import { FailedRuns } from "./failed-runs";
 import { GatewayCallRecords } from "./gateway-call-records";
@@ -65,6 +66,7 @@ export const CORE_SECTION_BODY: SettingsSectionBodies<CoreSettingsSection> = {
     </>
   ),
   repositories: () => <Repositories />,
+  databases: () => <Databases />,
   "task-orgs": () => <TaskOrgs />,
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,

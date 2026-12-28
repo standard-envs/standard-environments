@@ -756,8 +756,11 @@ owner-only `source_id` visibility. A lane with no row in `workflow_lane_reposito
 [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)): one row for the workflow, whose
 `lane` is empty, and one for each lane that has its own. The password is in the vault and
 the row holds its place there. The owner can read, save and remove these connections via
-`/refinement/workflows/{id}/database` even while the refinement service is unconfigured;
-shared readers see only whether a connection exists. `close_trace_folder` deletes these rows
+`/refinement/workflows/{id}/database`, and list all connections across workflows they own
+via `GET /refinement/databases` (for `Settings → Databases`, STA-1778, owner-only with
+active owned Tailscale key labels and no passwords, excluding shared and other users'
+workflows even for admins), even while the refinement service is unconfigured;
+shared readers of a workflow see only whether a connection exists. `close_trace_folder` deletes these rows
 when the workflow is deleted, 30 days before its other rows, and hands their passwords to the cleanup.
 
 The app passes on what the refinement service knows (STA-1380,

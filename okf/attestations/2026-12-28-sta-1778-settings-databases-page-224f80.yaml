@@ -1,0 +1,63 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent3/sta-1778-settings-databases-page"
+  at: "2026-12-28T17:40:38.324997Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs in adr-0092 (lines 450-470), trace-data (lines 753-770), rest-inventory (lines 170-192) and docs-authoring (lines 75-90) against workflow_databases.py, routers/refinement.py, refinement-client.ts, databases.tsx, settings-sections.ts, docs-targets.ts and docs_seed/credentials.json. Rest of each note was not reread."
+  details: "Document GET /refinement/databases, Settings -> Databases tab, REST inventory entry, and settings-databases guide binding (STA-1778)."
+- note: "okf/architectures/trace-data.md"
+  by: "agent3/sta-1778-settings-databases-page"
+  at: "2026-12-28T17:40:38.324997Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs in adr-0092 (lines 450-470), trace-data (lines 753-770), rest-inventory (lines 170-192) and docs-authoring (lines 75-90) against workflow_databases.py, routers/refinement.py, refinement-client.ts, databases.tsx, settings-sections.ts, docs-targets.ts and docs_seed/credentials.json. Rest of each note was not reread."
+  details: "Document GET /refinement/databases, Settings -> Databases tab, REST inventory entry, and settings-databases guide binding (STA-1778)."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent3/sta-1778-settings-databases-page"
+  at: "2026-12-28T17:40:38.324997Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs in adr-0092 (lines 450-470), trace-data (lines 753-770), rest-inventory (lines 170-192) and docs-authoring (lines 75-90) against workflow_databases.py, routers/refinement.py, refinement-client.ts, databases.tsx, settings-sections.ts, docs-targets.ts and docs_seed/credentials.json. Rest of each note was not reread."
+  details: "Document GET /refinement/databases, Settings -> Databases tab, REST inventory entry, and settings-databases guide binding (STA-1778)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-1778-settings-databases-page"
+  at: "2026-12-28T17:40:38.324997Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraphs in adr-0092 (lines 450-470), trace-data (lines 753-770), rest-inventory (lines 170-192) and docs-authoring (lines 75-90) against workflow_databases.py, routers/refinement.py, refinement-client.ts, databases.tsx, settings-sections.ts, docs-targets.ts and docs_seed/credentials.json. Rest of each note was not reread."
+  details: "Document GET /refinement/databases, Settings -> Databases tab, REST inventory entry, and settings-databases guide binding (STA-1778)."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "agent3/sta-1778-settings-databases-page"
+  at: "2026-12-28T17:40:40.410137Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by impact check because llms.txt, settings-sections.ts, settings-surface.tsx or docs-targets.ts changed. Searched each note for databases, settings-databases, CORE_SETTINGS_SECTIONS, SETTINGS_SECTIONS, section=databases and workflow_databases: 0 matches in adr-0033, main-vm, adr-0072 and docs-rendering; 1 match in task-qa.md:1694 (read lines 1688-1702, about isolated local dev databases, unrelated). Rest of each note was not read."
+  details: "No prose in these notes describes Settings -> Databases."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent3/sta-1778-settings-databases-page"
+  at: "2026-12-28T17:40:40.410137Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by impact check because llms.txt, settings-sections.ts, settings-surface.tsx or docs-targets.ts changed. Searched each note for databases, settings-databases, CORE_SETTINGS_SECTIONS, SETTINGS_SECTIONS, section=databases and workflow_databases: 0 matches in adr-0033, main-vm, adr-0072 and docs-rendering; 1 match in task-qa.md:1694 (read lines 1688-1702, about isolated local dev databases, unrelated). Rest of each note was not read."
+  details: "No prose in these notes describes Settings -> Databases."
+- note: "okf/architectures/task-qa.md"
+  by: "agent3/sta-1778-settings-databases-page"
+  at: "2026-12-28T17:40:40.410137Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by impact check because llms.txt, settings-sections.ts, settings-surface.tsx or docs-targets.ts changed. Searched each note for databases, settings-databases, CORE_SETTINGS_SECTIONS, SETTINGS_SECTIONS, section=databases and workflow_databases: 0 matches in adr-0033, main-vm, adr-0072 and docs-rendering; 1 match in task-qa.md:1694 (read lines 1688-1702, about isolated local dev databases, unrelated). Rest of each note was not read."
+  details: "No prose in these notes describes Settings -> Databases."
+- note: "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  by: "agent3/sta-1778-settings-databases-page"
+  at: "2026-12-28T17:40:40.410137Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by impact check because llms.txt, settings-sections.ts, settings-surface.tsx or docs-targets.ts changed. Searched each note for databases, settings-databases, CORE_SETTINGS_SECTIONS, SETTINGS_SECTIONS, section=databases and workflow_databases: 0 matches in adr-0033, main-vm, adr-0072 and docs-rendering; 1 match in task-qa.md:1694 (read lines 1688-1702, about isolated local dev databases, unrelated). Rest of each note was not read."
+  details: "No prose in these notes describes Settings -> Databases."
+- note: "okf/architectures/docs-rendering.md"
+  by: "agent3/sta-1778-settings-databases-page"
+  at: "2026-12-28T17:40:40.410137Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by impact check because llms.txt, settings-sections.ts, settings-surface.tsx or docs-targets.ts changed. Searched each note for databases, settings-databases, CORE_SETTINGS_SECTIONS, SETTINGS_SECTIONS, section=databases and workflow_databases: 0 matches in adr-0033, main-vm, adr-0072 and docs-rendering; 1 match in task-qa.md:1694 (read lines 1688-1702, about isolated local dev databases, unrelated). Rest of each note was not read."
+  details: "No prose in these notes describes Settings -> Databases."

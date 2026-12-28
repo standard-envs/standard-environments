@@ -56,6 +56,7 @@ const TARGETS = [
   { key: "settings-repositories", label: "Settings: Repositories", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "settings-repositories" },
   { key: "settings-repositories-connect", label: "Settings: Connect GitHub", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "settings-repositories" },
   { key: "settings-repositories-import", label: "Settings: Import evals", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "settings-repositories" },
+  { key: "settings-databases", label: "Settings: Databases", href: "/settings?section=databases", hostPaths: ["/settings"], slug: "credentials" },
   // The section id fixes these keys (settings-surface.tsx) and the Task orgs rename freed them, so no row can keep the old meaning.
   // The published Task orgs guide holds them until Update and publish, which rebinds both guides in one step.
   // Review (STA-1061), shown invalid: the filter below drops a row whose tab this build lacks; the guides stay for builds that show it.

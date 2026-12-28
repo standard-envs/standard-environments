@@ -421,6 +421,8 @@ def test_the_api_reference_names_no_service_the_database_routes_need() -> None:
     for operation in paths[f"{one}/database"].values():
         assert "503" not in operation["responses"]
         assert operation["responses"]["404"]["description"] == "Workflow not found"
+    listed = paths["/refinement/databases"]["get"]["responses"]
+    assert "404" not in listed and "503" not in listed
     gated = paths[f"{one}/settings"]["get"]["responses"]
     assert "not set up" in gated["404"]["description"] and "503" in gated
 
@@ -1049,3 +1051,104 @@ async def test_saving_database_for_deleting_lane_returns_409_before_connecting(
         {"detail": LANE_DELETING},
         False,
     )
+
+
+async def test_list_owned_workflow_databases_isolates_owner_and_omits_secrets(
+    world,
+) -> None:
+    """GET /refinement/databases lists only owned workflow connections while off,
+    omits secrets, isolates admins, and resolves only active owned Tailscale labels."""
+    revoked_network = UUID(int=73)
+    stranger_workflow = UUID(int=903)
+    deleted_workflow = UUID(int=904)
+    app_workflow = UUID(int=905)
+
+    await world.network(NETWORK, user=OWNER)
+    revoked_ref = await world.vault.put(NETWORK_KEY)
+    world.store.rows.extend(
+        [
+            UserTailnet(
+                tailnet_id=revoked_network,
+                user_id=OWNER,
+                label="old-mac",
+                secret_ref=revoked_ref,
+                saved_at=NOW,
+                revoked_at=NOW,
+            ),
+            TraceFolder(
+                folder_id=stranger_workflow, owner_id=STRANGER, name="stranger-wf"
+            ),
+            TraceFolderShare(folder_id=stranger_workflow, user_id=OWNER),
+            TraceFolder(
+                folder_id=deleted_workflow,
+                owner_id=None,
+                former_owner_id=OWNER,
+                name="deleted-wf",
+            ),
+            TraceFolder(
+                folder_id=app_workflow,
+                owner_id=None,
+                keeps_refinement=True,
+                name="app-wf",
+            ),
+        ]
+    )
+    await world.network(OTHER_NETWORK, user=STRANGER)
+
+    # Save out of order to prove ordering by (workflow_name, workflow_id, lane).
+    await world.keep(WORKFLOW, lane="mac", host=PRIVATE["host"], tailnet_id=NETWORK)
+    await world.keep(
+        SECOND_WORKFLOW, lane="", host="b.tail1234.ts.net", tailnet_id=revoked_network
+    )
+    await world.keep(WORKFLOW, lane="", host="db.example.com")
+    await world.keep(
+        stranger_workflow,
+        lane="",
+        host="other.tail1234.ts.net",
+        tailnet_id=OTHER_NETWORK,
+    )
+    await world.keep(deleted_workflow, lane="", host="gone.example.com")
+    await world.keep(app_workflow, lane="", host="app.example.com")
+
+    async def get_all(who: str, role: Role = Role.CONTRIBUTOR) -> httpx.Response:
+        """Call GET /refinement/databases with refinement unconfigured."""
+        served = FastAPI()
+        served.include_router(refinement.database_router)
+        config = ApiSettings(_env_file=None, refinement_service_url="")  # type: ignore[call-arg]
+        served.dependency_overrides |= {
+            deps.get_current_user: lambda: Principal(user_id=who, role=role),
+            deps.get_session: lambda: world.store,
+            deps.get_api_config: lambda: config,
+        }
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=served), base_url="http://test"
+        ) as client:
+            return await client.get("/refinement/databases")
+
+    owner_resp = await get_all(OWNER)
+    assert owner_resp.status_code == 200
+    owner_rows = owner_resp.json()
+    assert [
+        (r["workflow_id"], r["workflow_name"], r["lane"], r["host"], r["tailnet_label"])
+        for r in owner_rows
+    ] == [
+        (str(WORKFLOW), "a", "", "db.example.com", None),
+        (str(WORKFLOW), "a", "mac", PRIVATE["host"], "lab"),
+        (str(SECOND_WORKFLOW), "b", "", "b.tail1234.ts.net", None),
+    ]
+    for row in owner_rows:
+        assert "password" not in row
+        assert "secret_ref" not in row
+        assert PASSWORD not in json.dumps(row)
+
+    # Admin calling GET /refinement/databases sees only their own workflows.
+    admin_resp = await get_all(STRANGER, role=Role.ADMIN)
+    assert admin_resp.status_code == 200
+    assert [
+        (r["workflow_id"], r["workflow_name"], r["lane"], r["tailnet_label"])
+        for r in admin_resp.json()
+    ] == [(str(stranger_workflow), "stranger-wf", "", "lab")]
+
+    # Account with no owned databases receives an empty list.
+    empty_resp = await get_all("nobody-user")
+    assert (empty_resp.status_code, empty_resp.json()) == (200, [])

@@ -106,11 +106,11 @@ it("places extensions before a core tab in registration order and appends unposi
 
 it("keeps the remaining Settings order while core works without optional panels", () => {
   expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([
-    "profile", "credentials", "api-keys", "repositories",
+    "profile", "credentials", "api-keys", "repositories", "databases",
     "task-orgs", "dataset-imports", "failed-runs", "plugins", "activity",
   ]);
   expect(composeSettingsSections([]).map((section) => section.id)).toEqual([
-    "profile", "credentials", "api-keys", "repositories", "task-orgs",
+    "profile", "credentials", "api-keys", "repositories", "databases", "task-orgs",
     "dataset-imports", "failed-runs", "plugins", "activity",
   ]);
 });

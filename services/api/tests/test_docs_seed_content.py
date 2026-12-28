@@ -2018,3 +2018,31 @@ def test_start_sheet_guides_document_task_secret_lineage_admission():
     assert "HF_TOKEN" in keys_text
     assert "unreviewed" in keys_text
     assert "private fork" in keys_text
+
+
+def test_settings_guide_documents_databases_section():
+    """The Settings guide describes Settings -> Databases and binds its target."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "credentials")
+    targets = {t["key"]: t["block_id"] for t in guide.get("targets", [])}
+    assert targets["settings-databases"] == "credentials-databases"
+
+    table_rows = _block("credentials", "credentials-table")["content"]["rows"]
+    assert any(
+        _inline(row["cells"][0]["content"]) == "Databases" for row in table_rows[1:]
+    )
+
+    body = (
+        _inline(_block("credentials", "credentials-databases-p")["content"])
+        + " "
+        + _inline(_block("credentials", "credentials-databases-sync")["content"])
+    )
+    assert "—" not in body
+    for phrase in (
+        "Connect a database",
+        "Tailscale keys",
+        "Settings → Credentials",
+        "Loop settings → Database",
+        "Passwords are stored encrypted and never returned",
+        "even for admins",
+    ):
+        assert phrase in body, phrase

@@ -136,6 +136,10 @@ Task QA is admin-only until an admin opens it to everyone.
 
 The built-in agent plugins are SE Analyze, Task QA, the benchmark builder and skill refinement. Each runs on the harness, model and credential you pick in **Settings → Plugins**. For each plugin, an admin decides whether everyone can launch it, only admins, or nobody.
 
+### Databases
+
+**Settings → Databases** lists, connects, updates and removes saved Postgres connections for workflows you own and their lanes (using public TLS or a saved Tailscale key from **Settings → Credentials**), keeping in sync with **Loop settings → Database**. Passwords are stored encrypted and never shown again.
+
 ### MCP servers
 
 **MCP** is a catalog of Model Context Protocol servers. Search across names, groups, descriptions and tool names, browse a server's source, and copy a ready `[[environment.mcp_servers]]` snippet into a task's `task.toml` to give the agent that server. Signed-in users can download the archive or individual raw files from the app.

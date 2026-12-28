@@ -242,6 +242,7 @@
     {"method":"GET","path":"/refinement-sessions","tag":"refinement-sessions","summary":"Read Refinement Sessions","kind":"page-read","files":["src/data/refinement-sessions-client.ts"]},
     {"method":"PUT","path":"/refinement-sessions","tag":"refinement-sessions","summary":"Turn Refinement Sessions","kind":"write","files":["src/data/refinement-sessions-client.ts"]},
     {"method":"GET","path":"/refinement-sessions/runs/{run_id}/archive","tag":"refinement-sessions","summary":"Download one collected run, as one .zip","kind":"file-or-stream","files":["src/data/refinement-sessions-client.ts"]},
+    {"method":"GET","path":"/refinement/databases","tag":"refinement","summary":"List all team database connections saved for workflows the caller owns","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/evals","tag":"refinement","summary":"The caller's evals, newest first","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/evals/{eval_id}","tag":"refinement","summary":"One of the caller's evals with its tasks and gate rounds","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/evals/{eval_id}/cancel","tag":"refinement","summary":"Cancel one of the caller's evals","kind":"write","files":["src/data/refinement-client.ts"]},
