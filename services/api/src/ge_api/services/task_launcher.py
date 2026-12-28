@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import tomllib
-from collections.abc import Sequence
 
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,7 +18,7 @@ from ge_api.services.run_groups import RunGroupRefused, select_tasks
 from ge_api.services.sandbox import GCPBATCH
 from ge_api.services.start_env import START_SH_PATH
 from ge_api.services.task_storage import task_storage_reachable
-from ge_cli_core.repo_manifest import task_launcher
+from ge_cli_core.repo_manifest import PACKAGE_TAG, task_launcher
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.bundle import LegacyTarballBundle, read_bundle_files
 from ge_core.ports.identity import Principal
@@ -77,9 +75,12 @@ async def group_as_its_tasks_run(
         return body
     selection = await select_tasks(session, principal, body, for_share=False)
     tasks = [selected.task for selected in selection.tasks]
-    packages: Sequence[bool] = await asyncio.gather(
-        *(_runs_its_package(storage, task.archive_digest) for task in tasks)
-    )
+    # Indexing tags every version that can, so a large benchmark opens none of the rest.
+    packages = [
+        not {TEAM_HARNESS, PACKAGE_TAG}.isdisjoint(task.tags)
+        and await _runs_its_package(storage, task.archive_digest)
+        for task in tasks
+    ]
     if not any(packages):
         return body
     if not all(packages):

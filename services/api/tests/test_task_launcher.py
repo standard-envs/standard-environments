@@ -86,7 +86,12 @@ async def _group(
     """Launch one benchmark group over a team task per *own*."""
     _stored(monkeypatch, *((TEAM, runs) for runs in own))
     tasks = [
-        SimpleNamespace(task_id=uuid4(), name=f"t{i}", archive_digest=f"sha256:{i}")
+        SimpleNamespace(
+            task_id=uuid4(),
+            name=f"t{i}",
+            archive_digest=f"sha256:{i}",
+            tags=["team-harness"],
+        )
         for i in range(len(own))
     ]
     chosen = SimpleNamespace(tasks=[SimpleNamespace(task=task) for task in tasks])
@@ -128,4 +133,21 @@ async def test_an_ordinary_agent_launch_reads_no_files(
     """Only a launch that asks for the task's own team is looked up."""
     _, body = await _group(monkeypatch, {"agents": ["codex"]}, True)
     assert body.run.start_sh is None
+    task_launcher.read_bundle_files.assert_not_called()
+
+
+async def test_only_versions_tagged_as_packages_are_opened(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A whole benchmark of ordinary tasks costs no storage read."""
+    _stored(monkeypatch)
+    ordinary = SimpleNamespace(archive_digest="sha256:a", name="t", tags=["python"])
+    chosen = SimpleNamespace(tasks=[SimpleNamespace(task=ordinary)] * 3)
+    monkeypatch.setattr(task_launcher, "select_tasks", AsyncMock(return_value=chosen))
+    run = SimpleNamespace(team_lineup=None, agents=["team-harness"], start_sh=None)
+    body: Any = SimpleNamespace(run=run)
+    sent = await task_launcher.group_as_its_tasks_run(
+        AsyncMock(), AsyncMock(), AsyncMock(), body
+    )
+    assert sent is body
     task_launcher.read_bundle_files.assert_not_called()
