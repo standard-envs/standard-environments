@@ -655,3 +655,15 @@ it("shows unconfirmed PR wording on a master while keeping recorded PR labels", 
   await userEvent.click(within(shown).getByRole("button", { name: "Plan the master again…" }));
   expect(shown).toHaveTextContent("It already has a pull request");
 });
+
+it("shows a read-only waiting status to shared readers when every lane is in and waits for manual start", async () => {
+  show({
+    actions: [],
+    group: group({ done: [member("billing", "r1")], waits_for_button: true }),
+    lanes: [lane("billing")],
+  });
+  const shown = await card();
+  expect(shown).toHaveTextContent("Master of group 3 · every lane is in, waiting to start.");
+  expect(shown).not.toHaveTextContent("press Plan the master now");
+  expect(within(shown).queryByRole("button")).toBeNull();
+});

@@ -100,17 +100,14 @@ function FallbackMasterRow({ workflowId, userId, owned, round, named, linked, ha
   linked: boolean;
   hasReplan: boolean;
 }) {
-  const plan = round.stages.find((stage) => stage.label === "plan");
   return (
     <div className="space-y-1 py-1.5">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px]">
         <span className="font-medium">{roundName(round)}</span>
         <RoundChip status={round.status} />
-        {plan && plan.status !== "waiting" ? (
-          <Link className="ml-auto text-accent underline" prefetch={false} href={workflowRoundHref(workflowId, round.id)}>
-            Open
-          </Link>
-        ) : null}
+        <Link className="ml-auto text-accent underline" prefetch={false} href={workflowRoundHref(workflowId, round.id)}>
+          Open
+        </Link>
       </div>
       {round.failure ? <p className="text-[11px] text-err">{reasonText(round.failure, linked)}</p> : null}
       <MasterRowExtras workflowId={workflowId} userId={userId} owned={owned} round={round} named={named} hasReplan={hasReplan} />

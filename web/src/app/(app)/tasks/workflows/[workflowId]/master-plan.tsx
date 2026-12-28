@@ -209,8 +209,12 @@ export function MasterStatus({ owned, workflow, group, lanes, rounds, named }: {
           Master of group {group.number} · no grouped lane is on{canPlanNow ? "; press Plan the master now." : "."}
         </p>
       );
-    } else if (group.waitsForButton && canPlanNow) {
-      statusLine = <p className="text-[11px] text-muted">Master of group {group.number} · every lane is in, press Plan the master now.</p>;
+    } else if (group.waitsForButton) {
+      statusLine = (
+        <p className="text-[11px] text-muted">
+          Master of group {group.number} · every lane is in, {canPlanNow ? "press Plan the master now." : "waiting to start."}
+        </p>
+      );
     } else if (!group.waitsForButton && workflow.masterDue) {
       statusLine = <p className="text-[11px] text-muted">Master of group {group.number} · every lane is in, starting shortly.</p>;
     }
@@ -222,10 +226,14 @@ export function MasterStatus({ owned, workflow, group, lanes, rounds, named }: {
         </p>
       );
     } else if (waitingCount > 0) {
+      let waitSuffix = ".";
+      if (group.waitsForButton) {
+        waitSuffix = canPlanNow ? ", then Plan the master now." : ", then waits to start.";
+      }
       statusLine = (
         <p className="text-[11px] text-muted">
           Master of group {group.number} · waits on {counted(waitingCount, "lane")}
-          {group.waitsForButton ? ", then Plan the master now." : "."}
+          {waitSuffix}
         </p>
       );
     } else {

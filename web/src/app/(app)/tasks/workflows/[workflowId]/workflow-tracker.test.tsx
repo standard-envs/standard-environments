@@ -649,3 +649,32 @@ it("shows a newer untracked master inline as the featured fallback even when an 
   expect(card.getByText("1 earlier master")).toBeVisible();
   expect(card.getByText("Master of group 1").closest("details")).not.toBeNull();
 });
+
+it("keeps the Open link available on a fallback master row while its plan stage is waiting", async () => {
+  const { Wrapper, response } = setup();
+  const base = pickerDetail(["lane-round"]);
+  const masterBase = base.rounds.find((r) => r.id === "master.2")!;
+  response.body = {
+    ...base,
+    rounds: [
+      base.rounds[0],
+      {
+        ...masterBase,
+        id: "master.starting",
+        group: 3,
+        status: "starting",
+        created_at: "2026-11-01T11:00:00Z",
+        stages: [{ label: "plan", position: 1, status: "waiting", started_at: null, ended_at: null }],
+      },
+    ],
+    tracker: [base.tracker[0]],
+  };
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+
+  const card = within(await screen.findByRole("region", { name: "Master & rounds" }));
+  expect(card.getByText("Master of group 3")).toBeVisible();
+  expect(card.getByText("Round starting")).toBeVisible();
+  expect(
+    card.getAllByRole("link", { name: "Open" }).some((link) => link.getAttribute("href") === `/tasks/workflows/${WF}/rounds/master.starting`),
+  ).toBe(true);
+});
