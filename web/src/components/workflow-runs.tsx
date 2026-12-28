@@ -24,10 +24,17 @@ import type { WorkflowRefinement } from "./workflow-refinement";
 const PAGE_LIMIT = 50;
 
 /** A workflow's runs a page at a time; passing *lane* filters level 3, and owned queries keep `gateway_calls`. */
-export function useRunPages(workflowId: string, userId: string, owned: boolean, lane?: string) {
+export function useRunPages(
+  workflowId: string,
+  userId: string,
+  owned: boolean,
+  lane?: string,
+  enabled = true,
+) {
   const key = workflowKeys.runs(userId, workflowId, lane);
   const list = useInfiniteQuery({
     queryKey: key,
+    enabled,
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam, signal }) => ({
       runs: await (lane === undefined
@@ -38,13 +45,12 @@ export function useRunPages(workflowId: string, userId: string, owned: boolean, 
     getNextPageParam: (page) =>
       page.runs.length === PAGE_LIMIT ? page.runs[page.runs.length - 1]?.run_id : undefined,
   });
-  useLiveSubjects(
-    [
-      liveSubject.traceFolder(workflowId),
-      owned ? liveSubject.gatewayCalls(userId) : null,
-    ],
-    key,
-  );
+  const subjects: (string | null)[] = [];
+  if (enabled) {
+    subjects.push(liveSubject.traceFolder(workflowId));
+    if (owned) subjects.push(liveSubject.gatewayCalls(userId));
+  }
+  useLiveSubjects(subjects, key);
   return list;
 }
 

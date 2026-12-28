@@ -54,3 +54,10 @@
   status: pass
   method: "Read edited okf/architectures/trace-data.md lines 1002-1010 against web/src/components/workflow-lane-delete.tsx:205-260, web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx:1-247, web/src/app/(app)/tasks/workflows/[workflowId]/workflow-page-run.tsx:25-100, web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.tsx:80-235, and web/src/components/workflow-runs.tsx:235-305; other sections not re-read."
   details: "Documented scoped evalFormPrefix removal + invalidation and disabling mounted level-3 lane settings and run actions while deletion runs."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1760-delete-lane-ui"
+  at: "2026-12-28T07:13:59.780201Z"
+  kind: reread
+  status: pass
+  method: "Read edited okf/architectures/trace-data.md lines 1002-1010 against web/src/components/workflow-lane-delete.tsx:215-260, web/src/components/workflow-runs.tsx:25-60, and web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx:195-215; other sections not re-read."
+  details: "Documented unconditional refinementKeys.workflow pruning in dropDeletedLaneCaches with useRunPages paused via enabled: !disabled on level 3."

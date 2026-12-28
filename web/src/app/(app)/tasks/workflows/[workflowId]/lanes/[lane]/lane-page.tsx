@@ -200,7 +200,7 @@ function LaneRunList({
   records: WorkflowRecords | null;
   disabled: boolean;
 }) {
-  const list = useRunPages(workflowId, userId, owned, lane);
+  const list = useRunPages(workflowId, userId, owned, lane, !disabled);
   const retry = () => void list.refetch();
   if (!list.data) {
     return list.isError ? (

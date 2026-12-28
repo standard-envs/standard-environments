@@ -1387,7 +1387,10 @@ it("passes exact escaped lane scope to Loop settings on level 3 with no workflow
 });
 
 it("lets the owner delete the lane from its header and returns to the workflow", async () => {
-  const made = service(doc(refinedBy("building")));
+  const made = service(doc({
+    lanes: [laneRecord("control-plane"), laneRecord("ios")],
+    ...refinedBy("building"),
+  }));
   const { fetchRuns, client } = setup({ setUp: true, linked: true });
   const wfWideRunsKey = runsApi.workflowKeys.runs(USER, WF);
   const otherRun = makeLaneRun("r-other", "other-nightly", { lane: "ios" });
@@ -1429,6 +1432,10 @@ it("lets the owner delete the lane from its header and returns to the workflow",
   expect(client.getQueryData(runsApi.workflowKeys.runs(USER, WF, "control-plane"))).toBeUndefined();
   expect(client.getQueryData<{ pages: { runs: { run_id: string }[] }[] }>(wfWideRunsKey)?.pages[0]?.runs.map((r) => r.run_id)).toEqual(["r-other"]);
   expect(client.getQueryState(wfWideRunsKey)?.isInvalidated).toBe(true);
+  const prunedWorkflow = client.getQueryData<{ lanes: { name: string }[]; runs: { lane: string }[] | null; rounds: { lane: string | null }[] | null }>(refinementKeys.workflow(USER, WF));
+  expect(prunedWorkflow?.lanes.map((each) => each.name)).toEqual(["ios"]);
+  expect(prunedWorkflow?.runs).toEqual([]);
+  expect(prunedWorkflow?.rounds).toEqual([]);
   expect(client.getQueryData<{ is_set: boolean; connections: unknown[] }>(dbKey)).toEqual({ is_set: false, connections: [] });
   expect(client.getQueryData(deletedSettingsKey)).toBeUndefined();
   expect(client.getQueryData(deletedCredsKey)).toBeUndefined();

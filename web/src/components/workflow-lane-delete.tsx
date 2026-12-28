@@ -218,7 +218,17 @@ export async function dropDeletedLaneCaches(
     predicate: (query) => typeof query.queryKey[3] === "string" && deletedRoundIds.has(query.queryKey[3]),
   });
 
-  // Skip mounted lane-page ancestor updates while redirecting so child lane hooks do not refetch.
+  queryClient.setQueryData<WorkflowRecords>(refinementKeys.workflow(userId, workflowId), (records) =>
+    records && {
+      ...records,
+      lanes: records.lanes.filter((lane) => lane.name !== name),
+      runs: records.runs?.filter((run) => run.lane !== name) ?? null,
+      rounds: records.rounds?.filter((round) => round.lane !== name) ?? null,
+      tracker: records.tracker?.filter((entry) => !deletedRoundIds.has(entry.round)) ?? null,
+    },
+  );
+
+  // Skip mounted folder updates while redirecting so LoopSettingsCard does not refetch removed lane keys.
   if (refetchType !== "none") {
     queryClient.setQueryData<TraceFolderDetail>(traceKeys.folder(userId, workflowId), (folder) => {
       const links = folder?.refinement?.lane_repositories;
@@ -227,15 +237,6 @@ export async function dropDeletedLaneCaches(
       next.delete(name);
       return { ...folder, refinement: { ...folder.refinement, lane_repositories: next } };
     });
-    queryClient.setQueryData<WorkflowRecords>(refinementKeys.workflow(userId, workflowId), (records) =>
-      records && {
-        ...records,
-        lanes: records.lanes.filter((lane) => lane.name !== name),
-        runs: records.runs?.filter((run) => run.lane !== name) ?? null,
-        rounds: records.rounds?.filter((round) => round.lane !== name) ?? null,
-        tracker: records.tracker?.filter((entry) => !deletedRoundIds.has(entry.round)) ?? null,
-      },
-    );
   }
 
   const invalidation = refetchType === undefined ? {} : { refetchType };
