@@ -79,11 +79,27 @@ each version. `se.toml` only says how a repository is imported.
 The API decides, so no page, client or saved request can pick the wrong launcher.
 `POST /jobs` and `POST /run-groups` turn a request for the version's own team into its
 `start_sh` run, with its picks and default arguments (`services/task_launcher.py`). A request
-that already names `start_sh` is unchanged. A group that mixes `package` tasks with others is
+that already names `start_sh` is unchanged, whatever the key says. Run again and Retry repeat
+the launch they were given. Campaigns and comparisons take no team. A group that mixes `package` tasks with others is
 refused, naming the tasks to launch apart. The pages have no option to switch: they show the
 `start.sh` form when `GET /tasks/{id}/start-env` answers, which it does only for `package`.
 The contributor rule stands, and anyone else gets its reason. `se task team-run` follows the
-same rule, but cannot yet fill the names of a package's `.env`.
+same rule.
+
+### The site fills what it already knows (2026-12-28, STA-1736)
+
+A package's `.env.example` is written for its author's own machine, so listing every line of it
+asked again for logins and models the pickers above had just taken. The form now asks only for a
+name that has a live line and that nothing else fills.
+
+- **The team's proxy.** `LANE_PROXY` and `LANE_PROXY_KEY` take the launcher's own saved CLI proxy:
+  a default one, else the newest (`team_proxy_env`, `services/start_env.py`). It happens in
+  `resolve_start_sh_launch`, so the pages, `se task team-run`, groups and the API all get it. A
+  launch that gives either name keeps what it gave. No name that starts with `LANE_PROXY` is
+  asked for, saved proxy or not.
+- **Commented names** have no row. **Advanced** can still add one by hand.
+- **Not covered.** The two Rex evals need a proxy for Open Code Review even when every agent has a
+  key of its own, so a person with no saved proxy cannot run them yet.
 
 After contributor and sandbox admission, `resolve_start_sh_launch` resolves any
 named lineup picks and the final grading placement before the job is written.

@@ -55,6 +55,9 @@ async def job_as_its_task_runs(
 ) -> JobSubmitRequest:
     """A team launch of a version that starts its own agents, as the start.sh run it is;
     any other as sent. Raises `ValueError` for a field start.sh never sees."""
+    # Review findings shown invalid: one who did not add the version is refused with
+    # that reason, never given another team instead, and so is a version that names
+    # `package` but holds no start.sh. A request naming `start_sh` asks for that script.
     if not await _runs_its_package(storage, archive_digest):
         return body
     sent = body.model_dump(exclude_unset=True)

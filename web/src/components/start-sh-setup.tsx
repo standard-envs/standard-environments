@@ -80,16 +80,16 @@ export function StartShSetup({ taskId, contributorId, devUserId, team, verifierM
   </>;
 }
 
-/** One row per name of the package's `.env` the panel does not fill; a name left empty is not written. */
+/** One row per name the package's `.env.example` leaves open, less what the panel fills; a name left empty is not
+ *  written. A commented name is the package's own default, so it has a row only once it is added by hand. */
 function StartEnvForm({ offer, names, onNames, args, onArgs, panel, start, disabled, refusal: blocked }: {
   offer: StartEnvOptions; names: Names; onNames: (names: Names) => void;
   args: ArgsState; onArgs: (args: ArgsState) => void; panel?: Panel;
 } & Launch) {
   const note = useId();
   const { picks, added, draft } = names;
-  const declared = offer.names.filter(({ name }) => !panel?.names.has(name) && !added.includes(name));
-  const live = [...declared.filter((row) => !row.optional).map((row) => row.name), ...added];
-  const optional = declared.filter((row) => row.optional).map((row) => row.name);
+  const declared = offer.names.filter(({ name, optional }) => !optional && !panel?.names.has(name) && !added.includes(name));
+  const live = [...declared.map((row) => row.name), ...added];
   const refusal = blocked ?? panel?.refusal;
   const canAdd = /^[A-Za-z_][A-Za-z0-9_]*$/.test(draft) && !live.includes(draft);
   /** The saved login picked for *name*, if the person still has it. */
@@ -119,7 +119,7 @@ function StartEnvForm({ offer, names, onNames, args, onArgs, panel, start, disab
   function run() {
     // No prototype, so the name `__proto__` is sent like any other.
     const startEnv: StartEnv = Object.create(null);
-    for (const name of [...live, ...optional]) {
+    for (const name of live) {
       const login = loginOf(name);
       const value = picks[name]?.value;
       if (login) startEnv[name] = { credential: login.credential_id, part: login.part };
@@ -154,43 +154,47 @@ function StartEnvForm({ offer, names, onNames, args, onArgs, panel, start, disab
     </div>;
   }
 
+  // Review finding (an unasked caveat, UI rule 2) shown invalid: this wording was asked for.
+  const warning = <p id={note} className="text-warn">
+    Plain values and arguments are saved with the run and visible to anyone who can open it. Pick a saved login for a key.
+  </p>;
+
   return <section aria-label="start.sh setup" className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 text-xs">
     <div className="mx-auto grid max-w-[560px] gap-3">
-      {/* Review finding (an unasked caveat, UI rule 2) shown invalid: this wording was asked for. */}
-      <p id={note} className="text-warn">
-        Plain values and arguments are saved with the run and visible to anyone who can open it. Pick a saved login for a key.
-      </p>
+      {live.length > 0 && warning}
       {live.map(row)}
-      {optional.length > 0 && <details>
-        <summary className="cursor-pointer text-muted">Optional names ({optional.length})</summary>
-        <div className="mt-2 grid gap-3">{optional.map(row)}</div>
-      </details>}
-      <div className="flex gap-2">
-        <input aria-label="Add a name" placeholder="ANOTHER_NAME" className="input min-w-0 flex-1 font-mono"
-          value={draft} onChange={(event) => onNames({ ...names, draft: event.target.value.trim() })} />
-        <Button type="button" disabled={!canAdd} onClick={() => onNames({ picks, added: [...added, draft], draft: "" })}>Add</Button>
-      </div>
-      <div className="grid gap-2 border-t border-border pt-3">
-        <label className="flex items-center gap-2 text-xs text-text">
-          <input type="checkbox" checked={args.exact} onChange={(event) => onArgs({ ...args, exact: event.target.checked })} />
-          Pass exact arguments
-        </label>
-        {args.exact && <div className="grid gap-2">
-          <p className="text-muted">
-            {`start.sh receives ${args.items.length} ${args.items.length === 1 ? "argument" : "arguments"}. The platform adds no flags. The script grades the run.`}
-          </p>
-          {args.items.map((item, index) => <div key={item.id} className="flex items-start gap-2">
-            <textarea rows={1} aria-label={`Argument ${index + 1}`} aria-describedby={note} autoComplete="off"
-              className="input min-w-0 flex-1 resize-y font-mono" value={item.value}
-              onChange={(event) => editArg(item.id, event.target.value)} />
-            <Button type="button" size="sm" aria-label={`Remove argument ${index + 1}`}
-              onClick={() => removeArg(item.id)}>Remove</Button>
-          </div>)}
-          <div>
-            <Button type="button" size="sm" onClick={addArg}>Add argument</Button>
+      <details>
+        <summary className="cursor-pointer text-muted">Advanced</summary>
+        <div className="mt-2 grid gap-3">
+          {!live.length && warning}
+          <div className="flex gap-2">
+            <input aria-label="Add a name" placeholder="ANOTHER_NAME" className="input min-w-0 flex-1 font-mono"
+              value={draft} onChange={(event) => onNames({ ...names, draft: event.target.value.trim() })} />
+            <Button type="button" disabled={!canAdd} onClick={() => onNames({ picks, added: [...added, draft], draft: "" })}>Add</Button>
           </div>
-        </div>}
-      </div>
+          <div className="grid gap-2 border-t border-border pt-3">
+            <label className="flex items-center gap-2 text-xs text-text">
+              <input type="checkbox" checked={args.exact} onChange={(event) => onArgs({ ...args, exact: event.target.checked })} />
+              Pass exact arguments
+            </label>
+            {args.exact && <div className="grid gap-2">
+              <p className="text-muted">
+                {`start.sh receives ${args.items.length} ${args.items.length === 1 ? "argument" : "arguments"}. The platform adds no flags. The script grades the run.`}
+              </p>
+              {args.items.map((item, index) => <div key={item.id} className="flex items-start gap-2">
+                <textarea rows={1} aria-label={`Argument ${index + 1}`} aria-describedby={note} autoComplete="off"
+                  className="input min-w-0 flex-1 resize-y font-mono" value={item.value}
+                  onChange={(event) => editArg(item.id, event.target.value)} />
+                <Button type="button" size="sm" aria-label={`Remove argument ${index + 1}`}
+                  onClick={() => removeArg(item.id)}>Remove</Button>
+              </div>)}
+              <div>
+                <Button type="button" size="sm" onClick={addArg}>Add argument</Button>
+              </div>
+            </div>}
+          </div>
+        </div>
+      </details>
       {refusal && <p role="status" className="text-warn">{refusal}</p>}
       <Button type="button" variant="primary" disabled={disabled || Boolean(panel?.refusal)} onClick={run}>▸ Run start.sh</Button>
     </div>

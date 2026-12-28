@@ -97,8 +97,10 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
 - **Run the package's start.sh (`/tasks/{id}`, STA-1585)**: `StartShSetup` (`components/start-sh-setup.tsx`) sits over
   Set up a run and the team lineup. It asks `GET /tasks/{id}/start-env` only when the viewer added the version, and
   shows its form when that answers, which it does only for a version launched by its `start.sh` (ADR-0098, STA-1736); a
-  404 leaves the page as it was. There is no option to switch. A team version waits for the answer. The form is a
-  form with one row per `.env` name (a saved login or a typed value, the commented names folded, and an added name), and
+  404 leaves the page as it was. There is no option to switch. A team version waits for the answer. The form has one row
+  (a saved login or a typed value) for each `.env.example` name on a live line that nothing else fills. The team's own
+  proxy names never have one, since the launch takes the saved proxy. A commented name has none until it is added under
+  Advanced, which is closed and also holds Pass exact arguments. While the form shows,
   the header's Run is disabled so it cannot start an agent beside it. A task with a team keeps its one team panel
   (`TeamSetup`) over the form, which takes the place of the team lane and Launch controls.
   Show details, the trial count and Download TOML go too. A task with no team shows the form in place of the agent and lane

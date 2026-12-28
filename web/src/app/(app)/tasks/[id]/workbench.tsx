@@ -250,6 +250,7 @@ export function Workbench({
     start();
   }, [start, taskRunRefusal]);
   // A version that runs its own start.sh is started from its form, so the header's Run cannot start an agent beside it.
+  // While a team's answer is read no agent can be picked, which keeps Run off as well.
   const startEnv = useQuery({ ...startEnvQuery(taskId, identity.userId), enabled: task?.contributorId === identity.userId });
   const runsStartSh = showRunSetup && Boolean(startEnv.data);
   // The run whose open live log has a line, so its reader has a place to keep when the run fails.

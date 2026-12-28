@@ -33,7 +33,8 @@ export function BenchmarkTeamSetup({ tasks, source, children, ...shared }: {
   return <>
     {source && packages.map((task) => <PackageSetup key={`${shared.devUserId}:${task.id}`} task={task} source={source} {...shared} />)}
     {reading && <p className="p-3 text-xs text-muted">Reading team workflows…</p>}
-    {/* The ordinary launcher runs the whole selection, so it stays away from one that holds a package. */}
+    {/* The ordinary launcher runs the whole selection, so it stays away from one that holds a package. Beside a team,
+        `TeamSetup` never mounts it, so a package and a team started here each launch alone. */}
     {teams || (!packages.length && !reading) ? <TeamSetup tasks={rest} source={source} {...shared}>{children}</TeamSetup>
       : rest.length > 0 && packages.length > 0 && <p className="p-3 text-xs text-warn">
         Only the {packages.length} team tasks are included. Select ordinary tasks separately to run them.

@@ -66,9 +66,11 @@ it("shows the package's names in place of the agent and judge pickers", async ()
   expect(screen.getByRole("textbox", { name: "PROXY value" })).toHaveAccessibleDescription(
     "Plain values and arguments are saved with the run and visible to anyone who can open it. Pick a saved login for a key.",
   );
-  const folded = screen.getByText("Optional names (1)").closest("details")!;
-  expect(folded).not.toHaveAttribute("open");
-  expect(within(folded).getByLabelText("SEAT value")).toBeInTheDocument();
+  // A commented name is the package's own default, so it is only ever added by hand.
+  expect(screen.queryByLabelText("SEAT value")).toBeNull();
+  const advanced = screen.getByText("Advanced").closest("details")!;
+  expect(advanced).not.toHaveAttribute("open");
+  expect(within(advanced).getByLabelText("Add a name")).toBeInTheDocument();
 });
 
 it("sends each filled name as a saved login or a plain value, and leaves out the empty ones", async () => {

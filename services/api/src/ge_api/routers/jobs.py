@@ -348,6 +348,8 @@ async def create_job(
     image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
     """Queue a task executable by the caller, or their own pinned draft revision."""
+    # Read again below, after the price refresh may commit; a stored version's files
+    # never change, so both reads see the same launcher.
     if body.task_id is not None and asks_for_its_team(body):
         own = await _submitted_subject(session, principal, body)
         try:

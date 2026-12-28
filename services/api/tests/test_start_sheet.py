@@ -450,6 +450,24 @@ async def test_a_task_toml_harbor_cannot_read_is_a_line_not_an_error(tmp_path) -
     assert [line.heading for line in lines] == ["Containers", "Launcher"]
 
 
+async def test_a_launcher_is_still_read_from_a_task_toml_harbor_refuses(
+    tmp_path,
+) -> None:
+    """A mistake elsewhere in the file does not hide that the script is what runs."""
+    _write(
+        tmp_path,
+        {
+            "task.toml": "[environment]\ncpus = 'many'\n"
+            "[metadata.ge]\nlauncher = 'package'\n",
+            "team/launcher/start.sh": "",
+        },
+    )
+
+    (launcher,) = _under(await _sheet(tmp_path), "Launcher")
+
+    assert launcher.text.startswith("A launch runs this version's own `start.sh`")
+
+
 def _token(*, default: bool = False) -> SimpleNamespace:
     """A live saved Hugging Face token, as `list_credentials` returns its row."""
     return SimpleNamespace(

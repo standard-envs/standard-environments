@@ -96,6 +96,7 @@ from ge_api.services.start_env import (
     declared_gateway_seats,
     launcher_gateway_origin,
     start_sh_grading,
+    with_team_proxy,
 )
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.settings import ApiSettings
@@ -1675,6 +1676,13 @@ async def resolve_start_sh_launch(
         await start_sh_picks(context, launch, task)
         if launch.team_lineup is not None
         else launch.start_sh.model_dump()
+    )
+    chosen["env"] = await with_team_proxy(
+        context.session,
+        context.services.storage,
+        task,
+        chosen["env"],
+        context.principal.user_id,
     )
     return await start_sh_grading(
         context.session,

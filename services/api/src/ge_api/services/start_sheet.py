@@ -229,6 +229,7 @@ def _line(heading: str, text: str, fix: str | None = None) -> StartLine:
 def _read(root: TaskPath, *, uploader_id: str | None = None) -> _Files:
     """Everything the task's files say; CPU-bound, so callers run it in a thread."""
     launcher = (root / LAUNCHER / "start.sh").is_file()
+    raw: dict[str, Any] = {}
     try:
         declaration = root / "task.toml"
         if uploader_id is not None:
@@ -242,7 +243,7 @@ def _read(root: TaskPath, *, uploader_id: str | None = None) -> _Files:
     except ValueError as exc:
         lines = [_line(CONTAINERS, "Harbor cannot read task.toml.", _where(exc))]
         if launcher:
-            lines.append(_line(**launcher_line({})))
+            lines.append(_line(**launcher_line(raw)))
         return _Files(lines, [], [], None)
     services = _services(root)
     images, local_images, sources = _images(root, config)
