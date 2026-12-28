@@ -52,29 +52,33 @@ service address kept their routes closed.
    deletes its row. The app checks neither the name nor the value against a list: the service's
    registry decides, when it is given them.
 2. **Only the owner, and only before the service is there.** The owner reads them with
-   `GET /refinement/workflows/{id}/staged-settings` and saves one with `PUT` on `.../{name}`, from a
-   signed-in browser. Anyone else gets 404. A save for a lane that is being deleted gets 409. Once
-   the app has a service address a value gets 409 too, so there is one place to save. Clearing still
-   works, or a setting the service never takes could not be removed.
+   `GET /refinement/workflows/{id}/staged-settings` and saves one with `PUT` on `.../{name}`. A save
+   takes a signed-in browser, so an API key gets 403. Anyone else gets 404. A save for a lane that
+   is being deleted gets 409. Once the app has a service address a value gets 409 too, so there is
+   one place to save. Clearing still works, or a setting the service never takes could not be
+   removed.
 3. **The app's own routes need no service.** Target, Database, credential choices and staged
    settings answer with or without an address. `GET /trace-folders/{id}` has the repository links in
    `repository_links` either way. Its `refinement` stays null without an address, which pages read
    as "off".
 4. **The handoff.** With an address, the owner's settings read and every press through
    `_owner_press` first send the workflow's staged settings through the service's own
-   `POST settings/{name}`. The workflow's go before its lanes', and `cli`, `model` and `effort` go
-   last in each, in that order, because the service records the CLI in force with a model.
-   Lanes start off at the service, so none can start a round before such a press. Starting an eval
-   does not go through `_owner_press`. It needs a round, which only comes after one.
+   `POST settings/{name}`. The workflow's go before its lanes', and `cli`, `model` and `effort` go last in
+   each, in that order, because the service records the CLI in force with a model. A read with an
+   API key sends nothing, since no key may press a button. Lanes start off at the service, so none
+   can start a round before such a press. Starting an eval does not go through `_owner_press`. It
+   needs a round, which only comes after one.
 5. **What the service answers decides each row.** One it takes is deleted. One it refuses (404, 409
    or 422) stays, and the settings read lists it in `staged_left` with the service's sentence. After
-   a refused `cli` or `model`, later agent settings wait and are listed with no reason. With no
-   answer every row stays, and the read or press answers 503. Sending a value twice is harmless.
+   a refused `cli` or `model`, later agent settings wait, a lane's too since it can run on the
+   workflow's CLI, and are listed with no reason. With no answer every row stays, and the read or
+   press answers 503. Sending a value twice is harmless.
 6. **A refused setting holds back new work.** Until the owner saves or clears it, a press that can
-   start work (`_starts_work`) answers 422 with the service's sentence, so no round runs, and is paid
-   for, on settings its owner did not choose. Saving settings, editing the model list, marking a run
-   and turning a lane off go through. When the service takes the owner's own save of that setting,
-   the old row is deleted, so it can never overwrite the newer value.
+   start work (`_starts_work`) answers 422 with the service's sentence, whichever lane the setting
+   is for, so no round runs, and is paid for, on settings its owner did not choose. Saving settings,
+   editing the model list, marking a run and turning a lane off go through. When the service takes
+   the owner's own save of that setting, the old row is deleted, so it can never overwrite the newer
+   value.
 7. **The rows are locked while they are sent.** The handoff reads them `FOR UPDATE` in a transaction
    of its own, after the press has released the workflow's lock, and commits when all are answered.
 

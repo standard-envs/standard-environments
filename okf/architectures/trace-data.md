@@ -775,8 +775,8 @@ address a value gets 409 and only clearing works. The owner's settings read and 
 `_owner_press` then first call `hand_over`, which sends the rows to the service's
 `POST settings/{name}` in order and deletes each one it takes. A refused one stays, is listed in the
 settings read's `staged_left`, and makes a press that can start work answer 422 with the service's
-sentence. With no answer all rows stay and the read or press answers 503. A shared reader's
-settings read sends nothing.
+sentence. With no answer all rows stay and the read or press answers 503. A settings read by
+a shared reader, or with an API key, sends nothing.
 
 The app passes on what the refinement service knows (STA-1380,
 [ADR-0086](../adrs/adr-0086-refinement-service.md)) through two routes of its own:

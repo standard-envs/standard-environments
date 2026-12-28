@@ -82,3 +82,17 @@
   status: unknown
   method: "Dependency-only: Searched each note for staged settings, workflow_databases, WorkflowStagedSetting, refinement_credential, workflow_lane_repositories, trace_folders, refinement/workflows and lane deletion; no passage describes them. The notes were not re-read."
   details: "db/tables/__init__.py registers WorkflowStagedSetting (STA-1775)."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:25:44.886589Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision section again after its last edit, against get_refinement_settings and _owner_press in routers/refinement.py and hand_over in services/workflow_staged_settings.py; the other sections are unchanged since the earlier record."
+  details: "Review fix: a settings read with an API key hands nothing over; what a refused setting holds back is said for every lane."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T17:25:46.896363Z"
+  kind: reread
+  status: pass
+  method: "Read the staged-settings paragraph again after its last edit, against get_refinement_settings in routers/refinement.py; the rest of the note was not re-read."
+  details: "Review fix: a settings read with an API key hands nothing over."

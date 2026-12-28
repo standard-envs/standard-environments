@@ -282,6 +282,15 @@ async def test_the_owners_settings_read_hands_over_before_it_reads(
     assert any(f"notify {ABOUT} {ABOUT}:run-1" in line for line in world.store.log)
 
 
+async def test_an_api_key_of_the_owner_hands_nothing_over(world: Staging) -> None:
+    """A key may read the settings, but a handoff presses buttons, which no key may."""
+    world.store.rows.append(_staged("master_start", "auto"))
+    answer = await world.call("GET", SETTINGS, authorization="Bearer se_key_secret")
+    assert answer.status_code == 200
+    assert world.sent() == [("GET", "settings", None)]
+    assert world.left() == [("", "master_start", "auto")]
+
+
 @pytest.mark.parametrize("status", [404, 409, 422])
 async def test_a_refused_value_stays_with_its_reason(
     world: Staging, status: int

@@ -10,7 +10,16 @@ from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -30,6 +39,7 @@ from ge_api.deps import (
     OptionalGithub,
     Refinement,
     SessionUser,
+    presented_api_key,
     require_refinement,
 )
 from ge_api.services.data_removals import (
@@ -594,6 +604,7 @@ async def get_refinement_round(
     summary="The refinement settings of one workflow and one of its lanes",
 )
 async def get_refinement_settings(
+    request: Request,
     workflow_id: UUID,
     workflow: OneWorkflow,
     principal: CurrentUser,
@@ -608,9 +619,13 @@ async def get_refinement_settings(
         await session.commit()
         if deleting:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Lane not found")
+    # A handoff presses the settings' buttons, which no API key may (`_owner_press`).
+    hands_over = (
+        principal.user_id == workflow.owner_id and presented_api_key(request) is None
+    )
     left = (
         await _hand_over_staged(session, refinement, principal.user_id, workflow_id)
-        if principal.user_id == workflow.owner_id
+        if hands_over
         else []
     )
     document = await refinement.read(
