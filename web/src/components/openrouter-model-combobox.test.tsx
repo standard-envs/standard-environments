@@ -2856,4 +2856,59 @@ describe("the model list by keyboard", () => {
     expect(screen.getByRole("checkbox", { name: "Free only" })).not.toBeChecked();
     expect(screen.getByRole("option", { name: /Vendor Paid/ })).toBeInTheDocument();
   });
+
+  it("preserves Free only across a transient catalog outage on the same source without hiding paid-only refreshes", async () => {
+    const user = userEvent.setup();
+    const freeKeyModel = model("vendor/free", { displayName: "Vendor Free", isFree: true });
+    const paidKeyModel = model("vendor/paid", { displayName: "Vendor Paid", isFree: false });
+    const keyId = "11111111-1111-4111-8111-111111111111";
+    const makeRow = (freshness: "fresh" | "unavailable", models: typeof freeKeyModel[]) =>
+      agent({
+        credentialProvider: "anthropic",
+        satisfyingCredentialId: "22222222-2222-4222-8222-222222222222",
+        modelRoutes: [{
+          provider: "openrouter",
+          credentialId: keyId,
+          credentialLabel: "OR key",
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: models.map((m) => m.providerModelId),
+            freshness,
+            ...(freshness === "unavailable" ? { reason: "provider_unavailable" } : {}),
+            models,
+          },
+        }],
+      });
+    const freshRow = makeRow("fresh", [freeKeyModel, paidKeyModel]);
+    const view = render(
+      <OpenRouterModelCombobox id="free-outage" label="claude model" agent={freshRow} value="" source={`byok:${keyId}`} onSelect={vi.fn()} />,
+    );
+    const toggle = screen.getByRole("checkbox", { name: "Free only" });
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(screen.getByRole("option", { name: /Vendor Free/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Vendor Paid/ })).not.toBeInTheDocument();
+
+    // Transient catalog outage on the same source hides the checkbox temporarily.
+    view.rerender(
+      <OpenRouterModelCombobox id="free-outage" label="claude model" agent={makeRow("unavailable", [])} value="" source={`byok:${keyId}`} onSelect={vi.fn()} />,
+    );
+    expect(screen.queryByRole("checkbox", { name: "Free only" })).not.toBeInTheDocument();
+
+    // If the same source refreshes with paid-only rows, the hidden filter must not hide paid rows.
+    view.rerender(
+      <OpenRouterModelCombobox id="free-outage" label="claude model" agent={makeRow("fresh", [paidKeyModel])} value="" source={`byok:${keyId}`} onSelect={vi.fn()} />,
+    );
+    expect(screen.queryByRole("checkbox", { name: "Free only" })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Vendor Paid/ })).toBeInTheDocument();
+
+    // When free models return on the same source, the user's Free only filter is still active.
+    view.rerender(
+      <OpenRouterModelCombobox id="free-outage" label="claude model" agent={freshRow} value="" source={`byok:${keyId}`} onSelect={vi.fn()} />,
+    );
+    expect(screen.getByRole("checkbox", { name: "Free only" })).toBeChecked();
+    expect(screen.getByRole("option", { name: /Vendor Free/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Vendor Paid/ })).not.toBeInTheDocument();
+  });
 });

@@ -1928,6 +1928,16 @@ export function AgentSelector({
                 ? removedCredential
                 : undefined;
             const routeMissing = !routeOptions.some((option) => option.value === routeValue);
+            let routePlaceholder: string | null = null;
+            if (removedMatch && routeMissing) {
+              routePlaceholder = `${removedMatch.label} — removed`;
+            } else if (needsOwnRoute) {
+              routePlaceholder = "choose your API key or sign-in…";
+            } else if (routeOptions.length === 0) {
+              routePlaceholder = "no credential";
+            } else if (routeMissing) {
+              routePlaceholder = "choose a credential…";
+            }
             const route = (
               <div className="grid w-full min-w-0 gap-1">
                 <label
@@ -1946,21 +1956,9 @@ export function AgentSelector({
                     if (event.target.value !== routeValue) pickRoute(event.target.value);
                   }}
                 >
-                  {removedMatch && routeMissing ? (
+                  {routePlaceholder ? (
                     <option value={routeValue} disabled>
-                      {removedMatch.label} — removed
-                    </option>
-                  ) : needsOwnRoute ? (
-                    <option value={routeValue} disabled>
-                      choose your API key or sign-in…
-                    </option>
-                  ) : routeOptions.length === 0 ? (
-                    <option value={routeValue} disabled>
-                      no credential
-                    </option>
-                  ) : routeMissing ? (
-                    <option value={routeValue} disabled>
-                      choose a credential…
+                      {routePlaceholder}
                     </option>
                   ) : null}
                   {routeOptions.map((option) => (

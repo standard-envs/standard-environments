@@ -33,3 +33,10 @@
   status: pass
   method: "Read edited line 970 against web/src/components/agent-selector.tsx:1925-1980 and web/src/components/openrouter-model-combobox.tsx:700-875 after local-review Finding 1 fix; other sections not re-read."
   details: "STA-1770 local-review fix: always render Credential / route select for a loaded dropdown card (disabled with 'no credential' or 'choose your API key or sign-in\u2026' when routeOptions is empty) and state Free only parity across all OpenRouterModelCombobox callers."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent3/sta-1770-plugins-model-picker"
+  at: "2026-12-28T17:03:08.915809Z"
+  kind: reread
+  status: pass
+  method: "Read edited line 970 against web/src/components/agent-selector.tsx:1925-1975 and web/src/components/openrouter-model-combobox.tsx:230-470 after PR #4987 Round 1 fixes; other sections not re-read."
+  details: "STA-1770 Round 1 fix: scope Free only checked state to source so transient catalog outages keep the user filter while applying only when offersFreeOnly is true, and compute routePlaceholder before JSX."

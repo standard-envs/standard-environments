@@ -231,7 +231,19 @@ export function OpenRouterModelCombobox({
   const hosted = host !== null;
   const hostQuery = host?.query;
   const query = hostQuery ?? ownQuery;
-  const [freeOnly, setFreeOnly] = useState(false);
+  // Keyed by source like activeRow: switching sources resets it, while a transient outage on the same source keeps it.
+  const [freeOnlyBySource, setFreeOnlyBySource] = useState<{ source: string | null; checked: boolean }>({
+    source,
+    checked: false,
+  });
+  if (freeOnlyBySource.source !== source) {
+    setFreeOnlyBySource({ source, checked: false });
+  }
+  const freeOnlyRequested = freeOnlyBySource.source === source && freeOnlyBySource.checked;
+  const setFreeOnly = useCallback(
+    (checked: boolean) => setFreeOnlyBySource({ source, checked }),
+    [source],
+  );
   // The active row is keyed by source: a new source is a new list and starts
   // over, with no effect writing state back (Codex P2, PR 413 r7).
   const [activeRow, setActiveRow] = useState<{ source: string | null; index: number }>({
@@ -271,95 +283,6 @@ export function OpenRouterModelCombobox({
   const [focusNonce, setFocusNonce] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestId = useRef(0);
-
-  // Only a page that belongs to the query/filter on screen right now may be
-  // extended (PR 236, Codex P2) -- a page still in flight is not that page.
-  const currentLiveKey = `${query}|${freeOnly}`;
-  const [lastLiveKey, setLastLiveKey] = useState(currentLiveKey);
-  if (lastLiveKey !== currentLiveKey) {
-    // Adjusting state during render (react.dev-sanctioned): a new search
-    // invalidates any Show-more page it interrupted (PR 236, Codex P2).
-    setLastLiveKey(currentLiveKey);
-    if (isLoadingMore) setIsLoadingMore(false);
-    if (loadMoreError) setLoadMoreError(false);
-  }
-
-  // The host's typing asks for the search as typing in the picker's own box does.
-  const [heardQuery, setHeardQuery] = useState(hostQuery);
-  if (heardQuery !== hostQuery) {
-    setHeardQuery(hostQuery);
-    setActive(0);
-    if (hostQuery) {
-      setSearchAsked(true);
-      if (fetcher) setIsSearching(true);
-    }
-  }
-
-  useEffect(() => {
-    if (!fetcher || !searchAsked) return undefined;
-    const requestGeneration = ++requestId.current;
-    const requestKey = currentLiveKey;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      fetcher(
-        { q: query || undefined, freeOnly, limit: PAGE_SIZE, offset: 0 },
-        controller.signal,
-      )
-        .then((result) => {
-          if (requestGeneration !== requestId.current) return;
-          setLiveResult(result);
-          setLiveItems(result.items);
-          setLiveItemsKey(requestKey);
-          setLiveError(false);
-        })
-        .catch(() => {
-          if (requestGeneration !== requestId.current) return;
-          setLiveError(true);
-          // On demand, a failed search offers Show more again, which asks again.
-          if (searchOnDemand) setSearchAsked(false);
-        })
-        .finally(() => {
-          if (requestGeneration !== requestId.current) return;
-          setIsSearching(false);
-        });
-    }, debounceMs);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [fetcher, searchAsked, searchOnDemand, query, freeOnly, debounceMs, currentLiveKey]);
-  const liveItemsCurrent = liveItemsKey === currentLiveKey;
-
-  const loadMore = useCallback(() => {
-    if (!fetcher || isLoadingMore || !liveItemsCurrent) return;
-    const requestGeneration = ++requestId.current;
-    const requestKey = currentLiveKey;
-    setIsLoadingMore(true);
-    setLoadMoreError(false);
-    fetcher({
-      q: query || undefined,
-      freeOnly,
-      limit: PAGE_SIZE,
-      offset: liveItems.length,
-    })
-      .then((result) => {
-        if (requestGeneration !== requestId.current) return;
-        setLiveResult(result);
-        setLiveItems((previous) => [...previous, ...result.items]);
-        setLiveItemsKey(requestKey);
-      })
-      .catch(() => {
-        if (requestGeneration !== requestId.current) return;
-        // A page failure keeps every already-loaded item (Codex P2,
-        // PRRT_kwDOT8sw5c6fmsff) -- only `liveError` would discard them.
-        setLoadMoreError(true);
-      })
-      .finally(() => {
-        // Cleared unconditionally (PR 236, Codex P2): an invalidated
-        // request must still release the button when it settles.
-        setIsLoadingMore(false);
-      });
-  }, [fetcher, isLoadingMore, liveItemsCurrent, currentLiveKey, query, freeOnly, liveItems.length]);
 
   // 193: a gateway-only row's live page overlays as "owner_keys", never
   // mislabeled "direct"; only a native OpenRouter credential path is direct.
@@ -452,10 +375,6 @@ export function OpenRouterModelCombobox({
     liveResult,
     liveRoute,
   ]);
-  const ranked = useMemo(
-    () => rankAndFilterModelOptions(merged, { query, freeOnly }),
-    [merged, query, freeOnly],
-  );
 
   const rawSelfHostedOptions = useMemo<readonly OpenRouterModelOption[]>(() => {
     const models = agent.selfHostedModels?.models ?? [];
@@ -475,6 +394,168 @@ export function OpenRouterModelCombobox({
       routes: ["owner_keys"] as ModelRoute[],
     }));
   }, [agent.selfHostedModels]);
+
+  // Sources come from the unfiltered catalog so the dropdown's choice survives
+  // a no-match query; only a source gone from the roster falls back to all.
+  const catalogGroups: RowGroup[] = [];
+  for (const group of [...rawSelfHostedOptions, ...merged]
+    .map((option) => rowGroup(option, agent, endpoints))
+    .sort(compareGroups)) {
+    if (!catalogGroups.some((known) => known.key === group.key)) catalogGroups.push(group);
+  }
+  const labelUses = new Map<string, number>();
+  for (const group of catalogGroups) labelUses.set(group.label, (labelUses.get(group.label) ?? 0) + 1);
+  // Two sources may share a label (editable endpoint and credential labels);
+  // the key's identity tail keeps their chips and headings distinct (Codex P2).
+  const displayLabel = (group: RowGroup): string =>
+    (labelUses.get(group.label) ?? 0) > 1
+      ? `${group.label} · ${group.key.split(":").at(-1)?.slice(0, 8) ?? ""}`
+      : group.label;
+  // Sources come from the roster, not the post-verdict rows, so an outage
+  // empties a source instead of dropping it (Codex P1, PR 413 r4/r8/r10).
+  const offersDirect =
+    directOptions.length > 0 ||
+    Boolean(agent.satisfyingCredentialId) ||
+    (agent.credentialChoices?.length ?? 0) > 0;
+  if (offersDirect) {
+    catalogGroups.push({ key: DIRECT_SOURCE, label: routeLabel("direct", agent, undefined, endpoints), rank: 2 });
+  }
+  for (const gatewayModel of agent.gatewayModels?.models ?? []) {
+    const provider = gatewayModel.provider ?? OWNER_KEYS_PROVIDER;
+    const key = `provider:${provider}`;
+    if (catalogGroups.some((group) => group.key === key)) continue;
+    catalogGroups.push({ key, label: providerLabel(provider), rank: 2 });
+  }
+  for (const route of agent.modelRoutes ?? []) {
+    if (!isByokRoute(route)) continue;
+    const key = `byok:${route.credentialId}`;
+    if (catalogGroups.some((group) => group.key === key)) continue;
+    const credentialLabel = route.credentialLabel ?? "Your API key";
+    catalogGroups.push({
+      key,
+      label: route.provider ? `${providerLabel(route.provider)} · ${credentialLabel}` : credentialLabel,
+      rank: 1,
+    });
+  }
+  function rowMatchesSource(option: OpenRouterModelOption, key: string): boolean {
+    if (key === DIRECT_SOURCE) {
+      return !option.selfHosted && !option.credentialId && option.routes.includes("direct");
+    }
+    if (rowGroup(option, agent, endpoints).key !== key) return false;
+    return !key.startsWith("provider:") || option.routes.includes("owner_keys");
+  }
+  const activeSource = catalogGroups.some((group) => group.key === source) ? source : null;
+  const activeGroup = catalogGroups.find((group) => group.key === activeSource);
+  // The group the catalog total speaks for: a live transport always searches
+  // OpenRouter; without one it is the agent's own embedded catalog (Codex, PR 413 r12).
+  const catalogGroupKey = `provider:${fetcher ? OWNER_KEYS_PROVIDER : (agent.credentialProvider ?? "")}`;
+  const catalogSourceActive =
+    activeSource === null ||
+    activeSource === catalogGroupKey ||
+    (activeSource === DIRECT_SOURCE &&
+      (!fetcher || agent.credentialProvider === OWNER_KEYS_PROVIDER));
+  const unfilteredActive = activeSource
+    ? [...rawSelfHostedOptions, ...merged].filter((option) => rowMatchesSource(option, activeSource))
+    : [...rawSelfHostedOptions, ...merged];
+  // Hide Free only on paid-only routes with no live OpenRouter search; apply only while offered.
+  const offersFreeOnly =
+    (catalogSourceActive && Boolean(fetcher)) ||
+    unfilteredActive.some((option) => option.isFree === true);
+  const freeOnly = offersFreeOnly && freeOnlyRequested;
+
+  // Only a page that belongs to the query/filter on screen right now may be
+  // extended (PR 236, Codex P2) -- a page still in flight is not that page.
+  const currentLiveKey = `${query}|${freeOnly}`;
+  const [lastLiveKey, setLastLiveKey] = useState(currentLiveKey);
+  if (lastLiveKey !== currentLiveKey) {
+    // Adjusting state during render (react.dev-sanctioned): a new search
+    // invalidates any Show-more page it interrupted (PR 236, Codex P2).
+    setLastLiveKey(currentLiveKey);
+    if (isLoadingMore) setIsLoadingMore(false);
+    if (loadMoreError) setLoadMoreError(false);
+  }
+
+  // The host's typing asks for the search as typing in the picker's own box does.
+  const [heardQuery, setHeardQuery] = useState(hostQuery);
+  if (heardQuery !== hostQuery) {
+    setHeardQuery(hostQuery);
+    setActive(0);
+    if (hostQuery) {
+      setSearchAsked(true);
+      if (fetcher) setIsSearching(true);
+    }
+  }
+
+  useEffect(() => {
+    if (!fetcher || !searchAsked) return undefined;
+    const requestGeneration = ++requestId.current;
+    const requestKey = currentLiveKey;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      fetcher(
+        { q: query || undefined, freeOnly, limit: PAGE_SIZE, offset: 0 },
+        controller.signal,
+      )
+        .then((result) => {
+          if (requestGeneration !== requestId.current) return;
+          setLiveResult(result);
+          setLiveItems(result.items);
+          setLiveItemsKey(requestKey);
+          setLiveError(false);
+        })
+        .catch(() => {
+          if (requestGeneration !== requestId.current) return;
+          setLiveError(true);
+          // On demand, a failed search offers Show more again, which asks again.
+          if (searchOnDemand) setSearchAsked(false);
+        })
+        .finally(() => {
+          if (requestGeneration !== requestId.current) return;
+          setIsSearching(false);
+        });
+    }, debounceMs);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [fetcher, searchAsked, searchOnDemand, query, freeOnly, debounceMs, currentLiveKey]);
+  const liveItemsCurrent = liveItemsKey === currentLiveKey;
+
+  const loadMore = useCallback(() => {
+    if (!fetcher || isLoadingMore || !liveItemsCurrent) return;
+    const requestGeneration = ++requestId.current;
+    const requestKey = currentLiveKey;
+    setIsLoadingMore(true);
+    setLoadMoreError(false);
+    fetcher({
+      q: query || undefined,
+      freeOnly,
+      limit: PAGE_SIZE,
+      offset: liveItems.length,
+    })
+      .then((result) => {
+        if (requestGeneration !== requestId.current) return;
+        setLiveResult(result);
+        setLiveItems((previous) => [...previous, ...result.items]);
+        setLiveItemsKey(requestKey);
+      })
+      .catch(() => {
+        if (requestGeneration !== requestId.current) return;
+        // A page failure keeps every already-loaded item (Codex P2,
+        // PRRT_kwDOT8sw5c6fmsff) -- only `liveError` would discard them.
+        setLoadMoreError(true);
+      })
+      .finally(() => {
+        // Cleared unconditionally (PR 236, Codex P2): an invalidated
+        // request must still release the button when it settles.
+        setIsLoadingMore(false);
+      });
+  }, [fetcher, isLoadingMore, liveItemsCurrent, currentLiveKey, query, freeOnly, liveItems.length]);
+
+  const ranked = useMemo(
+    () => rankAndFilterModelOptions(merged, { query, freeOnly }),
+    [merged, query, freeOnly],
+  );
   const selfHostedOptions = useMemo(
     () => rankAndFilterModelOptions(rawSelfHostedOptions, { query, freeOnly }),
     [rawSelfHostedOptions, query, freeOnly],
@@ -568,57 +649,6 @@ export function OpenRouterModelCombobox({
     });
     return out;
   }
-  // Sources come from the unfiltered catalog so the dropdown's choice survives
-  // a no-match query; only a source gone from the roster falls back to all.
-  const catalogGroups: RowGroup[] = [];
-  for (const group of [...rawSelfHostedOptions, ...merged]
-    .map((option) => rowGroup(option, agent, endpoints))
-    .sort(compareGroups)) {
-    if (!catalogGroups.some((known) => known.key === group.key)) catalogGroups.push(group);
-  }
-  const labelUses = new Map<string, number>();
-  for (const group of catalogGroups) labelUses.set(group.label, (labelUses.get(group.label) ?? 0) + 1);
-  // Two sources may share a label (editable endpoint and credential labels);
-  // the key's identity tail keeps their chips and headings distinct (Codex P2).
-  const displayLabel = (group: RowGroup): string =>
-    (labelUses.get(group.label) ?? 0) > 1
-      ? `${group.label} · ${group.key.split(":").at(-1)?.slice(0, 8) ?? ""}`
-      : group.label;
-  // Sources come from the roster, not the post-verdict rows, so an outage
-  // empties a source instead of dropping it (Codex P1, PR 413 r4/r8/r10).
-  const offersDirect =
-    directOptions.length > 0 ||
-    Boolean(agent.satisfyingCredentialId) ||
-    (agent.credentialChoices?.length ?? 0) > 0;
-  if (offersDirect) {
-    catalogGroups.push({ key: DIRECT_SOURCE, label: routeLabel("direct", agent, undefined, endpoints), rank: 2 });
-  }
-  for (const gatewayModel of agent.gatewayModels?.models ?? []) {
-    const provider = gatewayModel.provider ?? OWNER_KEYS_PROVIDER;
-    const key = `provider:${provider}`;
-    if (catalogGroups.some((group) => group.key === key)) continue;
-    catalogGroups.push({ key, label: providerLabel(provider), rank: 2 });
-  }
-  for (const route of agent.modelRoutes ?? []) {
-    if (!isByokRoute(route)) continue;
-    const key = `byok:${route.credentialId}`;
-    if (catalogGroups.some((group) => group.key === key)) continue;
-    const credentialLabel = route.credentialLabel ?? "Your API key";
-    catalogGroups.push({
-      key,
-      label: route.provider ? `${providerLabel(route.provider)} · ${credentialLabel}` : credentialLabel,
-      rank: 1,
-    });
-  }
-  function rowMatchesSource(option: OpenRouterModelOption, key: string): boolean {
-    if (key === DIRECT_SOURCE) {
-      return !option.selfHosted && !option.credentialId && option.routes.includes("direct");
-    }
-    if (rowGroup(option, agent, endpoints).key !== key) return false;
-    return !key.startsWith("provider:") || option.routes.includes("owner_keys");
-  }
-  const activeSource = catalogGroups.some((group) => group.key === source) ? source : null;
-  const activeGroup = catalogGroups.find((group) => group.key === activeSource);
   const rows = activeSource
     ? allRows.filter((option) => rowMatchesSource(option, activeSource))
     : allRows;
@@ -702,22 +732,6 @@ export function OpenRouterModelCombobox({
     : haveLiveResult
       ? liveResult!.reason
       : agent.modelCatalog.reason;
-  // The group the catalog total speaks for: a live transport always searches
-  // OpenRouter; without one it is the agent's own embedded catalog (Codex, PR 413 r12).
-  const catalogGroupKey = `provider:${fetcher ? OWNER_KEYS_PROVIDER : (agent.credentialProvider ?? "")}`;
-  const catalogSourceActive =
-    activeSource === null ||
-    activeSource === catalogGroupKey ||
-    (activeSource === DIRECT_SOURCE &&
-      (!fetcher || agent.credentialProvider === OWNER_KEYS_PROVIDER));
-  const unfilteredActive = activeSource
-    ? [...rawSelfHostedOptions, ...merged].filter((option) => rowMatchesSource(option, activeSource))
-    : [...rawSelfHostedOptions, ...merged];
-  // Hide Free only on paid-only routes with no live OpenRouter search, and reset it when switching there.
-  const offersFreeOnly =
-    (catalogSourceActive && Boolean(fetcher)) ||
-    unfilteredActive.some((option) => option.isFree === true);
-  if (freeOnly && !offersFreeOnly) setFreeOnly(false);
   // An OpenRouter outage only speaks for the OpenRouter source (Codex P2, PR 413 r3);
   // a BYOK source's own unavailable verdict speaks only for itself.
   const liveUnavailable =
