@@ -316,6 +316,8 @@ async def add_batch(
     n_bytes: int,
     se_key_prefix: str | None = None,
     source: RunSource = _ITS_OWN,
+    # Review: the planned sandbox caller builds this from a normalized web origin;
+    # the database also checks the scheme when a run is inserted.
     source_url: str | None = None,
 ) -> BatchReceipt:
     """Store the session's next batch once and wake its readers; a repeat changes

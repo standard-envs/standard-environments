@@ -1808,8 +1808,8 @@ session saved as an ordinary trace; nothing writes it yet.
 A server can also start a run before any batch, with `trace_ingest.start_run`: it takes the
 workflow, the run's name, a lane and the link the run page shows as **Source**. The run is
 listed with no session until an agent sends a batch under that lane and name, and ending it
-with none saves no files. A run already there is left as it is, so a run that a batch made
-first gets no link. A deleted workflow starts no run, and a link that does not begin
+with none saves no files. A run already there is left as it is, so a run created without a
+link stays without one. A deleted workflow starts no run, and a link that does not begin
 `http://` or `https://` is refused. No route calls it.
 
 | Route | Does |

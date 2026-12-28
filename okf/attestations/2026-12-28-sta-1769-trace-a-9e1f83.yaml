@@ -16,3 +16,9 @@
   kind: reread
   status: pass
   method: "Read Runs section against hosted sandbox runs, activities and gateway code and shared add_batch; planned routing follows the approved STA-1769 decision and is not yet implemented. Other sections not re-read."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1769-trace-a"
+  at: "2026-12-28T16:23:49.356431Z"
+  kind: reread
+  status: pass
+  method: "Read run-start paragraph against start_run and _ensure_run: insertion leaves an existing run unchanged, including a missing link. Other sections not re-read for this record."
