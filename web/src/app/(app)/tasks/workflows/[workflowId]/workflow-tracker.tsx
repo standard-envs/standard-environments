@@ -37,6 +37,83 @@ function roundName(round: RefinementRound): string {
   return round.lane ?? "Round";
 }
 
+/** Resolve a fallback master round's display timestamp from its plan end or creation time. */
+function roundFallbackAt(round: RefinementRound): string | null {
+  const iso = round.stages.find((stage) => stage.label === "plan")?.endedAt ?? round.createdAt;
+  return iso && Number.isFinite(Date.parse(iso)) ? iso : null;
+}
+
+/** Shared compact row body for both day-grouped tracker rows and untracked fallback master rows. */
+function RoundRowContent({
+  workflowId,
+  userId,
+  owned,
+  round,
+  named,
+  linked,
+  hasReplan,
+  picker,
+  role,
+  at,
+  timeFormat,
+  runSavedAt,
+  prUrl,
+}: {
+  workflowId: string;
+  userId: string;
+  owned: boolean;
+  round: RefinementRound;
+  named: Named;
+  linked: boolean;
+  hasReplan: boolean;
+  picker?: Picker;
+  role?: string;
+  at: string | null;
+  timeFormat: "time" | "timestamp";
+  runSavedAt?: string | null;
+  prUrl?: string | null;
+}) {
+  const title = <span className="font-medium">{roundName(round)}</span>;
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px]">
+        {picker?.offered.has(round.id) ? (
+          <label className="flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              checked={picker.ticked.has(round.id)}
+              onChange={(event) => picker.tick(round.id, event.target.checked)}
+            />
+            {title}
+          </label>
+        ) : title}
+        {role === "earlier" ? <span className="text-muted">Earlier round</span> : null}
+        <RoundChip status={round.status} />
+        {at !== null ? (
+          <time className="font-mono text-[10.5px] text-muted" dateTime={at}>
+            {timeFormat === "time" ? formatViewerTime(at) : formatViewerTimestamp(at)}
+          </time>
+        ) : null}
+        {runSavedAt ? (
+          <span className="font-mono text-[10.5px] text-muted">
+            Run saved <time dateTime={runSavedAt}>{formatViewerTimestamp(runSavedAt)}</time>
+          </span>
+        ) : null}
+        <span className="ml-auto flex items-center gap-2 text-[11.5px] text-accent">
+          <Link className="underline" prefetch={false} href={workflowRoundHref(workflowId, round.id)}>Open</Link>
+          {prUrl ? (
+            <a className="underline" href={prUrl} target="_blank" rel="noreferrer">PR</a>
+          ) : null}
+        </span>
+      </div>
+      {round.failure ? <p className="text-[11px] text-err">{reasonText(round.failure, linked)}</p> : null}
+      {round.kind === "master" ? (
+        <MasterRowExtras workflowId={workflowId} userId={userId} owned={owned} round={round} named={named} hasReplan={hasReplan} />
+      ) : null}
+    </>
+  );
+}
+
 /** One compact lane or master round row inside the day-grouped tracker list. */
 function TrackerRound({ workflowId, userId, owned, row, named, refinement, hasReplan, picker }: {
   workflowId: string;
@@ -50,42 +127,23 @@ function TrackerRound({ workflowId, userId, owned, row, named, refinement, hasRe
 }) {
   // Hosted tracker times pass through iso_time. Ended-run writers store the save time with instant.
   const { entry, round, runSavedAt } = row;
-  const title = <span className="font-medium">{roundName(round)}</span>;
-  const linked = isRoundLinked(round, refinement);
   return (
     <li className="space-y-1 py-1.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px]">
-        {picker?.offered.has(round.id) ? (
-          <label className="flex items-center gap-1.5">
-            <input
-              type="checkbox"
-              checked={picker.ticked.has(round.id)}
-              onChange={(event) => picker.tick(round.id, event.target.checked)}
-            />
-            {title}
-          </label>
-        ) : title}
-        {entry.role === "earlier" ? <span className="text-muted">Earlier round</span> : null}
-        <RoundChip status={round.status} />
-        {entry.at !== null ? (
-          <time className="font-mono text-[10.5px] text-muted" dateTime={entry.at}>{formatViewerTime(entry.at)}</time>
-        ) : null}
-        {runSavedAt !== null ? (
-          <span className="font-mono text-[10.5px] text-muted">
-            Run saved <time dateTime={runSavedAt}>{formatViewerTimestamp(runSavedAt)}</time>
-          </span>
-        ) : null}
-        <span className="ml-auto flex items-center gap-2 text-[11.5px] text-accent">
-          <Link className="underline" prefetch={false} href={workflowRoundHref(workflowId, round.id)}>Open</Link>
-          {entry.prUrl ? (
-            <a className="underline" href={entry.prUrl} target="_blank" rel="noreferrer">PR</a>
-          ) : null}
-        </span>
-      </div>
-      {round.failure ? <p className="text-[11px] text-err">{reasonText(round.failure, linked)}</p> : null}
-      {round.kind === "master" ? (
-        <MasterRowExtras workflowId={workflowId} userId={userId} owned={owned} round={round} named={named} hasReplan={hasReplan} />
-      ) : null}
+      <RoundRowContent
+        workflowId={workflowId}
+        userId={userId}
+        owned={owned}
+        round={round}
+        named={named}
+        linked={isRoundLinked(round, refinement)}
+        hasReplan={hasReplan}
+        picker={picker}
+        role={entry.role}
+        at={entry.at}
+        timeFormat="time"
+        runSavedAt={runSavedAt}
+        prUrl={entry.prUrl}
+      />
     </li>
   );
 }
@@ -102,15 +160,17 @@ function FallbackMasterRow({ workflowId, userId, owned, round, named, linked, ha
 }) {
   return (
     <div className="space-y-1 py-1.5">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px]">
-        <span className="font-medium">{roundName(round)}</span>
-        <RoundChip status={round.status} />
-        <Link className="ml-auto text-accent underline" prefetch={false} href={workflowRoundHref(workflowId, round.id)}>
-          Open
-        </Link>
-      </div>
-      {round.failure ? <p className="text-[11px] text-err">{reasonText(round.failure, linked)}</p> : null}
-      <MasterRowExtras workflowId={workflowId} userId={userId} owned={owned} round={round} named={named} hasReplan={hasReplan} />
+      <RoundRowContent
+        workflowId={workflowId}
+        userId={userId}
+        owned={owned}
+        round={round}
+        named={named}
+        linked={linked}
+        hasReplan={hasReplan}
+        at={roundFallbackAt(round)}
+        timeFormat="timestamp"
+      />
     </div>
   );
 }

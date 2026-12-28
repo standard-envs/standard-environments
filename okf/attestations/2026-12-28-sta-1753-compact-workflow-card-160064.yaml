@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read trace-data.md lines 914-940 and 1720-1765 against workflow-tracker.tsx lines 170-200 and tasks.json lines 100-108 after rebasing onto origin/main 603220710 and resolving STA-1750/STA-1753 conflicts; other sections not re-read."
   details: "STA-1753: Clear saved tracker/legacy picker ticks when picker becomes unavailable; preserve STA-1750 WorkflowCrumbs docs in rebase."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1753-compact-workflow-card"
+  at: "2026-12-28T03:56:04.330169Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md lines 1740-1775 against workflow-tracker.tsx lines 38-165 (shared RoundRowContent + roundFallbackAt) and master-plan.tsx lines 298-405 (offeredPlans constrained by replan.roundIds when non-null); other sections not re-read."
+  details: "STA-1753: Unify TrackerRound and FallbackMasterRow via shared RoundRowContent (with fallback round timestamp) and constrain fallback replan chooser to replan.roundIds when supplied."

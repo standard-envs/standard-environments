@@ -1765,7 +1765,8 @@ tracker order, when the current owner has the workflow's replan action and a gro
 `Plan the master now` and `Plan the master again from the ticked plans` side by side with one
 `MachineCost` line. A supplied empty array gives no checkboxes. When `round_ids` is omitted
 (or `tracker` is absent), the same action row offers the legacy `Plan the master again…`
-chooser from round history. Shared viewers and readers without start access receive no picker
+chooser from round history, constrained to `round_ids` (and disabled when empty) whenever
+`round_ids` is supplied. Shared viewers and readers without start access receive no picker
 or action buttons.
 
 The tracker keeps ticks in click order for the current viewer, workflow and displayed

@@ -704,3 +704,62 @@ it("clears saved tracker ticks when replan becomes unavailable and later returns
   expect(await screen.findByRole("button", { name: AGAIN })).toBeDisabled();
   expect(pickedRows().get("lane-round")).not.toBeChecked();
 });
+
+it("renders the round timestamp on featured and earlier fallback master rows", async () => {
+  const { Wrapper, response } = setup();
+  const base = pickerDetail(["lane-round"]);
+  const masterBase = base.rounds.find((r) => r.id === "master.2")!;
+  const planEndedAt = "2026-11-01T09:15:00Z";
+  const earlierCreatedAt = "2026-10-30T14:30:00Z";
+  response.body = {
+    ...base,
+    rounds: [
+      base.rounds[0],
+      {
+        ...masterBase,
+        id: "master.earlier",
+        group: 2,
+        created_at: earlierCreatedAt,
+        stages: [{ label: "plan", position: 1, status: "running", started_at: earlierCreatedAt, ended_at: null }],
+      },
+      {
+        ...masterBase,
+        id: "master.latest",
+        group: 3,
+        created_at: "2026-11-01T08:00:00Z",
+        stages: [{ label: "plan", position: 1, status: "done", started_at: "2026-11-01T08:00:00Z", ended_at: planEndedAt }],
+      },
+    ],
+    tracker: [base.tracker[0]],
+  };
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+
+  const card = within(await screen.findByRole("region", { name: "Master & rounds" }));
+  const latestRow = card.getByText("Master of group 3").closest("div")!;
+  expect(latestRow.querySelector(`time[datetime="${planEndedAt}"]`)).not.toBeNull();
+  const earlierRow = card.getByText("Master of group 2").closest("div")!;
+  expect(earlierRow.querySelector(`time[datetime="${earlierCreatedAt}"]`)).not.toBeNull();
+});
+
+it("enforces replan.roundIds allowlist in the fallback chooser when tracker is omitted", async () => {
+  const { Wrapper, response, replan } = setup();
+  const withAllowlist = pickerDetail(["lane-round"]);
+  response.body = { ...withAllowlist, tracker: undefined };
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+
+  const toggle = await screen.findByRole("button", { name: "Plan the master again…" });
+  fireEvent.click(toggle);
+  const card = within(screen.getByRole("region", { name: "Master & rounds" }));
+  const boxes = card.getAllByRole("checkbox");
+  expect(boxes).toHaveLength(1);
+  expect(boxes[0].closest("label")?.textContent).toContain("master");
+  fireEvent.click(boxes[0]);
+  fireEvent.click(card.getByRole("button", { name: AGAIN }));
+  await waitFor(() => expect(replan.mock.calls).toEqual([[{ n: 3, rounds: ["lane-round"] }]]));
+
+  // Empty allowlist with omitted tracker keeps the fallback chooser disabled and offers no plans.
+  const withEmptyAllowlist = pickerDetail([]);
+  response.body = { ...withEmptyAllowlist, tracker: undefined };
+  await refreshTracker();
+  await waitFor(() => expect(card.getByRole("button", { name: "Plan the master again…" })).toBeDisabled());
+});

@@ -297,28 +297,45 @@ interface Offered {
   readonly words: string;
 }
 
-/** Each lane's newest finished plan by lane, then every master's, newest first. */
-function offeredPlans(rounds: readonly RefinementRound[], named: Named): Offered[] {
+/** Format one finished plan choice for the fallback replan checkbox list. */
+function formatOffered(
+  round: RefinementRound,
+  plan: RefinementRound["stages"][number],
+  named: Named,
+): Offered {
+  const name = round.lane === null
+    ? `Master of group ${round.group ?? "?"}`
+    : `${round.lane} ${named(round.lane, round.run ?? round.id, round.runName)}`;
+  const done = plan.endedAt ? `plan done ${formatRelative(plan.endedAt)}` : "plan done";
+  const published = round.stages.some((stage) => stage.label === "pull_request" && stage.status === "done");
+  const pull = published ? " · It already has a pull request" : "";
+  return { id: round.id, words: `${name} · ${done}${pull}` };
+}
+
+/** Finished plans offered by the fallback chooser, constrained to *allowIds* when supplied. */
+function offeredPlans(
+  rounds: readonly RefinementRound[],
+  named: Named,
+  allowIds: ReadonlySet<string> | null,
+): Offered[] {
   const finished = rounds
     .flatMap((round) => {
       const plan = round.stages.find((stage) => stage.label === "plan");
-      return plan?.status === "done" && (round.kind === "lane" || round.kind === "master") ? [{ round, plan }] : [];
+      const eligible = plan?.status === "done" && (round.kind === "lane" || round.kind === "master");
+      return eligible && (!allowIds || allowIds.has(round.id)) ? [{ round, plan }] : [];
     })
     .sort((one, other) => (other.round.createdAt ?? "").localeCompare(one.round.createdAt ?? ""));
+  if (allowIds) {
+    return finished.map(({ round, plan }) => formatOffered(round, plan, named));
+  }
   const lanes = new Map<string, (typeof finished)[number]>();
   for (const each of finished) {
     if (each.round.lane !== null && !lanes.has(each.round.lane)) lanes.set(each.round.lane, each);
   }
   const newest = [...lanes].sort(([one], [other]) => one.localeCompare(other)).map(([, each]) => each);
-  return [...newest, ...finished.filter((each) => each.round.kind === "master")].map(({ round, plan }) => {
-    const name = round.lane === null
-      ? `Master of group ${round.group ?? "?"}`
-      : `${round.lane} ${named(round.lane, round.run ?? round.id, round.runName)}`;
-    const done = plan.endedAt ? `plan done ${formatRelative(plan.endedAt)}` : "plan done";
-    const published = round.stages.some((stage) => stage.label === "pull_request" && stage.status === "done");
-    const pull = published ? " · It already has a pull request" : "";
-    return { id: round.id, words: `${name} · ${done}${pull}` };
-  });
+  return [...newest, ...finished.filter((each) => each.round.kind === "master")].map(({ round, plan }) =>
+    formatOffered(round, plan, named),
+  );
 }
 
 /** Side-by-side owner master buttons with one shared MachineCost line and legacy picker fallback. */
@@ -343,11 +360,13 @@ export function MasterActions({ workflowId, userId, workflow, group, rounds, nam
     if (legacy && open) first.current?.focus();
   }, [legacy, open]);
 
-  const offered = legacy ? offeredPlans(rounds, named) : [];
+  const allowIds = replan?.roundIds ? new Set(replan.roundIds) : null;
+  const offered = legacy ? offeredPlans(rounds, named, allowIds) : [];
   const legacyChosen = offered.filter((plan) => ticked.has(plan.id)).map((plan) => plan.id);
+  const legacyBlocked = allowIds !== null && offered.length === 0;
   // A plan that left the list (or a legacy chooser that became unavailable) clears its tick.
   if (legacyChosen.length < ticked.size) setTicked(new Set(legacyChosen));
-  if (!legacy && open) setOpen(false);
+  if ((!legacy || legacyBlocked) && open) setOpen(false);
 
   if (!masterNow && !replan) return null;
 
@@ -408,7 +427,7 @@ export function MasterActions({ workflowId, userId, workflow, group, rounds, nam
             type="button"
             className="button-secondary"
             aria-expanded={open}
-            disabled={!open && !replan.enabled}
+            disabled={(!open && !replan.enabled) || legacyBlocked}
             title={replan.whyNot ?? undefined}
             onClick={() => toggleLegacy(!open)}
           >
