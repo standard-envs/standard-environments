@@ -31,18 +31,18 @@ const clearedRevocationByClient = new WeakMap<QueryClient, Map<string, number>>(
 const pendingResetByClient = new WeakMap<QueryClient, Map<string, PendingReset>>();
 const answersByClient = new WeakMap<QueryClient, Answers>();
 const keyListenersByClient = new WeakMap<QueryClient, Map<string, Set<() => void>>>();
-/** Keys whose new refusal awaits the current `notifyManager` batch so child hooks do not tear ahead of parent `useQuery`. */
-const pendingRefusalNotifyByClient = new WeakMap<QueryClient, Set<string>>();
+/** Keys whose new refusal awaits its own `notifyManager` batch so child hooks do not tear ahead of parent `useQuery`. */
+const pendingRefusalNotifyByClient = new WeakMap<QueryClient, Map<string, object>>();
 const zeroAnsweredByClient = new WeakMap<QueryClient, Map<string, number>>();
 const activeZeroReadersByClient = new WeakMap<QueryClient, Map<string, number>>();
 /** The refusal each query holds until a REST read of its own is answered. */
 const refusalByQuery = new WeakMap<object, unknown>();
 
-/** Return the set of query hashes with a scheduled refusal notification not yet flushed on *client*. */
-function pendingRefusalNotifyOf(client: QueryClient): Set<string> {
+/** Return the map of query hashes to active refusal-flush tokens not yet flushed on *client*. */
+function pendingRefusalNotifyOf(client: QueryClient): Map<string, object> {
   let pending = pendingRefusalNotifyByClient.get(client);
   if (!pending) {
-    pending = new Set();
+    pending = new Map();
     pendingRefusalNotifyByClient.set(client, pending);
   }
   return pending;
@@ -185,9 +185,16 @@ function answersOf(client: QueryClient): Answers {
     if (accessFailure(error)) {
       const hadRefusal = answers.get(keyHash)?.refusal !== undefined;
       recordAnswer(answers, event.query, error);
-      if (!hadRefusal) pendingRefusalNotifyOf(client).add(keyHash);
+      const token = !hadRefusal ? {} : undefined;
+      if (token) pendingRefusalNotifyOf(client).set(keyHash, token);
       notifyManager.schedule(() => {
-        pendingRefusalNotifyByClient.get(client)?.delete(keyHash);
+        const pending = pendingRefusalNotifyByClient.get(client);
+        if (token) {
+          if (pending?.get(keyHash) !== token) return;
+          pending.delete(keyHash);
+        } else if (pending?.has(keyHash)) {
+          return;
+        }
         notifyRefusalListeners(client, keyHash);
       });
     } else if (isRestSuccess(event)) {

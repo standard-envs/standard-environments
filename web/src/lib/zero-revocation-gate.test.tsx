@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { notifyManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -1271,6 +1271,59 @@ it("keeps child useKeyRefusal hidden when an unrelated child state update fires 
   expect(notice).toBeVisible();
   expect(notice).toHaveAttribute("data-testid", "parent-refused");
   expect(childRenderedRefusal).toBe(false);
+});
+
+it("keeps a second refusal pending when an earlier 403 -> 200 -> 403 callback flushes late", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  observeQueryCacheRefusals(client);
+  const queryKey = ["trace-folder", "alice", "wf-stale-cb"];
+  let bumpChild: (() => void) | null = null;
+
+  /** Child reading `useKeyRefusal` whose snapshot must stay hidden until the second 403 flushes. */
+  function Child() {
+    const [, setTick] = useState(0);
+    bumpChild = () => setTick((value) => value + 1);
+    const refused = useKeyRefusal(queryKey);
+    const status = refused instanceof customApi.CustomBenchmarkRequestError ? String(refused.status) : "ok";
+    return <span data-testid="refusal">{status}</span>;
+  }
+
+  render(
+    <QueryClientProvider client={client}>
+      <Child />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByTestId("refusal")).toHaveTextContent("ok");
+
+  const scheduled: (() => void)[] = [];
+  const spy = vi.spyOn(notifyManager, "schedule").mockImplementation((cb) => {
+    scheduled.push(cb);
+  });
+  try {
+    // 1. First 403 schedules its own refusal-flush callback.
+    await answered(client, queryKey, 403);
+    const firstBatchEnd = scheduled.length;
+    expect(firstBatchEnd).toBeGreaterThan(0);
+
+    // 2. Intervening REST 200 clears the first refusal, then a second 403 arrives before flush.
+    await answered(client, queryKey);
+    await answered(client, queryKey, 403);
+
+    // 3. Running only the first 403's stale callback must NOT clear the second 403's pending marker.
+    act(() => {
+      for (let idx = 0; idx < firstBatchEnd; idx += 1) scheduled[idx]!();
+      bumpChild?.();
+    });
+    expect(screen.getByTestId("refusal")).toHaveTextContent("ok");
+
+    // 4. Flushing the second 403's scheduled callback exposes the refusal cleanly.
+    act(() => {
+      for (let idx = firstBatchEnd; idx < scheduled.length; idx += 1) scheduled[idx]!();
+    });
+    expect(screen.getByTestId("refusal")).toHaveTextContent("403");
+  } finally {
+    spy.mockRestore();
+  }
 });
 
 it("keeps a refused read and its scope refused through a cache write, until a read is answered", async () => {
