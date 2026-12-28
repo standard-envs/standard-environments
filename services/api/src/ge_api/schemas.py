@@ -4742,6 +4742,9 @@ class AgentRosterRead(BaseModel):
     #: preferred one or None, and `credential_choice_required` = the caller picks.
     credential_choices: list[AgentCredentialChoiceRead] = Field(default_factory=list)
     credential_choice_required: bool = False
+    #: Other providers' CLI proxies a launch takes when one is named. The shared picker
+    #: leaves them out; a team seat offers them.
+    named_proxies: list[AgentCredentialChoiceRead] = Field(default_factory=list)
     #: The pinned agent's user-facing tunables (launch-options layer 2).
     launch_options: list[LaunchOptionRead] = Field(default_factory=list)
     #: Alias flag for `model_effort`: a `launch_options` row is bound to `efforts`.

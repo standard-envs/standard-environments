@@ -102,8 +102,9 @@ export function startShRow(row: AgentRosterEntry, pick?: RunTargetSelection, sea
   if (!seat) return shown;
   const unpicked = { ...pick, options: undefined };
   const kept = keptEffort(unpicked, seat);
+  const named = kept ?? (seat.harnesses?.includes(pick.harness) && !seat.reasoning ? seat.named_reasoning : undefined);
   const unset = startShRun(unpicked, seat, model) !== unpicked
-    ? kept ? `Task default (${kept})` : "Task default"
+    ? named ? `Task default (${named})` : "Task default"
     : pick.credentialId ? undefined : "Harness default";
   return unset ? { ...shown, launchOptions: shown.launchOptions?.map((option) => ({ ...option, required: false, unset })) } : shown;
 }

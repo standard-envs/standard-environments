@@ -569,8 +569,16 @@ function rosters(byTask: Record<string, readonly object[]>) {
 it("shares picks by seat name between different rosters, each its own run group", async () => {
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   rosters({ first: [member, members[1]!], second: [{ ...member, model: "three" }] });
-  // Each task keeps its own model for a seat nobody changed.
-  expect(await screen.findByLabelText("Configure lead")).toHaveTextContent("Set by each task");
+  // Each task keeps its own model for a seat nobody changed, and the row names both.
+  const lead = await screen.findByLabelText("Configure lead");
+  expect(lead).toHaveTextContent("cli-one · one · high Alpha");
+  expect(lead).toHaveTextContent("cli-one · three · high Beta");
+  fireEvent.click(lead);
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  expect(launch().map(({ seats }: { seats: object }) => seats)).toEqual([{ lead: { credentialId: key } }, { lead: { credentialId: key } }]);
+  expect(lead).toHaveTextContent("cli-one · three · high Beta");
+  fireEvent.click(screen.getByText("Use task default"));
+  fireEvent.click(lead);
   await pickAlternate("worker");
   expect(launch()).toEqual([{ taskIds: ["first"], seats: { worker: picked } }, { taskIds: ["second"], seats: {} }]);
   await pickAlternate("lead");

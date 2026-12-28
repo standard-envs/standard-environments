@@ -489,6 +489,14 @@ export function credentialChoicesCap(
   );
 }
 
+/** The row as a team seat reads it: a seat names its login, so it also takes the proxies a launch admits by name. */
+export function withNamedProxies(agent: AgentRosterEntry): AgentRosterEntry {
+  if (!agent.namedProxies) return agent;
+  // One of them can run it, whatever login the harness is short of elsewhere.
+  return { ...agent, state: "available", reason: undefined, namedProxies: undefined,
+    credentialChoices: [...(agent.credentialChoices ?? []), ...agent.namedProxies] };
+}
+
 /** The agent as one picked credential sees it: that choice's catalog becomes the
  *  native catalog, so every model and route check follows the pick (PR 379). */
 export function agentForCredential(

@@ -703,6 +703,7 @@ export function AgentSelector({
   storedListings = NO_LISTINGS,
   targetLocked = false,
   unpickedLogin,
+  suggested = false,
   onLoadAgentModels: loadAgentModels,
   heldAgentModels,
   rows,
@@ -792,6 +793,8 @@ export function AgentSelector({
   /** Names the route of a card with no login picked, which then takes none by itself: a start.sh
    *  agent runs on its package's own login until the person picks one. */
   unpickedLogin?: string;
+  /** The one card shows what runs while nothing is picked, so it is not filled in, judged or removed. */
+  suggested?: boolean;
   /** Reads a picked agent in full at `version`, with the list of the sign-in it names; a
    *  target is added or moved from the row this resolves with. */
   onLoadAgentModels: (
@@ -1089,10 +1092,10 @@ export function AgentSelector({
   };
   // A card's picked release arrives after the switch; its list decides the model.
   useEffect(() => {
-    if (targetLocked) return;
+    if (targetLocked || suggested) return;
     const next = targetsOnListedModels(targets, rows);
     if (next !== targets) emitTargets(next);
-  }, [targets, rows, emitTargets, targetLocked]);
+  }, [targets, rows, emitTargets, targetLocked, suggested]);
   // Picks of different harnesses all land; a newer pick of the same harness,
   // or any newer pick once one target fills the selector, supersedes.
   const pickSeq = useRef(new Map<string, number>());
@@ -1412,7 +1415,7 @@ export function AgentSelector({
                     ? `${target.harness}: ${rowError.message}`
                     : `loading ${target.harness} models…`}
                 </span>
-                {targetLocked ? null : (
+                {targetLocked || suggested ? null : (
                   <button
                     type="button"
                     className="font-mono text-[10px] text-faint hover:text-err"
@@ -1667,9 +1670,9 @@ export function AgentSelector({
           // since a row with gateway models gets the search box (`searchesOpenRouter`), whose own flag
           // marks it. Only a list that proves absence says "not offered": the key's read list or a
           // whole native list, never another release's.
-          const provenAbsent =
+          const provenAbsent = !suggested && (
             ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
-            (showNativeRows && nativeListIsWhole(agent));
+            (showNativeRows && nativeListIsWhole(agent)));
           const unlistedPick = pickIsAnOption ? null : (
             <option value={target.providerModelId} disabled>
               {target.providerModelId}
@@ -2160,8 +2163,9 @@ export function AgentSelector({
                       credentialListings={credentialListings}
                       searchOnDemand={onDemandReads}
                       notOffered={
-                        ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
-                        gatewayPickNotOffered(agent, target.providerModelId, target.gateway, target.credentialId)
+                        !suggested && (
+                          ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
+                          gatewayPickNotOffered(agent, target.providerModelId, target.gateway, target.credentialId))
                       }
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
@@ -2348,6 +2352,12 @@ export function AgentSelector({
                       }
                     />
                   </>
+                ) : target.providerModelId && (suggested || unpickedLogin !== undefined) ? (
+                  <>
+                    <p className="font-mono text-[12px] text-text">{target.providerModelId}</p>
+                    <LaunchOptionControls agent={agent} target={target} onChange={(next) =>
+                      onTargetsChange(targets.map((item, itemIndex) => itemIndex === index ? next : item))} />
+                  </>
                 ) : null)}
               </fieldset>
               {offerCompaction && !ownRoutesOnly && offersCompaction(agent, target) ? (
@@ -2454,7 +2464,7 @@ export function AgentSelector({
                 unclearable, and an empty list is a valid pre-submit state —
                 the run action refuses it with its own reason.
               */}
-              {targetLocked ? null : (
+              {targetLocked || suggested ? null : (
                 <button
                   type="button"
                   className="font-mono text-[10px] text-faint hover:text-err"

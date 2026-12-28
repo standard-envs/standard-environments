@@ -16,6 +16,8 @@ export type Seat = {
   reasoning_in_command: boolean;
   model: string | null;
   reasoning: string | null;
+  /** The effort its entry names even where its command has no place for one: a package's own launcher applies it. */
+  named_reasoning?: string | null;
 };
 type Rate = { name: string; model: string | null; input_usd_per_million: string | null; output_usd_per_million: string | null; observed_at: string | null };
 type Compute = { machine_type: string; vcpus: number; memory_mib: number; peak_vms: number; peak_vcpus: number; peak_memory_mib: number };

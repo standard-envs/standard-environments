@@ -1,5 +1,6 @@
 """Team setup reads only approved fields from the caller's versioned task manifests."""
 
+import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from uuid import UUID, uuid4
@@ -2160,6 +2161,9 @@ async def test_preview_says_what_effort_the_tasks_own_command_runs_at(
     )
     assert _keys(plan) == {"lead": _named(HOME, runs_at)}
     assert [member.reasoning for member in plan.members] == [shown]
+    # What the entry itself names, which a package's own launcher applies.
+    named = re.search(r'^reasoning="(\w+)"', written, re.MULTILINE)
+    assert [m.named_reasoning for m in plan.members] == [named[1] if named else None]
 
 
 async def test_preview_reads_two_seats_that_differ_only_in_having_a_command(

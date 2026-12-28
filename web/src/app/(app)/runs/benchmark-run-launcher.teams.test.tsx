@@ -80,7 +80,8 @@ async function launch(calls: number) {
 
 it("launches every selected team from one form and one button", async () => {
   await open([ROLL, SPRINT]);
-  expect(await screen.findByLabelText("Configure lead")).toHaveTextContent("Set by each task");
+  const lead = await screen.findByLabelText("Configure lead");
+  for (const words of ["aider · roll · default effort Roll call", "aider · sprint · default effort Sprint"]) expect(lead).toHaveTextContent(words);
   expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
   expect(document.body).not.toHaveTextContent("start.sh");
   // Only the lane that gives a run its own machine can take a version that starts its own agents.
@@ -176,10 +177,10 @@ it("lets a finished launch run again once a seat changes, and clears its message
   await launch(1);
   expect(await screen.findByText(/Run group group-1 submitted/)).toBeVisible();
   fireEvent.click(screen.getByLabelText("Configure lead"));
-  fireEvent.change(await screen.findByLabelText("Credential"), { target: { value: KEY } });
-  expect(screen.queryByText(/submitted/)).toBeNull();
+  fireEvent.change(await screen.findByLabelText("aider route"), { target: { value: KEY } });
+  await waitFor(() => expect(screen.queryByText(/submitted/)).toBeNull());
   const [first, second] = await launch(2);
-  expect(second!.run.teamLineup).toEqual({ seats: { lead: { credential_id: KEY } } });
+  expect(second!.run.teamLineup?.seats?.lead).toMatchObject({ harness: "aider", credential_id: KEY });
   expect(second!.idempotencyKey).not.toBe(first!.idempotencyKey);
 });
 

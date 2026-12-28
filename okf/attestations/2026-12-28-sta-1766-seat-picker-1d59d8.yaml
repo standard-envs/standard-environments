@@ -1,0 +1,126 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:54.982734Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences, and the paragraphs around them, against team-lineup.tsx, team-seat-picker.tsx, agent-selector.tsx, harness-routing.ts, start-sh-picks.ts, agents.py and team_plans.py. The rest of each note was not re-read."
+  details: "A team seat opens on the ordinary card filled with its own setup, beside the list, and offers the proxies a launch takes by name."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:54.982734Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences, and the paragraphs around them, against team-lineup.tsx, team-seat-picker.tsx, agent-selector.tsx, harness-routing.ts, start-sh-picks.ts, agents.py and team_plans.py. The rest of each note was not re-read."
+  details: "A team seat opens on the ordinary card filled with its own setup, beside the list, and offers the proxies a launch takes by name."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:54.982734Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences, and the paragraphs around them, against team-lineup.tsx, team-seat-picker.tsx, agent-selector.tsx, harness-routing.ts, start-sh-picks.ts, agents.py and team_plans.py. The rest of each note was not re-read."
+  details: "A team seat opens on the ordinary card filled with its own setup, beside the list, and offers the proxies a launch takes by name."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:54.982734Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences, and the paragraphs around them, against team-lineup.tsx, team-seat-picker.tsx, agent-selector.tsx, harness-routing.ts, start-sh-picks.ts, agents.py and team_plans.py. The rest of each note was not re-read."
+  details: "A team seat opens on the ordinary card filled with its own setup, beside the list, and offers the proxies a launch takes by name."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/architectures/team-harness.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/adrs/adr-0065-private-forks.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-1766-seat-picker"
+  at: "2026-12-28T14:34:56.304945Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the seat picker and its proxy choices, Change harness, Keep task harness, credential picker, Set by each task and read-only seat fields: no sentence is made wrong. ADR-0082 already says a Claude Code seat can use a DeepSeek proxy. Not re-read otherwise."
+  details: "GET /agents rows gain named_proxies and team plan seats gain named_reasoning, both optional; the seat editor changed."

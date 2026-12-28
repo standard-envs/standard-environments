@@ -64,6 +64,7 @@ import {
   studioLoadRefusal,
   needsKeyPick,
   withSatisfyingCredential,
+  withNamedProxies,
 } from "@/lib/harness-routing";
 import { cardRow, cardRowKey, rowKeyOf, listingStalledMessage } from "@/lib/harness-versions";
 import { launchOptionRefusal, pickedCatalogModel } from "@/lib/launch-options";
@@ -611,7 +612,8 @@ export function useDelistedTargetConfirmation(
 }
 
 /** The picker's roster, its one resolved target and why that pick cannot run. The plugin settings
- *  page passes `pluginPicks` for a plugin run's roster, `ownLevels` where the plugin starts the CLI. */
+ *  page passes `pluginPicks` for a plugin run's roster, `ownLevels` where the plugin starts the CLI; a team
+ *  passes `seats`, whose rows also take the proxies a launch admits by name. */
 export function useTargetPick(
   devUserId: string,
   chosenTargets: readonly RunTargetSelection[] | null,
@@ -620,6 +622,7 @@ export function useTargetPick(
   pluginPicks = false,
   skipDelistedConfirmation = false,
   ownLevels = false,
+  seats = false,
 ) {
   const agents = usePickerRoster(devUserId, chosenTargets ?? NO_CHOSEN_TARGETS, pluginPicks);
   const catalog = useAgentCatalog(devUserId, !pluginPicks);
@@ -636,10 +639,11 @@ export function useTargetPick(
   // recognition, target validation and defaults all see the same catalog.
   const roster = useMemo(
     () => {
-      const listed = rosterWithListings([...agents.rows.values()], listings);
+      const rows = [...agents.rows.values()];
+      const listed = rosterWithListings(seats ? rows.map(withNamedProxies) : rows, listings);
       return ownLevels ? listed.map((agent) => ({ ...agent, ownLevels })) : listed;
     },
-    [agents.rows, listings, ownLevels],
+    [agents.rows, listings, ownLevels, seats],
   );
   const selectorAgents = useMemo(
     /** Append unavailable catalog harnesses once the roster settles or keeps cached rows. */

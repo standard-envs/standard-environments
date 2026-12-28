@@ -128,21 +128,26 @@ function forRoster({ seats = {} }: Choices, members: readonly Seat[]): Choices {
   return kept.length ? { seats: Object.fromEntries(kept) } : {};
 }
 
-/** *base* with the seats of *over* in place of its own. */
-function joined(base: Choices, over: Choices): Choices {
-  return base.seats ? { seats: { ...base.seats, ...over.seats } } : over;
+/** *held* as *fitted* sends it, but a pick that would be dropped or lose its login stays as the person made it. */
+function shownPicks(held: Choices, fitted: Choices): Choices {
+  return held.seats ? { seats: Object.fromEntries(Object.entries(held.seats).map(([name, pick]) => {
+    const sent = pickOf(fitted, name);
+    return [name, sent && sent.credentialId === pick.credentialId ? sent : pick];
+  })) } : held;
 }
 
-/** Every seat of the selected teams once, by name, and the names whose own setup differs between tasks. */
+/** Every seat of the selected teams once, by name, and for a seat whose own setup differs between tasks, each
+ *  setup with the tasks that give it. */
 function sharedRoster(teams: readonly Team[]) {
   const members = new Map<string, Seat>();
-  const varied = new Set<string>();
-  for (const seat of teams.flatMap((team) => team.members)) {
-    const known = members.get(seat.name);
-    if (!known) members.set(seat.name, seat);
-    else if (description(known) !== description(seat)) varied.add(seat.name);
+  const setups = new Map<string, Map<string, string[]>>();
+  for (const { task, seat, offer } of teams.flatMap((team) => team.members.map((seat) => ({ ...team, seat })))) {
+    if (!members.has(seat.name)) members.set(seat.name, seat);
+    const words = description(seat, undefined, undefined, undefined, undefined, Boolean(offer));
+    const told = setups.get(seat.name) ?? new Map<string, string[]>();
+    setups.set(seat.name, told.set(words, [...(told.get(words) ?? []), task.title]));
   }
-  return { members: [...members.values()], varied };
+  return { members: [...members.values()], varied: new Map([...setups].filter(([, told]) => told.size > 1)) };
 }
 
 /** The team part of any launcher: reads which selected versions name their own agents, holds one lineup
@@ -209,7 +214,7 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
   const held = ownPicks ?? picks.shared;
   // The shared lineup shows a pick that one of the tasks cannot take, since that pick is what holds the launch.
   const choices = alone ? chosen(alone)
-    : joined(forRoster(picks.shared, roster.members), fit(picks.shared, roster.members, everyOffer));
+    : shownPicks(forRoster(picks.shared, roster.members), fit(picks.shared, roster.members, everyOffer));
 
   const byId = new Map(teams.map((team) => [team.task.id, siteGrades(team, rawJudge, names)]));
   const everySite = packages.every(({ task }) => byId.get(task.id));
@@ -226,8 +231,10 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
   /** Why a shared pick cannot go to one of the tasks: said, never dropped. */
   const misfit = teams.flatMap((team) => {
     if (!several || picks.own[team.task.id]) return [];
-    const runs = chosen(team).seats ?? {};
-    const lost = Object.keys(forRoster(picks.shared, team.members).seats ?? {}).find((name) => !Object.hasOwn(runs, name));
+    const runs = chosen(team);
+    // A pick that only loses its login is lost too: the seat would run on another account.
+    const lost = Object.entries(forRoster(picks.shared, team.members).seats ?? {}).find(([name, pick]) =>
+      pickOf(runs, name)?.credentialId !== pick.credentialId || !pickOf(runs, name))?.[0];
     return lost ? [`${lost}: this pick does not fit ${team.task.title}. Give that task its own lineup.`] : [];
   })[0];
   // What holds a package: the first agent with a login that still needs a model, or an effort it can run at. Its other
@@ -302,7 +309,7 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
     fitsLane: (lane: TeamLane) => teams.every((team) =>
       (!team.members.length || Boolean(lane.supportsTeamHarness)) && (!team.offer || Boolean(lane.supportsStartSh))),
     /** Seats whose own setup differs between the tasks shown. */
-    varied: alone ? new Set<string>() : roster.varied,
+    varied: alone ? new Map<string, ReadonlyMap<string, string[]>>() : roster.varied,
     /** Harnesses that every package shown is known to run. */
     harnesses: (alone ? [alone] : packages).map((team) => team.members.flatMap((member) => member.harnesses ?? []))
       .reduce<readonly string[] | null>((kept, other) => kept ? kept.filter((name) => other.includes(name)) : other, null) ?? [],
@@ -424,9 +431,16 @@ export function TeamNames({ lineup, disabled = false }: { lineup: Lineup; disabl
   </fieldset>;
 }
 
+/** What each task gives a seat they set up differently, one line per setup. */
+function TaskSetups({ setups }: { setups: ReadonlyMap<string, readonly string[]> }) {
+  return <>{[...setups].map(([words, titles]) => <span key={words} className="mt-1 block break-words font-mono text-xs text-model">
+    {words} <span className="break-words text-faint">{titles.join(", ")}</span>
+  </span>)}</>;
+}
+
 /** Display the actual selection, or the member's task-defined arguments with the effort the launch found on *key*.
- *  *unnamed*: a pick with no level names none, since the default is not what it runs at. */
-function description(member: Seat, pick?: SeatPick, key?: SeatKey, endpoints: readonly ModelEndpoint[] = [], unnamed?: boolean) {
+ *  *unnamed*: a pick with no level names none, since the default is not what it runs at. *packaged*: its package starts it. */
+function description(member: Seat, pick?: SeatPick, key?: SeatKey, endpoints: readonly ModelEndpoint[] = [], unnamed?: boolean, packaged?: boolean) {
   if (member.cli === "script") return "Fixed script";
   if (pick && "harness" in pick) {
     const served = findSelfHostedModel(endpoints, pick.providerModelId);
@@ -435,11 +449,12 @@ function description(member: Seat, pick?: SeatPick, key?: SeatKey, endpoints: re
     const level = unnamed && !effort ? null : seatEffortLabel(member.cli, effort);
     return [pick.harness, servedLabel ?? pick.providerModelId, level].filter(Boolean).join(" · ");
   }
-  return [member.cli, member.model, authoredEffort(member, key)].filter(Boolean).join(" · ");
+  return [member.cli, member.model, authoredEffort(member, key, packaged)].filter(Boolean).join(" · ");
 }
 
-/** Use the launch's resolved effort when available, including a CLI default. */
-function authoredEffort(member: Seat, key?: SeatKey) {
+/** Use the launch's resolved effort when available, including a CLI default. A package applies the one its entry names. */
+function authoredEffort(member: Seat, key?: SeatKey, packaged = false) {
+  if (packaged) return seatEffortLabel(member.cli, member.reasoning ?? member.named_reasoning);
   const effort = key?.id ? key.effort : member.reasoning;
   // Only the launch's check finds a level written into the model's name, so none is claimed before it.
   const unread = !key?.id && !effort && member.model_in_command && !member.reasoning_in_command;
@@ -485,7 +500,7 @@ function SeatRefusalRead({ user, lineup, endpoints, activeStudioLoads }: {
   const key = JSON.stringify(picked.map(({ pick }) => pick));
   const picks = useMemo(() => JSON.parse(key) as RunTargetSelection[], [key]);
   const plain = picked.filter(({ seat }) => !seat).map(({ pick }) => pick);
-  const { roster, refusalFor } = useTargetPick(user, picks, NO_KEY_LISTS, credentials);
+  const { roster, refusalFor } = useTargetPick(user, picks, NO_KEY_LISTS, credentials, false, false, false, true);
   // Handed up as text, so the effect runs when a message changes, not when the roster's objects do.
   const read = JSON.stringify(Object.fromEntries(picked.flatMap(({ pick, seat }) => {
     const row = cardRow(roster, pick);
@@ -542,7 +557,7 @@ function Editor({ user, lineup, endpoints, credentialOptions, vaultError, vaultL
       <h4 className="text-sm font-semibold">Team members</h4>
       <span className={caption}>{members.length} seats</span>
     </div>
-    <div className={active ? "grid min-w-0 items-start gap-4 @[960px]:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]" : ""}>
+    <div className={active ? "grid min-w-0 items-start gap-4 @[680px]:grid-cols-[minmax(0,4fr)_minmax(0,5fr)]" : ""}>
       <div className="min-w-0 divide-y divide-border-soft rounded border border-border">
         {members.map((member, index) => {
           const pick = pickOf(choices, member.name);
@@ -564,9 +579,9 @@ function Editor({ user, lineup, endpoints, credentialOptions, vaultError, vaultL
             <span className="min-w-0 flex-1 break-words">
               <strong>{member.name}</strong>
               <span className={caption}> {[member.role !== member.name && member.role, member.start].filter(Boolean).join(" · ")}</span>
-              <span className="mt-1 block break-all font-mono text-xs text-model">{!pick && varied.has(member.name)
-                ? "Set by each task"
-                : description(member, pick, key, endpoints, line.asksLevel || Boolean(offer))}</span>
+              {!(pick && "harness" in pick) && varied.has(member.name) ? <TaskSetups setups={varied.get(member.name)!} />
+                : <span className="mt-1 block break-all font-mono text-xs text-model">
+                  {description(member, pick, key, endpoints, line.asksLevel || Boolean(offer), Boolean(offer))}</span>}
               <span id={refusalId}>{line.text ? <span className="mt-1 block break-words text-warn">{line.text}</span> : null}</span>
             </span>
             {!fixed && <span id={labelId} className="grid min-w-0 max-w-[50%] gap-1 text-left">
@@ -580,10 +595,12 @@ function Editor({ user, lineup, endpoints, credentialOptions, vaultError, vaultL
           </button>;
         })}
       </div>
-      {active && <div className="grid min-w-0 gap-4 rounded border border-border bg-elev/30 p-3">
+      {active && <div className="grid min-w-0 gap-4 rounded border border-border bg-elev/30 p-3 @[680px]:sticky @[680px]:top-3">
         <TeamSeatPicker key={active.name} user={user} credentials={credentials} seat={active}
-          defaultDescription={varied.has(active.name) ? "set by each task" : description(active, undefined, known)}
-          effort={authoredEffort(active, pick ? undefined : known)} resolvedId={pick ? undefined : known?.id}
+          defaultDescription={varied.has(active.name) ? <TaskSetups setups={varied.get(active.name)!} />
+            : description(active, undefined, known, undefined, undefined, Boolean(offer))}
+          effort={authoredEffort(active, pick ? undefined : known, Boolean(offer))} varied={varied.has(active.name)}
+          level={offer ? undefined : known?.id ? known.effort : active.reasoning} resolvedId={pick ? undefined : known?.id}
           credentialOptions={credentialOptions}
           endpoints={endpoints} vaultError={vaultError}
           /* A package starts its agents itself, so only the harnesses every roster runs are known to be there. */

@@ -31,6 +31,7 @@ def _catalogs(entry: AgentRosterRead) -> list[AgentModelCatalogRead]:
         found.append(entry.self_hosted_models)
     found.extend(route.catalog for route in entry.model_routes)
     found.extend(choice.model_catalog for choice in entry.credential_choices)
+    found.extend(choice.model_catalog for choice in entry.named_proxies)
     return found
 
 
@@ -68,11 +69,14 @@ def dedupe_roster_models(
                 route.model_copy(update={"catalog": hoist(route.catalog)})
                 for route in entry.model_routes
             ]
-        if entry.credential_choices:
-            update["credential_choices"] = [
-                choice.model_copy(update={"model_catalog": hoist(choice.model_catalog)})
-                for choice in entry.credential_choices
-            ]
+        for field in ("credential_choices", "named_proxies"):
+            if choices := getattr(entry, field):
+                update[field] = [
+                    choice.model_copy(
+                        update={"model_catalog": hoist(choice.model_catalog)}
+                    )
+                    for choice in choices
+                ]
         rewritten.append(entry.model_copy(update=update))
     return rewritten, shared
 

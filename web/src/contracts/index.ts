@@ -722,6 +722,8 @@ export interface AgentRosterEntry extends AgentVerdict {
   /** Client-only: a plugin hands its level straight to the CLI, so no model list bounds it. */
   readonly ownLevels?: boolean;
   readonly credentialChoices?: readonly AgentCredentialChoice[];
+  /** Other providers' CLI proxies a launch takes when one is named; only a team seat offers them (`withNamedProxies`). */
+  readonly namedProxies?: readonly AgentCredentialChoice[];
   /** Present only while version picking is on and the installer honors a pick. */
   readonly harnessVersions?: HarnessVersions;
   readonly modelCatalog: AgentModelCatalog;

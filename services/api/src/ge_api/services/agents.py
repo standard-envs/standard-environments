@@ -81,6 +81,7 @@ from ge_core.harbor.provider_support import (
     harness_admits_model,
     harness_is_credentialless,
     harness_key_path_is_reachable,
+    launch_proxy_supported,
     offers_proxy,
     supports_proxy,
 )
@@ -307,6 +308,19 @@ def _openrouter_key_choices(
     ]
 
 
+def _proxy_list(definition: Any, proxy: UserCredential) -> AgentModelCatalogRead:
+    """The models a saved CLI *proxy* serves that this harness runs."""
+    snapshot = proxy_catalog(proxy)
+    return _live_catalog(
+        snapshot,
+        [
+            model
+            for model in snapshot.models
+            if harness_admits_model(definition.name, model.provider_model_id)
+        ],
+    )
+
+
 async def _native_catalog_for(
     selected: UserCredential,
     *,
@@ -321,15 +335,7 @@ async def _native_catalog_for(
     """The catalog one credential path derives (live row over the settings list,
     unavailability shown); a `USER_LISTED` row reads its list at `harness_version`."""
     if selected.kind is CredentialKind.API_PROXY:
-        snapshot = proxy_catalog(selected)
-        return _live_catalog(
-            snapshot,
-            [
-                model
-                for model in snapshot.models
-                if harness_admits_model(definition.name, model.provider_model_id)
-            ],
-        )
+        return _proxy_list(definition, selected)
     row = catalogs.provider_for_harness(definition.name)
     if (
         row is not None
@@ -652,6 +658,26 @@ async def list_agent_roster(
                 and credential_health(c) in RUNNABLE_HEALTH
             )
         offered = _offered_credentials(runnable, runnable_selected)
+        named_proxies = [
+            _credential_choice(
+                key,
+                # As for the logins above, only one the read names brings its models.
+                _proxy_list(definition, key)
+                if key.credential_id in credential_ids
+                else _deferred_catalog(definition),
+                preferred=False,
+            )
+            for key in credentials
+            # Only a row read by itself has them: a page of every harness repeats them.
+            if only is not None
+            and include_models
+            and not plugin_picks
+            and definition.error is None
+            and key.kind is CredentialKind.API_PROXY
+            and key not in offered
+            and launch_proxy_supported(definition.name, key.provider)
+            and credential_health(key) in RUNNABLE_HEALTH
+        ]
         probe = "openrouter/__ge_catalog_probe__"
         # A plugin run takes no OpenRouter key directly: a CLI with a gateway route
         # lists it in `model_routes`, and the rest sign in (STA-1471).
@@ -1103,4 +1129,7 @@ async def list_agent_roster(
                 ),
             )
         )
+        # Set only when there is one, as the roster's reply leaves out unset fields.
+        if named_proxies:
+            rows[-1].named_proxies = named_proxies
     return rows
