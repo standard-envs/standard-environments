@@ -33,7 +33,7 @@ from ge_api.deps import (
 )
 from ge_api.services.data_removals import (
     LANE_DELETING,
-    has_open_lane_removal,
+    has_blocking_lane_removal,
     open_lane_removals,
     open_lane_removals_by_workflow,
 )
@@ -194,7 +194,7 @@ def _filter_workflow_document(
                         - sum(
                             item["open"]
                             for item in gone
-                            if isinstance(item.get("open"), int)
+                            if item.get("on") and isinstance(item.get("open"), int)
                         ),
                     )
             for key in ("active", "review"):
@@ -755,12 +755,14 @@ class Press(Protocol):
         *,
         lane: str | None = None,
         round_id: str | None = None,
+        workflow_wide: bool = False,
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         missing: str | None = None,
     ) -> Awaitable[dict[str, Any]]:
-        """Send *action*. *lane*/*round_id*: checked against open lane removals. *of*:
-        target if not the workflow. *read*: app facts added. *missing*: 404 sentence."""
+        """Send *action*. *lane*/*round_id*/*workflow_wide*: checked against open lane
+        removals. *of*: target if not the workflow. *read*: app facts added. *missing*:
+        404 sentence."""
         ...
 
 
@@ -804,6 +806,7 @@ async def _owner_press(
         *,
         lane: str | None = None,
         round_id: str | None = None,
+        workflow_wide: bool = False,
         of: str | None = None,
         read: Callable[[], Awaitable[dict[str, Any]]] | None = None,
         missing: str | None = None,
@@ -815,7 +818,12 @@ async def _owner_press(
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, "Workflow not found"
             ) from None
-        if lane and await has_open_lane_removal(session, workflow_id, lane):
+        if await has_blocking_lane_removal(
+            session,
+            workflow_id,
+            (lane,) if lane else (),
+            workflow_wide=workflow_wide,
+        ):
             raise HTTPException(status.HTTP_409_CONFLICT, LANE_DELETING)
         deleting = (
             await open_lane_removals(session, workflow_id)
@@ -1148,7 +1156,7 @@ class MasterAgain(GroupPress):
 )
 async def plan_refinement_master(sent: GroupPress, press: OwnerPress) -> dict[str, Any]:
     """The workflow's records once the master is asked for."""
-    return await press("master", sent.model_dump())
+    return await press("master", sent.model_dump(), workflow_wide=True)
 
 
 @router.post(
@@ -1161,7 +1169,7 @@ async def replan_refinement_master(
     sent: MasterAgain, press: OwnerPress
 ) -> dict[str, Any]:
     """The workflow's records once a master from those plans is asked for."""
-    return await press("replan", sent.model_dump())
+    return await press("replan", sent.model_dump(), workflow_wide=True)
 
 
 class PlanEdit(BaseModel):

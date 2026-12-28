@@ -117,3 +117,17 @@
   status: pass
   method: "Read lines 265-285 of docs-authoring.md, lines 45-105 of adr-0108, lines 2170-2205 of trace-data.md, and lines 225-238 of refinement-service.md against the PR #4964 round-1 review fixes (detail notices, nonexistent-lane service check, FOR SHARE + pending GatewayCallWork prefix guard, round-scoped 409/404 guards, downgrade refusal, and docs_seed/tasks.json); other sections not re-read."
   details: "Updated docs-authoring.md, ADR-0108, trace-data.md, and refinement-service.md for PR #4964 round-1 review fixes."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:57:36.460518Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0092-refinement-job-admission.md lines 85-115 after editing against services/api/src/ge_api/services/refinement_jobs.py lines 445-545 and services/api/src/ge_api/services/data_removals.py lines 108-142."
+  details: "Documented FOR SHARE workflow lock in _check_owned and workflow-wide lane_deleting guard for lane-less Master jobs."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agent5/sta-1755-workflow-lane-deletion"
+  at: "2026-12-28T02:57:38.304882Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0108-workflow-lane-deletion.md lines 1-111 before editing and lines 45-114 after editing against traces.py:400-490, trace_ingest.py:285-315, refinement_jobs.py:445-545, data_removals.py:108-142, and routers/refinement.py:170-210,800-865,1135-1165."
+  details: "Documented FOR SHARE in _check_owned, files_owner in GCS run cleanup, enabled-only workflow open count adjustment, and workflow-wide /master, /replan, and Master admission blocking."

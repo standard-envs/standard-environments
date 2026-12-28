@@ -413,7 +413,8 @@ async def delete_workflow_lane(
     if folder is None:
         raise TraceNotFound
     owner_id = folder.owner_id
-    assert owner_id is not None
+    files_owner = folder.files_owner
+    assert owner_id is not None and files_owner is not None
     runs = list(
         await session.scalars(
             sa.select(TraceRun)
@@ -438,7 +439,7 @@ async def delete_workflow_lane(
                 GatewayCallWork(
                     kind="workflow",
                     subject=json.dumps(
-                        [owner_id, str(workflow_id), cleaned, run.folder],
+                        [files_owner, str(workflow_id), cleaned, run.folder],
                         ensure_ascii=False,
                     ),
                 )

@@ -124,6 +124,24 @@ async def has_open_lane_removal(
     return found is not None
 
 
+async def has_blocking_lane_removal(
+    session: AsyncSession,
+    workflow_id: UUID,
+    lanes: Collection[str] = (),
+    *,
+    workflow_wide: bool = False,
+) -> bool:
+    """Whether *workflow_id* has an open lane removal blocking *lanes* (or any lane
+    when *workflow_wide* is True, as for lane-less Master actions and jobs)."""
+    wanted = {lane for lane in lanes if lane}
+    if not workflow_wide and not wanted:
+        return False
+    deleting = await open_lane_removals(session, workflow_id)
+    if workflow_wide:
+        return bool(deleting)
+    return bool(deleting.intersection(wanted))
+
+
 async def kept_workflows(session: AsyncSession, owner_id: str) -> list[DataRemoval]:
     """The workflows *owner_id* deleted whose date has not come, the last one first."""
     return list(

@@ -57,10 +57,11 @@ can be reused after deletion.
    is configured, the route reads the service workflow document (with no DB connection held) to
    check whether the lane exists there and collect affected hosted round IDs. In one transaction,
    `delete_workflow_lane` locks the owned `trace_folders` row with `FOR NO KEY UPDATE`
-   (serializing with `FOR SHARE` in `start_run`/`_make_place` and `FOR UPDATE` in
-   `delete_trace_folder` while staying deadlock-free with `end_run` and `run_save`),
+   (serializing with `FOR SHARE` in `start_run`/`_make_place`/`refinement_jobs._check_owned`
+   and `FOR UPDATE` in `delete_trace_folder` while staying deadlock-free with `end_run` and
+   `run_save`),
    locks and deletes matching `trace_runs` ordered by `run_id` (`FOR UPDATE`), queues one 4-element
-   `GatewayCallWork(kind='workflow', subject=[owner_id, workflow_id, lane, folder])` per deleted
+   `GatewayCallWork(kind='workflow', subject=[files_owner, workflow_id, lane, folder])` per deleted
    run for GCS cleanup, deletes lane `workflow_lane_repositories`, deletes lane `workflow_databases`
    and discards their vault secrets, deletes lane `refinement_credential_choices` (`eval_id IS NULL`),
    nulls `refinement_rounds.workflow_id` for `(workflow_id, lane)`, emits `trace_run:<run_id>` /
@@ -87,12 +88,14 @@ can be reused after deletion.
    never affect 30-day workflow retention.
 4. **In-flight guards during the cleanup window.** While an open lane removal exists
    (`scope = 'lane' AND removed_at IS NULL`), refinement workflow/card/custom reads hide that lane
-   (including master rounds sourcing it), round reads (`rounds/{id}`, `pull-request`, `patch`,
-   `eval-form`) return `404`, lane-targeting presses, round-scoped writes (`revise`, `plan`,
+   (including master rounds sourcing it, and subtracting removed lane `open` from workflow `open`
+   only for enabled lanes where `on` is true), round reads (`rounds/{id}`, `pull-request`,
+   `patch`, `eval-form`) return `404`, lane-targeting presses, workflow-wide `/master` and
+   `/replan` presses, round-scoped writes (`revise`, `plan`,
    `approve`, `send`, `comments`, `build/retry`, `pull-request/retry`, `evals`), and lane
-   repository/database/credential writes return `409`, `admit_job` refuses with
-   `409 lane_deleting`, and `RunEndEvents` / `wake_due_run_end_events` hold that lane's events
-   until `removed_at` lands.
+   repository/database/credential writes return `409`, `admit_job` refuses lane-targeting and
+   lane-less Master jobs with `409 lane_deleting`, and `RunEndEvents` /
+   `wake_due_run_end_events` hold that lane's events until `removed_at` lands.
 
 ## Alternatives considered
 

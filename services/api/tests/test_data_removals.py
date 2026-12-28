@@ -33,6 +33,7 @@ from ge_api.services.data_removals import (
     ACCOUNTS_SINCE,
     KEPT_DAYS,
     date_lane_removal,
+    has_blocking_lane_removal,
     has_open_lane_removal,
     kept_workflows,
     open_lane_removals,
@@ -394,6 +395,16 @@ async def test_open_lane_removal_helpers_ignore_completed_and_other_workflows() 
     assert await has_open_lane_removal(world, WORKFLOW, "done") is False  # type: ignore[arg-type]
     assert await has_open_lane_removal(world, WORKFLOW, "linux") is False  # type: ignore[arg-type]
     assert await has_open_lane_removal(world, WORKFLOW, "") is False  # type: ignore[arg-type]
+    assert await has_blocking_lane_removal(world, WORKFLOW, ("mac",)) is True  # type: ignore[arg-type]
+    assert await has_blocking_lane_removal(world, WORKFLOW, ("linux",)) is False  # type: ignore[arg-type]
+    assert (
+        await has_blocking_lane_removal(world, WORKFLOW, (), workflow_wide=True)  # type: ignore[arg-type]
+        is True
+    )
+    assert (
+        await has_blocking_lane_removal(world, UUID(int=99), (), workflow_wide=True)  # type: ignore[arg-type]
+        is False
+    )
     assert world.wakes == 2
 
 

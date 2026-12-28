@@ -912,17 +912,29 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
     world: World,
 ) -> None:
     """Deleting lanes disappear immediately from workflow, card, and round reads."""
-    world.store.rows.append(
-        DataRemoval(
-            removal_id=UUID(int=90),
-            scope="lane",
-            owner_id=OWNER.user_id,
-            workflow_id=WORKFLOW,
-            lane="mac",
-            remove_at=NOW,
-            attempts=0,
-            created_at=NOW,
-        )
+    world.store.rows.extend(
+        [
+            DataRemoval(
+                removal_id=UUID(int=90),
+                scope="lane",
+                owner_id=OWNER.user_id,
+                workflow_id=WORKFLOW,
+                lane="mac",
+                remove_at=NOW,
+                attempts=0,
+                created_at=NOW,
+            ),
+            DataRemoval(
+                removal_id=UUID(int=91),
+                scope="lane",
+                owner_id=OWNER.user_id,
+                workflow_id=WORKFLOW,
+                lane="off-lane",
+                remove_at=NOW,
+                attempts=0,
+                created_at=NOW,
+            ),
+        ]
     )
     wf_id = str(WORKFLOW)
     workflow_doc = {
@@ -930,10 +942,10 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
             {
                 "id": wf_id,
                 "status": "on",
-                "lanes": 2,
-                "lanes_on": 1,
-                "runs": 3,
-                "open": 1,
+                "lanes": 3,
+                "lanes_on": 2,
+                "runs": 6,
+                "open": 3,
                 "active": [
                     {"kind": "round", "lane": "mac", "phase": "plan"},
                     {"kind": "round", "lane": "linux", "phase": "plan"},
@@ -957,7 +969,8 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
         ],
         "lanes": [
             {"workflow": wf_id, "name": "mac", "on": True, "runs": 2, "open": 1},
-            {"workflow": wf_id, "name": "linux", "on": False, "runs": 1, "open": 0},
+            {"workflow": wf_id, "name": "off-lane", "on": False, "runs": 3, "open": 3},
+            {"workflow": wf_id, "name": "linux", "on": True, "runs": 1, "open": 2},
         ],
         "runs": [
             {"workflow": wf_id, "lane": "mac", "name": "r1"},
@@ -1006,9 +1019,9 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
         summary["open"],
     ) == (
         1,
-        0,
         1,
-        0,
+        1,
+        2,
     )
     assert [a["lane"] for a in summary["active"]] == ["linux"]
     assert [r["lane"] for r in summary["review"]] == ["linux"]

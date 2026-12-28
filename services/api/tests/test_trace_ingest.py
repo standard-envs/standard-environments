@@ -192,7 +192,9 @@ class Database:
         if "pg_notify" in str(compiled):
             for value in compiled.params.values():
                 named = value if isinstance(value, list) else [value]
-                self.subjects.extend(one for one in named if ":" in one)
+                self.subjects.extend(
+                    one for one in named if isinstance(one, str) and ":" in one
+                )
             return None
         found = self._select(statement)
         assert len(found) <= 1, "one_or_none would raise"
@@ -2167,3 +2169,39 @@ async def test_recreated_run_avoids_pending_deletion_storage_prefix(
     (run,) = database.rows["trace_runs"]
     assert run.folder != pending_folder
     assert run.folder == trace_ingest.run_folder(started, run.run_id, None)
+
+
+async def test_start_run_checks_pending_cleanup_under_files_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """start_run queries TraceFolder.files_owner so keeps_refinement matches 'app'."""
+    database = Database()
+    database.rows["trace_folders"] = [
+        TraceFolder(folder_id=WORKFLOW, owner_id=None, keeps_refinement=True)
+    ]
+    now = datetime(2026, 12, 28, 2, 0, 0, tzinfo=UTC)
+    monkeypatch.setattr(
+        trace_ingest, "datetime", SimpleNamespace(now=lambda _zone: now)
+    )
+    first_id = UUID("aaaaaaaa-0000-0000-0000-000000000001")
+    second_id = UUID("bbbbbbbb-0000-0000-0000-000000000002")
+    ids = iter((first_id, second_id))
+    monkeypatch.setattr(trace_ingest, "uuid4", lambda: next(ids))
+    blocked_folder = trace_ingest.run_folder(now, first_id, None)
+    database.work.append(
+        GatewayCallWork(
+            work_id=2,
+            kind="workflow",
+            subject=json.dumps(["app", str(WORKFLOW), "mac", blocked_folder]),
+        )
+    )
+    await trace_ingest.start_run(
+        database,  # type: ignore[arg-type]
+        WORKFLOW,
+        "r-app",
+        lane="mac",
+        source_url=None,
+    )
+    (run,) = database.rows["trace_runs"]
+    assert run.run_id == second_id
+    assert run.folder != blocked_folder

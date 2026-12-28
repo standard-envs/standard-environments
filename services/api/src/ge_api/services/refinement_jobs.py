@@ -42,7 +42,7 @@ from ge_api.db.tables import (
     WorkflowRepository,
 )
 from ge_api.services.credentials import credential_health
-from ge_api.services.data_removals import has_open_lane_removal
+from ge_api.services.data_removals import has_blocking_lane_removal
 from ge_api.services.gateway_cleanup import end_refinement_routes
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.launch_admission import admit_launch
@@ -451,9 +451,10 @@ async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
         raise RefinementRefused("user_inactive", "this account is not active")
     await _check_owned(session, asked.workflow_id, asked.user_id)
     lanes = {lane for lane in (asked.lane, asked.run.lane if asked.run else "") if lane}
-    for lane in sorted(lanes):
-        if await has_open_lane_removal(session, asked.workflow_id, lane):
-            raise RefinementRefused("lane_deleting", "this lane is being deleted")
+    if await has_blocking_lane_removal(
+        session, asked.workflow_id, lanes, workflow_wide=not lanes
+    ):
+        raise RefinementRefused("lane_deleting", "this lane is being deleted")
     # A job with no agent only carries out what its owner decided on finished work.
     # Review note: a deployment without the manifest answers 500, so the service asks
     # again. A refusal would blame the owner's switch for it.
@@ -532,11 +533,13 @@ async def run_names(
 
 async def _check_owned(session: AsyncSession, workflow_id: UUID, user_id: str) -> None:
     """Refuse a workflow that is not this account's own, and keep it so until the
-    caller commits: its deletion waits, or is seen here."""
+    caller commits: workflow and lane deletions wait, or are seen here."""
+    # FOR SHARE conflicts with delete_workflow_lane's FOR NO KEY UPDATE while allowing
+    # concurrent admissions and end_run's FK FOR KEY SHARE.
     owned = await session.scalar(
         sa.select(TraceFolder.folder_id)
         .where(TraceFolder.folder_id == workflow_id, TraceFolder.owner_id == user_id)
-        .with_for_update(read=True, key_share=True)
+        .with_for_update(read=True)
     )
     if owned is None:
         raise RefinementRefused("workflow_missing", "this account has no such workflow")

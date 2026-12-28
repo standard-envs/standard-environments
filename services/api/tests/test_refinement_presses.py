@@ -1068,13 +1068,13 @@ async def test_the_workflow_read_names_rounds_and_sources_in_one_read(
 
 @pytest.mark.parametrize(
     "press",
-    [SWITCH, GROUP, REFINE, MARK],
-    ids=["switch", "lane setting", "refine", "mark"],
+    [SWITCH, GROUP, REFINE, MARK, MASTER, REPLAN],
+    ids=["switch", "lane setting", "refine", "mark", "master", "replan"],
 )
 async def test_lane_presses_return_409_while_lane_removal_is_open(
     world: Presses, press: tuple[str, Any]
 ) -> None:
-    """Open lane removals block lane presses before contacting the service."""
+    """Open lane removals block lane and Master presses before calling the service."""
     world.store.rows.append(
         DataRemoval(
             removal_id=UUID(int=99),

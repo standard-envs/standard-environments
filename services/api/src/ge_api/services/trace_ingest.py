@@ -285,18 +285,18 @@ async def start_run(
         raise ValueError("source_url must be an http or https link")
     # FOR SHARE serializes run creation with lane deletion's FOR NO KEY UPDATE while
     # allowing concurrent run creation and end_run's FK FOR KEY SHARE.
-    owner = await session.scalar(
-        sa.select(TraceFolder.owner_id)
+    files_owner = await session.scalar(
+        sa.select(TraceFolder.files_owner)
         .where(TraceFolder.folder_id == workflow_id)
         .with_for_update(read=True)
     )
-    if owner is None:  # Removed, or deleted and kept for a while.
+    if files_owner is None:  # Removed, or deleted and kept for a while.
         raise WorkflowGone
     now = datetime.now(UTC)
     await _ensure_run(
         session,
         workflow_id,
-        owner,
+        files_owner,
         lane,
         run,
         now,
