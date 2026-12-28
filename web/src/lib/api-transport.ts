@@ -401,7 +401,7 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** POST upload routes with no bridge body cap: the API streams each and applies its own limits (task bundles,
+/** POST upload routes with no bridge body cap: the API checks the caller, then streams each under its own limits (task bundles,
  *  analyses, archives, docs videos, sandbox setups, and carry-in files). */
 const UNLIMITED_POST_UPLOAD_ROUTES = [/^bundles$/, /^bundles\/start-sheet$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^docs\/videos$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/, /^sandboxes\/[^/]+\/carry-in$/];
 
