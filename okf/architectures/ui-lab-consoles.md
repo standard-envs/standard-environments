@@ -139,6 +139,8 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
   team. Other team tasks keep the shared team lineup. Ordinary tasks selected beside a package are left out, with the
   existing notice. A prompt comparison names no source and offers no package setup.
 - **What the team panel leaves out for a start.sh run** (`lib/start-sh-picks.ts`; `gcpbatch`, the one lane that runs it):
+  every harness that no agent of the package's roster uses (`TeamSeatPicker`'s `harnesses`, STA-1736), since the package
+  starts its agents itself;
   an agent nobody changed shows the package's CLI, model and effort, and Task default as its login. A changed one keeps
   Task default until a login is picked, also when several fit and an ordinary card would ask for one, and names an effort
   only once one is picked. Its effort list says what leaving it alone means (`startShRow`): Task default, with the

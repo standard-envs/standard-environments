@@ -791,6 +791,8 @@ function Editor({ user, members, value, change, refusals, keys, initialKeys, off
           effort={authoredEffort(active, resolved)} resolvedId={resolved?.id}
           credentialOptions={credentialOptions}
           endpoints={endpoints} vaultError={vaultError}
+          /* A package starts its agents itself, so only the harnesses its own roster runs are known to be there. */
+          harnesses={offer && members.flatMap((member) => member.harnesses ?? [])}
           pick={pick} offer={offer}
           change={(pick) => edit(active.name, pick)} />
       </div>}

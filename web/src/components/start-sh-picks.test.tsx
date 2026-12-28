@@ -222,12 +222,25 @@ it("offers no model of a harness whose only list is our gateway's", async () => 
   const list = { ...CODEX.gatewayModels! };
   roster = selectorRoster([{ ...openRouterAgent("pi"), credentialProvider: undefined, credentialKinds: [], satisfyingCredentialId: undefined,
     satisfyingCredentialSource: undefined, modelCatalog: list, gatewayModels: list }]);
+  lead({}, { cli: "pi", harnesses: ["pi"] });
   await show();
   await toggle();
   await replaceAgent("lead", "pi");
   expect(await screen.findByRole("combobox", { name: "pi route" })).toHaveDisplayValue("Task default");
   expect(screen.queryByRole("combobox", { name: "pi model" })).toBeNull();
   expect((await run()).teamSeats).toEqual({ lead: { harness: "pi" } });
+});
+
+it("offers an agent only the harnesses the package's own roster starts, and an ordinary team every one", async () => {
+  roster = selectorRoster([CODEX, openRouterAgent("aider")]);
+  await show();
+  await edit("lead");
+  await userEvent.click(screen.getByRole("button", { name: "Change harness or model" }));
+  expect(options("Harness").join()).toMatch(/aider/i);
+
+  await toggle();
+  await waitFor(() => expect(options("Harness").join()).not.toMatch(/aider/i));
+  expect(options("Harness").join()).toMatch(/codex/i);
 });
 
 const effort = () => screen.queryByLabelText("codex reasoning effort");
@@ -259,7 +272,7 @@ it.each([
   { what: "a command that takes no effort", seat: { reasoning: null, reasoning_in_command: false }, says: "Task default", waits: null },
 ])("with $what, asks for one on a picked login only where the site needs it", async ({ seat, says, waits }) => {
   roster = selectorRoster([tiered(["low", "high"])]);
-  lead(seat);
+  lead(seat, { cli: "codex", harnesses: ["codex"] });
   await show();
   await toggle();
   await replaceAgent("lead", "codex");
@@ -327,7 +340,7 @@ it.each([
   const row = tiered([...efforts]);
   roster = selectorRoster([{ ...row, launchOptions: [{ ...option!, choices: ["low", "high", "max"], catalogField: "catalogField" in more ? more.catalogField : undefined }],
     credentialChoices: [row.credentialChoices![0]!, { ...row.credentialChoices![1]!, kind }] }]);
-  lead({ reasoning: "max", ...("seat" in more ? more.seat as object : {}) });
+  lead({ reasoning: "max", ...("seat" in more ? more.seat as object : {}) }, { cli: "codex", harnesses: ["codex"] });
   await show();
   await toggle();
   await replaceAgent("lead", "codex");
