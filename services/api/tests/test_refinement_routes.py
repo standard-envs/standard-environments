@@ -1023,14 +1023,35 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
         "cards": [
             {"workflow": wf_id, "rounds": ["r-mac"], "latest": "r-mac"},
             {"workflow": wf_id, "rounds": ["r-master"], "latest": "r-master"},
-            {"workflow": wf_id, "rounds": ["r-linux"], "latest": "r-linux"},
+            {
+                "workflow": wf_id,
+                "rounds": ["r-mac", "r-linux-new", "r-linux-old"],
+                "latest": "r-mac",
+            },
         ],
         "card_texts": [
             {"round": "r-mac", "title": "Mac"},
             {"round": "r-master", "title": "Master"},
-            {"round": "r-linux", "title": "Linux"},
+            {"round": "r-linux-new", "title": "Linux new"},
+            {"round": "r-linux-old", "title": "Linux old"},
         ],
-        "rounds": workflow_doc["rounds"],
+        "rounds": [
+            *workflow_doc["rounds"],
+            {
+                "id": "r-linux-new",
+                "workflow": wf_id,
+                "kind": "lane",
+                "lane": "linux",
+                "sources": [],
+            },
+            {
+                "id": "r-linux-old",
+                "workflow": wf_id,
+                "kind": "lane",
+                "lane": "linux",
+                "sources": [],
+            },
+        ],
         "refinements": [
             {"id": "ref-mac", "workflow": wf_id, "lane": "mac"},
             {"id": "ref-linux", "workflow": wf_id, "lane": "linux"},
@@ -1042,14 +1063,25 @@ async def test_open_lane_removal_is_filtered_from_workflow_and_card_reads(
     }
     world.answer = lambda _r: httpx.Response(200, json=cards_doc)
     cards = (await world.get(OWNER, "/refinement/refinements")).json()[0]
-    assert [c["latest"] for c in cards["cards"]] == ["r-linux"]
-    assert [t["round"] for t in cards["card_texts"]] == ["r-linux"]
-    assert [r["id"] for r in cards["rounds"]] == ["r-linux"]
+    assert cards["cards"] == [
+        {
+            "workflow": wf_id,
+            "rounds": ["r-linux-new", "r-linux-old"],
+            "latest": "r-linux-new",
+        }
+    ]
+    assert [t["round"] for t in cards["card_texts"]] == ["r-linux-new", "r-linux-old"]
+    assert [r["id"] for r in cards["rounds"]] == [
+        "r-linux",
+        "r-linux-new",
+        "r-linux-old",
+    ]
     assert [r["id"] for r in cards["refinements"]] == ["ref-linux"]
     assert [t["id"] for t in cards["refinement_texts"]] == ["ref-linux"]
 
     rounds_list: list[dict[str, Any]] = workflow_doc["rounds"]  # type: ignore[assignment]
     for hidden in (rounds_list[0], rounds_list[2]):
+
         def _one_round(
             _r: httpx.Request, item: dict[str, Any] = hidden
         ) -> httpx.Response:

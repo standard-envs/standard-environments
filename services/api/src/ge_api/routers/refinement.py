@@ -249,7 +249,7 @@ def _filter_cards_document(
             if remaining != card.get("rounds"):
                 card["rounds"] = remaining
                 if card.get("latest") not in remaining:
-                    card["latest"] = remaining[-1]
+                    card["latest"] = remaining[0]
             kept_cards.append(card)
         document["cards"] = kept_cards
     if dropped_rounds and isinstance(document.get("card_texts"), list):
