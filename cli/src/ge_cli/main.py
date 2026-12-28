@@ -27,6 +27,7 @@ from ge_cli import (
     _push,
     _sandbox_files,
     _sandbox_mcp,
+    _sandbox_push,
     _sandbox_schedule,
     _sandbox_template,
 )
@@ -89,6 +90,7 @@ sandbox_app.add_typer(_sandbox_template.app, name="template")
 sandbox_app.add_typer(_sandbox_mcp.mcp_app, name="mcp")
 sandbox_app.add_typer(_sandbox_schedule.app, name="schedule")
 sandbox_app.command("files")(_sandbox_files.files)
+sandbox_app.command("push")(_sandbox_push.push)
 
 skills_app = typer.Typer(
     help="Upload edited skills a run injects in place of a task image's own.",

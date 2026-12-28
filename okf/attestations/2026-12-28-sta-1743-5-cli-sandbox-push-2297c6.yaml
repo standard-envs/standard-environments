@@ -1,0 +1,35 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1743-5"
+  at: "2026-12-28T17:45:12.186589Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for sandbox and github docker and inspected the main.py and sandbox guide diff; did not reread the complete notes or their other sources."
+  details: "The CLI registration and guide dependency changed; these other decisions are not changed."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-1743-5"
+  at: "2026-12-28T17:45:12.186589Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for sandbox and github docker and inspected the main.py and sandbox guide diff; did not reread the complete notes or their other sources."
+  details: "The CLI registration and guide dependency changed; these other decisions are not changed."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "codex/sta-1743-5"
+  at: "2026-12-28T17:45:12.186589Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for sandbox and github docker and inspected the main.py and sandbox guide diff; did not reread the complete notes or their other sources."
+  details: "The CLI registration and guide dependency changed; these other decisions are not changed."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "codex/sta-1743-5"
+  at: "2026-12-28T17:45:12.186589Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for sandbox and github docker and inspected the main.py and sandbox guide diff; did not reread the complete notes or their other sources."
+  details: "The CLI registration and guide dependency changed; these other decisions are not changed."
+- note: "okf/adrs/adr-0107-local-docker-github.md"
+  by: "codex/sta-1743-5"
+  at: "2026-12-28T17:45:12.186589Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for sandbox and github docker and inspected the main.py and sandbox guide diff; did not reread the complete notes or their other sources."
+  details: "The CLI registration and guide dependency changed; these other decisions are not changed."

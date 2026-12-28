@@ -1230,6 +1230,119 @@ def _secret(
     return store, _mock_http(monkeypatch, store.handler)
 
 
+def test_registry_secret_created_from_stdin(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A registry login is saved as a build credential without printing its value."""
+    store, _ = _secret(monkeypatch, _preview())
+    result = CliRunner().invoke(
+        app,
+        [
+            "sandbox",
+            "secret",
+            "set-registry",
+            "PULL",
+            "--registry",
+            "ghcr.io",
+            "--username",
+            "alice",
+            "--password-stdin",
+        ],
+        input=SECRET_VALUE + "\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert store.created == [
+        {
+            "name": "PULL",
+            "kind": "registry",
+            "hosts": ["ghcr.io"],
+            "organization_id": None,
+            "username": "alice",
+            "value": SECRET_VALUE,
+        }
+    ]
+    assert SECRET_VALUE not in result.output
+
+
+def test_registry_secret_rotation_and_listing(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Docker Hub alias rotates the same destination and lists its build role."""
+    entry = _entry(
+        name="PULL",
+        kind="registry",
+        hosts=["index.docker.io"],
+        header=None,
+        value_format=None,
+    )
+    store, _ = _secret(monkeypatch, _preview(entry))
+    result = CliRunner().invoke(
+        app,
+        [
+            "sandbox",
+            "secret",
+            "set-registry",
+            "PULL",
+            "--registry",
+            "docker.io",
+            "--username",
+            "alice",
+        ],
+        input=SECRET_VALUE,
+    )
+    assert result.exit_code == 0, result.output
+    assert store.replaced == [(SECRET, SECRET_VALUE)]
+    listing = CliRunner().invoke(app, ["sandbox", "secret", "ls"])
+    assert listing.exit_code == 0, listing.output
+    assert "builder pulls only" in listing.stdout
+
+
+def test_registry_secret_refuses_changed_destination(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An existing credential cannot be redirected to another registry."""
+    entry = _entry(
+        name="PULL", kind="registry", hosts=["ghcr.io"], header=None, value_format=None
+    )
+    store, _ = _secret(monkeypatch, _preview(entry))
+    result = CliRunner().invoke(
+        app,
+        [
+            "sandbox",
+            "secret",
+            "set-registry",
+            "PULL",
+            "--registry",
+            "other.example",
+            "--username",
+            "alice",
+        ],
+        input=SECRET_VALUE,
+    )
+    assert result.exit_code == 2
+    assert "differs: hosts" in result.stderr
+    assert not store.created and not store.replaced
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_registry_secret_names_a_refused_username(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch, saved: bool
+) -> None:
+    """A refused username is named, on a new credential and on a rotation."""
+    entry = _entry(
+        name="PULL", kind="registry", hosts=["ghcr.io"], header=None, value_format=None
+    )
+    store, _ = _secret(monkeypatch, _preview(*([entry] if saved else [])))
+    store.status["PUT" if saved else "POST"] = (422, "invalid username")
+    command = ["sandbox", "secret", "set-registry", "PULL", "--registry", "ghcr.io"]
+    result = CliRunner().invoke(
+        app, [*command, "--username", "al:ice"], input=SECRET_VALUE
+    )
+    assert result.exit_code == 2
+    assert result.stderr.strip().endswith("invalid username")
+    assert SECRET_VALUE not in result.output
+
+
 def test_secret_set_reads_stdin_and_posts_a_stand_in(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
