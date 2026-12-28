@@ -476,7 +476,8 @@ describe("AgentSelector with a saved pick its card list cannot judge (STA-872)",
     show(CUT, load);
     await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
 
-    expect(document.body).toHaveTextContent(PICK);
+    expect(screen.getByRole("combobox", { name: "Credential / route" })).toHaveDisplayValue("OpenRouter · Personal CI");
+    expect(screen.getByRole("button", { name: `Model: ${PICK}` })).toBeInTheDocument();
     expect(document.body).not.toHaveTextContent("not offered");
     expect(document.body).not.toHaveTextContent("no model available");
     expect(screen.queryByText(NOTE)).toBeNull();

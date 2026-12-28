@@ -51,7 +51,7 @@
       "content": [
         {
           "type": "text",
-          "text": "Each plugin needs a harness, model and credential before it can launch, except Workflow refinement and Eval creator, which run on your defaults until you pick. Changing harness keeps the saved credential if the new harness supports it; otherwise the new harness uses its default selection. Check Credential / route before saving. When a sign-in or key of yours that a pick names has been removed, the pick's button says which, followed by removed. A plugin with several roles has one pick per role.",
+          "text": "Each plugin needs a harness, model and credential before it can launch, except Workflow refinement and Eval creator, which run on your defaults until you pick. Changing harness keeps the saved credential if the new harness supports it; otherwise the new harness uses its default selection. Check Credential / route before saving. When a sign-in or key of yours that a pick names has been removed, Credential / route says which, followed by removed. A plugin with several roles has one pick per role.",
           "styles": {}
         }
       ],
@@ -671,7 +671,7 @@
       ],
       "children": []
     },
-    {"id": "settings-plugins-external-li-3", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "Code Review and Open Code Review support Codex, Claude Code and Antigravity. Each accepts its own sign-in or a CLI API proxy. Codex and Claude Code also accept supported gateway API keys. Open Code Review also supports OpenCode and Pi, on a supported gateway API key or a CLI API proxy; neither takes a sign-in. OpenCode reviews four files at a time, where the others review eight, because each of its sessions needs more memory. On the reviewer card choose the CLI in the Harness box, then open the Credential and model drop-down and choose the named proxy under Credential / route, then a model from that credential. Set its reasoning effort beside the drop-down if offered, for example codex, gpt-6-luna and xhigh. Claude Code, OpenCode and Pi offer their own levels on a gateway API key whose model list names none; if you leave Harness default there, both plugins run at high. Choose Save. Each plugin role has its own selection.", "styles": {}}], "children": []},
+    {"id": "settings-plugins-external-li-3", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "Code Review and Open Code Review support Codex, Claude Code and Antigravity. Each accepts its own sign-in or a CLI API proxy. Codex and Claude Code also accept supported gateway API keys. Open Code Review also supports OpenCode and Pi, on a supported gateway API key or a CLI API proxy; neither takes a sign-in. OpenCode reviews four files at a time, where the others review eight, because each of its sessions needs more memory. On the reviewer card choose the CLI in the Harness box, choose the named proxy under Credential / route, then open Model to pick a model from that credential. Set its reasoning effort beside the Model drop-down if offered, for example codex, gpt-6-luna and xhigh. Claude Code, OpenCode and Pi offer their own levels on a gateway API key whose model list names none; if you leave Harness default there, both plugins run at high. Choose Save. Each plugin role has its own selection.", "styles": {}}], "children": []},
     {"id": "settings-plugins-external-li-4", "type": "bulletListItem", "props": {}, "content": [{"type": "text", "text": "The review runner uses the owner’s SE key to retrieve the saved configuration. With a sign-in it receives the login. With a CLI API proxy it receives the endpoint and client key for the CLI. The provider login stays on the proxy. For a private network the runner receives a key for the private connection. Neither proxy path needs a run-scoped LiteLLM key. A regular gateway API key stays on the platform and the runner calls its gateway address with the SE key.", "styles": {}}], "children": []},
     {
       "id": "settings-plugins-external-li-5",
@@ -1150,19 +1150,7 @@
         },
         {
           "type": "text",
-          "text": " box. Save waits until that harness has loaded, and choosing the previous one again keeps the pick as it was. Then open the ",
-          "styles": {}
-        },
-        {
-          "type": "text",
-          "text": "Credential and model",
-          "styles": {
-            "bold": true
-          }
-        },
-        {
-          "type": "text",
-          "text": " drop-down and choose the ",
+          "text": " box. Save waits until that harness has loaded, and choosing the previous one again keeps the pick as it was. Then choose ",
           "styles": {}
         },
         {
@@ -1174,7 +1162,7 @@
         },
         {
           "type": "text",
-          "text": " and ",
+          "text": ", and open ",
           "styles": {}
         },
         {
@@ -1186,7 +1174,19 @@
         },
         {
           "type": "text",
-          "text": ". Reasoning effort is set beside the drop-down. Then select ",
+          "text": " to pick a model. Reasoning effort is set beside the ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Model",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " drop-down. Then select ",
           "styles": {}
         },
         {
@@ -1228,7 +1228,7 @@
         },
         {
           "type": "text",
-          "text": ", or select ",
+          "text": " (shown when the chosen route lists a free model or uses live OpenRouter search), or select ",
           "styles": {}
         },
         {

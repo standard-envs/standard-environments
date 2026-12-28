@@ -60,11 +60,7 @@ import {
   OpenRouterModelCombobox,
   type LoadCredentialModels,
 } from "@/components/openrouter-model-combobox";
-import {
-  AgentDropdown,
-  DropdownGroup,
-  DropdownRow,
-} from "@/components/agent-dropdown";
+import { AgentDropdown } from "@/components/agent-dropdown";
 import {
   ApiRequestError,
   fetchCredentialModels,
@@ -835,6 +831,7 @@ export function AgentSelector({
   const [loadingHarnesses, setLoadingHarnesses] = useState<readonly string[]>([]);
   const [pickRefusal, setPickRefusal] = useState<string | null>(null);
   const harnessId = useId();
+  const routeId = useId();
   const harnessLoading = loadingHarnesses.length > 0;
   // No cleanup report: the one page passing this renders the selector for as long as it is mounted itself.
   useEffect(() => {
@@ -1385,8 +1382,8 @@ export function AgentSelector({
     </p>
   ) : null;
 
-  // What each card hands the drop-down above it; a drop-down pick has at most one card.
-  const cardPicks: { summary: string; list?: ReactNode; beside?: ReactNode }[] = [];
+  // What each card hands the controls above it; a drop-down pick has at most one card.
+  const cardPicks: { route?: ReactNode; summary: string; list?: ReactNode; beside?: ReactNode }[] = [];
   const cardList = (
       <ol aria-label="Selected run targets" className={cn("grid min-w-0 gap-2", picksInDropdown && "w-full")}>
         {targets.map((target, index) => {
@@ -1398,7 +1395,7 @@ export function AgentSelector({
           const rowError = rowErrors.get(key);
           if (!rosterAgent) {
             if (picksInDropdown) {
-              cardPicks.push({ summary: target.providerModelId ?? "choose a model" });
+              cardPicks.push({ summary: target.providerModelId ?? "Choose a model" });
             }
             return (
               <li
@@ -1925,40 +1922,56 @@ export function AgentSelector({
             ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
             gatewayPickNotOffered(agent, target.providerModelId, target.gateway, target.credentialId) ||
             (!searchesOpenRouter && !pickIsAnOption && provenAbsent);
-          /** The route part of the drop-down's button: the picked route, or what it lacks. */
-          const routeSummary = () => {
-            if (removedCredential && removedCredential.id === target.credentialId) return `${removedCredential.label} — removed`;
-            if (needsOwnRoute) return "choose your API key or sign-in";
-            if (routeValue === "credential" && (choiceMissing || currentCredentialGone)) return "choose a credential";
-            const route = routeOptions.find((option) => option.value === routeValue);
-            if (route) return `${route.name}${route.refusal ? ` (${route.refusal})` : ""}`;
-            return routeOptions.length > 0 ? "choose a credential" : "no credential";
-          };
-          /** What the drop-down's button says about the card: its picks, or what it lacks. */
-          const pickSummary = () => {
-            const mark = notOfferedPick ? " — not offered" : "";
-            const model = target.providerModelId
-              ? `${selectedModel?.displayName ?? target.providerModelId}${mark}`
-              : "choose a model";
-            return `${routeSummary()} · ${model}`;
-          };
           if (picksInDropdown) {
-            const lead = (
-              <DropdownGroup title="Credential / route">
-                {routeOptions.map((option) => (
-                  <DropdownRow
-                    key={option.value}
-                    label={option.label}
-                    detail={option.refusal}
-                    selected={option.value === routeValue}
-                    disabled={Boolean(option.refusal) || switchingCredential}
-                    onPick={() => {
-                      if (option.value !== routeValue) pickRoute(option.value);
-                    }}
-                  />
-                ))}
-              </DropdownGroup>
-            );
+            const removedMatch =
+              removedCredential && removedCredential.id === target.credentialId
+                ? removedCredential
+                : undefined;
+            const routeMissing = !routeOptions.some((option) => option.value === routeValue);
+            const route = routeOptions.length > 0 || Boolean(removedMatch) ? (
+              <div className="grid w-full min-w-0 gap-1">
+                <label
+                  htmlFor={routeId}
+                  className="font-mono text-[10.5px] text-faint"
+                >
+                  Credential / route
+                </label>
+                <select
+                  id={routeId}
+                  aria-label="Credential / route"
+                  className="h-7 min-w-0 max-w-full rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted disabled:opacity-50"
+                  disabled={isLoading || harnessLoading || switchingCredential}
+                  value={routeValue}
+                  onChange={(event) => {
+                    if (event.target.value !== routeValue) pickRoute(event.target.value);
+                  }}
+                >
+                  {removedMatch && routeMissing ? (
+                    <option value={routeValue} disabled>
+                      {removedMatch.label} — removed
+                    </option>
+                  ) : needsOwnRoute ? (
+                    <option value={routeValue} disabled>
+                      choose your API key or sign-in…
+                    </option>
+                  ) : routeMissing ? (
+                    <option value={routeValue} disabled>
+                      choose a credential…
+                    </option>
+                  ) : null}
+                  {routeOptions.map((option) => (
+                    <option key={option.value} value={option.value} disabled={Boolean(option.refusal)}>
+                      {option.label}
+                      {option.refusal ? ` (${option.refusal})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ) : undefined;
+            const mark = notOfferedPick ? " — not offered" : "";
+            const modelSummary = target.providerModelId
+              ? `${selectedModel?.displayName ?? target.providerModelId}${mark}`
+              : "Choose a model";
             const list = listsModels ? (
               <OpenRouterModelCombobox
                 // A harness pick starts its list over, as it re-makes a card.
@@ -1977,7 +1990,6 @@ export function AgentSelector({
                 credentialListings={credentialListings}
                 searchOnDemand={onDemandReads}
                 notOffered={notOfferedPick}
-                lead={lead}
                 onSelect={(option: OpenRouterModelOption) => {
                   if (searchable && !option.credentialId) {
                     setLiveModels((current) => ({
@@ -1990,13 +2002,10 @@ export function AgentSelector({
                     : targetForModel(agent, target, option.providerModelId));
                 }}
               />
-            ) : (
-              <div role="listbox" aria-label={`${target.harness} model results`} className="grid max-h-[50vh] min-w-0 gap-0.5 overflow-y-auto">
-                {lead}
-              </div>
-            );
+            ) : undefined;
             cardPicks.push({
-              summary: pickSummary(),
+              route,
+              summary: modelSummary,
               list,
               beside: (
                 <LaunchOptionControls
@@ -2568,12 +2577,20 @@ export function AgentSelector({
         </div>
       ) : null}
       {picksInDropdown && cardPick ? (
-        <div className="grid w-full min-w-0 gap-1">
-          <span className="font-mono text-[10.5px] text-faint">Credential and model</span>
-          <AgentDropdown summary={cardPick.summary} disabled={isLoading || harnessLoading || !cardPick.list} beside={cardPick.beside}>
-            {cardPick.list}
-          </AgentDropdown>
-        </div>
+        <>
+          {cardPick.route}
+          <div className="grid w-full min-w-0 gap-1">
+            <span className="font-mono text-[10.5px] text-faint">Model</span>
+            <AgentDropdown
+              summary={cardPick.summary}
+              names={{ held: "Model", searched: "models" }}
+              disabled={isLoading || harnessLoading || !cardPick.list}
+              beside={cardPick.beside}
+            >
+              {cardPick.list}
+            </AgentDropdown>
+          </div>
+        </>
       ) : null}
       {!atCap && !targetLocked && !picksInDropdown && addable.length > 0 ? (
         <details className="max-w-full font-mono text-[10px] text-faint">

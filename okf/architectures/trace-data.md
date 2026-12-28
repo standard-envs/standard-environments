@@ -1194,7 +1194,8 @@ when folded via outer alerts and `SettingFailure`; `useRefinementCredentials` al
 Plugins picks), `200` empty scope, and retryable outages (`503`/standalone `422`), and
 `WorkflowFolder` unmounts stale private views on `404`, `401`, and `403`. On mounted workflow
 and lane pages (`credentialMode="summary"`), the header `WorkflowProxyLine` remains the single
-Plugins pick/link while `WorkflowCredentialSummary` appears inline only when an actual saved
+Plugins pick/link (since STA-1770 showing the saved harness and model ahead of `<label> (<kind>)`
+when set) while `WorkflowCredentialSummary` appears inline only when an actual saved
 workflow or lane override exists for the active CLI (both split and legacy agent rows, including
 mixed lane-own and workflow-inherited scopes with direct `workflowSettingsHref` edit/clear links;
 `401`/`403`/outage errors route through `SettingFailure`).

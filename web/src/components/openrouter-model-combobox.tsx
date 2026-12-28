@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DropdownRow, useDropdownList } from "@/components/agent-dropdown";
 
@@ -176,8 +176,6 @@ export interface OpenRouterModelComboboxProps {
   readonly searchOnDemand?: boolean;
   /** The picked key does not list `value`, which the card keeps for Run to name (PR 2688 r3). */
   readonly notOffered?: boolean;
-  /** A drop-down's own rows, shown above the models in the same scrolling list. */
-  readonly lead?: ReactNode;
 }
 
 function SelectedModelName({ value, currentName }: {
@@ -213,7 +211,6 @@ export function OpenRouterModelCombobox({
   debounceMs = 250,
   searchOnDemand = false,
   notOffered = false,
-  lead,
 }: OpenRouterModelComboboxProps) {
   const listboxId = `${id}-listbox`;
   const fetcher = useMemo<SearchOpenRouterModels | undefined>(
@@ -713,6 +710,14 @@ export function OpenRouterModelCombobox({
     activeSource === catalogGroupKey ||
     (activeSource === DIRECT_SOURCE &&
       (!fetcher || agent.credentialProvider === OWNER_KEYS_PROVIDER));
+  const unfilteredActive = activeSource
+    ? [...rawSelfHostedOptions, ...merged].filter((option) => rowMatchesSource(option, activeSource))
+    : [...rawSelfHostedOptions, ...merged];
+  // Hide Free only on paid-only routes with no live OpenRouter search, and reset it when switching there.
+  const offersFreeOnly =
+    (catalogSourceActive && Boolean(fetcher)) ||
+    unfilteredActive.some((option) => option.isFree === true);
+  if (freeOnly && !offersFreeOnly) setFreeOnly(false);
   // An OpenRouter outage only speaks for the OpenRouter source (Codex P2, PR 413 r3);
   // a BYOK source's own unavailable verdict speaks only for itself.
   const liveUnavailable =
@@ -779,6 +784,7 @@ export function OpenRouterModelCombobox({
         {label}
       </label>
       )}
+      {!hosted || offersFreeOnly ? (
       <div className="flex items-center gap-2">
         {hosted ? null : (
         <input
@@ -819,6 +825,7 @@ export function OpenRouterModelCombobox({
           }}
         />
         )}
+        {offersFreeOnly ? (
         <label className="flex items-center gap-1 font-mono text-[10px] text-faint">
           <input
             type="checkbox"
@@ -832,7 +839,9 @@ export function OpenRouterModelCombobox({
           />
           Free only
         </label>
+        ) : null}
       </div>
+      ) : null}
       <p className="font-mono text-[10px] text-faint">
         {isSearching && catalogSourceActive ? "searching… · " : ""}
         {liveError && catalogSourceActive ? "live search unavailable — showing last known catalog · " : ""}
@@ -850,7 +859,6 @@ export function OpenRouterModelCombobox({
         aria-label={`${label} results`}
         className={cn("grid min-w-0 gap-0.5 overflow-y-auto", hosted ? "max-h-[50vh]" : "max-h-56")}
       >
-        {lead}
         {keptPick ? (
           // Free only can hide a pick the list holds, which still has its name.
           <DropdownRow label={selectedOption?.displayName ?? value} detail={notOffered ? "not offered" : undefined} selected disabled />
@@ -860,7 +868,6 @@ export function OpenRouterModelCombobox({
             {effectiveReasonLabel ?? "Catalog unavailable."}
           </p>
         ) : null}
-        {/* Speaks of models only, so it stays true under a credential row that matches. */}
         {rows.length === 0 && !liveUnavailable ? (
           <p className="px-1 py-1 font-mono text-[10.5px] text-faint">
             No models match{query ? ` "${query}"` : ""}

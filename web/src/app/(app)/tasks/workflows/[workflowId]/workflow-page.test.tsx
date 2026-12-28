@@ -216,7 +216,8 @@ it("follows the viewer's Plugins pick in the workflow header without reloading t
     credentialId: AGY_ID, agentOptions: {}, viaGateway: false, updatedAt: Date.parse("2026-12-25T00:00:00Z"),
   }];
   view.rerender(<WorkflowPageView workflowId={WF} />);
-  expect(await header.findByText("my-agy-login · OAuth subscription")).toBeVisible();
+  expect(await header.findByText("antigravity-cli · gemini-3-pro")).toBeVisible();
+  expect(await header.findByText("my-agy-login (OAuth subscription)")).toBeVisible();
   expect(plugins.fetchOwnPluginPicks).not.toHaveBeenCalled();
 
   live.picks = [];

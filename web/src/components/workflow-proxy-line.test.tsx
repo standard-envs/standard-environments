@@ -80,7 +80,8 @@ it("shows an agy pick's name and kind with the compact Change link", () => {
   render(<WorkflowProxyLine />);
 
   expect(screen.getByText("Plugins pick:")).toBeVisible();
-  expect(screen.getByText("my-agy-login · OAuth subscription")).toBeVisible();
+  expect(screen.getByText("antigravity-cli · gemini-3-pro")).toBeVisible();
+  expect(screen.getByText("my-agy-login (OAuth subscription)")).toBeVisible();
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.queryByRole("switch")).toBeNull();
   expect(document.body).not.toHaveTextContent("token");
@@ -119,7 +120,8 @@ it("shows CLI API proxy and API key kinds for non-agy picks", () => {
     credentials: [credential({ id: PROXY_ID, provider: "openai", kind: "api_proxy", credentialSource: "byo_api_key", label: "team-proxy" })],
   });
   const first = render(<WorkflowProxyLine />);
-  expect(screen.getByText("team-proxy · CLI API proxy")).toBeVisible();
+  expect(screen.getByText("codex · gpt-5")).toBeVisible();
+  expect(screen.getByText("team-proxy (CLI API proxy)")).toBeVisible();
   first.unmount();
 
   stubState({
@@ -127,7 +129,8 @@ it("shows CLI API proxy and API key kinds for non-agy picks", () => {
     credentials: [credential({ id: KEY_ID, provider: "anthropic", kind: "api_key", credentialSource: "byo_api_key", label: "anthropic-key" })],
   });
   render(<WorkflowProxyLine />);
-  expect(screen.getByText("anthropic-key · API key")).toBeVisible();
+  expect(screen.getByText("claude-code · claude-sonnet-4-5")).toBeVisible();
+  expect(screen.getByText("anthropic-key (API key)")).toBeVisible();
 });
 
 it("marks an unusable live credential and a missing credential", () => {
@@ -136,7 +139,7 @@ it("marks an unusable live credential and a missing credential", () => {
     credentials: [credential({ usable: false, health: "expired" })],
   });
   const first = render(<WorkflowProxyLine />);
-  expect(screen.getByText("my-agy-login · OAuth subscription · Unavailable")).toBeVisible();
+  expect(screen.getByText("my-agy-login (OAuth subscription) · Unavailable")).toBeVisible();
   first.unmount();
 
   stubState({ cards: [card(GONE_ID)], credentials: [], removed: undefined });
@@ -187,4 +190,25 @@ it("shows errors from plugins and from credentials", () => {
   stubState({ cards: [card(AGY_ID)], credentials: undefined, vaultError: new Error("boom") });
   render(<WorkflowProxyLine />);
   expect(screen.getByRole("alert")).toHaveTextContent("Could not load credentials.");
+});
+
+it("includes the saved harness and model ahead of the credential summary", () => {
+  stubState({
+    cards: [card(PROXY_ID, "everyone", "claude-code", "claude-opus-5-5")],
+    credentials: [credential({ id: PROXY_ID, provider: "anthropic", kind: "api_proxy", credentialSource: "byo_api_key", label: "anthropic" })],
+  });
+  render(<WorkflowProxyLine />);
+
+  expect(screen.getByText("claude-code · claude-opus-5-5")).toBeVisible();
+  expect(screen.getByText("anthropic (CLI API proxy)")).toBeVisible();
+});
+
+it("omits the agent/model prefix when the pick names only a credential", () => {
+  const credOnly = card(AGY_ID);
+  const role = { ...credOnly.roles![0]!, agent: null, model: null, pickedModel: null };
+  stubState({ cards: [{ ...credOnly, roles: [role] }], credentials: [credential()] });
+  render(<WorkflowProxyLine />);
+
+  expect(screen.getByText("my-agy-login (OAuth subscription)")).toBeVisible();
+  expect(screen.queryByText("antigravity-cli · gemini-3-pro")).toBeNull();
 });

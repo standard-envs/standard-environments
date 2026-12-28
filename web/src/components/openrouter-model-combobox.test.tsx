@@ -70,8 +70,11 @@ describe("OpenRouterModelCombobox", () => {
       })),
     });
     const listings = new Map([credentialId, other].map((id) => [id, {
-      items: [model("vendor/m", { displayName: id === other ? "Elsewhere" : "Mine", isFree: id === other })],
-      total: 1, freshness: "fresh" as const,
+      items: [
+        model("vendor/m", { displayName: id === other ? "Elsewhere" : "Mine", isFree: id === other }),
+        ...(id === credentialId ? [model("vendor/free-sibling", { displayName: "Free Sibling", isFree: true })] : []),
+      ],
+      total: id === credentialId ? 2 : 1, freshness: "fresh" as const,
     }]));
     render(<OpenRouterModelCombobox id="saved" label="saved model" agent={row} value={value}
       credentialId={credentialId} source={`byok:${credentialId}`} onSelect={onSelect} credentialListings={listings} />);
@@ -90,7 +93,8 @@ describe("OpenRouterModelCombobox", () => {
     expect(onSelect).toHaveBeenCalledTimes(2);
     expect(onSelect).toHaveBeenLastCalledWith(expect.objectContaining({ credentialId, providerModelId: value }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Free only" }));
-    expect(screen.queryByRole("option")).toBeNull();
+    expect(screen.queryByRole("option", { name: /Mine/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /Free Sibling/ })).toBeVisible();
     expect(screen.getByRole("status", { name: "saved model selection" })).toHaveTextContent("Mine");
   });
 
@@ -398,10 +402,11 @@ describe("OpenRouterModelCombobox", () => {
     const user = userEvent.setup();
     render(<OpenRouterModelCombobox id="paid" label="paid model" value="acme/paid" onSelect={vi.fn()}
       agent={agent({ modelCatalog: { state: "credential_derived", choices: [], freshness: "fresh",
-        models: [model("acme/paid", { isFree: false })],
+        models: [model("acme/paid", { isFree: false }), model("acme/free", { isFree: true })],
       } })} />);
     await user.click(screen.getByRole("checkbox", { name: "Free only" }));
-    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /acme\/paid/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /acme\/free/ })).toBeInTheDocument();
     expect(screen.getByRole("status", { name: "paid model selection" })).toHaveTextContent("acme/paid");
   });
 
@@ -1362,9 +1367,12 @@ describe("OpenRouterModelCombobox", () => {
           modelCatalog: { state: "credential_derived", choices: [], freshness: "unavailable" },
           selfHostedModels: {
             state: "gateway_proven",
-            choices: ["workstation/paid-model"],
+            choices: ["workstation/paid-model", "workstation/free-model"],
             freshness: "fresh",
-            models: [model("workstation/paid-model", { isFree: false })],
+            models: [
+              model("workstation/paid-model", { isFree: false }),
+              model("workstation/free-model", { isFree: true }),
+            ],
           },
         })}
         value="workstation/paid-model"
@@ -1377,6 +1385,7 @@ describe("OpenRouterModelCombobox", () => {
     await user.click(screen.getByRole("checkbox", { name: "Free only" }));
 
     expect(screen.queryByRole("option", { name: /paid-model/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /free-model/ })).toBeInTheDocument();
   });
 
   it("drops an already-selected paid direct model once Free only is checked (PR 236, Greptile P1)", async () => {
@@ -1388,9 +1397,12 @@ describe("OpenRouterModelCombobox", () => {
         agent={agent({
           modelCatalog: {
             state: "credential_derived",
-            choices: ["acme/paid"],
+            choices: ["acme/paid", "acme/free"],
             freshness: "fresh",
-            models: [model("acme/paid", { isFree: false })],
+            models: [
+              model("acme/paid", { isFree: false }),
+              model("acme/free", { isFree: true }),
+            ],
           },
         })}
         value="acme/paid"
@@ -1403,6 +1415,7 @@ describe("OpenRouterModelCombobox", () => {
     await user.click(screen.getByRole("checkbox", { name: "Free only" }));
 
     expect(screen.queryByRole("option", { name: /acme\/paid/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /acme\/free/ })).toBeInTheDocument();
   });
 
   it("shows a self-hosted row's real route badge, since it runs through the platform gateway (PR 236, Codex P2)", () => {
@@ -2793,5 +2806,54 @@ describe("the model list by keyboard", () => {
     await user.click(row("acme/three"));
     expect(onSelect).toHaveBeenCalledExactlyOnceWith("acme/three");
     expect(box()).toHaveFocus();
+  });
+
+  it("hides Free only on routes with no free models and resets it on route switch", async () => {
+    const user = userEvent.setup();
+    const paidDirect = model("claude-opus-5-5", { displayName: "Claude Opus 5.5", isFree: false });
+    const freeKeyModel = model("vendor/free", { displayName: "Vendor Free", isFree: true });
+    const paidKeyModel = model("vendor/paid", { displayName: "Vendor Paid", isFree: false });
+    const keyId = "11111111-1111-4111-8111-111111111111";
+    const row = agent({
+      credentialProvider: "anthropic",
+      satisfyingCredentialId: "22222222-2222-4222-8222-222222222222",
+      modelCatalog: { state: "credential_derived", choices: [paidDirect.providerModelId], freshness: "fresh", models: [paidDirect] },
+      modelRoutes: [{
+        provider: "openrouter",
+        credentialId: keyId,
+        credentialLabel: "OR key",
+        gateway: "litellm",
+        catalog: { state: "gateway_proven", choices: [freeKeyModel.providerModelId, paidKeyModel.providerModelId], freshness: "fresh", models: [freeKeyModel, paidKeyModel] },
+      }],
+    });
+    const view = render(
+      <OpenRouterModelCombobox id="free-toggle" label="claude model" agent={row} value="" source="direct" onSelect={vi.fn()} />,
+    );
+    expect(screen.queryByRole("checkbox", { name: "Free only" })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Claude Opus 5\.5/ })).toBeInTheDocument();
+
+    // Switch to the OpenRouter BYOK route that has a free model -> Free only appears.
+    view.rerender(
+      <OpenRouterModelCombobox id="free-toggle" label="claude model" agent={row} value="" source={`byok:${keyId}`} onSelect={vi.fn()} />,
+    );
+    const toggle = screen.getByRole("checkbox", { name: "Free only" });
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    expect(screen.getByRole("option", { name: /Vendor Free/ })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Vendor Paid/ })).not.toBeInTheDocument();
+
+    // Switch back to direct Anthropic (no free models) -> Free only hides AND resets so paid direct model stays visible.
+    view.rerender(
+      <OpenRouterModelCombobox id="free-toggle" label="claude model" agent={row} value="" source="direct" onSelect={vi.fn()} />,
+    );
+    expect(screen.queryByRole("checkbox", { name: "Free only" })).not.toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Claude Opus 5\.5/ })).toBeInTheDocument();
+
+    // Switching back to the BYOK route shows Free only unchecked (reset).
+    view.rerender(
+      <OpenRouterModelCombobox id="free-toggle" label="claude model" agent={row} value="" source={`byok:${keyId}`} onSelect={vi.fn()} />,
+    );
+    expect(screen.getByRole("checkbox", { name: "Free only" })).not.toBeChecked();
+    expect(screen.getByRole("option", { name: /Vendor Paid/ })).toBeInTheDocument();
   });
 });
