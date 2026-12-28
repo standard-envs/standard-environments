@@ -3,6 +3,7 @@ workflow's lookups and beast's half of a release."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -906,6 +907,132 @@ def test_sandbox_gateway_digest_returns_newest_successful_image(
 
     assert _last(github, "sandbox-gateway-digest").stdout.strip() == digest
     assert _last(github, "sandbox-gateway-sha").stdout.strip() == "f" * 40
+    legacy = _last(github, "sandbox-gateway-startup-hash")
+    assert legacy.returncode == 0 and legacy.stdout == ""
+    _api(
+        tmp_path,
+        f"{repo}/deployments/50",
+        {"id": 50, "payload": {"image": digest, "startup_hash": "b" * 64}},
+    )
+    assert _last(github, "sandbox-gateway-startup-hash").stdout.strip() == "b" * 64
+
+
+@pytest.mark.parametrize(
+    ("template", "managed"),
+    [
+        ("", "a" * 64),
+        ("", "b" * 64),
+        ("se-gateway-previous", "a" * 64),
+        ("", ""),
+    ],
+)
+def test_gateway_hash_uses_selected_or_successfully_applied_files(
+    github: dict[str, str], tmp_path: Path, template: str, managed: str
+) -> None:
+    """Hash the template inputs in order, ignoring failed Terraform attempts."""
+    repo = "repos/davidbzyk/general-environments"
+    sha = subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
+    ).strip()
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {
+                "id": i,
+                "sha": commit,
+                "environment": "production",
+                "task": "terraform-release",
+            }
+            for i, commit in ((2, FAILED), (1, sha))
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/2/statuses", [{"state": "failure"}])
+    success = {"state": "success"}
+    if managed:
+        success["description"] = f"gateway-template={managed}"
+    statuses = [success] if managed == "b" * 64 else [{"state": "inactive"}, success]
+    _api(tmp_path, f"{repo}/deployments/1/statuses", statuses)
+    github["SANDBOX_GATEWAY_TEMPLATE"] = template
+    result = _last(github, "sandbox-gateway-input-snapshot", cwd=ROOT)
+    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "api/calls").read_text()
+    assert calls.count("/deployments/1/statuses") == 1
+    assert calls.count("task=terraform-release") == 1
+    startup, terraform = (
+        hashlib.sha256(
+            subprocess.check_output(
+                ["git", "show", f"{sha}:infra/sandboxes/{name}"], cwd=ROOT
+            )
+        ).hexdigest()
+        for name in ("gateway-startup.sh", "gateway.tf")
+    )
+    identity = "absent"
+    if template:
+        identity = f"override:{template}"
+    elif managed:
+        identity = f"managed:{managed}"
+    record = f"startup:{startup}\nterraform:{terraform}\ntemplate:{identity}\n"
+    expected = hashlib.sha256(record.encode()).hexdigest()
+    assert json.loads(result.stdout) == {
+        "startup_hash": expected,
+        "managed_template_digest": "" if template else managed,
+    }
+    selected = _last(github, "sandbox-gateway-input-hash", sha, cwd=ROOT)
+    assert selected.returncode == 0, selected.stderr
+    assert selected.stdout.strip() == expected
+    if template:
+        github["SANDBOX_GATEWAY_TEMPLATE"] = ""
+        removed = _last(github, "sandbox-gateway-input-snapshot", sha, cwd=ROOT)
+        assert removed.returncode == 0, removed.stderr
+        assert json.loads(removed.stdout)["managed_template_digest"] == managed
+        assert json.loads(removed.stdout)["startup_hash"] != expected
+
+
+def test_gateway_files_have_independent_boundaries(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """Moving a comment between files changes the hash even with an override."""
+    repo = tmp_path / "source"
+    root = repo / "infra/sandboxes"
+    root.mkdir(parents=True)
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "config", "user.email", "t@example.com")
+    github["SANDBOX_GATEWAY_TEMPLATE"] = "se-gateway-fixed"
+    hashes = []
+    for left, right in (("a\n", "# b\nc\n"), ("a\n# b\n", "c\n")):
+        (root / "gateway-startup.sh").write_text(left)
+        (root / "gateway.tf").write_text(right)
+        _git(repo, "add", "infra")
+        _git(repo, "commit", "-q", "-m", "move")
+        result = _last(
+            github,
+            "sandbox-gateway-input-hash",
+            _git(repo, "rev-parse", "HEAD"),
+            cwd=repo,
+        )
+        assert result.returncode == 0, result.stderr
+        hashes.append(result.stdout.strip())
+    assert hashes[0] != hashes[1]
+
+
+def test_gateway_no_terraform_record_and_failed_read(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """Empty history permits override-only input, but API errors propagate."""
+    mode = "sandbox-gateway-input-hash"
+    github["SANDBOX_GATEWAY_TEMPLATE"] = ""
+    empty = _last(github, mode)
+    assert empty.returncode == 0 and empty.stdout == ""
+    github["SANDBOX_GATEWAY_TEMPLATE"] = "se-gateway-fixed"
+    override = _last(github, mode)
+    assert override.returncode == 0 and len(override.stdout.strip()) == 64
+    (
+        tmp_path / "api/repos_davidbzyk_general-environments_deployments.json.err"
+    ).write_text("HTTP 500")
+    error = _last(github, mode)
+    assert error.returncode != 0 and "HTTP 500" in error.stderr
 
 
 def test_a_failed_terraform_attempt_names_its_commit_so_a_tick_reapplies_it(

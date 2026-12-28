@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One fact about production releases from GitHub Deployments (KTD9), per mode: a release's
 # commit or payload, the newest attempt, the database's schema, or a gateway or Terraform apply.
-# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | terraform-sha | terraform-failed | state <id>
+# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | sandbox-gateway-startup-hash | sandbox-gateway-input-hash [<commit>] | sandbox-gateway-input-snapshot [<commit>] | terraform-sha | terraform-failed | state <id>
 set -euo pipefail
 
 # GitHub API reads use the helper to retry transient network failures (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
-mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | terraform-sha | terraform-failed | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | sandbox-gateway-sha | sandbox-gateway-digest | sandbox-gateway-startup-hash | sandbox-gateway-input-hash [<commit>] | sandbox-gateway-input-snapshot [<commit>] | terraform-sha | terraform-failed | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -15,17 +15,26 @@ repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 # Review (pre-push), shown not a defect: on 2026-11-10 all 2,450 `inactive` statuses in
 # production and database-migration-dev sat directly on a `success`, none on a failure.
 state_of() {
-  local state
-  state="$("$retry_network" gh api "repos/${repo}/deployments/$1/statuses?per_page=1" \
-    --jq '.[0].state // empty')" || return 1
+  local state suffix="" statuses description
+  if [[ "${2:-}" == "&task=terraform-release" ]]; then
+    # Retirement can hide the success description. Read both from one history.
+    statuses="$("$retry_network" gh api --paginate "repos/${repo}/deployments/$1/statuses" \
+      | jq -sc 'add')" || return 1
+    state="$(jq -r '.[0].state // empty' <<< "$statuses")" || return 1
+    description="$(jq -r 'map(select(.state == "success"))[0].description // ""' <<< "$statuses")" || return 1
+    [[ "$description" =~ ^gateway-template=([0-9a-f]{64})$ ]] && suffix=":${BASH_REMATCH[1]}"
+  else
+    state="$("$retry_network" gh api "repos/${repo}/deployments/$1/statuses?per_page=1" \
+      --jq '.[0].state // empty')" || return 1
+  fi
   [[ "${state}" == inactive ]] && state=success
-  echo "${state}"
+  echo "${state}${suffix}"
 }
 
-# `<id>:<sha>` of the newest successful Deployment to $1 (query $2, commit $3 or release ID $4),
-# reading statuses only until it is found. Substitutions drop errexit: errors return 1.
-# Review (pre-push), shown not a defect: it reads one status per attempt since the last success;
-# the longest such run on record is 2 releases and 5 migration runs (2026-11-10).
+# Newest success for environment $1, query $2, commit $3 or release ID $4.
+# Returns id:sha with an optional :template_digest for Terraform.
+# Review (pre-push), shown not a defect: it checks attempts back to the last success.
+# The longest such run on record is 2 releases and 5 migration runs (2026-11-10).
 newest_success() {
   local listed deployment state filter='.[]'
   if [[ -n "${4:-}" ]]; then
@@ -38,9 +47,9 @@ newest_success() {
     --jq "$filter"' | "\(.id):\(.sha)"')" || return 1
   for deployment in ${listed}; do
     [[ -z "${3:-}" || "${deployment#*:}" == "$3" ]] || continue
-    state="$(state_of "${deployment%%:*}")" || return 1
-    if [[ "${state}" == success ]]; then
-      echo "${deployment}"
+    state="$(state_of "${deployment%%:*}" "$2")" || return 1
+    if [[ "${state%%:*}" == success ]]; then
+      echo "${deployment}${state#success}"
       return 0
     fi
   done
@@ -238,12 +247,48 @@ if [[ "${mode}" == sandbox-gateway-sha ]]; then
   exit 0
 fi
 
-if [[ "${mode}" == sandbox-gateway-digest ]]; then
-  # Print the image digest from the newest successful sandbox gateway rollout.
+if [[ "$mode" == sandbox-gateway-input-hash || "$mode" == sandbox-gateway-input-snapshot ]]; then
+  # Rollbacks skip Terraform and use its last successful revision.
+  override="${SANDBOX_GATEWAY_TEMPLATE:-}"
+  managed=""
+  if [[ -z "$want" || -z "$override" ]]; then
+    applied="$(newest_success production "&task=terraform-release")"
+    IFS=: read -r _ revision managed <<< "$applied"
+    want="${want:-$revision}"
+  fi
+  identity=absent
+  if [[ -n "$override" ]]; then
+    identity="override:$override"
+    managed=""
+  elif [[ -n "$managed" ]]; then
+    identity="managed:$managed"
+  fi
+  hash=""
+  if [[ -n "$want$override" ]]; then
+    startup=""
+    terraform=""
+    if [[ -n "$want" ]]; then
+      startup="$(git show "$want:infra/sandboxes/gateway-startup.sh" | sha256sum)"
+      terraform="$(git show "$want:infra/sandboxes/gateway.tf" | sha256sum)"
+    fi
+    hash="$(printf 'startup:%s\nterraform:%s\ntemplate:%s\n' "${startup%% *}" "${terraform%% *}" "$identity" | sha256sum)"
+    hash="${hash%% *}"
+  fi
+  if [[ "$mode" == sandbox-gateway-input-snapshot ]]; then
+    jq -cn --arg hash "$hash" --arg digest "$managed" '{startup_hash:$hash, managed_template_digest:$digest}'
+  else
+    printf '%s' "$hash"
+  fi
+  exit 0
+fi
+
+if [[ "${mode}" == sandbox-gateway-digest || "${mode}" == sandbox-gateway-startup-hash ]]; then
+  field=image
+  [[ "$mode" == sandbox-gateway-startup-hash ]] && field=startup_hash
   applied="$(newest_success production "&task=sandbox-gateway-release")"
   [[ -z "${applied}" ]] && exit 0
   "$retry_network" gh api "repos/${repo}/deployments/${applied%%:*}" \
-    --jq '.payload.image // empty'
+    --jq ".payload.${field} // empty"
   exit 0
 fi
 

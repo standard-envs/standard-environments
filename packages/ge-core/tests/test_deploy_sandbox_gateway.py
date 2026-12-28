@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -50,6 +51,7 @@ def _fake_runner(
     dns_readback: list[str] | None = None,
     existing_instances: list[dict[str, str]] | None = None,
     deny_grant: bool = False,
+    templates: tuple[str, ...] = (),
 ):
     """Return a runner recording gcloud calls and stdin scripts."""
     calls: list[tuple[list[str], str | None]] = []
@@ -71,6 +73,9 @@ def _fake_runner(
                 raise subprocess.CalledProcessError(1, args, stderr="grant denied")
             return _proc(args, returncode=1, stderr="grant denied")
         if args[:3] == ["gcloud", "compute", "instance-templates"]:
+            if args[3] == "list":
+                listed = templates[:1] if "--limit=1" in args else templates
+                return _proc(args, stdout="\n".join(listed))
             return _proc(
                 args,
                 stdout=json.dumps(
@@ -438,31 +443,44 @@ def test_rejects_unpinned_or_wrong_repository_image() -> None:
     assert calls == []
 
 
-def test_resolves_newest_template_when_not_pinned() -> None:
-    """Omitting template resolves the newest se-gateway- template at rollout time."""
+@pytest.mark.parametrize("pinned", [True, False])
+def test_gateway_template_selection(pinned: bool) -> None:
+    """Describe and create from the selected template even after another apply."""
     mod = _load()
-    base_run, calls = _fake_runner()
-
-    def run(
-        args: list[str],
-        *,
-        input_text: str | None = None,
-        check: bool = True,
-        timeout: float | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        """Answer instance-templates list with the newest rotated template name."""
-        if args[:4] == ["gcloud", "compute", "instance-templates", "list"]:
-            calls.append((args, input_text))
-            return _proc(args, stdout="se-gateway-tpl-2\n")
-        return base_run(args, input_text=input_text, check=check, timeout=timeout)
-
-    name = mod.deploy(**_deploy_kwargs(run, template=""))
-
+    older, newer = "se-gateway-tpl-1", "se-gateway-tpl-2"
+    run, calls = _fake_runner(templates=(newer, older))
+    digest = hashlib.sha256(older.encode()).hexdigest() if pinned else ""
+    name = mod.deploy(**_deploy_kwargs(run, template="", template_digest=digest))
     assert name is not None
-    create_call = next(
-        a for a, _ in calls if a[:4] == ["gcloud", "compute", "instances", "create"]
-    )
-    assert "--source-instance-template=se-gateway-tpl-2" in create_call
+    listing, describe, create = (args for args, _ in calls[:3])
+    assert listing[2:4] == ["instance-templates", "list"]
+    assert "--filter=name~^se-gateway-" in listing
+    assert ("--limit=1" in listing) == (not pinned)
+    assert "--sort-by=~creationTimestamp" in listing
+    expected = older if pinned else newer
+    assert describe[2:5] == ["instance-templates", "describe", expected]
+    assert create[2:4] == ["instances", "create"]
+    assert f"--source-instance-template={expected}" in create
+
+
+def test_missing_template_digest_does_not_create_a_vm() -> None:
+    """A vanished template leaves the group and existing VMs untouched."""
+    mod = _load()
+    run, calls = _fake_runner(templates=("se-gateway-new",))
+    with pytest.raises(
+        mod.DeployError, match="no se-gateway-.* instance template found"
+    ):
+        mod.deploy(**_deploy_kwargs(run, template="", template_digest="a" * 64))
+    assert [args[2:4] for args, _ in calls] == [["instance-templates", "list"]]
+
+
+def test_cli_template_selectors_conflict(capsys: pytest.CaptureFixture[str]) -> None:
+    """An override and a managed digest cannot both select the template."""
+    mod = _load()
+    with pytest.raises(SystemExit) as error:
+        mod.main(["--template", "se-gateway-fixed", "--template-digest", "b" * 64])
+    assert error.value.code == 2
+    assert "not allowed with argument --template" in capsys.readouterr().err
 
 
 def test_post_cutover_retire_failure_warns_without_failing_deploy(

@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1172-4b-gateway-startup-hash"
+  at: "2026-12-28T02:13:26.637351Z"
+  kind: reread
+  status: pass
+  method: "Compared Release placement and Sandbox gateway rollouts with deploy.yml, terraform_apply_root.sh, last-release.sh and deploy_sandbox_gateway.py for image reuse, rollback, startup inputs and template selection. Other sections and live infrastructure were outside this check."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1172-4b-gateway-startup-hash"
+  at: "2026-12-28T02:13:26.637351Z"
+  kind: reread
+  status: pass
+  method: "Compared Release placement and Sandbox gateway rollouts with deploy.yml, terraform_apply_root.sh, last-release.sh and deploy_sandbox_gateway.py for image reuse, rollback, startup inputs and template selection. Other sections and live infrastructure were outside this check."

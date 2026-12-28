@@ -863,39 +863,23 @@ def test_sandbox_gateway_rollback_selects_recorded_digest(
     last_digest: str,
     expect_rollout: str,
 ) -> None:
-    """Rollback uses pending.rollback: another digest rolls out; same or none skips."""
+    """With unchanged startup inputs, rollback needs a different recorded image."""
     step = next(
         s
         for s in _workflow()["jobs"]["sandbox-gateway"]["steps"]
         if s.get("id") == "decide"
     )
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    stub = bin_dir / "last-release.sh"
-    stub.write_text(f"#!/usr/bin/env bash\necho '{last_digest}'\n")
-    stub.chmod(0o755)
-    (tmp_path / "infra" / "main-vm").mkdir(parents=True)
-    target = tmp_path / "infra" / "main-vm" / "last-release.sh"
-    target.write_text(stub.read_text())
-    target.chmod(0o755)
-    output = tmp_path / "output"
-    output.write_text("")
-    done = subprocess.run(
-        ["bash", "-c", step["run"]],
-        cwd=tmp_path,
-        text=True,
-        capture_output=True,
-        env={
-            **os.environ,
-            "EVENT": "workflow_dispatch",
-            "ROLLBACK": rollback_payload,
-            "BUILT": "",
-            "SELECTED": "",
-            "GITHUB_OUTPUT": str(output),
-        },
+    done, outputs, _ = _run_deploy_step(
+        tmp_path,
+        step["name"],
+        "sandbox-gateway",
+        LAST_RELEASE_STUB,
+        EVENT="workflow_dispatch",
+        ROLLBACK=rollback_payload,
+        SANDBOX_GATEWAY_DIGEST=last_digest,
     )
     assert done.returncode == 0, done.stderr
-    lines = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    lines = dict(line.split("=", 1) for line in outputs.splitlines())
     assert lines["rollout"] == expect_rollout
 
 
@@ -959,6 +943,9 @@ def test_sandbox_gateway_skips_superseded_and_preserves_rollback(
         "  last-payload|newest-payload) echo '{}' ;;\n"
         f"  sandbox-gateway-sha) echo '{shas[gw_last_role]}' ;;\n"
         f"  sandbox-gateway-digest) echo '{digest_b}' ;;\n"
+        "  sandbox-gateway-startup-hash) ;;\n"
+        "  sandbox-gateway-input-snapshot)\n"
+        """    echo '{"startup_hash":"","managed_template_digest":""}' ;;\n"""
         "  *) exit 1 ;;\n"
         "esac\n"
     )
@@ -983,6 +970,7 @@ def test_sandbox_gateway_skips_superseded_and_preserves_rollback(
     run_env = {
         **os.environ,
         "COMMIT": shas[commit_role],
+        "INFRA_COMMIT": shas[commit_role],
         "BUILT": built if event == "workflow_run" else "",
         "SELECTED": payload if (event == "workflow_run" and not built) else "",
         "ROLLBACK": payload if event == "workflow_dispatch" else "",
@@ -1037,6 +1025,18 @@ case "${1:-}" in
   terraform-failed) echo "${TERRAFORM_FAILED:-}" ;;
   gateway-failed) echo "${GATEWAY_FAILED:-}" ;;
   sandbox-gateway-digest) echo "${SANDBOX_GATEWAY_DIGEST:-}" ;;
+  sandbox-gateway-startup-hash) echo "${LAST_HASH:-}" ;;
+  sandbox-gateway-input-hash|sandbox-gateway-input-snapshot)
+    if [[ "$1" == sandbox-gateway-input-hash ]]; then
+      [[ "$2" == "$TICK_COMMIT" ]] || exit 1
+      echo "$CURRENT_HASH"
+    else
+      echo "${2:-$APPLIED}" >> "$RUNNER_TEMP/snapshots"
+      jq -cn --arg h "$CURRENT_HASH" --arg d "$MANAGED" \\
+        '{startup_hash:$h,managed_template_digest:$d}'
+    fi ;;
+  last-payload) echo '{}' ;;
+  sandbox-gateway-sha) echo "" ;;
   *) echo "usage: last-release.sh sha | pending-args | terraform-failed" >&2; exit 2 ;;
 esac
 """
@@ -1134,6 +1134,154 @@ def _run_deploy_step(
 
 DECIDE = "Decide whether anything deployable changed since the last production release"
 SKIP_APPLY = "Skip a merge a newer Terraform apply already carries"
+
+
+def test_gateway_override_is_shared_across_rollout_decisions() -> None:
+    """The scheduled comparison and the production job use one repository override."""
+    jobs = _workflow()["jobs"]
+    pending = jobs["pending"]
+    check = next(s for s in pending["steps"] if s.get("id") == "check")
+    override = "${{ vars.SANDBOX_GATEWAY_TEMPLATE }}"
+    assert check["env"].get("SANDBOX_GATEWAY_TEMPLATE") == override
+    assert pending["outputs"]["gateway_template"] == override
+    gateway = jobs["sandbox-gateway"]
+    assert (
+        gateway["env"]["SANDBOX_GATEWAY_TEMPLATE"]
+        == "${{ needs.pending.outputs.gateway_template }}"
+    )
+    deploy = next(
+        s for s in gateway["steps"] if "deploy_sandbox_gateway.py" in s.get("run", "")
+    )
+    assert (
+        deploy["env"]["TEMPLATE_DIGEST"]
+        == "${{ steps.decide.outputs.managed_template_digest }}"
+    )
+    assert '--template "$SANDBOX_GATEWAY_TEMPLATE"' in deploy["run"]
+    assert '--template-digest "$TEMPLATE_DIGEST"' in deploy["run"]
+    assert deploy["env"]["LAST_DIGEST"] == "${{ steps.decide.outputs.last }}"
+
+
+@pytest.mark.parametrize("previous", ["", "c" * 64, "b" * 64])
+@pytest.mark.parametrize("candidate", [True, False])
+def test_tick_retries_gateway_startup_changes(
+    tmp_path: Path, previous: str, candidate: bool
+) -> None:
+    """A successful Terraform apply cannot hide a failed gateway replacement."""
+    scripts = tmp_path / "repo/scripts"
+    scripts.mkdir(parents=True)
+    image = "r/sandbox-gateway@sha256:" + "a" * 64
+    payload = json.dumps(
+        {
+            "pair": {"release_id": "1-2"},
+            "commit": "a" * 40,
+            **({"sandbox_gateway": image} if candidate else {}),
+        }
+    )
+    (scripts / "hosted_build_record.py").write_text(
+        "import sys\nfrom pathlib import Path\n"
+        f"Path(sys.argv[1]).write_text({payload!r})"
+    )
+    done, outputs, _ = _run_deploy_step(
+        tmp_path,
+        DECIDE,
+        "pending",
+        LAST_RELEASE_STUB,
+        READER_APP_ID="1",
+        SANDBOX_GATEWAY_PROJECT="test",
+        SANDBOX_GATEWAY_DIGEST=image,
+        TICK_COMMIT="b" * 40,
+        LAST_HASH=previous,
+        CURRENT_HASH="b" * 64,
+    )
+    assert done.returncode == 0, done.stderr
+    assert ("noop=true" in outputs) == (previous == "b" * 64)
+
+
+@pytest.mark.parametrize("event", ["workflow_run", "workflow_dispatch"])
+def test_gateway_startup_change_clears_digest_skip(tmp_path: Path, event: str) -> None:
+    """Use the selected infra commit on release and applied infra on rollback."""
+    job = _workflow()["jobs"]["sandbox-gateway"]
+    step = next(s for s in job["steps"] if s.get("id") == "decide")
+    image = "r/sandbox-gateway@sha256:" + "a" * 64
+    payload = json.dumps({"sandbox_gateway": image})
+    done, outputs, _ = _run_deploy_step(
+        tmp_path,
+        step["name"],
+        "sandbox-gateway",
+        LAST_RELEASE_STUB,
+        EVENT=event,
+        BUILT=payload if event == "workflow_run" else "",
+        ROLLBACK=payload if event == "workflow_dispatch" else "",
+        SANDBOX_GATEWAY_DIGEST=image,
+        LAST_HASH="c" * 64,
+        CURRENT_HASH="b" * 64,
+        MANAGED="e" * 64,
+        APPLIED="d" * 40,
+        INFRA_COMMIT="b" * 40,
+    )
+    assert done.returncode == 0, done.stderr
+    expected = ("b" if event == "workflow_run" else "d") * 40
+    assert "rollout=true" in outputs
+    assert (tmp_path / "snapshots").read_text().splitlines() == [expected]
+    assert dict(line.split("=", 1) for line in outputs.splitlines()) == {
+        "rollout": "true",
+        "image": image,
+        "last": "",
+        "startup_hash": "b" * 64,
+        "managed_template_digest": "e" * 64,
+    }
+    assert job["env"]["INFRA_COMMIT"] == "${{ needs.pending.outputs.infra_commit }}"
+    opened = next(s for s in job["steps"] if s.get("name") == "Open the Deployment")
+    assert opened["env"]["STARTUP_HASH"] == "${{ steps.decide.outputs.startup_hash }}"
+    assert "startup_hash: $startup_hash" in opened["run"]
+
+
+@pytest.mark.parametrize(
+    ("event", "prior", "changed", "replace"),
+    [
+        ("workflow_run", True, True, True),
+        ("workflow_run", True, False, False),
+        ("workflow_run", False, True, False),
+        ("workflow_dispatch", True, True, False),
+    ],
+)
+def test_gateway_without_a_candidate_image(
+    tmp_path: Path, event: str, prior: bool, changed: bool, replace: bool
+) -> None:
+    """Reuse a previous image for a startup change on release, never on rollback."""
+    step = next(
+        s
+        for s in _workflow()["jobs"]["sandbox-gateway"]["steps"]
+        if s.get("id") == "decide"
+    )
+    image = "r/sandbox-gateway@sha256:" + "a" * 64
+    payload = json.dumps({"commit": "a" * 40})
+    done, outputs, _ = _run_deploy_step(
+        tmp_path,
+        step["name"],
+        "sandbox-gateway",
+        LAST_RELEASE_STUB,
+        EVENT=event,
+        BUILT=payload if event == "workflow_run" else "",
+        ROLLBACK=payload if event == "workflow_dispatch" else "",
+        SANDBOX_GATEWAY_DIGEST=image if prior else "",
+        LAST_HASH="c" * 64 if changed else "b" * 64,
+        CURRENT_HASH="b" * 64,
+        MANAGED="e" * 64,
+        APPLIED="d" * 40,
+        INFRA_COMMIT="b" * 40,
+    )
+    assert done.returncode == 0, done.stderr
+    if replace:
+        assert dict(line.split("=", 1) for line in outputs.splitlines()) == {
+            "rollout": "true",
+            "image": image,
+            "last": "",
+            "startup_hash": "b" * 64,
+            "managed_template_digest": "e" * 64,
+        }
+    else:
+        assert outputs == "rollout=false\n"
 
 
 def test_a_noop_tick_needs_every_decision_to_find_nothing(tmp_path: Path) -> None:
