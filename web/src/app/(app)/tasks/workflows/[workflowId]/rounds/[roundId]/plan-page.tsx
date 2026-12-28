@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { counted, Failure, UNAVAILABLE, useSwitchedOn } from "@/components/workflow-refinement";
@@ -131,16 +131,31 @@ function RoundView({
       <div className="space-y-3 p-4">
         {failed}
         {data && round.isError ? <Failure text="Could not refresh this plan." onRetry={retry} /> : null}
-        {data ? <RoundDetails data={data} /> : null}
-        {data ? <PlanGroup workflowId={workflowId} round={data} /> : null}
         {body}
       </div>
     </div>
   );
 }
 
-/** The selected round's saved facts, including its steps until the Build card shows them. */
-function RoundDetails({ data }: { data: RoundPlan }) {
+/** Format a saved round repository pin into one compact line. */
+function formatLocation(repository: RoundPlan["repository"]): string | null {
+  if (!repository?.full_name) return null;
+  const folder = repository.folder ? `/${repository.folder}` : "";
+  const commit = repository.commit ? `@${repository.commit.slice(0, 7)}` : "";
+  return `${repository.full_name}${folder}${commit}`;
+}
+
+/** The round's saved facts in a compact header with internal IDs and index folded below. */
+function RoundDetails({
+  data,
+  hasVersions,
+  reportIndex,
+}: {
+  data: RoundPlan;
+  hasVersions: boolean;
+  reportIndex: RoundPlan["reportIndex"];
+}) {
+  const location = formatLocation(data.repository);
   const facts = [
     ["Plan ID", data.id],
     ["Saved repository", data.repository?.full_name],
@@ -150,37 +165,76 @@ function RoundDetails({ data }: { data: RoundPlan }) {
     ["Session tree", data.tree],
     ["Input run", data.inputRun],
   ];
+  const hasMeta = data.number !== undefined || location !== null || Boolean(data.createdAt);
+  const hasDetails = facts.some(([, value]) => Boolean(value)) || reportIndex !== undefined;
   return (
-    <section aria-label="Round details" className="surface-card space-y-2 p-4">
+    <section aria-label="Round details" className="surface-card space-y-1.5 px-4 py-2.5">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
         {data.title && <h2 className="break-words text-sm font-semibold text-ink">{data.title}</h2>}
-        {data.number !== undefined && <span className="section-label">Round {data.number}</span>}
-        {data.createdAt && (
-          <time className="text-[11px] text-muted" dateTime={data.createdAt}>Started {formatViewerTimestamp(data.createdAt)}</time>
+        {hasMeta && (
+          <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-muted">
+            {data.number !== undefined && <span className="section-label">Round {data.number}</span>}
+            {location && <span className="break-all font-mono">{location}</span>}
+            {data.createdAt && (
+              <time dateTime={data.createdAt}>Started {formatViewerTimestamp(data.createdAt)}</time>
+            )}
+          </p>
         )}
       </div>
       {data.goal && <p className="whitespace-pre-wrap break-words text-[12.5px] text-ink">{data.goal}</p>}
-      <dl className="flex flex-wrap gap-x-5 gap-y-1 text-[11px]">
-        {facts.map(([label, value]) => value && (
-          <div key={label} className="min-w-0">
-            <dt className="text-muted">{label}</dt>
-            <dd className="break-all font-mono">{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {data.planVersionSummary && <p className="text-[12.5px] text-muted">{data.planVersionSummary}</p>}
+      {!hasVersions && data.planVersionSummary && (
+        <p className="text-[12.5px] text-warn">{data.planVersionSummary}</p>
+      )}
       {data.approved === null && <RoundSteps stages={data.stages} />}
+      {hasDetails && (
+        <details className="text-[11px]">
+          <summary className="cursor-pointer font-medium text-accent hover:text-ink">
+            Round details &amp; index
+          </summary>
+          <div className="mt-2 space-y-2">
+            <dl className="flex flex-wrap gap-x-5 gap-y-1">
+              {facts.map(([label, value]) => value && (
+                <div key={label} className="min-w-0">
+                  <dt className="text-muted">{label}</dt>
+                  <dd className="break-all font-mono">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            {reportIndex && (
+              <p className="font-mono text-[11px] text-muted">
+                Report index · {reportIndex.entries} {reportIndex.entries === 1 ? "entry" : "entries"} · {counted(reportIndex.items, "item")} · {reportIndex.missing} missing
+              </p>
+            )}
+          </div>
+        </details>
+      )}
     </section>
   );
+}
+
+/** Clears Saved Markdown state when a readable version disappears or changes scope. */
+function MarkdownScopeGuard({ scopeKey, onLeave }: { scopeKey: string; onLeave: (key: string) => void }) {
+  useEffect(() => () => onLeave(scopeKey), [onLeave, scopeKey]);
+  return null;
 }
 
 /** A round's plan, or what stands in its place while there is none. */
 function Plan({ place, data, owned }: { place: CommentPlace; data: RoundPlan; owned: boolean }) {
   const newest = data.versions.at(-1);
   if (!newest) {
-    if (AT_PLANNING.has(data.status)) return <p className="text-[12.5px] text-muted">The plan appears here when it is written.</p>;
-    if (data.status === "plan_failed" && data.failure !== null) return <ReasonLine reason={data.failure} owned={owned} />;
-    return <p className="text-[12.5px] text-muted">This round has no plan.</p>;
+    let status: React.ReactNode = <p className="text-[12.5px] text-warn">This round has no plan.</p>;
+    if (AT_PLANNING.has(data.status)) {
+      status = <p className="text-[12.5px] text-accent">The plan appears here when it is written.</p>;
+    } else if (data.status === "plan_failed" && data.failure !== null) {
+      status = <ReasonLine reason={data.failure} owned={owned} />;
+    }
+    return (
+      <>
+        <RoundDetails data={data} hasVersions={false} reportIndex={undefined} />
+        <PlanGroup workflowId={place.workflowId} round={data} />
+        {status}
+      </>
+    );
   }
   return <Versions place={place} data={data} owned={owned} newest={newest} />;
 }
@@ -190,6 +244,8 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
   // Null follows the newest version and the one before the shown one.
   const [picked, setPicked] = useState<number | null>(null);
   const [against, setAgainst] = useState<number | "nothing" | null>(null);
+  const [markdownOpenKey, setMarkdownOpenKey] = useState<string | null>(null);
+  const markdownId = useId();
   const typed = useTypedComments(place.userId, place.roundId);
   const shown = data.versions.find((version) => version.version === picked) ?? newest;
   // Only a version with text can be compared with; a kept-back one says why when it is shown.
@@ -200,54 +256,86 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
   let mode: CommentMode = "read";
   if (latest && data.commentAction) mode = data.commentAction.enabled ? "write" : "closed";
   const unsent = data.comments.filter((comment) => comment.state === "draft");
+  const currentMarkdownKey = shown.text === null ? null : `${place.roundId} ${shown.version} ${owned}`;
+  const markdownOpen = currentMarkdownKey !== null && markdownOpenKey === currentMarkdownKey;
+  /** Close the preview when its own version leaves the page. */
+  const resetMarkdown = useCallback((closedKey: string) => {
+    setMarkdownOpenKey((current) => (current === closedKey ? null : current));
+  }, []);
+  const markdownBytes = shown.text !== null ? new TextEncoder().encode(shown.text).length : 0;
 
-  return (
+  const controls = (
     <>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[11.5px]">
-        <p className="font-mono text-[10.5px] text-faint">
-          Version {shown.version} of {data.versions.length} · {sourceWords(shown.source, owned)}
-          {shown.at ? ` · ${formatRelative(shown.at)}` : ""}
-        </p>
-        {data.versions.length > 1 ? (
-          <label className="flex items-center gap-1.5">
-            Show
-            <select
-              className="input text-[11.5px]"
-              aria-label="Show version"
-              value={shown.version}
-              onChange={(event) => setPicked(Number(event.target.value) === newest.version ? null : Number(event.target.value))}
-            >
-              {data.versions.map((version) => (
-                <option key={version.version} value={version.version}>Version {version.version}</option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-        {earlier.length > 0 ? (
-          <label className="flex items-center gap-1.5">
-            Compare with
-            <select
-              className="input text-[11.5px]"
-              aria-label="Compare with"
-              value={older?.version ?? "nothing"}
-              onChange={(event) => setAgainst(event.target.value === "nothing" ? "nothing" : Number(event.target.value))}
-            >
-              <option value="nothing">Nothing</option>
-              {earlier.map((version) => (
-                <option key={version.version} value={version.version}>Version {version.version}</option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-      </div>
+      <p className="font-mono text-[10.5px] text-faint">
+        Version {shown.version} of {data.versions.length} · {sourceWords(shown.source, owned)}
+        {shown.at ? ` · ${formatRelative(shown.at)}` : ""}
+        {" · "}
+        {data.approved !== null ? (
+          <span className="text-ok">Version {data.approved} approved</span>
+        ) : (
+          <span className="text-warn">Not approved</span>
+        )}
+      </p>
+      {data.versions.length > 1 ? (
+        <label className="flex items-center gap-1.5">
+          Show
+          <select
+            className="input text-[11.5px]"
+            aria-label="Show version"
+            value={shown.version}
+            onChange={(event) => setPicked(Number(event.target.value) === newest.version ? null : Number(event.target.value))}
+          >
+            {data.versions.map((version) => (
+              <option key={version.version} value={version.version}>Version {version.version}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {earlier.length > 0 ? (
+        <label className="flex items-center gap-1.5">
+          Compare with
+          <select
+            className="input text-[11.5px]"
+            aria-label="Compare with"
+            value={older?.version ?? "nothing"}
+            onChange={(event) => setAgainst(event.target.value === "nothing" ? "nothing" : Number(event.target.value))}
+          >
+            <option value="nothing">Nothing</option>
+            {earlier.map((version) => (
+              <option key={version.version} value={version.version}>Version {version.version}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       {shown.text !== null ? (
-        <SavedMarkdown key={`${shown.version} ${owned}`} version={shown.version} text={shown.text} />
+        <button
+          type="button"
+          className="button-secondary"
+          aria-expanded={markdownOpen}
+          aria-controls={markdownId}
+          onClick={() => setMarkdownOpenKey(markdownOpen ? null : currentMarkdownKey)}
+        >
+          Saved Markdown · {shown.version}.md ({counted(markdownBytes, "byte")})
+        </button>
       ) : null}
-      {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-muted">Being revised.</p> : null}
+    </>
+  );
+
+  const markdownPanel = shown.text !== null ? (
+    <div id={markdownId} role="region" aria-label="Saved Markdown source" hidden={!markdownOpen}>
+      {markdownOpen ? (
+        <pre className="surface-card whitespace-pre-wrap p-3 font-mono text-[12px] [overflow-wrap:anywhere]">{shown.text}</pre>
+      ) : null}
+    </div>
+  ) : null;
+
+  /** Keep the round facts visible while editing, without the saved report counts. */
+  const beforeBar = (editing: boolean) => (
+    <>
+      <RoundDetails data={data} hasVersions reportIndex={editing ? undefined : index} />
+      <PlanGroup workflowId={place.workflowId} round={data} />
+      {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-accent">Being revised.</p> : null}
       {data.problem !== null ? <ReasonLine reason={data.problem} owned={owned} /> : null}
-      {data.approved !== null && data.planVersionSummary === undefined ? (
-        <p className="text-[12.5px] text-muted">Version {data.approved} is approved.</p>
-      ) : null}
       {data.approved !== null ? <PlanBuild place={place} data={data} owned={owned} /> : null}
       {mode === "write" && unsent.length > 0 ? (
         <p className="text-[12.5px]">
@@ -271,22 +359,28 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
           </button>
         </p>
       ) : null}
+    </>
+  );
+
+  return (
+    <>
+      {currentMarkdownKey !== null ? (
+        <MarkdownScopeGuard key={currentMarkdownKey} scopeKey={currentMarkdownKey} onLeave={resetMarkdown} />
+      ) : null}
       <PlanActions
         place={place}
         data={data}
         newest={newest}
         latest={latest}
         typed={typed}
+        beforeBar={beforeBar}
+        controls={controls}
+        afterBar={markdownPanel}
         onCompare={(version) => {
           setPicked(null);
           setAgainst(version);
         }}
       >
-        {index && (
-          <p className="font-mono text-[11px] text-muted">
-            Report index · {index.entries} {index.entries === 1 ? "entry" : "entries"} · {counted(index.items, "item")} · {index.missing} missing
-          </p>
-        )}
         {shown.text === null ? (
           <p className="text-[12.5px] text-muted">{shown.withheld ?? "Plan text unavailable."}</p>
         ) : (
@@ -302,31 +396,5 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
         )}
       </PlanActions>
     </>
-  );
-}
-
-/** Open the selected version's saved text beside the plan reader. */
-function SavedMarkdown({ version, text }: { version: number; text: string }) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const bytes = new TextEncoder().encode(text).length;
-
-  return (
-    <div className="space-y-2">
-      <button
-        type="button"
-        className="button-secondary"
-        aria-expanded={open}
-        aria-controls={id}
-        onClick={() => setOpen(!open)}
-      >
-        Saved Markdown · {version}.md ({counted(bytes, "byte")})
-      </button>
-      <div id={id} role="region" aria-label="Saved Markdown source" hidden={!open}>
-        {open ? (
-          <pre className="surface-card whitespace-pre-wrap p-3 font-mono text-[12px] [overflow-wrap:anywhere]">{text}</pre>
-        ) : null}
-      </div>
-    </div>
   );
 }

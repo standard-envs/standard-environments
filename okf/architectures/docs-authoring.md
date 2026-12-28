@@ -335,27 +335,28 @@ which runs count as waiting and how owners and shared readers see activity and r
 The Agent traces link paragraph says uppercase workflow and run UUIDs keep receiving live updates (STA-1728).
 The Plugins paragraph (`tasks-agent-traces-workflow-plugin-p`, STA-1646) explains where the
 viewer sees their Workflow refinement pick, how to change it and what the credential states mean.
-Its subsection "A plan's page" (`tasks-agent-traces-plan-page`, STA-1398) covers reaching a
+Its subsection "A plan's page" (`tasks-agent-traces-plan-page`, STA-1398, updated in STA-1761) covers reaching a
 round's plan with Open the plan, its versions and what Compare with marks, who may comment and
-when a comment is saved, what happens to words not yet saved, and what an approved plan and a
-shared reader show. Since STA-1422 it also covers the owner's buttons: Send comments, Edit the
-text, Approve and build and Send to the master, what each charges for, and what a refused save
-or an unanswered press shows.
-The plan guide also explains the saved round details, who sees a draft goal,
-when report counts appear and how to retry a failed patch download (STA-1653).
-Its versions paragraph explains the saved version count and approval summary
-and how they relate to the version selected in Show (STA-1709).
-It explains how owners and shared readers open Saved Markdown for a readable
-version and see its filename and UTF-8 byte count (STA-1713).
+when a comment is saved (with `+ Comment` hidden while open), what happens to words not yet saved,
+and what an approved plan and a shared reader show. Since STA-1422 it also covers the owner's buttons
+in the sticky review bar: Send comments, Edit the text, Approve and build and Send to the master,
+tooltip vs inline disabled reasons, what each charges for, and what a refused save or an unanswered press shows.
+The plan guide also explains the compact round header, collapsed `Round details & index` disclosure,
+who sees a draft goal, when report counts appear and how to retry a failed patch download (STA-1653, STA-1761).
+Its versions paragraph explains the sticky version strip and when the pre-plan summary appears
+in Round details (STA-1709, STA-1761).
+It explains how owners and shared readers open Saved Markdown from the sticky bar for a readable
+version and see its filename and UTF-8 byte count (STA-1713, STA-1761).
 It identifies the original repository, subfolder and short commit on the plan page (STA-1641).
 It directs workflow owners to Settings → Repositories to check GitHub App access
 for repository failures and explains that shared readers see the failure message alone (STA-1714).
-Its build paragraph (`tasks-agent-traces-plan-page-build-p`, STA-1401, updated in STA-1746) covers
-the steps and pull request above an approved plan, when GitHub is asked about it, the owner's
-retry buttons, Not published scoping refusal to the final build, and the change's download.
-Its recovery paragraph (`tasks-agent-traces-plan-page-recovery-p`, STA-1746) explains how to
+Its build paragraph (`tasks-agent-traces-plan-page-build-p`, STA-1401, updated in STA-1746, STA-1761) covers
+the compact summary strip and pull request above an approved plan, when GitHub is asked about it, the owner's
+retry buttons (sharing one cost line when both show), Not published scoping refusal to the final build,
+and the change's download.
+Its recovery paragraph (`tasks-agent-traces-plan-page-recovery-p`, STA-1746, STA-1761) explains how to
 find best-effort hosted recovery branches (`trace-to-skill/recover-<Plan ID>-`) using the
-round's Plan ID, noting they stay in the linked repository without auto-merging and are
+round's Plan ID from `Round details & index`, noting they stay in the linked repository without auto-merging and are
 separate from the final pull request. Its eval paragraph
 (`tasks-agent-traces-plan-page-eval-p`, STA-1399) covers the card's Make an eval, what the eval form
 asks, what each role starts on, when Start eval stays off and what an eval costs.

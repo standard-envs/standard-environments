@@ -278,6 +278,7 @@ it("offers Send comments for a first comment that is only typed", async () => {
   open();
 
   expect(await screen.findByRole("button", { name: "Send comments" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Send comments" })).not.toHaveAttribute("title");
   expect(screen.queryByText("There are no comments to send")).not.toBeInTheDocument();
 });
 
@@ -415,4 +416,49 @@ it.each([
 
   const said = await screen.findByText("The build could not start.");
   expect(within(said).queryByRole("link")?.getAttribute("href") ?? null).toBe(href);
+});
+
+it("keeps version controls, Saved Markdown, and actions in one sticky bar with accessible whyNot reasons", async () => {
+  app({
+    actions: [
+      button("approve", "Approve and build"),
+      button("revise", "Send comments", "There are no comments to send"),
+      button("edit", "Edit the text", "A revision is running."),
+      button("comment", "Comment"),
+    ],
+  });
+  open();
+
+  const bar = await screen.findByRole("region", { name: "Review bar" });
+  expect(bar).toHaveClass("sticky", "top-0");
+  const version = within(bar).getByText(/Version 1 of 1/);
+  expect(version).toBeVisible();
+  expect(within(version).getByText("Not approved")).toBeVisible();
+  expect(within(bar).getByRole("button", { name: /^Saved Markdown · 1\.md/ })).toBeVisible();
+  const revise = within(bar).getByRole("button", { name: "Send comments" });
+  expect(revise).toBeDisabled();
+  expect(revise).toHaveAttribute("title", "There are no comments to send");
+  expect(within(bar).getByText("There are no comments to send")).toBeVisible();
+  expect(within(bar).getByText("There are no comments to send")).toHaveClass("text-warn");
+  expect(revise).toHaveAccessibleDescription(/There are no comments to send/);
+  const edit = within(bar).getByRole("button", { name: "Edit the text" });
+  expect(edit).toBeDisabled();
+  expect(edit).toHaveAttribute("title", "A revision is running.");
+  expect(within(bar).getByText("A revision is running.")).toBeVisible();
+  expect(edit).toHaveAccessibleDescription(/A revision is running\./);
+  expect(within(bar).getByRole("button", { name: "Approve and build" })).toBeEnabled();
+});
+
+it("keeps actionable unsaved-edit blocker inline when Send comments is disabled", async () => {
+  const user = userEvent.setup();
+  app({ actions: offered() });
+  open();
+
+  await type(user, " Edit.");
+  const bar = screen.getByRole("region", { name: "Review bar" });
+  const revise = within(bar).getByRole("button", { name: "Send comments" });
+  expect(revise).toBeDisabled();
+  expect(within(bar).getByText("Save or discard your edit before you send comments.")).toBeVisible();
+  expect(within(bar).getByText("Save or discard your edit before you send comments.")).toHaveClass("text-warn");
+  expect(revise).toHaveAccessibleDescription(/Save or discard your edit before you send comments\./);
 });

@@ -1,8 +1,10 @@
 "use client";
 
 import { useIsMutating, useMutation, useQueryClient, type MutationKey } from "@tanstack/react-query";
-import { useRef } from "react";
+import Link from "next/link";
+import { type ReactNode, useRef } from "react";
 
+import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { MachineCost } from "@/components/machine-cost";
 import { refusalOf, useSwitchedOn } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -14,7 +16,6 @@ import {
   retryBuild,
   retryPullRequest,
   type AgentPick,
-  type RefinementAction,
   type RefinementRound,
   type RefinementRun,
 } from "@/data/refinement-client";
@@ -157,51 +158,57 @@ export function RunActions({ userId, run, record }: { userId: string; run: Workf
   );
 }
 
-/** The owner's buttons on a round whose build or pull request can be tried again, each with what it does and costs. */
+/** The owner's buttons on a round whose build or pull request can be tried again, sharing one cost line when both show. */
 export function RetryBuild({ userId, workflowId, round }: {
   userId: string;
   workflowId: string;
   round: Pick<RefinementRound, "id" | "retryBuild" | "retryPullRequest">;
 }) {
-  const of = { userId, workflowId, roundId: round.id };
-  return (
-    <>
-      <Retry {...of} offer={round.retryBuild} send={retryBuild} what="Building" />
-      {/* No agent starts for the pull request alone. */}
-      <Retry {...of} offer={round.retryPullRequest} send={retryPullRequest} what="Opening the pull request" model={false} />
-    </>
-  );
-}
-
-/** One of them, drawn from its offer. */
-function Retry({ userId, workflowId, roundId, offer, send, what, model }: {
-  userId: string;
-  workflowId: string;
-  roundId: string;
-  offer: RefinementAction | null;
-  send: (workflowId: string, roundId: string) => Promise<void>;
-  what: string;
-  model?: boolean;
-}) {
-  const retry = usePress<void>(userId, workflowId, () => send(workflowId, roundId), { roundId });
-  // The service also offers it switched off while a build runs; the page draws it only when it can be pressed.
-  const shown = retry.isPending || offer?.enabled === true;
-  if (!shown && !retry.isError) return null;
+  const buildRetry = usePress<void>(userId, workflowId, () => retryBuild(workflowId, round.id), { roundId: round.id });
+  const prRetry = usePress<void>(userId, workflowId, () => retryPullRequest(workflowId, round.id), { roundId: round.id });
+  // The service also offers these switched off while a build runs; the page draws each only when it can be pressed.
+  const buildShown = buildRetry.isPending || round.retryBuild?.enabled === true;
+  const prShown = prRetry.isPending || round.retryPullRequest?.enabled === true;
+  if (!buildShown && !prShown && !buildRetry.isError && !prRetry.isError) return null;
+  const notes = [
+    buildShown ? round.retryBuild?.note : null,
+    prShown ? round.retryPullRequest?.note : null,
+  ].filter((note): note is string => Boolean(note));
+  let costLine: ReactNode;
+  if (buildShown && prShown) {
+    costLine = (
+      <p className="text-[11px] text-muted">
+        Each retry runs on a new machine. Its time is charged to your balance; only building runs a model on your saved{" "}
+        <Link className="text-accent underline" href={settingsSectionHref("credentials")}>key or sign-in</Link>.
+      </p>
+    );
+  } else if (buildShown) {
+    costLine = <MachineCost what="Building" />;
+  } else {
+    costLine = <MachineCost what="Opening the pull request" model={false} />;
+  }
   return (
     <div className="space-y-1">
-      {shown ? (
+      {buildShown || prShown ? (
         <>
           <div className="flex flex-wrap items-center gap-2">
-            {/* Review note: never blank. Pending reads "Sending…", and `shown` otherwise needs the offer. */}
-            <button type="button" className="button-secondary" disabled={retry.isPending} onClick={() => retry.mutate()}>
-              {retry.isPending ? "Sending…" : offer?.label}
-            </button>
-            {offer?.note ? <span className="text-[11px] text-muted">{offer.note}</span> : null}
+            {buildShown ? (
+              <button type="button" className="button-secondary" disabled={buildRetry.isPending} onClick={() => buildRetry.mutate()}>
+                {buildRetry.isPending ? "Sending…" : round.retryBuild?.label}
+              </button>
+            ) : null}
+            {prShown ? (
+              <button type="button" className="button-secondary" disabled={prRetry.isPending} onClick={() => prRetry.mutate()}>
+                {prRetry.isPending ? "Sending…" : round.retryPullRequest?.label}
+              </button>
+            ) : null}
+            {notes.map((note) => <span key={note} className="text-[11px] text-warn">{note}</span>)}
           </div>
-          <MachineCost what={what} model={model} />
+          {costLine}
         </>
       ) : null}
-      {retry.isError ? <Refused error={retry.error} on="round" /> : null}
+      {buildRetry.isError ? <Refused error={buildRetry.error} on="round" /> : null}
+      {prRetry.isError ? <Refused error={prRetry.error} on="round" /> : null}
     </div>
   );
 }

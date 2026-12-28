@@ -68,13 +68,16 @@ interface Press {
   readonly send: () => Promise<void>;
 }
 
-/** The owner's buttons on the newest plan, and the editor that stands in the plan's place while it is open. */
+/** The sticky review bar with version controls and owner actions, plus the plan editor while open. */
 export function PlanActions({
   place,
   data,
   newest,
   latest,
   typed,
+  beforeBar,
+  controls,
+  afterBar,
   onCompare,
   children,
 }: {
@@ -84,6 +87,12 @@ export function PlanActions({
   /** The newest version is the one shown. */
   latest: boolean;
   typed: TypedComments;
+  /** Round details and notices above the bar, rendered for the current editor state. */
+  beforeBar: (editing: boolean) => ReactNode;
+  /** Version switcher and utility controls shown inside the sticky bar. */
+  controls?: ReactNode;
+  /** Content shown directly below the sticky bar (such as expanded Markdown). */
+  afterBar?: ReactNode;
   /** Show the newest version against *version*. */
   onCompare: (version: number) => void;
   /** The plan as it reads. */
@@ -208,16 +217,13 @@ export function PlanActions({
   const revisable =
     reviseAction && firstTyped && editAction?.enabled !== false ? { ...reviseAction, enabled: true } : reviseAction;
   const stale = behind ? `Start again from version ${newest.version} or discard your edit first.` : null;
-  /** Why a button is off: the service's reason first, then the page's. */
-  const why = (offer: { enabled: boolean; whyNot: string | null } | null, own: string | null) =>
-    offer && !offer.enabled ? offer.whyNot : own;
-  const reviseOff = why(revisable, edit ? "Save or discard your edit before you send comments." : null);
-  const editOff = editing || edit ? null : why(editAction, null);
-  const approveOff = why(
-    approveAction,
-    unsent > 0 ? `Send or clear your ${counted(unsent, "unsent comment")} before you approve.` : stale,
-  );
-  const sendOff = why(sendAction, stale);
+  const reviseBlocker = edit ? "Save or discard your edit before you send comments." : null;
+  const reviseTooltip = revisable && !revisable.enabled ? revisable.whyNot : null;
+  const editTooltip = editing || edit || !editAction || editAction.enabled ? null : editAction.whyNot;
+  const approveBlocker = unsent > 0 ? `Send or clear your ${counted(unsent, "unsent comment")} before you approve.` : stale;
+  const approveTooltip = approveAction && !approveAction.enabled ? approveAction.whyNot : null;
+  const sendBlocker = stale;
+  const sendTooltip = sendAction && !sendAction.enabled ? sendAction.whyNot : null;
 
   // Review note: the service gives an owner Send comments, Edit the text and Approve together, off with a
   // reason where one can't be pressed. So no reason or cost shows here for a button that isn't drawn.
@@ -226,12 +232,23 @@ export function PlanActions({
   const failed = press.isError ? pressFailure(press.error, "round") : null;
   const inEditor = press.isError && press.variables.kind === "save" && editing;
   const pressed = press.isPending ? press.variables.kind : null;
-  const reasons = [...new Set([reviseOff, editOff, sendAction ? sendOff : approveOff])].filter(
-    (reason): reason is string => Boolean(reason),
+  const blockers = [...new Set([reviseBlocker, sendAction ? sendBlocker : approveBlocker])].filter(
+    (blocker): blocker is string => Boolean(blocker),
   );
+  const serviceReasons = [...new Set([reviseTooltip, editTooltip, sendAction ? sendTooltip : approveTooltip])].filter(
+    (reason): reason is string => reason !== null && reason !== "" && !blockers.includes(reason),
+  );
+  /** Return the id of an inline blocker or compact service reason. */
+  const reasonId = (reason: string | null) => {
+    if (!reason) return undefined;
+    const blockerAt = blockers.indexOf(reason);
+    if (blockerAt >= 0) return `${id}-${blockerAt}`;
+    const serviceAt = serviceReasons.indexOf(reason);
+    return serviceAt >= 0 ? `${id}-s-${serviceAt}` : undefined;
+  };
   /** The ids of what a button is described by. */
-  const described = (reason: string | null, ...more: string[]) =>
-    [...(reason ? [`${id}-${reasons.indexOf(reason)}`] : []), ...more].join(" ") || undefined;
+  const described = (blocker: string | null, tooltip: string | null, ...more: string[]) =>
+    [...new Set([reasonId(blocker), reasonId(tooltip), ...more].filter(Boolean))].join(" ") || undefined;
   const cost = `${id}-cost`;
   let editLabel = edit ? `${editAction?.label} (not saved)` : editAction?.label;
   if (editing) editLabel = "Back to reading";
@@ -240,63 +257,92 @@ export function PlanActions({
 
   return (
     <>
-      {shown ? (
-        <div className="space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            {reviseAction ? (
-              <button
-                type="button"
-                className="button-secondary disabled:opacity-50"
-                disabled={press.isPending || !revisable?.enabled || edit !== null}
-                aria-describedby={described(reviseOff, cost)}
-                onClick={revise}
-              >
-                {pressed === "revise" ? "Sending…" : reviseAction.label}
-              </button>
-            ) : null}
-            {editAction ? (
-              <button
-                type="button"
-                className="button-secondary disabled:opacity-50"
-                disabled={editOff !== null}
-                aria-describedby={described(editOff)}
-                onClick={() => {
-                  setAsked(!editing);
-                  setOpen(!editing);
-                }}
-              >
-                {editLabel}
-              </button>
-            ) : null}
-            {sendAction ? (
-              <button
-                type="button"
-                className="button-primary disabled:opacity-50"
-                disabled={press.isPending || !sendAction.enabled || behind}
-                aria-describedby={described(sendOff, cost)}
-                onClick={toMaster}
-              >
-                {pressed === "send" ? "Sending…" : sendAction.label}
-              </button>
-            ) : null}
-            {!sendAction && approveAction ? (
-              <button
-                type="button"
-                className="button-primary disabled:opacity-50"
-                disabled={press.isPending || !approveAction.enabled || unsent > 0 || behind}
-                aria-describedby={described(approveOff, cost)}
-                onClick={approve}
-              >
-                {approveLabel}
-              </button>
+      {beforeBar(editing)}
+      {controls || shown ? (
+        <div
+          role="region"
+          aria-label="Review bar"
+          className="sticky top-0 z-10 space-y-1.5 border-b border-border bg-bg py-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[11.5px]">
+            {controls ? <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">{controls}</div> : null}
+            {shown ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {reviseAction ? (
+                  <button
+                    type="button"
+                    className="button-secondary disabled:opacity-50"
+                    disabled={press.isPending || !revisable?.enabled || edit !== null}
+                    title={reviseTooltip ?? undefined}
+                    aria-describedby={described(reviseBlocker, reviseTooltip, cost)}
+                    onClick={revise}
+                  >
+                    {pressed === "revise" ? "Sending…" : reviseAction.label}
+                  </button>
+                ) : null}
+                {editAction ? (
+                  <button
+                    type="button"
+                    className="button-secondary disabled:opacity-50"
+                    disabled={!editing && !edit && editAction.enabled === false}
+                    title={editTooltip ?? undefined}
+                    aria-describedby={described(null, editTooltip)}
+                    onClick={() => {
+                      setAsked(!editing);
+                      setOpen(!editing);
+                    }}
+                  >
+                    {editLabel}
+                  </button>
+                ) : null}
+                {sendAction ? (
+                  <button
+                    type="button"
+                    className="button-primary disabled:opacity-50"
+                    disabled={press.isPending || !sendAction.enabled || behind}
+                    title={sendTooltip ?? undefined}
+                    aria-describedby={described(sendBlocker, sendTooltip, cost)}
+                    onClick={toMaster}
+                  >
+                    {pressed === "send" ? "Sending…" : sendAction.label}
+                  </button>
+                ) : null}
+                {!sendAction && approveAction ? (
+                  <button
+                    type="button"
+                    className="button-primary disabled:opacity-50"
+                    disabled={press.isPending || !approveAction.enabled || unsent > 0 || behind}
+                    title={approveTooltip ?? undefined}
+                    aria-describedby={described(approveBlocker, approveTooltip, cost)}
+                    onClick={approve}
+                  >
+                    {approveLabel}
+                  </button>
+                ) : null}
+              </div>
             ) : null}
           </div>
-          {reasons.map((reason, at) => (
-            <p key={reason} id={`${id}-${at}`} className="text-[11px] text-faint">{reason}</p>
-          ))}
-          <MachineCost id={cost} what={sendAction ? "Revising or starting a master" : "Revising or building"} />
+          {shown ? (
+            <>
+              {blockers.map((blocker, at) => (
+                <p key={blocker} id={`${id}-${at}`} className="text-[11px] text-warn">{blocker}</p>
+              ))}
+              {serviceReasons.length > 0 ? (
+                <p className="text-[11px]">
+                  {serviceReasons.map((reason, at) => (
+                    <span key={reason}>
+                      {at > 0 ? " · " : null}
+                      <span className="text-warn" id={`${id}-s-${at}`}>{reason}</span>
+                    </span>
+                  ))}
+                </p>
+              ) : null}
+              <MachineCost id={cost} what={sendAction ? "Revising or starting a master" : "Revising or building"} />
+            </>
+          ) : null}
         </div>
       ) : null}
+      {afterBar}
       {failed !== null && !inEditor ? <p role="alert" className="text-[12.5px] text-err">{failed}</p> : null}
       {editing ? (
         <PlanEditor
@@ -308,7 +354,7 @@ export function PlanActions({
           busy={press.isPending}
           saving={pressed === "save"}
           saved={press.isSuccess && press.variables.kind === "save"}
-          whyNot={why(editAction, null)}
+          whyNot={editAction && !editAction.enabled ? editAction.whyNot : null}
           failed={inEditor ? failed : null}
           autoFocus={asked}
           onType={type}

@@ -205,6 +205,7 @@ it("draws Retry the build from its offer, with what it costs, and reads the roun
   const build = await card();
   expect(within(build).getByText("Its machine stopped answering.")).toBeInTheDocument();
   expect(within(build).getByText(again)).toBeInTheDocument();
+  expect(within(build).getByText(again)).toHaveClass("text-warn");
   expect(within(build).getByText(/^Building runs on a new machine\..*the model runs on your saved/)).toBeInTheDocument();
   expect(within(build).queryByRole("button", { name: /pull request/i })).toBeNull();
 
@@ -226,6 +227,7 @@ it("opens the pull request again without saying that a model runs", async () => 
   expect(within(build).getByText("GitHub refused the pull request.")).toBeInTheDocument();
   expect(within(build).queryByRole("link", { name: "Settings → Repositories" })).toBeNull();
   expect(within(build).getByText("The build's branch is kept.")).toBeInTheDocument();
+  expect(within(build).getByText("The build's branch is kept.")).toHaveClass("text-ok");
   expect(within(build).getByText("Opening the pull request runs on a new machine. Its time is charged to your balance. No model runs.")).toBeInTheDocument();
   expect(within(build).queryByRole("button", { name: "Retry the build" })).toBeNull();
 
@@ -343,4 +345,23 @@ it("labels a running pull request step unconfirmed on Build", async () => {
   const build = await card();
   expect(within(build).getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
   expect(build).not.toHaveTextContent(/Opening the PR|Pull request running/);
+});
+
+it("shows one shared cost line when both retry buttons are offered", async () => {
+  app({
+    status: "pr_failed",
+    steps: ["done", "done", "failed"],
+    failure: { code: "pr_refused", summary: "GitHub refused the pull request." },
+    pull: { state: "failed", url: null },
+    actions: [offer("retry_build", "Retry the build"), offer("retry_pull_request", "Retry the pull request")],
+  });
+  const build = await card();
+  expect(within(build).getByRole("button", { name: "Retry the build" })).toBeEnabled();
+  expect(within(build).getByRole("button", { name: "Retry the pull request" })).toBeEnabled();
+  const costLines = within(build).getAllByText(/runs on a new machine/i);
+  expect(costLines).toHaveLength(1);
+  expect(costLines[0]).toHaveTextContent(/only building runs a model/i);
+  const credentials = within(costLines[0]).getByRole("link", { name: "key or sign-in" });
+  expect(credentials).toHaveClass("text-accent");
+  expect(credentials).toHaveAttribute("href", "/settings");
 });

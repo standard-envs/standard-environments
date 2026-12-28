@@ -25,6 +25,14 @@ const LOCATION = {
   details: [{ round: ROUND, app_round_id: "4576d795-72b3-5c29-ad66-320a4b334f38", plan_versions: 1 }],
   round_repository: ORIGINAL,
 };
+/** The selected version and the round's approval share a line but have distinct colors. */
+function expectVersion(version: string, approval: string, color: string) {
+  const line = screen.getByText(version, { exact: false });
+  expect(line).toBeVisible();
+  expect(line).toHaveTextContent(approval);
+  expect(within(line).getByText(approval)).toHaveClass(color);
+}
+
 const ONE_VERSION = "1 plan version, not approved";
 const ONE_VERSION_DETAIL = { ...LOCATION.details[0], plan_version_summary: ONE_VERSION };
 const REVISION_FAILED = { code: "revision_failed", summary: "The revision failed. The plan is as it was before." };
@@ -338,7 +346,7 @@ it("keeps typed text readable, saves nothing and can discard it once the plan is
   await user.click(typing);
   await user.click(document.body);
   expect(made.saves).toEqual([]);
-  expect(screen.getByText("Version 1 is approved.")).toBeInTheDocument();
+  expectVersion("Version 1 of 1", "Version 1 approved", "text-ok");
 
   await user.click(r2.getByRole("button", { name: "Discard" }));
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
@@ -422,8 +430,8 @@ it("offers a comment on the whole plan and on every point with text of its own",
   app();
   renderPlan();
   await point("R1");
-  expect(screen.getByRole("button", { name: "Comment on the whole plan" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Comment on R2" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Comment on the whole plan" })).toHaveClass("text-accent");
+  expect(screen.getByRole("button", { name: "Comment on R2" })).toHaveClass("text-accent");
   expect(screen.queryByRole("button", { name: "Comment on Findings" })).not.toBeInTheDocument();
 });
 
@@ -460,7 +468,15 @@ it("shows the saved repository after relinking and keeps it through comment save
   const made = app({ body: { ...roundDoc(), ...LOCATION, details: [ONE_VERSION_DETAIL] } });
   renderPlan();
   const facts = within(await point("Round details"));
-  expect(await facts.findByText(ONE_VERSION)).toBeVisible();
+  expect(facts.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
+  expect(screen.queryByText(ONE_VERSION)).toBeNull();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
+  const detailsToggle = facts.getByText("Round details & index");
+  expect(detailsToggle).toHaveClass("text-accent");
+  const detailsEl = detailsToggle.closest("details")!;
+  expect(detailsEl).not.toHaveAttribute("open");
+  await user.click(detailsToggle);
+  expect(detailsEl).toHaveAttribute("open");
   expect(facts.getByText("Saved repository").nextElementSibling).toHaveTextContent("acme/original");
   expect(facts.getByText("Folder").nextElementSibling).toHaveTextContent("evals/shop");
   expect(facts.getByText("Commit").nextElementSibling).toHaveTextContent(/^1234abc$/);
@@ -470,13 +486,13 @@ it("shows the saved repository after relinking and keeps it through comment save
   const typing = await openBox(user, "R1");
   await user.type(typing, "Check{Control>}{Enter}{/Control}");
   await screen.findByText("Saved, not sent");
-  expect(screen.getByText("acme/original")).toBeVisible();
+  expect(facts.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
   expect(screen.queryByText(ONE_VERSION)).toBeNull();
   await user.clear(typing);
   await user.click(document.body);
   await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
   expect(made.saves).toEqual([{ item: "R1", text: "Check" }, { item: "R1", text: "" }]);
-  expect(screen.getByText("acme/original")).toBeVisible();
+  expect(facts.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
   expect(made.reads).toBe(reads);
   made.read = { body: roundDoc({ problem: "Revision failed." }) };
   await notice(made);
@@ -492,7 +508,7 @@ it("does not restore the saved repository when a comment lands after a read with
   renderPlan();
   await user.type(await openBox(user, "R1"), "Check{Control>}{Enter}{/Control}");
   await waitFor(() => expect(made.saves).toHaveLength(1));
-  expect(screen.getByText("acme/original")).toBeVisible();
+  expect(screen.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
   made.read = { body: roundDoc({ problem: "Revision failed." }) };
   await notice(made);
   await screen.findByText("Revision failed.");
@@ -509,7 +525,7 @@ it("drops the saved repository when a new viewer reads an older document", async
   const made = app({ body: { ...roundDoc(), ...LOCATION } });
   renderPlan();
   await point("R1");
-  expect(screen.getByText("acme/original")).toBeVisible();
+  expect(screen.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
   made.read = { body: roundDoc({ actions: [], texts: [planText("Shared version.")] }) };
   act(() => identityStore.setIdentity(identityStore.PRESETS.lab));
   await screen.findByText("Shared version.");
@@ -533,20 +549,51 @@ it("shows saved round facts and the report index on the latest visible version",
 
   await point("R2");
   expect(screen.getByText("Checkout changes")).toBeVisible();
-  expect(screen.getByText("Round 3")).toBeVisible();
+  expect(screen.getByText(/Round 3/)).toBeVisible();
   expect(screen.getByText(/^Started /)).toHaveAttribute("dateTime", AT);
-  expect(screen.getByText(ROUND)).toBeVisible();
   expect(screen.getByText("Preserve retry history")).toBeVisible();
+  expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("Plan done");
+  const detailsToggle = screen.getByText("Round details & index");
+  const detailsEl = detailsToggle.closest("details")!;
+  expect(detailsEl).not.toHaveAttribute("open");
+  expect(screen.queryByText(ROUND)).not.toBeVisible();
+  expect(screen.queryByText("work-checkout")).not.toBeVisible();
+  expect(screen.queryByText("session-checkout")).not.toBeVisible();
+  expect(screen.queryByText("f0000000-0000-4000-8000-000000000044")).not.toBeVisible();
+  expect(screen.queryByText(/Report index ·/)).not.toBeVisible();
+  await user.click(detailsToggle);
+  expect(detailsEl).toHaveAttribute("open");
+  expect(screen.getByText(ROUND)).toBeVisible();
   expect(screen.getByText("work-checkout")).toBeVisible();
   expect(screen.getByText("session-checkout")).toBeVisible();
   expect(screen.getByText("f0000000-0000-4000-8000-000000000044")).toBeVisible();
-  expect(screen.getByRole("list", { name: "Steps" })).toHaveTextContent("Plan done");
-  expect(screen.getByText(/Report index/)).toHaveTextContent("0 entries · 2 items · 2 missing");
+  expect(screen.getByText(/Report index ·/)).toHaveTextContent("0 entries · 2 items · 2 missing");
   const show = screen.getByRole("combobox", { name: "Show version" });
   await user.selectOptions(show, "1");
-  expect(screen.queryByText(/Report index/)).toBeNull();
+  expect(screen.queryByText(/Report index ·/)).toBeNull();
   await user.selectOptions(show, "2");
-  expect(screen.getByText(/Report index/)).toBeVisible();
+  expect(screen.getByText(/Report index ·/)).toBeVisible();
+});
+
+it("hides saved report counts while editing and restores them when reading", async () => {
+  const user = userEvent.setup();
+  const edit = { id: "edit", label: "Edit the text", enabled: true, why_not: null, input: [] };
+  app({ body: {
+    ...roundDoc({ actions: [edit, commentAction()] }),
+    details: [{ ...LOCATION.details[0], report_index: { entries: 1, items: 2, missing: 1 } }],
+  } });
+  renderPlan();
+  await user.click(await screen.findByText("Round details & index"));
+  expect(screen.getByText(/Report index ·/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Edit the text" }));
+  const editor = screen.getByRole("textbox", { name: "Plan text" });
+  expect(screen.queryByText(/Report index ·/)).toBeNull();
+  await user.type(editor, " New item.");
+  expect(screen.getByText(ROUND)).toBeVisible();
+  expect(screen.queryByText(/Report index ·/)).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Back to reading" }));
+  expect(screen.getByText(/Report index ·/)).toHaveTextContent("1 entry · 2 items · 1 missing");
+  expect(screen.getByText(/Report index ·/)).toBeVisible();
 });
 
 it("distinguishes a zero index from missing plan text and missing counts", async () => {
@@ -556,19 +603,21 @@ it("distinguishes a zero index from missing plan text and missing counts", async
   }];
   const made = app({ body: { ...body, details } });
   renderPlan();
-  expect(await screen.findByText(/Report index/)).toHaveTextContent("0 entries · 0 items · 0 missing");
+  const detailsToggle = await screen.findByText("Round details & index");
+  await userEvent.click(detailsToggle);
+  expect(screen.getByText(/Report index ·/)).toHaveTextContent("0 entries · 0 items · 0 missing");
   await userEvent.click(screen.getByRole("button", { name: /^Saved Markdown/ }));
   made.read = { body: { ...body, details, plan_texts: [] } };
   await notice(made);
   expect(await screen.findByText("Plan text unavailable.")).toBeVisible();
-  expect(screen.queryByText(/Report index/)).toBeNull();
+  expect(screen.queryByText(/Report index ·/)).toBeNull();
   expect(screen.queryByRole("button", { name: /^Saved Markdown/ })).toBeNull();
   expect(screen.queryByRole("region", { name: "Saved Markdown source" })).toBeNull();
   made.read = { body };
   await notice(made);
   expect(await screen.findByText("A short plan.")).toBeVisible();
   expect(screen.getByRole("button", { name: /^Saved Markdown/ })).toHaveAttribute("aria-expanded", "false");
-  expect(screen.queryByText(/Report index/)).toBeNull();
+  expect(screen.queryByText(/Report index ·/)).toBeNull();
 });
 
 it("joins a comment reply by round and drops missing fields on the next notice", async () => {
@@ -590,16 +639,18 @@ it("joins a comment reply by round and drops missing fields on the next notice",
   const reads = made.reads;
   await user.type(await openBox(user, "R1"), "Check{Control>}{Enter}{/Control}");
   expect(await screen.findByText("Saved goal")).toBeVisible();
-  expect(screen.getByText(ONE_VERSION)).toBeVisible();
+  expect(screen.queryByText(ONE_VERSION)).toBeNull();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
   expect(made.reads).toBe(reads);
-  expect(screen.getByText(/Report index/)).toHaveTextContent("1 entry · 2 items · 1 missing");
+  await user.click(screen.getByText("Round details & index"));
+  expect(screen.getByText(/Report index ·/)).toHaveTextContent("1 entry · 2 items · 1 missing");
   expect(screen.getByText("Text of R1.")).toBeVisible();
   expect(await box("R1")).toHaveValue("Check");
   expect(screen.queryByText(/Other summary|Other title|wrong-run|Wrong plan|Wrong draft/)).toBeNull();
   made.read = { body: roundDoc({ problem: "Revision failed." }) };
   await notice(made);
   expect(await screen.findByText("Revision failed.")).toBeVisible();
-  expect(screen.queryByText(/plan version, not approved|Saved goal|Report index|Plan ready for review/)).toBeNull();
+  expect(screen.queryByText(/plan version, not approved|Saved goal|Report index ·|Plan ready for review/)).toBeNull();
 });
 
 it("opens the exact saved Markdown with its UTF-8 byte count", async () => {
@@ -723,8 +774,9 @@ it.each([USER, "other"])("keeps the approval on withheld v3 when the reader sele
   const reason = await screen.findByText("Version kept back.");
   expect(reason).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Saved Markdown/ })).toBeNull();
-  expect(screen.getByText(summary)).toBeVisible();
-  expect(screen.queryByText(/Version 3 is approved\.|Text of R1\.|Report index/)).toBeNull();
+  expect(screen.queryByText(summary)).toBeNull();
+  expectVersion("Version 3 of 3", "Version 3 approved", "text-ok");
+  expect(screen.queryByText(/Version 3 is approved\.|Text of R1\.|Report index ·/)).toBeNull();
   expect(screen.getByRole("heading", { name: "Build" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Back to the list" })).toHaveAttribute("href", "/tasks?section=refinements");
   expect(screen.queryByRole("button", { name: "Approve and build" })).toBeNull();
@@ -734,8 +786,9 @@ it.each([USER, "other"])("keeps the approval on withheld v3 when the reader sele
   expect(screen.getByText("Text of R1.")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: /^Saved Markdown · 1\.md/ }));
   expect(screen.getByRole("region", { name: "Saved Markdown source" }).textContent).toBe(planText());
-  expect(screen.getByText(summary)).toBeVisible();
-  expect(screen.queryByText(/Version kept back|Report index/)).toBeNull();
+  expect(screen.queryByText(summary)).toBeNull();
+  expectVersion("Version 1 of 3", "Version 3 approved", "text-ok");
+  expect(screen.queryByText(/Version kept back|Report index ·/)).toBeNull();
   await userEvent.selectOptions(show, "3");
   expect(screen.queryByRole("button", { name: /^Saved Markdown/ })).toBeNull();
   expect(screen.queryByRole("region", { name: "Saved Markdown source" })).toBeNull();
@@ -754,6 +807,7 @@ it("shows supplied shared facts before a plan exists and removes them after fold
   expect(await screen.findByText("The plan appears here when it is written.")).toBeVisible();
   expect(screen.getByText("Submitted goal")).toBeVisible();
   expect(screen.getByText("0 plan versions, not approved")).toBeVisible();
+  expect(screen.getByText("0 plan versions, not approved")).toHaveClass("text-warn");
   expect(screen.queryByText(/Report index/)).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
   vi.mocked(tracesApi.fetchTraceFolder).mockRejectedValue(new DatasetRequestError("Workflow not found", 404));
@@ -808,8 +862,9 @@ it("does not let a late comment reply restore a revoked plan", async () => {
   const { client, Wrapper } = liveWrapper();
   render(<PlanPageView workflowId={WF} roundId={ROUND} />, { wrapper: Wrapper });
   await user.type(await openBox(user, "R1"), "late{Control>}{Enter}{/Control}");
-  expect(screen.getByText("acme/original")).toBeVisible();
-  expect(screen.getByText(ONE_VERSION)).toBeVisible();
+  expect(screen.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
+  expect(screen.queryByText(ONE_VERSION)).toBeNull();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
   await waitFor(() => expect(made.saves).toHaveLength(1));
   made.read = { status: 404, body: { detail: "Plan not found" } };
   await notice(made);
@@ -824,7 +879,8 @@ it("does not let a late comment reply restore a revoked plan", async () => {
   made.read = answer;
   await notice(made);
   expect(await screen.findByText("Old goal")).toBeVisible();
-  expect(screen.getByText(ONE_VERSION)).toBeVisible();
+  expect(screen.queryByText(ONE_VERSION)).toBeNull();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
   expect(screen.queryByText("Saved repository")).toBeNull();
 });
 
@@ -943,13 +999,15 @@ it("keeps the plan on screen through a delayed refresh and its failure", async (
   const reply = Promise.withResolvers<Answer>();
   made.read = reply.promise;
   await notice(made);
-  expect(screen.getByText(ONE_VERSION)).toBeVisible();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
+  expect(screen.queryByText(ONE_VERSION)).toBeNull();
   expect(screen.queryByText("Could not refresh this plan.")).toBeNull();
   reply.resolve({ status: 503, body: { detail: "no" } });
   expect(await screen.findByText("Could not refresh this plan.")).toBeInTheDocument();
   expect(screen.getByText("Text of R1.")).toBeInTheDocument();
-  expect(screen.getByText("acme/original")).toBeVisible();
-  expect(screen.getByText(ONE_VERSION)).toBeVisible();
+  expect(screen.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
+  expect(screen.queryByText(ONE_VERSION)).toBeNull();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
 });
 
 // Break: the whole workflow's notices re-reading a document of hundreds of kilobytes.
@@ -967,15 +1025,15 @@ it("reads again on its own round's notice only", async () => {
 });
 
 it.each([
-  [{ status: "planning", texts: [] }, "The plan appears here when it is written.", "Planning"],
-  [{ status: "plan_failed", texts: [], failure: "The planner stopped." }, "The planner stopped.", "Plan failed"],
-  [{ status: "built", texts: [] }, "This round has no plan.", "Built"],
-  [{ status: "planning" }, "Being revised.", "Planning"],
-  [{ status: "plan_ready", problem: REVISION_FAILED }, REVISION_FAILED.summary, null],
-])("says where the round stands: %o", async (shape, words, chip) => {
+  [{ status: "planning", texts: [] }, "The plan appears here when it is written.", "Planning", "text-accent"],
+  [{ status: "plan_failed", texts: [], failure: "The planner stopped." }, "The planner stopped.", "Plan failed", "text-err"],
+  [{ status: "built", texts: [] }, "This round has no plan.", "Built", "text-warn"],
+  [{ status: "planning" }, "Being revised.", "Planning", "text-accent"],
+  [{ status: "plan_ready", problem: REVISION_FAILED }, REVISION_FAILED.summary, null, "text-err"],
+])("says where the round stands: %o", async (shape, words, chip, color) => {
   app({ body: roundDoc(shape) });
   renderPlan();
-  expect(await screen.findByText(words)).toBeInTheDocument();
+  expect(await screen.findByText(words)).toHaveClass(color);
   expect(screen.queryByRole("link", { name: "Settings → Repositories" })).toBeNull();
   if (chip) expect(screen.getByText(chip)).toBeInTheDocument();
   else expect(screen.queryByText("Plan ready for review")).not.toBeInTheDocument();
@@ -992,6 +1050,8 @@ it.each([USER, "other"])("preserves the saved target when a custom plan's reposi
   const settings = screen.queryByRole("link", { name: "Settings → Repositories" });
   if (owner === USER) expect(settings).toHaveAttribute("href", "/settings?section=repositories");
   else expect(settings).toBeNull();
+  expect(screen.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
+  await userEvent.click(screen.getByText("Round details & index"));
   expect(screen.getByText(ORIGINAL.full_name)).toBeVisible();
   expect(screen.getByText(ORIGINAL.folder)).toBeVisible();
   expect(screen.getByText("1234abc")).toBeVisible();
@@ -1032,6 +1092,7 @@ it("closes only an empty box on Escape, and gives focus back to its button", asy
   const made = app();
   renderPlan();
   const typing = await openBox(user, "R1");
+  expect(screen.queryByRole("button", { name: "Comment on R1" })).toBeNull();
   fireEvent.keyDown(typing, { key: "Escape" });
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Comment on R1" })).toHaveFocus();
@@ -1105,6 +1166,8 @@ it.each([USER, "other"])("heads a master's plan with its group and links each pl
   app({ body: { ...body, ...LOCATION, round_repository: { ...ORIGINAL, folder: "" } } });
   renderPlan();
   expect(await screen.findByRole("heading", { name: "Master plan of group 2" })).toBeInTheDocument();
+  expect(screen.getByText("acme/original@1234abc")).toBeVisible();
+  await userEvent.click(screen.getByText("Round details & index"));
   expect(screen.getByText("acme/original")).toBeVisible();
   expect(screen.getByText("1234abc")).toBeVisible();
   expect(screen.queryByText("Folder")).toBeNull();
@@ -1168,15 +1231,14 @@ it.each([USER, "other"])("shows Back to the list only with the Refinements marke
   folder({ owner });
   const made = app({ body: { ...roundDoc(owner === USER ? {} : { actions: [] }), ...LOCATION } });
   const first = renderPlanFrom(true);
-  expect(await screen.findByText("acme/original")).toBeVisible();
-  expect(screen.getByText("1234abc")).toBeVisible();
+  expect(await screen.findByText("acme/original/evals/shop@1234abc")).toBeVisible();
   expect(screen.getByRole("link", { name: "Back to the list" })).toHaveAttribute("href", "/tasks?section=refinements");
   expect(screen.getByRole("link", { name: "shop" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
   expect(made.reads).toBe(1);
   first.unmount();
 
   renderPlanFrom(false);
-  expect(await screen.findByText("acme/original")).toBeVisible();
+  expect(await screen.findByText("acme/original/evals/shop@1234abc")).toBeVisible();
   expect(screen.queryByRole("link", { name: "Back to the list" })).toBeNull();
   expect(screen.getByRole("link", { name: "shop" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
 });
