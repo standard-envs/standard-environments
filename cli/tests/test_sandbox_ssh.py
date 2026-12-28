@@ -2,6 +2,7 @@
 
 import asyncio
 import fcntl
+import gc
 import json
 import os
 import shlex
@@ -354,14 +355,17 @@ class _FakeWebSocket:
         *,
         close_exc: BaseException | None = None,
         wait_for_close: bool = False,
+        close_waits_for_raise: bool = False,
     ) -> None:
         """Queue *incoming* frames and optional close error or hang-until-close."""
         self.incoming = list(incoming)
         self.close_exc = close_exc
         self.wait_for_close = wait_for_close
+        self.close_waits_for_raise = close_waits_for_raise
         self.sent: list[bytes] = []
         self.closed: list[tuple[int, str]] = []
-        self._closed_event: asyncio.Event | None = None
+        self._closed_event = asyncio.Event()
+        self._raised_event = asyncio.Event()
 
     async def send(self, data: bytes) -> None:
         """Record an outgoing binary frame."""
@@ -371,8 +375,9 @@ class _FakeWebSocket:
     async def close(self, code: int = 1000, reason: str = "") -> None:
         """Record a close frame and unblock any waiting iterator."""
         self.closed.append((code, reason))
-        if self._closed_event is not None:
-            self._closed_event.set()
+        self._closed_event.set()
+        if self.close_waits_for_raise:
+            await self._raised_event.wait()
 
     def __aiter__(self) -> AsyncIterator[bytes | str]:
         """Yield queued incoming frames, then close or raise."""
@@ -383,8 +388,10 @@ class _FakeWebSocket:
         for frame in self.incoming:
             yield frame
         if self.wait_for_close:
-            self._closed_event = asyncio.Event()
             await self._closed_event.wait()
+            if self.close_exc is not None:
+                self._raised_event.set()
+                raise self.close_exc
             return
         if self.close_exc is not None:
             raise self.close_exc
@@ -775,6 +782,180 @@ def test_relay_stream_closes_cleanly_on_ok_and_errors_on_abnormal_close() -> Non
         os.close(in_r)
         os.close(out_w)
     assert _read_all_and_close(out_r) == b""
+
+
+@pytest.mark.parametrize(
+    "close_exc",
+    [
+        ConnectionClosedError(None, Close(1000, "")),
+        ConnectionClosedError(Close(1000, ""), None),
+        ConnectionClosedOK(Close(1000, ""), Close(1000, ""), True),
+    ],
+    ids=["our-close-no-echo", "received-1000", "ok"],
+)
+def test_relay_stream_treats_clean_websocket_close_as_success(
+    close_exc: BaseException, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A normal close, including no echoed frame, exits 0 and prints nothing."""
+    in_r, in_w, out_w, out_r = _open_pipes()
+    try:
+        assert (
+            asyncio.run(
+                _sandbox_ssh._relay_stream(
+                    _FakeWebSocket([], close_exc=close_exc), in_r, out_w
+                )
+            )
+            == 0
+        )
+    finally:
+        os.close(in_w)
+        os.close(in_r)
+        os.close(out_w)
+    gc.collect()
+    assert _read_all_and_close(out_r) == b""
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err == ""
+
+
+def test_relay_stream_treats_clean_close_after_upload_eof_as_success(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Upload's Close 1000 and download's no-echo close together exit 0 silently."""
+    ws = _FakeWebSocket(
+        [],
+        close_exc=ConnectionClosedError(None, Close(1000, "")),
+        wait_for_close=True,
+        close_waits_for_raise=True,
+    )
+    in_r, in_w, out_w, out_r = _open_pipes(b"from-ssh")
+    os.close(in_w)
+    try:
+        assert asyncio.run(_sandbox_ssh._relay_stream(ws, in_r, out_w)) == 0
+    finally:
+        os.close(in_r)
+        os.close(out_w)
+    gc.collect()
+    assert _read_all_and_close(out_r) == b""
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err == ""
+    assert ws.sent == [b"from-ssh"]
+    assert any(code == 1000 for code, _ in ws.closed)
+
+
+@pytest.mark.parametrize(
+    ("case", "close_exc", "exit_code", "expected_err"),
+    [
+        ("clean-no-echo", ConnectionClosedError(None, Close(1000, "")), 0, ""),
+        (
+            "clean-received-1000",
+            ConnectionClosedError(Close(1000, ""), None),
+            0,
+            "",
+        ),
+        ("no-close-frames", ConnectionClosedError(None, None), 2, "SSH relay closed:"),
+        (
+            "server-1011",
+            ConnectionClosedError(Close(1011, "boom"), None),
+            2,
+            "SSH relay closed:",
+        ),
+        (
+            "server-1000-we-sent-1011",
+            ConnectionClosedError(Close(1000, ""), Close(1011, "boom"), False),
+            2,
+            "SSH relay closed:",
+        ),
+    ],
+)
+def test_ssh_connect_cli_handles_clean_and_abnormal_ws_close(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    close_exc: BaseException,
+    exit_code: int,
+    expected_err: str,
+) -> None:
+    """Clean close exits 0 silently; abnormal close is a clean error, no traceback."""
+    _mock_connect_server(monkeypatch, [{"sandbox_id": FIRST, "name": "box"}])
+    ssh_dir = tmp_path / "se config" / "ssh"
+    sock_dir = Path("/tmp") / f"se-t-{os.getpid()}-{case}"
+
+    @asynccontextmanager
+    async def fake_ws_connect(url: str, **kwargs: Any) -> AsyncIterator[_FakeWebSocket]:
+        """Yield a socket whose download ends with *close_exc*."""
+        yield _FakeWebSocket([], close_exc=close_exc)
+
+    monkeypatch.setattr(_sandbox_ssh, "_run_quiet", _fake_openssh)
+    monkeypatch.setattr(ws_client, "connect", fake_ws_connect)
+    try:
+        result = CliRunner().invoke(
+            app,
+            [
+                "sandbox",
+                "ssh-connect",
+                "--dir",
+                str(ssh_dir),
+                "--socket-dir",
+                str(sock_dir),
+                "box.sandbox",
+            ],
+        )
+    finally:
+        if sock_dir.exists():
+            for child in sock_dir.iterdir():
+                child.unlink()
+            sock_dir.rmdir()
+    assert result.exit_code == exit_code, result.output
+    assert result.stdout == ""
+    if expected_err:
+        assert result.stderr.startswith("error: ")
+        assert expected_err in result.stderr
+    else:
+        assert result.stderr == ""
+    assert "Traceback" not in result.stderr
+
+
+def test_ssh_connect_cli_treats_clean_close_from_context_exit_as_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A clean close raised while leaving the connect context still exits 0."""
+    _mock_connect_server(monkeypatch, [{"sandbox_id": FIRST, "name": "box"}])
+    ssh_dir = tmp_path / "se config" / "ssh"
+    sock_dir = Path("/tmp") / f"se-t-{os.getpid()}-ctx"
+
+    @asynccontextmanager
+    async def closing_ws_connect(
+        url: str, **kwargs: Any
+    ) -> AsyncIterator[_FakeWebSocket]:
+        """Raise the clean close during context exit after the relay returns."""
+        try:
+            yield _FakeWebSocket([])
+        finally:
+            raise ConnectionClosedError(None, Close(1000, ""))
+
+    monkeypatch.setattr(_sandbox_ssh, "_run_quiet", _fake_openssh)
+    monkeypatch.setattr(ws_client, "connect", closing_ws_connect)
+    try:
+        result = CliRunner().invoke(
+            app,
+            [
+                "sandbox",
+                "ssh-connect",
+                "--dir",
+                str(ssh_dir),
+                "--socket-dir",
+                str(sock_dir),
+                "box.sandbox",
+            ],
+        )
+    finally:
+        if sock_dir.exists():
+            for child in sock_dir.iterdir():
+                child.unlink()
+            sock_dir.rmdir()
+    assert result.exit_code == 0, result.output
+    assert result.stdout == ""
+    assert result.stderr == ""
 
 
 def test_relay_stream_stays_silent_on_input_after_it_has_returned(
