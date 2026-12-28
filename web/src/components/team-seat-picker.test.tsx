@@ -45,11 +45,14 @@ const authored = {
   defaultDescription: "codex · gpt-5 · high", effort: "high",
 };
 
+/** A seat on a CLI no harness runs, which keeps its own command and takes another login. */
+const custom = { ...authored, seat: { ...authored.seat, cli: "lab-cli", harnesses: [] } };
+
 // `cut` has a roster page that ends before the key's second model.
 const roster = selectorRoster([keyed("goose"), keyed("codex"), keyed("cut", ["aion-labs/aion-2.0"], true), hosted]);
 vi.mock("@/data/hooks", () => ({
   usePickerRoster: () => ({ ...roster, verdicts: roster.agents, loadAgentModels: roster.onLoadAgentModels,
-    rowErrors: new Map(), unreadable: [], isPending: false, isError: false }),
+    heldAgentModels: () => undefined, rowErrors: new Map(), unreadable: [], isPending: false, isError: false }),
 }));
 vi.mock("@/data/agent-catalog-hooks", () => ({ useAgentCatalog: () => ({}) }));
 vi.mock("@/data/client", async (original) => ({
@@ -130,7 +133,7 @@ it("keeps service, compute, and admin credentials out of the authored seat picke
     createdAt: "2026-12-26T00:00:00Z",
   };
   render(
-    <TeamSeatPicker {...authored}
+    <TeamSeatPicker {...custom}
       user="dev"
       credentials={[
         { ...base, id: "openai-1", provider: "openai", kind: "api_key", label: "openai_key" },
@@ -163,7 +166,7 @@ it("excludes Linear even when stale options mark it as multiple, and excludes fu
     createdAt: "2026-12-26T00:00:00Z",
   };
   render(
-    <TeamSeatPicker {...authored}
+    <TeamSeatPicker {...custom}
       user="dev"
       credentials={[
         { ...base, id: "openai-1", provider: "openai", kind: "api_key", label: "openai_key" },

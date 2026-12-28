@@ -612,6 +612,7 @@ const agentVerdictWireSchema = z.object({
 // `_live_catalog` writes a catalog with `models`, always with its freshness.
 const agentRosterWireSchema = agentVerdictWireSchema.extend({
   credential_choices: z.array(agentCredentialChoiceWireSchema).default([]),
+  named_proxies: z.array(agentCredentialChoiceWireSchema).default([]),
   harness_versions: z
     .object({
       versions: z.array(z.string().min(1)),
@@ -1526,16 +1527,15 @@ function agentRosterEntryFromWire(
   agent: AgentRosterWire,
   sharedModels: SharedModels,
 ): AgentRosterEntry {
+  /** One login with the models it lists. */
+  const choiceFromWire = (choice: z.infer<typeof agentCredentialChoiceWireSchema>) => ({
+    ...agentCredentialOptionFromWire(choice),
+    modelCatalog: modelCatalogFromWire(choice.model_catalog, sharedModels),
+  });
   return {
     ...agentVerdictFieldsFromWire(agent),
-    ...(agent.credential_choices.length > 0
-      ? {
-          credentialChoices: agent.credential_choices.map((choice) => ({
-            ...agentCredentialOptionFromWire(choice),
-            modelCatalog: modelCatalogFromWire(choice.model_catalog, sharedModels),
-          })),
-        }
-      : {}),
+    ...(agent.credential_choices.length > 0 ? { credentialChoices: agent.credential_choices.map(choiceFromWire) } : {}),
+    ...(agent.named_proxies.length > 0 ? { namedProxies: agent.named_proxies.map(choiceFromWire) } : {}),
     ...(agent.harness_versions
       ? {
           harnessVersions: {

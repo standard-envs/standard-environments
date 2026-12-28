@@ -873,6 +873,13 @@
             "title": "Name",
             "type": "string"
           },
+          "named_proxies": {
+            "items": {
+              "$ref": "#/components/schemas/AgentCredentialChoiceRead"
+            },
+            "title": "Named Proxies",
+            "type": "array"
+          },
           "reason": {
             "anyOf": [
               {
@@ -33680,6 +33687,17 @@
           "name": {
             "title": "Name",
             "type": "string"
+          },
+          "named_reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Named Reasoning"
           },
           "own_command": {
             "title": "Own Command",

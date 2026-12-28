@@ -1952,3 +1952,50 @@ def test_an_annotated_provider_outranks_the_default_harbor_declares() -> None:
         CredentialKind.OAUTH_SUBSCRIPTION,
         CredentialKind.API_KEY,
     )
+
+
+@pytest.mark.parametrize("include_models", [False, True])
+async def test_a_full_row_lists_the_proxies_a_launch_takes_by_name(
+    monkeypatch, include_models
+) -> None:
+    """A Claude Code seat may run on a DeepSeek proxy, which the shared picker hides."""
+    from credential_vault_support import stored_key
+
+    def proxy(provider: CredentialProvider, model: str):
+        """A saved proxy with the model its discovery recorded."""
+        return stored_key(
+            provider,
+            CredentialKind.API_PROXY,
+            secret_ref="test-key",
+            proxy_url="https://proxy.example",
+            proxy_models=[model],
+        )
+
+    anthropic = proxy(CredentialProvider.ANTHROPIC, "claude-haiku-5-5")
+    deepseek = proxy(CredentialProvider.DEEPSEEK, "deepseek-flash")
+
+    async def named(harness: str, **read):
+        """The logins one harness's row offers, and those it lists by name."""
+        row = await _roster_row(
+            monkeypatch,
+            harness,
+            [anthropic, deepseek],
+            include_models=include_models,
+            **read,
+        )
+        offered = {c.credential_id for c in row.credential_choices}
+        return offered, {
+            c.credential_id: c.model_catalog.choices for c in row.named_proxies
+        }
+
+    offered, by_name = await named("claude-code")
+    assert offered == {anthropic.credential_id}
+    # Only a row read in full carries them, each with the models it serves.
+    listed = {deepseek.credential_id: ["deepseek/deepseek-flash"]}
+    assert by_name == (listed if include_models else {})
+    # Pi's shared picker offers both, so neither is listed twice.
+    offered, by_name = await named("pi")
+    assert offered == {anthropic.credential_id, deepseek.credential_id}
+    assert by_name == {}
+    # A plugin saves its pick under its own, narrower rule.
+    assert (await named("claude-code", plugin_picks=True))[1] == {}

@@ -66,6 +66,7 @@ import {
 import type { CampaignSetup } from "@/data/campaigns-client";
 import { lockedTarget, seedTarget } from "@/lib/campaign-target";
 import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
+import { cn } from "@/lib/utils";
 
 import { SkillOverlayStep } from "./skill-overlay-step";
 import {
@@ -1152,7 +1153,8 @@ function BenchmarkRunLauncherIntent({
         className="mb-3 grid max-w-5xl gap-6"
       >
         <div className="grid items-start gap-6 lg:grid-cols-2">
-          <fieldset className="min-w-0 grid gap-3">
+          {/* A roster takes the whole width, so a seat's editor opens beside the list. */}
+          <fieldset className={cn("min-w-0 grid gap-3", hasTeams && "lg:col-span-2")}>
             <legend className="mb-3 text-sm font-semibold text-text">Agent</legend>
             {hasTeams && hasSingles ? <h3 className="text-xs text-muted">{ordinaryCount} single-agent {ordinaryCount === 1 ? "task" : "tasks"}</h3> : null}
             {hasSingles ? <AgentSelector

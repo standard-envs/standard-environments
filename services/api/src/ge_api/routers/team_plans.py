@@ -189,6 +189,9 @@ class TeamSeat(BaseModel):
     reasoning_in_command: bool
     model: str | None = None
     reasoning: str | None = None
+    #: The effort its entry names even where its command has no place for one: a
+    #: package's own launcher applies it.
+    named_reasoning: str | None = None
     start: str | None = None
     role: str | None = None
 
@@ -203,6 +206,7 @@ class TeamSeat(BaseModel):
             {
                 **member,
                 "reasoning": planned_reasoning(member, choice),
+                "named_reasoning": member.get("reasoning"),
                 "harnesses": seat_harnesses(str(member["cli"]), named)[:1],
                 "own_command": bool(member.get("command")),
                 "model_in_command": model,
