@@ -215,12 +215,15 @@ it("offers a seat the proxies a launch takes by name, which no other form lists"
   const PROXY = "0949a67c-9b7d-4583-958a-9eabbbdfb622";
   VAULT.push(login(PROXY, "deepseek", "deepseek", "api_proxy"));
   const list = { ...listed, models: [{ ...listed.models[0]!, providerModelId: "deepseek-flash", harborModelName: "deepseek/deepseek-flash", efforts: ["low", "high"] }] };
-  roster = selectorRoster([{ ...tiered(["low", "high"]), namedProxies: [
+  // The harness's own provider has no login here, so every other form calls it unavailable.
+  roster = selectorRoster([{ ...tiered(["low", "high"]), state: "unavailable", reason: "no usable openai credential", credentialChoices: undefined,
+    satisfyingCredentialId: undefined, satisfyingCredentialSource: undefined, namedProxies: [
     { credentialId: PROXY, provider: "deepseek", kind: "api_proxy", source: "byo_api_key", label: "deepseek", preferred: false, modelCatalog: list }] }]);
   vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url).endsWith("/start-env")
     ? { ...OFFER, agent_logins: [...OFFER.agent_logins, { credential_id: PROXY, clis: ["codex"] }] } : { tasks: { [TASK]: PLAN }, trials: "1" }));
   await show();
   await edit("lead");
+  expect(within(screen.getByRole("combobox", { name: "Harness" })).queryByRole("option", { name: /unavailable/ })).toBeNull();
   await userEvent.selectOptions(await screen.findByRole("combobox", { name: "codex route" }), PROXY);
   await waitFor(() => expect(screen.getByLabelText("Configure lead")).toHaveTextContent("deepseek"));
   await userEvent.selectOptions(screen.getByRole("combobox", { name: "codex model" }), "deepseek-flash");

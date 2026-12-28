@@ -17,10 +17,11 @@ import { cardRowKey } from "@/lib/harness-versions";
 import { EFFORT_OPTION } from "@/lib/launch-options";
 import { gatewayLoginGoesTo, loginGoesTo, startShRow } from "@/lib/start-sh-picks";
 
-/** Whether two targets run the same thing. */
+/** Whether two targets run the same thing, every launch option included. */
 function sameSetup(a: RunTargetSelection, b: RunTargetSelection) {
+  const [one, other] = [a.options ?? {}, b.options ?? {}];
   return a.harness === b.harness && a.providerModelId === b.providerModelId && a.credentialId === b.credentialId &&
-    a.gateway === b.gateway && a.options?.[EFFORT_OPTION] === b.options?.[EFFORT_OPTION];
+    a.gateway === b.gateway && [...Object.keys(one), ...Object.keys(other)].every((name) => one[name] === other[name]);
 }
 
 /** The ordinary harness card, filled with what the task gives the seat, or a credential for a CLI no harness runs. */
@@ -52,14 +53,20 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
   const wanted = useMemo(() => picked ? [picked] : suggestion ? [suggestion] : [], [picked, suggestion]);
   const agents = usePickerRoster(user, wanted);
   const catalog = useAgentCatalog(user);
-  const options = selectorVerdictsWithCatalog(agents, catalog.data?.items).filter(({ name }) => !harnesses || harnesses.includes(name));
+  const options = selectorVerdictsWithCatalog(agents, catalog.data?.items).filter(({ name }) => !harnesses || harnesses.includes(name))
+    // The list judges a harness by the logins every form offers; the package may take another for it.
+    .map((verdict) => verdict.state === "unavailable" && offer?.agent_logins.some(({ clis }) => clis.includes(verdict.name))
+      ? { ...verdict, state: "available" as const, reason: undefined } : verdict);
   const opens = suggestion && (agents.isPending || options.some(({ name }) => name === own));
   const row = own ? agents.rows.get(cardRowKey({ harness: own })) : undefined;
   // A key the harness takes only through the gateway shows as that route, as a pick of it would.
   const viaGateway = Boolean(credentialId && row?.modelRoutes?.some((route) => route.credentialId === credentialId) &&
     ![...(row.credentialChoices ?? []), ...(row.namedProxies ?? [])].some((choice) => choice.credentialId === credentialId));
-  const targets = useMemo((): readonly RunTargetSelection[] => picked ? wanted
-    : opens ? [viaGateway ? { ...suggestion, gateway: "litellm" } : suggestion] : [], [picked, opens, wanted, suggestion, viaGateway]);
+  const targets = useMemo((): readonly RunTargetSelection[] => {
+    if (picked) return [picked];
+    if (!opens || !suggestion) return [];
+    return [viaGateway ? { ...suggestion, gateway: "litellm" } : suggestion];
+  }, [picked, opens, suggestion, viaGateway]);
   const authored = !browsing && !targets.length;
   const credentials = offer
     ? saved?.filter(({ id }) => loginGoesTo(offer.agent_logins, id, authored ? seat.cli : targets[0]?.harness) ||
@@ -77,14 +84,14 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
     const row = agents.heldAgentModels(...args);
     return row && asSeat(row);
   };
-  /** A route uses the task login until the user picks a credential. */
-  function chooseTarget(target?: SeatPick) {
+  /** A route uses the task login until the user picks a credential. *switched*: only the login was changed. */
+  function chooseTarget(target?: SeatPick, switched = false) {
     setBrowsing(false);
     // Choosing again what the card already shows picks nothing.
     if (opens && target && "harness" in target && sameSetup(target, targets[0]!)) return;
     // Another login alone keeps the model each task gives a seat they set up differently.
-    if (varied && opens && target && "harness" in target && target.harness === own && !target.gateway &&
-      target.credentialId !== suggestion.credentialId) {
+    if (varied && opens && target && "harness" in target && target.harness === own &&
+      (switched || (credentialId && !target.credentialId))) {
       change(target.credentialId ? { credentialId: target.credentialId } : undefined);
       return;
     }
@@ -131,7 +138,8 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
           onClick={() => setBrowsing(true)}>Change harness or model</Button>
       </div> : <>
         <AgentSelector agents={options} rows={rows} rowErrors={agents.rowErrors}
-          unreadable={agents.unreadable} targets={targets} onTargetsChange={(next) => chooseTarget(next[0])}
+          unreadable={agents.unreadable} targets={targets}
+          onTargetsChange={(next, keysChosen) => chooseTarget(next[0], keysChosen !== undefined)}
           isLoading={agents.isPending} devUserId={user} credentials={credentials} endpoints={endpoints}
           maxTargets={1} offerCompaction={false} unpickedLogin={offer ? "Task default" : undefined} suggested={Boolean(opens)}
           onLoadAgentModels={load} heldAgentModels={held} />

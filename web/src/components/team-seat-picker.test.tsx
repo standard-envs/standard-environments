@@ -49,7 +49,9 @@ const authored = {
 const custom = { ...authored, seat: { ...authored.seat, cli: "lab-cli", harnesses: [] } };
 
 // `cut` has a roster page that ends before the key's second model.
-const roster = selectorRoster([keyed("goose"), keyed("codex"), keyed("cut", ["aion-labs/aion-2.0"], true), hosted]);
+const roster = selectorRoster([keyed("goose"), keyed("codex"), keyed("cut", ["aion-labs/aion-2.0"], true), hosted, {
+  ...openRouterAgent("native", ["lab/one", "lab/two"].map((id) => model(id)), CREDENTIAL_ID),
+  launchOptions: [{ name: "web_search", kind: "bool", choices: ["true", "false"], source: "cli_flag" }] }]);
 vi.mock("@/data/hooks", () => ({
   usePickerRoster: () => ({ ...roster, verdicts: roster.agents, loadAgentModels: roster.onLoadAgentModels,
     heldAgentModels: () => undefined, rowErrors: new Map(), unreadable: [], isPending: false, isError: false }),
@@ -108,6 +110,34 @@ it("opens a gateway key's seat on that key's route, and picks nothing when the s
   expect(change).not.toHaveBeenCalled();
   await userEvent.click(await screen.findByRole("option", { name: /Display z-ai\/glm/ }));
   expect(change.mock.lastCall?.[0]).toMatchObject({ harness: "goose", credentialId: CREDENTIAL_ID, gateway: "litellm" });
+});
+
+/** A seat on a harness that takes the viewer's own key, untouched. */
+function untouched(more: Partial<Parameters<typeof TeamSeatPicker>[0]> = {}) {
+  const change = vi.fn<(pick?: SeatPick) => void>();
+  render(<TeamSeatPicker {...authored} seat={{ ...authored.seat, cli: "native", harnesses: ["native"], model: "lab/one", reasoning: null }}
+    user="dev" credentials={[]} endpoints={[]} vaultError={false} change={change} {...more} />);
+  return change;
+}
+
+it("keeps the model chosen for a seat the tasks set up differently, though choosing it fills in a login", async () => {
+  const change = untouched({ varied: true });
+  await userEvent.click(await screen.findByRole("option", { name: /Display lab\/two/ }));
+  expect(change.mock.lastCall?.[0]).toMatchObject({ harness: "native", providerModelId: "lab/two" });
+});
+
+it("keeps each task's model for such a seat when only the login changes, but not when the harness does", async () => {
+  const change = untouched({ varied: true, seat: { ...authored.seat, cli: "goose", harnesses: ["goose"] }, resolvedId: undefined });
+  await userEvent.selectOptions(await screen.findByRole("combobox", { name: "goose route" }), "OpenRouter · Mine");
+  await waitFor(() => expect(change.mock.lastCall?.[0]).toEqual({ credentialId: CREDENTIAL_ID }));
+  await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "native");
+  await waitFor(() => expect(change.mock.lastCall?.[0]).toMatchObject({ harness: "native" }));
+});
+
+it("picks a changed launch option that is not the effort", async () => {
+  const change = untouched();
+  await userEvent.selectOptions(await screen.findByLabelText("native web search"), "on");
+  expect(change.mock.lastCall?.[0]).toMatchObject({ harness: "native", providerModelId: "lab/one", options: { web_search: true } });
 });
 
 it("offers one model on two of the viewer's servers under each server's name", async () => {
