@@ -22,6 +22,7 @@ from ge_api.services.credentials import (
     RUNNABLE_HEALTH,
     CredentialRole,
     credential_health,
+    list_credentials,
     runnable_credentials_for_agent,
     select_credentials_for_job,
 )
@@ -32,6 +33,7 @@ from ge_api.services.plugin_runs import (
     check_pick_credential,
     own_plugin_picks,
     picked_model,
+    picks_through_gateway,
 )
 from ge_api.services.refinement_roles import (
     RefinementRefused,
@@ -43,7 +45,7 @@ from ge_api.services.refinement_roles import (
 )
 from ge_api.services.trace_ingest import clean_lane
 from ge_api.services.traces import TraceNotFound, require_owned_folder
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.pinned_clis import pinned_cli, plugin_harnesses_for
 from ge_core.ports.identity import Principal
 
@@ -77,6 +79,7 @@ class CredentialRead(BaseModel):
     credential_id: UUID
     label: str
     kind: CredentialKind
+    provider: CredentialProvider
 
 
 class CliCredentialsRead(BaseModel):
@@ -247,7 +250,9 @@ async def _picked_credentials(
     return {credential.credential_id: credential for credential in found}
 
 
-async def _read_picks(session: AsyncSession, owner: str) -> list[PluginPickRead]:
+async def _read_picks(
+    session: AsyncSession, owner: str, *, gateway: bool
+) -> list[PluginPickRead]:
     """Each role's picks in both plugins' jobs, the nearest first."""
     saved = await own_plugin_picks(session, owner, (REFINEMENT_PLUGIN, EVAL_PLUGIN))
     picks = [
@@ -268,7 +273,7 @@ async def _read_picks(session: AsyncSession, owner: str) -> list[PluginPickRead]
                     role=role,
                     agent=agent,
                     credential=None if credential is None else _shown(credential),
-                    problem=_problem(credential, agent.cli),
+                    problem=_problem(credential, agent.cli, gateway=gateway),
                 )
             )
     return read
@@ -336,10 +341,14 @@ async def _credential_of(
     return credential if credential and credential.user_id == owner else None
 
 
-def _problem(credential: UserCredential | None, cli: str) -> Problem | None:
+def _problem(
+    credential: UserCredential | None, cli: str, *, gateway: bool = True
+) -> Problem | None:
     """Why a choice of *credential* cannot run *cli* now; None when it can."""
     if credential is None or credential.revoked_at is not None:
         return "choice_removed"
+    if not gateway and picks_through_gateway(cli, credential):
+        return "choice_unusable"
     if credential_health(credential) not in RUNNABLE_HEALTH:
         return "choice_unusable"
     try:
@@ -365,7 +374,12 @@ async def _credential_for(
 
 
 async def read_choices(
-    session: AsyncSession, principal: Principal, workflow_id: UUID, lane: str
+    session: AsyncSession,
+    principal: Principal,
+    workflow_id: UUID,
+    lane: str,
+    *,
+    gateway: bool,
 ) -> WorkflowCredentialsRead:
     """What the owner of a workflow chose for it and for *lane*, and may choose."""
     # `require_owned_folder` locks the workflow, which a read has no need of.
@@ -399,16 +413,17 @@ async def read_choices(
                 role=choice.role,
                 cli=choice.cli,
                 credential=None if credential is None else _shown(credential),
-                problem=_problem(credential, choice.cli),
+                problem=_problem(credential, choice.cli, gateway=gateway),
             )
         )
+    keys = await list_credentials(session, user_id=principal.user_id) if gateway else []
     return WorkflowCredentialsRead(
         clis=[
-            await _cli_credentials(session, principal.user_id, cli)
+            await _cli_credentials(session, principal.user_id, cli, keys)
             for cli in plugin_harnesses_for(())
         ],
         choices=choices,
-        picks=await _read_picks(session, principal.user_id),
+        picks=await _read_picks(session, principal.user_id, gateway=gateway),
     )
 
 
@@ -418,17 +433,18 @@ def _shown(credential: UserCredential) -> CredentialRead:
         credential_id=credential.credential_id,
         label=credential.label,
         kind=credential.kind,
+        provider=credential.provider,
     )
 
 
 async def _cli_credentials(
-    session: AsyncSession, owner: str, cli: str
+    session: AsyncSession, owner: str, cli: str, keys: list[UserCredential]
 ) -> CliCredentialsRead:
     """What *owner* can run *cli* on, and what a job takes when they chose nothing."""
     offered: list[UserCredential] = []
     default_id = default_problem = None
     try:
-        offered = await _offered(session, owner, cli)
+        offered = await _offered(session, owner, cli, keys)
         default_id = await _credential_for(session, owner, cli, cli)
     except RefinementRefused as exc:
         default_problem = exc.code
@@ -440,12 +456,15 @@ async def _cli_credentials(
     )
 
 
-async def _offered(session: AsyncSession, owner: str, cli: str) -> list[UserCredential]:
-    """The credentials of *cli*'s own provider that can run it now."""
+async def _offered(
+    session: AsyncSession, owner: str, cli: str, keys: list[UserCredential]
+) -> list[UserCredential]:
+    """Native choices, compatible proxies and explicit gateway keys."""
     if covered_cli(cli) is None:
         return []
     with role_refusals(cli):
         found = await runnable_credentials_for_agent(session, user_id=owner, agent=cli)
+    found.extend(key for key in keys if picks_through_gateway(cli, key))
     return [credential for credential in found if _problem(credential, cli) is None]
 
 
@@ -455,6 +474,8 @@ async def save_choice(
     workflow_id: UUID,
     role: SettingsRole,
     asked: CredentialChoiceWrite,
+    *,
+    gateway: bool,
 ) -> None:
     """Save or clear what the owner of a workflow chose for one role; one that no job
     could run on is refused, in the same words whether or not it exists."""
@@ -476,7 +497,8 @@ async def save_choice(
             .execution_options(synchronize_session=False)
         )
         return
-    offered = await _offered(session, principal.user_id, asked.cli)
+    keys = await list_credentials(session, user_id=principal.user_id) if gateway else []
+    offered = await _offered(session, principal.user_id, asked.cli, keys)
     if asked.credential_id not in {one.credential_id for one in offered}:
         raise RefinementRefused("choice_not_offered", _NOT_OFFERED)
     await _keep(session, scope, None, asked.credential_id)
@@ -513,14 +535,19 @@ async def save_eval_choices(
     workflow_id: UUID,
     eval_id: UUID,
     picks: Mapping[str, tuple[str, UUID | None]],
+    *,
+    gateway: bool,
 ) -> None:
     """Keep *owner*'s picks for one eval; a role with none uses the workflow's again.
     Picks of a refused press stay, even over an eval already made: the same owner's."""
     checked: list[tuple[dict[str, object], UUID | None]] = []
+    keys: list[UserCredential] | None = None if gateway else []
     for role, (named, credential_id) in picks.items():
         cli = _app_cli(named, role)
         if credential_id is not None:
-            offered = await _offered(session, owner, cli)
+            if keys is None:
+                keys = await list_credentials(session, user_id=owner)
+            offered = await _offered(session, owner, cli, keys)
             if credential_id not in {one.credential_id for one in offered}:
                 raise RefinementRefused("choice_not_offered", f"{role}: {_NOT_OFFERED}")
         scope = {"workflow_id": workflow_id, "role": role, "cli": cli, "lane": ""}

@@ -419,6 +419,12 @@ another: every job's machine runs as the same Google account.
     The same answer has the owner's picks under Settings, Plugins (`picks`): for each role of a
     refinement and of an eval, its picks in the order an admission takes them.
 
+    Claude Code and Codex accept explicit cross-provider API keys for workflows, lanes
+    and evals when `cheaperinference_byok_enabled` is on, the gateway lifecycle exists
+    and the gateway supports the pair (STA-1758). Defaults stay unchanged. With routing
+    off, saved cross-provider choices and picks show `choice_unusable` unless removed.
+    Antigravity keeps its own sign-ins and proxies. Each credential names its provider.
+
     The settings page shows the choice under the agent, for the CLI that level's agent runs.
     Where neither level has saved an agent, it shows the one picked under Settings, Plugins.
     The service's records name a CLI as it does itself (`claude`, `codex`, `agy`), so the page

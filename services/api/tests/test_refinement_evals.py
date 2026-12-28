@@ -11,9 +11,10 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from credential_vault_support import ROSTER, stored_key
+from credential_vault_support import stored_key
 from selected_reads_support import selected_rows
 from sqlalchemy.dialects import postgresql
+from test_refinement_credentials import AGENTS
 from test_refinement_credentials import Store as ChoiceStore
 from test_refinement_presses import ROUND, Presses, _refuse_connection, world
 from test_refinement_routes import (
@@ -29,8 +30,12 @@ from test_refinement_routes import (
 )
 
 from ge_api.db.tables import TraceFolderShare, UserCredential
-from ge_api.services import credentials, refinement_claim, refinement_service
-from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+from ge_api.services import (
+    credentials,
+    refinement_claim,
+    refinement_credentials,
+    refinement_service,
+)
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Principal
 
@@ -377,18 +382,6 @@ class Stored(ChoiceStore):
         return selected_rows(statement, self.rows, now=NOW)
 
 
-#: The test roster, with agy, whose judge takes a sign-in only.
-AGENTS = (
-    *ROSTER,
-    NativeAgentDefinition(
-        "antigravity-cli",
-        CredentialProvider.ANTIGRAVITY,
-        (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_PROXY),
-        ModelCatalogState.RUNTIME_DEFAULT,
-    ),
-)
-
-
 @pytest.fixture
 def form(world: Presses, monkeypatch: pytest.MonkeyPatch) -> Presses:
     """The same app over a store that also keeps sign-ins and choices of them."""
@@ -563,12 +556,21 @@ async def test_a_refusal_after_a_lost_answer_keeps_the_picks(form: Presses) -> N
 
 async def test_a_pick_sent_again_without_one_goes_back_to_what_was_saved(
     form: Presses,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Break: a pick the person took back still used by the eval."""
+    """Clearing an eval override needs no list of gateway keys."""
+    form.services.settings.cheaperinference_byok_enabled = True
     builds = _save(form)
     await form.press(OWNER, START, _sent(builder=_role("codex", builds)))
     assert len(_kept(form)) == 1
-    await form.press(OWNER, START, _sent(builder=_role("codex")))
+
+    async def unavailable(*args: Any, **kwargs: Any) -> None:
+        """The owner need not load saved keys to clear a choice."""
+        raise AssertionError("Default roles should not list gateway keys")
+
+    monkeypatch.setattr(refinement_credentials, "list_credentials", unavailable)
+    answer = await form.press(OWNER, START, _sent(builder=_role("codex")))
+    assert answer.status_code == 200
     assert _kept(form) == []
 
 
@@ -659,3 +661,25 @@ async def test_starting_an_eval_on_a_deleting_lanes_round_returns_409(
         [],
     )
     assert [call.method for call in form.calls] == ["GET"]
+
+
+async def test_eval_gateway_key(form: Presses) -> None:
+    """A gateway key belongs to this eval, and cannot be used for an agy role."""
+    key = stored_key(
+        CredentialProvider.OPENROUTER, CredentialKind.API_KEY, secret_ref="made-up"
+    )
+    form.store.rows.append(key)
+    sent = _sent(builder=_role("claude-code", key))
+    form.services.settings.cheaperinference_byok_enabled = False
+    assert (await form.press(OWNER, START, sent)).status_code == 409
+    form.services.settings.cheaperinference_byok_enabled = True
+    assert (
+        await form.press(OWNER, START, _sent(judge=_role("agy", key)))
+    ).status_code == 409
+    assert (form.calls, _kept(form)) == ([], [])
+    answer = await form.press(OWNER, START, sent)
+    assert answer.status_code == 200, answer.text
+    assert _kept(form) == [
+        (WORKFLOW, FORM_ID, "", "builder", "claude-code", key.credential_id)
+    ]
+    assert "credential_id" not in json.loads(form.calls[0].content)["roles"]["builder"]

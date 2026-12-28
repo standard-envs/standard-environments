@@ -6421,12 +6421,16 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/CredentialProvider"
           }
         },
         "required": [
           "credential_id",
           "label",
-          "kind"
+          "kind",
+          "provider"
         ],
         "title": "CredentialRead",
         "type": "object"

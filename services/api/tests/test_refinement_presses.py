@@ -164,6 +164,15 @@ class Presses(World):
     def __init__(self) -> None:
         """A deployed service that takes what it is sent."""
         super().__init__()
+        self.services = SimpleNamespace(
+            settings=SimpleNamespace(
+                identity=SimpleNamespace(api_key_prefix="se_"),
+                cheaperinference_byok_enabled=True,
+            ),
+            runner=None,
+            runners={},
+            gateway_route_lifecycle=object(),
+        )
         self.store = Rows()
         self.store.rows += [
             _run(RUN.int, "f-nightly"),
@@ -185,6 +194,7 @@ class Presses(World):
         )
         app.dependency_overrides[deps.get_current_user] = lambda: who
         app.dependency_overrides[deps.get_session] = lambda: self.store
+        app.state.services = self.services
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
@@ -195,16 +205,7 @@ class Presses(World):
 def world(monkeypatch: pytest.MonkeyPatch) -> Presses:
     """An app, a service and Google, all answering."""
     monkeypatch.setattr(refinement_service, "CloudRunIdentityTokenProvider", _Google)
-    made = Presses()
-    # `require_session` reads the services off the request, not through a dependency.
-    monkeypatch.setattr(
-        deps,
-        "get_services",
-        lambda _request: SimpleNamespace(
-            settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="se_"))
-        ),
-    )
-    return made
+    return Presses()
 
 
 async def test_the_owners_press_reaches_the_service_and_tells_the_open_pages(
