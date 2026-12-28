@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState, type ReactNode } from "react";
 
 import { AgentDropdown, DropdownGroup, useDropdownList } from "@/components/agent-dropdown";
@@ -9,9 +9,11 @@ import { fetchCredentialModels } from "@/data/client";
 import { usePickerRoster } from "@/data/hooks";
 import { cliEfforts } from "@/data/loop-settings-defaults";
 import { appCli, type CredentialRead, type SettingModel } from "@/data/refinement-client";
+import { accessFailure } from "@/lib/benchmark-query";
 import { KIND_LABEL, providerLabel } from "@/lib/credential-catalog";
 import { currentListing } from "@/lib/harness-routing";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { isKeyAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 /** Keep the owner's label and distinguish the provider and credential type. */
 export function credentialLabel(credential: CredentialRead) {
@@ -87,6 +89,8 @@ function CredentialModels({ props, harness, credentials }: {
   const eager = new Set([props.active, ...(props.rolesToCheck ?? []).map((role) => role.active)]);
   const keys = credentials.filter((each) => each.kind === "api_key")
     .sort((a, b) => Number(eager.has(b.credential_id)) - Number(eager.has(a.credential_id)));
+  const client = useQueryClient();
+  useObserveQueryRefusals();
   const prefix = ["loop-models", props.userId];
   useLiveSubjects([liveSubject.credentials(props.userId), liveSubject.listings(props.userId), liveSubject.platformModels], prefix);
   // Effort and role warnings need their keys even with the menu closed.
@@ -106,9 +110,12 @@ function CredentialModels({ props, harness, credentials }: {
     const read = reads[keys.indexOf(credential)];
     const listing = route ? currentListing(route, read?.data) : read?.data;
     const full = listing && (!listing.freshness || listing.freshness === "fresh");
-    const unavailable = read?.isError || listing?.freshness === "unavailable";
+    // Keep the last full account list through an outage. An access refusal hides it until a successful read.
+    const refused = read && (accessFailure(read.error) || isKeyAccessRefused(client, [...prefix, id]));
+    const unavailable = refused || (read?.isError && !full) || listing?.freshness === "unavailable";
     let models: Model[];
     if (unavailable) models = [];
+    // Refinement admits the provider ID directly (admit_roles uses by_id), including bare OpenRouter IDs.
     else if (full) models = listed(listing.items);
     else if (catalog?.freshness === "unavailable") models = [];
     else models = listed(catalog?.models ?? [], catalog?.choices);

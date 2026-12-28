@@ -201,3 +201,17 @@
   status: pass
   method: "Reread ADR-0092:428-441, docs-authoring:393-395, trace-data:1141-1149, harbor-harness-matrix:970 against tasks.json:141, agent-dropdown.tsx:17-26,34-48,63-78,185-190, loop-model-combobox.tsx:1-13,30-35,67-126,146-183,207-224,240-252 and loop-model-combobox.test.tsx:82-171 after removing public paging. Other sections outside this reread."
   details: "The picker filters each credential group locally by model ID or display name. OpenRouter uses the same account reads and matching as other API keys."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T08:02:27.607585Z"
+  kind: reread
+  status: pass
+  method: "Reread docs-authoring:393-395 and trace-data:1141-1159 (added 1147-1148) against tasks.json:141, loop-model-combobox.tsx:3,12,16,68-77,92-123,131-132,230-232, loop-model-combobox.test.tsx:82-109, benchmark-query.ts:3-6, zero-revocation-gate.ts:169-183,227-247 and harness-routing.ts:61-65. Other sections outside this reread."
+  details: "A failed refresh can keep the last full list for that route. A 401, 403 or 404 hides it through further failures until a successful read."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T08:02:27.607585Z"
+  kind: reread
+  status: pass
+  method: "Reread docs-authoring:393-395 and trace-data:1141-1159 (added 1147-1148) against tasks.json:141, loop-model-combobox.tsx:3,12,16,68-77,92-123,131-132,230-232, loop-model-combobox.test.tsx:82-109, benchmark-query.ts:3-6, zero-revocation-gate.ts:169-183,227-247 and harness-routing.ts:61-65. Other sections outside this reread."
+  details: "A failed refresh can keep the last full list for that route. A 401, 403 or 404 hides it through further failures until a successful read."

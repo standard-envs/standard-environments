@@ -79,6 +79,34 @@ it("checks active and split keys before opening and loads other lists only in th
   expect(client.getQueryState([...cache, planner.credential_id])?.isInvalidated).toBe(false);
 });
 
+it.each([401, 403, 404])("keeps a key’s models through an outage but hides them after a %i until recovery", async (status) => {
+  const { client, Wrapper } = liveWrapper();
+  const { credentials } = offerModels();
+  const { rerender } = render(<Picker credentials={credentials} />, { wrapper: Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  const name = "deepseek-v4-pro";
+  await screen.findByRole("option", { name });
+  /** Deliver the next account response while the menu stays open. */
+  const refresh = async (code?: number) => {
+    if (code) vi.mocked(api.fetchCredentialModels).mockRejectedValueOnce(new api.ApiRequestError("Unavailable", code));
+    await act(async () => client.invalidateQueries({ queryKey: ["loop-models", "alice", key.credential_id] }));
+  };
+  await refresh(503);
+  const warning = "Some model lists could not be loaded.";
+  expect(await screen.findByText(warning)).toBeVisible();
+  expect(screen.queryByRole("option", { name })).toBeVisible();
+  await refresh(status);
+  await waitFor(() => expect(screen.queryByRole("option", { name })).toBeNull(), { timeout: 400 });
+  await refresh(503);
+  rerender(<Picker credentials={[...credentials]} />);
+  expect(screen.getByRole("searchbox")).toBeVisible();
+  expect(screen.queryByRole("option", { name })).toBeNull();
+  await refresh();
+  fireEvent.click(await screen.findByRole("option", { name }));
+  expect(screen.getByRole("status")).toHaveTextContent(key.credential_id);
+  expect(screen.queryByText(warning)).toBeNull();
+});
+
 it("searches each OpenRouter key’s own list beyond the embedded roster page", async () => {
   const keys = [login, key].map((item) => ({ ...item, provider: "openrouter", kind: "api_key" }));
   const row = openRouterAgent("codex", []);
