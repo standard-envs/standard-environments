@@ -227,6 +227,8 @@ import no identity, discussion, proposal, or API client modules and never mount 
 (such as `credentials` linking to `/docs/settings-admin`) into plain inline text and omits `video`
 and authenticated documentation `image` blocks (such as `benchmarks-start-a-campaign-video`).
 `/docs` leads with the `quickstart` setup guide followed by all 30 public guides in hierarchy order;
+`web/src/app/docs/layout.tsx` marks its outer wrapper with `data-public-guide` so Tag Manager loads
+only on public guide documents;
 `/docs/<slug>` emits canonical URLs (`${origin}/docs/<slug>`), search titles, descriptions, and
 Open Graph tags, preserves `?docsBlock=` selection and scroll targeting via `PublicDocsBlockScroll`,
 and links into the app via plain `<a href="/benchmarks?docs=<slug>...">` full page loads. Any

@@ -33,7 +33,7 @@ export default function PublicDocsLayout({ children }: { children: ReactNode }) 
   const setupGuide = catalog.bySlug.get(PUBLIC_SETUP_SLUG);
 
   return (
-    <div className={`${surfaceStyles.docsSurface} flex min-h-dvh flex-col`}>
+    <div data-public-guide="" className={`${surfaceStyles.docsSurface} flex min-h-dvh flex-col`}>
       <header className="sticky top-0 z-20 border-b border-[var(--border-soft)] bg-[var(--bg)]/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex min-w-0 items-center gap-2 text-sm">

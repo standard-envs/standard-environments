@@ -198,8 +198,8 @@ function readGuideFile(filePath: string): string {
 export function resolveDocsSeedDir(customDir?: string): string {
   if (customDir) return customDir;
   const candidates = [
-    resolve(process.cwd(), ...DOCS_API_SEGMENTS),
-    resolve(process.cwd(), "..", ...DOCS_API_SEGMENTS),
+    resolve(/*turbopackIgnore: true*/ process.cwd(), ...DOCS_API_SEGMENTS),
+    resolve(/*turbopackIgnore: true*/ process.cwd(), "..", ...DOCS_API_SEGMENTS),
   ];
   for (const dir of candidates) {
     if (existsSync(/*turbopackIgnore: true*/ resolve(dir, "docs_public.json"))) return dir;

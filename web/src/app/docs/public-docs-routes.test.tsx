@@ -39,8 +39,9 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     expect(html.indexOf("Start here")).toBeLessThan(html.indexOf("All guides (30)"));
   });
 
-  it("renders public layout navigation for all 30 guides without settings-admin", /** Check layout sidebar and full-load app link. */ () => {
+  it("renders public layout navigation for all 30 guides without settings-admin", /** Check layout sidebar, data-public-guide marker, and full-load app link. */ () => {
     const html = renderToStaticMarkup(PublicDocsLayout({ children: "Body" }));
+    expect(html).toContain('data-public-guide=""');
     expect(html).toContain("Browse all 30 guides");
     expect(html).toContain('href="/docs/quickstart"');
     expect(html).toContain('href="/docs/billing"');
