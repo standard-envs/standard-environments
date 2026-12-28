@@ -84,8 +84,8 @@ The Codex runner refuses a dirty tree or an empty branch diff. It resolves the
 reviewed head and the merge base with origin/main, then invokes
 `codex exec review --base` with explicit model and reasoning settings, no sandbox and no
 user configuration. Codex's read-only sandbox cannot start inside a container, where each
-command failed and the review still ended as completed (2026-12-28); a receipt that
-records the read-only command still counts. The native JSONL stream remains in `.review/`.
+command failed and the review still ended as completed (2026-12-28). The native JSONL
+stream remains in `.review/`.
 After a successful exit, it rechecks the head and clean tree and writes a separate
 Codex invocation receipt with the command, model, effort, commit scope, exit code,
 transcript path and SHA256 hash. A failed or interrupted run retains its transcript

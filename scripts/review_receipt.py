@@ -93,24 +93,16 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     return head, ""
 
 
-# Codex's own read-only sandbox cannot start inside a container: every command it ran
-# there failed, and the review still ended as completed (2026-12-28).
-FULL_ACCESS = ("--dangerously-bypass-approvals-and-sandbox",)
-READ_ONLY = ("--sandbox", "read-only")  # receipts written before FULL_ACCESS
-
-
 def _codex_command(
-    base: str,
-    model: str,
-    effort: str,
-    instructions: str = "",
-    access: tuple[str, ...] = FULL_ACCESS,
+    base: str, model: str, effort: str, instructions: str = ""
 ) -> list[str]:
     """Invoke an independent Codex CLI review with explicit model and reasoning."""
     command = [
         "codex",
         "exec",
-        *access,
+        # Its read-only sandbox cannot start inside a container: every command it ran
+        # there failed, and the review still ended as completed (2026-12-28).
+        "--dangerously-bypass-approvals-and-sandbox",
         "review",
         "--base",
         base,
@@ -207,10 +199,7 @@ def _codex_reviewed_head(
         or not isinstance(instructions, str)
         or ("instructions" in data and not instructions.strip())
         or data.get("command")
-        not in [
-            _codex_command(reviewed_base, model, effort, instructions, access)
-            for access in (FULL_ACCESS, READ_ONLY)
-        ]
+        != _codex_command(reviewed_base, model, effort, instructions)
     ):
         return None, "the receipt does not record a Codex review invocation"
     if data.get("exit_code") != 0:
