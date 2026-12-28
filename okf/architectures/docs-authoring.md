@@ -72,7 +72,20 @@ Since STA-1236 its `runs-comparison-verdict` paragraph says how a comparison's v
 It also explains when comparison verdicts update in an open Runs tab or Analyze issue list.
 Its `runs-section-0-trial-privacy` paragraph says which readers a run group's values are blank for, and that its submitter sees them in full in the Runs list (STA-1516).
 Its `runs-p` paragraph says a task page's run rows appear and take a regrade with no reload, and what shows only after one: gate runs, and others' runs where live updates are unavailable (STA-1539).
-Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
+Review and Retry and rerun direct readers to those scoped surfaces.
+Quickstart is the single setup page (STA-1799): it tells invite-only visitors to request access at
+`https://standardenvs.com/#access`, pins `standardenvs==0.2.5` for `uv tool install`, checks
+`se --help`, and walks through Settings → Profile, Settings → API keys,
+`se auth --url https://dev.standardenvs.com/api/ge`, Settings → Credentials, then Benchmarks → Run →
+Trial with `se trace trial`. Its Next links are workflow-setup and task-format;
+`test_docs_seed_content.py` holds those phrases, links and the CLI pin.
+Billing (STA-1799) is the public customer FAQ registered last (30 non-admin core guides): it
+covers model calls versus platform compute and outbound sandbox data, Personal versus shared
+payer, in-flight charges and accrued usage, the prepaid refusal with no amount, owner-only Stripe
+Checkout top-up with the $5 minimum, and sandbox and paid-download credit. It carries no
+unpublished rates or private hosted owner guides, and `run-setup.json` is the only other
+guide linking it.
+`test_docs_seed_content.py` checks those points and that the stale unbilled-compute lines are gone.
 Read a trial and Retry and rerun explain the replacement workbench action and its access recheck.
 The Runs guide says a failed workbench recheck shows its message once, and that the message is gone when the group is opened again after the read succeeds.
 Its `runs-row-updates-p-4` paragraph says Tokens and Cost for a table's first four group rows fill first, and the remaining rows fill as their reads finish.
@@ -615,7 +628,7 @@ Task QA chats), a table of who pays for an attempt, and The owner's keys with th
 them. The owner's keys paragraph says a provider list taken from the gateway reflects
 the models configured there. The attempt table follows `OUTCOME_PAYERS`, `PAYER_ROWS`, `PLATFORM_FAILURE_REASONS` and
 `USER_PAID_REASONS` (`ge_core/metering/payer.py`): its platform-failure row names `artifact_collection_failed`
-as the user's (STA-170), and Retry and rerun's paragraph on that reason says the same. The section also says nothing is charged for compute yet and only the owner reads amounts. Run setup's Harness
+as the user's (STA-170), and Retry and rerun's paragraph on that reason says the same. The section links Billing for charges, balances and prepaid credit, and says only the owner reads compute amounts. Run setup's Harness
 options section (under Agent, #2361) says the controls come from the pinned harness, that a gateway route offers only
 reasoning effort when the model and harness share levels (ADR-0068). It explains how to choose an optional level for a self-hosted
 agent or team seat and clear a level the server stopped listing. Its `Shared model settings` paragraph (`run-setup-team-model-settings`, `test_run_setup_explains_team_model_settings`) explains team setup's per-alias shared model and Studio load editor across seats and judge, kept open across seat and task switches, manual `Save settings` versus `Launch` competing-model refusal and alias refresh, non-Studio `Save sampling` gating, and `start.sh` exclusion. An own-key route uses the key's list

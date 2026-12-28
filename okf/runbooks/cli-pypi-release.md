@@ -128,15 +128,18 @@ workflow and environment.
    ```
 
 4. After both distributions are on PyPI and the smoke
-   command succeeds, update `landing/src/pages/docs/cli.astro` and the in-app guide
-   in `services/api/src/ge_api/docs_seed/cli.json`.
+   command succeeds, update `landing/src/pages/docs/cli.astro` and the in-app guides
+   in `services/api/src/ge_api/docs_seed/cli.json` and
+   `services/api/src/ge_api/docs_seed/quickstart.json`.
    Pin both `uv tool install standardenvs==<version>` and `pip install standardenvs==<version>`
-   to the verified version. Update the `uv tool install` command in the root
+   in the CLI guide, and the `uv tool install standardenvs==<version>` command in the
+   quickstart, to the verified version. Update the `uv tool install` command in the root
    `README.md` to match. Its version badge reads from PyPI automatically.
    Update `WORKFLOW_CLI_VERSION` in `web/src/components/workflow-keys.tsx` to match.
    Update the expected commands in
-   `landing/tests/landing-build.test.mjs` and `services/api/tests/test_docs_seed_content.py`,
-   and the expected version in `web/src/components/agent-traces.test.tsx`.
+   `landing/tests/landing-build.test.mjs`, the CLI guide and quickstart pins in
+   `services/api/tests/test_docs_seed_content.py`, and the expected version in
+   `web/src/components/agent-traces.test.tsx`.
 
 ## Recover a partial upload
 

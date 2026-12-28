@@ -854,9 +854,11 @@ def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
     floor = declared["project"]["requires-python"].removeprefix(">=")
     install = _inline(_block("cli", "cli-set-up-p")["content"])
     assert "not published" not in install
+    expected_install = "uv tool install standardenvs==0.2.5"
+    assert _inline(_block("cli", "cli-install-uv")["content"]) == expected_install
     assert (
-        _inline(_block("cli", "cli-install-uv")["content"])
-        == "uv tool install standardenvs==0.2.5"
+        _inline(_block("quickstart", "quickstart-install-uv")["content"])
+        == expected_install
     )
     assert (
         _inline(_block("cli", "cli-install-pip")["content"])
@@ -2140,3 +2142,155 @@ def test_settings_guide_documents_databases_section():
         "even for admins",
     ):
         assert phrase in body, phrase
+
+
+def test_quickstart_is_the_setup_page():
+    """The setup page covers access, install, connect and one first run."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "quickstart")
+    blocks = list(walk_blocks(guide["blocks"]))
+    text = " ".join(_text(block) for block in blocks)
+    links = [
+        item["href"]
+        for block in blocks
+        if isinstance(block.get("content"), list)
+        for item in block["content"]
+        if item.get("type") == "link"
+    ]
+    assert "invite-only" in text
+    assert "https://standardenvs.com/#access" in links
+    assert "uv tool install standardenvs==0.2.5" in text
+    assert "se --help" in text
+    for phrase in (
+        "Settings → Profile",
+        "First name",
+        "Last name",
+        "Settings → API keys",
+        "se auth --url https://dev.standardenvs.com/api/ge",
+        "Settings → Credentials",
+        "Benchmarks",
+        "Trial",
+        "se trace trial <trial_id>",
+        "Set up a workflow",
+        "Task format",
+    ):
+        assert phrase in text, phrase
+    for href in (
+        "/settings?section=profile",
+        "/settings?section=api-keys",
+        "/settings?section=credentials",
+        "/docs/cli",
+        "/benchmarks",
+        "/docs/run-setup",
+        "/docs/read-a-trial",
+        "/docs/workflow-setup",
+        "/docs/task-format",
+    ):
+        assert href in links, href
+    assert "—" not in text
+
+
+def test_billing_guide_is_a_customer_faq_without_internal_rates():
+    """Billing covers customer costs, payers and credit without internal rates."""
+    guide = next((g for g in load_seed_guides() if g["slug"] == "billing"), None)
+    assert guide is not None
+    assert guide["title"] == "Billing"
+    blocks = list(walk_blocks(guide["blocks"]))
+    text = " ".join(_text(block) for block in blocks)
+    links = [
+        item["href"]
+        for block in blocks
+        if isinstance(block.get("content"), list)
+        for item in block["content"]
+        if item.get("type") == "link"
+    ]
+    for phrase in (
+        "Model calls",
+        "Platform compute",
+        "Outbound data",
+        "Personal",
+        "shared organization",
+        "There is nothing to choose.",
+        "in flight",
+        "accrues",
+        "no prepaid credit left",
+        "Stripe Checkout",
+        "whole-dollar amount of at least $5",
+        "Add credit",
+        "Settings → Usage",
+        "paid downloads",
+    ):
+        assert phrase in text, phrase
+    assert "/settings?section=usage" in links
+    lowered = text.lower()
+    for banned in (
+        "markup",
+        "multiplier",
+        "our cost",
+        "cost plus",
+        "machine type",
+        "per-second",
+    ):
+        assert banned not in lowered, banned
+    assert not re.search(
+        r"\$\d+(?:\.\d+)?\s*(?:/|per)\s*(?:gib|gb|hour|minute|second)",
+        lowered,
+    )
+
+
+def test_billing_guide_is_registered_as_the_thirtieth_non_admin_core_guide():
+    """The core manifest registers billing as the thirtieth non-admin guide."""
+    paths = json.loads(
+        (ROOT / "services" / "api" / "src" / "ge_api" / "docs_seed.json").read_text()
+    )
+    assert paths[-1] == "docs_seed/billing.json"
+    assert paths.count("docs_seed/billing.json") == 1
+    non_admin = [path for path in paths if path != "docs_seed/settings-admin.json"]
+    assert len(non_admin) == 30
+
+
+def test_run_setup_links_billing_and_has_no_unbilled_compute_claim():
+    """Run setup links Billing from Who pays and no other guide links it."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "run-setup")
+    blocks = guide["blocks"]
+    start = next(
+        i for i, block in enumerate(blocks) if block["id"] == "run-setup-who-pays"
+    )
+    end = next(
+        (
+            i
+            for i, block in enumerate(blocks[start + 1 :], start + 1)
+            if block["type"] == "heading" and block["props"]["level"] <= 2
+        ),
+        len(blocks),
+    )
+    who = blocks[start:end]
+    text = " ".join(_text(block) for block in who)
+    assert "Nothing is charged for compute yet" not in text
+    assert "charged to no one yet" not in text
+    assert "Billing" in text
+    hrefs = [
+        item["href"]
+        for block in who
+        if isinstance(block.get("content"), list)
+        for item in block["content"]
+        if item.get("type") == "link"
+    ]
+    assert "/docs/billing" in hrefs
+    for other in load_seed_guides():
+        if other["slug"] == "billing":
+            continue
+        for block in walk_blocks(other["blocks"]):
+            if not isinstance(block.get("content"), list):
+                continue
+            hrefs = [
+                item.get("href")
+                for item in block["content"]
+                if item.get("type") == "link"
+            ]
+            if "/docs/billing" in hrefs:
+                assert other["slug"] == "run-setup", other["slug"]
+    for other in load_seed_guides():
+        text = " ".join(_text(block) for block in walk_blocks(other["blocks"]))
+        assert "not charged yet" not in text, other["slug"]
+        assert "charged to no one yet" not in text, other["slug"]
+        assert "nothing is charged for compute yet" not in text.lower(), other["slug"]
