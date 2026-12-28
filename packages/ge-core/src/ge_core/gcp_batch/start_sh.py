@@ -213,9 +213,8 @@ async def start_sh_container(
     grades: bool = True,
     judge_host: str | None = None,
 ) -> AsyncIterator[StartShLaunch]:
-    """Hold one launcher container; its package and settings go with it, unshipped.
-    *env* is its `.env` text, *members* the picked agents, *grades* off when we grade,
-    *judge_host* what its judge calls."""
+    """Hold one launcher container, unshipped with its files. *env* is its `.env` text,
+    *members* the picks, *grades* off for our grader, *judge_host* the judge's proxy."""
     await recover_operator(work, job_id)
     completed = False
     try:

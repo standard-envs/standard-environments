@@ -20,6 +20,7 @@ from ge_core.models.start_env import (
     DeclaredName,
     StartEnv,
     declared_names,
+    judge_address_host,
     login_texts,
     start_env_text,
     with_verifier_host,
@@ -240,3 +241,50 @@ allowed_hosts = ["a.example"]
     assert opened["verifier"]["allowed_hosts"] == ["b.example"]
     hosts = opened["verifier"]["environment"]["allowed_hosts"]
     assert hosts == ["a.example", "b.example"]
+
+
+def test_a_judges_host_joins_a_graded_steps_own_allowlist() -> None:
+    """A step's verifier environment replaces the task's, so it takes the host too."""
+    held = """
+[[steps]]
+name = "build"
+[steps.verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["a.example"]
+
+[[steps]]
+name = "offline"
+[steps.verifier.environment]
+network_mode = "no-network"
+"""
+    opened = tomllib.loads(with_verifier_host(held.encode(), "b.example").decode())
+    build, offline = (step["verifier"]["environment"] for step in opened["steps"])
+    assert build["allowed_hosts"] == ["a.example", "b.example"]
+    assert offline == {"network_mode": "no-network"}
+
+
+def test_a_host_harbor_refuses_leaves_the_task_as_it_was() -> None:
+    """An allowlist entry Harbor cannot read would fail the whole run."""
+    held = b'[verifier]\nnetwork_mode = "allowlist"\nallowed_hosts = ["a.example"]\n'
+    assert with_verifier_host(held, "my_box.example.com") == held
+
+
+@pytest.mark.parametrize(
+    ("env", "host"),
+    [
+        ({"JUDGE_ENV_URL": {"part": "address"}}, "box.example.com"),
+        ({"JUDGE_ENV_KEY": {"part": "key"}}, None),
+        ({"JUDGE_ENV_LOST": {"part": "address"}}, None),
+        ({"JUDGE_ENV_URL": {"value": "https://typed.example"}}, None),
+        ({"LANE_PROXY": {"part": "address"}}, None),
+    ],
+    ids=["address", "key", "no secret", "plain text", "the team's"],
+)
+def test_only_a_judges_saved_address_names_a_host(
+    env: dict[str, dict[str, str]], host: str | None
+) -> None:
+    """The team's own proxy and a value typed as text open nothing."""
+    secrets = dict.fromkeys(
+        ("JUDGE_ENV_URL", "JUDGE_ENV_KEY", "LANE_PROXY"), "https://box.example.com/v1"
+    )
+    assert judge_address_host(env, secrets) == host

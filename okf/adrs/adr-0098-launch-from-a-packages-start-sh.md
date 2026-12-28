@@ -280,7 +280,8 @@ gateway serves cannot be reached from there. None of these three judges can run 
 Any other CLI proxy is offered to the judge even when the verifier's allowlist does not name it. The run adds the
 picked proxy's host to the verifier's own allowlists in its private `task.toml` (`with_verifier_host`), as an ordinary
 run gives Harbor `extra_allowed_hosts`, and the page offers it only where Harbor's reading of that copy lets the host
-through. A verifier with no network, or one that shares the agents' network, is not opened.
+through. A graded step's own allowlist takes the host too. A verifier with no network, or one that shares the
+agents' network, is not opened, and a proxy whose hostname Harbor refuses is not offered.
 
 Such a job has no `job_team_seats` rows, since only the changed agents are in its config. When
 its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's

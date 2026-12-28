@@ -152,17 +152,24 @@ def judge_address_host(
 
 
 def with_verifier_host(task_toml: bytes, host: str) -> bytes:
-    """*task_toml* with *host* on each allowlist that is the verifier's alone, as an
-    ordinary run gives Harbor its judge's host; every other byte stays."""
+    """*task_toml* with *host* on each allowlist only a verifier uses, as an ordinary
+    run gives Harbor its judge's; unchanged when Harbor would refuse the name."""
+    from harbor.models.task.config import normalize_allowed_hosts
+
+    try:
+        normalize_allowed_hosts([host])
+    except ValueError:
+        return task_toml
     document: Any = tomlkit.parse(task_toml)
-    verifier = document.get("verifier", {})
-    for table in (verifier, verifier.get("environment", {})):
-        if table.get("network_mode") != "allowlist":
-            continue
-        if "allowed_hosts" not in table:
-            table["allowed_hosts"] = []
-        if host not in table["allowed_hosts"]:
-            table["allowed_hosts"].append(host)
+    for scope in (document, *document.get("steps", [])):
+        verifier = scope.get("verifier", {})
+        for table in (verifier, verifier.get("environment", {})):
+            if table.get("network_mode") != "allowlist":
+                continue
+            if "allowed_hosts" not in table:
+                table["allowed_hosts"] = []
+            if host not in table["allowed_hosts"]:
+                table["allowed_hosts"].append(host)
     return tomlkit.dumps(document).encode()
 
 
