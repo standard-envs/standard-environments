@@ -1,14 +1,14 @@
 - note: "okf/architectures/docs-authoring.md"
   by: "deepseek/sta-1799-setup-page-billing-guide"
-  at: "2026-12-28T22:41:54.948711Z"
+  at: "2026-12-28T22:47:36.594741Z"
   kind: reread
   status: pass
-  method: "Read the changed paragraphs of docs-authoring.md and step 4 of cli-pypi-release.md against docs_seed.json, quickstart.json, billing.json, run-setup.json, cli.json, cli/pyproject.toml, packages/ge-cli-core/pyproject.toml and test_docs_seed_content.py in the working tree. The rest of each note was not re-read."
-  details: "STA-1799 rewrites Quickstart as the setup page, adds the public Billing FAQ, links it only from run-setup, and names quickstart in the CLI release steps and CLI pin test."
+  method: "Read the changed paragraphs of docs-authoring.md (Initial guides and Run setup Who pays coverage) and step 4 of cli-pypi-release.md against docs_seed.json, quickstart.json, billing.json, run-setup.json, campaigns.json, cli.json, cli/pyproject.toml, packages/ge-cli-core/pyproject.toml and test_docs_seed_content.py in the working tree. The rest of each note was not re-read."
+  details: "STA-1799 rewrites Quickstart as the setup page, adds the public Billing FAQ, links it only from run-setup, removes stale unbilled-compute guide and note copy, and names quickstart in the CLI release steps and CLI pin test."
 - note: "okf/runbooks/cli-pypi-release.md"
   by: "deepseek/sta-1799-setup-page-billing-guide"
-  at: "2026-12-28T22:41:54.948711Z"
+  at: "2026-12-28T22:47:36.594741Z"
   kind: reread
   status: pass
-  method: "Read the changed paragraphs of docs-authoring.md and step 4 of cli-pypi-release.md against docs_seed.json, quickstart.json, billing.json, run-setup.json, cli.json, cli/pyproject.toml, packages/ge-cli-core/pyproject.toml and test_docs_seed_content.py in the working tree. The rest of each note was not re-read."
-  details: "STA-1799 rewrites Quickstart as the setup page, adds the public Billing FAQ, links it only from run-setup, and names quickstart in the CLI release steps and CLI pin test."
+  method: "Read the changed paragraphs of docs-authoring.md (Initial guides and Run setup Who pays coverage) and step 4 of cli-pypi-release.md against docs_seed.json, quickstart.json, billing.json, run-setup.json, campaigns.json, cli.json, cli/pyproject.toml, packages/ge-cli-core/pyproject.toml and test_docs_seed_content.py in the working tree. The rest of each note was not re-read."
+  details: "STA-1799 rewrites Quickstart as the setup page, adds the public Billing FAQ, links it only from run-setup, removes stale unbilled-compute guide and note copy, and names quickstart in the CLI release steps and CLI pin test."

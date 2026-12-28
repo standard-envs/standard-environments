@@ -72,7 +72,7 @@ Since STA-1236 its `runs-comparison-verdict` paragraph says how a comparison's v
 It also explains when comparison verdicts update in an open Runs tab or Analyze issue list.
 Its `runs-section-0-trial-privacy` paragraph says which readers a run group's values are blank for, and that its submitter sees them in full in the Runs list (STA-1516).
 Its `runs-p` paragraph says a task page's run rows appear and take a regrade with no reload, and what shows only after one: gate runs, and others' runs where live updates are unavailable (STA-1539).
-Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
+Review and Retry and rerun direct readers to those scoped surfaces.
 Quickstart is the single setup page (STA-1799): it tells invite-only visitors to request access at
 `https://standardenvs.com/#access`, pins `standardenvs==0.2.5` for `uv tool install`, checks
 `se --help`, and walks through Settings → Profile, Settings → API keys,
@@ -626,7 +626,7 @@ Task QA chats), a table of who pays for an attempt, and The owner's keys with th
 them. The owner's keys paragraph says a provider list taken from the gateway reflects
 the models configured there. The attempt table follows `OUTCOME_PAYERS`, `PAYER_ROWS`, `PLATFORM_FAILURE_REASONS` and
 `USER_PAID_REASONS` (`ge_core/metering/payer.py`): its platform-failure row names `artifact_collection_failed`
-as the user's (STA-170), and Retry and rerun's paragraph on that reason says the same. The section also says nothing is charged for compute yet and only the owner reads amounts. Run setup's Harness
+as the user's (STA-170), and Retry and rerun's paragraph on that reason says the same. The section links Billing for charges, balances and prepaid credit, and says only the owner reads compute amounts. Run setup's Harness
 options section (under Agent, #2361) says the controls come from the pinned harness, that a gateway route offers only
 reasoning effort when the model and harness share levels (ADR-0068). It explains how to choose an optional level for a self-hosted
 agent or team seat and clear a level the server stopped listing. Its `Shared model settings` paragraph (`run-setup-team-model-settings`, `test_run_setup_explains_team_model_settings`) explains team setup's per-alias shared model and Studio load editor across seats and judge, kept open across seat and task switches, manual `Save settings` versus `Launch` competing-model refusal and alias refresh, non-Studio `Save sampling` gating, and `start.sh` exclusion. An own-key route uses the key's list

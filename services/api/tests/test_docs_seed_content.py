@@ -2222,3 +2222,8 @@ def test_run_setup_links_billing_and_has_no_unbilled_compute_claim():
             ]
             if "/docs/billing" in hrefs:
                 assert other["slug"] == "run-setup", other["slug"]
+    for other in load_seed_guides():
+        text = " ".join(_text(block) for block in walk_blocks(other["blocks"]))
+        assert "not charged yet" not in text, other["slug"]
+        assert "charged to no one yet" not in text, other["slug"]
+        assert "nothing is charged for compute yet" not in text.lower(), other["slug"]
