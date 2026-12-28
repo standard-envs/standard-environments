@@ -284,8 +284,9 @@ sign-ins. Claude Code offers the Anthropic proxy and Antigravity CLI offers the
 Antigravity proxy, including Claude IDs that Antigravity owns. A provider
 without a dedicated CLI, such as DeepSeek, also appears on compatible launch clients.
 The shared run roster, plugin and analysis proxy choices use `offers_proxy`.
-Explicit job and team proxy admission use `launch_proxy_supported`. The package's
-Keep task harness path gets its login choices from `start-env`. Antigravity's own
+Explicit job and team proxy admission use `launch_proxy_supported`. A row read in full
+lists the proxies it admits and the shared picker leaves out as `named_proxies`, each with its
+models, and only a team seat offers them. A plugin's row has none. Antigravity's own
 proxy lists native model IDs.
 The selector labels the credential and shows only known capabilities.
 A Codex listing includes visible models only. ID-only listings omit image,

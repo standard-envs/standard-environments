@@ -106,9 +106,14 @@ The Task Authoring Workbench (`web/src/app/(app)/tasks/`) provides a full visual
     launcher that `task.toml` names. The page never says which. `start_sh.env` goes along only when a name was filled, or
     when the script grades and a judge was picked.
   - **One lineup.** Picks are held by seat name for every selected team, and `sharedOffer` narrows the choices to what each
-    package takes. A seat whose own setup differs between tasks reads Set by each task. Lineup for gives one task its own
-    copy, and Use the shared lineup drops it. A shared pick that one task cannot take holds the launch and is named; it is
+    package takes. Where the tasks set a seat up differently, its row names each setup with its tasks (`TaskSetups`), and a
+    change of login alone keeps each task's model. Lineup for gives one task its own copy, and Use the shared lineup drops
+    it. A shared pick that one task cannot take, or can take only without its login, holds the launch and is named; it is
     never dropped silently. A task's own lineup stays with it when it is the only team left selected.
+  - **A seat's editor.** It opens beside the list, on the ordinary `AgentSelector` card filled with what the seat runs
+    (`suggested`): the card is not filled in, judged or removable, and becomes a pick only once the person changes it.
+    `withNamedProxies` adds the CLI proxies a launch takes by name (`named_proxies` on the roster row), which no other form
+    lists. A seat on a CLI that no harness runs shows its setup and a Credential list instead.
   - **Run groups.** `launches()` returns one entry for each set of teams with the same kind of launcher, grader, roster and
     picks, because `plan_group` and `_resolve_package_group` refuse a group that mixes them. The benchmark form adds one for the ordinary
     tasks, splits Max concurrent trials between them all (`capShare`), and submits them in turn, each under its own key. A
@@ -656,11 +661,11 @@ names a team fills the Agent section of the ordinary form with its seats (One la
 single agents and teams, above). A tag with no team in the stored file keeps the agent picker.
 The API reports which fields the command uses without exposing its text.
 Each workflow starts with its task defaults. Opening a seat leaves them intact.
-For an authored command the editor shows the harness or CLI, model and effort
-beside a credential picker. A seat nobody changed names the key the launch would use, and
-its effort on that key, except in a version that starts its own agents.
-Changing just the credential keeps the original effort. Change harness
-or model opens the catalog. Keep task harness returns without dropping the login. Each editable row shows the selected credential
+The editor is the ordinary card, filled with the seat's harness, model and effort. For a
+CLI no harness runs it shows them beside a credential picker, where Change harness
+or model opens the catalog and Keep task harness returns without dropping the login.
+A seat nobody changed names the key the launch would use, and its effort on that key; in a
+version that starts its own agents, the effort its entry names (`named_reasoning`). Each editable row shows the selected credential
 label and provider or the applicable default. An unavailable key stays
 visible. An empty list of usable keys links to Settings. A replacement opens one
 AgentSelector card with the viewer's catalog, model routes and launch options.

@@ -205,7 +205,9 @@ The adapter uses those settings for the proxy endpoint and client key.
 The picker uses the harness's registered provider for native CLI proxies.
 Antigravity can list both Gemini and Claude IDs. Claude Code lists the
 Anthropic proxy. Generic clients retain explicit proxy choices, and a provider
-without a dedicated CLI remains available to clients using its protocol. No
+without a dedicated CLI remains available to clients using its protocol. A team
+seat also offers the other providers' proxies that a launch admits by name
+(`named_proxies`), so Claude Code can run on a DeepSeek proxy there. No
 LiteLLM route or gateway smoke proof is involved. Proxy routes offer reasoning
 effort when the harness accepts it and the saved model lists compatible levels.
 Harbor checks and trial rendering apply the pinned CLI transport settings

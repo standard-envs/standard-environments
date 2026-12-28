@@ -100,6 +100,8 @@ Agent section with its seats, and everything else is the form a single agent has
 
 - The page sends a team launch and never names a launcher. The API reads that from `task.toml`.
 - One lineup, held by seat name, serves every selected team. One task can be given its own.
+- A seat opens beside the list on the same card a single agent has, filled with what it runs. Only what the
+  person changes is sent. The card offers every login the launch admits for that harness (ADR-0082).
 - Ordinary and team tasks launch together. The page splits them into the run groups the API takes
   and shares one concurrency cap between them.
 - What only a package needs sits in the ordinary sections: its open names, its lanes
