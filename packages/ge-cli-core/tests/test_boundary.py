@@ -46,6 +46,7 @@ _MODULES = (
     "ge_cli_core.harbor.scaffold",
     "ge_cli_core.harbor.scoring",
     "ge_cli_core.harbor.supervisor",
+    "ge_cli_core.harbor.task_identity",
     "ge_cli_core.harbor.task_instruction",
     "ge_cli_core.harness_package",
     "ge_cli_core.harness_shapes",

@@ -540,7 +540,7 @@ def test_the_control_plane_image_installs_the_anthropic_usage_sdk() -> None:
         "--no-emit-package",
         "harbor-rewardkit",
     )
-    assert "claude-agent-sdk==0.2.169" in requirements
+    assert "claude-agent-sdk==0.2.200" in requirements
     entries = requirements.replace("\\\n", "").splitlines()
     assert all(
         "--hash=sha256:" in line

@@ -4,11 +4,11 @@ version = "0.1.0"
 description = "Inference-only facade for the platform LiteLLM gateway."
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi==0.163.2",
+    "fastapi==0.168.4",
     "ge-cloud-run-identity",
-    "httpx==0.28.1",
-    "starlette==1.6.0",
-    "uvicorn[standard]==0.52.3",
+    "httpx==0.29.0",
+    "starlette==1.11.2",
+    "uvicorn[standard]==0.58.0",
 ]
 
 [project.scripts]
@@ -23,6 +23,6 @@ packages = ["src/ge_gateway_runtime"]
 
 [dependency-groups]
 dev = [
-    "pytest==9.1.1",
-    "pytest-asyncio==1.4.0",
+    "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
 ]

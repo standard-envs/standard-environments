@@ -229,13 +229,13 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   to its owner (`ge-core`, the gateway runtime and the API), so a change there fails it.
 - **`ge-cli-core`, CLI cutover (STA-802).** `human_review`, `harness_package` and `repo_manifest`
   moved by `git mv` to the package root, and every importer imports from `ge_cli_core`.
-  - `ge-cli-core` declares `packaging==26.3`, `pathspec==1.1.1`, `pydantic==2.14.4` and
-    `regex==2026.7.19`, the versions `uv.lock` already held. `regex` is for the forced cut in
+  - `ge-cli-core` declares `packaging==26.4`, `pathspec==1.1.1`, `pydantic==2.14.4` and
+    `regex==2026.12.19`, the versions `uv.lock` holds. `regex` is for the forced cut in
     `scrub_cuts`, which `se traces push` reaches on a line over 16 MiB with no newline.
-  - `ge-cli` declares `typer`, `httpx==0.28.1` and `ge-cli-core`, and no longer `ge-core`. The two
+  - `ge-cli` declares `typer`, `httpx==0.29.0` and `ge-cli-core`, and no longer `ge-core`. The two
     wheels install with no `ge-core` and no Harbor.
   - `_push.client()` reads `[::1]`, `[::1]:8000` and `::1/128` in `NO_PROXY`, which
-    `httpx==0.28.1` cannot parse, by rewriting that version's private proxy patterns. A range
+    `httpx==0.29.0` cannot parse, by rewriting that version's private proxy patterns. A range
     still matches only its first address. A new httpx pin needs `test_client_reads_ipv6_no_proxy`.
   - `ge_cli_core.harbor.publishable_files.collect_publishable_files` selects files as the pinned
     Harbor's (`1bf9a50b`) `Packager.collect_files` does, without importing Harbor:

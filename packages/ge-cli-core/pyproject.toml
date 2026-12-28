@@ -15,11 +15,11 @@ classifiers = [
 ]
 keywords = ["harbor", "evaluation", "tasks", "cli"]
 dependencies = [
-    "packaging==26.3",
+    "packaging==26.4",
     "pathspec==1.1.1",
     "pydantic==2.14.4",
     # The forced cut in `scrub_cuts` imports it for a line too long to scrub whole.
-    "regex==2026.7.19",
+    "regex==2026.12.19",
 ]
 
 [project.urls]
@@ -44,7 +44,7 @@ packages = ["src/ge_cli_core"]
 
 [dependency-groups]
 dev = [
-    "pytest==9.1.1",
+    "pytest==9.2.0",
 ]
 
 # Pytest is configured only at the repository root, as for cli/.

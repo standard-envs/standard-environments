@@ -102,12 +102,18 @@ def _wait_live[T](
                         wait = _gateway_trace._BACKOFF_START
                         if (done := on_wake()) is not None:
                             return done
-                    elif ready and (
-                        name == "resync"
-                        or (name == "message" and _gateway_trace._names(data, subject))
+                    elif (
+                        ready
+                        and (
+                            name == "resync"
+                            or (
+                                name == "message"
+                                and _gateway_trace._names(data, subject)
+                            )
+                        )
+                        and (done := on_wake()) is not None
                     ):
-                        if (done := on_wake()) is not None:
-                            return done
+                        return done
                 raise _StreamDropped
         except (_StreamDropped, ServerError, httpx.HTTPError):
             pass

@@ -61,7 +61,7 @@ export async function renderDocsDiagram(code: string, id: string) {
   try {
     const { svg } = await mermaid.render(id, code, scratch);
     const fragment = purify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true }, RETURN_DOM_FRAGMENT: true, FORBID_TAGS: ["script", "foreignObject", "a", "iframe", "image", "use", "feImage", "animate", "animateMotion", "animateTransform", "set"], FORBID_ATTR: ["href", "xlink:href"], ALLOW_DATA_ATTR: false });
-    const diagram = fragment.querySelector("svg");
+    const diagram = fragment?.querySelector("svg");
     if (!diagram) throw new Error("The diagram did not produce an image.");
     for (const style of diagram.querySelectorAll("style")) if (unsafeDiagramCss(style.textContent ?? "")) style.remove();
     // Remove a mixed local/external URL attribute whole; local-only references stay.

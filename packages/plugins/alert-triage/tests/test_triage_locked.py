@@ -89,4 +89,4 @@ def test_a_lockfile_with_a_longer_name_is_read(run_dir):
 def test_it_reads_this_repositorys_own_lock():
     """It reads this repositorys own lock."""
     copies = locked_copies(REPO_ROOT, "deepagents")
-    assert [(c.path, c.version, c.ecosystem) for c in copies] == [("uv.lock", "0.7.30", "PyPI")]
+    assert [(c.path, c.version, c.ecosystem) for c in copies] == [("uv.lock", "0.7.54", "PyPI")]

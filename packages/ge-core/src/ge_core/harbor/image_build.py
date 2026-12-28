@@ -166,9 +166,10 @@ class _BuildPullTracker:
             seen = self._observations.setdefault((number, digest), [])
             if kind not in seen:
                 seen.append(kind)
-        elif (hint := self._header(body)) is not None:
-            if self._headers.setdefault(number, hint) != hint:
-                self._headers[number] = _PullHint()
+        elif (hint := self._header(body)) is not None and self._headers.setdefault(
+            number, hint
+        ) != hint:
+            self._headers[number] = _PullHint()
 
     def _header(self, body: str) -> _PullHint | None:
         """Match a header to approved inputs without guessing from a digest alone."""

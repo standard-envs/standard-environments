@@ -975,7 +975,7 @@ def test_merge_hashed_requirements_keeps_higher_pin_with_hashes() -> None:
     public_reqs = (
         "certifi==2026.10.19 \\\n"
         "    --hash=sha256:1111\n"
-        "google-auth==2.57.0 \\\n"
+        "google-auth==2.63.7 \\\n"
         "    --hash=sha256:2222\n"
     )
     private_reqs = (
@@ -990,7 +990,7 @@ def test_merge_hashed_requirements_keeps_higher_pin_with_hashes() -> None:
     assert "certifi==2026.11.20" in merged
     assert "sha256:3333" in merged
     assert "certifi==2026.10.19" not in merged
-    assert "google-auth==2.57.0" in merged
+    assert "google-auth==2.63.7" in merged
     assert "starlette==1.6.0" in merged
     with pytest.raises(ValueError, match="pin mismatch for requests"):
         mod.merge_hashed_requirements(

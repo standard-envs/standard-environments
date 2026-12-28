@@ -18,8 +18,8 @@ keywords = ["harbor", "evaluation", "tasks", "cli"]
 # imported, so the CLI does not pin their dependency trees -- which is what
 # lets `se` wrap whatever harbor the contributor already has installed.
 dependencies = [
-    "typer==0.27.1",
-    "httpx==0.28.1",
+    "typer==0.29.5",
+    "httpx==0.29.0",
     "websockets==15.0.1",
     # Shared CLI and platform contracts keep local and hosted validation aligned.
     "standardenvs-core==0.2.5",
@@ -51,7 +51,7 @@ packages = ["src/ge_cli"]
 
 [dependency-groups]
 dev = [
-    "pytest==9.1.1",
+    "pytest==9.2.0",
 ]
 
 # Pytest is configured only at the repository root so marker registration and

@@ -1,0 +1,217 @@
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/adrs/adr-0071-offline-task-builds-on-dockers-builder.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/live-events.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/architectures/team-harness.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/research/aikido-cross-spawn-2026-12-02.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:44.898477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; no match. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md; no text change."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:46.031702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; every match left records a dated change, an example or a pilot's own lock. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:46.031702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; every match left records a dated change, an example or a pilot's own lock. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:46.031702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; every match left records a dated change, an example or a pilot's own lock. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:46.031702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; every match left records a dated change, an example or a pilot's own lock. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T17:32:46.031702Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for all 154 moved packages by name beside their old versions; every match left records a dated change, an example or a pilot's own lock. The notes were not re-read."
+  details: "Minor and patch package updates, listed in okf/research/package-updates-2026-12-28.md."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/chore-package-updates-2026-12-28"
+  at: "2026-12-28T18:06:32.011278Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gate_temp, second copy and sys.path, from the lines added to test_gate_temp_cleanup.py; the matches describe the temp folder and its owner, which still hold. The note was not re-read."
+  details: "The cleanup tests load one copy of gate_temp whatever ran before them; no text change."
