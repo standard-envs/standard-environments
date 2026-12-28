@@ -103,3 +103,24 @@
   status: pass
   method: "Reread ADR-0092:426-435, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:140, loop-model-combobox.tsx:95-112,230-256,272-279 (split warnings at 250-255), refinement-client.ts:1106-1115, workflow-setting-field.tsx:486-490,525-533,594-602 and eval-role-field.tsx:57-62. Other sections outside this reread."
   details: "Split roles without a matching offer prompt for a sign-in or key. A complete list that lacks the model gives a separate warning."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:58:42.719772Z"
+  kind: reread
+  status: pass
+  method: "After rebase on 3f46e23a9 reread ADR-0092:428-438, docs-authoring:392-395 and trace-data:78-79,888-891,1094,1116-1117,1137-1151 against tasks.json:101,127,139-141, workflow-setting-field.tsx:382-402,433-457,481-493,506-534,594-605,642-649, loop-settings.tsx:387-396,414-426,497-512,522-527,574-578, workflow-models-row.tsx:476-486,519-533,580-600, refinement-client.ts:1106-1115, loop-model-combobox.tsx:58-64,82-112,145-159,206-215,230-266,272-279, workflow-run-agent.tsx:29-42,50-56,69-80, eval-role-field.tsx:82-90 and eval-form.tsx:318-331,365-370,471-484. Other sections outside this reread."
+  details: "Loop settings preserves separate role choices when their effective credentials differ and a role has a saved choice. Refine keeps the saved credentials. Eval pairs the credential with the model for one role and restores the manual choice or fallback on a built-in or custom pick."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:58:42.719772Z"
+  kind: reread
+  status: pass
+  method: "After rebase on 3f46e23a9 reread ADR-0092:428-438, docs-authoring:392-395 and trace-data:78-79,888-891,1094,1116-1117,1137-1151 against tasks.json:101,127,139-141, workflow-setting-field.tsx:382-402,433-457,481-493,506-534,594-605,642-649, loop-settings.tsx:387-396,414-426,497-512,522-527,574-578, workflow-models-row.tsx:476-486,519-533,580-600, refinement-client.ts:1106-1115, loop-model-combobox.tsx:58-64,82-112,145-159,206-215,230-266,272-279, workflow-run-agent.tsx:29-42,50-56,69-80, eval-role-field.tsx:82-90 and eval-form.tsx:318-331,365-370,471-484. Other sections outside this reread."
+  details: "Loop settings preserves separate role choices when their effective credentials differ and a role has a saved choice. Refine keeps the saved credentials. Eval pairs the credential with the model for one role and restores the manual choice or fallback on a built-in or custom pick."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:58:42.719772Z"
+  kind: reread
+  status: pass
+  method: "After rebase on 3f46e23a9 reread ADR-0092:428-438, docs-authoring:392-395 and trace-data:78-79,888-891,1094,1116-1117,1137-1151 against tasks.json:101,127,139-141, workflow-setting-field.tsx:382-402,433-457,481-493,506-534,594-605,642-649, loop-settings.tsx:387-396,414-426,497-512,522-527,574-578, workflow-models-row.tsx:476-486,519-533,580-600, refinement-client.ts:1106-1115, loop-model-combobox.tsx:58-64,82-112,145-159,206-215,230-266,272-279, workflow-run-agent.tsx:29-42,50-56,69-80, eval-role-field.tsx:82-90 and eval-form.tsx:318-331,365-370,471-484. Other sections outside this reread."
+  details: "Loop settings preserves separate role choices when their effective credentials differ and a role has a saved choice. Refine keeps the saved credentials. Eval pairs the credential with the model for one role and restores the manual choice or fallback on a built-in or custom pick."
