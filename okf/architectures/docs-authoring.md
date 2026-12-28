@@ -289,7 +289,8 @@ deletion, and failed-group reasons.
 Its first paragraph also covers the owner's Actions menu (STA-1244): the rename form, the
 Share dialog, what a person it is shared with can read and which emails are refused, and the
 delete confirmation with what stays afterwards. Since STA-1417 it also says what Export
-workflow (.zip) (renamed from Download in STA-1772) saves, which covered `live/` raw step
+workflow (.zip) (renamed from Download in STA-1772, and moved into the Level 2 header `⋯` menu
+in STA-1779) saves, which covered `live/` raw step
 batches are omitted for ended runs, what else is left out and what a download that breaks
 off shows.
 Its Linked repository subsection (`tasks-agent-traces-repository`, STA-1419) says the link
@@ -309,7 +310,8 @@ estimated cost (left out when a step's model has no price, STA-1308), load/error
 the empty-sessions line (STA-1181-2, 2026-12-25: "No sessions yet." while the run is going,
 "No sessions." once it has ended), selecting a session or subagent with `?session=` links,
 completed-step arrival, collapsed
-prompts behind `+ context`, and stream reconnection from the last received step. Two more
+prompts behind `+ context`, stream reconnection from the last received step, and the owner-only
+`Download run (.zip)` action (STA-1779). Two more
 paragraphs (`tasks-agent-traces-run-ended-p` and `tasks-agent-traces-run-ended-answers-p`,
 STA-1364) and a request between them (`tasks-agent-traces-run-ended-example`, STA-1372) say
 when and how a workflow sends its run-ended event, and what each answer means.

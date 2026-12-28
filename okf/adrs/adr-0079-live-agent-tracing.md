@@ -275,6 +275,10 @@ and trace-to-skill without slowing the single-process API.
        `batches` count equals `trace_sessions.last_batch`, and keeps `live/` for open
        runs, unsaved or unreadable runs, `without_atif` sessions and sessions with newer
        batches (plus any batch numbered past `run.json`'s `batches`).
+     - `GET /workflows/{workflow_id}/runs/{run_id}/archive` gives the workflow's owner
+       one run's files under `run-<run_id>/` with `README.md`, free of charge and
+       without calling refinement, applying the same covered `live/` skip rule
+       (STA-1779).
      - If the workflow disappears during a write, `add_batch` tries to delete the
        batch, queues a fresh cleanup if that fails and returns 403.
    - Live batches skip the prepaid credit check, so with no credit the live copy stays

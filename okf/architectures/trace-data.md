@@ -2406,8 +2406,21 @@ refinement as one zip (STA-1772 skips covered `live/` raw step batches):
   workflow's refinement jobs is not in the zip.
 - An upload still `uploaded` or `converting` has only its unmasked original, so it is left out.
 
-Export workflow (.zip) is in the Actions menu and in the header of the workflow's own page, both
-through `useWorkflowDownload` (`web/src/components/workflow-download.tsx`).
+- **Single-run download (STA-1779).** `GET /workflows/{workflow_id}/runs/{run_id}/archive` gives
+  the workflow's owner (signed in with a browser; 404 for non-owners or missing runs, 403 for API
+  keys) one run as `run-<run_id>.zip`, free and unmetered, with no refinement service call. It
+  reuses `read_ended_sessions(..., run_id=run_id)`, `prepare_archive_traces(..., scope_prefix=run_prefix)`,
+  `archive_trace_members(..., member_prefix="")`, `_run_forms` and `zipped(..., whole=True)` via
+  `RunArchive` and `RunArchiveResponse`, keeping STA-1786's generation-checked GCS reads and
+  shielded `self._chunks.close` on exit or disconnect. It packs `README.md` (with the run's packed
+  form) and the run's files directly under `run-<run_id>/`. `Download run (.zip)` renders owner-only
+  in the run page header
+  (`web/src/app/(app)/tasks/workflows/[workflowId]/runs/[runId]/workflow-run.tsx`) through
+  `fetchWorkflowRunArchive` and `useZipDownload`, grouped beside `Source` when present.
+
+Export workflow (.zip) is in the Level 1 Actions menu (`WorkflowManage`) and in the Level 2
+workflow header's `⋯` menu (`WorkflowExportMenu`), both through `useWorkflowDownload`
+(`web/src/components/workflow-download.tsx`).
 
 ## Live updates
 

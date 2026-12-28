@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import iterate_in_threadpool
 
 from ge_api.db.session import get_sessionmaker
-from ge_api.db.tables import TraceFolder
+from ge_api.db.tables import TraceFolder, TraceRun
 from ge_api.deps import (
     ApiConfig,
     CoreServices,
@@ -85,6 +85,8 @@ from ge_api.services.trial_stream import (
     reauthenticate_stream,
 )
 from ge_api.services.workflow_archive import (
+    RunArchive,
+    RunArchiveResponse,
     WorkflowArchive,
     WorkflowArchiveResponse,
     prepare_archive_traces,
@@ -762,6 +764,64 @@ async def download_workflow(
         listed=listed,
     )
     return WorkflowArchiveResponse(archive, cast(WorkflowSaveStore, store), storage)
+
+
+@router.get(
+    "/{workflow_id}/runs/{run_id}/archive",
+    response_class=StreamingResponse,
+    responses={404: {"description": "Not a run of a workflow the caller owns"}},
+    summary="Download one workflow run, as one .zip",
+)
+async def download_workflow_run(
+    workflow_id: UUID,
+    run_id: UUID,
+    principal: SessionUser,
+    session: DbSession,
+    store: WorkflowTraceStore,
+) -> StreamingResponse:
+    """Owner only: stream one run's files as a zip, skipping covered `live/` batches."""
+    try:
+        folder = await require_owned_folder(session, principal, workflow_id)
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    run = await session.scalar(
+        sa.select(TraceRun).where(
+            TraceRun.workflow_id == workflow_id,
+            TraceRun.run_id == run_id,
+        )
+    )
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
+    owner, workflow_name = principal.user_id, folder.name
+    lane, run_folder, run_name = run.lane, run.folder, run.name
+    ended_sessions = await read_ended_sessions(session, workflow_id, run_id=run_id)
+    # Release the pooled DB connection before listing and streaming the zip.
+    await session.commit()
+    await session.close()
+    wf_prefix = workflow_prefix(owner, workflow_id)
+    run_prefix = workflow_run_prefix(owner, workflow_id, lane, run_folder)
+    run_rel = f"{lane}/{run_folder}/"
+    kept, wf_listed = await prepare_archive_traces(
+        store, wf_prefix, ended_sessions, scope_prefix=run_prefix
+    )
+    traces = [name.removeprefix(run_rel) for name in kept]
+    listed = (
+        {name.removeprefix(run_rel): entry for name, entry in wf_listed.items()}
+        if wf_listed is not None
+        else None
+    )
+    archive = RunArchive(
+        run_id,
+        workflow_id,
+        workflow_name,
+        lane,
+        run_folder,
+        run_name,
+        run_prefix,
+        traces,
+        listed=listed,
+    )
+    return RunArchiveResponse(archive, cast(WorkflowSaveStore, store))
 
 
 @router.get(

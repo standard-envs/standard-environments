@@ -175,27 +175,41 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("offers its owner the download, and shows why none started", async () => {
+it("offers its owner Export workflow (.zip) in the header menu, and shows why none started", async () => {
   app();
   service();
   renderPage();
-  const button = await screen.findByRole("button", { name: "Export workflow (.zip)" });
+  const trigger = await screen.findByRole("button", { name: "Actions for Refactors" });
+  expect(screen.queryByRole("button", { name: "Export workflow (.zip)" })).toBeNull();
   const others = globalThis.fetch;
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) =>
     url.endsWith("/archive")
       ? Response.json({ detail: "Refinement is unavailable. Try again later." }, { status: 503 })
       : others(url, init)));
-  await userEvent.click(button);
+  await userEvent.click(trigger);
+  await userEvent.click(screen.getByRole("menuitem", { name: "Export workflow (.zip)" }));
   expect(await screen.findByText("Refinement is unavailable. Try again later.")).toHaveAttribute("role", "alert");
-  expect(screen.getByRole("button", { name: "Export workflow (.zip)" })).toBeEnabled();
+  await userEvent.click(trigger);
+  expect(screen.getByRole("menuitem", { name: "Export workflow (.zip)" })).toBeEnabled();
 });
 
-it("offers no download to someone the workflow is shared with", async () => {
+it("offers no workflow export menu to someone the workflow is shared with", async () => {
   app({ owner: "someone-else" });
   service();
   renderPage();
   await screen.findByRole("listitem", { name: "mac lane" });
+  expect(screen.queryByRole("button", { name: "Actions for Refactors" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Export workflow (.zip)" })).toBeNull();
+});
+
+it("keeps Export workflow (.zip) in the header menu when refinement is off", async () => {
+  app({ setUp: false });
+  service();
+  renderPage();
+  const trigger = await screen.findByRole("button", { name: "Actions for Refactors" });
+  expect(screen.queryByRole("button", { name: "Export workflow (.zip)" })).toBeNull();
+  await userEvent.click(trigger);
+  expect(screen.getByRole("menuitem", { name: "Export workflow (.zip)" })).toBeEnabled();
 });
 
 it("follows the viewer's Plugins pick in the workflow header without reloading the lane list", async () => {

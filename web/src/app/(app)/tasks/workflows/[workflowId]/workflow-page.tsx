@@ -9,7 +9,7 @@ import { SECTION_FRAME, sectionClass } from "@/components/benchmark-sections";
 import { LoopSettingsCard } from "@/components/loop-settings";
 import { useWorkflowLanes } from "@/components/use-workflow-lanes";
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
-import { WorkflowDownloadButton } from "@/components/workflow-download";
+import { WorkflowExportMenu } from "@/components/workflow-download";
 import { hideable, HideOffLanes, isOn } from "@/components/workflow-lane-controls";
 import { LaneLegend, WorkflowLaneRow } from "@/components/workflow-lane-row";
 import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
@@ -115,7 +115,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                   {log ? "Event log" : folder.name}
                 </h1>
                 {!log && owned ? (
-                  <WorkflowDownloadButton folder={folder}>
+                  <WorkflowExportMenu folder={folder}>
                     {serviceOn ? (
                       <>
                         <StartRefinementLink workflowId={id} />
@@ -124,7 +124,7 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                         </Link>
                       </>
                     ) : null}
-                  </WorkflowDownloadButton>
+                  </WorkflowExportMenu>
                 ) : null}
               </div>
               {!log ? <WorkflowProxyLine owned={owned} /> : null}
