@@ -1,13 +1,14 @@
 "use client";
 
 import { useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 
 import { SettingFailure } from "@/components/loop-settings-alert";
 import { refusalOf } from "@/components/workflow-refinement";
 import { accessErrorStatus, useActiveFolderViewer } from "@/components/workflow-setting-field";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
+  cliEfforts,
   refinementKeys,
   saveRefinementModel,
   type RefinementModelChange,
@@ -20,7 +21,6 @@ import * as identityStore from "@/lib/identity-store";
 import { isViewerClientRetired } from "@/lib/viewer-cache";
 import { recordWriteRefusal } from "@/lib/zero-revocation-gate";
 
-const OFF_TITLE = "Refinement is not switched on yet";
 const EMPTY_EFFORTS: ReadonlySet<string> = new Set();
 
 interface ModelDraft {
@@ -401,6 +401,7 @@ export function effortChoicesOf(
 
 /** Workflow-only owner control for adding or removing custom models on the chosen CLI. */
 export function YourModelsRow({
+  disclosure,
   workflowId,
   userId,
   cli,
@@ -418,6 +419,7 @@ export function YourModelsRow({
   cliLabel: string;
   models: readonly SettingModel[];
   efforts: readonly string[];
+  disclosure?: RefObject<HTMLDetailsElement | null>;
   serviceOn: boolean;
   onAccessLost?: (error: DatasetRequestError) => void;
   canKeepWriting?: () => boolean;
@@ -477,9 +479,10 @@ export function YourModelsRow({
   useEffect(() => {
     if (prevCliRef.current === cli) return;
     prevCliRef.current = cli;
+    disclosure?.current?.toggleAttribute("open", models.some((model) => model.added));
     setDraft({ cli, name: "", checked: EMPTY_EFFORTS });
     setErrorState(null);
-  }, [cli]);
+  }, [cli, disclosure, models]);
 
   /** Enqueue one add or remove request on this workflow's serialized model queue. */
   const submit = useCallback((body: RefinementModelChange) => {
@@ -514,12 +517,15 @@ export function YourModelsRow({
     if (errorState) setErrorState(null);
   };
 
+  if (!serviceOn) return null;
+  const supported = cliEfforts(cli, models);
+  const allowed = efforts.filter((level) => supported.has(level));
   const added = models.filter((model) => model.added);
   const showError = errorState !== null && accessErrorStatus(errorState.error) === null && errorState.cli === cli;
 
   return (
-    <div role="group" aria-label="Your models" className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
-      <span className="self-start text-[12px] text-muted">Your models</span>
+    <details ref={disclosure} open={added.length > 0 || showError} aria-label="Custom models" className="py-2.5 sm:pl-[11.75rem]">
+      <summary className="mb-2 cursor-pointer text-xs text-accent">Custom models</summary>
       <div className="min-w-0 space-y-2">
         {added.length > 0 ? (
           <div className="flex flex-wrap gap-1.5">
@@ -535,8 +541,8 @@ export function YourModelsRow({
                     type="button"
                     className="text-muted hover:text-ink"
                     aria-label={removeLabel}
-                    title={serviceOn ? removeLabel : OFF_TITLE}
-                    disabled={!serviceOn || saving}
+                    title={removeLabel}
+                    disabled={saving}
                     onClick={() => submit({ cli, model: model.value, remove: true })}
                   >
                     ×
@@ -553,8 +559,6 @@ export function YourModelsRow({
             placeholder="model, as the CLI takes it"
             autoComplete="off"
             spellCheck={false}
-            readOnly={!serviceOn}
-            title={serviceOn ? undefined : OFF_TITLE}
             value={name}
             onChange={(event) => {
               if (!serviceOn) return;
@@ -563,12 +567,12 @@ export function YourModelsRow({
               if (errorState) setErrorState(null);
             }}
           />
-          {efforts.map((effort) => (
+          {allowed.map((effort) => (
             <label key={effort} className="inline-flex items-center gap-1 text-[11.5px] text-muted">
               <input
                 type="checkbox"
                 value={effort}
-                disabled={!serviceOn || saving}
+                disabled={saving}
                 checked={checked.has(effort)}
                 onChange={() => toggleEffort(effort)}
               />
@@ -580,20 +584,19 @@ export function YourModelsRow({
           <button
             type="button"
             className="button-secondary"
-            disabled={!serviceOn || saving}
-            title={serviceOn ? undefined : OFF_TITLE}
-            onClick={() => submit({ cli, model: name, efforts: efforts.filter((effort) => checked.has(effort)) })}
+            disabled={saving}
+            onClick={() => submit({ cli, model: name, efforts: allowed.filter((effort) => checked.has(effort)) })}
           >
             Add to {cliLabel}
           </button>
         </div>
         {showError ? (
-          <SettingFailure field="Your models" text={`Could not change the model list: ${refusalOf(errorState.error)}`} />
+          <SettingFailure field="Custom models" text={`Could not change the model list: ${refusalOf(errorState.error)}`} />
         ) : null}
         <p className="text-[11px] text-muted">
           Adds or removes models for this CLI across your workflows. Leave efforts unchecked if the model name includes its effort.
         </p>
       </div>
-    </div>
+    </details>
   );
 }

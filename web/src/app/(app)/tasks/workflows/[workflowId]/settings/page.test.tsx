@@ -425,8 +425,9 @@ it("keeps inherited CLI settings and credentials reads on the canonical trimmed 
   expect(screen.getByRole("region", { name: "Loop settings for control plane" })).toBeInTheDocument();
   expect(cli).toHaveValue("");
   expect(within(cli).getByRole("option", { name: "Same as Refactors: Claude Code" })).toBeInTheDocument();
-  expect(screen.getByRole("combobox", { name: "Model" })).toHaveValue("");
-  expect(within(screen.getByRole("combobox", { name: "Model" })).getByRole("option", { name: "Same as Refactors: claude-opus-5-5" })).toBeInTheDocument();
+  const model = screen.getByRole("button", { name: "Model: Same as Refactors: claude-opus-5-5" });
+  fireEvent.click(model);
+  expect(screen.getByRole("option", { name: "Same as Refactors: claude-opus-5-5" })).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Effort" })).toHaveValue("");
   expect(within(screen.getByRole("combobox", { name: "Effort" })).getByRole("option", { name: "Same as Refactors: medium" })).toBeInTheDocument();
   await waitFor(() => expect(made.credReads).toEqual([`${CREDS}?lane=control%20plane`]));

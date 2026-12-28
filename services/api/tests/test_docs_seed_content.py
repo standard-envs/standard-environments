@@ -1946,7 +1946,10 @@ def test_tasks_and_plugins_guides_use_plain_language_and_match_current_rules():
     assert "Add to <CLI>" in models
     assert "You don't have access to these settings." in models
     assert "Loop settings were not found." in models
-    assert "While refinement is off, it is read-only and sends no requests." in models
+    assert "Custom models" in models
+    assert "+ Add custom model" in models
+    assert "While refinement is off, Loop settings shows read-only defaults" in models
+    assert "sends no requests" in models
 
     status = _inline(
         _block("tasks", "tasks-agent-traces-workflow-page-status-p")["content"]

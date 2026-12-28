@@ -76,6 +76,8 @@ sources:
   - resource: "web/src/app/(app)/tasks/refinement-sessions/[workflowId]/runs/[runId]/page.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-agent.tsx"
+  - resource: "web/src/components/loop-model-combobox.tsx"
+  - resource: "web/src/components/workflow-setting-field.tsx"
   - resource: "web/src/components/workflow-manage.tsx"
   - resource: "web/src/components/workflow-download.tsx"
   - resource: "web/src/components/trace-drop-zone.tsx"
@@ -885,8 +887,10 @@ On every lane, an owner's finished run with an optional agent input on Refine
 uses the lane's Loop settings read (STA-1693). The row lists CLI choices with
 model lists in service order. A disabled or pending Refine disables the picker.
 Each row keeps its choice across redraws within the current viewer, workflow and
-lane. A missing model selects the first remaining model. Effort stays selected
-if that model supports it. Clearing or losing the CLI removes the override.
+lane. A missing built-in or custom choice selects the first remaining model and keeps
+a supported effort. A credential pick keeps its model ID outside the service list.
+Refine sends the CLI, model and effort for one run. If either role uses a different
+credential, the picker links to lane settings. Clearing or losing the CLI removes the override.
 Missing settings or lost settings access hide the picker and leave the run
 actions in place. Mark sends no agent, and picking an agent saves no settings.
 Refine and Mark work independently. Each ignores repeat clicks on the same row
@@ -1091,7 +1095,7 @@ and own-scope reset handling, refusal draft preservation and clear-to-reset. `Wo
 and `WorkflowDatabase` (`key="database"`, after `linear` or at the foot) render as direct keyed
 siblings in one flat list so pending or 503 transitions never remount open pickers or forms. A
 lane's `group` and workflow `hide_off` stay on the workflows list. Split `cli`/`model`/`effort`
-records render as three linked selects (`AgentSettingsRows` in `workflow-setting-field.tsx`,
+records render as linked controls (`AgentSettingsRows` in `workflow-setting-field.tsx`,
 preserving legacy `type: "agent"` controls with reset and raw `model.value` vs. effective
 `model.instead`, never writing solely because `instead` exists). A per-`(QueryClient, userId,
 workflowId, lane)` `ScopeCoordinator` (`WeakMap`, client-local drafts, errors, status, and
@@ -1113,8 +1117,8 @@ enabled and shared viewers disabled. Selects and legacy controls clear local dra
 for retry; typed inputs keep refused text with 600 ms debounce and same-viewer unmount flush. The card re-reads on `refinement:<id>` and, for the
 owner, `refinement_models:<user>`. The owner gets a fresh settings read on scope mount
 (STA-1694). The first successful read is the scope's chance to correct a saved split
-model that the active CLI lacks and another CLI lists, subject to the existing pending,
-refused and all-default checks. A listed `instead` takes precedence over the active CLI's
+model when the service supplies `model.instead`, the active CLI lacks the model and
+another CLI lists it, subject to the existing pending, refused and all-default checks. A listed `instead` takes precedence over the active CLI's
 first model. The repair clears an explicit effort the replacement does not take. An
 agent save before the opening read finishes consumes the check. Later reads refresh the
 choices and preserve the saved model and effort. Directly after `Effort` on owned workflow
@@ -1134,7 +1138,17 @@ retired-client commits and refusals to `useModelScopeHandoff` (mounted on owned 
 `LoopSettingsScope` so buffered refusals latch even when remount `GET /settings` returns `503`)
 while dropping stale outcomes on `onAccountChange` or dev identity switches. Ordinary refusals
 stay inline via `SettingFailure` (portaled when folded), switching `cli` resets draft text,
-checked efforts and errors, and `serviceOn === false` renders read-only with zero requests.
+checked efforts and errors. The Custom models section opens for saved additions or
+**+ Add custom model…** and filters effort checkboxes to the chosen CLI. With refinement
+off, the card omits the section and makes no credential or model requests.
+
+For owners, `LoopModelCombobox` (STA-1759) groups models by the credentials the
+workflow API offers for that CLI. It reads the plugin roster with their IDs, reads
+account lists for API keys and searches longer OpenRouter lists on demand.
+Built-in and custom choices leave role credentials unchanged. Catalog efforts take
+precedence over the service list. An Antigravity model with no separate levels
+disables Effort and clears it on selection. See [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)
+for what each picker saves.
 
 Standalone direct-link handling lives in `settings/page.tsx` (`resolveSettingsLane`) and level 3
 lane path handling in `lanes/[lane]/page.tsx` (`resolvePathLane`), sharing `trimLane` in

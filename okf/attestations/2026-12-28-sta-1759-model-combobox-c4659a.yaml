@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T03:54:15.390205Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-432, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against tasks.json:101,127,139-141, test_docs_seed_content.py:1949-1952, loop-model-combobox.tsx:1-265, workflow-setting-field.tsx:382-402,433-457,481-493,506-530,589-630, refinement-client.ts:1098-1115, loop-settings.tsx:387-396,494-514, workflow-models-row.tsx:476-486,519-533,580-600, workflow-run-agent.tsx:28-50,62-78, eval-role-field.tsx:79-89 and eval-form.tsx:461-474. Other sections outside this reread."
+  details: "STA-1759 adds credential groups to the model picker. Loop settings preserves split choices, Refine keeps saved credentials and Eval pairs picks by role."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T03:54:15.390205Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-432, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against tasks.json:101,127,139-141, test_docs_seed_content.py:1949-1952, loop-model-combobox.tsx:1-265, workflow-setting-field.tsx:382-402,433-457,481-493,506-530,589-630, refinement-client.ts:1098-1115, loop-settings.tsx:387-396,494-514, workflow-models-row.tsx:476-486,519-533,580-600, workflow-run-agent.tsx:28-50,62-78, eval-role-field.tsx:79-89 and eval-form.tsx:461-474. Other sections outside this reread."
+  details: "STA-1759 adds credential groups to the model picker. Loop settings preserves split choices, Refine keeps saved credentials and Eval pairs picks by role."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T03:54:15.390205Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-432, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against tasks.json:101,127,139-141, test_docs_seed_content.py:1949-1952, loop-model-combobox.tsx:1-265, workflow-setting-field.tsx:382-402,433-457,481-493,506-530,589-630, refinement-client.ts:1098-1115, loop-settings.tsx:387-396,494-514, workflow-models-row.tsx:476-486,519-533,580-600, workflow-run-agent.tsx:28-50,62-78, eval-role-field.tsx:79-89 and eval-form.tsx:461-474. Other sections outside this reread."
+  details: "STA-1759 adds credential groups to the model picker. Loop settings preserves split choices, Refine keeps saved credentials and Eval pairs picks by role."

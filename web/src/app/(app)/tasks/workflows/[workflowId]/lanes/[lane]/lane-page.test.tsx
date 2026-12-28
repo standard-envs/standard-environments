@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { chooseModel, offerModels } from "@/components/loop-model-combobox.test-support";
 import { AGY_ID, WORKFLOW_PLUGIN_HREF, workflowCredential, workflowPluginCard } from "@/components/workflow-proxy-line.test-support";
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
@@ -139,6 +140,7 @@ function doc(over: { workflows?: unknown[]; lanes?: unknown[]; runs?: unknown[];
 function service(answer: Answer = doc()) {
   const made = {
     answer,
+    credentials: { clis: [], choices: [], picks: [] } as object,
     calls: [] as string[],
     sent: [] as [string, unknown][],
     deleted: [] as string[],
@@ -171,7 +173,7 @@ function service(answer: Answer = doc()) {
       return new Response(JSON.stringify({ is_set: false, connections: null }), { status: 200 });
     }
     if (path.includes("/credentials")) {
-      return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }), { status: 200 });
+      return new Response(JSON.stringify(made.credentials), { status: 200 });
     }
     return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
   }));
@@ -560,6 +562,25 @@ async function refreshCatalog(made: ReturnType<typeof service>, settings: Answer
   await act(async () => emitChange([subject]));
 }
 
+it("keeps a credential model on one Refine override without changing lane credentials", async () => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  made.credentials = { clis: [offerModels()], choices: [], picks: [] };
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  fireEvent.change(await row.findByRole("combobox", { name: "Round CLI" }), { target: { value: "codex" } });
+  const button = row.queryByRole("button", { name: /^Round model:/ });
+  expect(button).toBeVisible();
+  fireEvent.click(button!);
+  fireEvent.click(await row.findByRole("option", { name: "deepseek-v4-pro" }));
+  expect(row.getByRole("link", { name: /lane settings/i })).toHaveAttribute("href", `/tasks/workflows/${WF}/settings?lane=control-plane`);
+  fireEvent.change(row.getByRole("combobox", { name: "Round effort" }), { target: { value: "low" } });
+  fireEvent.click(row.getByRole("button", { name: "Refine this run" }));
+  await waitFor(() => expect(made.sent).toEqual([[`/refinement/workflows/${WF}/refine`, {
+    lane: "control-plane", run: "f-nightly", seen: null, agent: { cli: "codex", model: "deepseek-v4-pro", effort: "low" },
+  }]]));
+});
+
 it("shares one lane catalog across run picks and sends only the chosen row's override", async () => {
   const made = service(doc({ runs: [
     record("nightly", { actions: agentButtons("Refine again"), refined: true, refined_by: "loop", rounds: ["r1"], round: "r1" }),
@@ -576,14 +597,14 @@ it("shares one lane catalog across run picks and sends only the chosen row's ove
   const read = `${path}/settings?lane=control-plane`;
   expect(made.calls.filter((url) => url.includes("/settings"))).toEqual([read]);
   fireEvent.change(cli, { target: { value: "future" } });
-  const model = nightly.getByRole("combobox", { name: "Round model" });
+  const model = nightly.getByRole("button", { name: /^Round model:/ });
   const effort = nightly.getByRole("combobox", { name: "Round effort" });
-  expect(model).toHaveValue("z-first");
+  expect(model).toHaveTextContent("z-first");
   expect(within(effort).getAllByRole("option").map((option) => option.textContent)).toEqual(["", "high", "low"]);
-  fireEvent.change(model, { target: { value: "a-added" } });
+  chooseModel(model, "a-added");
   fireEvent.change(effort, { target: { value: "low" } });
   await refreshCatalog(made, catalog("removed"));
-  await waitFor(() => expect(model).toHaveValue("z-first"));
+  await waitFor(() => expect(model).toHaveTextContent("z-first"));
   expect(effort).toHaveValue("low");
   expect(made.calls.filter((url) => url.includes("/settings"))).toEqual([read, read]);
   await userEvent.click(other.getByRole("button", { name: "Refine this run" }));
@@ -709,7 +730,7 @@ it("hides a refused lane catalog through a 503 and keeps the stored run usable",
   setup({ setUp: true });
   const row = within(await screen.findByRole("listitem", { name: "nightly" }));
   fireEvent.change(await row.findByRole("combobox", { name: "Agent" }), { target: { value: "future" } });
-  expect(row.getByRole("combobox", { name: "Model" })).toHaveValue("z-first");
+  expect(row.getByRole("button", { name: /^Model:/ })).toHaveTextContent("z-first");
   await refreshCatalog(made, { status: 403, body: { detail: "denied" } });
   await screen.findByText("You don't have access to these settings.");
   expect(row.queryByRole("combobox")).toBeNull();
@@ -788,7 +809,7 @@ it.each([422, 503])("keeps the chosen agent after a settings write returns %i", 
   fireEvent.change(screen.getByRole("combobox", { name: "Stop at" }), { target: { value: "pr" } });
   await screen.findByText(/Not saved:/);
   expect(cli).toHaveValue("future");
-  expect(row.getByRole("combobox", { name: "Round model" })).toHaveValue("z-first");
+  expect(row.getByRole("button", { name: /^Round model:/ })).toHaveTextContent("z-first");
   expect(screen.getByRole("combobox", { name: "Stop at" })).toBeEnabled();
 });
 
@@ -806,7 +827,7 @@ it("keeps compatible picks through Mark, checks the newest history and clears ba
   const effort = row.getByRole("combobox", { name: "Round effort" });
   fireEvent.change(effort, { target: { value: "low" } });
   fireEvent.change(cli, { target: { value: "future" } });
-  expect(row.getByRole("combobox", { name: "Round model" })).toHaveValue("shared");
+  expect(row.getByRole("button", { name: /^Round model:/ })).toHaveTextContent("shared");
   expect(effort).toHaveValue("low");
   fireEvent.change(effort, { target: { value: "high" } });
   fireEvent.change(cli, { target: { value: "codex" } });

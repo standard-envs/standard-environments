@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 
 import { AgentDropdown, DropdownGroup, DropdownRow } from "@/components/agent-dropdown";
 import type { AgentPick, RefinementSetting } from "@/data/refinement-client";
@@ -29,10 +29,9 @@ export function agentText(setting: RefinementSetting, pick: AgentPick): string {
 }
 
 /** The Harness box for the CLI, then one drop-down for its model with the effort beside it, from the record's choices. */
-export function AgentSettingField({ setting, draft, onDraft, onPick, modelRequired = false }: {
+export function AgentSettingField({ setting, draft, onDraft, onPick, children }: {
   setting: RefinementSetting;
-  /** Whether a model has to be picked, so "CLI's default" is not one of them. */
-  modelRequired?: boolean;
+  children?: ReactNode;
   draft: AgentDraft | null;
   /** A choice that saves nothing yet; null drops it. */
   onDraft: (draft: AgentDraft | null) => void;
@@ -73,7 +72,7 @@ export function AgentSettingField({ setting, draft, onDraft, onPick, modelRequir
           )}
         </select>
       </div>
-      <AgentDropdown
+      {children ?? <AgentDropdown
         summary={modelText(pick)}
         names={MODEL_NAMES}
         beside={
@@ -96,7 +95,7 @@ export function AgentSettingField({ setting, draft, onDraft, onPick, modelRequir
             {pick.model && !models.some((model) => model.value === pick.model) ? (
               <DropdownRow label={pick.model} detail="not offered" selected disabled />
             ) : null}
-            {[...(modelRequired ? [] : [""]), ...models.map((model) => model.value)].map((model) => (
+            {["", ...models.map((model) => model.value)].map((model) => (
               <DropdownRow
                 key={model}
                 label={model || CLI_DEFAULT}
@@ -110,7 +109,7 @@ export function AgentSettingField({ setting, draft, onDraft, onPick, modelRequir
             ))}
           </DropdownGroup>
         </div>
-      </AgentDropdown>
+      </AgentDropdown>}
     </div>
   );
 }

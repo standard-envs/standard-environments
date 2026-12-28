@@ -394,10 +394,10 @@ The inheritance paragraph (`tasks-agent-traces-loop-settings-inherit-p`, STA-170
 explains the preview when clearing a number, a missing preview and a refused save.
 The saves paragraph (`tasks-agent-traces-loop-settings-save-p`, STA-1694) covers
 model list updates on an open page and when the settings can correct a saved choice on load.
-The `Your models` paragraph (`tasks-agent-traces-loop-settings-models-p`, STA-1633, updated in STA-1662) covers
-the workflow-only owner control (add/remove, efforts, non-access rejections keeping the draft,
-lost access or missing workflow hiding the control, omission on lanes and shared reads, and
-read-only behavior while refinement is off).
+The picker paragraph (`tasks-agent-traces-loop-settings-picker-p`, STA-1759) explains
+search, role credential changes and effort. The `Custom models` paragraph
+(`tasks-agent-traces-loop-settings-models-p`) covers adding and removing models,
+drafts after refusals and when the workflow hides the control.
 The model list paragraph (`tasks-agent-traces-loop-settings-model-api-p`, STA-1631)
 describes the owner's API request to add or remove a model, the request defaults and
 the shared reader's view of the settings.

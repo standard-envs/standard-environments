@@ -1047,7 +1047,9 @@ export async function fetchWorkflowEvents(
 // The settings' records say "claude" for what the eval form's say "claude-code".
 const APP_CLIS = new Map([["claude", "claude-code"], ["claude-code", "claude-code"], ["codex", "codex"], ["agy", "antigravity-cli"]]);
 
-const credentialSchema = z.object({ credential_id: z.string(), label: z.string(), kind: z.string() });
+const credentialSchema = z.object({
+  credential_id: z.string(), label: z.string(), kind: z.string(), provider: z.string().optional(),
+});
 const credentialsSchema = z.object({
   clis: z.array(
     z.object({
@@ -1080,6 +1082,7 @@ const credentialsSchema = z.object({
 const refusalSchema = z.object({ detail: z.object({ message: z.string() }) });
 
 export type RefinementCredentials = z.infer<typeof credentialsSchema>;
+export type CredentialRead = z.infer<typeof credentialSchema>;
 export type CredentialChoice = RefinementCredentials["choices"][number];
 export type PluginPick = RefinementCredentials["picks"][number];
 
@@ -1094,6 +1097,25 @@ export function appCli(name: string): string | undefined {
 /** What is picked under Settings, Plugins for *role* in a job for *plugin*, the nearest first. */
 export function picksFor(read: RefinementCredentials | undefined, plugin: JobPlugin, role: string): PluginPick[] {
   return read?.picks.filter((pick) => pick.plugin === plugin && pick.role === role) ?? [];
+}
+
+/** The service accepts built-in levels plus proxy efforts on Claude Code and Codex for an unlisted model. */
+export function cliEfforts(cli: string, models: readonly SettingModel[]) {
+  const harness = appCli(cli);
+  const proxy = harness === "claude-code" || harness === "codex" ? ["none", "minimal"] : [];
+  return new Set([...proxy, ...models.filter((model) => !model.added).flatMap((model) => model.efforts)]);
+}
+
+/** Resolve a role in admission order, keeping a removed choice ahead of any fallback. */
+export function roleCredential(read: RefinementCredentials | undefined, plugin: JobPlugin, role: string, cli: string, lane = "") {
+  const name = appCli(cli);
+  const offered = read?.clis.find((each) => each.cli === name);
+  const mine = read?.choices.filter((choice) => choice.role === role && choice.cli === name) ?? [];
+  const saved = mine.find((choice) => choice.lane === lane) ?? mine.find((choice) => choice.lane === "");
+  const pick = picksFor(read, plugin, role).find((choice) => choice.agent.cli === name);
+  const chosen = saved ?? pick;
+  const active = chosen ? chosen.credential?.credential_id : offered?.default_id;
+  return { offered, saved, pick, active };
 }
 
 /** What the owner chose for a workflow, and for *lane* when one is named, and what there is to choose from. */

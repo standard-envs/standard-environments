@@ -4,7 +4,7 @@ import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-quer
 import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { LoopSettingsAlerts } from "@/components/loop-settings-alert";
-import { WorkflowAgentRows } from "@/components/workflow-credential-field";
+import { REFINEMENT_ROLES, WorkflowAgentRows } from "@/components/workflow-credential-field";
 import { WorkflowDatabase } from "@/components/workflow-database";
 import { useModelScopeHandoff } from "@/components/workflow-models-row";
 import { Failure, refusalOf, UNAVAILABLE } from "@/components/workflow-refinement";
@@ -17,12 +17,13 @@ import {
   useActiveFolderViewer,
   type AgentTarget,
   type LocalAgent,
+  type RoleWrite,
   type SettingPlace,
   type SettingSaver,
 } from "@/components/workflow-setting-field";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { DEFAULT_LOOP_SETTINGS } from "@/data/loop-settings-defaults";
-import { agentSettingOf, fetchRefinementSettings, refinementKeys, saveRefinementSetting, type AgentPick, type SettingChoice } from "@/data/refinement-client";
+import { agentSettingOf, fetchRefinementSettings, refinementKeys, saveRefinementCredential, saveRefinementSetting, type AgentPick, type SettingChoice } from "@/data/refinement-client";
 import { repositoryForLane, traceKeys, type LinkedRepository, type TraceFolderDetail } from "@/data/traces-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { SITE_NAME } from "@/lib/site";
@@ -162,12 +163,16 @@ function targetSummary(repository: LinkedRepository | null): string {
 const NOOP_SAVER: SettingSaver = {
   save: () => {},
   saveAgent: () => {},
+  saveRole: async () => {},
   agentState: () => ({ hasPendingParent: false, suppressedRepair: false, pendingAgent: {} }),
   markDirty: () => {},
 };
 
 /** Share the owner's lane choices with the runs below the card, without saved values or a settings writer. */
 export const LaneAgentCatalog = createContext<{
+  userId: string;
+  workflowId: string;
+  lane: string;
   cli: string;
   model: string;
   effort: string;
@@ -341,6 +346,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       if (outcome.refusal?.accessError) {
         refuseSettings(outcome.refusal.accessError);
       } else if (outcome.committed) {
+        void client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) });
         // Cancel even a cold initial GET (`data === undefined`) before invalidating so a pre-commit GET cannot win.
         void client
           .cancelQueries({ queryKey: refinementKeys.settings(userId, workflowId) }, { silent: true })
@@ -373,12 +379,17 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
   const postField = useCallback(async (
     scope: ScopeCoordinator,
     field: string,
-    value: string | AgentPick,
+    value: string | AgentPick | RoleWrite,
   ): Promise<LateBatchOutcome["refusal"]> => {
     const version = (scope.versions[field] ?? 0) + 1;
     scope.versions[field] = version;
+    const role = typeof value === "object" && "credential_id" in value;
     try {
-      await saveRefinementSetting(workflowId, field, value, lane);
+      if (role) {
+        await saveRefinementCredential(workflowId, field, value);
+      } else {
+        await saveRefinementSetting(workflowId, field, value, lane);
+      }
       delete scope.failed[field];
       if (!timersRef.current[field] && scope.versions[field] === version) scope.dirty.delete(field);
       if ((field === "group" || field === "master_start") && !isViewerClientRetired(client)) {
@@ -394,20 +405,36 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
         scope.failed[field] = lost === 404 ? "Loop settings were not found." : "You don't have access to these settings.";
         return { field, message: scope.failed[field], accessError: error };
       }
-      scope.failed[field] = refusalOf(error);
+      const label = role && REFINEMENT_ROLES.find(([name]) => name === field)?.[1];
+      scope.failed[field] = label ? `${label}: ${refusalOf(error)}` : refusalOf(error);
       return { field, message: scope.failed[field] };
     }
   }, [client, lane, refuseSettings, userId, viewerStillActive, workflowId]);
 
+  /** Serialize manual sign-in changes and model batches across remounts and client replacements. */
+  const serialize = useCallback((key: string, write: () => Promise<void>) => {
+    const life = lifecycleFor(scopeKey);
+    const scope = coordinatorFor(client, scopeKey);
+    const previous = life.chains.get(key) ?? Promise.resolve();
+    const tracked = previous.catch(() => {}).then(write).finally(() => {
+      if (life.chains.get(key) === tracked) life.chains.delete(key);
+      pruneLifecycle(scopeKey);
+      pruneCoordinator(client, scopeKey, scope);
+    });
+    life.chains.set(key, tracked);
+    return tracked;
+  }, [client, scopeKey]);
+
   /** Serialize one field or agent batch on *queueKey*, enforcing parent dependencies for agent writes. */
   const enqueue = useCallback((
     queueKey: string,
-    entries: readonly (readonly [string, string | AgentPick])[],
+    entries: readonly (readonly [string, string | AgentPick | RoleWrite])[],
     onSettled?: (ok: boolean) => void,
     expected?: AgentTarget,
   ): void => {
     const scope = coordinatorFor(client, scopeKey);
     const life = lifecycleFor(scopeKey);
+    const writesRoles = entries.some(([, value]) => typeof value === "object" && "credential_id" in value);
     const isAgent = expected !== undefined;
     const writesCli = isAgent && entries.some(([field]) => field === "cli");
     const writesModel = isAgent && entries.some(([field]) => field === "model");
@@ -440,11 +467,8 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
 
     scope.inflight += 1;
     notifyScope(scope, false);
-    // Serialize writes per scope across QueryClient replacements so a retired client's POST cannot commit last.
-    const prev = life.chains.get(queueKey) ?? Promise.resolve();
-    const run = prev
-      .catch(() => {})
-      .then(async () => {
+    void serialize(queueKey,
+      async () => {
         let ok = true;
         let anySucceeded = false;
         let refused: LateBatchOutcome["refusal"] = null;
@@ -496,7 +520,10 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
           }
           if (partialSwitch) life.interrupted = true;
           if (!viewerInactive) {
-            if (anySucceeded) await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+            if (writesRoles) await client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) });
+            if (anySucceeded && viewerStillActive()) {
+              await client.invalidateQueries({ queryKey: refinementKeys.settings(userId, workflowId) });
+            }
           } else if (life.views.size > 0 && (anySucceeded || refused)) {
             const outcome: LateBatchOutcome = { committed: anySucceeded, interrupted: partialSwitch, refusal: refused };
             for (const notify of life.views) notify(outcome);
@@ -523,13 +550,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
           if (mountedRef.current) onSettled?.(ok);
         }
       });
-    const tracked = run.finally(() => {
-      if (life.chains.get(queueKey) === tracked) life.chains.delete(queueKey);
-      pruneLifecycle(scopeKey);
-      pruneCoordinator(client, scopeKey, scope);
-    });
-    life.chains.set(queueKey, tracked);
-  }, [client, postField, scopeKey, userId, viewerStillActive, workflowId]);
+  }, [client, postField, serialize, scopeKey, userId, viewerStillActive, workflowId]);
 
   const saver = useMemo<SettingSaver>(() => (!serviceOn ? NOOP_SAVER : {
     save: (field, value, wait = 600, onSettled) => {
@@ -550,6 +571,15 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       const timer = setTimeout(() => { delete timersRef.current[field]; fire(); }, wait);
       timersRef.current[field] = { timer, flush: fire };
     },
+    saveRole: (role, choice) => serialize("agent", async () => {
+      if (!viewerStillActive()) throw new Error(INTERRUPTED_NOTICE);
+      await saveRefinementCredential(workflowId, role, choice);
+      const scope = coordinatorFor(client, scopeKey);
+      if (scope.failed[role]) {
+        delete scope.failed[role];
+        notifyScope(scope, false);
+      }
+    }),
     saveAgent: (entries, expected) => {
       if (entries.length === 0 || !viewerStillActive()) return;
       openingRepairHandled.current = true;
@@ -579,7 +609,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
       notifyScope(scope, false);
       if (!dirty) pruneCoordinator(client, scopeKey, scope);
     },
-  }), [client, enqueue, scopeKey, serviceOn, viewerStillActive]);
+  }), [client, enqueue, scopeKey, serialize, serviceOn, viewerStillActive, workflowId]);
 
   // Never substitute DEFAULT_LOOP_SETTINGS when serviceOn is true (including during outages or access loss).
   const source = !serviceOn ? DEFAULT_LOOP_SETTINGS : accessLost ? undefined : settings.data;
@@ -598,8 +628,8 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
     const choices = agent?.choices.filter((choice) => choice.models);
     if (!agent || !choices?.length) return null;
     // Legacy combined Agent records have no separate field labels.
-    return { cli: agent.label, model: modelRecord?.label ?? "Model", effort: effortRecord?.label ?? "Effort", choices };
-  }, [owned, serviceOn, lane, source, modelRecord, effortRecord]);
+    return { userId, workflowId, lane, cli: agent.label, model: modelRecord?.label ?? "Model", effort: effortRecord?.label ?? "Effort", choices };
+  }, [owned, serviceOn, lane, source, modelRecord, effortRecord, userId, workflowId]);
   const wfCli = lane ? workflowRows.find((each) => each.name === "cli") : undefined;
   const wfModel = lane ? workflowRows.find((each) => each.name === "model") : undefined;
   const wfEffort = lane ? workflowRows.find((each) => each.name === "effort") : undefined;

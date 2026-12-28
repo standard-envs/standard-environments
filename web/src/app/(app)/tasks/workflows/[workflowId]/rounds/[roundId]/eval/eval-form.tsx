@@ -470,9 +470,13 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
               ) : null}
               {same ? null : (
                 <EvalRoleField
+                  userId={userId}
                   setting={setupOf(role, agentSetting)}
                   agent={agent}
-                  onAgent={(next) => change({ agents: { ...kept.agents, [role.role]: next } })}
+                  onAgent={(next, id) => change({
+                    agents: { ...kept.agents, [role.role]: next },
+                    ...(id ? { picks: { ...kept.picks, [key]: id } } : {}),
+                  })}
                   onCli={(cli) => change({ agents: { ...kept.agents, [role.role]: onCli(role, cli) } })}
                   signIn={signIn}
                   picked={credential}

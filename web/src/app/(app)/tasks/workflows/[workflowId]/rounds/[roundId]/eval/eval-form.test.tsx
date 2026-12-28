@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { key, offerModels } from "@/components/loop-model-combobox.test-support";
 import * as analysesApi from "@/data/analyses-client";
 import { refinementKeys } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
@@ -250,6 +251,23 @@ it("picks none of two changed skills, and sends the one picked", async () => {
   await userEvent.click(await startButton());
   await waitFor(() => expect(made.sent).toHaveLength(1));
   expect(made.sent[0].folder).toBe("plugins/notes/skills/links");
+});
+
+it("pairs a gateway model and key for the builder and the matching solver", async () => {
+  const made = app();
+  made.keys = { ...KEYS, clis: [offerModels(), KEYS.clis[1]] };
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  const builder = part("Builder");
+  fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  await waitFor(() => expect(builder.queryByRole("option", { name: "deepseek-v4-pro" })).toBeVisible());
+  fireEvent.click(builder.getByRole("option", { name: "deepseek-v4-pro" }));
+  expect(builder.getByLabelText("Sign-in or key")).toHaveValue(key.credential_id);
+  expect(builder.getByLabelText("Effort")).toHaveValue("");
+  fireEvent.click(await startButton());
+  const pick = { cli: "codex", model: "deepseek-v4-pro", effort: "", credential_id: key.credential_id };
+  await waitFor(() => expect(made.sent[0]?.roles).toMatchObject({ builder: pick, solver: pick }));
 });
 
 it("sends what the form shows: no sign-in unless one is picked, the solver as the builder", async () => {

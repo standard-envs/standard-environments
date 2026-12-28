@@ -1,3 +1,4 @@
+import { chooseModel } from "@/components/loop-model-combobox.test-support";
 import { QueryClient, useQueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -305,20 +306,22 @@ it("adds models with engine-ordered efforts (or none for agy) and omits lane and
   const invalidate = vi.spyOn(client, "invalidateQueries");
 
   await user.type(screen.getByRole("textbox", { name: "Custom model name" }), "my-claude");
-  await user.click(screen.getByRole("checkbox", { name: "persistent" }));
+  expect(screen.queryByRole("checkbox", { name: "persistent" })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: "ultra" })).toBeNull();
+  await user.click(screen.getByRole("checkbox", { name: "max" }));
   await user.click(screen.getByRole("checkbox", { name: "low" }));
   await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
 
   await waitFor(() =>
     expect(calls).toEqual([
-      { path: MODELS_PATH, method: "POST", body: { cli: "claude", model: "my-claude", efforts: ["low", "persistent"] } },
+      { path: MODELS_PATH, method: "POST", body: { cli: "claude", model: "my-claude", efforts: ["low", "max"] } },
     ]),
   );
   expect(calls[0].body).not.toHaveProperty("lane");
   expect(calls[0].body).not.toHaveProperty("remove");
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Custom model name" })).toHaveValue(""));
   expect(screen.getByRole("checkbox", { name: "low" })).not.toBeChecked();
-  expect(screen.getByRole("checkbox", { name: "persistent" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "max" })).not.toBeChecked();
   expect(invalidate).toHaveBeenCalledWith({ queryKey: refinementKeys.settings(USER, WF) });
 
   // Adding with no efforts checked on agy (model name carries its effort inline) sends [].
@@ -447,7 +450,7 @@ it("shows 422/409/503 refusals even when folded, keeps draft text, and clears er
   await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
 
   const alert = await waitFor(() => within(outlet!).getByRole("alert"));
-  expect(alert).toHaveTextContent("Your models: Could not change the model list: Claude-opus-5-5 is already in the list.");
+  expect(alert).toHaveTextContent("Custom models: Could not change the model list: Claude-opus-5-5 is already in the list.");
   expect(input).toHaveValue("claude-opus-5-5");
 
   // Editing input resets the refusal.
@@ -459,7 +462,7 @@ it("shows 422/409/503 refusals even when folded, keeps draft text, and clears er
   payload = { detail: "This change is unavailable right now." };
   await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
   expect(await waitFor(() => within(outlet!).getByRole("alert"))).toHaveTextContent(
-    "Your models: Could not change the model list: This change is unavailable right now.",
+    "Custom models: Could not change the model list: This change is unavailable right now.",
   );
 
   // 503 reports unavailable without raw server text.
@@ -468,7 +471,7 @@ it("shows 422/409/503 refusals even when folded, keeps draft text, and clears er
   await user.click(screen.getByRole("checkbox", { name: "low" }));
   await user.click(screen.getByRole("button", { name: "Add to Claude Code" }));
   expect(await waitFor(() => within(outlet!).getByRole("alert"))).toHaveTextContent(
-    "Your models: Could not change the model list: Refinement is unavailable. Try again later.",
+    "Custom models: Could not change the model list: Refinement is unavailable. Try again later.",
   );
 
   // Switching CLI clears draft text/checked efforts and hides the prior CLI's refusal, even if switched back.
@@ -579,18 +582,10 @@ it("renders read-only with zero writes before switch-on and handles legacy paylo
   });
   const offView = renderRow({ serviceOn: false, cliRecord: cliSettingOf(settingsDoc({ cli: withAdded })) });
 
-  const input = screen.getByRole("textbox", { name: "Custom model name" });
-  const add = screen.getByRole("button", { name: "Add to Claude Code" });
-  const remove = screen.getByRole("button", { name: "Take legacy-added off Claude Code's list" });
-  expect(input).toHaveAttribute("readonly");
-  expect(input).toHaveAttribute("title", "Refinement is not switched on yet");
-  expect(add).toBeDisabled();
-  expect(add).toHaveAttribute("title", "Refinement is not switched on yet");
-  expect(remove).toBeDisabled();
-  expect(remove).toHaveAttribute("title", "Refinement is not switched on yet");
-  for (const box of screen.getAllByRole("checkbox")) expect(box).toBeDisabled();
-  await user.type(input, "should-not-write");
-  expect(input).toHaveValue("");
+  expect(screen.queryByRole("textbox", { name: "Custom model name" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Add to Claude Code" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Take legacy-added off Claude Code's list" })).toBeNull();
+  expect(screen.queryAllByRole("checkbox")).toEqual([]);
   expect(calls).toEqual([]);
   offView.unmount();
 
@@ -600,7 +595,9 @@ it("renders read-only with zero writes before switch-on and handles legacy paylo
   renderRow({ cliRecord: legacyCli, efforts: effortChoicesOf(legacyCli, parseRefinementSettings(legacyDoc).efforts) });
   expect(screen.queryByRole("button", { name: /^Take / })).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.getByRole("checkbox", { name: "persistent" })).toBeInTheDocument();
+  await user.click(screen.getByText("Custom models"));
+  expect(screen.queryByRole("checkbox", { name: "persistent" })).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "max" })).toBeVisible();
 });
 
 const SETTINGS_PATH = `/refinement/workflows/${WF}/settings`;
@@ -716,14 +713,14 @@ function freshClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
 }
 
-it("places Your models right after Effort on owner workflow cards, hides it on lanes and shared reads, and preserves empty setting_efforts", async () => {
+it("places Custom models right after Effort on owner workflow cards, hides it on lanes and shared reads, and preserves empty setting_efforts", async () => {
   const withAdded = [...BUILTIN_CLAUDE_MODELS, { value: "custom-claude-only", efforts: ["low", "high"], added: true }];
   const service = stubCardService((lane) => cardDoc({ claudeModels: withAdded, lane: lane ?? undefined, settingEfforts: [] }));
   const client = freshClient();
   const { Wrapper } = liveWrapper(client);
 
   const wfView = render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
-  const yours = await screen.findByRole("group", { name: "Your models" });
+  const yours = await screen.findByRole("group", { name: "Custom models" });
   const effort = screen.getByRole("group", { name: "Effort" });
   expect(effort.nextElementSibling).toBe(yours);
   expect(within(yours).queryAllByRole("checkbox")).toEqual([]);
@@ -736,8 +733,8 @@ it("places Your models right after Effort on owner workflow cards, hides it on l
   wfView.unmount();
 
   const laneView = render(<LoopSettingsCard folder={cardFolder()} userId={USER} lane="inherit-lane" />, { wrapper: Wrapper });
-  await screen.findByRole("combobox", { name: "Model" });
-  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  await screen.findByRole("button", { name: /^Model:/ });
+  expect(screen.queryByRole("group", { name: "Custom models" })).toBeNull();
   laneView.unmount();
 
   const sharedService = stubCardService((lane) => cardDoc({ owner: false, claudeModels: withAdded, lane: lane ?? undefined }));
@@ -746,7 +743,7 @@ it("places Your models right after Effort on owner workflow cards, hides it on l
     { wrapper: liveWrapper(freshClient()).Wrapper },
   );
   await screen.findByRole("group", { name: "Model" });
-  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Custom models" })).toBeNull();
   expect(screen.queryByRole("button", { name: /^Take / })).toBeNull();
   expect(sharedService.modelPosts).toEqual([]);
   expect(sharedService.settingPosts).toEqual([]);
@@ -757,7 +754,7 @@ it("places Your models right after Effort on owner workflow cards, hides it on l
     { wrapper: liveWrapper(freshClient()).Wrapper },
   );
   await screen.findByRole("group", { name: "Model" });
-  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Custom models" })).toBeNull();
   expect(sharedService.modelPosts).toEqual([]);
   expect(sharedService.settingPosts).toEqual([]);
   sharedLaneView.unmount();
@@ -797,8 +794,8 @@ it("handles MODEL-REPLAY Case A unique removal across workflow, inherit-lane and
   const inherit = within(screen.getByTestId("inherit"));
   const override = within(screen.getByTestId("override"));
   const removeBtn = await wf.findByRole("button", { name: "Take custom-claude-only off Claude Code's list" });
-  await inherit.findByRole("combobox", { name: "Model" });
-  await override.findByRole("combobox", { name: "Model" });
+  await inherit.findByRole("button", { name: /^Model:/ });
+  await override.findByRole("button", { name: /^Model:/ });
   const readsBefore = service.reads.length;
 
   await userEvent.setup().click(removeBtn);
@@ -808,11 +805,11 @@ it("handles MODEL-REPLAY Case A unique removal across workflow, inherit-lane and
   await waitFor(() => expect(service.reads.length).toBeGreaterThanOrEqual(readsBefore + 3));
   expect(service.modelPosts).toEqual([{ cli: "claude", model: "custom-claude-only", remove: true }]);
   expect(service.settingPosts).toEqual([]);
-  expect(wf.getByRole("combobox", { name: "Model" })).toHaveValue("custom-claude-only");
+  expect(wf.getByRole("button", { name: /^Model:/ })).toHaveTextContent("custom-claude-only");
   expect(wf.getByRole("combobox", { name: "Effort" })).toHaveValue("high");
-  expect(inherit.getByRole("combobox", { name: "Model" })).toHaveValue("");
-  expect(within(inherit.getByRole("combobox", { name: "Model" })).getByRole("option", { name: "Same as Shop workflow: custom-claude-only" })).toBeInTheDocument();
-  expect(override.getByRole("combobox", { name: "Model" })).toHaveValue("gpt-6.2-sol");
+  expect(inherit.getByRole("button", { name: /^Model:/ })).toHaveTextContent("Same as Shop workflow: custom-claude-only");
+  expect(inherit.getByRole("button", { name: "Model: Same as Shop workflow: custom-claude-only" })).toBeInTheDocument();
+  expect(override.getByRole("button", { name: /^Model:/ })).toHaveTextContent("gpt-6.2-sol");
   expect(override.getByRole("combobox", { name: "Effort" })).toHaveValue("medium");
 });
 
@@ -849,19 +846,19 @@ it("handles MODEL-REPLAY Case B cross-CLI removal without writes while mounted a
   const inherit = within(screen.getByTestId("inherit"));
   const override = within(screen.getByTestId("override"));
   const removeBtn = await wf.findByRole("button", { name: "Take shared-model off Claude Code's list" });
-  await inherit.findByRole("combobox", { name: "Model" });
-  await override.findByRole("combobox", { name: "Model" });
+  await inherit.findByRole("button", { name: /^Model:/ });
+  await override.findByRole("button", { name: /^Model:/ });
 
   await userEvent.setup().click(removeBtn);
   await waitFor(() =>
     expect(wf.queryByRole("button", { name: "Take shared-model off Claude Code's list" })).toBeNull(),
   );
   await waitFor(() =>
-    expect(within(inherit.getByRole("combobox", { name: "Model" })).getByRole("option", { name: "Same as Shop workflow: claude-opus-5-5" })).toBeInTheDocument(),
+    expect(inherit.getByRole("button", { name: "Model: Same as Shop workflow: claude-opus-5-5" })).toBeInTheDocument(),
   );
-  expect(wf.getByRole("combobox", { name: "Model" })).toHaveValue("shared-model");
+  expect(wf.getByRole("button", { name: /^Model:/ })).toHaveTextContent("shared-model");
   expect(wf.getByRole("combobox", { name: "Effort" })).toHaveValue("medium");
-  expect(override.getByRole("combobox", { name: "Model" })).toHaveValue("gpt-6.2-sol");
+  expect(override.getByRole("button", { name: /^Model:/ })).toHaveTextContent("gpt-6.2-sol");
   expect(service.settingPosts).toEqual([]);
   mounted.unmount();
 
@@ -893,7 +890,7 @@ it("latches 403 from POST /models through refuseSettings, drops queued debounced
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("You don't have access to these settings.");
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-    expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Custom models" })).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
@@ -905,16 +902,13 @@ it("latches 403 from POST /models through refuseSettings, drops queued debounced
 
   const offService = stubCardService(() => cardDoc());
   render(<LoopSettingsCard folder={cardFolder({ refinement: undefined })} userId={USER} />, { wrapper: liveWrapper(freshClient()).Wrapper });
-  const offYours = screen.getByRole("group", { name: "Your models" });
-  expect(within(offYours).getByRole("textbox", { name: "Custom model name" })).toHaveAttribute("readonly");
-  expect(within(offYours).getByRole("button", { name: "Add to Claude Code" })).toBeDisabled();
-  expect(within(offYours).getByRole("button", { name: "Add to Claude Code" })).toHaveAttribute("title", "Refinement is not switched on yet");
+  expect(screen.queryByRole("group", { name: "Custom models" })).toBeNull();
   expect(offService.reads).toEqual([]);
   expect(offService.modelPosts).toEqual([]);
   expect(offService.settingPosts).toEqual([]);
 });
 
-it("resets Your models draft and error on Agent CLI switch and refreshes workflow and lane scopes on refinement_models notice", async () => {
+it("resets Custom models draft and error on Agent CLI switch and refreshes workflow and lane scopes on refinement_models notice", async () => {
   const user = userEvent.setup();
   const reads: string[] = [];
   let added = false;
@@ -1064,7 +1058,7 @@ it("persists a retired-client 403 from POST /models across an unmount-to-remount
   view.rerender(tree("admin", true));
   expect(await screen.findByText("You don't have access to these settings.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Custom models" })).toBeNull();
 
   // Remount 2 on the same client2 while GET /settings still returns 503 MUST stay refused via zero-revocation-gate.
   view.rerender(tree("admin", false));
@@ -1072,13 +1066,13 @@ it("persists a retired-client 403 from POST /models across an unmount-to-remount
   await waitFor(() => expect(settings503Count).toBeGreaterThanOrEqual(1));
   expect(screen.getByText("You don't have access to these settings.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Custom models" })).toBeNull();
 
-  // Real 200 GET /settings lifts the refusal and restores Your models.
+  // Real 200 GET /settings lifts the refusal and restores Custom models.
   settingsStatus = 200;
   view.rerender(tree("admin", false));
   view.rerender(tree("admin", true));
-  expect(await screen.findByRole("group", { name: "Your models" })).toBeInTheDocument();
+  expect(await screen.findByRole("group", { name: "Custom models" })).toBeInTheDocument();
 });
 
 it("cancels an in-flight pre-refusal GET /settings on same-client POST /models 403 and keeps refusal across remount + 503 until 200", async () => {
@@ -1132,7 +1126,7 @@ it("cancels an in-flight pre-refusal GET /settings on same-client POST /models 4
 
   expect(await screen.findByText("You don't have access to these settings.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Custom models" })).toBeNull();
   await waitFor(() => expect(abortedPreRefusal).toBe(true));
 
   // Remount on same client while GET /settings returns 503 stays refused.
@@ -1142,13 +1136,13 @@ it("cancels an in-flight pre-refusal GET /settings on same-client POST /models 4
   const remount1 = render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
   expect(await screen.findByText("You don't have access to these settings.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-  expect(screen.queryByRole("group", { name: "Your models" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Custom models" })).toBeNull();
   remount1.unmount();
 
   // Real 200 GET /settings lifts the refusal.
   settingsStatus = 200;
   render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
-  expect(await screen.findByRole("group", { name: "Your models" })).toBeInTheDocument();
+  expect(await screen.findByRole("group", { name: "Custom models" })).toBeInTheDocument();
 });
 
 it("skips retired-client cancelQueries on 200 commit and reconciles replacement client, while dropping stale outcomes on account change", async () => {
@@ -1245,7 +1239,7 @@ it("skips retired-client cancelQueries on 200 commit and reconciles replacement 
     announceAccountChange("other-scope");
   });
   view.rerender(tree("contributor", true));
-  expect(await screen.findByRole("group", { name: "Your models" })).toBeInTheDocument();
+  expect(await screen.findByRole("group", { name: "Custom models" })).toBeInTheDocument();
   expect(screen.queryByText("You don't have access to these settings.")).toBeNull();
 });
 
@@ -1333,7 +1327,6 @@ it("serializes overlapping POST /models writes across mounted controls, clears s
 });
 
 it("keeps stored model and replacement effort options on refused Case B opening repair without auto-retry and allows explicit recovery", async () => {
-  const user = userEvent.setup();
   const codexShared = { value: "shared-model", efforts: ["low"], added: true };
   let refuseFirstRepair = true;
   let savedModel = "shared-model";
@@ -1395,9 +1388,9 @@ it("keeps stored model and replacement effort options on refused Case B opening 
   expect(settingPosts).toEqual([{ field: "model", body: { value: "claude-opus-5-5" } }]);
 
   // Displayed stored model stays shared-model while Effort options reflect effective replacement (instead = claude-opus-5-5: high, max) plus kept saved medium.
-  const modelSelect = screen.getByRole("combobox", { name: "Model" });
+  const modelSelect = screen.getByRole("button", { name: /^Model:/ });
   const effortSelect = screen.getByRole("combobox", { name: "Effort" });
-  expect(modelSelect).toHaveValue("shared-model");
+  expect(modelSelect).toHaveTextContent("shared-model");
   expect([...effortSelect.querySelectorAll("option")].map((o) => o.getAttribute("value"))).toEqual([
     "medium",
     "",
@@ -1408,11 +1401,11 @@ it("keeps stored model and replacement effort options on refused Case B opening 
   // Remount does not start an automatic retry loop while repair is suppressed.
   view.unmount();
   render(<LoopSettingsCard folder={cardFolder()} userId={USER} />, { wrapper: Wrapper });
-  await screen.findByRole("combobox", { name: "Model" });
+  await screen.findByRole("button", { name: /^Model:/ });
   expect(settingPosts).toHaveLength(1);
 
   // Explicit user selection recovers cleanly (saving model and clearing incompatible effort).
-  await user.selectOptions(screen.getByRole("combobox", { name: "Model" }), "claude-opus-5-5");
+  chooseModel(screen.getByRole("button", { name: /^Model:/ }), "claude-opus-5-5");
   await waitFor(() => expect(screen.getByText("Saved.")).toBeInTheDocument());
   expect(settingPosts).toEqual([
     { field: "model", body: { value: "claude-opus-5-5" } },
