@@ -463,7 +463,7 @@ def _is_clean_close(exc: BaseException) -> bool:
     normal = CloseCode.NORMAL_CLOSURE
     sent_ok = exc.sent is not None and exc.sent.code == normal
     rcvd_ok = exc.rcvd is not None and exc.rcvd.code == normal
-    return (sent_ok and exc.rcvd is None) or rcvd_ok
+    return (sent_ok and exc.rcvd is None) or (rcvd_ok and (exc.sent is None or sent_ok))
 
 
 async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:

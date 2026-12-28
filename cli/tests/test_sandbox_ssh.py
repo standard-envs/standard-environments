@@ -859,6 +859,12 @@ def test_relay_stream_treats_clean_close_after_upload_eof_as_success(
             2,
             "SSH relay closed:",
         ),
+        (
+            "server-1000-we-sent-1011",
+            ConnectionClosedError(Close(1000, ""), Close(1011, "boom"), False),
+            2,
+            "SSH relay closed:",
+        ),
     ],
 )
 def test_ssh_connect_cli_handles_clean_and_abnormal_ws_close(
