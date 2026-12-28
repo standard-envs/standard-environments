@@ -44,7 +44,7 @@ old cutoffs had held back: 154 packages, direct and indirect, minor and patch re
 | `@rocicorp/zero` 1.13 | Its client, server and base image move together. |
 | cryptography 51, duckdb 2, mypy 2, websockets 17, eslint 10, TypeScript 7, mermaid 13 | Major releases, each its own change. |
 | anthropic 2, cachetools 8, caio 1, huggingface-hub 2, multidict 7, openai 3, python-dateutil 4, sse-starlette 4, uuid-utils 1 | Major releases of indirect packages. |
-| `infra/litellm` | It follows LiteLLM's own release and image. |
+| `infra/litellm`, its cutoffs included | It follows LiteLLM's own release and image. |
 
 ## Code that had to change
 
@@ -55,8 +55,8 @@ old cutoffs had held back: 154 packages, direct and indirect, minor and patch re
 
 ## Checked
 
-- Python: 41,074 tests passed on the first full run. Of its 21 failures, 14 were the pins above,
-  one was the stale list, and six are process-timing and release-script tests on macOS.
+- Python: 41,099 tests pass and five fail. The five are four in `test_ge_release_watcher_script.py`
+  and `test_a_cancelled_followup_kills_the_script_group`, and each fails on macOS with the old packages too.
 - Web: 11,721 tests, types, lint and the production build. Landing, motion and ramp-up: their checks and builds.
 - The runtime, control-plane, plugin-run, batch-runner, web and front-door images build.
 - The old and new front doors gave the same answers to 12 calls, with no real upstream behind them.
