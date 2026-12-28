@@ -12,6 +12,8 @@ import { fullLoadHref, isPublicGuide, loadTagManager, PUBLIC_GUIDE, stopTagManag
 import { cn } from "@/lib/utils";
 
 interface AnalyticsConsent {
+  /** Project key for the signed-in app, when configured. */
+  readonly posthogKey: string | null;
   /** Whether this deployment has any analytics to ask about. */
   readonly enabled: boolean;
   /** The stored choice; null before one is made, undefined until the browser has read it. */
@@ -20,7 +22,7 @@ interface AnalyticsConsent {
   readonly reopen: () => void;
 }
 
-const ConsentContext = createContext<AnalyticsConsent>({ enabled: false, choice: undefined, reopen: () => undefined });
+const ConsentContext = createContext<AnalyticsConsent>({ enabled: false, choice: undefined, posthogKey: null, reopen: () => undefined });
 
 /** The visitor's analytics choice, for a tracker to follow and a link to change. */
 export function useAnalyticsConsent(): AnalyticsConsent {
@@ -50,7 +52,7 @@ export function AnalyticsConsentProvider({ settings, children }: { settings: Ana
   useEffect(() => { if (enabled && choice === "deny") clearTrackerCookies(); }, [enabled, choice]);
   useGuideTagManager(settings.gtmId, choice);
   return (
-    <ConsentContext value={{ enabled, choice, reopen }}>
+    <ConsentContext value={{ enabled, choice, posthogKey: settings.posthogKey, reopen }}>
       {children}
       {enabled && (choice === null || (reopened && choice !== undefined)) && <ConsentBar focused={reopened} onChoose={choose} />}
     </ConsentContext>
@@ -174,6 +176,7 @@ function ConsentBar({ focused, onChoose }: { focused: boolean; onChoose: (choice
     <section
       ref={card}
       tabIndex={-1}
+      data-analytics-choice
       aria-label="Analytics choices"
       className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-panel p-4 text-text shadow-2xl outline-none sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[380px] sm:rounded-[var(--radius-lg)] sm:border"
       style={ROBOT_COLORS}
@@ -196,5 +199,5 @@ function ConsentBar({ focused, onChoose }: { focused: boolean; onChoose: (choice
 export function AnalyticsChoicesButton({ className }: { className?: string }) {
   const { enabled, reopen } = useAnalyticsConsent();
   if (!enabled) return null;
-  return <button type="button" onClick={reopen} className={cn("text-muted underline-offset-2 hover:text-accent hover:underline", className)}>Analytics choices</button>;
+  return <button type="button" data-analytics-choice onClick={reopen} className={cn("text-muted underline-offset-2 hover:text-accent hover:underline", className)}>Analytics choices</button>;
 }

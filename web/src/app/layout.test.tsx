@@ -1,8 +1,12 @@
 // @vitest-environment node
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
+import type { AnalyticsSettings } from "@/lib/analytics-settings";
 vi.mock("@/components/providers", () => ({ Providers: () => null }));
-vi.mock("@/components/analytics-consent", () => ({ AnalyticsConsentProvider: ({ settings }: { settings: { gtmId: string | null } }) => `container: ${settings.gtmId}` }));
+vi.mock("@/components/analytics-consent", /** Inspect runtime settings on the server. */ () => ({
+  /** Expose the keys the running server passes to the browser. */
+  AnalyticsConsentProvider: ({ settings }: { settings: AnalyticsSettings }) => `container: ${settings.gtmId}, project: ${settings.posthogKey}`,
+}));
 import RootLayout, { dynamic, generateMetadata } from "./layout";
 
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -26,7 +30,11 @@ it("reads the analytics key from the running server, and has none unless one is 
   /** Render the whole document as the server does. */
   const html = () => renderToStaticMarkup(<RootLayout>page</RootLayout>);
   vi.stubEnv("GE_WEB_GTM_ID", " ");
+  vi.stubEnv("GE_WEB_POSTHOG_KEY", " test-project ");
   expect(html()).toContain("container: null");
+  expect(html()).toContain("project: test-project");
+  vi.stubEnv("GE_WEB_POSTHOG_KEY", " ");
+  expect(html()).toContain("project: null");
   vi.stubEnv("GE_WEB_GTM_ID", "GTM-TEST");
   expect(html()).toContain("container: GTM-TEST");
 });

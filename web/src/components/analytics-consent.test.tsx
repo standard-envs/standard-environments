@@ -18,7 +18,7 @@ import { AnalyticsChoicesButton, AnalyticsConsentProvider } from "./analytics-co
 function open(path: string, gtmId: string | null = "GTM-TEST", guide = path === "/docs/quickstart") {
   route.path = path;
   window.history.replaceState({}, "", path);
-  return render(<AnalyticsConsentProvider settings={{ gtmId }}><main data-public-guide={guide ? "" : undefined}><a href="/elsewhere">App</a><AnalyticsChoicesButton /></main></AnalyticsConsentProvider>);
+  return render(<AnalyticsConsentProvider settings={{ gtmId, posthogKey: null }}><main data-public-guide={guide ? "" : undefined}><a href="/elsewhere">App</a><AnalyticsChoicesButton /></main></AnalyticsConsentProvider>);
 }
 
 const bar = () => screen.queryByRole("region", { name: "Analytics choices" });
@@ -84,7 +84,7 @@ it.each(["/benchmarks", "/docs/quickstart/edit"])("never loads the container in 
   const page = open(path);
   route.path = "/docs/quickstart";
   window.history.replaceState({}, "", "/docs/quickstart");
-  page.rerender(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST" }}><main data-public-guide="">guide</main></AnalyticsConsentProvider>);
+  page.rerender(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST", posthogKey: null }}><main data-public-guide="">guide</main></AnalyticsConsentProvider>);
   expect(google.load).not.toHaveBeenCalled();
 });
 
@@ -123,7 +123,7 @@ it("stops Google and reloads when a tracked guide turns into another page withou
   const page = open("/docs/quickstart");
   expect(google.load).toHaveBeenCalledOnce();
   route.path = "/benchmarks";
-  page.rerender(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST" }}>app</AnalyticsConsentProvider>);
+  page.rerender(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST", posthogKey: null }}>app</AnalyticsConsentProvider>);
   expect(google.stop).toHaveBeenCalledOnce();
   expect(reload).toHaveBeenCalledOnce();
 });

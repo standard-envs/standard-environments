@@ -56,7 +56,7 @@ afterEach(() => {
 describe("SettingsSurface", () => {
   it("opens the analytics bar again from any section", () => {
     document.cookie = "se_consent=1.deny; Path=/";
-    render(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST" }}><SettingsSurface section="profile" /></AnalyticsConsentProvider>);
+    render(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST", posthogKey: null }}><SettingsSurface section="profile" /></AnalyticsConsentProvider>);
     expect(screen.queryByRole("button", { name: "Allow analytics" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Analytics choices" }));
     expect(screen.getByRole("button", { name: "Allow analytics" })).toBeInTheDocument();
