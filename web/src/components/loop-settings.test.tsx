@@ -4123,7 +4123,7 @@ it("stages owner edits across workflow and lane while off and keeps shared reade
     `under ${offered.getAttribute("aria-label")} in ${card.getAttribute("aria-label")}`,
   );
 
-  const linear = within(within(card).getByRole("group", { name: "Linear" })).getByRole("textbox");
+  const linear = within(await within(card).findByRole("group", { name: "Linear" })).getByRole("textbox");
   expect(linear).not.toHaveAttribute("readonly");
   fireEvent.change(linear, { target: { value: "STA-1777" } });
 
@@ -4173,7 +4173,7 @@ it("stages owner edits across workflow and lane while off and keeps shared reade
   });
   const laneOwnerCard = await screen.findByRole("region", { name: "Loop settings for mac" });
   fireEvent.click(laneOwnerCard.querySelector("summary")!);
-  const laneBrief = within(within(laneOwnerCard).getByRole("group", { name: "Brief" })).getByRole("textbox");
+  const laneBrief = within(await within(laneOwnerCard).findByRole("group", { name: "Brief" })).getByRole("textbox");
   await waitFor(() => expect(laneBrief).toHaveAttribute("placeholder", "Focus on staged settings."));
   fireEvent.change(laneBrief, { target: { value: "Mac lane brief." } });
   await waitFor(() => expect(puts.some((p) => p.path.endsWith("/staged-settings/brief") && (p.body as { lane?: string }).lane === "mac")).toBe(true));
@@ -4250,10 +4250,9 @@ it("displays staged_left notices with Clear and runs staged handoff once on open
   expect(screen.getByText(/The service has no such setting\./)).toBeInTheDocument();
 
   // A live-event refetch while waiting rows remain MUST NOT auto-retrigger handoff (no loop),
-  // and replaces the stale 409 "being sent" text with an explicit Send saved settings action.
+  // while keeping the explicit Send saved settings action available.
   act(() => emitChange([`refinement:${WF}`]));
   const resend = await screen.findByRole("button", { name: "Send saved settings" });
-  expect(screen.queryByText(/Saved settings are being sent to Refinement/i)).toBeNull();
   expect(handoffCalls).toBe(1);
 
   // Explicit click retries handoff once and clears the waiting notice on 200.

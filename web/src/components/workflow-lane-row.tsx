@@ -21,6 +21,7 @@ import {
 } from "@/data/refinement-client";
 import type { WorkflowLane } from "@/data/workflow-runs-client";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
+import { recordWriteRefusal } from "@/lib/zero-revocation-gate";
 
 import { WorkflowLaneDeleteMenu, useWorkflowLaneDeletion } from "./workflow-lane-delete";
 import { GROUPING, LANE_CHIPS, LaneHeading } from "./workflow-lane-controls";
@@ -131,6 +132,9 @@ function useStagedLaneGrouping(workflowId: string, userId: string, name: string)
   const client = useQueryClient();
   return useMutation({
     mutationFn: (value: string) => saveStagedSetting(workflowId, "group", value, name),
+    onError: (error) => {
+      if (error instanceof Error) recordWriteRefusal(client, refinementKeys.stagedSettingsAll(userId, workflowId), error);
+    },
     onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.stagedSettings(userId, workflowId) }),
   });
 }

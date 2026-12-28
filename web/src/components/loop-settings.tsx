@@ -734,11 +734,12 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
     },
   }), [canEdit, client, enqueue, refuseSettings, scopeKey, serialize, viewerStillActive, workflowId]);
 
-  // Never substitute DEFAULT_LOOP_SETTINGS when serviceOn is true (including during outages or access loss).
+  // Never substitute DEFAULT_LOOP_SETTINGS when serviceOn is true, or when an owner's staged read
+  // has not loaded yet (avoiding overwriting unseen staged values on 503 or slow reads).
   const source = useMemo(() => {
     if (accessLost) return undefined;
     if (serviceOn) return settings.data;
-    if (owned) return overlayStagedSettings(DEFAULT_LOOP_SETTINGS, staged.data ?? [], lane);
+    if (owned) return staged.data !== undefined ? overlayStagedSettings(DEFAULT_LOOP_SETTINGS, staged.data, lane) : undefined;
     return DEFAULT_LOOP_SETTINGS;
   }, [accessLost, lane, owned, serviceOn, settings.data, staged.data]);
   const workflowRows = source?.workflow ?? [];
@@ -891,20 +892,13 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
   const hasWaitingStaged = stagedLeft.some((item) => item.reason === null);
   const handoff409 = handoff.isError && handoff.error instanceof DatasetRequestError && handoff.error.status === 409;
   const handoffAccessErr = handoff.isError && accessErrorStatus(handoff.error) !== null;
-  const refreshedAfter409 = handoff409 && settings.dataUpdatedAt > handoff.submittedAt;
   let handoffNotice: ReactNode = null;
   if (handoff.isPending) {
     handoffNotice = <p role="status" className="text-[11.5px] text-muted">Sending saved settings to Refinement…</p>;
-  } else if (handoff409 && hasWaitingStaged && !refreshedAfter409) {
+  } else if (handoff409 && hasWaitingStaged) {
     handoffNotice = (
-      <p role="status" className="text-[11.5px] text-muted">
-        Saved settings are being sent to Refinement. This page will update when done.
-      </p>
-    );
-  } else if (handoff409 && hasWaitingStaged && refreshedAfter409) {
-    handoffNotice = (
-      <div role="status" className="flex flex-wrap items-center gap-2 text-[11.5px] text-warn">
-        <span>Some saved settings are still waiting to be applied.</span>
+      <div role="status" className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted">
+        <span>Saved settings are being sent to Refinement. This page will update when done.</span>
         <button type="button" className="button-secondary" onClick={() => handoff.mutate()}>
           Send saved settings
         </button>
@@ -949,7 +943,9 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
               ? `Empty fields inherit from ${folder.name}, except Target.`
               : "Lanes inherit these except Target."}
           </p>
-          {serviceOn && !accessLost && !settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
+          {!accessLost && ((serviceOn && !settings.data && !settings.isError) || (!serviceOn && owned && staged.data === undefined && !staged.isError)) ? (
+            <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p>
+          ) : null}
           {serviceOn && source && !settings.isError && visibleRows.length === 0 ? (
             <p role="status" className="py-2 font-mono text-[11px] text-faint">No settings returned for this scope.</p>
           ) : null}
