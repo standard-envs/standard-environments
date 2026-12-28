@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import shlex
+import socket
 import subprocess
 from typing import Annotated, Any
 from urllib.parse import urlsplit
@@ -128,23 +130,69 @@ def _check_pushed(target: str, image: str) -> None:
         )
 
 
+def _check_hop(request: httpx.Request, registry: httpx.URL) -> None:
+    """Refuse a hop off the named registry unless it is HTTPS to a public address.
+    Matches `address_is_public` in ge_core, which this package cannot import."""
+    url = request.url
+    if url.scheme == "https":
+        if url.netloc == registry.netloc:
+            return
+        try:
+            records = socket.getaddrinfo(
+                url.host, url.port or 443, type=socket.SOCK_STREAM
+            )
+        except socket.gaierror:
+            # A proxy may resolve this name; without one the request itself fails.
+            return
+        found = [ipaddress.ip_address(str(record[4][0])) for record in records]
+        if all(address.is_global and not address.is_multicast for address in found):
+            return
+    raise _push.PushRefused(
+        f"The registry sent the anonymous check to {_sandbox._cell(url.host)}, "
+        "which is not a public HTTPS address."
+    )
+
+
+def _token_endpoint(realm: str) -> httpx.URL:
+    """The HTTPS address a Bearer challenge names."""
+    try:
+        endpoint = httpx.URL(realm)
+    except httpx.InvalidURL:
+        endpoint = httpx.URL("")
+    if endpoint.scheme != "https" or not endpoint.host:
+        raise _push.PushRefused(
+            "The registry supplied an invalid anonymous token endpoint."
+        )
+    return endpoint
+
+
+def _token(response: httpx.Response) -> str | None:
+    """The anonymous token in a registry's answer, or `None` when it gives none."""
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        token = body.get("token") or body.get("access_token")
+        if not token or isinstance(token, str):
+            return token or None
+    raise _push.PushRefused("The registry returned an invalid anonymous token.")
+
+
 def _anonymous(server: str, path: str, digest: str) -> None:
     """Verify an OCI manifest is anonymously readable, including Bearer challenges."""
-    url = f"https://{server}/v2/{path}/manifests/{digest}"
-    with httpx.Client(follow_redirects=True) as client:
+    url = httpx.URL(f"https://{server}/v2/{path}/manifests/{digest}")
+    # Hooks run on every redirect too.
+    hooks = {"request": [lambda request: _check_hop(request, url)]}
+    with httpx.Client(follow_redirects=True, event_hooks=hooks) as client:
         response = client.head(url, headers={"Accept": _ACCEPT})
         challenge = response.headers.get("www-authenticate", "")
         if response.status_code == 401 and challenge.lower().startswith("bearer "):
             params = parse_keqv_list(parse_http_list(challenge[7:]))
-            realm = params.pop("realm", "")
-            if urlsplit(realm).scheme != "https" or not urlsplit(realm).hostname:
-                raise _push.PushRefused(
-                    "The registry supplied an invalid anonymous token endpoint."
-                )
-            token_response = client.get(realm, params=params)
+            endpoint = _token_endpoint(params.pop("realm", ""))
+            token_response = client.get(endpoint, params=params)
             if token_response.is_success:
-                token_body = token_response.json()
-                token = token_body.get("token") or token_body.get("access_token")
+                token = _token(token_response)
                 if token:
                     response = client.head(
                         url,
@@ -324,7 +372,7 @@ def push(
                     client=client,
                     json=body,
                 )
-            except (ValueError, OSError, httpx.HTTPError) as exc:
+            except Exception as exc:
                 denied = isinstance(exc, _AnonymousDenied)
                 if published is None or denied:
                     retry = _retry(

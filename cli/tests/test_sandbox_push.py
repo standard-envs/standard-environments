@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import re
+import socket
+from collections.abc import Callable
 from contextlib import nullcontext
 from typing import Any
 
@@ -18,6 +20,33 @@ DIGEST = "sha256:" + "a" * 64
 IMAGE = f"ghcr.io/example/rex-lane@{DIGEST}"
 ORG = "99999999-9999-4999-8999-999999999999"
 LOCAL = ["local", "--to", "ghcr.io/example/rex-lane:latest"]
+ADDRESSES = {
+    "auth.example": ["8.8.8.8"],
+    "cdn.example": ["8.8.4.4"],
+    "internal.example": ["10.0.0.5"],
+    "mixed.example": ["8.8.8.8", "10.0.0.5"],
+    "registry.example": ["10.0.0.6"],
+}
+
+
+@pytest.fixture(autouse=True)
+def _dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolve only the names above, and IP literals to themselves."""
+
+    def resolve(host: str, port: int, **kwargs: Any) -> list[tuple]:
+        """Answer in the shape `socket.getaddrinfo` does."""
+        literal = [host] if re.fullmatch(r"[0-9.]+|.*:.*", host) else None
+        found = literal or ADDRESSES.get(host)
+        if found is None:
+            raise socket.gaierror(socket.EAI_NONAME, "unknown name")
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, port)) for a in found]
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
+
+
+def _challenge(realm: str) -> httpx.Response:
+    """A registry's 401 that names *realm* as its token endpoint."""
+    return httpx.Response(401, headers={"WWW-Authenticate": f'Bearer realm="{realm}"'})
 
 
 def _push_cli(
@@ -27,6 +56,7 @@ def _push_cli(
     output: str = f"latest: digest: {DIGEST} size: 123",
     digests: tuple[str, ...] = (IMAGE,),
     manifest: int = 200,
+    registry: Callable[[httpx.Request], httpx.Response] | None = None,
     register: Exception | None = None,
 ) -> tuple[Result, list[dict]]:
     """Run `se sandbox push` on fake Docker, registry and API; return what it saved."""
@@ -58,7 +88,10 @@ def _push_cli(
         httpx,
         "Client",
         lambda **kwargs: original(
-            transport=httpx.MockTransport(lambda request: httpx.Response(manifest))
+            transport=httpx.MockTransport(
+                registry or (lambda request: httpx.Response(manifest))
+            ),
+            **kwargs,
         ),
     )
     command = ["sandbox", "push", *args, "--name", "rex-lane", "--size", "small"]
@@ -294,10 +327,144 @@ def test_anonymous_check_exchanges_a_bearer_token(
     monkeypatch.setattr(
         httpx,
         "Client",
-        lambda **kwargs: original(transport=httpx.MockTransport(registry)),
+        lambda **kwargs: original(transport=httpx.MockTransport(registry), **kwargs),
     )
     _sandbox_push._anonymous("ghcr.io", "example/rex-lane", DIGEST)
     assert seen == [("HEAD", None), ("GET", None), ("HEAD", "Bearer anonymous-token")]
+
+
+@pytest.mark.parametrize(
+    ("realm", "location"),
+    [
+        ("https://internal.example/token", None),
+        ("https://mixed.example/token", None),
+        ("https://127.0.0.1/token", None),
+        ("https://[::1]/token", None),
+        ("https://auth.example/token", "http://auth.example/plain"),
+        ("https://auth.example/token", "http://127.0.0.1:8080/secret"),
+        ("https://auth.example/token", "https://169.254.169.254/latest"),
+        ("https://auth.example/token", "https://internal.example/secret"),
+        (None, "https://internal.example/v2/"),
+    ],
+)
+def test_registry_cannot_send_the_check_to_a_private_address(
+    monkeypatch: pytest.MonkeyPatch, realm: str | None, location: str | None
+) -> None:
+    """No token endpoint or redirect reaches a private or plain-HTTP address."""
+    seen: list[str] = []
+
+    def registry(request: httpx.Request) -> httpx.Response:
+        """Point the check at *realm*, then at *location*; both give a token."""
+        seen.append(str(request.url.copy_with(query=None)))
+        if request.url.host == "ghcr.io":
+            assert "authorization" not in request.headers
+            if realm is not None:
+                return _challenge(realm)
+        if location is not None and request.url != location:
+            return httpx.Response(302, headers={"Location": location})
+        return httpx.Response(200, json={"token": "internal"})
+
+    result, saved = _push_cli(monkeypatch, LOCAL, registry=registry)
+    assert result.exit_code == 2, result.output
+    assert "The registry sent the anonymous check to" in result.stderr
+    assert (location or realm) not in seen
+    assert len(_retries(result)) == 1
+    assert saved == []
+
+
+@pytest.mark.parametrize(
+    ("image", "realm"),
+    [
+        (f"registry.example:5000/rex-lane@{DIGEST}", "https://registry.example:5000/t"),
+        (IMAGE, "https://proxied.example/token"),
+    ],
+)
+def test_check_allows_the_named_registry_and_unresolved_names(
+    monkeypatch: pytest.MonkeyPatch, image: str, realm: str
+) -> None:
+    """A private registry may issue its own token, and a proxy may resolve names."""
+
+    def registry(request: httpx.Request) -> httpx.Response:
+        """Exchange a token at *realm* for the manifest."""
+        if request.method == "GET":
+            return httpx.Response(200, json={"token": "anonymous-token"})
+        if "authorization" in request.headers:
+            return httpx.Response(200)
+        return _challenge(realm)
+
+    result, saved = _push_cli(monkeypatch, ["--published", image], registry=registry)
+    assert result.exit_code == 0, result.output
+    assert [body["image"] for body in saved] == [image]
+
+
+def test_check_follows_a_redirect_to_a_public_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """registry.k8s.io answers a manifest HEAD with a redirect to another host."""
+
+    def registry(request: httpx.Request) -> httpx.Response:
+        """Serve the manifest from a second public host."""
+        if request.url.host == "cdn.example":
+            return httpx.Response(200)
+        return httpx.Response(307, headers={"Location": "https://cdn.example/m"})
+
+    result, saved = _push_cli(monkeypatch, ["--published", IMAGE], registry=registry)
+    assert result.exit_code == 0, result.output
+    assert [body["image"] for body in saved] == [IMAGE]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(200, json=["token"]),
+        httpx.Response(200, json="token"),
+        httpx.Response(200, json={"token": ["not text"]}),
+        httpx.Response(200, text="not JSON"),
+    ],
+)
+def test_malformed_token_answer_is_refused_with_a_retry(
+    monkeypatch: pytest.MonkeyPatch, answer: httpx.Response
+) -> None:
+    """A token answer of the wrong shape is a refusal, not a traceback."""
+    result, saved = _push_cli(
+        monkeypatch,
+        LOCAL,
+        registry=lambda request: (
+            answer if request.method == "GET" else _challenge("https://auth.example/t")
+        ),
+    )
+    assert result.exit_code == 2, result.output
+    assert "invalid anonymous token" in result.stderr
+    assert len(_retries(result)) == 1
+    assert saved == []
+
+
+@pytest.mark.parametrize(
+    "realm", ["https://auth.example:abc/t", "https://auth.example/\x7f", "https:///t"]
+)
+def test_malformed_token_endpoint_is_refused_with_a_retry(
+    monkeypatch: pytest.MonkeyPatch, realm: str
+) -> None:
+    """A token endpoint that is not a URL is a refusal, not a traceback."""
+    result, saved = _push_cli(
+        monkeypatch, LOCAL, registry=lambda request: _challenge(realm)
+    )
+    assert result.exit_code == 2, result.output
+    assert "invalid anonymous token endpoint" in result.stderr
+    assert len(_retries(result)) == 1
+    assert saved == []
+
+
+def test_unexpected_error_after_a_push_still_prints_the_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An error the CLI does not handle is raised, after the retry is printed."""
+    error = RuntimeError("unexpected")
+    result, _ = _push_cli(monkeypatch, LOCAL, register=error)
+    assert result.exception is error
+    assert _retries(result) == [
+        f"se sandbox push --published {IMAGE} --name rex-lane --size small"
+    ]
 
 
 def test_update_preserves_size_and_sends_revision(
