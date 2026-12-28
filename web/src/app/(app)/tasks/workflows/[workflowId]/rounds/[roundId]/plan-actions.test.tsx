@@ -431,12 +431,15 @@ it("keeps version controls, Saved Markdown, and actions in one sticky bar with a
 
   const bar = await screen.findByRole("region", { name: "Review bar" });
   expect(bar).toHaveClass("sticky", "top-0");
-  expect(within(bar).getByText(/Version 1 of 1.*Not approved/)).toBeVisible();
+  const version = within(bar).getByText(/Version 1 of 1/);
+  expect(version).toBeVisible();
+  expect(within(version).getByText("Not approved")).toBeVisible();
   expect(within(bar).getByRole("button", { name: /^Saved Markdown · 1\.md/ })).toBeVisible();
   const revise = within(bar).getByRole("button", { name: "Send comments" });
   expect(revise).toBeDisabled();
   expect(revise).toHaveAttribute("title", "There are no comments to send");
   expect(within(bar).getByText("There are no comments to send")).toBeVisible();
+  expect(within(bar).getByText("There are no comments to send")).toHaveClass("text-warn");
   expect(revise).toHaveAccessibleDescription(/There are no comments to send/);
   const edit = within(bar).getByRole("button", { name: "Edit the text" });
   expect(edit).toBeDisabled();
@@ -456,5 +459,6 @@ it("keeps actionable unsaved-edit blocker inline when Send comments is disabled"
   const revise = within(bar).getByRole("button", { name: "Send comments" });
   expect(revise).toBeDisabled();
   expect(within(bar).getByText("Save or discard your edit before you send comments.")).toBeVisible();
+  expect(within(bar).getByText("Save or discard your edit before you send comments.")).toHaveClass("text-warn");
   expect(revise).toHaveAccessibleDescription(/Save or discard your edit before you send comments\./);
 });

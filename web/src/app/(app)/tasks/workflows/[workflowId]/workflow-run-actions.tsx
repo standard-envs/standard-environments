@@ -202,7 +202,7 @@ export function RetryBuild({ userId, workflowId, round }: {
                 {prRetry.isPending ? "Sending…" : round.retryPullRequest?.label}
               </button>
             ) : null}
-            {notes.map((note) => <span key={note} className="text-[11px] text-muted">{note}</span>)}
+            {notes.map((note) => <span key={note} className="text-[11px] text-warn">{note}</span>)}
           </div>
           {costLine}
         </>

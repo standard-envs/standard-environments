@@ -183,7 +183,7 @@ function RoundDetails({
       </div>
       {data.goal && <p className="whitespace-pre-wrap break-words text-[12.5px] text-ink">{data.goal}</p>}
       {!hasVersions && data.planVersionSummary && (
-        <p className="text-[12.5px] text-muted">{data.planVersionSummary}</p>
+        <p className="text-[12.5px] text-warn">{data.planVersionSummary}</p>
       )}
       {data.approved === null && <RoundSteps stages={data.stages} />}
       {hasDetails && (
@@ -222,9 +222,9 @@ function MarkdownScopeGuard({ scopeKey, onLeave }: { scopeKey: string; onLeave: 
 function Plan({ place, data, owned }: { place: CommentPlace; data: RoundPlan; owned: boolean }) {
   const newest = data.versions.at(-1);
   if (!newest) {
-    let status: React.ReactNode = <p className="text-[12.5px] text-muted">This round has no plan.</p>;
+    let status: React.ReactNode = <p className="text-[12.5px] text-warn">This round has no plan.</p>;
     if (AT_PLANNING.has(data.status)) {
-      status = <p className="text-[12.5px] text-muted">The plan appears here when it is written.</p>;
+      status = <p className="text-[12.5px] text-accent">The plan appears here when it is written.</p>;
     } else if (data.status === "plan_failed" && data.failure !== null) {
       status = <ReasonLine reason={data.failure} owned={owned} />;
     }
@@ -268,7 +268,12 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
       <p className="font-mono text-[10.5px] text-faint">
         Version {shown.version} of {data.versions.length} · {sourceWords(shown.source, owned)}
         {shown.at ? ` · ${formatRelative(shown.at)}` : ""}
-        {data.approved !== null ? ` · Version ${data.approved} approved` : " · Not approved"}
+        {" · "}
+        {data.approved !== null ? (
+          <span className="text-ok">Version {data.approved} approved</span>
+        ) : (
+          <span className="text-warn">Not approved</span>
+        )}
       </p>
       {data.versions.length > 1 ? (
         <label className="flex items-center gap-1.5">
@@ -330,7 +335,7 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
       ) : null}
       <RoundDetails data={data} hasVersions reportIndex={index} />
       <PlanGroup workflowId={place.workflowId} round={data} />
-      {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-muted">Being revised.</p> : null}
+      {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-accent">Being revised.</p> : null}
       {data.problem !== null ? <ReasonLine reason={data.problem} owned={owned} /> : null}
       {data.approved !== null ? <PlanBuild place={place} data={data} owned={owned} /> : null}
       {mode === "write" && unsent.length > 0 ? (

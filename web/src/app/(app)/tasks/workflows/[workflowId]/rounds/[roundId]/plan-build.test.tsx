@@ -205,6 +205,7 @@ it("draws Retry the build from its offer, with what it costs, and reads the roun
   const build = await card();
   expect(within(build).getByText("Its machine stopped answering.")).toBeInTheDocument();
   expect(within(build).getByText(again)).toBeInTheDocument();
+  expect(within(build).getByText(again)).toHaveClass("text-warn");
   expect(within(build).getByText(/^Building runs on a new machine\..*the model runs on your saved/)).toBeInTheDocument();
   expect(within(build).queryByRole("button", { name: /pull request/i })).toBeNull();
 
@@ -226,6 +227,7 @@ it("opens the pull request again without saying that a model runs", async () => 
   expect(within(build).getByText("GitHub refused the pull request.")).toBeInTheDocument();
   expect(within(build).queryByRole("link", { name: "Settings → Repositories" })).toBeNull();
   expect(within(build).getByText("The build's branch is kept.")).toBeInTheDocument();
+  expect(within(build).getByText("The build's branch is kept.")).toHaveClass("text-ok");
   expect(within(build).getByText("Opening the pull request runs on a new machine. Its time is charged to your balance. No model runs.")).toBeInTheDocument();
   expect(within(build).queryByRole("button", { name: "Retry the build" })).toBeNull();
 

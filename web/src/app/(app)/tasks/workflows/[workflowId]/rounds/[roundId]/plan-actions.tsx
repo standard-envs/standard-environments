@@ -321,14 +321,14 @@ export function PlanActions({
           {shown ? (
             <>
               {blockers.map((blocker, at) => (
-                <p key={blocker} id={`${id}-${at}`} className="text-[11px] text-faint">{blocker}</p>
+                <p key={blocker} id={`${id}-${at}`} className="text-[11px] text-warn">{blocker}</p>
               ))}
               {serviceReasons.length > 0 ? (
-                <p className="text-[11px] text-muted">
+                <p className="text-[11px]">
                   {serviceReasons.map((reason, at) => (
                     <span key={reason}>
                       {at > 0 ? " · " : null}
-                      <span id={`${id}-s-${at}`}>{reason}</span>
+                      <span className="text-warn" id={`${id}-s-${at}`}>{reason}</span>
                     </span>
                   ))}
                 </p>

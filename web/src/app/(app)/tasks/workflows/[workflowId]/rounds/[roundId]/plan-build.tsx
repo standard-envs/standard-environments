@@ -42,7 +42,7 @@ export function PlanBuild({ place, data, owned }: { place: CommentPlace; data: R
       </div>
       {data.failure !== null ? <ReasonLine reason={data.failure} owned={owned} /> : null}
       {data.status === "not_published" ? <NotPublished files={data.pullRequest?.files ?? []} /> : null}
-      {kept ? <p className="text-[12px] text-muted">{kept}</p> : null}
+      {kept ? <p className="text-[12px] text-ok">{kept}</p> : null}
       {owned ? (
         <RetryBuild
           userId={userId}

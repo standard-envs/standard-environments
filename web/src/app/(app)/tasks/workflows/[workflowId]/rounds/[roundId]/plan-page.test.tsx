@@ -25,6 +25,14 @@ const LOCATION = {
   details: [{ round: ROUND, app_round_id: "4576d795-72b3-5c29-ad66-320a4b334f38", plan_versions: 1 }],
   round_repository: ORIGINAL,
 };
+/** The selected version and the round's approval share a line but have distinct colors. */
+function expectVersion(version: string, approval: string, color: string) {
+  const line = screen.getByText(version, { exact: false });
+  expect(line).toBeVisible();
+  expect(line).toHaveTextContent(approval);
+  expect(within(line).getByText(approval)).toHaveClass(color);
+}
+
 const ONE_VERSION = "1 plan version, not approved";
 const ONE_VERSION_DETAIL = { ...LOCATION.details[0], plan_version_summary: ONE_VERSION };
 const REVISION_FAILED = { code: "revision_failed", summary: "The revision failed. The plan is as it was before." };
@@ -338,7 +346,7 @@ it("keeps typed text readable, saves nothing and can discard it once the plan is
   await user.click(typing);
   await user.click(document.body);
   expect(made.saves).toEqual([]);
-  expect(screen.getByText(/Version 1 of 1.*Version 1 approved/)).toBeInTheDocument();
+  expectVersion("Version 1 of 1", "Version 1 approved", "text-ok");
 
   await user.click(r2.getByRole("button", { name: "Discard" }));
   expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
@@ -462,7 +470,7 @@ it("shows the saved repository after relinking and keeps it through comment save
   const facts = within(await point("Round details"));
   expect(facts.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
   expect(screen.queryByText(ONE_VERSION)).toBeNull();
-  expect(screen.getByText(/Version 1 of 1.*Not approved/)).toBeVisible();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
   const detailsToggle = facts.getByText("Round details & index");
   expect(detailsToggle).toHaveClass("text-accent");
   const detailsEl = detailsToggle.closest("details")!;
@@ -611,7 +619,7 @@ it("joins a comment reply by round and drops missing fields on the next notice",
   await user.type(await openBox(user, "R1"), "Check{Control>}{Enter}{/Control}");
   expect(await screen.findByText("Saved goal")).toBeVisible();
   expect(screen.queryByText(ONE_VERSION)).toBeNull();
-  expect(screen.getByText(/Version 1 of 1.*Not approved/)).toBeVisible();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
   expect(made.reads).toBe(reads);
   await user.click(screen.getByText("Round details & index"));
   expect(screen.getByText(/Report index ·/)).toHaveTextContent("1 entry · 2 items · 1 missing");
@@ -746,7 +754,7 @@ it.each([USER, "other"])("keeps the approval on withheld v3 when the reader sele
   expect(reason).toBeVisible();
   expect(screen.queryByRole("button", { name: /^Saved Markdown/ })).toBeNull();
   expect(screen.queryByText(summary)).toBeNull();
-  expect(screen.getByText(/Version 3 of 3.*Version 3 approved/)).toBeVisible();
+  expectVersion("Version 3 of 3", "Version 3 approved", "text-ok");
   expect(screen.queryByText(/Version 3 is approved\.|Text of R1\.|Report index ·/)).toBeNull();
   expect(screen.getByRole("heading", { name: "Build" })).toBeVisible();
   expect(screen.getByRole("link", { name: "Back to the list" })).toHaveAttribute("href", "/tasks?section=refinements");
@@ -758,7 +766,7 @@ it.each([USER, "other"])("keeps the approval on withheld v3 when the reader sele
   await userEvent.click(screen.getByRole("button", { name: /^Saved Markdown · 1\.md/ }));
   expect(screen.getByRole("region", { name: "Saved Markdown source" }).textContent).toBe(planText());
   expect(screen.queryByText(summary)).toBeNull();
-  expect(screen.getByText(/Version 1 of 3.*Version 3 approved/)).toBeVisible();
+  expectVersion("Version 1 of 3", "Version 3 approved", "text-ok");
   expect(screen.queryByText(/Version kept back|Report index ·/)).toBeNull();
   await userEvent.selectOptions(show, "3");
   expect(screen.queryByRole("button", { name: /^Saved Markdown/ })).toBeNull();
@@ -778,6 +786,7 @@ it("shows supplied shared facts before a plan exists and removes them after fold
   expect(await screen.findByText("The plan appears here when it is written.")).toBeVisible();
   expect(screen.getByText("Submitted goal")).toBeVisible();
   expect(screen.getByText("0 plan versions, not approved")).toBeVisible();
+  expect(screen.getByText("0 plan versions, not approved")).toHaveClass("text-warn");
   expect(screen.queryByText(/Report index/)).toBeNull();
   expect(screen.queryByRole("button")).toBeNull();
   vi.mocked(tracesApi.fetchTraceFolder).mockRejectedValue(new DatasetRequestError("Workflow not found", 404));
@@ -834,7 +843,7 @@ it("does not let a late comment reply restore a revoked plan", async () => {
   await user.type(await openBox(user, "R1"), "late{Control>}{Enter}{/Control}");
   expect(screen.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
   expect(screen.queryByText(ONE_VERSION)).toBeNull();
-  expect(screen.getByText(/Version 1 of 1.*Not approved/)).toBeVisible();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
   await waitFor(() => expect(made.saves).toHaveLength(1));
   made.read = { status: 404, body: { detail: "Plan not found" } };
   await notice(made);
@@ -850,7 +859,7 @@ it("does not let a late comment reply restore a revoked plan", async () => {
   await notice(made);
   expect(await screen.findByText("Old goal")).toBeVisible();
   expect(screen.queryByText(ONE_VERSION)).toBeNull();
-  expect(screen.getByText(/Version 1 of 1.*Not approved/)).toBeVisible();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
   expect(screen.queryByText("Saved repository")).toBeNull();
 });
 
@@ -969,7 +978,7 @@ it("keeps the plan on screen through a delayed refresh and its failure", async (
   const reply = Promise.withResolvers<Answer>();
   made.read = reply.promise;
   await notice(made);
-  expect(screen.getByText(/Version 1 of 1.*Not approved/)).toBeVisible();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
   expect(screen.queryByText(ONE_VERSION)).toBeNull();
   expect(screen.queryByText("Could not refresh this plan.")).toBeNull();
   reply.resolve({ status: 503, body: { detail: "no" } });
@@ -977,7 +986,7 @@ it("keeps the plan on screen through a delayed refresh and its failure", async (
   expect(screen.getByText("Text of R1.")).toBeInTheDocument();
   expect(screen.getByText("acme/original/evals/shop@1234abc")).toBeVisible();
   expect(screen.queryByText(ONE_VERSION)).toBeNull();
-  expect(screen.getByText(/Version 1 of 1.*Not approved/)).toBeVisible();
+  expectVersion("Version 1 of 1", "Not approved", "text-warn");
 });
 
 // Break: the whole workflow's notices re-reading a document of hundreds of kilobytes.
@@ -995,15 +1004,15 @@ it("reads again on its own round's notice only", async () => {
 });
 
 it.each([
-  [{ status: "planning", texts: [] }, "The plan appears here when it is written.", "Planning"],
-  [{ status: "plan_failed", texts: [], failure: "The planner stopped." }, "The planner stopped.", "Plan failed"],
-  [{ status: "built", texts: [] }, "This round has no plan.", "Built"],
-  [{ status: "planning" }, "Being revised.", "Planning"],
-  [{ status: "plan_ready", problem: REVISION_FAILED }, REVISION_FAILED.summary, null],
-])("says where the round stands: %o", async (shape, words, chip) => {
+  [{ status: "planning", texts: [] }, "The plan appears here when it is written.", "Planning", "text-accent"],
+  [{ status: "plan_failed", texts: [], failure: "The planner stopped." }, "The planner stopped.", "Plan failed", "text-err"],
+  [{ status: "built", texts: [] }, "This round has no plan.", "Built", "text-warn"],
+  [{ status: "planning" }, "Being revised.", "Planning", "text-accent"],
+  [{ status: "plan_ready", problem: REVISION_FAILED }, REVISION_FAILED.summary, null, "text-err"],
+])("says where the round stands: %o", async (shape, words, chip, color) => {
   app({ body: roundDoc(shape) });
   renderPlan();
-  expect(await screen.findByText(words)).toBeInTheDocument();
+  expect(await screen.findByText(words)).toHaveClass(color);
   expect(screen.queryByRole("link", { name: "Settings → Repositories" })).toBeNull();
   if (chip) expect(screen.getByText(chip)).toBeInTheDocument();
   else expect(screen.queryByText("Plan ready for review")).not.toBeInTheDocument();
