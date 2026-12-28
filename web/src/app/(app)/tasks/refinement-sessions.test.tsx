@@ -33,7 +33,7 @@ it.each([
     "href", "/tasks?section=refinements",
   );
   expect(within(nav).queryByRole("link", { name: "Refinement sessions" })).toBeNull();
-  const section = screen.getByRole("region", { name: "Refinements" });
+  const section = await screen.findByRole("region", { name: "Refinements" });
   expect(await within(section).findByText("No workflows available.")).toBeVisible();
   expect(within(section).queryByRole("checkbox", { name: "Collect sessions" })).toBeNull();
   expect(fetched).toHaveBeenCalledWith("/api/ge/refinement/refinements", expect.anything());

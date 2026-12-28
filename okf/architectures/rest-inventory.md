@@ -181,6 +181,9 @@ STA-1778 adds `GET /refinement/databases` (tagged `refinement`, ungated on `app_
 `Settings → Databases`, classified as `page-read` and called from `web/src/data/refinement-client.ts`
 (`fetchOwnedWorkflowDatabases`).
 
+STA-1774 adds `GET /refinement/status`; the inventory classifies it as a `page-read`
+called by `web/src/data/refinement-status-client.ts`.
+
 ## Drift
 
 `--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.

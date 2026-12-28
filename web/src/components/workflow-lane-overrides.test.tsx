@@ -231,6 +231,7 @@ it.each([
       "Linear · Agent CLI: codex · Model: other · Effort: high · Helper builders: 0 · Brief · Skills and plugins to bundle";
     const summary = await web.findByText(expectedLine);
     expect(summary.tagName).toBe("P");
+    expect(summary).toHaveTextContent(/^Own settings:/);
     expect(summary).not.toHaveAttribute("aria-label");
     expect(summary.textContent).not.toContain("Grouping");
     expect(summary.textContent).not.toContain("null");
@@ -445,9 +446,9 @@ it("refreshes overrides live via refinement subject, keeps Grouping/On/HideOff i
   };
   act(() => emitChange([`refinement:${SHOP}`]));
   expect(await web.findByText(expected)).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("checkbox", { name: "Hide the lanes that are off" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Hide 1 inactive lane that is off" }));
   await waitFor(() => expect(screen.queryByRole("listitem", { name: "web lane" })).toBeNull());
-  await userEvent.click(screen.getByRole("checkbox", { name: "Hide the lanes that are off" }));
+  await userEvent.click(screen.getByRole("checkbox", { name: "Hide 1 inactive lane that is off" }));
   expect(await within(await screen.findByRole("listitem", { name: "web lane" })).findByText(expected)).toBeInTheDocument();
 
   // Folder 403 revocation immediately unmounts workflow and lane overrides.

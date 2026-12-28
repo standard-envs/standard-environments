@@ -13,6 +13,7 @@ import * as organizationsApi from "@/data/organizations-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as refinementApi from "@/data/refinement-client";
+import * as statusApi from "@/data/refinement-status-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 
@@ -97,6 +98,7 @@ export function mockPageDefaults() {
   vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({ orgs: [], githubOrganizations: [] });
   vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([]);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
+  vi.spyOn(statusApi, "fetchRefinementStatus").mockResolvedValue({ configured: true });
   // A copy with no refinement service: Evals has nothing to show.
   vi.spyOn(refinementApi, "fetchEvals").mockRejectedValue(new DatasetRequestError("Not Found", 404));
 }

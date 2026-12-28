@@ -75,7 +75,7 @@ function doing(records: WorkflowRecords, lane: string, loaded: readonly Pick<Wor
 }
 
 /** A lane's heading: its name, status and counts, and for the owner its grouping and On switch. */
-export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra, disabled = false }: {
+export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra, trailing, marker, details, compact = false, disabled = false }: {
   workflowId: string;
   userId: string;
   name: string;
@@ -91,6 +91,12 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   runningLabel?: string;
   /** Extra right-side control placed before Grouping and On (for example, a Settings link). */
   extra?: ReactNode;
+  /** Additional control shown after the lane's own controls. */
+  trailing?: ReactNode;
+  /** Level 2's status mark and separate metadata lines. */
+  marker?: ReactNode;
+  details?: ReactNode;
+  compact?: boolean;
   /** Disable the lane's grouping and On switch while its owner deletes it. */
   disabled?: boolean;
 }) {
@@ -117,41 +123,50 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   const switchable = owned && (record ? record.switchAction !== null : starts);
   const grouping = record?.groupAction;
   const choices = grouping ? [...new Set([...grouping.choices, record.grouping])] : [];
+  let groupingControl: ReactNode = null;
+  if (owned && grouping && record) {
+    groupingControl = (
+      <select
+        className={compact ? "input h-8 w-auto text-[12px]" : "input text-[12px]"}
+        aria-label="Grouping"
+        value={record.grouping}
+        disabled={disabled || group.isPending || !grouping.enabled}
+        onChange={(event) => {
+          if (flip.isError) flip.reset();
+          group.mutate(event.target.value);
+        }}
+      >
+        {choices.map((choice) => (
+          <option key={choice} value={choice}>{GROUPING[choice] ?? choice}</option>
+        ))}
+      </select>
+    );
+  } else if (record) {
+    groupingControl = <span className="text-muted">{GROUPING[record.grouping] ?? record.grouping}</span>;
+  }
   return (
     <div className="space-y-1">
-      <div className="flex flex-wrap items-center gap-2">
-        {title ?? <h4 className="font-mono text-[10.5px] text-muted">{name}</h4>}
-        {runningLabel ? <Chip tone="accent">{runningLabel}</Chip> : null}
-        {label ? <Chip tone={tone}>{label}</Chip> : null}
-        {record ? (
-          <span className="font-mono text-[10.5px] text-faint">
-            {counted(record.runs, "run")} · {record.open} not refined yet
-          </span>
-        ) : null}
-        <span className="ml-auto flex flex-wrap items-center gap-2 text-[12px]">
-          {extra}
-          {owned && grouping ? (
-            <select
-              className="input text-[12px]"
-              aria-label="Grouping"
-              value={record.grouping}
-              disabled={disabled || group.isPending || !grouping.enabled}
-              onChange={(event) => {
-                // An earlier refusal is not about this change.
-                if (flip.isError) flip.reset();
-                group.mutate(event.target.value);
-              }}
-            >
-              {choices.map((choice) => (
-                <option key={choice} value={choice}>{GROUPING[choice] ?? choice}</option>
-              ))}
-            </select>
-          ) : record ? (
-            <span className="text-muted">{GROUPING[record.grouping] ?? record.grouping}</span>
+      <div className={compact ? "grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]" : "flex flex-wrap items-center gap-2"}>
+        <div className={compact ? "min-w-0 space-y-1" : "contents"}>
+          <div className={compact ? "flex flex-wrap items-center gap-2" : "contents"}>
+            {marker}
+            {title ?? <h4 className="font-mono text-[10.5px] text-muted">{name}</h4>}
+            {runningLabel ? <Chip tone="accent">{runningLabel}</Chip> : null}
+            {label ? <Chip tone={tone}>{label}</Chip> : null}
+          </div>
+          {record ? (
+            <span className={compact ? "block text-xs leading-snug text-muted" : "font-mono text-[10.5px] text-faint"}>
+              {compact ? <span>Refinement: </span> : null}{counted(record.runs, "run")} · {record.open} not refined yet
+            </span>
           ) : null}
+          {details}
+        </div>
+        <span className={compact ? "flex flex-wrap items-center gap-2 self-start text-[12px]" : "ml-auto flex flex-wrap items-center gap-2 text-[12px]"}>
+          {extra}
+          {groupingControl}
           {group.isPending ? <span className="text-muted">Saving…</span> : null}
           {switchable ? (
-            <label className="flex items-center gap-1.5">
+            <label className={compact ? "flex min-h-8 items-center gap-1.5" : "flex items-center gap-1.5"}>
               <input
                 type="checkbox"
                 checked={on}
@@ -166,6 +181,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
           ) : (
             <span className="text-muted">{on ? "On" : "Off"}</span>
           )}
+          {trailing}
         </span>
       </div>
       {said !== null && said === doing(records, name, runs, linked) ? <p className="text-[11px] text-muted">{said}</p> : null}
@@ -178,7 +194,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
 }
 
 /** The owner's "Hide the lanes that are off", saved for the workflow. */
-export function HideOffLanes({ workflowId, userId, hideOff }: { workflowId: string; userId: string; hideOff: boolean }) {
+export function HideOffLanes({ workflowId, userId, hideOff, count }: { workflowId: string; userId: string; hideOff: boolean; count?: number }) {
   const client = useQueryClient();
   const save = useMutation({
     mutationFn: (hide: boolean) => saveRefinementSetting(workflowId, "hide_off", hide ? "on" : "off"),
@@ -186,11 +202,12 @@ export function HideOffLanes({ workflowId, userId, hideOff }: { workflowId: stri
     /** Stays "Saving…" until the workflow is read again. */
     onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
   });
+  const label = count ? `Hide ${count} inactive ${count === 1 ? "lane that is" : "lanes that are"} off` : "Hide the lanes that are off";
   return (
     <div className="space-y-1">
       <label className="flex items-center gap-1.5 text-[12px]">
         <input type="checkbox" checked={hideOff} disabled={save.isPending} onChange={(event) => save.mutate(event.target.checked)} />
-        {save.isPending ? "Saving…" : "Hide the lanes that are off"}
+        {save.isPending ? "Saving…" : label}
       </label>
       {save.isError ? <p role="alert" className="text-[11.5px] text-err">{refusalOf(save.error)}</p> : null}
     </div>

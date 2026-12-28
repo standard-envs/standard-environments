@@ -70,6 +70,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each([
+  ["pr_opened", "Done", "✓"],
+  ["pr_failed", "Failed", "✕"],
+  ["pr_opening", "Working", "●"],
+  ["not_published", "Waiting", "○"],
+])("marks a matching selected %s round as %s", (status, label, symbol) => {
+  const doc = detail();
+  doc.rounds![0].status = status;
+  const row = mount(doc);
+  expect(within(row).getByRole("img", { name: label })).toHaveTextContent(symbol);
+});
+
+it("does not mark a mismatched run as a confirmed success", () => {
+  const doc = detail();
+  doc.rounds![0].status = "pr_opened";
+  doc.lanes![0].ordering!.run_id = "different-run";
+  const row = mount(doc);
+  expect(within(row).queryByRole("img", { name: "Done" })).toBeNull();
+  expect(within(row).getByRole("img", { name: "Working" })).toHaveTextContent("●");
+});
+
 /** Mount the shared row with the same workflow projection as the page. */
 function mount(doc: RefinementDocument, app: WorkflowLane | null = lane, linked = false) {
   const { Wrapper } = liveWrapper();

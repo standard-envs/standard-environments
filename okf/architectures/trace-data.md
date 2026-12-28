@@ -85,6 +85,10 @@ sources:
   - resource: "web/src/components/workflow-keys.tsx"
   - resource: "web/src/data/traces-client.ts"
   - resource: "web/src/data/refinement-cards-client.ts"
+  - resource: "web/src/data/refinement-status-client.ts"
+  - resource: "web/src/components/refinement-availability.tsx"
+  - resource: "web/src/app/(app)/tasks/evals-list.tsx"
+  - resource: "web/src/components/workflow-lane-controls.tsx"
   - resource: "web/src/components/refinements.tsx"
   - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
   - resource: "services/worker/src/ge_worker/trace_conversions.py"
@@ -125,6 +129,8 @@ covers:
   - "web/src/data/traces-client.test.ts"
   - "web/src/data/refinement-cards-client.test.ts"
   - "web/src/components/refinements.test.tsx"
+  - "web/src/components/refinement-availability.test.tsx"
+  - "services/api/tests/test_refinement_status.py"
   - "web/src/app/(app)/tasks/traces/[groupId]/trace-group.test.tsx"
   - "services/api/tests/test_trace_uploads.py"
   - "services/api/tests/test_trace_upload_finalize.py"
@@ -796,6 +802,12 @@ anything, both answer 503 with one sentence, and the reason goes to the log; the
 no further call. They answer 404 while `GE_API_REFINEMENT_SERVICE_URL` is empty. The
 settings and the key are in [the runbook](../runbooks/refinement-service.md).
 
+`GET /refinement/status` requires an authenticated caller and returns `configured` from
+whether the app has a service URL; it does not check service reachability. Refinements and
+Evals read this first: false shows `Refinement is not switched on yet.` without mounting
+their lists or live subscriptions; a status error offers Retry. A configured service's list
+failure, including 404 or 503, remains an error rather than an off-state message.
+
 `GET /refinement/refinements` (STA-1641) uses the same owner batches and makes one
 `GET /v1/refinements` call per batch. The workflow query uses current ownership and
 shares for ordinary readers and current ownership alone for admins and devs. The
@@ -991,7 +1003,7 @@ running total inferred from `newest`). Every workflow's name links to level 2,
 also render on level 1 or level 2, `WorkflowSummary` and `WorkflowLaneRow` keep the stored app
 counts and newest timestamp visible under a `Stored:` label so they never disappear or blend
 with service counts. When a lane's workflow detail record carries safe `overrides`, `WorkflowLaneRow`
-renders them in service order next to that metadata using the supplied labels and values (including
+renders them in service order under `Own settings:` using the supplied labels and values (including
 explicit `0`, label-only when `value` is `null`), omitting `group` so `LaneHeading` remains the single
 Grouping display and showing no settings summary or inheritance claim when `overrides` is empty,
 omitted or `group`-only, with no extra settings requests (STA-1699). Level 2 lists lanes from
@@ -999,7 +1011,11 @@ omitted or `group`-only, with no extra settings requests (STA-1699). Level 2 lis
 and keeping an off lane visible under `HideOffLanes` whenever `has_open_run` is true so an older
 open run is never hidden behind an ended newest run),
 any service-only lane when refinement is set, and uploaded `TraceGroupRow`s at the foot (still
-rendered while lanes load or fail). The workflow overview, lane, settings, plan, custom refine, eval and
+rendered while lanes load or fail). When shown, the owner's checkbox counts lanes `hideable`
+would remove, with a generic label when that count is zero; the same predicate filters the list. A lane's
+mark and legend distinguish done, work, failure and waiting, off or unknown. Confirmed round
+marks use the selected matching run; the text retains the service's finer status. The workflow
+overview, lane, settings, plan, custom refine, eval and
 both run pages use `canonicalUuid` (`workflow-addresses.ts`) on the workflow route UUID before building cache
 keys and live subjects (STA-1728). Both run pages also apply it to the run UUID. The helper preserves
 non-UUID strings. Lane names, round IDs, session selections and the two forms' draft slots keep their

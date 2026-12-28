@@ -11,6 +11,7 @@ import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 import * as datasetApi from "@/data/dataset-client";
 import * as organizationsApi from "@/data/organizations-client";
 import * as refinementApi from "@/data/refinement-client";
+import * as statusApi from "@/data/refinement-status-client";
 import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 import { loads, loadsSent, visitFresh } from "@/test/beacons";
@@ -417,10 +418,11 @@ describe("TasksSurface sidebar and category views", () => {
     expect(screen.queryByRole("button", { name: "New task" })).not.toBeInTheDocument();
   });
 
-  it("renders Evals blank where refinement is off, without drafts, org, or trace fetches, and keeps the header forms", async () => {
+  it("explains when Evals is off without fetching its list, and keeps the header forms", async () => {
     const draftsSpy = vi.spyOn(authoringApi, "fetchDraftList");
     const orgsSpy = vi.spyOn(organizationsApi, "fetchBillingOrganizations");
     const tracesSpy = vi.spyOn(tracesApi, "fetchTraceFolders");
+    vi.mocked(statusApi.fetchRefinementStatus).mockResolvedValue({ configured: false });
     mockTaskLists(() => EMPTY_PAGE);
     const user = userEvent.setup();
 
@@ -429,9 +431,8 @@ describe("TasksSurface sidebar and category views", () => {
     const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
     expect(within(nav).getByRole("link", { name: "Evals" })).toHaveAttribute("aria-current", "page");
     const evalsSection = screen.getByRole("region", { name: "Evals" });
-    await waitFor(() => expect(refinementApi.fetchEvals).toHaveBeenCalled());
-    await act(() => Promise.resolve());
-    expect(evalsSection).toBeEmptyDOMElement();
+    expect(await within(evalsSection).findByText("Refinement is not switched on yet.")).toBeVisible();
+    expect(refinementApi.fetchEvals).not.toHaveBeenCalled();
     expect(draftsSpy).not.toHaveBeenCalled();
     expect(orgsSpy).not.toHaveBeenCalled();
     expect(tracesSpy).not.toHaveBeenCalled();

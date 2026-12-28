@@ -277,27 +277,25 @@ function LaneList({
   const entries = orderWorkflowLanes(workflowId, query.data, records);
   const anyOff = owned && records !== null && entries.some((entry) => !isOn(records, entry.name));
   const hideOff = owned && (records?.workflow?.hideOff ?? false);
-  const shown =
-    hideOff && records
-      ? entries.filter(
-          (entry) =>
-            !hideable(
-              {
-                name: entry.name,
-                runs: entry.lane ? [entry.lane.newest] : [],
-                hasOpenRun: entry.lane?.has_open_run,
-              },
-              records,
-            ),
-        )
-      : entries;
+  const hidden = new Set(records ? entries.filter((entry) => hideable({
+    name: entry.name,
+    runs: entry.lane ? [entry.lane.newest] : [],
+    hasOpenRun: entry.lane?.has_open_run,
+  }, records)).map((entry) => entry.name) : []);
+  const shown = hideOff ? entries.filter((entry) => !hidden.has(entry.name)) : entries;
   return (
     <>
       {query.isError ? (
         <Failure text="Could not refresh this workflow's lanes." onRetry={retry} />
       ) : null}
       {hideOff || anyOff ? (
-        <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} />
+        <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} count={hidden.size} />
+      ) : null}
+      {shown.length > 0 ? (
+        <p className="text-xs leading-snug text-muted" aria-label="Lane status legend">
+          <span className="text-ok">✓</span> done · <span className="text-accent">●</span> working ·{" "}
+          <span className="text-err">✕</span> failed · ○ waiting, off or unknown
+        </p>
       ) : null}
       {shown.length > 0 ? (
         <ul className="space-y-2">
