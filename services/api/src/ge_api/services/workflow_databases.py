@@ -29,7 +29,8 @@ from pydantic import (
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import TraceRun, WorkflowDatabase
+from ge_api.db.tables import TraceFolder, TraceRun, WorkflowDatabase
+from ge_api.db.tables.credentials import UserTailnet
 from ge_api.services.credentials import lock_secret_registry
 from ge_api.services.data_removals import LANE_DELETING, has_open_lane_removal
 from ge_api.services.gateway_cleanup import discard_secret
@@ -221,6 +222,15 @@ class WorkflowDatabasesRead(BaseModel):
     connections: list[WorkflowDatabaseRead] | None
 
 
+class OwnedWorkflowDatabaseRead(WorkflowDatabaseRead):
+    """One saved connection in a workflow the caller owns, without its password."""
+
+    workflow_id: UUID
+    workflow_name: str
+    #: Active Tailscale key label when reached over Tailscale, else None.
+    tailnet_label: str | None = None
+
+
 class JobDatabase(BaseModel):
     """What a job needs to open the connection itself."""
 
@@ -232,6 +242,52 @@ class JobDatabase(BaseModel):
     ca_certificate: str | None
     #: Set when *host* is a machine on the owner's Tailscale network.
     tailscale_key: str | None = Field(repr=False)
+
+
+async def list_owned_workflow_databases(
+    session: AsyncSession, principal: Principal
+) -> list[OwnedWorkflowDatabaseRead]:
+    """All saved connections across workflows the caller owns, ordered by workflow then
+    lane, resolving active owned Tailscale key labels in one batched read."""
+    rows = list(
+        await session.execute(
+            sa.select(WorkflowDatabase, TraceFolder.name)
+            .join(TraceFolder, TraceFolder.folder_id == WorkflowDatabase.workflow_id)
+            .where(TraceFolder.owner_id == principal.user_id)
+            .order_by(
+                TraceFolder.name, WorkflowDatabase.workflow_id, WorkflowDatabase.lane
+            )
+        )
+    )
+    tailnet_ids = {db.tailnet_id for db, _ in rows if db.tailnet_id is not None}
+    labels: dict[UUID, str] = {}
+    if tailnet_ids:
+        tailnet_rows = await session.execute(
+            sa.select(UserTailnet.tailnet_id, UserTailnet.label).where(
+                UserTailnet.user_id == principal.user_id,
+                UserTailnet.tailnet_id.in_(tailnet_ids),
+                UserTailnet.revoked_at.is_(None),
+            )
+        )
+        labels = {tailnet_id: label for tailnet_id, label in tailnet_rows}
+    return [
+        OwnedWorkflowDatabaseRead(
+            workflow_id=db.workflow_id,
+            workflow_name=workflow_name,
+            lane=db.lane,
+            host=db.host,
+            port=db.port,
+            database=db.database,
+            login=db.login,
+            tailnet_id=db.tailnet_id,
+            tailnet_label=(
+                labels.get(db.tailnet_id) if db.tailnet_id is not None else None
+            ),
+            ca_certificate=db.ca_certificate,
+            saved_at=db.saved_at,
+        )
+        for db, workflow_name in rows
+    ]
 
 
 async def read_workflow_databases(

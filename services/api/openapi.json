@@ -19263,6 +19263,93 @@
         "title": "OwnedTaskReference",
         "type": "object"
       },
+      "OwnedWorkflowDatabaseRead": {
+        "description": "One saved connection in a workflow the caller owns, without its password.",
+        "properties": {
+          "ca_certificate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ca Certificate"
+          },
+          "database": {
+            "title": "Database",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          },
+          "port": {
+            "title": "Port",
+            "type": "integer"
+          },
+          "saved_at": {
+            "format": "date-time",
+            "title": "Saved At",
+            "type": "string"
+          },
+          "tailnet_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tailnet Id"
+          },
+          "tailnet_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tailnet Label"
+          },
+          "workflow_id": {
+            "format": "uuid",
+            "title": "Workflow Id",
+            "type": "string"
+          },
+          "workflow_name": {
+            "title": "Workflow Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "host",
+          "port",
+          "database",
+          "login",
+          "tailnet_id",
+          "ca_certificate",
+          "saved_at",
+          "workflow_id",
+          "workflow_name"
+        ],
+        "title": "OwnedWorkflowDatabaseRead",
+        "type": "object"
+      },
       "PageCollection": {
         "description": "A bounded page or search-result window.",
         "properties": {
@@ -55002,6 +55089,32 @@
         "summary": "Download one collected run, as one .zip",
         "tags": [
           "refinement-sessions"
+        ]
+      }
+    },
+    "/refinement/databases": {
+      "get": {
+        "description": "Owner-only list across the caller's workflows and lanes, without passwords.",
+        "operationId": "listWorkflowDatabases",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OwnedWorkflowDatabaseRead"
+                  },
+                  "title": "Response Listworkflowdatabases",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List all team database connections saved for workflows the caller owns",
+        "tags": [
+          "refinement"
         ]
       }
     },

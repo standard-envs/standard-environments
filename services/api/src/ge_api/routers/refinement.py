@@ -64,10 +64,12 @@ from ge_api.services.traces import (
 )
 from ge_api.services.workflow_databases import (
     DatabaseRefused,
+    OwnedWorkflowDatabaseRead,
     SavedLane,
     WorkflowDatabaseRead,
     WorkflowDatabasesRead,
     WorkflowDatabaseWrite,
+    list_owned_workflow_databases,
     read_workflow_databases,
     remove_workflow_database,
     save_workflow_database,
@@ -92,11 +94,10 @@ router = APIRouter(
         503: {"description": "Refinement is unavailable"},
     },
 )
-database_router = APIRouter(
-    prefix="/refinement",
-    tags=["refinement"],
-    responses={404: {"description": "Workflow not found"}},
-)
+database_router = APIRouter(prefix="/refinement", tags=["refinement"])
+_WORKFLOW_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"description": "Workflow not found"},
+}
 
 
 async def _one_workflow(
@@ -1619,7 +1620,19 @@ async def cancel_refinement_eval(
 
 
 @database_router.get(
+    "/databases",
+    summary="List all team database connections saved for workflows the caller owns",
+)
+async def list_workflow_databases(
+    principal: CurrentUser, session: DbSession
+) -> list[OwnedWorkflowDatabaseRead]:
+    """Owner-only list across the caller's workflows and lanes, without passwords."""
+    return await list_owned_workflow_databases(session, principal)
+
+
+@database_router.get(
     "/workflows/{workflow_id}/database",
+    responses=_WORKFLOW_NOT_FOUND,
     summary="The team database saved for a workflow and its lanes",
 )
 async def get_workflow_database(
@@ -1636,6 +1649,7 @@ async def get_workflow_database(
 @database_router.put(
     "/workflows/{workflow_id}/database",
     responses={
+        **_WORKFLOW_NOT_FOUND,
         409: {"description": "The targeted lane is currently being deleted"},
         422: {"description": "The database could not be reached this way"},
     },
@@ -1668,6 +1682,7 @@ async def put_workflow_database(
 @database_router.delete(
     "/workflows/{workflow_id}/database",
     status_code=status.HTTP_204_NO_CONTENT,
+    responses=_WORKFLOW_NOT_FOUND,
     summary="Forget the team database of the caller's workflow, or of one of its lanes",
 )
 async def delete_workflow_database(

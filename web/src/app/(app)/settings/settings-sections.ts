@@ -17,6 +17,7 @@ export const CORE_SETTINGS_SECTIONS = [
   { id: "credentials", label: "Credentials", audience: "all" },
   { id: "api-keys", label: "API keys", audience: "all" },
   { id: "repositories", label: "Repositories", audience: "all" },
+  { id: "databases", label: "Databases", audience: "all" },
   { id: "task-orgs", label: "Task orgs", audience: "write" },
   { id: "dataset-imports", label: "Dataset imports", audience: "admin" },
   { id: "failed-runs", label: "Failed runs", audience: "admin" },

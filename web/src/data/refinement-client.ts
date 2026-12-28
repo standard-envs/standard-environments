@@ -985,6 +985,8 @@ export const refinementKeys = {
   allCredentials: (userId: string) => ["refinement-credentials", userId] as const,
   /** Every level's saved sign-ins and keys, since a lane shows the workflow's choice too. */
   credentials: (userId: string, workflowId: string) => ["refinement-credentials", userId, workflowId] as const,
+  /** Every workflow's saved database connections, for Settings -> Databases. */
+  databases: (userId: string) => ["refinement-databases", userId] as const,
   /** A workflow's database connections, every lane's at once. */
   database: (userId: string, workflowId: string) => ["refinement-database", userId, workflowId] as const,
   /** The caller's saved Tailscale keys, for a database reached over Tailscale. */
@@ -1146,12 +1148,24 @@ const databaseSchema = z.object({
   tailnet_id: z.string().nullable(),
   ca_certificate: z.string().nullable(),
 });
+const ownedDatabaseSchema = databaseSchema.extend({
+  workflow_id: z.string(),
+  workflow_name: z.string(),
+  tailnet_label: z.string().nullable(),
+  saved_at: z.string(),
+});
 const databasesSchema = z.object({ is_set: z.boolean(), connections: z.array(databaseSchema).nullable() });
 /** A refused save: the app's own sentence, or the list the route's checks answer with. */
 const databaseRefusalSchema = z.object({ detail: z.union([z.string(), z.array(z.object({ msg: z.string() }))]) });
 
 export type SavedDatabase = z.infer<typeof databaseSchema>;
+export type OwnedDatabase = z.infer<typeof ownedDatabaseSchema>;
 export type DatabaseWrite = Omit<SavedDatabase, "lane"> & { password: string };
+
+/** All team database connections saved across workflows the caller owns, without passwords. */
+export async function fetchOwnedWorkflowDatabases(signal?: AbortSignal): Promise<OwnedDatabase[]> {
+  return z.array(ownedDatabaseSchema).parse(await datasetJson("/refinement/databases", signal));
+}
 
 /** The team database of a workflow and its lanes; anyone but its owner learns only whether there is one. */
 export async function fetchWorkflowDatabases(workflowId: string, signal?: AbortSignal): Promise<z.infer<typeof databasesSchema>> {
