@@ -101,6 +101,9 @@ function stubRefinement(body: unknown, status = 200) {
     const url = String(input);
     const path = url.replace(/^.*?(\/(?:refinement|workflows)\/)/, "$1");
     calls.push(path);
+    if (path.includes("/staged-settings")) {
+      return new Response(JSON.stringify({ settings: [] }), { status: 200 });
+    }
     if (path.includes("/settings")) {
       return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }), { status: 200 });
     }
@@ -362,7 +365,15 @@ describe("normal producer-shaped fixtures", () => {
     expect(within(row).queryByText(/\bended .* ago\b/)).toBeNull();
     expect(within(row).queryByText("Waiting")).toBeNull();
     expect(within(row).queryByText("Next to refine")).toBeNull();
-    expect(calls).toEqual([`/refinement/workflows/${WF}/database`]);
+    await waitFor(() =>
+      expect(new Set(calls)).toEqual(
+        new Set([
+          `/refinement/workflows/${WF}/database`,
+          `/refinement/workflows/${WF}/staged-settings?lane=control-plane`,
+          `/refinement/workflows/${WF}/credentials?lane=control-plane`,
+        ]),
+      ),
+    );
     expect(fetchDetail).not.toHaveBeenCalled();
     expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
   });

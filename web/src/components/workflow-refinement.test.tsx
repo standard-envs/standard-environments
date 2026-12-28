@@ -98,6 +98,9 @@ function service(over: Partial<Service> = {}): Service {
     const body = init?.body ? (JSON.parse(String(init.body)) as unknown) : undefined;
     made.calls.push({ method, path, body });
     if (method === "GET") {
+      if (path.includes("/staged-settings")) {
+        return new Response(JSON.stringify({ settings: [] }));
+      }
       if (path.includes("/settings")) {
         return new Response(JSON.stringify({ format: 1, settings: [], setting_texts: [], setting_defaults: [] }));
       }
@@ -262,7 +265,14 @@ it("never calls the service where refinement is not set up", async () => {
   renderWorkflow();
 
   await laneSection("mac");
-  expect(made.calls).toEqual([{ method: "GET", path: `/refinement/workflows/${FIRST}/database`, body: undefined }]);
+  expect(made.calls.every((call) => call.method === "GET")).toBe(true);
+  expect(new Set(made.calls.map((call) => call.path))).toEqual(
+    new Set([
+      `/refinement/workflows/${FIRST}/database`,
+      `/refinement/workflows/${FIRST}/staged-settings?all_lanes=true`,
+      `/refinement/workflows/${FIRST}/credentials`,
+    ]),
+  );
 });
 
 it("reads the initial batch after the stream covers a change before admission", async () => {
