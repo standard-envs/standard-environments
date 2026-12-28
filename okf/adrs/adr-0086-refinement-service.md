@@ -187,8 +187,9 @@ processes that serve every page.
    without it ([ADR-0110](adr-0110-staged-loop-settings.md)). The card does not offer those yet. The authenticated
    `GET /refinement/status` reports whether the app has a service address, without calling the
    service. Evaluations → Refinements and Evals read it before their lists: when false they show
-   `"Refinement is not switched on yet."` and start no list read or live subscription; a failed
-   status read offers Retry. An address does not establish that the service is reachable.
+   `"Refinement is not switched on yet."` and start no list read or live subscription. A status
+   read refused with 401 or 403 shows an access message; other failures offer Retry. A background
+   status refresh keeps a loaded list mounted. An address does not establish service reachability.
 9. **One download.** A workflow's owner can export the workflow, the service's part
    included, as one zip (STA-1417); since STA-1772 it omits covered `live/` raw step
    batches when an ended run's `run.json` and saved `atif/` match `last_batch`, while

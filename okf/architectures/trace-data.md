@@ -805,8 +805,10 @@ settings and the key are in [the runbook](../runbooks/refinement-service.md).
 `GET /refinement/status` requires an authenticated caller and returns `configured` from
 whether the app has a service URL; it does not check service reachability. Refinements and
 Evals read this first: false shows `Refinement is not switched on yet.` without mounting
-their lists or live subscriptions; a status error offers Retry. A configured service's list
-failure, including 404 or 503, remains an error rather than an off-state message.
+their lists or live subscriptions. A status refusal with 401 or 403 shows an access message;
+other status errors offer Retry. A background status refresh keeps a loaded list mounted.
+A configured service's list failure, including 404 or 503, remains an error rather than an
+off-state message.
 
 `GET /refinement/refinements` (STA-1641) uses the same owner batches and makes one
 `GET /v1/refinements` call per batch. The workflow query uses current ownership and

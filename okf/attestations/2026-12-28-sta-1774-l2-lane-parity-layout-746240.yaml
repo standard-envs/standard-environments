@@ -26,3 +26,17 @@
   status: pass
   method: "Read the changed unpublished-round sentence against runActivity and the hideStatus prop in workflow-lane-row.tsx and workflow-lane-controls.tsx; unrelated sections were not rechecked."
   details: "Document the selected unpublished round suppressing the broader lane status chip."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1774"
+  at: "2026-12-28T18:55:24.389333Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status refresh and refusal sentences against refinement-availability.tsx and its tests; unrelated sections were not rechecked."
+  details: "Document stable lists during refresh and distinct 401/403 access messages."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1774"
+  at: "2026-12-28T18:55:24.389333Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status refresh and refusal sentences against refinement-availability.tsx and its tests; unrelated sections were not rechecked."
+  details: "Document stable lists during refresh and distinct 401/403 access messages."

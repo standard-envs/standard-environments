@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { EvalsList } from "@/app/(app)/tasks/evals-list";
@@ -46,6 +46,46 @@ it("retries a failed status read without calling an eval list first", async () =
   statusFails = false;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("No evals yet.", {}, { timeout: 350 })).toBeVisible();
+});
+
+it.each([
+  [401, "Refinements", <Refinements key="refinements" />],
+  [403, "Refinements", <Refinements key="refinements" />],
+  [401, "Evals", <EvalsList key="evals" userId={PRESETS.contributor.userId} />],
+  [403, "Evals", <EvalsList key="evals" userId={PRESETS.contributor.userId} />],
+])("explains a status read refused with %i on %s", async (status, _name, page) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status })));
+  render(page, { wrapper: liveWrapper().Wrapper });
+
+  expect(await screen.findByText("You don’t have access to refinements.", {}, { timeout: 350 })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it.each([
+  ["Evals", <EvalsList key="evals" userId={PRESETS.contributor.userId} />, "No evals yet.", `refinement_evals:${PRESETS.contributor.userId}`],
+  ["Refinements", <Refinements key="refinements" />, "No workflows available.", `refinement_cards:${PRESETS.contributor.userId}`],
+])("keeps %s and its live subscription while status refreshes", async (_name, page, empty, subject) => {
+  const pending = Promise.withResolvers<Response>();
+  let statusReads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://localhost").pathname;
+    if (path === "/api/ge/refinement/status") {
+      statusReads += 1;
+      return statusReads === 1 ? Response.json({ configured: true }) : pending.promise;
+    }
+    if (path === "/api/ge/trace-folders" || path === "/api/ge/refinement/refinements") return Response.json([]);
+    return Response.json({ format: 1, evals: [], next: null });
+  }));
+  const { client, Wrapper } = liveWrapper();
+  render(page, { wrapper: Wrapper });
+  expect(await screen.findByText(empty, {}, { timeout: 350 })).toBeVisible();
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+
+  act(() => { void client.refetchQueries({ queryKey: ["refinement-status", PRESETS.contributor.userId] }); });
+  await waitFor(() => expect(statusReads).toBe(2));
+  expect(screen.getByText(empty)).toBeVisible();
+  expect(streamSubjects()).toContain(subject);
+  await act(async () => { pending.resolve(Response.json({ configured: true })); });
 });
 
 afterEach(() => {
