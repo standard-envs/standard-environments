@@ -99,6 +99,6 @@ export function mockPageDefaults() {
   vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([]);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
   vi.spyOn(statusApi, "fetchRefinementStatus").mockResolvedValue({ configured: true });
-  // A copy with no refinement service: Evals has nothing to show.
+  // A configured service can refuse the eval list.
   vi.spyOn(refinementApi, "fetchEvals").mockRejectedValue(new DatasetRequestError("Not Found", 404));
 }
