@@ -3,5 +3,5 @@
   at: "2026-12-28T22:33:47.480852Z"
   kind: reread
   status: pass
-  method: "Read the guide paragraphs this note covers against the edited seed files and the code they cite: access.py SandboxUser, sources.py GITHUB_EVENTS, schedules.py _CATCHUP, profile_schemas.py ProfileWrite. The rest of the note was not re-read."
+  method: "Read the guide paragraphs this note covers against the edited seed files and profile_schemas.py ProfileWrite. access.py SandboxUser, sources.py GITHUB_EVENTS and schedules.py _CATCHUP were read in the companion hosted checkout at aafe8f47, since they are not in this repo. The rest of the note was not re-read."
   details: "STA-1798: guides say se installs from PyPI with the version pin only in the CLI guide; the Agent Control Plane guide states owner-only launch, GitHub triggers and the 10 minute schedule catch-up; Set up a workflow gains Trace your first run."

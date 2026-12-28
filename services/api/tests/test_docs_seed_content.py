@@ -926,7 +926,7 @@ def test_sandboxes_guide_says_who_launches_and_covers_github_and_catchup():
     """The released app lets only the platform owner launch, a GitHub trigger takes the
     four events, and a missed schedule run starts within 10 minutes."""
     who = _inline(_block("sandboxes", "sandboxes-who-launches")["content"])
-    assert "only the platform owner can launch a sandbox" in who
+    assert who == "On the released app, only the platform owner can launch a sandbox."
     github = _section("sandboxes", "sandboxes-trig-github")
     for event in ("PR opened", "Comment", "Issue labeled", "Push"):
         assert event in github, event
