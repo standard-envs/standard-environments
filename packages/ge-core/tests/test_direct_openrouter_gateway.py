@@ -688,3 +688,35 @@ def test_openrouter_parser_models_round_trip_through_stored_listing() -> None:
         )
         == parsed
     )
+
+
+@pytest.mark.parametrize(
+    "address",
+    ("64:ff9b::10.0.0.1", "::10.0.0.1", "fec0::1", "224.0.0.1"),
+)
+async def test_direct_openrouter_gateway_refuses_non_public_ipv6_and_multicast(
+    address: str,
+) -> None:
+    """NAT64, IPv4-compatible, site-local, and multicast answers are refused."""
+
+    class _FixedResolver:
+        """Resolver returning one fixed address for the SSRF boundary check."""
+
+        async def resolve(self, host: str) -> tuple[str, ...]:
+            """Return the test address without dialing DNS."""
+            assert host == "openrouter.example"
+            return (address,)
+
+    transport = _RecordingTransport(_OPENROUTER_FIXTURE.read_bytes())
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        transport=transport,
+        resolver=_FixedResolver(),
+        base_url="https://openrouter.example/api/v1",
+    )
+
+    catalog = await gateway.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+
+    assert catalog.freshness is CatalogFreshness.UNAVAILABLE
+    assert catalog.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    assert transport.calls == []

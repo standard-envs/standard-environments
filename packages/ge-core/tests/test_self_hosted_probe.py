@@ -596,11 +596,79 @@ def test_public_url_policy_refuses_unsafe_shapes(url: str) -> None:
 
 
 def test_public_url_policy_accepts_an_https_origin_with_a_path() -> None:
+    """Public HTTPS origins and public IPs pass; private and invalid ones fail."""
     assert validate_public_base_url(" https://models.example.com/v1/ ") == (
         "https://models.example.com/v1"
     )
     assert address_is_public("8.8.8.8") and not address_is_public("10.0.0.1")
     assert not address_is_public("not-an-ip")
+
+
+@pytest.mark.parametrize(
+    "address",
+    (
+        "64:ff9b::10.0.0.1",
+        "64:ff9b::127.0.0.1",
+        "64:ff9b::169.254.169.254",
+        "64:ff9b::8.8.8.8",
+        "64:ff9b:1::10.0.0.1",
+        "64:ff9b:1::8.8.8.8",
+        "::10.0.0.1",
+        "::127.0.0.1",
+        "::8.8.8.8",
+        "::ffff:0:10.0.0.1",
+        "::ffff:0:8.8.8.8",
+        "fec0::1",
+        "feff::1",
+        "5f00::1",
+        "4000::1",
+        "2606:4700::1111%eth0",
+        "::ffff:10.0.0.1",
+        "::ffff:127.0.0.1",
+        "::ffff:169.254.169.254",
+        "::ffff:224.0.0.1",
+        "2002:0a00:0001::1",
+        "2001:0000:4136:e378:8000:63bf:f5ff:fffe",
+    ),
+)
+def test_address_is_public_rejects_non_public_ipv6_ranges(address: str) -> None:
+    """NAT64, IPv4-compatible, SIIT, site-local, reserved, and scoped IPv6 fail."""
+    assert not address_is_public(address)
+
+
+@pytest.mark.parametrize(
+    "address",
+    (
+        "8.8.8.8",
+        "1.1.1.1",
+        "2606:4700::1111",
+        "2001:4860:4860::8888",
+        "::ffff:8.8.8.8",
+    ),
+)
+def test_address_is_public_accepts_global_unicast_and_public_v4_mapped(
+    address: str,
+) -> None:
+    """Global unicast IPv4/IPv6 and public IPv4-mapped IPv6 stay allowed."""
+    assert address_is_public(address)
+
+
+@pytest.mark.parametrize(
+    "url",
+    (
+        "https://[64:ff9b::10.0.0.1]",
+        "https://[64:ff9b:1::10.0.0.1]",
+        "https://[::10.0.0.1]",
+        "https://[::ffff:0:10.0.0.1]",
+        "https://[fec0::1]",
+    ),
+)
+def test_public_url_policy_refuses_nat64_ipv4_compatible_and_site_local_literals(
+    url: str,
+) -> None:
+    """Bracketed non-public IPv6 literals are rejected by the URL policy."""
+    with pytest.raises(ValueError, match="globally routable"):
+        validate_public_base_url(url)
 
 
 # -- judge certification --------------------------------------------------------

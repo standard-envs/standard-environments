@@ -358,3 +358,26 @@ def test_live_workflow_batches_have_a_bucket_of_their_own() -> None:
         == "p-workflow-traces"
     )
     assert StorageSettings(backend="local", **cloud).workflow_traces_bucket is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    (
+        "https://[64:ff9b::10.0.0.1]/api/v1",
+        "https://[::10.0.0.1]/api/v1",
+        "https://[fec0::1]/api/v1",
+        "https://224.0.0.1/api/v1",
+    ),
+)
+def test_openrouter_base_url_rejects_non_public_ipv6_and_multicast_literals(
+    url: str,
+) -> None:
+    """OpenRouter literal URL validation delegates to the shared public-IP rule."""
+    with pytest.raises(ValueError, match="globally routable"):
+        Settings(_env_file=None, openrouter_base_url=url)  # type: ignore[call-arg]
+
+
+def test_openrouter_base_url_accepts_global_unicast_ipv6_literal() -> None:
+    """A public global unicast IPv6 literal with an API path stays accepted."""
+    url = "https://[2606:4700::1111]/api/v1"
+    assert Settings(_env_file=None, openrouter_base_url=url).openrouter_base_url == url  # type: ignore[call-arg]

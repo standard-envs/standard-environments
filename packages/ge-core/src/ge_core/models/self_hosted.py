@@ -176,13 +176,33 @@ class PortRange:
         return range(self.first, self.last + 1)
 
 
+#: Non-public IPv6 prefixes rejected regardless of stdlib `is_global` gaps:
+#: NAT64 (RFC 6052/8215), IPv4-compatible, IPv4-translated SIIT, and site-local.
+_NON_PUBLIC_V6 = (
+    ipaddress.IPv6Network("64:ff9b::/96"),
+    ipaddress.IPv6Network("64:ff9b:1::/48"),
+    ipaddress.IPv6Network("::/96"),
+    ipaddress.IPv6Network("::ffff:0:0:0/96"),
+    ipaddress.IPv6Network("fec0::/10"),
+)
+
+
 def address_is_public(address: str) -> bool:
-    """Globally routable, and not loopback/private/link-local/multicast."""
+    """Globally routable unicast, rejecting private, multicast, reserved,
+    scoped, NAT64, IPv4-compatible, IPv4-translated, and site-local ranges."""
     try:
         parsed = ipaddress.ip_address(address)
     except ValueError:
         return False
-    return parsed.is_global and not parsed.is_multicast
+    if not parsed.is_global or parsed.is_multicast or parsed.is_reserved:
+        return False
+    return not (
+        isinstance(parsed, ipaddress.IPv6Address)
+        and (
+            parsed.scope_id is not None
+            or any(parsed in network for network in _NON_PUBLIC_V6)
+        )
+    )
 
 
 def validate_public_base_url(value: str) -> str:

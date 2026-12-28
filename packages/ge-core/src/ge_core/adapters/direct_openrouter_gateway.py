@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import json
 import logging
 import math
@@ -43,6 +42,7 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
 )
+from ge_core.models.self_hosted import address_is_public
 from ge_core.ports.meter import SpendCeiling, SpendRefused
 from ge_core.ports.model_gateway import (
     MODEL_LIST_REFRESH_SECONDS,
@@ -771,7 +771,7 @@ class DirectOpenRouterGateway(ModelGateway):
             async with asyncio.timeout(5):
                 addresses = await self._resolver.resolve(parsed.hostname)
                 if not addresses or any(
-                    not ipaddress.ip_address(address).is_global for address in addresses
+                    not address_is_public(address) for address in addresses
                 ):
                     raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
                 async with self._slots:

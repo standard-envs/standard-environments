@@ -494,6 +494,23 @@ async def test_probe_target_handles_classified_synthetic_inputs(monkeypatch, cas
         get.assert_not_awaited()
 
 
+@pytest.mark.parametrize("address", ("64:ff9b::10.0.0.1", "::10.0.0.1", "fec0::1"))
+async def test_probe_target_refuses_non_public_ipv6_answers(
+    monkeypatch, address: str
+) -> None:
+    """Public-URL probes refuse NAT64, IPv4-compatible, and site-local DNS answers."""
+    resolver = SimpleNamespace(resolve=AsyncMock(return_value=[address]))
+    store = MemoryStore()
+    ref = await store.put(SYNTHETIC_KEY)
+    get = AsyncMock(wraps=store.get)
+    monkeypatch.setattr(store, "get", get)
+    actual = await endpoints.probe_target_for_url(
+        URL, EndpointAccess.PUBLIC_URL, ref, store, resolver
+    )
+    assert actual is Reason.PROVIDER_UNAVAILABLE
+    get.assert_not_awaited()
+
+
 @pytest.mark.parametrize(
     "case", ["target-refusal", "target-timeout", "probe-timeout", "success"]
 )

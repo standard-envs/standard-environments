@@ -1,0 +1,112 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:41.852826Z"
+  kind: reread
+  status: pass
+  method: "Read edited line 416, TM-09 (line 453), lines 632-635, and lines 1090-1102 against self_hosted.py:179-235, workflow_databases.py:493-501, endpoints.py:861-866, api_proxy.py:91-99, direct_openrouter_gateway.py:772-776, and config.py:988-1015; rest of note not re-read."
+  details: "Documented hardened address_is_public IPv6 SSRF exclusions and shared ge_core/API callers (STA-1784)."
+- note: "okf/adrs/adr-0006-self-hosted-endpoints-via-platform-relay.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:43.719169Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1-162 in full against packages/ge-core/src/ge_core/models/self_hosted.py:179-235; public-URL SSRF decision unchanged."
+  details: "Hardened address_is_public in self_hosted.py against NAT64, IPv4-compatible, SIIT, site-local, reserved, and scoped IPv6 (STA-1784)."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:46.395272Z"
+  kind: reread
+  status: pass
+  method: "Read lines 75-105 and 190-260 against self_hosted.py:179-235 and endpoints.py:861-866; rest of note not re-read."
+  details: "Verified public URL create and refresh resolution match hardened address_is_public (STA-1784)."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:48.232730Z"
+  kind: reread
+  status: pass
+  method: "Read decision 17 lines 465-510 against workflow_databases.py:493-501 and self_hosted.py:179-205; rest of note not re-read."
+  details: "Removed duplicate _NAT64 check in workflow_databases.py now owned by address_is_public (STA-1784)."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/architectures/run-submission.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/research/local-model-server-facts.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
+- note: "okf/architectures/trace-data.md"
+  by: "agent3/sta-1784-address-is-public-ipv6"
+  at: "2026-12-28T19:24:50.517120Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for openrouter_base_url, address_is_public, validate_public_base_url, is_global, nat64, 64:ff9b, fec0, site-local, ipv4-compatible, globally routable, and ssrf (0 matches); notes not otherwise re-read."
+  details: "Impacted via shared source files (config.py, direct_openrouter_gateway.py, workflow_databases.py, test_self_hosted_probe.py); no claims touched by STA-1784."
