@@ -239,8 +239,8 @@ says what the builder's `task_times` reports and lists every run it leaves out o
 Its opening sentence (STA-89) says opening the chat starts the agent, and that the agent
 does not start when the builder is off, when its credential is no longer available, or
 when the conversation owner or credential owner is inactive, which the page shows.
-Its Evals section (`tasks-evals`, STA-1394) shows only where the refinement service is turned
-on. It covers what a row and each status say, what an eval's page shows while it runs, what a
+Its Evals section (`tasks-evals`, STA-1394) explains the service-off message, access refusal and
+status Retry (STA-1774). It covers what a row and each status say, what an eval's page shows while it runs, what a
 gate round shows and what each score is (STA-1397), and who may cancel an eval and what Cancel
 does. STA-1397 also says what a round's reasons and a draft's missing setup are, what Files shows
 and cuts, and what Accept, Take and Drop do, cost and read afterwards. STA-1659 covers
@@ -248,6 +248,7 @@ the confirmed GitHub repository ID, Retry and earlier pull requests.
 Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) documents the visible list and per-card plan counts,
 the `Goal:` label (STA-1726), card fields, plan links and Back to the list (STA-1672), live refresh and Retry, and the list API's batch shape, workflow visibility,
 shared card fields, and empty, unconfigured and failed responses.
+STA-1774 adds the service-off message, access refusal, Retry and the service-address status read.
 It also documents the round detail API and when it returns the original repository, folder and commit.
 Its Custom refinements subsection (`tasks-agent-traces-custom`, STA-1403, updated in STA-1753) says who can start
 a refinement from the workflow header, when the Custom refinements card appears (only when rows exist, loading, or on error), what to fill in and what keeps Start off, what starting one is charged
@@ -320,7 +321,9 @@ ordering for matched newest ended runs and service-only lanes while preserving a
 open, reopened, app-only and unmatched runs, and `Hide the lanes that are off`
 (available when a lane is off or checked; off lanes with open runs, imports, unfinished rounds,
 or plans held by or used in an unfinished master stay visible), uploaded trace groups kept visible
-while lanes load or fail, each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
+while lanes load or fail. STA-1774 adds the hide count, status marks and legend, the `Own settings:`
+label, and suppression of the broader lane status for a matching unpublished round. It covers
+each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
 `Show more` and `End run` for open owned runs, the compact run row and its `Usage` disclosure,
 each run's status (ordered precedence and
 `Not published` in `tasks-agent-traces-workflow-page-status-p`), steps and grade counts, and

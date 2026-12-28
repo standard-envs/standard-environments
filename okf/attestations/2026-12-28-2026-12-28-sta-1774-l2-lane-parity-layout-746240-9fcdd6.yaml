@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1774"
+  at: "2026-12-28T19:06:19.810284Z"
+  kind: reread
+  status: pass
+  method: "Read the Evaluations guide status and workflow-page paragraphs against tasks.json, refinement availability, workflow lane row and controls; unrelated sections were not rechecked."
+  details: "Align the guide inventory with service-off messaging and the lane presentation."
