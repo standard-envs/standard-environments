@@ -1,0 +1,152 @@
+[
+  {
+    "slug": "quickstart",
+    "title": "Quickstart: Install, Connect, and Run Your First Evaluation",
+    "description": "Install the standardenvs CLI, connect your account with an API key and model credential, and launch your first agent evaluation."
+  },
+  {
+    "slug": "getting-started",
+    "title": "Getting Started with Standard Environments",
+    "description": "Core concepts, account roles, sign-in flow, and how Standard Environments runs AI agents in Harbor containers and grades repeatable tasks."
+  },
+  {
+    "slug": "tasks",
+    "title": "Evaluations: Private Benchmarks, Tasks, and Agent Workflows",
+    "description": "Manage the benchmarks you build, forked evaluations, tasks you author, uploaded agent traces, workflow runs, and refinement loops."
+  },
+  {
+    "slug": "task-format",
+    "title": "Harbor Task Format Reference",
+    "description": "Directory structure, task.toml schema, container environment settings, GPU and resource fields, live logs, and launcher declarations."
+  },
+  {
+    "slug": "grading",
+    "title": "Grading Evaluations: Programmatic Checks and LLM Judges",
+    "description": "Write graders in tests/ that turn agent outputs into 0 to 1 rewards using programmatic checks, RewardKit rubrics, and judged criteria."
+  },
+  {
+    "slug": "workbench",
+    "title": "Task Workbench: Inspect, Edit, and Run Evaluations",
+    "description": "Inspect one evaluation alongside its run history, live logs, criteria, outputs, and Harbor checks directly in the workbench."
+  },
+  {
+    "slug": "custom-benchmarks",
+    "title": "Custom Benchmarks: Build, Share, and Compare Suites",
+    "description": "Create ordered lists of evaluations, configure model groups and teams, share or publish suites, and export training data."
+  },
+  {
+    "slug": "import-from-github",
+    "title": "Import Evaluations and Launchers from GitHub",
+    "description": "Import committed tasks, benchmarks, and start.sh launcher packages from connected GitHub repositories with versioned revisions."
+  },
+  {
+    "slug": "validate-and-push",
+    "title": "Validate and Push Evaluations with the CLI",
+    "description": "Validate Harbor tasks locally with se push, verify grading and secret scanning rules, review start sheets, and upload to Evaluations."
+  },
+  {
+    "slug": "workflow-setup",
+    "title": "Set Up a Live Workflow for Agent Tracing",
+    "description": "Connect Claude Code, Codex, Antigravity, Pi, or Grok to record live agent runs, send run-ended events, and feed workflow refinement."
+  },
+  {
+    "slug": "upload-requirements",
+    "title": "Task Upload Requirements and Preflight Checks",
+    "description": "Exact file requirements, service limits, team configs, archive rules, and preflight checks enforced before uploading a task folder."
+  },
+  {
+    "slug": "harnesses",
+    "title": "Agent Harnesses: Browse, Author, and Publish",
+    "description": "Browse supported AI coding agent harnesses, inspect source code, and initialize, validate, and publish custom harness packages."
+  },
+  {
+    "slug": "mcp-catalog",
+    "title": "MCP Server Catalog for Evaluation Containers",
+    "description": "Browse vendored Model Context Protocol servers, inspect files and tool definitions, and declare [[environment.mcp_servers]] in tasks."
+  },
+  {
+    "slug": "benchmarks",
+    "title": "Public Benchmarks Catalog and Leaderboards",
+    "description": "Explore published evaluation suites, standard and model-group leaderboards, task grades, forks, and benchmark campaigns."
+  },
+  {
+    "slug": "runs",
+    "title": "Runs: Individual Attempts, Run Groups, and Logs",
+    "description": "Track running and completed benchmark runs, inspect comparison verdicts, view execution logs, and understand leaderboard eligibility."
+  },
+  {
+    "slug": "run-setup",
+    "title": "Run Setup: Agents, Judges, Execution Lanes, and Costs",
+    "description": "Configure agent harnesses, model credentials, harness options, judges, Local Docker or GCP Batch lanes, and see who pays for each run."
+  },
+  {
+    "slug": "read-a-trial",
+    "title": "Read a Trial: Transcripts, Grades, Teams, and Traces",
+    "description": "Inspect a single trial attempt including its transcript, verifier rewards, team seats, retained trace files, and failure reasons."
+  },
+  {
+    "slug": "retry-and-rerun",
+    "title": "Retry and Rerun Evaluations or Grading",
+    "description": "Rerun failed agents, regrade retained trial outputs without re-running the agent, and understand replacement limits and credit checks."
+  },
+  {
+    "slug": "analyze",
+    "title": "Analyze: Benchmark Metrics, Sectors, and SE Analyze",
+    "description": "Compare run groups with statistical frontier charts, sector breakdowns, failure classifications, CSV exports, and SE Analyze reports."
+  },
+  {
+    "slug": "campaigns",
+    "title": "Benchmark Campaigns: Shared Pledges and Standings",
+    "description": "Collaborate on completing a public benchmark on one shared setup by pledging evaluations and following live campaign standings."
+  },
+  {
+    "slug": "review",
+    "title": "Human Review for Agent Outputs",
+    "description": "Compare and score agent outputs manually when programmatic graders cannot capture quality, such as writing or document edits."
+  },
+  {
+    "slug": "credentials",
+    "title": "Settings Overview: Profile, Credentials, Keys, and Plugins",
+    "description": "Navigate account settings for profile identity, model provider credentials, CLI API keys, GitHub repositories, task orgs, and plugins."
+  },
+  {
+    "slug": "settings-credentials",
+    "title": "Model Credentials, CLI Sign-Ins, and Self-Hosted Servers",
+    "description": "Store provider API keys, dedicated Codex or Grok sign-ins, CLI API proxies, and self-hosted model servers to fund model calls."
+  },
+  {
+    "slug": "settings-api-keys",
+    "title": "API Keys: CLI Authentication and Gateway Model Calls",
+    "description": "Create and revoke personal API keys for se auth, call models through the gateway over OpenAI or Anthropic protocols, and manage records."
+  },
+  {
+    "slug": "settings-repositories",
+    "title": "Connected GitHub Repositories",
+    "description": "Connect GitHub repositories through the GitHub App to import benchmarks, sync prompt edits via pull requests, and link workflow targets."
+  },
+  {
+    "slug": "settings-organizations",
+    "title": "Task Organizations and Publishing Namespaces",
+    "description": "Manage task org namespaces (org/name) that control who can publish and version evaluations under a shared organization."
+  },
+  {
+    "slug": "settings-plugins",
+    "title": "In-App Plugins: SE Analyze, Task QA, and Refinement",
+    "description": "Configure built-in plugins including SE Analyze, Task QA, Benchmark Builder, Skill Refinement, Workflow Refinement, and Eval Creator."
+  },
+  {
+    "slug": "cli",
+    "title": "CLI Reference (se / standardenvs)",
+    "description": "Install standardenvs and use se commands for authentication, pushing tasks, running benchmarks, live workflow tracing, and sandboxes."
+  },
+  {
+    "slug": "sandboxes",
+    "title": "Agent Control Plane: Sandboxes, Schedules, and Triggers",
+    "description": "Launch, attach, snapshot, schedule, and trigger hosted agent sandboxes over CLI, browser terminal, SSH, webhooks, GitHub, and Linear."
+  },
+  {
+    "slug": "billing",
+    "title": "Billing, Prepaid Credit, Usage, and Compute Charges",
+    "description": "How platform compute, outbound data, and model calls are billed separately across Personal and shared organizations with Stripe top-ups."
+  }
+]

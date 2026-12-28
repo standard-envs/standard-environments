@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import { Info, Lightbulb, MessageSquare, OctagonAlert, TriangleAlert, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { DocsBlock, DocsInline } from "@/data/docs-client";
+import type { DocsBlock, DocsInline } from "@/lib/docs-block-types";
 import { API_BASE_URL } from "@/lib/api-base";
 import { DocsCode, DocsCodeTabs, docsCodeLabel } from "./docs-code";
 import { DocsDiagram } from "./docs-diagram";

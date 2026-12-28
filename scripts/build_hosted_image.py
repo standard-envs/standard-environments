@@ -640,6 +640,25 @@ def _run_assemble_web_zero(
     )
 
 
+def _web_docs_inputs() -> tuple[str, ...]:
+    """Direct guide JSON files under docs_seed/, excluding docs_seed/media/."""
+    listed = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(REPO_ROOT),
+            "ls-tree",
+            "--name-only",
+            "HEAD",
+            "services/api/src/ge_api/docs_seed/",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.splitlines()
+    return tuple(sorted(path for path in listed if path.endswith(".json")))
+
+
 def _stage_web(
     context: Path,
     *,
@@ -648,7 +667,7 @@ def _stage_web(
 ) -> None:
     """The Next app, shared display sources and JSON, and pinned Node installer."""
     if hosted is None:
-        _archive(context, *_WEB_INPUTS)
+        _archive(context, *_WEB_INPUTS, *_web_docs_inputs())
         return
     core_sha = (
         source_commit
@@ -669,6 +688,8 @@ _WEB_INPUTS = (
     "packages/ge-cli-core/src/ge_cli_core/sensitive-key-policy.json",
     "packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json",
     "packages/plugins/run-analysis/tests/fixtures",
+    "services/api/src/ge_api/docs_seed.json",
+    "services/api/src/ge_api/docs_public.json",
     ".nvmrc",
     "images/web/fetch_node.py",
     "images/web/node-releases.json",
@@ -808,6 +829,7 @@ IMAGES: dict[str, HostedImage] = {
         build_args=("NEXT_PUBLIC_GE_ZERO_URL",),
         inputs=_WEB_INPUTS,
         apt_packages=("ca-certificates",),
+        extra_inputs=_web_docs_inputs,
         combined=True,
     ),
     "zero": HostedImage(

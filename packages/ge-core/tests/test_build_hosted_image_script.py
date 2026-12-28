@@ -2739,3 +2739,63 @@ def test_the_last_stage_names_its_base_and_fetched_packages_past_from_flags(
     base, fetched = mod.final_stage(dockerfile)
 
     assert (base, fetched) == ("alpine:3.23", ["ca-certificates-bundle", "musl"])
+
+
+def test_web_image_stages_only_guide_json_files_and_excludes_media(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Web image inputs and Dockerfile carry guide JSON but never docs_seed/media/."""
+    mod = _load()
+    assert "services/api/src/ge_api/docs_seed.json" in mod._WEB_INPUTS
+    assert "services/api/src/ge_api/docs_public.json" in mod._WEB_INPUTS
+    docs_inputs = mod._web_docs_inputs()
+    assert docs_inputs
+    assert all(
+        path.startswith("services/api/src/ge_api/docs_seed/")
+        and path.endswith(".json")
+        and "/media/" not in path
+        for path in docs_inputs
+    )
+    assert "services/api/src/ge_api/docs_seed/quickstart.json" in docs_inputs
+    assert "services/api/src/ge_api/docs_seed/billing.json" in docs_inputs
+    assert not any("media" in path for path in (*mod._WEB_INPUTS, *docs_inputs))
+
+    dockerfile = (SCRIPTS.parent / "images" / "web" / "Dockerfile").read_text()
+    expected_copies = (
+        "COPY services/api/src/ge_api/docs_seed.json /repo/services/api/src/ge_api/",
+        "COPY services/api/src/ge_api/docs_public.json /repo/services/api/src/ge_api/",
+        "COPY services/api/src/ge_api/docs_seed/*.json "
+        "/repo/services/api/src/ge_api/docs_seed/",
+        "COPY --from=build --chown=node:node "
+        "/repo/services/api/src/ge_api/docs_public.json ./services/api/src/ge_api/",
+    )
+    for line in expected_copies:
+        assert line in dockerfile, line
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for rel in (
+        "web/package.json",
+        "services/zero/src/schema.ts",
+        "packages/ge-cli-core/src/ge_cli_core/sensitive-key-policy.json",
+        "packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json",
+        "packages/plugins/run-analysis/tests/fixtures/x.json",
+        "services/api/src/ge_api/docs_seed.json",
+        "services/api/src/ge_api/docs_public.json",
+        "services/api/src/ge_api/docs_seed/quickstart.json",
+        "services/api/src/ge_api/docs_seed/media/clip.mp4",
+        ".nvmrc",
+        "images/web/fetch_node.py",
+        "images/web/node-releases.json",
+        "images/web/reuse-port.cjs",
+    ):
+        _commit(repo, rel, "{}\n")
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+    context = tmp_path / "web-context"
+    context.mkdir()
+    mod._stage_web(context)
+    assert (context / "services/api/src/ge_api/docs_seed.json").is_file()
+    assert (context / "services/api/src/ge_api/docs_public.json").is_file()
+    assert (context / "services/api/src/ge_api/docs_seed/quickstart.json").is_file()
+    assert not (context / "services/api/src/ge_api/docs_seed/media").exists()

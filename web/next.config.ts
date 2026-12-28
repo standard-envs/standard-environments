@@ -11,6 +11,23 @@ const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_GE_AUTH_BACKEND: process.env.GE_IDENTITY__BACKEND ?? "dev_header" },
   // The hosted image runs `server.js` from a self-contained tree; local stays on `next start`.
   output: process.env.GE_WEB_STANDALONE === "1" ? "standalone" : undefined,
+  // Public SSR docs read checked-in guide manifests and direct JSON files at request time.
+  outputFileTracingIncludes: {
+    "/docs": [
+      "../services/api/src/ge_api/docs_seed.json",
+      "../services/api/src/ge_api/docs_public.json",
+      "../services/api/src/ge_api/docs_seed/*.json",
+    ],
+    "/docs/[slug]": [
+      "../services/api/src/ge_api/docs_seed.json",
+      "../services/api/src/ge_api/docs_public.json",
+      "../services/api/src/ge_api/docs_seed/*.json",
+    ],
+  },
+  outputFileTracingExcludes: {
+    "/docs": ["../services/api/src/ge_api/docs_seed/media/**"],
+    "/docs/[slug]": ["../services/api/src/ge_api/docs_seed/media/**"],
+  },
   // Credential key policy is shared with ge-cli-core rather than duplicated in
   // the browser bundle. Make the monorepo the explicit Turbopack boundary so
   // that package-owned source remains resolvable in production builds.

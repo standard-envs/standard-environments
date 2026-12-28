@@ -415,6 +415,14 @@ describe("documentation contributions", /** Group documentation contributions ch
     expect(screen.getByText("Never published")).toBeVisible();
     await screen.findByText("No unresolved comments.");
   });
+
+  it("links Read published in the feedback queue to the in-app reader instead of the public /docs route", /** Keep operator comment inspection inside the authenticated reader. */ async () => {
+    state.request.mockImplementation(/** Return one unresolved comment on the published guide. */ async (path: string) => (
+      path.startsWith("/comments") ? { items: [comment()], total: 1, offset: 0, limit: 30 } : { items: [], total: 0, offset: 0, limit: 30 }
+    ));
+    mount(<DocsFeedbackQueue pages={[summary()]} publishedPages={[summary()]} />);
+    expect(await screen.findByRole("link", { name: "Read published" })).toHaveAttribute("href", "/benchmarks?docs=guide&docsBlock=removed");
+  });
 });
 
 it("drops cached private proposals when the same viewer loses operator access", /** Drops cached private proposals when the same viewer loses operator access. */ async () => {
