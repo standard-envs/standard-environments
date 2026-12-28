@@ -37,7 +37,7 @@ from ge_core.gcp_batch.testing import Harness
 from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.live import vm
 from ge_core.live_relay import LiveRelayReader
-from ge_core.ports.runner import JobSpec, RunStatus
+from ge_core.ports.runner import RunStatus
 
 CONTAINER = "a" * 64
 #: `create` keeps its argv; `start` does what a launcher does in the created folder.
@@ -89,9 +89,6 @@ async def _phase(
     secret: SecretPayload | None = None,
     task_toml: str = 'schema_version = "1.4"\n',
     members: dict[str, dict[str, str | None]] | None = None,
-    launcher_inputs: dict[str, Any] | None = None,
-    launcher_files: dict[str, str] | None = None,
-    replay: bool = False,
     verifier: dict[str, bool] | None = None,
     gateway_seats: dict[str, Any] | None = None,
 ) -> tuple[PhaseManifest, PhaseDone, list[str]]:
@@ -107,7 +104,7 @@ async def _phase(
             "team/launcher/start.sh": "#!/bin/sh\n",
             "team/launcher/task/.env.example": "SECRET=\n",
         }
-    for name, text in (files | (launcher_files or {})).items():
+    for name, text in files.items():
         (view / name).parent.mkdir(parents=True, exist_ok=True)
         (view / name).write_text(text)
         (view / name).chmod(0o644)
@@ -134,35 +131,6 @@ async def _phase(
         tree_cas=location,
         images={"unapproved:1": "registry.example/unapproved@sha256:" + "b" * 64},
     )
-    if launcher_files:
-        runner = Harness(tmp_path).runner
-        config = manifest.harbor_job_config
-        if launcher_inputs:
-            declaration = launcher_inputs["declaration"]
-            launcher_inputs = (
-                {"task_id": declaration["task_id"]}
-                | launcher_inputs
-                | {"declaration": {"archive_digest": digest} | declaration}
-            )
-            config["start_sh"]["launcher_inputs"] = launcher_inputs
-        spec = JobSpec(
-            job_id=manifest.job_id, harbor_job_config=config, environment="gcpbatch"
-        )
-        if replay:
-            spec = JobSpec.model_validate_json(spec.model_dump_json())
-        agent = runner._agent_config(spec, [digest])
-        manifest = runner._phase_manifest(spec, phase, agent, [digest], {})
-        grader = runner._phase_manifest(
-            spec, BatchPhase.GRADER, runner._grader_config(agent), [digest], {}
-        )
-        assert "launcher_inputs" not in grader.model_dump_json()
-        assert "start_sh" not in grader.harbor_job_config
-        if launcher_inputs:
-            assert (
-                spec.harbor_job_config["start_sh"]["launcher_inputs"] == launcher_inputs
-            )
-        else:
-            assert "launcher_inputs" not in manifest.model_dump_json()
     await named.write(
         manifest_object(manifest.job_id, phase), manifest.model_dump_json().encode()
     )

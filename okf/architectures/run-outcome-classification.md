@@ -778,8 +778,7 @@ Rules that keep it honest:
   retained metrics. The agent trial's `lock.json` task digest is read only to check,
   for a source-only regrade, that it matches the source job's task digest (or, when
   `harbor_job_config["start_sh"]` is not `None`, the expected digest rebuilt from its
-  pinned archive, frozen `start_sh.members` and any saved `start_sh.launcher_inputs`
-  by `expected_source_task_digest`, verified
+  pinned archive and frozen `start_sh.members` by `expected_source_task_digest`, verified
   against a fresh DB read of the source's task and copy inputs under lock and on
   post-commit recheck, STA-1727); `Trial.task_digest` keeps the grader lock's digest,
   which may differ (#2563). A failed grader phase stays
