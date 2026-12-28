@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0110: The app keeps Loop settings until the refinement service is there"
-description: "A workflow's owner can save Loop settings before the app has a refinement service address. The app keeps them in workflow_staged_settings and hands them to the service, in order, on the owner's first settings read once it has one, or first press that saves a setting or starts work."
+description: "A workflow's owner can save Loop settings before the app has a refinement service address. The app keeps them in workflow_staged_settings and hands them to the service, in order, once it has one: when the owner opens the Loop settings, saves one, or presses a button that starts work."
 resource: "services/api/src/ge_api/services/workflow_staged_settings.py"
 tags:
   - adr
@@ -56,56 +56,79 @@ service address kept their routes closed.
    takes a signed-in browser, so an API key gets 403. Anyone else gets 404. A save for a lane that
    is being deleted gets 409. Once the app has a service address a value gets 409 too, so there is
    one place to save. Clearing still works, or a setting the service never takes could not be
-   removed.
+   removed. A setting that a handoff is sending can be neither saved nor cleared (409).
 3. **The app's own routes need no service.** Target, Database, credential choices and staged
    settings answer with or without an address. `GET /trace-folders/{id}` has the repository links in
    `repository_links` either way. Its `refinement` stays null without an address, which pages read
    as "off".
 4. **The handoff.** With an address, three things first send the workflow's staged settings through the
-   service's own `POST settings/{name}`: the owner's settings read, a press that saves a setting, and
-   a press that can start work (`_starts_work`). The workflow's go before its lanes', and `cli`,
-   `model` and `effort` go last in each, in that order, because the service records the CLI in force
-   with a model. A read with an API key sends nothing, since no key may press a button. Any other
-   press through `_owner_press` (turning a lane off, marking a run, the model list, a plan's text or
-   comments) sends nothing either, so a staged setting can never keep a lane on. Lanes start off at
-   the service, so none can start a round before a press that hands over. The presses of an eval do
-   not go through `_owner_press`. An eval needs a round, which only comes after one.
-5. **What the service answers decides each row.** One it takes is deleted. One it refuses (404, 409
-   or 422) stays, and the settings read lists it in `staged_left` with the service's sentence. After
-   a lane's refused `cli` or `model`, that lane's later agent settings wait. After the workflow's,
-   every lane's wait too, since a lane can run on the workflow's CLI. Those are listed with no
-   reason. With no answer every row stays, and the read or press answers 503. Sending a value twice
-   is harmless.
-6. **A refused setting holds back new work.** Until the owner saves or clears it, a press that can
+   service's own `POST settings/{name}`: `POST /refinement/workflows/{id}/staged-settings/handoff`,
+   for the owner's page to call when it opens with something staged, a press that saves a setting,
+   and a press that can start work (`_starts_work`). All three need the owner's signed-in browser. The
+   workflow's go before its lanes', and `cli`, `model` and `effort` go last in each, in that order,
+   because the service records the CLI in force with a model. Any other press through `_owner_press`
+   (turning a lane off, marking a run, the model list, a plan's text or comments) sends nothing, so a
+   staged setting can never keep a lane on. Lanes start off at the service, so none can start a round
+   before a press that hands over. The presses of an eval do not go through `_owner_press`. An eval
+   needs a round, which only comes after one.
+5. **A read sends nothing.** `GET /refinement/workflows/{id}/settings` gives the owner what is still
+   staged in `staged_left`, with the reason of each refused one, and changes nothing. The browser's
+   bridge to the API checks where a request comes from only when it is not a `GET` or `HEAD`, so a
+   handoff in a read could be set off by a link on another site, and a staged `group` or
+   `master_start` can start paid work.
+6. **What the service answers decides each row.** One it takes is deleted. One it refuses (404, 409
+   or 422) stays with the service's sentence as its `reason`. After a lane's refused `cli` or `model`,
+   that lane's later agent settings wait. After the workflow's, every lane's wait too, since a lane
+   can run on the workflow's CLI. Those stay with no reason. When the service gives no answer to one,
+   the handoff stops and the request answers 503. That row and those after it stay for the next
+   handoff. It may have landed, and sending a value twice is harmless. Every handoff that had rows
+   ends with one notice, that one included, which names the rounds the service said had changed.
+   A page must not hand over because of such a notice, or a service that keeps failing would be asked
+   without end.
+7. **A refused setting holds back new work.** Until the owner saves or clears it, a press that can
    start work answers 422 with the service's sentence, whichever lane the setting is for, so no
    round runs, and is paid for, on settings its owner did not choose. A press on a round names no
    lane, so the rule is one for the whole workflow. A refused setting never holds back a save, one of
-   `group` or `master_start` included, since the save may be what puts it right. The owner's own save of that
-   setting deletes the old row in the transaction that is open while the service answers. If the
-   service refuses the save, or the save could not be sent, the old row stays. If it was sent and got
-   no answer the row goes, since the save may have landed. So the old value can never overwrite the
-   newer one.
-7. **The rows are locked while they are sent.** The handoff reads them `FOR UPDATE` in a transaction
-   of its own, after the press has released the workflow's lock, and commits when all are answered.
+   `group` or `master_start` included, since the save may be what puts it right.
+8. **A handoff claims its rows and holds no connection.** One short transaction locks the workflow,
+   puts a `claim_id` and a `claim_until` 10 minutes ahead on each row, and commits. The calls follow,
+   with no lock and no database connection. A second short transaction deletes the rows that were
+   taken, stores the reasons and releases the rest, and does so too when a call got no answer. It
+   changes only rows that still have its `claim_id`. Once the 10 minutes are over the handoff sends
+   nothing more, so a handoff whose process died holds its rows no longer than that.
+9. **Nobody waits for a claim.** While one is active, another handoff, a save of a setting and a press
+   that can start work answer 409, "Saved settings are being sent to Refinement. Try again in a
+   moment." Every other press works as usual, turning a lane off included.
+10. **The owner's own save replaces a refused row.** The save's handoff sends the old value once more.
+    If it is not taken, its row stays claimed while the new value is sent. The row is then deleted, or
+    released if the service refused the new value or the call could not be sent. If the call was sent
+    and got no answer the row is deleted, since the save may have landed. So no other tab can put the
+    old value back over the new one in that time.
+11. **Deleting a lane does not wait either.** It deletes the lane's staged rows and queues the lane's
+    removal at the service. A handoff that is open may still send one of them. The service is asked to
+    remove the lane an hour or more after it was asked to stop it (`LAST_TOKEN`), and by then the
+    handoff's claim is over.
 
-## Why the lock is held over the calls
+## Why a claim
 
-`_owner_press` otherwise holds no database connection while the service answers. Without the lock,
-one request could read a staged model, a second could hand it over and then save a newer one, and the
-first request's late call would put the old one back.
+`_owner_press` holds no database connection while the service answers. Without a claim, one request
+could read a staged model, a second could hand it over and then save a newer one, and the first
+request's late call would put the old one back.
 
-What it costs:
+The first version of this change held the rows `FOR UPDATE` over the calls instead. Review of the
+pull request found two faults in that. Each waiting request kept one of the process's 15 pooled
+connections, so one workflow with a refused setting and 15 open requests could stop every other
+request. And saving `group` can make the service ask the app to admit a job, which locks the
+workflow's row: a staged clear or a lane delete that held that row while it waited for the handoff
+made the two wait for each other.
 
-- A handoff keeps one of the process's pooled connections until the service has answered for every
-  row. Each other settings read, and each press that hands over, waits with a connection of its own.
-- An owner's save of a refused setting keeps its connection too, until the service has answered.
-- Deleting a lane during a handoff waits for it, while holding the workflow's lock. Runs of that
-  workflow cannot start until both are done.
-- Saving `group` or `master_start` can wake a machine, and such a call has no 10-second limit. The
-  service's own request timeout ends it.
+What a claim costs:
 
-A workflow normally pays this once. It pays again only while a refused row is left, and then for the
-rows that are left.
+- A press can answer 409 because of the owner's own other tab, and has to be repeated.
+- After a crash in the middle of a handoff, the workflow's saves and presses that start work answer
+  409 for up to 10 minutes.
+- Saving `group` or `master_start` can wake a machine, and such a call has no 10-second limit. If one
+  call outlasts the claim, another handoff can start beside it, and that one call can still land late.
 
 ## Alternatives considered
 
@@ -113,8 +136,9 @@ rows that are left.
   principal's yes to TM-40, and the principal asked to set things up before that.
 - **Keep drafts in the browser.** They would be missing on another device and never reach the
   service.
-- **Send the rows with no lock,** and delete each one only if it is unchanged. The rows do not change
+- **Send the rows with no claim,** and delete each one only if it is unchanged. The rows do not change
   during a handoff, so this does not stop the late call described above.
+- **Hold the rows locked over the calls.** See "Why a claim".
 
 ## Consequences
 

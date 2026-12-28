@@ -16,7 +16,6 @@ from fastapi import (
     HTTPException,
     Path,
     Query,
-    Request,
     Response,
     status,
 )
@@ -39,7 +38,6 @@ from ge_api.deps import (
     OptionalGithub,
     Refinement,
     SessionUser,
-    presented_api_key,
     require_refinement,
 )
 from ge_api.services.data_removals import (
@@ -95,13 +93,16 @@ from ge_api.services.workflow_events import (
 )
 from ge_api.services.workflow_repositories import GithubRepositoryId
 from ge_api.services.workflow_staged_settings import (
+    Handoff,
     Heard,
-    StagedLeft,
+    StagedHandoffRead,
     StagedSettingsRead,
     StagedSettingWrite,
-    clear_staged_setting,
+    forget_replaced,
     hand_over,
+    read_staged_left,
     read_staged_settings,
+    release_replaced,
     save_staged_setting,
 )
 from ge_core.models.credential import CredentialShapeRejected
@@ -604,7 +605,6 @@ async def get_refinement_round(
     summary="The refinement settings of one workflow and one of its lanes",
 )
 async def get_refinement_settings(
-    request: Request,
     workflow_id: UUID,
     workflow: OneWorkflow,
     principal: CurrentUser,
@@ -613,21 +613,12 @@ async def get_refinement_settings(
     lane: Annotated[Lane, Query()] = "",
 ) -> dict[str, Any]:
     """The service's settings records, *lane*'s after the workflow's. Only the owner is
-    sent the models to choose from, and `staged_left`: what the service did not take."""
+    sent the models to choose from, and `staged_left`: what it has not taken yet."""
     if lane:
         deleting = await has_blocking_lane_removal(session, workflow_id, (lane,))
         await session.commit()
         if deleting:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Lane not found")
-    # A handoff presses the settings' buttons, which no API key may (`_owner_press`).
-    hands_over = (
-        principal.user_id == workflow.owner_id and presented_api_key(request) is None
-    )
-    left = (
-        await _hand_over_staged(session, refinement, principal.user_id, workflow_id)
-        if hands_over
-        else []
-    )
     document = await refinement.read(
         principal.user_id,
         workflow,
@@ -638,7 +629,8 @@ async def get_refinement_settings(
         for setting in document.get("settings", []):
             for choice in setting.get("choices") or []:
                 choice.pop("models", None)
-    if left:
+    # A read hands nothing over: another site can make a browser send one (ADR-0110).
+    elif left := await read_staged_left(session, workflow_id):
         document["staged_left"] = [one.model_dump() for one in left]
     return document
 
@@ -708,6 +700,7 @@ GatewayAvailable = Annotated[bool, Depends(_gateway_available)]
 
 @app_owned_router.get(
     "/workflows/{workflow_id}/credentials",
+    responses=_WORKFLOW_NOT_FOUND,
     summary="Which sign-in or key the agents of the caller's workflow use",
 )
 async def get_workflow_credentials(
@@ -729,7 +722,10 @@ async def get_workflow_credentials(
 
 @app_owned_router.put(
     "/workflows/{workflow_id}/credentials/{role}",
-    responses={409: {"description": "Not a saved credential that can run this CLI"}},
+    responses={
+        **_WORKFLOW_NOT_FOUND,
+        409: {"description": "Not a saved credential that can run this CLI"},
+    },
     summary="Choose or clear the sign-in or key one agent role uses",
 )
 async def put_workflow_credential(
@@ -872,9 +868,14 @@ def _starts_work(action: str, body: dict[str, Any] | None) -> bool:
 
 
 async def _hand_over_staged(
-    session: DbSession, refinement: Refinement, owner_id: str, workflow_id: UUID
-) -> list[StagedLeft]:
-    """Give the service what its owner staged before it was there; what it refused."""
+    session: DbSession,
+    refinement: Refinement,
+    principal: SessionUser,
+    workflow_id: UUID,
+    replacing: tuple[str, str] | None = None,
+) -> Handoff:
+    """Give the service what its owner staged before it was there, as `hand_over`."""
+    owner_id = principal.user_id
     claim = OwnedWorkflows(owner_id, (workflow_id,))
 
     async def send(name: str, body: dict[str, Any], heard: Heard) -> object:
@@ -890,7 +891,14 @@ async def _hand_over_staged(
             missing=NO_SUCH_SETTING,
         )
 
-    return await hand_over(session, workflow_id, send)
+    try:
+        return await hand_over(
+            session, principal, workflow_id, send, replacing=replacing
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    except RefinementRefused as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
 
 async def _owner_press(
@@ -935,8 +943,13 @@ async def _owner_press(
         if read is not None:
             body = {**(body or {}), **await read()}
 
+        #: The claim on the refused setting that this save replaces.
+        replaced: UUID | None = None
+
         async def tell(rounds: list[str]) -> None:
             """Commit the workflow and, for model edits, its owner's catalog notice."""
+            if replaced is not None:
+                await forget_replaced(session, replaced)
             await notify_refinement(
                 session,
                 workflow_id,
@@ -966,30 +979,37 @@ async def _owner_press(
         kind, _, setting = action.partition("/")
         saves = kind == "settings"
         # Any other press, such as turning a lane off, waits for no staged setting.
-        left = (
-            await _hand_over_staged(session, refinement, principal.user_id, workflow_id)
-            if saves or _starts_work(action, body)
-            else []
-        )
-        refused = next((one.reason for one in left if one.reason), None)
+        if saves or _starts_work(action, body):
+            this = (lane or "", setting) if saves else None
+            handoff = await _hand_over_staged(
+                session, refinement, principal, workflow_id, this
+            )
+            refused = next((one.reason for one in handoff.left if one.reason), None)
+            if any((one.lane, one.name) == this for one in handoff.left):
+                replaced = handoff.claim_id
+        else:
+            refused = None
         # A round must not run on settings its owner did not choose (ADR-0110). Review
         # note: another lane's refused row counts too, as a press on a round names no
         # lane, and a save goes through, as it may be what puts the setting right.
         if refused and not saves:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, refused)
-        if saves and any((lane or "", setting) == (one.lane, one.name) for one in left):
-            # Gone with `tell`'s commit, or kept if this is refused. Its lock stops
-            # another tab from sending the old value after this one.
-            await clear_staged_setting(session, workflow_id, lane or "", setting)
-        return await refinement.write(
-            principal.user_id,
-            claim,
-            f"{of or f'/v1/workflows/{workflow_id}'}/{action}",
-            body,
-            tell,
-            unhurried=_starts_work(action, body),
-            missing=missing,
-        )
+        try:
+            return await refinement.write(
+                principal.user_id,
+                claim,
+                f"{of or f'/v1/workflows/{workflow_id}'}/{action}",
+                body,
+                tell,
+                unhurried=_starts_work(action, body),
+                missing=missing,
+            )
+        finally:
+            # Claimed till here, so that no other tab sends the old value after this
+            # one. `tell` has deleted it, unless this was refused or never sent.
+            if replaced is not None:
+                await release_replaced(session, replaced)
+                await session.commit()
 
     return press
 
@@ -1776,6 +1796,7 @@ async def delete_workflow_database(
 
 @app_owned_router.get(
     "/workflows/{workflow_id}/staged-settings",
+    responses=_WORKFLOW_NOT_FOUND,
     summary="The Loop settings staged for the caller's workflow and one of its lanes",
 )
 async def get_staged_settings(
@@ -1792,10 +1813,31 @@ async def get_staged_settings(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
 
 
+@router.post(
+    "/workflows/{workflow_id}/staged-settings/handoff",
+    responses={409: {"description": "Another handoff is sending them"}},
+    summary="Send the refinement service what the caller staged for one workflow",
+)
+async def hand_over_staged_settings(
+    workflow_id: UUID,
+    principal: SessionUser,
+    session: DbSession,
+    refinement: Refinement,
+) -> StagedHandoffRead:
+    """What it takes is no longer staged, and what it refuses is returned with its
+    reason. 503 once it gives no answer to one, which stays with those after it."""
+    handoff = await _hand_over_staged(session, refinement, principal, workflow_id)
+    return StagedHandoffRead(staged_left=handoff.left)
+
+
 @app_owned_router.put(
     "/workflows/{workflow_id}/staged-settings/{name}",
     responses={
-        409: {"description": "The service is there, or the lane is being deleted"}
+        **_WORKFLOW_NOT_FOUND,
+        409: {
+            "description": "The service is there, the lane is being deleted, or a "
+            "handoff is sending this setting"
+        },
     },
     summary="Stage or clear one Loop setting until the refinement service is there",
 )

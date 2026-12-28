@@ -4,9 +4,11 @@ handoff to it (ADR-0110)."""
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from time import monotonic
 from typing import Annotated, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from fastapi import HTTPException, status
@@ -18,11 +20,16 @@ from ge_api.db.tables import TraceFolder, WorkflowStagedSetting
 from ge_api.services.data_removals import LANE_DELETING, has_open_lane_removal
 from ge_api.services.live_changes import notify_refinement
 from ge_api.services.refinement_roles import RefinementRefused
+from ge_api.services.refinement_service import UNAVAILABLE
 from ge_api.services.trace_ingest import Lane
 from ge_api.services.traces import TraceNotFound, require_owned_folder
 from ge_core.ports.identity import Principal
 
 SERVICE_ON = "Refinement is on. Save this in its settings."
+HANDING_OVER = "Saved settings are being sent to Refinement. Try again in a moment."
+#: How long a handoff has its rows to itself; after a crash another can start then.
+CLAIM = timedelta(minutes=10)
+_FREE = {"claim_id": None, "claim_until": None}
 #: Sent last and in this order: the service notes the CLI in force with a model.
 _AGENT = ("cli", "model", "effort")
 
@@ -60,13 +67,33 @@ class StagedSettingsRead(BaseModel):
 
 
 class StagedLeft(BaseModel):
-    """A setting the handoff left here."""
+    """A setting the service has not taken."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     lane: str
     name: str
     value: str
-    #: The service's sentence; None for one that waits for a refused CLI or model.
+    #: The service's sentence; None for one not refused, which waits for its turn.
     reason: str | None
+
+
+class StagedHandoffRead(BaseModel):
+    """What a handoff left here."""
+
+    staged_left: list[StagedLeft]
+
+
+@dataclass(frozen=True)
+class Handoff:
+    """One handoff's claim, and what came of the rows that had their turn."""
+
+    claim_id: UUID
+    left: list[StagedLeft] = field(default_factory=list)
+    #: The lane and name of each row the service took.
+    taken: set[tuple[str, str]] = field(default_factory=set)
+    #: The rounds whose pages changed.
+    rounds: list[str] = field(default_factory=list)
 
 
 async def read_staged_settings(
@@ -96,6 +123,33 @@ async def read_staged_settings(
     )
 
 
+async def read_staged_left(
+    session: AsyncSession, workflow_id: UUID
+) -> list[StagedLeft]:
+    """Every setting of the workflow and its lanes that the service has not taken."""
+    rows = await session.scalars(
+        sa.select(WorkflowStagedSetting)
+        .where(WorkflowStagedSetting.workflow_id == workflow_id)
+        .execution_options(populate_existing=True)
+    )
+    return [StagedLeft.model_validate(row) for row in sorted(rows, key=_turn)]
+
+
+async def _refuse_claimed(
+    session: AsyncSession, workflow_id: UUID, *which: sa.ColumnElement[bool]
+) -> None:
+    """Refuse while a handoff is sending any of the workflow's rows, or of *which*."""
+    claimed = await session.scalar(
+        sa.select(WorkflowStagedSetting.name).where(
+            WorkflowStagedSetting.workflow_id == workflow_id,
+            WorkflowStagedSetting.claim_until > sa.func.now(),
+            *which,
+        )
+    )
+    if claimed is not None:
+        raise RefinementRefused("handing_over", HANDING_OVER)
+
+
 async def save_staged_setting(
     session: AsyncSession,
     principal: Principal,
@@ -111,13 +165,19 @@ async def save_staged_setting(
     lane = sent.lane or ""
     if await has_open_lane_removal(session, workflow_id, lane):
         raise RefinementRefused("lane_deleting", LANE_DELETING)
+    this = (WorkflowStagedSetting.lane == lane, WorkflowStagedSetting.name == name)
+    await _refuse_claimed(session, workflow_id, *this)
     value = "" if sent.value is None else str(sent.value)
     if not value.strip():
-        await clear_staged_setting(session, workflow_id, lane, name)
+        await session.execute(
+            sa.delete(WorkflowStagedSetting)
+            .where(WorkflowStagedSetting.workflow_id == workflow_id, *this)
+            .execution_options(synchronize_session=False)
+        )
     elif service_on:
         raise RefinementRefused("refinement_on", SERVICE_ON)
     else:
-        kept = {"value": value, "saved_at": sa.func.now()}
+        kept = {"value": value, "saved_at": sa.func.now(), "reason": None, **_FREE}
         await session.execute(
             insert(WorkflowStagedSetting)
             .values(workflow_id=workflow_id, lane=lane, name=name, value=value)
@@ -128,21 +188,6 @@ async def save_staged_setting(
     await notify_refinement(session, workflow_id)
 
 
-async def clear_staged_setting(
-    session: AsyncSession, workflow_id: UUID, lane: str, name: str
-) -> None:
-    """Forget one setting, if it is staged."""
-    await session.execute(
-        sa.delete(WorkflowStagedSetting)
-        .where(
-            WorkflowStagedSetting.workflow_id == workflow_id,
-            WorkflowStagedSetting.lane == lane,
-            WorkflowStagedSetting.name == name,
-        )
-        .execution_options(synchronize_session=False)
-    )
-
-
 def _turn(row: WorkflowStagedSetting) -> tuple[str, int, str]:
     """The workflow's before its lanes', and the agent's last within each."""
     late = _AGENT.index(row.name) + 1 if row.name in _AGENT else 0
@@ -150,52 +195,131 @@ def _turn(row: WorkflowStagedSetting) -> tuple[str, int, str]:
 
 
 async def hand_over(
-    session: AsyncSession, workflow_id: UUID, send: Send
-) -> list[StagedLeft]:
-    """Send every staged setting of a workflow, forget what the service takes, and
-    return the rest. Call it with no lock held; it commits."""
-    # Held over the calls on purpose (ADR-0110): a second press waits here, so an older
-    # value never lands after the one that replaced it. Usually there are none.
-    rows = await session.scalars(
+    session: AsyncSession,
+    principal: Principal,
+    workflow_id: UUID,
+    send: Send,
+    *,
+    replacing: tuple[str, str] | None = None,
+) -> Handoff:
+    """Send the owner's staged settings, forget what the service takes and return the
+    rest. It commits. A refused row of lane and name *replacing* stays claimed."""
+    await require_owned_folder(session, principal, workflow_id)
+    await _refuse_claimed(session, workflow_id)
+    found = await session.scalars(
         sa.select(WorkflowStagedSetting)
         .where(WorkflowStagedSetting.workflow_id == workflow_id)
-        .order_by(WorkflowStagedSetting.lane, WorkflowStagedSetting.name)
-        .with_for_update()
         .execution_options(populate_existing=True)
     )
-    taken: list[WorkflowStagedSetting] = []
-    left: list[StagedLeft] = []
-    rounds: list[str] = []
+    rows = sorted(found, key=_turn)
+    handoff = Handoff(uuid4())
+    if rows:
+        await session.execute(
+            sa.update(WorkflowStagedSetting)
+            .where(WorkflowStagedSetting.workflow_id == workflow_id)
+            .values(claim_id=handoff.claim_id, claim_until=sa.func.now() + CLAIM)
+            .execution_options(synchronize_session=False)
+        )
+    ends = monotonic() + CLAIM.total_seconds()
+    # The claim is held over the calls, never a lock or a connection (ADR-0110).
+    await session.commit()
+    if not rows:
+        return handoff
+    kept = None
+    try:
+        await _send_each(rows, send, handoff, ends)
+        kept = replacing
+    finally:
+        await _settle(session, workflow_id, rows, handoff, kept)
+    return handoff
+
+
+async def _send_each(
+    rows: list[WorkflowStagedSetting], send: Send, handoff: Handoff, ends: float
+) -> None:
+    """Send each row and note in *handoff* what came of it. Raises 503 at the first
+    that gets no answer, or once the claim is over: a newer value may be saved then."""
     #: The lanes, or "" for the workflow, whose CLI or model was refused.
     unsettled: set[str] = set()
 
     async def heard(names: list[str]) -> None:
-        """Note whose pages to tell once the rows are gone."""
-        rounds.extend(names)
+        """Note whose pages to tell once the rows are settled."""
+        handoff.rounds.extend(names)
 
-    for row in sorted(rows, key=_turn):
+    for row in rows:
         reason = None
         # A lane can run on the workflow's CLI, never on another lane's.
         if row.name not in _AGENT or unsettled.isdisjoint(("", row.lane)):
+            if monotonic() >= ends:
+                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
             body = {"value": row.value} | ({"lane": row.lane} if row.lane else {})
             try:
                 await send(row.name, body, heard)
             except HTTPException as exc:
-                # No answer: every row stays, and the same values are sent again later.
                 if exc.status_code == status.HTTP_503_SERVICE_UNAVAILABLE:
                     raise
                 reason = str(exc.detail)
                 if row.name in ("cli", "model"):
                     unsettled.add(row.lane)
             else:
-                taken.append(row)
+                handoff.taken.add((row.lane, row.name))
                 continue
-        left.append(
+        handoff.left.append(
             StagedLeft(lane=row.lane, name=row.name, value=row.value, reason=reason)
         )
-    for row in taken:
-        await session.delete(row)
-    if taken:
-        await notify_refinement(session, workflow_id, rounds=dict.fromkeys(rounds))
+
+
+async def _settle(
+    session: AsyncSession,
+    workflow_id: UUID,
+    rows: list[WorkflowStagedSetting],
+    handoff: Handoff,
+    kept: tuple[str, str] | None,
+) -> None:
+    """Forget the rows the service took, release the others but *kept*, and tell the
+    workflow's pages. A row cleared or claimed by another since is left alone."""
+    # The workflow first, as every writer of these rows does.
+    await session.execute(
+        sa.select(TraceFolder.folder_id)
+        .where(TraceFolder.folder_id == workflow_id)
+        .with_for_update()
+    )
+    reasons = {(one.lane, one.name): one.reason for one in handoff.left}
+    for row in rows:
+        key = (row.lane, row.name)
+        this = (
+            WorkflowStagedSetting.workflow_id == workflow_id,
+            WorkflowStagedSetting.lane == row.lane,
+            WorkflowStagedSetting.name == row.name,
+            WorkflowStagedSetting.claim_id == handoff.claim_id,
+        )
+        change: sa.Delete | sa.Update
+        if key in handoff.taken:
+            change = sa.delete(WorkflowStagedSetting).where(*this)
+        else:
+            values: dict[str, Any] = {"reason": reasons.get(key, row.reason)}
+            if key != kept:
+                values |= _FREE
+            change = sa.update(WorkflowStagedSetting).where(*this).values(**values)
+        await session.execute(change.execution_options(synchronize_session=False))
+    await notify_refinement(session, workflow_id, rounds=dict.fromkeys(handoff.rounds))
     await session.commit()
-    return left
+
+
+async def forget_replaced(session: AsyncSession, claim_id: UUID) -> None:
+    """Forget the row a handoff kept claimed: its owner's new value was sent."""
+    await session.execute(
+        sa.delete(WorkflowStagedSetting)
+        .where(WorkflowStagedSetting.claim_id == claim_id)
+        .execution_options(synchronize_session=False)
+    )
+
+
+async def release_replaced(session: AsyncSession, claim_id: UUID) -> None:
+    """Let that row go again if it is still there: the new value was refused."""
+    await session.execute(
+        sa.update(WorkflowStagedSetting)
+        .where(WorkflowStagedSetting.claim_id == claim_id)
+        .values(**_FREE)
+        .execution_options(synchronize_session=False)
+    )

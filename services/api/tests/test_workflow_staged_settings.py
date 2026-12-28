@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -39,18 +39,21 @@ from test_refinement_routes import (
     Answer,
     _Google,
 )
+from test_refinement_routes import NOW as CLOCK
 
 from ge_api import deps
 from ge_api.db.tables import DataRemoval, WorkflowStagedSetting
 from ge_api.routers import refinement
-from ge_api.services import refinement_service
+from ge_api.services import refinement_service, workflow_staged_settings
 from ge_api.services.data_removals import LANE_DELETING
 from ge_api.services.refinement_service import RefinementService
+from ge_api.services.workflow_staged_settings import HANDING_OVER
 from ge_api.settings import ApiSettings
 from ge_core.ports.identity import Principal
 
 NOW = datetime(2026, 12, 28, 12, tzinfo=UTC)
 STAGED = f"{ONE}/staged-settings"
+HANDOFF = f"{STAGED}/handoff"
 SETTINGS = f"{ONE}/settings"
 SWITCH_ON = (f"{ONE}/switch", {"lane": "mac", "on": True})
 REASON = "a round runs on claude, codex, agy"
@@ -67,18 +70,22 @@ def _staged(
 
 
 class Connection:
-    """One request's transaction over the stored rows: its deletes land on commit, and
+    """One request's transaction over the stored rows: its changes land on commit, and
     a row it locked makes another request wait until then."""
 
     def __init__(self, world: Staging) -> None:
-        """Nothing is locked or deleted yet."""
+        """Nothing is locked or changed yet."""
         self.world, self.gone = world, list[Any]()
+        self.changed: list[tuple[Any, dict[str, Any]]] = []
+        #: A statement ran since the last commit, so a pooled connection is taken.
+        self.open = False
         self.locked: set[str] = set()
         world.connections.append(self)
 
     async def _lock(self, statement: Any) -> None:
-        """Take the lock a FOR UPDATE or DELETE asks for, waiting for whoever has it."""
-        if isinstance(statement, sa.sql.dml.Delete):
+        """Take the lock a statement asks for, waiting for whoever has it."""
+        self.open = True
+        if isinstance(statement, sa.Delete | sa.Update):
             table = TABLE
         elif getattr(statement, "_for_update_arg", None) is None:
             return
@@ -99,10 +106,16 @@ class Connection:
         return await self.world.store.scalars(statement)
 
     async def execute(self, statement: Any) -> Any:
-        """Store or delete a staged setting; anything else is read or noted."""
-        if isinstance(statement, sa.sql.dml.Delete):
-            await self._lock(statement)
-            self.gone += [r for r in self.world.staged() if passes(r, statement)]
+        """Store, change or delete a staged setting; the rest is read or noted."""
+        await self._lock(statement)
+        if isinstance(statement, sa.Delete | sa.Update):
+            rows = [r for r in self.world.staged() if passes(r, statement, now=CLOCK)]
+            if isinstance(statement, sa.Delete):
+                self.gone += rows
+            else:
+                given: Any = statement._values
+                values = {c.key: _value(v) for c, v in given.items()}
+                self.changed += [(row, values) for row in rows]
             return None
         if isinstance(statement, sa.sql.dml.Insert):
             return self._upsert(statement)
@@ -118,20 +131,21 @@ class Connection:
         key = {column.name for column in WorkflowStagedSetting.__table__.primary_key}
         assert set(conflict.inferred_target_elements or ()) == key
         changed = dict(conflict.update_values_to_set)
-        assert set(changed) == {"value", "saved_at"}
+        assert changed.pop("saved_at").name == "now"
+        kept = {"reason": None, "claim_id": None, "claim_until": None}
+        assert changed == {**kept, "value": changed["value"]}
         for row in self.world.staged():
             if all(getattr(row, name) == values[name] for name in key):
                 row.value = changed["value"]
                 return
         self.world.store.rows.append(WorkflowStagedSetting(**values, saved_at=NOW))
 
-    async def delete(self, row: Any) -> None:
-        """Delete a loaded row, once this commits."""
-        self.gone.append(row)
-
     async def commit(self) -> None:
-        """Make the deletes last and let the next request in."""
+        """Make the changes last and let the next request in."""
         await self.world.store.commit()
+        for row, values in self.changed:
+            for name, value in values.items():
+                setattr(row, name, value)
         self.world.store.rows = [
             row for row in self.world.store.rows if row not in self.gone
         ]
@@ -139,10 +153,18 @@ class Connection:
 
     async def rollback(self) -> None:
         """Forget what was not committed and let the next request in."""
-        self.gone = []
+        self.gone, self.changed, self.open = [], [], False
         for table in self.locked:
             self.world.locks[table].release()
         self.locked = set()
+
+
+def _value(given: Any) -> Any:
+    """What an UPDATE stores: a plain value, or a time from now."""
+    if isinstance(given, sa.BinaryExpression):
+        assert given.left.name == "now"
+        return CLOCK + given.right.value
+    return given.value
 
 
 class Staging(Presses):
@@ -157,13 +179,13 @@ class Staging(Presses):
         self.connections: list[Connection] = []
         #: The answer to one call, by the end of its path and the value it saves.
         self.refuses: dict[tuple[str, Any], httpx.Response] = {}
-        #: What was locked while each call was open.
-        self.held: list[set[str]] = []
+        #: How many database connections were taken while each call was open.
+        self.held: list[int] = []
         self.answer = self._answer
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
         """Refuse the call a test names, and answer any other as the service does."""
-        self.held.append(set().union(*(one.locked for one in self.connections)))
+        self.held.append(sum(one.open for one in self.connections))
         _, name, body = _sent(request)
         refused = self.refuses.get((name, body and body.get("value")))
         return refused or _document(request)
@@ -266,34 +288,59 @@ async def test_a_press_first_hands_over_staged_settings_in_order(
         ("POST", "switch", {"lane": "mac", "on": True}),
     ]
     assert [row.workflow_id for row in world.staged()] == [ADMINS_WORKFLOW]
-    # A run can start meanwhile: the folder is not locked, and the press locks nothing.
-    assert world.held == [{TABLE}] * 7 + [set()]
+    # A slow service must not hold one of the app's few database connections.
+    assert world.held == [0] * 8
 
 
-async def test_the_owners_settings_read_hands_over_before_it_reads(
+async def test_a_settings_read_sends_nothing_and_shows_its_owner_what_is_left(
     world: Staging,
 ) -> None:
-    """Else the page would show the defaults over what the owner saved. Someone it is
-    shared with cannot act, so their read sends nothing."""
-    world.store.rows.append(_staged("linear", "STA-1"))
-    assert (await world.call("GET", SETTINGS, who=SHAREE)).status_code == 200
-    assert (world.sent(), len(world.staged())) == ([("GET", "settings", None)], 1)
-
-    answer = await world.call("GET", SETTINGS)
-    assert world.sent()[1:] == [
-        ("POST", "linear", {"value": "STA-1"}),
-        ("GET", "settings", None),
+    """Another site can make the owner's browser send a GET, so it must start nothing.
+    A brief is the owner's own words, so nobody it is shared with sees it."""
+    world.store.rows += [
+        _staged("brief", "Mine", "mac"),
+        _staged("master_start", "auto"),
+        _staged("brief", "Another's", workflow=ADMINS_WORKFLOW),
     ]
-    assert (world.staged(), "staged_left" in answer.json()) == ([], False)
+    mine = await world.call("GET", SETTINGS)
+    theirs = await world.call("GET", SETTINGS, who=SHAREE)
+    assert (mine.status_code, theirs.status_code) == (200, 200)
+    assert world.sent() == [("GET", "settings", None)] * 2
+    assert mine.json()["staged_left"] == [
+        {"lane": "", "name": "master_start", "value": "auto", "reason": None},
+        {"lane": "mac", "name": "brief", "value": "Mine", "reason": None},
+    ]
+    assert "staged_left" not in theirs.json()
+    assert (len(world.staged()), world.held) == (3, [0, 0])
+
+
+async def test_the_owners_page_hands_over_what_is_staged(world: Staging) -> None:
+    """Its other tabs, and the rounds the service names, hear of it."""
+    world.store.rows.append(_staged("linear", "STA-1"))
+    answer = await world.call("POST", HANDOFF)
+    assert (answer.status_code, answer.json()) == (200, {"staged_left": []})
+    assert world.sent() == [("POST", "linear", {"value": "STA-1"})]
+    assert world.staged() == []
     assert any(f"notify {ABOUT} {ABOUT}:run-1" in line for line in world.store.log)
 
 
-async def test_an_api_key_of_the_owner_hands_nothing_over(world: Staging) -> None:
-    """A key may read the settings, but a handoff presses buttons, which no key may."""
+@pytest.mark.parametrize(
+    ("who", "headers", "status"),
+    [
+        (OWNER, {"authorization": "Bearer se_key_secret"}, 403),
+        (SHAREE, {}, 404),
+        (STRANGER, {}, 404),
+        (ADMIN, {}, 404),
+    ],
+    ids=["api key", "sharee", "stranger", "admin"],
+)
+async def test_only_the_owners_browser_hands_over(
+    world: Staging, who: Principal, headers: dict[str, str], status: int
+) -> None:
+    """A handoff presses the settings' buttons, which no one else and no key may."""
     world.store.rows.append(_staged("master_start", "auto"))
-    answer = await world.call("GET", SETTINGS, authorization="Bearer se_key_secret")
-    assert answer.status_code == 200
-    assert world.sent() == [("GET", "settings", None)]
+    answer = await world.call("POST", HANDOFF, who=who, **headers)
+    assert (answer.status_code, world.sent()) == (status, [])
     assert world.left() == [("", "master_start", "auto")]
 
 
@@ -301,7 +348,7 @@ async def test_an_api_key_of_the_owner_hands_nothing_over(world: Staging) -> Non
 async def test_a_refused_value_stays_with_its_reason(
     world: Staging, status: int
 ) -> None:
-    """The rest still goes, and the page still opens to show what was wrong."""
+    """The rest still goes, and a page opened later still shows what was wrong."""
     said = {404: "The service has no such setting."}.get(status, REASON)
     refusal = (
         httpx.Response(404, json={"error": "not_found"})
@@ -310,11 +357,12 @@ async def test_a_refused_value_stays_with_its_reason(
     )
     world.refuses["linear", "?"] = refusal
     world.store.rows += [_staged("linear", "?", "mac"), _staged("notes", "Be brief")]
-    answer = await world.call("GET", SETTINGS)
-    assert (answer.status_code, answer.json()["staged_left"]) == (
-        200,
-        [{"lane": "mac", "name": "linear", "value": "?", "reason": said}],
-    )
+    for method, path in (("POST", HANDOFF), ("GET", SETTINGS)):
+        answer = await world.call(method, path)
+        assert (answer.status_code, answer.json()["staged_left"]) == (
+            200,
+            [{"lane": "mac", "name": "linear", "value": "?", "reason": said}],
+        )
     assert world.left() == [("mac", "linear", "?")]
 
 
@@ -327,8 +375,8 @@ async def test_a_model_waits_for_a_refused_cli(world: Staging) -> None:
         _staged("effort", "high", "mac"),
         _staged("notes", "Be brief", "mac"),
     ]
-    answer = await world.call("GET", SETTINGS)
-    assert [name for _, name, _ in world.sent()] == ["cli", "notes", "settings"]
+    answer = await world.call("POST", HANDOFF)
+    assert [name for _, name, _ in world.sent()] == ["cli", "notes"]
     assert [
         (one["lane"], one["name"], one["reason"])
         for one in answer.json()["staged_left"]
@@ -337,7 +385,7 @@ async def test_a_model_waits_for_a_refused_cli(world: Staging) -> None:
     world.store.rows = [r for r in world.store.rows if r not in world.staged()]
     world.store.rows += [_staged("effort", "odd"), _staged("cli", "codex", "mac")]
     world.refuses["effort", "odd"] = _refusal()
-    await world.call("GET", SETTINGS)
+    await world.call("POST", HANDOFF)
     assert world.left() == [("", "effort", "odd")]
 
 
@@ -350,20 +398,75 @@ async def test_a_refused_lane_holds_back_no_other_lane(world: Staging) -> None:
         _staged("cli", "codex", "mac"),
         _staged("model", "gpt-6.2-sol", "mac"),
     ]
-    await world.call("GET", SETTINGS)
+    await world.call("POST", HANDOFF)
     assert world.left() == [("linux", "cli", "gone"), ("linux", "model", "m")]
 
 
-async def test_no_answer_keeps_every_staged_setting(world: Staging) -> None:
-    """The press is not sent either; the next one sends them all again."""
+async def test_no_answer_keeps_what_the_service_has_not_taken(world: Staging) -> None:
+    """The press is not sent. What was taken is not sent again, and the open pages hear
+    of it. The rest is free at once for the next press."""
+    world.refuses["wrong", "?"] = _refusal()
     world.refuses["model", "m"] = httpx.Response(500)
-    world.store.rows += [_staged("cli", "codex"), _staged("model", "m")]
-    for method, path, body in (("POST", *SWITCH_ON), ("GET", SETTINGS, None)):
+    world.store.rows += [
+        _staged("wrong", "?"),
+        _staged("cli", "codex"),
+        _staged("model", "m"),
+        _staged("effort", "high"),
+    ]
+    for path, body, sent in (
+        (*SWITCH_ON, ["wrong", "cli", "model"]),
+        (HANDOFF, None, ["wrong", "model"]),
+    ):
         world.calls.clear()
-        answer = await world.call(method, path, body)
+        world.store.log.clear()
+        answer = await world.call("POST", path, body)
         assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
-        assert [name for _, name, _ in world.sent()] == ["cli", "model"]
-        assert world.left() == [("", "cli", "codex"), ("", "model", "m")]
+        assert [name for _, name, _ in world.sent()] == sent
+        assert [(row.name, row.reason) for row in world.staged()] == [
+            ("wrong", REASON),
+            ("model", None),
+            ("effort", None),
+        ]
+        assert sum(line.startswith("notify") for line in world.store.log) == 1
+
+
+async def test_a_handoff_sends_nothing_once_its_claim_is_over(
+    world: Staging, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another may have the rows by then, and the owner a newer value."""
+    monkeypatch.setattr(workflow_staged_settings, "CLAIM", timedelta(0))
+    world.store.rows.append(_staged("model", "m"))
+    answer = await world.call("POST", HANDOFF)
+    assert (answer.status_code, world.sent()) == (503, [])
+    assert world.left() == [("", "model", "m")]
+
+
+async def test_a_handoff_that_died_holds_its_rows_no_longer_than_its_claim(
+    world: Staging,
+) -> None:
+    """A deploy can end the process that had them."""
+    row = _staged("model", "m")
+    row.claim_id = UUID(int=5)
+    world.store.rows.append(row)
+    for until, status in ((timedelta(seconds=1), 409), (timedelta(0), 200)):
+        row.claim_until = CLOCK + until
+        assert (await world.call("POST", HANDOFF)).status_code == status
+    assert (len(world.sent()), world.staged()) == (1, [])
+
+
+async def test_a_late_handoff_leaves_what_another_has_claimed(world: Staging) -> None:
+    """Its claim ran out during a call, so the row is no longer its own to delete."""
+    row = _staged("model", "m")
+
+    def late(request: httpx.Request) -> httpx.Response:
+        """Another handoff claims the row while this one's call is open."""
+        row.claim_id = UUID(int=5)
+        return _document(request)
+
+    world.answer = late
+    world.store.rows.append(row)
+    assert (await world.call("POST", HANDOFF)).status_code == 200
+    assert (world.left(), row.claim_id) == ([("", "model", "m")], UUID(int=5))
 
 
 @pytest.mark.parametrize("press", [SWITCH_ON, REFINE, MASTER], ids=["on", "run", "all"])
@@ -392,7 +495,7 @@ async def test_a_press_that_starts_no_work_hands_nothing_over(
     answer = await world.call("POST", *press)
     assert answer.status_code == 200
     assert [name for _, name, _ in world.sent()] == [press[0].rsplit("/", 1)[1]]
-    assert (world.held, world.left()) == ([set()], [("", "model", "m")])
+    assert (world.held, world.left()) == ([0], [("", "model", "m")])
 
 
 async def test_the_owners_own_save_replaces_a_refused_one(world: Staging) -> None:
@@ -418,8 +521,8 @@ async def test_the_owners_own_save_replaces_a_refused_one(world: Staging) -> Non
 async def test_a_refused_value_never_lands_over_the_owners_newer_one(
     world: Staging,
 ) -> None:
-    """Another tab reads the settings while the save is open, and by then the service
-    would take the old value."""
+    """Another tab hands over while the save is open, and by then the service would
+    take the old value."""
     saving, go = asyncio.Event(), asyncio.Event()
     world.refuses["model", "old"] = _refusal()
 
@@ -438,11 +541,10 @@ async def test_a_refused_value_never_lands_over_the_owners_newer_one(
         )
         await saving.wait()
         world.refuses.clear()
-        both.create_task(world.call("GET", SETTINGS))
-        for _ in range(50):
-            await asyncio.sleep(0)
+        assert (await world.call("POST", HANDOFF)).status_code == 409
         go.set()
     assert save.result().status_code == 200
+    assert world.held == [0, 0]
     values = [body["value"] for _, name, body in world.sent() if name == "model"]
     assert (values, world.left()) == (["old", "new"], [])
 
@@ -456,8 +558,9 @@ async def test_a_save_with_no_answer_forgets_the_old_value(world: Staging) -> No
     assert (answer.status_code, world.left()) == (503, [])
 
 
-async def test_a_second_press_waits_for_the_handoff(world: Staging) -> None:
-    """Else a slow handoff's older value would land after the press that replaced it."""
+async def test_a_handoff_has_its_settings_to_itself(world: Staging) -> None:
+    """Else its older value could land after the press that replaced it, or a round run
+    without it. Turning a lane off is answered at once all the same."""
     first, go = asyncio.Event(), asyncio.Event()
 
     async def slow(request: httpx.Request) -> httpx.Response:
@@ -469,17 +572,26 @@ async def test_a_second_press_waits_for_the_handoff(world: Staging) -> None:
 
     world.answer = slow
     world.store.rows.append(_staged("model", "old"))
+    save = ("POST", f"{SETTINGS}/model", {"value": "new"})
     async with asyncio.timeout(5), asyncio.TaskGroup() as both:
-        both.create_task(world.call("GET", SETTINGS))
+        handoff = both.create_task(world.call("POST", HANDOFF))
         await first.wait()
-        press = both.create_task(
-            world.call("POST", f"{SETTINGS}/model", {"value": "new"})
-        )
-        for _ in range(50):
-            await asyncio.sleep(0)
-        assert [body for _, _, body in world.sent()] == [{"value": "old"}]
+        for method, path, body in (
+            save,
+            ("POST", *SWITCH_ON),
+            ("POST", HANDOFF, None),
+            ("PUT", f"{STAGED}/model", {"value": ""}),
+        ):
+            answer = await world.call(method, path, body)
+            assert (answer.status_code, answer.json()) == (
+                409,
+                {"detail": HANDING_OVER},
+            )
+        assert (await world.call("PUT", f"{STAGED}/brief", {"value": ""})).is_success
+        assert (await world.call("POST", *SWITCH)).status_code == 200
         go.set()
-    assert press.result().status_code == 200
+    assert (handoff.result().status_code, world.left()) == (200, [])
+    assert (await world.call(*save)).status_code == 200
     values = [body["value"] for _, name, body in world.sent() if name == "model"]
     assert values == ["old", "new"]
 

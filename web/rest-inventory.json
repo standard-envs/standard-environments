@@ -282,6 +282,7 @@
     {"method":"GET","path":"/refinement/workflows/{workflow_id}/settings","tag":"refinement","summary":"The refinement settings of one workflow and one of its lanes","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/settings/{name}","tag":"refinement","summary":"Save one refinement setting of a workflow or lane","kind":"write","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/workflows/{workflow_id}/staged-settings","tag":"refinement","summary":"The Loop settings staged for the caller's workflow and one of its lanes","kind":"api-read","files":[]},
+    {"method":"POST","path":"/refinement/workflows/{workflow_id}/staged-settings/handoff","tag":"refinement","summary":"Send the refinement service what the caller staged for one workflow","kind":"write","files":[]},
     {"method":"PUT","path":"/refinement/workflows/{workflow_id}/staged-settings/{name}","tag":"refinement","summary":"Stage or clear one Loop setting until the refinement service is there","kind":"write","files":[]},
     {"method":"POST","path":"/refinement/workflows/{workflow_id}/switch","tag":"refinement","summary":"Turn a lane's refinement on or off","kind":"write","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/repo-sources","tag":"repo-sources","summary":"The caller's repositories","kind":"page-read","files":["src/data/repo-sources-client.ts"]},

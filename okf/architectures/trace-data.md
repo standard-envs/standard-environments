@@ -771,14 +771,16 @@ setting of the workflow, whose `lane` is empty, or of a lane. The owner reads th
 `GET /refinement/workflows/{id}/staged-settings`, `?lane=` adding one lane's, and saves one with
 `PUT .../staged-settings/{name}`. Empty text or null deletes the row. Anyone else gets 404, an API
 key gets 403 on the save, and a lane being deleted 409. A save queues `refinement:<id>`. With an
-address a value gets 409 and only clearing works. The owner's settings read, and each press that
-saves a setting or can start work, then first call `hand_over`, which sends the rows to the
-service's `POST settings/{name}` in order and deletes each one it takes. A refused one stays, is
-listed in the settings read's `staged_left`, and makes a press that can start work, other than a
-save, answer 422 with the service's sentence. The owner's own save of it deletes the old row, unless
-the service refuses that save. With no answer all rows stay and the read or press answers 503. Any
-other press, such as turning a lane off, sends no staged setting, nor does a settings read by a
-shared reader or with an API key.
+address a value gets 409 and only clearing works. `POST .../staged-settings/handoff`, and each of the
+owner's presses that saves a setting or can start work, then call `hand_over`. It claims the rows for
+10 minutes (`claim_id`, `claim_until`), sends them to the service's `POST settings/{name}` in order
+with no database connection held, and deletes each one it takes. A refused one stays with its
+`reason`, is listed for the owner in the settings read's `staged_left`, and makes a press that can
+start work, other than a save, answer 422 with the service's sentence. When one gets no answer the
+request answers 503, and it and the rows after it stay. The owner's own save of a refused one deletes
+the old row, unless the service refuses that save. During a claim another handoff, a save and a press
+that can start work answer 409. Any other press, such as turning a lane off, sends no staged setting,
+and no `GET` does. Each handoff that had rows queues `refinement:<id>` once at its end.
 
 The app passes on what the refinement service knows (STA-1380,
 [ADR-0086](../adrs/adr-0086-refinement-service.md)) through two routes of its own:

@@ -90,7 +90,7 @@ STA-1402 (2026-12-23) adds two more `write` operations tagged `refinement`, call
 
 STA-1441 (2026-12-23) adds two operations tagged `refinement`: `GET /refinement/workflows/{workflow_id}/credentials` (`page-read` since the settings page calls it, the same day) and `PUT /refinement/workflows/{workflow_id}/credentials/{role}` (`write`).
 
-STA-1775 (2026-12-28) adds two operations tagged `refinement`: `GET /refinement/workflows/{workflow_id}/staged-settings` (`api-read`) and `PUT /refinement/workflows/{workflow_id}/staged-settings/{name}` (`write`). No page calls either yet.
+STA-1775 (2026-12-28) adds three operations tagged `refinement`: `GET /refinement/workflows/{workflow_id}/staged-settings` (`api-read`), `PUT /refinement/workflows/{workflow_id}/staged-settings/{name}` (`write`) and `POST /refinement/workflows/{workflow_id}/staged-settings/handoff` (`write`). No page calls any of them yet.
 
 STA-1401 (2026-12-23) adds three operations tagged `refinement`, called from `web/src/data/refinement-client.ts`: `GET /refinement/workflows/{workflow_id}/rounds/{round_id}/pull-request` (`page-read` since the plan page reads it, the same day), `GET .../patch` (`file-or-stream`) and `POST .../pull-request/retry` (`write`).
 
@@ -177,7 +177,7 @@ classifies it as a `write`, called from `web/src/data/refinement-client.ts` (`sa
 STA-1641 adds `GET /refinement/refinements`. The inventory classifies it as a
 `page-read` once the Refinements page calls it through `web/src/data/refinement-cards-client.ts` (STA-1651).
 
-STA-1778 adds `GET /refinement/databases` (tagged `refinement`, ungated on `database_router`) for
+STA-1778 adds `GET /refinement/databases` (tagged `refinement`, ungated on `app_owned_router`) for
 `Settings → Databases`, classified as `page-read` and called from `web/src/data/refinement-client.ts`
 (`fetchOwnedWorkflowDatabases`).
 

@@ -85,8 +85,8 @@ PRESSES = {
 RUN = UUID(int=7)
 STARTED = datetime(2026, 12, 22, 10, tzinfo=UTC)
 ENDED = datetime(2026, 12, 22, 11, tzinfo=UTC)
-#: The handoff finds no staged setting, and gives its connection back.
-NOTHING_STAGED = ["read", "commit"]
+#: The handoff checks owner, claim and rows, finds none, and gives its connection back.
+NOTHING_STAGED = ["read", "read", "read", "commit"]
 NOT_ACCEPTED = "Refinement could not do this. Reload the page and try again."
 
 
@@ -593,7 +593,7 @@ async def test_a_refine_carries_the_runs_facts_from_the_apps_own_row(
         "ended_at": "2026-12-22T11:00:00+00:00",
     }
     # The row is read while the folder is still held, and the connection goes back.
-    assert world.store.log[:7] == [
+    assert world.store.log[:9] == [
         "read",
         "read",
         "read",

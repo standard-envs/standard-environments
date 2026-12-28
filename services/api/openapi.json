@@ -31093,6 +31093,59 @@
         "title": "SourceUnavailableView",
         "type": "object"
       },
+      "StagedHandoffRead": {
+        "description": "What a handoff left here.",
+        "properties": {
+          "staged_left": {
+            "items": {
+              "$ref": "#/components/schemas/StagedLeft"
+            },
+            "title": "Staged Left",
+            "type": "array"
+          }
+        },
+        "required": [
+          "staged_left"
+        ],
+        "title": "StagedHandoffRead",
+        "type": "object"
+      },
+      "StagedLeft": {
+        "description": "A setting the service has not taken.",
+        "properties": {
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lane",
+          "name",
+          "value",
+          "reason"
+        ],
+        "title": "StagedLeft",
+        "type": "object"
+      },
       "StagedSettingRead": {
         "description": "One setting kept until the service takes it.",
         "properties": {
@@ -57353,7 +57406,7 @@
     },
     "/refinement/workflows/{workflow_id}/settings": {
       "get": {
-        "description": "The service's settings records, *lane*'s after the workflow's. Only the owner is\nsent the models to choose from, and `staged_left`: what the service did not take.",
+        "description": "The service's settings records, *lane*'s after the workflow's. Only the owner is\nsent the models to choose from, and `staged_left`: what it has not taken yet.",
         "operationId": "getRefinementSettings",
         "parameters": [
           {
@@ -57538,6 +57591,59 @@
         ]
       }
     },
+    "/refinement/workflows/{workflow_id}/staged-settings/handoff": {
+      "post": {
+        "description": "What it takes is no longer staged, and what it refuses is returned with its\nreason. 503 once it gives no answer to one, which stays with those after it.",
+        "operationId": "handOverStagedSettings",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StagedHandoffRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found, or refinement is not set up"
+          },
+          "409": {
+            "description": "Another handoff is sending them"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Send the refinement service what the caller staged for one workflow",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
     "/refinement/workflows/{workflow_id}/staged-settings/{name}": {
       "put": {
         "description": "Kept as typed; the service checks it when it is handed over. Once the service is\nthere a value is refused, and only a leftover can be cleared.",
@@ -57589,7 +57695,7 @@
             "description": "Workflow not found"
           },
           "409": {
-            "description": "The service is there, or the lane is being deleted"
+            "description": "The service is there, the lane is being deleted, or a handoff is sending this setting"
           },
           "422": {
             "content": {

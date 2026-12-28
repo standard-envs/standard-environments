@@ -138,3 +138,31 @@
   status: pass
   method: "Read the passages on refused settings again after their last edits, against _owner_press in routers/refinement.py, and save_setting in trace-to-skill at 6f9a3221; the rest of each note was not re-read for this record."
   details: "Third review: the notes say again that a refused setting holds back no save, and why the rule covers the whole workflow."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T18:41:12.977573Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 2 to 11, 'Why a claim', the alternatives and the consequences against services/workflow_staged_settings.py, the migration, the changed parts of routers/refinement.py, web/src/lib/api-transport.ts:155 and LAST_TOKEN in ge_worker/data_removals.py. The context section was not re-read. What it says of the refinement service was read earlier in the work."
+  details: "A handoff claims its rows and holds no connection; the settings GET only reads."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T18:41:14.522409Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and routers/refinement.py; the rest of each note was not re-read."
+  details: "STA-1775: the claim, the handoff route and the read-only settings GET; app_owned_router in place of database_router."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T18:41:14.522409Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and routers/refinement.py; the rest of each note was not re-read."
+  details: "STA-1775: the claim, the handoff route and the read-only settings GET; app_owned_router in place of database_router."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T18:41:14.522409Z"
+  kind: reread
+  status: pass
+  method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and routers/refinement.py; the rest of each note was not re-read."
+  details: "STA-1775: the claim, the handoff route and the read-only settings GET; app_owned_router in place of database_router."

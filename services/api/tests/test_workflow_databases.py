@@ -418,18 +418,12 @@ def test_the_api_reference_names_no_service_the_apps_own_routes_need() -> None:
     served.include_router(refinement.app_owned_router)
     paths = served.openapi()["paths"]
     one = "/refinement/workflows/{workflow_id}"
-<<<<<<< HEAD
-    for operation in paths[f"{one}/database"].values():
-        assert "503" not in operation["responses"]
-        assert operation["responses"]["404"]["description"] == "Workflow not found"
     listed = paths["/refinement/databases"]["get"]["responses"]
     assert "404" not in listed and "503" not in listed
-=======
     for own in ("database", "credentials", "staged-settings", "staged-settings/{name}"):
         for operation in paths[f"{one}/{own}"].values():
             assert "503" not in operation["responses"]
             assert operation["responses"]["404"]["description"] == "Workflow not found"
->>>>>>> c8974ac92 (Keep Loop settings in the app until the refinement service is there)
     gated = paths[f"{one}/settings"]["get"]["responses"]
     assert "not set up" in gated["404"]["description"] and "503" in gated
 

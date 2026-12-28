@@ -16,6 +16,11 @@ class WorkflowStagedSetting(Base):
     Clearing it deletes the row."""
 
     __tablename__ = "workflow_staged_settings"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "(claim_id IS NULL) = (claim_until IS NULL)", name="claim_complete"
+        ),
+    )
 
     workflow_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
@@ -28,3 +33,8 @@ class WorkflowStagedSetting(Base):
     name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     value: Mapped[str] = mapped_column(sa.Text, nullable=False)
     saved_at: Mapped[datetime] = created_at()
+    #: The service's sentence when it last refused this value.
+    reason: Mapped[str | None] = mapped_column(sa.Text)
+    #: The handoff that is sending it, until then at the latest.
+    claim_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    claim_until: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))

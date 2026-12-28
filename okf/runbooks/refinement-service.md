@@ -133,17 +133,21 @@ WHERE delivered_at IS NULL AND refused_at IS NULL;
 The events of a deleted workflow are kept with it and never sent.
 
 Loop settings that owners staged before that day are not sent by a worker. The API hands over a
-workflow's when its owner next opens its Loop settings, saves one, or presses a button that starts
-work ([ADR-0110](../adrs/adr-0110-staged-loop-settings.md)). To see what is still waiting:
+workflow's when its owner's page asks for it, or when its owner saves a setting or presses a button
+that starts work ([ADR-0110](../adrs/adr-0110-staged-loop-settings.md)). To see what is still waiting:
 
 ```sql
-SELECT workflow_id, lane, name, saved_at FROM workflow_staged_settings
+SELECT workflow_id, lane, name, saved_at, reason, claim_until FROM workflow_staged_settings
 ORDER BY workflow_id, lane, name;
 ```
 
 A row that stays after its owner has done so is one the service refused, or one that waits for a
-refused CLI or model. The owner's settings read says why in `staged_left`. Until the owner saves or
-clears it, that workflow's presses that start work, saves aside, answer 422.
+refused CLI or model. `reason` has the service's sentence, which the owner's settings read gives in
+`staged_left`. Until the owner saves or clears it, that workflow's presses that start work, saves
+aside, answer 422. A row with no reason can also be one the service gave no answer to, or one after
+it. The owner's next press sends those again. While `claim_until` is ahead a handoff has the row, and
+saves and presses that start work answer 409. A handoff whose process died leaves that for up to 10
+minutes.
 
 The control worker reads the address and the audience from the same file as the API. It
 calls as the Batch worker's account (`GE_GCPBATCH__WORKER_SERVICE_ACCOUNT`), which needs

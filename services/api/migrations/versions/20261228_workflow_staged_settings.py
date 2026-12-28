@@ -34,6 +34,13 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False,
         ),
+        sa.Column("reason", sa.Text(), nullable=True),
+        sa.Column("claim_id", sa.Uuid(), nullable=True),
+        sa.Column("claim_until", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint(
+            "(claim_id IS NULL) = (claim_until IS NULL)",
+            name=op.f("ck_workflow_staged_settings_claim_complete"),
+        ),
     )
 
 
