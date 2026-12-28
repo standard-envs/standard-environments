@@ -231,11 +231,20 @@ much goes unnoticed. [`infra/sandboxes`](../../infra/sandboxes/README.md) declar
 
 ### Runs
 
-A sandbox launched from a setup is to show as one run of a
-[live workflow](adr-0079-live-agent-tracing.md): the service starts the run with a link back
-to the sandbox's page and ends it when the sandbox ends. The agents' steps appear if the
-image sends them, and no platform key goes into the sandbox. So far only the server function
-that starts such a run, `trace_ingest.start_run`, exists, and nothing calls it.
+Today the hosted service attempts to start a setup's [live workflow](adr-0079-live-agent-tracing.md)
+run at launch, linking it to the sandbox when the web origin is configured. It pins the lane
+and run name and ends that run when the sandbox enters a terminal state. A sandbox with no
+workflow cannot send traces.
+
+In [STA-1769](https://linear.app/standard-environments/issue/STA-1769/control-pane-pick-up-here-12282029),
+the agreed target is to create a new run on its first batch with a link to the sandbox, and
+keep the sent lane, run and seat under the normal upload rules. A batch joining an existing
+run leaves its link unchanged. Use the sent workflow when
+the launcher owns it; otherwise use the setup's workflow. Sandboxes without a setup do not
+trace. The project's `.se/workflow.json` and `SE_WORKFLOW_ID`, `SE_WORKFLOW_LANE`,
+`SE_WORKFLOW_RUN` and `SE_WORKFLOW_SEAT` overrides follow the normal tracing configuration.
+These routing and guest configuration changes are planned for the follow-on hosted work;
+the shared batch ingest accepts the optional link now.
 
 ### Build log
 

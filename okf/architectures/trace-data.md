@@ -1992,7 +1992,8 @@ in [Browser Live Events](live-events.md).
    reader's 64 MiB limit is a 413, since the reader stops for good at such an object.
    Parsing and masking each run in a worker thread through `asyncio.to_thread`, not in the
    two projection slots transcript views share.
-3. Makes the run and session rows on a session's first batch.
+3. Makes the run and session rows on a session's first batch. A caller can supply a
+   `source_url` for a new run; a run that already exists keeps its existing link.
 4. Writes one create-only object (`write_new`) with no database connection held.
 5. Moves the rows on and queues the notices in one transaction, locking the run before its
    session, as `end_run` does.

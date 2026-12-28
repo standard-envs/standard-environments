@@ -1,0 +1,18 @@
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1769-trace-a"
+  at: "2026-12-28T16:09:42.636721Z"
+  kind: reread
+  status: pass
+  method: "Read changed run-creation passages against trace_ingest.add_batch, _make_place and _ensure_run including conflict handling; other sections not re-read."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1769-trace-a"
+  at: "2026-12-28T16:09:42.636721Z"
+  kind: reread
+  status: pass
+  method: "Read changed run-creation passages against trace_ingest.add_batch, _make_place and _ensure_run including conflict handling; other sections not re-read."
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1769-trace-a"
+  at: "2026-12-28T16:09:55.518998Z"
+  kind: reread
+  status: pass
+  method: "Read Runs section against hosted sandbox runs, activities and gateway code and shared add_batch; planned routing follows the approved STA-1769 decision and is not yet implemented. Other sections not re-read."

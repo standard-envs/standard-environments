@@ -915,6 +915,59 @@ def test_a_start_without_a_time_zone_is_refused() -> None:
 LINK = "https://example.com/sandboxes/7"
 
 
+async def test_first_batch_saves_its_source_url(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A run made by its first batch keeps the sender's source link."""
+    receipt = await trace_ingest.add_batch(
+        database,  # type: ignore[arg-type]
+        store,
+        WORKFLOW,
+        _batch(1, 1),
+        n_bytes=100,
+        source_url=LINK,
+    )
+
+    assert database.run is not None
+    assert (receipt.run_id, receipt.new_run, database.run.source_url) == (
+        database.run.run_id,
+        True,
+        LINK,
+    )
+
+
+async def test_batches_joining_a_run_keep_its_source_url(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A later session and a later batch cannot replace an existing link."""
+    await _start(database)
+    other = _batch(1, 1).model_copy(update={"session": "other"})
+    receipt = await trace_ingest.add_batch(
+        database,  # type: ignore[arg-type]
+        store,
+        WORKFLOW,
+        other,
+        n_bytes=100,
+        source_url="https://example.com/other",
+    )
+    next_batch = _batch(2, 2).model_copy(update={"session": "other"})
+    await trace_ingest.add_batch(
+        database,  # type: ignore[arg-type]
+        store,
+        WORKFLOW,
+        next_batch,
+        n_bytes=100,
+        source_url="https://example.com/other",
+    )
+
+    assert database.run is not None
+    assert (receipt.run_id, receipt.new_run, database.run.source_url) == (
+        database.run.run_id,
+        False,
+        LINK,
+    )
+
+
 async def _start(database: Database, **changed: Any) -> None:
     """Start run "r" in lane "default" from `LINK`, *changed*."""
     named = {"run": "r", "lane": "default", "source_url": LINK} | changed

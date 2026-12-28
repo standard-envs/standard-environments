@@ -339,8 +339,7 @@ class TraceRun(Base):
     lane: Mapped[str] = mapped_column(sa.Text, nullable=False)
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     folder: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: The page that started the run, shown as a link; `trace_ingest.start_run` writes
-    #: it, and a run that an agent named has none.
+    #: The page that started the run, shown as a link when supplied on creation.
     source_url: Mapped[str | None] = mapped_column(sa.Text)
     #: The workflow whose refinement or eval the run is, which takes the run with it
     #: when it is removed, and the job; NULL for a run of a workflow's own agents.

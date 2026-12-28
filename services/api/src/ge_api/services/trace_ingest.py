@@ -316,6 +316,7 @@ async def add_batch(
     n_bytes: int,
     se_key_prefix: str | None = None,
     source: RunSource = _ITS_OWN,
+    source_url: str | None = None,
 ) -> BatchReceipt:
     """Store the session's next batch once and wake its readers; a repeat changes
     nothing, and no database connection is held while the object is written."""
@@ -343,7 +344,9 @@ async def add_batch(
     if len(body) > MAX_LIVE_STREAM_BYTES:
         raise BatchTooLarge
     if place.session_id is None:
-        place = await _make_place(sessions, workflow_id, batch, se_key_prefix, source)
+        place = await _make_place(
+            sessions, workflow_id, batch, se_key_prefix, source, source_url
+        )
     if place.folder is None or place.session_id is None:
         raise WorkflowGone
 
@@ -655,6 +658,7 @@ async def _make_place(
     batch: SessionBatch,
     se_key_prefix: str | None,
     source: RunSource,
+    source_url: str | None,
 ) -> _Place:
     """Make the run and session a first batch names, since its object's path needs
     their ids; rows another request made first are read, not replaced."""
@@ -675,7 +679,16 @@ async def _make_place(
             raise WorkflowGone
         lead = batch.parent_session or batch.session
         made_run = await _ensure_run(
-            db, workflow_id, owner_id, batch.lane, batch.run, now, lead, started, source
+            db,
+            workflow_id,
+            owner_id,
+            batch.lane,
+            batch.run,
+            now,
+            lead,
+            started,
+            source,
+            source_url=source_url,
         )
         run_id = await db.scalar(
             sa.select(TraceRun.run_id)
