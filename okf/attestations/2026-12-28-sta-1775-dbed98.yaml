@@ -166,3 +166,10 @@
   status: pass
   method: "Read only the passages this PR changed, against services/workflow_staged_settings.py and routers/refinement.py; the rest of each note was not re-read."
   details: "STA-1775: the claim, the handoff route and the read-only settings GET; app_owned_router in place of database_router."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "claude/sta-1775"
+  at: "2026-12-28T19:17:09.165824Z"
+  kind: reread
+  status: pass
+  method: "Read decisions 8 and 10 and 'What a claim costs' again after their last edit, against hand_over, _send_each and _settle in services/workflow_staged_settings.py; the 300 s call limit is as okf/architectures/trace-data.md states it. The rest was not checked again for this record."
+  details: "The handoff starts no call after 4 minutes, and renews the claim on the row that the owner's save replaces."

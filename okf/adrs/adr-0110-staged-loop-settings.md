@@ -94,16 +94,18 @@ service address kept their routes closed.
    puts a `claim_id` and a `claim_until` 10 minutes ahead on each row, and commits. The calls follow,
    with no lock and no database connection. A second short transaction deletes the rows that were
    taken, stores the reasons and releases the rest, and does so too when a call got no answer. It
-   changes only rows that still have its `claim_id`. Once the 10 minutes are over the handoff sends
-   nothing more, so a handoff whose process died holds its rows no longer than that.
+   changes only rows that still have its `claim_id`. Cloud Run ends a call after 5 minutes, unless a
+   release of the service sets another limit, and the handoff starts none once 4 minutes are over. So
+   no call outlasts the claim. The request then answers 503, and the next handoff sends the rest. A
+   handoff whose process died holds its rows until the 10 minutes are over.
 9. **Nobody waits for a claim.** While one is active, another handoff, a save of a setting and a press
    that can start work answer 409, "Saved settings are being sent to Refinement. Try again in a
    moment." Every other press works as usual, turning a lane off included.
 10. **The owner's own save replaces a refused row.** The save's handoff sends the old value once more.
-    If it is not taken, its row stays claimed while the new value is sent. The row is then deleted, or
-    released if the service refused the new value or the call could not be sent. If the call was sent
-    and got no answer the row is deleted, since the save may have landed. So no other tab can put the
-    old value back over the new one in that time.
+    If it is not taken, its row stays claimed, for another 10 minutes, while the new value is sent. The
+    row is then deleted, or released if the service refused the new value or the call could not be
+    sent. If the call was sent and got no answer the row is deleted, since the save may have landed. So
+    no other tab can put the old value back over the new one in that time.
 11. **Deleting a lane does not wait either.** It deletes the lane's staged rows and queues the lane's
     removal at the service. A handoff that is open may still send one of them. The service is asked to
     remove the lane an hour or more after it was asked to stop it (`LAST_TOKEN`), and by then the
@@ -127,8 +129,9 @@ What a claim costs:
 - A press can answer 409 because of the owner's own other tab, and has to be repeated.
 - After a crash in the middle of a handoff, the workflow's saves and presses that start work answer
   409 for up to 10 minutes.
-- Saving `group` or `master_start` can wake a machine, and such a call has no 10-second limit. If one
-  call outlasts the claim, another handoff can start beside it, and that one call can still land late.
+- A handoff that is still sending after 4 minutes answers 503 and needs another press for the rest.
+- When Cloud Run ends a call the service may still finish it. That value can land late, as after any
+  save that got no answer.
 
 ## Alternatives considered
 

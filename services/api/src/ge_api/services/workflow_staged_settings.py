@@ -29,6 +29,9 @@ SERVICE_ON = "Refinement is on. Save this in its settings."
 HANDING_OVER = "Saved settings are being sent to Refinement. Try again in a moment."
 #: How long a handoff has its rows to itself; after a crash another can start then.
 CLAIM = timedelta(minutes=10)
+#: It starts no call later than this. Cloud Run ends one after 5 minutes at most, so
+#: none outlasts the claim.
+_STARTS_CALLS = timedelta(minutes=4)
 _FREE = {"claim_id": None, "claim_until": None}
 #: Sent last and in this order: the service notes the CLI in force with a model.
 _AGENT = ("cli", "model", "effort")
@@ -44,6 +47,8 @@ class StagedSettingWrite(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # Review, shown invalid: `SettingValue` says why there is no size limit. The service
+    # takes a number as its digits, and no object: it has no setting called `agent`.
     value: StrictInt | Annotated[StrictStr, Field(pattern=r"^[^\x00]*$")] | None
     lane: Lane | None = None
 
@@ -168,6 +173,7 @@ async def save_staged_setting(
     this = (WorkflowStagedSetting.lane == lane, WorkflowStagedSetting.name == name)
     await _refuse_claimed(session, workflow_id, *this)
     value = "" if sent.value is None else str(sent.value)
+    # Review, shown invalid: the service too clears a setting saved as blank text.
     if not value.strip():
         await session.execute(
             sa.delete(WorkflowStagedSetting)
@@ -204,6 +210,7 @@ async def hand_over(
 ) -> Handoff:
     """Send the owner's staged settings, forget what the service takes and return the
     rest. It commits. A refused row of lane and name *replacing* stays claimed."""
+    ends = monotonic() + _STARTS_CALLS.total_seconds()
     await require_owned_folder(session, principal, workflow_id)
     await _refuse_claimed(session, workflow_id)
     found = await session.scalars(
@@ -220,7 +227,6 @@ async def hand_over(
             .values(claim_id=handoff.claim_id, claim_until=sa.func.now() + CLAIM)
             .execution_options(synchronize_session=False)
         )
-    ends = monotonic() + CLAIM.total_seconds()
     # The claim is held over the calls, never a lock or a connection (ADR-0110).
     await session.commit()
     if not rows:
@@ -238,7 +244,7 @@ async def _send_each(
     rows: list[WorkflowStagedSetting], send: Send, handoff: Handoff, ends: float
 ) -> None:
     """Send each row and note in *handoff* what came of it. Raises 503 at the first
-    that gets no answer, or once the claim is over: a newer value may be saved then."""
+    that gets no answer, or once a call could outlast the claim."""
     #: The lanes, or "" for the workflow, whose CLI or model was refused.
     unsettled: set[str] = set()
 
@@ -298,8 +304,8 @@ async def _settle(
             change = sa.delete(WorkflowStagedSetting).where(*this)
         else:
             values: dict[str, Any] = {"reason": reasons.get(key, row.reason)}
-            if key != kept:
-                values |= _FREE
+            # The owner's save comes next, and is a call as long as any other.
+            values |= {"claim_until": sa.func.now() + CLAIM} if key == kept else _FREE
             change = sa.update(WorkflowStagedSetting).where(*this).values(**values)
         await session.execute(change.execution_options(synchronize_session=False))
     await notify_refinement(session, workflow_id, rounds=dict.fromkeys(handoff.rounds))

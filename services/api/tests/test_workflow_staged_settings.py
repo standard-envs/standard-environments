@@ -430,15 +430,45 @@ async def test_no_answer_keeps_what_the_service_has_not_taken(world: Staging) ->
         assert sum(line.startswith("notify") for line in world.store.log) == 1
 
 
-async def test_a_handoff_sends_nothing_once_its_claim_is_over(
+async def test_a_handoff_starts_no_call_that_could_outlast_its_claim(
     world: Staging, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Another may have the rows by then, and the owner a newer value."""
-    monkeypatch.setattr(workflow_staged_settings, "CLAIM", timedelta(0))
-    world.store.rows.append(_staged("model", "m"))
+    """The service may take 5 minutes for one. Another handoff could then run beside it,
+    and the older value land last."""
+    clock = [0.0]
+    monkeypatch.setattr(workflow_staged_settings, "monotonic", lambda: clock[0])
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        """Answer the first in time, and the second with 5 minutes of the claim left."""
+        clock[0] += 239 if clock[0] == 0 else 61
+        return _document(request)
+
+    world.answer = slow
+    world.store.rows += [_staged(name, "x") for name in ("brief", "notes", "wrong")]
     answer = await world.call("POST", HANDOFF)
-    assert (answer.status_code, world.sent()) == (503, [])
-    assert world.left() == [("", "model", "m")]
+    assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
+    assert [name for _, name, _ in world.sent()] == ["brief", "notes"]
+    assert world.left() == [("", "wrong", "x")]
+
+
+async def test_the_owners_save_has_a_claim_of_its_own_length(world: Staging) -> None:
+    """The handoff before it may have used up most of the first one."""
+    row = _staged("model", "old")
+    until: list[datetime | None] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Refuse the old value as its claim runs out, and take the new one."""
+        if _sent(request)[2] == {"value": "old"}:
+            row.claim_until = CLOCK + timedelta(seconds=1)
+            return _refusal()
+        until.append(row.claim_until)
+        return _document(request)
+
+    world.answer = answer
+    world.store.rows.append(row)
+    saved = await world.call("POST", f"{SETTINGS}/model", {"value": "new"})
+    assert (saved.status_code, world.left()) == (200, [])
+    assert until == [CLOCK + timedelta(minutes=10)]
 
 
 async def test_a_handoff_that_died_holds_its_rows_no_longer_than_its_claim(
