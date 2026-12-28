@@ -51,7 +51,7 @@ key were run on 2026-12-22.
 
 | Setting | What it holds | While it is empty |
 | -- | -- | -- |
-| `GE_API_REFINEMENT_SERVICE_URL` | the service's address | the app shows no refinement, and service-dependent routes answer 404; `/refinement/workflows/{id}/database` remains available |
+| `GE_API_REFINEMENT_SERVICE_URL` | the service's address | the app shows no refinement but Loop settings' read-only defaults, and service-dependent routes answer 404; `/refinement/workflows/{id}/database` remains available |
 | `GE_API_REFINEMENT_CLAIM_PRIVATE_KEY` | the app's Ed25519 key, a PEM on one line with `\n` escapes | with an address set, calls to the refinement service answer 503; `/refinement/workflows/{id}/database` remains available |
 | `GE_API_REFINEMENT_SERVICE_AUDIENCE` | the audience Google's token is made for, which is the service's own address on Cloud Run | no Google token is sent. That is right for a local service only; the app logs a warning when it starts with an `https` address |
 | `GE_API_REFINEMENT_SERVICE_ACCOUNT` | the Google account the refinement service runs as, `ge-refinement@general-envs-poc-20260824.iam.gserviceaccount.com` (infra/refinement, the service account); it must differ from the job's, or the API does not start | the app's refinement routes answer 404 to the service and its jobs, so nothing starts |
@@ -151,7 +151,7 @@ the key itself. No call is refused if the steps run in this order:
 4. Take the old public key away from the service.
 
 If the private key may have been read by someone, take the old public key away first. Every
-call then answers 503 until step 2 is done.
+route that calls the service then answers 503 until step 2 is done.
 
 ## When a page says "Refinement is unavailable"
 

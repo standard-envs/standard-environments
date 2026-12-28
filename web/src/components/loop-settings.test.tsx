@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -44,6 +46,16 @@ interface RawSettingsDoc {
   settings: RawSetting[];
   setting_texts: { workflow: string; lane: string | null; field: string; value: string }[];
   setting_defaults?: { field: string; value: string }[];
+}
+
+/** The words of one checked-in guide's paragraph, links included. */
+function guideText(slug: string, id: string): string {
+  type Inline = { text?: string; content?: Inline[] };
+  const words = (runs: Inline[]): string => runs.map((run) => run.text ?? words(run.content ?? [])).join("");
+  const guide = JSON.parse(readFileSync(`../services/api/src/ge_api/docs_seed/${slug}.json`, "utf8")) as {
+    blocks: { id: string; content: Inline[] }[];
+  };
+  return words(guide.blocks.find((block) => block.id === id)!.content);
 }
 
 /** One workflow folder with refinement enabled. */
@@ -4072,6 +4084,13 @@ it("shows pre-switch-on defaults and database access for owner and shared reader
   expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
   expect(await within(within(card).getByRole("group", { name: "Database" })).findByRole("button", { name: "Connect a database" })).toBeInTheDocument();
   expect(card.textContent).not.toMatch(/No target: runs wait|None linked/);
+  // The guides name the settings this card draws as a dash, and where it offers the database.
+  const labels = within(card).getAllByText("—").map((dash) => dash.closest("[role=group]")!.getAttribute("aria-label"));
+  expect(guideText("tasks", "tasks-agent-traces-loop-settings-p")).toContain(`"—" for ${labels.join(" and ")}. `);
+  const offered = within(card).getByRole("button", { name: "Connect a database" }).closest("[role=group]")!;
+  expect(guideText("workflow-setup", "workflow-setup-from-p")).toContain(
+    `under ${offered.getAttribute("aria-label")} in ${card.getAttribute("aria-label")}`,
+  );
 
   const planners = within(card).getByRole("group", { name: "Planner helpers" });
   expect(within(planners).getByRole("textbox")).toHaveAttribute("readonly");

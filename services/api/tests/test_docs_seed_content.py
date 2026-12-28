@@ -1948,7 +1948,7 @@ def test_tasks_and_plugins_guides_use_plain_language_and_match_current_rules():
     assert "Custom models" in models
     assert "+ Add custom model" in models
     assert "While refinement is off, Loop settings shows read-only defaults" in models
-    assert "Database remains available" in models
+    assert "read-only defaults, except Database" in models
 
     status = _inline(
         _block("tasks", "tasks-agent-traces-workflow-page-status-p")["content"]

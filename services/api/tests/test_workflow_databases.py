@@ -52,6 +52,8 @@ from ge_api.main import _validation_error_without_echo, create_app
 from ge_api.routers import refinement, settings
 from ge_api.services import tailnets, workflow_databases
 from ge_api.services.gateway_cleanup import DISCARD_KEY
+from ge_api.services.refinement_service import RefinementService
+from ge_api.settings import ApiSettings
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.ports.identity import Principal, Role
 
@@ -64,6 +66,7 @@ LONGEST = f"{'a' * 63}.{'b' * 63}.{'c' * 63}.{'d' * 57}.com"
 BROKEN = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
 PRIVATE = PUBLIC | {"host": "box.tail1234.ts.net", "tailnet_id": str(NETWORK)}
 OF_JOB = f"/{FIRST}/database"
+RUNBOOK = Path(__file__).resolve().parents[3] / "okf/runbooks/refinement-service.md"
 #: Where libpq says it was, before its reason.
 AT = 'connection failed: connection to server at "192.0.2.7", port 5432 failed: '
 #: What psycopg 3.3.4 raised against scratch servers, by what was wrong.
@@ -409,14 +412,30 @@ def world(app: App, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> World:
 
 
 @pytest.mark.parametrize("lane", ["", "nightly"])
-async def test_database_routes_work_without_refinement_service(world, lane):
-    """An owner can manage either scope while unrelated refinement stays off."""
+@pytest.mark.parametrize(
+    ("empty", "address", "refused"),
+    [
+        ("GE_API_REFINEMENT_SERVICE_URL", "", 404),
+        ("GE_API_REFINEMENT_CLAIM_PRIVATE_KEY", "https://refinement.test", 503),
+    ],
+)
+async def test_database_routes_work_without_refinement_service(
+    world, lane, empty, address, refused
+):
+    """An owner manages either scope while refinement's own routes answer what the
+    runbook's row for the empty setting says."""
+    config = ApiSettings(
+        _env_file=None,  # type: ignore[call-arg]
+        refinement_service_url=address,
+        refinement_claim_private_key=None,
+    )
     served = create_app()
+    served.state.refinement_service = RefinementService(config)
     served.dependency_overrides |= {
         deps.get_current_user: lambda: Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
         deps.get_session: lambda: world.store,
         deps.get_services: lambda: SimpleNamespace(secrets=world.vault),
-        deps.get_api_config: lambda: SimpleNamespace(refinement_service_url=None),
+        deps.get_api_config: lambda: config,
     }
     path = f"/refinement/workflows/{WORKFLOW}/database"
     async with httpx.AsyncClient(
@@ -440,9 +459,15 @@ async def test_database_routes_work_without_refinement_service(world, lane):
             user_id=OWNER, role=Role.CONTRIBUTOR
         )
         assert (await client.delete(path, params={"lane": lane})).status_code == 204
-        assert (
-            await client.get(f"/refinement/workflows/{WORKFLOW}")
-        ).status_code == 404
+        neighbour = await client.get(f"/refinement/workflows/{WORKFLOW}")
+        assert neighbour.status_code == refused
+        row = next(
+            line
+            for line in RUNBOOK.read_text().splitlines()
+            if line.startswith(f"| `{empty}` |")
+        )
+        assert f"answer {neighbour.status_code}" in row
+        assert "`/refinement/workflows/{id}/database` remains available" in row
         served.dependency_overrides[deps.get_current_user] = lambda: Principal(
             user_id=STRANGER, role=Role.CONTRIBUTOR
         )

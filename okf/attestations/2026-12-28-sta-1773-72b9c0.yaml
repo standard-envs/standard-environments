@@ -89,3 +89,24 @@
   status: pass
   method: "Read the URL and claim-key rows against require_refinement, the database route decorators, and the service claim-header failure; other passages were not reread."
   details: "Distinguish the database API from calls requiring the refinement service claim key."
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T16:42:35.381946Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (ADR-0088 decision 5, the docs-authoring Loop settings and Set up a workflow paragraphs, the runbook's two empty-setting rows and its key replacement note) against require_refinement, the database router, RefinementService._headers and loop-settings.tsx; other passages were not reread."
+  details: "The off state names the read-only Loop settings card and the Target dash, and says Database works without the service or its claim key."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T16:42:35.381946Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (ADR-0088 decision 5, the docs-authoring Loop settings and Set up a workflow paragraphs, the runbook's two empty-setting rows and its key replacement note) against require_refinement, the database router, RefinementService._headers and loop-settings.tsx; other passages were not reread."
+  details: "The off state names the read-only Loop settings card and the Target dash, and says Database works without the service or its claim key."
+- note: "okf/runbooks/refinement-service.md"
+  by: "claude/sta-1773"
+  at: "2026-12-28T16:42:35.381946Z"
+  kind: reread
+  status: pass
+  method: "Reread the edited passages (ADR-0088 decision 5, the docs-authoring Loop settings and Set up a workflow paragraphs, the runbook's two empty-setting rows and its key replacement note) against require_refinement, the database router, RefinementService._headers and loop-settings.tsx; other passages were not reread."
+  details: "The off state names the read-only Loop settings card and the Target dash, and says Database works without the service or its claim key."
