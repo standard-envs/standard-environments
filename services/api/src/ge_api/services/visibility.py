@@ -648,9 +648,10 @@ async def fork_lineage_publishable(
     *,
     publisher_id: str,
     task_digest: str,
+    extra_origins: tuple[str, ...] = (),
 ) -> bool:
-    """Check the original parent and each update source until a signed-in reader
-    can read that branch. Reject foreign private sources, gaps and cycles."""
+    """Check the parent, stored updates and proposed sources up to readable ancestors.
+    Reject foreign private sources, gaps and cycles."""
     lineage = sa.text(
         """
         WITH RECURSIVE chain_sources AS NOT MATERIALIZED (
@@ -662,7 +663,9 @@ async def fork_lineage_publishable(
                   AND f.forked_from_digest = c.forked_from_digest
                   AND f.from_version <= c.version
                 ORDER BY f.from_version
-            ) AS catchup_digests,
+            ) || CASE WHEN c.digest = :start_digest
+                      THEN CAST(:extra_origins AS text[])
+                      ELSE ARRAY[]::text[] END AS catchup_digests,
             (
                 c.generated_origin IS DISTINCT FROM :unapproved
                 AND (
@@ -708,6 +711,7 @@ async def fork_lineage_publishable(
             lineage,
             {
                 "start_digest": task_digest,
+                "extra_origins": list(extra_origins),
                 "publisher_id": publisher_id,
                 "unapproved": GENERATED_ORIGIN_UNAPPROVED,
                 "benchmark": TaskVisibility.BENCHMARK.value,

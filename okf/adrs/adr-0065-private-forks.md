@@ -86,6 +86,12 @@ readable by every signed-in account (`benchmark`, accepted `listed`,
 `public_fork`, `returned_fork`, or a live published benchmark's
 `public_member`, excluding unapproved generated versions).
 Missing or cyclic ancestry blocks publication.
+
+When an update keeps the same version, it cannot change files on a
+`public_fork` or any version covered by `public_task()`. To follow a new
+source on such a version, the current sources and the proposed source
+must pass the same publication check. See [Update](../datasets/custom-benchmarks.md).
+
 Unpublishing back to `private` skips this ancestor check so owners can always
 withdraw publication. A hidden task returns 404. A visible task returns 403
 for an unauthorized change, a missing fork parent digest, a nonpublic foreign

@@ -432,6 +432,8 @@ async def test_publish_fork_allows_owned_or_signed_in_readable_ancestors(
     stmt, params = session.execute.call_args.args
     sql = str(stmt)
     assert "WITH RECURSIVE chain" in sql
+    assert "CASE WHEN c.digest = :start_digest" in sql
+    assert "CAST(:extra_origins AS text[])" in sql
     assert "FROM fork_catchups f" in sql
     assert "f.org = c.org AND f.name = c.name" in sql
     assert "f.forked_from_digest = c.forked_from_digest" in sql
@@ -446,6 +448,7 @@ async def test_publish_fork_allows_owned_or_signed_in_readable_ancestors(
     assert "c.generated_origin IS DISTINCT FROM :unapproved" in sql
     assert params == {
         "start_digest": DIGEST_A,
+        "extra_origins": [],
         "publisher_id": AUTHOR,
         "unapproved": "unapproved",
         "benchmark": "benchmark",

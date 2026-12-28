@@ -1311,23 +1311,32 @@ async def test_mixed_update_preserves_restricted_origin(
 
 
 @pytest.mark.parametrize(
-    ("prior", "publishable", "differs", "refused"),
+    ("audience", "prior", "publishable", "differs", "refused"),
     [
-        ("private", False, False, True),
-        ("private", False, True, True),
-        ("private", True, False, False),
-        ("none", False, False, False),
-        ("same", False, False, False),
+        ("private", "previous", False, False, True),
+        ("private", "previous", False, True, True),
+        ("private", "previous", True, False, False),
+        ("private", "none", False, False, False),
+        ("private", "same", False, False, False),
+        ("private", "none", False, True, False),
+        ("published", "none", False, False, True),
+        ("published", "previous", False, False, True),
+        ("published", "none", True, True, True),
+        ("published", "previous", True, False, False),
+        ("benchmark", "none", True, True, True),
+        ("benchmark", "none", False, False, True),
+        ("benchmark", "none", True, False, False),
     ],
 )
 async def test_same_version_update_preserves_restricted_catchup(
     monkeypatch: pytest.MonkeyPatch,
+    audience: str,
     prior: str,
     publishable: bool,
     differs: bool,
     refused: bool,
 ) -> None:
-    """Keeping a folder must not erase the private source of files inside it."""
+    """Keep restricted sources and prevent new private inputs on published copies."""
     from ge_api.services import fork_updates as updates
 
     fork = _task(
@@ -1355,26 +1364,58 @@ async def test_same_version_update_preserves_restricted_catchup(
         fork.task_id, 3, updates._source_snapshot(sources), bundle, True, differs
     )
     session = AsyncMock(spec=AsyncSession)
-    session.scalar.return_value = {"private": base.digest, "same": target.digest}.get(
-        prior
-    )
+    # Publication may change after preparation and before the locked reload.
+    if audience == "published":
+        fork.visibility = TaskVisibility.PUBLIC_FORK
+
+    def lookup(statement: Any) -> str | bool | None:
+        """Match the exact catch-up lookup or the independent public grants."""
+        sql = str(statement)
+        if "fork_catchups" in sql:
+            return {"previous": base.digest, "same": target.digest}.get(prior)
+        assert "custom_benchmarks" in sql and "task_run_returns" in sql
+        return audience == "benchmark"
+
+    session.scalar.side_effect = lookup
     can_publish = AsyncMock(return_value=publishable)
     catch_up = AsyncMock(return_value=fork)
     monkeypatch.setattr(updates, "_sources", AsyncMock(return_value=sources))
-    monkeypatch.setattr(updates, "_require_saved_draft", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        updates,
+        "_require_saved_draft",
+        AsyncMock(return_value=TaskDraft(base_task_id=fork.task_id)),
+    )
     monkeypatch.setattr(updates, "fork_lineage_publishable", can_publish)
     monkeypatch.setattr(updates, "_refuse_kept", AsyncMock())
     monkeypatch.setattr(updates, "_catch_up", catch_up)
-    update = updates.apply_prepared_update(session, _principal(), prepared=prepared)
+    follow = AsyncMock()
+    monkeypatch.setattr(updates, "_follow_draft", follow)
+    principal = (
+        Principal(user_id="user-1", role=Role.ADMIN)
+        if audience == "benchmark"
+        else _principal()
+    )
+    update = updates.apply_prepared_update(session, principal, prepared=prepared)
     if refused:
         with pytest.raises(updates.ForkUpdateRefused, match="publication"):
             await update
         assert fork.archive_digest == archive
         catch_up.assert_not_awaited()
+        follow.assert_not_awaited()
     else:
         await update
         catch_up.assert_awaited_once_with(session, fork, target)
-    if prior == "private":
+        if differs:
+            assert fork.archive_digest == bundle.stored.digest
+            follow.assert_awaited_once()
+    if audience != "private" and not differs:
+        can_publish.assert_awaited_once_with(
+            session,
+            publisher_id="user-1",
+            task_digest=fork.digest,
+            extra_origins=(target.digest,),
+        )
+    elif prior == "previous":
         can_publish.assert_awaited_once_with(
             session, publisher_id="user-1", task_digest=fork.digest
         )

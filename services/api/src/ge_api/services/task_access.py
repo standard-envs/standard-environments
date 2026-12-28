@@ -227,6 +227,8 @@ def forkable_to(principal: Principal) -> sa.ColumnElement[bool]:
     """Writers can copy a runnable task or a contributor's published fork."""
     if not principal_has_any_role(principal, (Role.CONTRIBUTOR,)):
         return sa.false()
+    # Review (PR 4973), shown invalid: ADR-0066 keeps agent logins separate from
+    # judge credentials and task tokens. TM-05 records the risk on unreviewed copies.
     return sa.or_(runnable_to(principal), Task.visibility == TaskVisibility.PUBLIC_FORK)
 
 

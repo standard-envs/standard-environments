@@ -46,6 +46,7 @@ from ge_api.services.owner_trust import contributor_authored_lineage
 from ge_api.services.task_access import (
     benchmark_grant,
     public_benchmark,
+    public_task,
     runnable_to,
     visible_to,
 )
@@ -66,6 +67,7 @@ from ge_core.bundle import (
 )
 from ge_core.layer_manifest import LayerEntry, LayerManifestError, digest_bytes
 from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.storage_stream import CorruptObject, TooLarge
@@ -816,6 +818,58 @@ async def prepare_update(
     )
 
 
+async def _check_in_place_update(
+    session: AsyncSession,
+    principal: Principal,
+    fork: Task,
+    target: Task,
+    *,
+    differs: bool,
+) -> None:
+    """Check the locked version's audience before changing files or update sources."""
+    if fork.visibility is TaskVisibility.PUBLIC_FORK or await session.scalar(
+        sa.select(public_task()).where(Task.task_id == fork.task_id)
+    ):
+        if differs:
+            raise ForkUpdateRefused(
+                "While publication is active, you cannot change files in place. "
+                "Choose changes that create a new version."
+            )
+        # Check the proposed source alongside the current ones, even on a first update.
+        if not await fork_lineage_publishable(
+            session,
+            publisher_id=principal.user_id,
+            task_digest=fork.digest,
+            extra_origins=(target.digest,),
+        ):
+            raise ForkUpdateRefused(
+                "The current and proposed sources do not meet the publication "
+                "rules for this version. Choose changes that create a new version."
+            )
+        return
+
+    # Replacing this version's catch-up can erase a private source of kept files.
+    prior = await session.scalar(
+        sa.select(ForkCatchup.origin_digest).where(
+            ForkCatchup.org == fork.org,
+            ForkCatchup.name == fork.name,
+            ForkCatchup.forked_from_digest == fork.forked_from_digest,
+            ForkCatchup.from_version == fork.version,
+        )
+    )
+    if (
+        prior is not None
+        and prior != target.digest
+        and not await fork_lineage_publishable(
+            session, publisher_id=principal.user_id, task_digest=fork.digest
+        )
+    ):
+        raise ForkUpdateRefused(
+            "This update would replace a source needed to check publication "
+            "of this version. Choose changes that create a new version."
+        )
+
+
 async def apply_prepared_update(
     session: AsyncSession,
     principal: Principal,
@@ -842,26 +896,9 @@ async def apply_prepared_update(
     # _prepare writes one content-addressed manifest over objects already stored, and
     # the digest compared here is read from that stored view, so it is not known first.
     if bundle.digest == fork.digest:
-        # Replacing this version's catch-up can erase a private source of kept files.
-        prior = await session.scalar(
-            sa.select(ForkCatchup.origin_digest).where(
-                ForkCatchup.org == fork.org,
-                ForkCatchup.name == fork.name,
-                ForkCatchup.forked_from_digest == fork.forked_from_digest,
-                ForkCatchup.from_version == fork.version,
-            )
+        await _check_in_place_update(
+            session, principal, fork, target, differs=prepared.differs
         )
-        if (
-            prior is not None
-            and prior != target.digest
-            and not await fork_lineage_publishable(
-                session, publisher_id=principal.user_id, task_digest=fork.digest
-            )
-        ):
-            raise ForkUpdateRefused(
-                "This update would replace a source needed to check publication "
-                "of this version. Choose changes that create a new version."
-            )
         # The task digest skips modes and files outside its hashed folders, so a merge
         # differing only there goes onto this version, since tasks.digest is unique.
         if prepared.differs:

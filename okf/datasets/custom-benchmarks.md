@@ -1465,14 +1465,24 @@ follows the update as after a save: it gets a revision holding the new version's
 `base_task_id` moves to the new version. The manifest is compared, not Harbor's digest, because that
 digest ignores file modes, so a draft that only changed a mode would have been dropped. When the merged digest is the fork's own (the fork already made every change the origin made, or
 every conflict kept the fork's copy), the save writes no version.
-Before changing the manifest or recording a catch-up, the save checks for an existing
-catch-up keyed by this fork's org, name, parent digest and exact version. If it names
-a different target and the current fork fails `fork_lineage_publishable`, Update returns
-409. This preserves the source of private files inside a folder the owner kept.
+Before changing the manifest, following a draft or recording a catch-up,
+`_check_in_place_update` checks the locked version's current audience.
+For a `public_fork` or a version covered by `public_task()` (a Library task,
+an accepted listed task, a returned fork or an approved member of a live published
+benchmark), Update returns 409 if any file or directory entry would change, even for an admin.
+With unchanged entries, `fork_lineage_publishable` checks the proposed target
+alongside the original parent and stored catch-ups, including on a first update.
+A failed check returns 409. The proposed target joins the graph at the updated
+version, so each branch follows its own sources.
+
+For other versions the save checks for an existing catch-up keyed by this fork's
+org, name, parent digest and exact version. If it names a different target and the
+current fork fails `fork_lineage_publishable`, Update returns 409. This preserves
+the source of private files inside a folder the owner kept.
 Harbor's digest ignores file modes and files outside its hashed folders, so when the stored
 manifests differ, `_differs_from_fork` compares the decoded entries (content, size, mode) path by path, stopping at the first difference.
 A fork stored in the older version-2 format decodes every file as 0644 and holds the same entries
-as its version-3 merge, so it catches up unchanged. When any entry differs, no new version could
+as its version-3 merge, so it catches up unchanged. When an entry differs and the audience check allows the change, no new version could
 hold the merge, since `tasks.digest` is unique, so the fork's own row takes it, a version saved
 from a draft included, as its link to that revision covers only the Harbor digest (Private
 saves, above): its `archive_digest`

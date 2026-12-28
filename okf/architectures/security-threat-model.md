@@ -1044,7 +1044,10 @@ version on the same fork line. It requires the publisher to own each private anc
 `listed`, `public_fork`, `returned_fork`, or live published benchmark member,
 and failing closed on missing or cyclic ancestors), so forking another
 contributor's shared, organization, or benchmark-Edit task cannot expose its
-bundle to all signed-in accounts. Unpublishing to `private` skips this ancestor
+bundle to all signed-in accounts. On a `public_fork` or a version covered by
+`public_task()`, a same-version update cannot change the files and must pass
+the ancestor check with the proposed source included alongside the current
+ones. Unpublishing to `private` skips this ancestor
 check. Publication opens the version and its files to signed-in readers on every
 lane. Signed-in writers may fork it. Publication grants no run, gate or edit rights. The generated-task security
 check applies before publication. [Private forks](../adrs/adr-0065-private-forks.md)
