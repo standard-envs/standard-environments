@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient, type UseMutationResult } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -226,7 +226,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
   saved: SavedDatabase | undefined;
   userId: string;
-  save: UseMutationResult<void, Error, DatabaseSavePayload>;
+  save: { readonly isPending: boolean; readonly isError: boolean; readonly error: Error | null };
   onSave: (connection: DatabaseWrite, refused: () => void) => void;
   onCancel: () => void;
 }) {

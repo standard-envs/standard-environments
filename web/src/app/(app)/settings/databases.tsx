@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Fragment, useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { trimLane } from "@/app/(app)/tasks/workflows/workflow-lane-name";
 import { SettingFailure } from "@/components/loop-settings-alert";
@@ -200,18 +200,24 @@ function ConnectDatabaseCard({
     (each) => each.workflow_id === activeWorkflowId && each.lane === resolvedLane,
   );
 
+  type ConnectSaveArgs = {
+    readonly workflowId: string;
+    readonly lane: string;
+    readonly payload: DatabaseSavePayload;
+  };
+
   const save = useMutation({
-    /** Send the selected workflow and lane connection, releasing the password ref immediately. */
-    mutationFn: (payload: DatabaseSavePayload) => {
+    /** Send the snapshotted workflow and lane connection, releasing the password ref immediately. */
+    mutationFn: ({ workflowId: targetWorkflowId, lane: targetLane, payload }: ConnectSaveArgs) => {
       const password = unsent.current;
       unsent.current = "";
-      return saveWorkflowDatabase(activeWorkflowId, { ...payload, password }, resolvedLane);
+      return saveWorkflowDatabase(targetWorkflowId, { ...payload, password }, targetLane);
     },
-    /** Refresh both Settings -> Databases and this workflow's Loop settings query. */
-    onSuccess: async () => {
+    /** Refresh both Settings -> Databases and the saved workflow's Loop settings query. */
+    onSuccess: async (_data, variables) => {
       await Promise.all([
         client.invalidateQueries({ queryKey: refinementKeys.databases(userId) }),
-        client.invalidateQueries({ queryKey: refinementKeys.database(userId, activeWorkflowId) }),
+        client.invalidateQueries({ queryKey: refinementKeys.database(userId, variables.workflowId) }),
       ]);
       onDone();
     },
@@ -226,7 +232,7 @@ function ConnectDatabaseCard({
     }
     setLaneError(null);
     unsent.current = password;
-    save.mutate(payload, { onError: refused });
+    save.mutate({ workflowId: activeWorkflowId, lane: resolvedLane, payload }, { onError: refused });
   };
 
   if (ownedWorkflows.length === 0) {
@@ -355,6 +361,68 @@ export function Databases() {
     return [...map.entries()];
   }, [databases.data]);
 
+  let connectPanel: ReactNode = null;
+  if (connecting) {
+    if (folders.isError) {
+      connectPanel = (
+        <SettingFailure text="Could not load your workflows." onRetry={() => void folders.refetch()} />
+      );
+    } else if (folders.isPending) {
+      connectPanel = <p role="status" className="font-mono text-[11.5px] text-faint">Loading workflows…</p>;
+    } else {
+      connectPanel = (
+        <ConnectDatabaseCard
+          userId={userId}
+          ownedWorkflows={ownedWorkflows}
+          connections={databases.data ?? []}
+          onDone={() => setConnecting(false)}
+        />
+      );
+    }
+  }
+
+  let listBody: ReactNode = null;
+  if (databases.isPending) {
+    listBody = <p role="status" className="font-mono text-[11.5px] text-faint">Loading databases…</p>;
+  } else if (grouped.length > 0) {
+    listBody = (
+      <div className="space-y-3">
+        {grouped.map(([wfId, group]) => {
+          const hasWorkflowDefault = group.items.some((each) => each.lane === "");
+          return (
+            <section key={wfId} aria-label={group.name} className="surface-card">
+              <header className="flex items-center justify-between gap-2 rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5">
+                <Link
+                  href={`/tasks/workflows/${encodeURIComponent(wfId)}`}
+                  className="min-w-0 break-words font-mono text-[12px] font-medium text-text hover:text-accent hover:underline"
+                >
+                  {group.name}
+                </Link>
+              </header>
+              <ul>
+                {group.items.map((conn) => (
+                  <DatabaseRow
+                    key={`${conn.workflow_id}:${conn.lane}`}
+                    connection={conn}
+                    hasWorkflowDefault={hasWorkflowDefault}
+                    userId={userId}
+                    keys={tailnets.data}
+                  />
+                ))}
+              </ul>
+            </section>
+          );
+        })}
+      </div>
+    );
+  } else if (!databases.isError) {
+    listBody = (
+      <p className="rounded-[var(--radius)] border border-border-soft bg-panel/50 p-4 text-[12.5px] text-muted">
+        No database connections saved yet.
+      </p>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -374,20 +442,7 @@ export function Databases() {
         ) : null}
       </div>
 
-      {connecting ? (
-        folders.isError ? (
-          <SettingFailure text="Could not load your workflows." onRetry={() => void folders.refetch()} />
-        ) : folders.isPending ? (
-          <p role="status" className="font-mono text-[11.5px] text-faint">Loading workflows…</p>
-        ) : (
-          <ConnectDatabaseCard
-            userId={userId}
-            ownedWorkflows={ownedWorkflows}
-            connections={databases.data ?? []}
-            onDone={() => setConnecting(false)}
-          />
-        )
-      ) : null}
+      {connectPanel}
 
       {databases.isError ? (
         <SettingFailure text="Could not load saved databases." onRetry={() => void databases.refetch()} />
@@ -396,42 +451,7 @@ export function Databases() {
         <SettingFailure text="Could not load Tailscale keys." onRetry={() => void tailnets.refetch()} />
       ) : null}
 
-      {databases.isPending ? (
-        <p role="status" className="font-mono text-[11.5px] text-faint">Loading databases…</p>
-      ) : databases.isError && grouped.length === 0 ? null : grouped.length === 0 ? (
-        <p className="rounded-[var(--radius)] border border-border-soft bg-panel/50 p-4 text-[12.5px] text-muted">
-          No database connections saved yet.
-        </p>
-      ) : (
-        <div className="space-y-3">
-          {grouped.map(([wfId, group]) => {
-            const hasWorkflowDefault = group.items.some((each) => each.lane === "");
-            return (
-              <section key={wfId} aria-label={group.name} className="surface-card">
-                <header className="flex items-center justify-between gap-2 rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5">
-                  <Link
-                    href={`/tasks/workflows/${encodeURIComponent(wfId)}`}
-                    className="min-w-0 break-words font-mono text-[12px] font-medium text-text hover:text-accent hover:underline"
-                  >
-                    {group.name}
-                  </Link>
-                </header>
-                <ul>
-                  {group.items.map((conn) => (
-                    <DatabaseRow
-                      key={`${conn.workflow_id}:${conn.lane}`}
-                      connection={conn}
-                      hasWorkflowDefault={hasWorkflowDefault}
-                      userId={userId}
-                      keys={tailnets.data}
-                    />
-                  ))}
-                </ul>
-              </section>
-            );
-          })}
-        </div>
-      )}
+      {listBody}
     </div>
   );
 }
