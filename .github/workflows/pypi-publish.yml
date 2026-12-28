@@ -5,7 +5,11 @@ on:
     tags: ["cli-v*"]
     branches: [main]
     # GitHub never applies these to a tag push.
-    paths: ["cli/pyproject.toml", "packages/ge-cli-core/pyproject.toml"]
+    paths:
+      - "cli/pyproject.toml"
+      - "cli/src/**"
+      - "packages/ge-cli-core/pyproject.toml"
+      - "packages/ge-cli-core/src/**"
   workflow_dispatch:
 
 permissions:
@@ -35,16 +39,17 @@ jobs:
       # Review (PR 3885): test_published_metadata.py holds the exact core pin.
       # The runbook directs operators to tag a merged commit. Code rule 14
       # reserves separate pin and ancestry checks for the principal.
-      - name: Decide whether this push publishes
+      - name: Choose the version this push publishes
         id: release
         if: github.event_name == 'push'
         env:
-          INDEX: https://pypi.org
+          INDEXES: https://pypi.org https://test.pypi.org
         run: |
           uv sync --frozen --package standardenvs-core --no-dev --no-install-workspace
           uv run --no-sync python - <<'PY'
           import json
           import os
+          import re
           import subprocess
           import tomllib
           from pathlib import Path
@@ -59,29 +64,34 @@ jobs:
               "standardenvs": Path("cli/pyproject.toml"),
           }
           declared = set()
-          reasons = []
-          # Local review findings shown invalid (STA-1488): the ticket rules that a pre-release or a tag
-          # holds a version back and that a failed read ends the run. Code rule 12 bars a timeout.
-          # A re-run after half an upload publishes nothing: TestPyPI refuses the same files again.
+          taken = set()
           for name, path in manifests.items():
               version = tomllib.loads(path.read_text())["project"]["version"]
               if on_tag and ref != f"cli-v{version}":
                   raise SystemExit(f"{path} declares {version}; expected tag cli-v{version}, got {ref}")
-              declared.add(version)
+              declared.add(Version(version))
               # No answer, or one with no versions, raises: it never means "not published".
-              with urlopen(f"{os.environ['INDEX']}/pypi/{name}/json") as answer:
-                  newest = max(map(Version, json.load(answer)["releases"]))
-              print(f"{name} is {version} here; the newest on PyPI is {newest}")
-              if Version(version) <= newest:
-                  reasons.append(f"{name} {version} is not newer than PyPI's {newest}")
-              tag = f"refs/tags/cli-v{version}"
-              if not on_tag and subprocess.check_output(["git", "ls-remote", "origin", tag]):
-                  reasons.append(f"{tag} exists, so only that tag's run may publish it")
-          if len(declared) > 1:
-              reasons.append("the two packages declare different versions")
-          print("Publishing nothing: " + "; ".join(reasons) if reasons else "Publishing")
+              for index in os.environ["INDEXES"].split():
+                  with urlopen(f"{index}/pypi/{name}/json") as answer:
+                      versions = {Version(v) for v in json.load(answer)["releases"]}
+                  print(f"{name} on {index}: newest is {max(versions)}")
+                  taken |= versions
+          version = max(declared)
+          publish = version > max(taken)
+          if not on_tag:
+              # A tagged version belongs to that tag's own run, so main goes past it.
+              listed = subprocess.check_output(["git", "ls-remote", "origin", "refs/tags/cli-v*"], text=True)
+              taken |= {Version(v) for v in re.findall(r"refs/tags/cli-v([^\s^]+)$", listed, re.M)}
+              newest = max(taken)
+              if version <= newest:
+                  version = Version(f"{newest.major}.{newest.minor}.{newest.micro + 1}")
+              publish = True
+              for path in manifests.values():
+                  text = re.sub(r'^version = ".*"', f'version = "{version}"', path.read_text(), count=1, flags=re.M)
+                  path.write_text(re.sub(r'"standardenvs-core==[^"]*"', f'"standardenvs-core=={version}"', text))
+          print(f"Publishing {version}" if publish else f"Publishing nothing: {version} is not newer than {max(taken)}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write(f"publish={'false' if reasons else 'true'}\n")
+              output.write(f"publish={'true' if publish else 'false'}\n")
           PY
       - name: Build both distributions
         run: |

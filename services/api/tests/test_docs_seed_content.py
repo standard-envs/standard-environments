@@ -848,13 +848,13 @@ def test_cli_guide_says_which_release_the_workflow_section_needs():
     assert "(this section needs standardenvs 0.2.4 or later)" in text
 
 
-def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
+def test_cli_guide_gives_both_install_commands_and_keeps_checkout_setup():
     """Check both PyPI install commands and the checkout setup."""
     declared = tomllib.loads((ROOT / "cli" / "pyproject.toml").read_text())
     floor = declared["project"]["requires-python"].removeprefix(">=")
     install = _inline(_block("cli", "cli-set-up-p")["content"])
     assert "not published" not in install
-    expected_install = "uv tool install standardenvs==0.2.5"
+    expected_install = "uv tool install --upgrade standardenvs"
     assert _inline(_block("cli", "cli-install-uv")["content"]) == expected_install
     assert (
         _inline(_block("quickstart", "quickstart-install-uv")["content"])
@@ -862,7 +862,7 @@ def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
     )
     assert (
         _inline(_block("cli", "cli-install-pip")["content"])
-        == "pip install standardenvs==0.2.5"
+        == "pip install --upgrade standardenvs"
     )
     check = _inline(_block("cli", "cli-install-check")["content"])
     assert "se --help" in check
@@ -902,15 +902,12 @@ _CLI_INSTALL_BLOCKS = {
 
 
 def test_guides_say_se_installs_from_pypi_and_pin_no_version():
-    """Each guide that runs `se` says it installs from PyPI and leaves the version pin
-    to the CLI guide, which is the one place that states it."""
+    """Each guide that runs `se` says it installs from PyPI and names no version."""
     for slug, block_id in _CLI_INSTALL_BLOCKS.items():
         text = _inline(_block(slug, block_id)["content"])
         assert "not published" not in text, slug
         assert "Install it from PyPI" in text, slug
         assert "standardenvs==" not in text, slug
-    pin = _inline(_block("cli", "cli-install-pip")["content"])
-    assert pin.startswith("pip install standardenvs=="), pin
 
 
 def test_api_keys_guide_says_linkedin_is_optional():
@@ -2158,7 +2155,7 @@ def test_quickstart_is_the_setup_page():
     ]
     assert "invite-only" in text
     assert "https://standardenvs.com/#access" in links
-    assert "uv tool install standardenvs==0.2.5" in text
+    assert "uv tool install --upgrade standardenvs" in text
     assert "se --help" in text
     for phrase in (
         "Settings → Profile",

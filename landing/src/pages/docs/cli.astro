@@ -17,9 +17,9 @@ import "../../styles/blog.css";
       <h2>Install</h2>
       <p>Use Python 3.12 or newer. The <a href="https://pypi.org/project/standardenvs/">standardenvs</a> package installs the <code>se</code> command and its <code>ge</code> alias.</p>
       <p>For account and gateway commands, install <code>se</code> as a standalone tool with <code>uv</code>.</p>
-      <div class="codeBlock"><pre><code>uv tool install standardenvs==0.2.5</code></pre></div>
+      <div class="codeBlock"><pre><code>uv tool install --upgrade standardenvs</code></pre></div>
       <p>For <code>se task init</code>, use <code>pip</code> instead. Activate a virtual environment with Harbor 0.28.0 installed and run the following command there. The standalone <code>uv</code> tool uses a separate environment.</p>
-      <div class="codeBlock"><pre><code>pip install standardenvs==0.2.5</code></pre></div>
+      <div class="codeBlock"><pre><code>pip install --upgrade standardenvs</code></pre></div>
       <p>Run <code>se --help</code> to check the installation.</p>
       <p>For local Docker runs, install and start Docker and put <a href="https://harborframework.com/docs">Harbor</a> 0.28.0 on your PATH. Account and gateway commands work without Harbor or Docker.</p>
 
@@ -36,7 +36,7 @@ import "../../styles/blog.css";
         <li><code>se task fork &lt;ref&gt; [dir]</code> copies a runnable version into your private My tasks and downloads it. Use a vacant destination or omit it to use the assigned name. If checkout fails after fork creation, retry with the printed <code>se task pull</code> command.</li>
         <li><code>se task validate [dir]</code> checks the task structure, profile and canary. It runs the no-op agent first and runs the reference solution for a score of 1 only if the no-op earns a clean 0. By default it also runs Harbor's quality check. For a structure-only check, pass both <code>--skip-run</code> and <code>--skip-quality</code>.</li>
         <li><code>se push &lt;dir&gt;...</code> uploads tasks to My tasks. It refuses symlinks and scans files, including archive contents, for credentials. When editing a fork, keep its assigned task name to push a new version of that fork.</li>
-        <li>The published CLI 0.2.5 can create a benchmark on a typo. From the root of a Standard Environments source checkout, run <code>uv run se push --help</code>. If the help says “Create it if missing”, stop. When it says “Add to an existing private benchmark”, use <code>uv run se push ./evals --benchmark "Field Notes"</code> to add versions to an existing private benchmark you own. The CLI checks the exact name before uploading.</li>
+        <li><code>se push ./evals --benchmark "Field Notes"</code> also adds the uploaded versions to an existing private benchmark you own. The CLI checks the exact name before uploading.</li>
         <li><code>se run -t &lt;task&gt; -a &lt;agent&gt; -m &lt;model&gt;</code> runs the task through Harbor and writes a run summary in <code>runs/</code> or the <code>--jobs-dir</code> you specify.</li>
         <li><code>se grade [tests] --workspace &lt;dir&gt;</code> scores an existing workspace. It needs <code>ge-rewardkit</code> on PATH, as in the verifier container.</li>
       </ul>

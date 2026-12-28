@@ -74,11 +74,11 @@ Its `runs-section-0-trial-privacy` paragraph says which readers a run group's va
 Its `runs-p` paragraph says a task page's run rows appear and take a regrade with no reload, and what shows only after one: gate runs, and others' runs where live updates are unavailable (STA-1539).
 Review and Retry and rerun direct readers to those scoped surfaces.
 Quickstart is the single setup page (STA-1799): it tells invite-only visitors to request access at
-`https://standardenvs.com/#access`, pins `standardenvs==0.2.5` for `uv tool install`, checks
+`https://standardenvs.com/#access`, gives `uv tool install --upgrade standardenvs`, checks
 `se --help`, and walks through Settings → Profile, Settings → API keys,
 `se auth --url https://dev.standardenvs.com/api/ge`, Settings → Credentials, then Benchmarks → Run →
 Trial with `se trace trial`. Its Next links are workflow-setup and task-format;
-`test_docs_seed_content.py` holds those phrases, links and the CLI pin.
+`test_docs_seed_content.py` holds those phrases, links and the install command.
 Billing (STA-1799) is the public customer FAQ registered last (30 non-admin core guides): it
 covers model calls versus platform compute and outbound sandbox data, Personal versus shared
 payer, in-flight charges and accrued usage, the prepaid refusal with no amount, owner-only Stripe
@@ -700,8 +700,8 @@ Its sign-in table names that file for Codex and a separate grok login for Grok, 
 `test_docs_seed_content.py` holds each row to the home the guide's code signs that CLI in under
 (`CODEX_HOME="$HOME/<dir>" codex`, spaces or tabs between, on one line): the row must name `~/<dir>/auth.json`, and a home whose line runs no `codex` command fails. `codex` counts when whitespace, a shell metacharacter (`|&;()<>`) or the line's end follows it, so `codex<&0` passes and `codex-login` fails. A home set any other way, such as unquoted `CODEX_HOME=~/.codex-other`, fails too, so no home skips these checks. Its Studio section explains that an interrupted
 load is shown after its reservation expires and that the owner or a queued run can start a new load.
-The CLI guide gives separate `uv tool install` and `pip install` commands for the
-`standardenvs` 0.2.5 release. Its live workflow tracing section says it needs 0.2.4 or later, the first
+The CLI guide gives separate `uv tool install --upgrade` and `pip install --upgrade` commands for
+`standardenvs` and names no version, since every merge to the CLI publishes one (ADR-0030, STA-1488). Its live workflow tracing section says it needs 0.2.4 or later, the first
 release whose `se workflow connect` takes a name. 0.2.5 has been on PyPI since 2026-12-26 UTC. 0.2.4 has been on PyPI since 2026-12-25; 0.2.2 reached TestPyPI only.
 Set up also covers the Python floor in `cli/pyproject.toml` and
 the checkout option for the pinned Harbor fork (STA-790).
