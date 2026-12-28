@@ -1,6 +1,7 @@
 ---
-import { SITE_NAME } from "../lib/brand";
+import { CONTACT_EMAIL, SITE_NAME, SITE_ORIGIN } from "../lib/brand";
 /** The public landing page at the site origin. */
+import { homeJsonLd, serializeJsonLd } from "../lib/json-ld";
 import BespokeDiagram from "../components/BespokeDiagram.astro";
 import ContactForm from "../components/ContactForm.astro";
 import FeatureFrames from "../components/FeatureFrames.astro";
@@ -24,13 +25,18 @@ const devCounts: Record<string, string> = import.meta.env.DEV
   : {};
 /** The as-of line shown only during local astro dev; builds ship it empty for the Worker to fill. */
 const devAsOf = import.meta.env.DEV ? "As of Nov 28, 2026" : "";
+const description = "Evaluate and refine agentic workflows for any business outcome. Build realistic business environments or fork open benchmarks, compare your chosen model and harness configurations on your own keys, and ship verified skill fixes as pull requests.";
+const structuredData = serializeJsonLd(homeJsonLd({ name: SITE_NAME, origin: SITE_ORIGIN, email: CONTACT_EMAIL }, description));
 ---
 <Base
   title={`${SITE_NAME} · Evaluate and refine agentic workflows`}
-  description="Evaluate and refine agentic workflows for any business outcome. Build realistic business environments or fork open benchmarks, compare your chosen model and harness configurations on your own keys, and ship verified skill fixes as pull requests."
+  description={description}
   ogTitle={SITE_NAME}
   ogDescription="Evaluate and refine agentic workflows for any business outcome. Compare the model and harness configurations you deploy side by side, with the subscriptions or API keys you already have."
 >
+  <Fragment slot="head">
+    <script is:inline type="application/ld+json" set:html={structuredData} />
+  </Fragment>
   <Header />
 
   <main id="main">

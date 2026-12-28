@@ -60,6 +60,7 @@ test("the review link page moves the token from the fragment into a POST, uncach
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal(response.headers.get("referrer-policy"), "same-origin");
+  assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.match(await response.text(), /location\.hash/);
 });
 
@@ -68,6 +69,7 @@ test("a valid link sets a cookie scoped to the draft the token names, whatever t
   const response = await run(at("/blog/drafts/_review?post=/blog/drafts/other/", { method: "POST", body: new URLSearchParams({ t: LINK }) }));
   assert.equal(response.status, 303);
   assert.equal(response.headers.get("location"), POST);
+  assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
   const cookie = response.headers.get("set-cookie");
   assert.match(cookie, new RegExp(`^ge_review=${LINK}; Path=${POST}; Max-Age=\\d+; HttpOnly; Secure; SameSite=Lax$`));
   assert.deepEqual(calls.map((c) => c.url), [`${APP}/api/blog/review/session`]);
@@ -97,6 +99,7 @@ test("a reviewer's cookie opens their draft, privately, after the API confirms t
   const response = await run(at(POST, { cookies: [reviewer()] }));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.deepEqual(served, [POST]);
   assert.equal(calls[0].headers.authorization, `Bearer ${LINK}`);
 });
@@ -131,11 +134,14 @@ test("a published draft sends its reviewer to the public post, and takes no more
   const { run, calls } = setup({ pages: ["/blog/evaluation-refinement-loops/"] });
   const page = await run(at(POST, { cookies: [reviewer()] }));
   assert.equal(page.status, 410);
+  assert.equal(page.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.match(await page.text(), /This draft has been published\. <a href="\/blog\/evaluation-refinement-loops\/">Read the post<\/a>/);
   const save = await run(at(`${POST}_review/comments`, { cookies: [reviewer()], method: "POST", body: "{}", headers: { "content-type": "application/json" } }));
   assert.equal(save.status, 410);
+  assert.equal(save.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.deepEqual(calls, []);
   const gone = await setup({ pages: [] }).run(at(POST, { cookies: [reviewer()] }));
+  assert.equal(gone.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.match(await gone.text(), /no longer available/);
 });
 
@@ -150,6 +156,7 @@ test("leaving the reviewer view clears only that draft's review cookie", async (
   const response = await setup().run(at(`${POST}_review/leave`, { cookies: [reviewer(), author] }));
   assert.equal(response.status, 303);
   assert.equal(response.headers.get("location"), POST);
+  assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.equal(response.headers.get("set-cookie"), `ge_review=; Path=${POST}; Max-Age=0; HttpOnly; Secure; SameSite=Lax`);
 });
 
@@ -159,6 +166,7 @@ test("a reviewer's comment goes to the API with the token as its bearer, never a
   const response = await run(at(`${POST}_review/comments`, { cookies: [reviewer(), author], method: "POST", body, headers: { "content-type": "application/json" } }));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
+  assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.deepEqual(calls.map((c) => [c.method, c.url]), [["POST", `${APP}/api/blog/review/comments`]]);
   assert.equal(calls[0].headers.authorization, `Bearer ${LINK}`);
   assert.equal(calls[0].headers.cookie, undefined);
@@ -176,10 +184,15 @@ test("an author call carries the draft cookie's token, keeps its query, and need
   const { run, calls } = setup();
   const response = await run(at("/blog/drafts/_api/reviews?post_path=%2Fblog%2Fdrafts%2Fx%2F", { cookies: [author] }));
   assert.equal(response.status, 200);
+  assert.equal(response.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.deepEqual(calls.map((c) => c.url), [`${APP}/api/blog/reviews?post_path=%2Fblog%2Fdrafts%2Fx%2F`]);
   assert.equal(calls[0].headers.authorization, `Bearer ${DRAFT_TOKEN}`);
-  assert.equal((await run(at("/blog/drafts/_api/reviews/posts", { cookies: [reviewer()] }))).status, 401);
-  assert.equal((await run(at("/blog/drafts/_api/draft-access", { cookies: [author] }))).status, 404);
+  const missing = await run(at("/blog/drafts/_api/reviews/posts", { cookies: [reviewer()] }));
+  assert.equal(missing.status, 401);
+  assert.equal(missing.headers.get("x-robots-tag"), "noindex, nofollow");
+  const notFound = await run(at("/blog/drafts/_api/draft-access", { cookies: [author] }));
+  assert.equal(notFound.status, 404);
+  assert.equal(notFound.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.equal(calls.length, 1);
 });
 
@@ -251,9 +264,11 @@ test("a link to a draft whose slug is not ASCII opens it under the path a reques
 test("when the API is down, an author holding a review cookie still gets a way back to author view", async () => {
   const alone = await setup({ down: true }).run(at(POST, { cookies: [reviewer()] }));
   assert.equal(alone.status, 503);
+  assert.equal(alone.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.doesNotMatch(await alone.text(), /Switch to author view/);
   const withAuthor = await setup({ down: true }).run(at(POST, { cookies: [reviewer(), author] }));
   assert.equal(withAuthor.status, 503);
+  assert.equal(withAuthor.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.match(await withAuthor.text(), new RegExp(`href="${POST}_review/leave">Switch to author view`));
 });
 
@@ -379,8 +394,10 @@ test("a reviewer reads the version kept for them, and a reviewer with none reads
   const frozen = await buildSetup({ commit: LIVE_BUILD, backend: app({ pinned: 1 }) }).run(at(POST, { cookies: [reviewer()] }));
   assert.equal(frozen.status, 200);
   assert.equal(frozen.headers.get("cache-control"), "private, no-store");
+  assert.equal(frozen.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.match(await frozen.text(), new RegExp(`Built at ${BUILD}`));
   const live = await buildSetup({ commit: LIVE_BUILD }).run(at(POST, { cookies: [reviewer()] }));
+  assert.equal(live.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.match(await live.text(), new RegExp(`Built at ${LIVE_BUILD}`));
 });
 
@@ -402,6 +419,7 @@ test("a kept file is served under its draft with the reviewer's token, and needs
   assert.equal(file.status, 200);
   assert.equal(await file.text(), "old chunk");
   assert.equal(file.headers.get("cache-control"), "private, max-age=31536000, immutable");
+  assert.equal(file.headers.get("x-robots-tag"), "noindex, nofollow");
   assert.deepEqual(calls.map((c) => [c.path, c.bearer]), [["review/files/review-page.D8kT2mQa.js", `Bearer ${LINK}`]]);
   assert.equal((await run(at(`${POST}_review/files/never-kept.js`, { cookies: [reviewer()] }))).status, 404);
   const routed = "_slug_.astro_astro_type_script_index_0_lang.BxtkkQxi.js";

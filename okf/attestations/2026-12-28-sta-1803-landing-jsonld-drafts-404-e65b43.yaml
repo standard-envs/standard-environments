@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent4/sta-1803-landing-jsonld-drafts-404"
+  at: "2026-12-28T22:35:04.390321Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/main-vm.md lines 420-440 against landing/src/lib/json-ld.ts, landing/src/pages/index.astro, landing/src/layouts/Post.astro, landing/worker/drafts.ts, landing/worker/index.ts, and landing/wrangler.jsonc. Did not re-read the rest of the runbook."
+  details: "Documented JSON-LD on homepage and published posts (omitted on drafts and /404), HTTP 404 handling for /404, /404/, and /404.html, and X-Robots-Tag: noindex, nofollow on /blog/drafts/* responses."

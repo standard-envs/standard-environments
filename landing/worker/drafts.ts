@@ -11,6 +11,14 @@ export const DRAFTS_PREFIX = "/blog/drafts";
 const COOKIE = "ge_drafts";
 const AUDIENCE = "ge-blog-drafts";
 const text = new TextEncoder();
+const NO_ROBOTS = "noindex, nofollow";
+
+/** Adds X-Robots-Tag: noindex, nofollow to a draft response without altering status, cookies, or cache headers. */
+function withNoIndex(response: Response): Response {
+  const out = new Response(response.body, response);
+  out.headers.set("x-robots-tag", NO_ROBOTS);
+  return out;
+}
 
 /** The token's expiry in seconds when its HS256 signature, audience, issuer and expiry all hold, else null. */
 async function verifiedExpiry(token: string, secret: string, nowSeconds: number): Promise<number | null> {
@@ -30,9 +38,8 @@ function draftPath(value: string | null): string {
 const plain = (status: number, body: string, headers: Record<string, string> = {}) =>
   new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", ...headers } });
 
-/** Serves /blog/drafts/* to a valid token holder or a draft's reviewer, turns access and review links into cookies,
- *  passes review calls to the app, and sends everyone else to sign in. */
-export async function handleDrafts(request: Request, env: DraftsEnv, now: () => number = Date.now, api: typeof fetch = fetch): Promise<Response> {
+/** Routes /blog/drafts/* inside the boundary so handleDrafts stamps X-Robots-Tag on every response. */
+async function routeDrafts(request: Request, env: DraftsEnv, now: () => number, api: typeof fetch): Promise<Response> {
   const secret = env.BLOG_DRAFT_SECRET ?? "";
   if (text.encode(secret).length < 32 || !env.APP_ORIGIN) return plain(503, "Drafts are not switched on yet.");
   const url = new URL(request.url);
@@ -69,4 +76,9 @@ export async function handleDrafts(request: Request, env: DraftsEnv, now: () => 
   }
   const signIn = `${env.APP_ORIGIN}/blog/draft-access?return=${encodeURIComponent(`${url.pathname}${url.search}`)}`;
   return plain(302, "", { location: signIn });
+}
+
+/** Serves /blog/drafts/* with X-Robots-Tag: noindex, nofollow on every response, leaving reviews.ts clean for public comments. */
+export async function handleDrafts(request: Request, env: DraftsEnv, now: () => number = Date.now, api: typeof fetch = fetch): Promise<Response> {
+  return withNoIndex(await routeDrafts(request, env, now, api));
 }
