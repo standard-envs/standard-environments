@@ -529,6 +529,12 @@ uses = 1
 reason = "the release jobs' retry helper on beast: a --stream run's stderr copy, removed by an EXIT trap"
 
 [[outside]]
+path = "infra/sandboxes/gateway-startup.sh"
+names = ["/tmp"]
+uses = 1
+reason = "the gateway VM mounts --tmpfs /tmp inside the --read-only proxy container"
+
+[[outside]]
 path = "infra/temporal/provision.sh"
 names = ["mktemp"]
 uses = 4
