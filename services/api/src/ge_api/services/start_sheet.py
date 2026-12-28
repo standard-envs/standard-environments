@@ -15,12 +15,14 @@ from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
 
+import sqlalchemy as sa
 from harbor.models.task.config import ArtifactConfig, TaskConfig
 from harbor.utils.env import get_required_host_vars
 from harbor.utils.env import is_sensitive_env_key as sensitive
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.tables import Task
 from ge_api.schemas import StartLine
 from ge_api.services.bundle_stream import store_streamed_bundle
 from ge_api.services.credentials import (
@@ -32,6 +34,7 @@ from ge_api.services.image_bindings import registry_image_map
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.owner_trust import (
     TASK_SECRET_REFUSAL,
+    contributor_authored_lineage,
     raw_judge_credential_admitted_for_job,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
@@ -73,6 +76,7 @@ from ge_core.harbor.task_env import (
 )
 from ge_core.harbor.team_contract import authored_workflow
 from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
 from ge_core.models.task_secrets import TaskSecretProvider, provider_for_env
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.task_resources import compose_demand, service_limits
@@ -118,6 +122,7 @@ class _Files:
     grader: list[StartLine]
     #: None when task.toml could not be read, so nothing is said about keys.
     tables: _Tables | None
+    upload_name: str | None = None
 
 
 async def stored_start_sheet(
@@ -227,7 +232,9 @@ async def start_sheet(
     keys: list[StartLine] = []
     if files.tables is not None:
         fillable = {item.var for item in files.tables.required}
-        saved, problems = await _saved(session, user_id, fillable, task_id)
+        saved, problems = await _saved(
+            session, user_id, fillable, task_id, files.upload_name
+        )
         keys = await asyncio.to_thread(_keys, files.tables, saved, problems)
     return [*files.lines, *published, *files.grader, *keys]
 
@@ -279,6 +286,7 @@ def _read(root: TaskPath, *, uploader_id: str | None = None) -> _Files:
             services,
             required_host_vars(text),
         ),
+        upload_name=raw["task"]["name"] if uploader_id is not None else None,
     )
 
 
@@ -596,8 +604,39 @@ def _strings(value: object) -> list[str]:
     return [text for item in value for text in _strings(item)]
 
 
+async def _task_token_admitted(
+    session: AsyncSession, user_id: str, task_id: UUID | None, upload_name: str | None
+) -> bool:
+    """Check the stored version or the parent a new upload would inherit."""
+    if task_id is not None:
+        return await raw_judge_credential_admitted_for_job(
+            session, submitted_by=user_id, kind=HARBOR_RUN_KIND, task_id=task_id
+        )
+    if upload_name is None:
+        return True
+    org, _, name = upload_name.partition("/")
+    parent = await session.scalar(
+        sa.select(Task.forked_from_digest)
+        .where(Task.org == org, Task.name == name, Task.contributor_id == user_id)
+        .order_by(Task.version.desc())
+        .limit(1)
+    )
+    return await contributor_authored_lineage(
+        session,
+        user_id=user_id,
+        contributor_id=user_id,
+        state=ReviewState.DRAFT,
+        visibility=TaskVisibility.PRIVATE,
+        forked_from_digest=parent,
+    )
+
+
 async def _saved(
-    session: AsyncSession, user_id: str, fillable: set[str], task_id: UUID | None
+    session: AsyncSession,
+    user_id: str,
+    fillable: set[str],
+    task_id: UUID | None,
+    upload_name: str | None,
 ) -> tuple[set[str], dict[str, str]]:
     """The task-secret names the reader has saved, and why each other one is not."""
     wanted: dict[str, TaskSecretProvider] = {
@@ -607,9 +646,7 @@ async def _saved(
     problems: dict[str, str] = {}
     if not wanted:
         return saved, problems
-    if task_id is not None and not await raw_judge_credential_admitted_for_job(
-        session, submitted_by=user_id, kind=HARBOR_RUN_KIND, task_id=task_id
-    ):
+    if not await _task_token_admitted(session, user_id, task_id, upload_name):
         return saved, dict.fromkeys(wanted, TASK_SECRET_REFUSAL)
     credentials = await list_credentials(session, user_id=user_id)
     for var, row in wanted.items():

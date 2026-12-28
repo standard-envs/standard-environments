@@ -50,7 +50,7 @@ Agents, Images, Files for the grader and Keys.
   | The recipe a Compose service builds from | `declared_compose_builds` |
   | A service's size, and whether it has one | `service_limits`, `compose_demand` |
   | One agent or a team, its fields, the time limit | `_has_team`, `authored_workflow`, `declared_task` |
-  | Keys | `environment_fills`, `verifier_fills`, `_resolve_compose_image_interpolation`, `raw_judge_credential_admitted_for_job`, `task_secret_choice` |
+  | Keys | `environment_fills`, `verifier_fills`, `_resolve_compose_image_interpolation`, `raw_judge_credential_admitted_for_job`, `contributor_authored_lineage`, `task_secret_choice` |
 
   Three rules are the sheet's own, written from Harbor's and Docker's: which image `main`
   runs when the task is not built on demand (with `docker_image` set, a Compose `image` or
@@ -61,10 +61,11 @@ Agents, Images, Files for the grader and Keys.
   own process, which Compose reads too. So one name can be saved in one place and missing
   in another, and a Missing line says where.
 - **Key state is the reader's own.** "Saved" and "missing" come from the Credentials of the
-  person asking. For a stored task, including an upload response, the sheet checks
-  [task token eligibility](adr-0066-grader-credential-boundary.md) before looking up
-  saved credentials. A blocked token appears under Missing with review guidance.
-  Unsent files have no stored task to check. The task route requires read access.
+  person asking. For required task tokens, the sheet checks
+  [eligibility](adr-0066-grader-credential-boundary.md) before looking up saved
+  credentials. A blocked token appears under Missing with review guidance.
+  The task route requires read access and checks the stored version. An upload checks
+  the version it returns, including an existing version with the same digest.
 
 | Where | What it reads |
 |---|---|
@@ -75,7 +76,10 @@ Agents, Images, Files for the grader and Keys.
 | `se task validate --start-sheet` | The unsent-files route; without the flag, validate sends the site nothing |
 
 The unsent-files route qualifies a bare task name with the caller's ID in its
-in-memory view before running Harbor's checks.
+in-memory view before running Harbor's checks. For a required task token it looks up
+the caller's latest version under that organization and task name. It checks a new
+private draft with the same fork parent, if any. The partial files below cannot
+reliably identify a duplicate upload.
 
 The unsent-files route takes what an upload takes: a signed-in contributor, an upload slot,
 and the same size and path checks. It writes nothing to disk or the bucket. Past a view's

@@ -1112,3 +1112,57 @@ async def test_sheet_does_not_offer_saved_tokens_on_foreign_forks(
     (key,) = _under(read.lines, "Keys")
     assert key.text.startswith("Missing: HF_TOKEN")
     assert "unreviewed" in key.fix
+
+
+@pytest.mark.parametrize(
+    ("name", "org", "parent_state"),
+    [
+        ("plain", "author", "draft"),
+        ("acme/plain", "acme", "draft"),
+        ("plain", "author", "accepted"),
+        ("plain", "author", None),
+    ],
+)
+async def test_unsent_sheet_checks_the_parent_of_the_uploaders_next_version(
+    tmp_path, monkeypatch, name, org, parent_state
+) -> None:
+    """A new upload inherits the latest parent on the reader's own task line."""
+    toml = (_plain(tmp_path) / "task.toml").read_text().replace("acme/plain", name)
+    toml += '[environment.env]\nTOKEN = "${HF_TOKEN}"\n'
+
+    async def body():
+        """Stream the preview as the CLI does."""
+        yield _tar({"task.toml": toml, "tests/Dockerfile": "FROM plain-env:0.1.0\n"})
+
+    credentials = AsyncMock(return_value=[_token()])
+    monkeypatch.setattr(start_sheet, "list_credentials", credentials)
+    session = AsyncMock(spec=AsyncSession)
+    parent = SimpleNamespace(
+        digest="sha256:" + "c" * 64,
+        contributor_id="other",
+        state=parent_state,
+        visibility="public_fork",
+        parent_digest="sha256:" + "d" * 64,
+    )
+    session.scalar.return_value = parent.digest if parent_state else None
+    session.execute.return_value = SimpleNamespace(all=lambda: [parent])
+    lines, _ = await start_sheet.unsent_sheet(session, "author", body())
+    (key,) = _under(lines, "Keys")
+    if parent_state == "draft":
+        assert key.text.startswith("Missing: HF_TOKEN")
+        assert key.fix == start_sheet.TASK_SECRET_REFUSAL
+        credentials.assert_not_awaited()
+    else:
+        assert key.text == "Saved, filled from your Credentials: HF_TOKEN."
+        credentials.assert_awaited_once_with(session, user_id="author")
+    session.scalar.assert_awaited_once()
+    query = session.scalar.await_args.args[0]
+    sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+    assert f"tasks.org = '{org}'" in sql
+    assert "tasks.name = 'plain'" in sql
+    assert "tasks.contributor_id = 'author'" in sql
+    assert "ORDER BY tasks.version DESC" in sql and "LIMIT 1" in sql
+    if parent_state:
+        assert session.execute.await_args.args[1]["start_digests"] == [parent.digest]
+    else:
+        session.execute.assert_not_awaited()
