@@ -15,6 +15,7 @@ from typer.testing import CliRunner, Result
 
 from ge_cli import _push, _sandbox, _sandbox_push
 from ge_cli.main import app
+from ge_core.models.self_hosted import address_is_public
 
 DIGEST = "sha256:" + "a" * 64
 IMAGE = f"ghcr.io/example/rex-lane@{DIGEST}"
@@ -370,6 +371,36 @@ def test_registry_cannot_send_the_check_to_a_private_address(
     assert (location or realm) not in seen
     assert len(_retries(result)) == 1
     assert saved == []
+
+
+@pytest.mark.parametrize(
+    ("address", "public"),
+    [
+        ("8.8.8.8", True),
+        ("2606:4700:4700::1111", True),
+        ("10.0.0.5", False),
+        ("100.64.0.1", False),
+        ("169.254.169.254", False),
+        ("224.0.0.1", False),
+        ("::1", False),
+        ("fd00::1", False),
+        ("::ffff:127.0.0.1", False),
+    ],
+)
+def test_hop_addresses_follow_the_shared_public_rule(
+    monkeypatch: pytest.MonkeyPatch, address: str, public: bool
+) -> None:
+    """The CLI cannot import ge_core, so both rules must agree on these."""
+    monkeypatch.setitem(ADDRESSES, "auth.example", [address])
+    allowed = True
+    try:
+        _sandbox_push._check_hop(
+            httpx.Request("GET", "https://auth.example/t"), httpx.URL("https://ghcr.io")
+        )
+    except _push.PushRefused:
+        allowed = False
+    assert allowed is public
+    assert address_is_public(address) is public
 
 
 @pytest.mark.parametrize(
