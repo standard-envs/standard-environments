@@ -70,7 +70,7 @@ afterEach(() => {
   cleanup();
 });
 
-it("shows an agy pick's name and kind with the link to Settings, Plugins, Workflow refinement", () => {
+it("shows an agy pick's name and kind with the compact Change link", () => {
   const other = {
     ...card(null), plugin: "skill-refinement", title: "Skill refinement", external: false, ownPicks: false, roles: [],
     agent: "claude-code", model: "claude-sonnet-4-5", pickedModel: "claude-sonnet-4-5", credentialId: KEY_ID,
@@ -79,15 +79,16 @@ it("shows an agy pick's name and kind with the link to Settings, Plugins, Workfl
 
   render(<WorkflowProxyLine />);
 
-  expect(screen.getByText("CLI proxy / API keys")).toBeVisible();
+  expect(screen.getByText("Plugins pick:")).toBeVisible();
   expect(screen.getByText("my-agy-login · OAuth subscription")).toBeVisible();
-  expect(screen.getByText(/Your Plugins pick/)).toBeVisible();
   expect(screen.queryByRole("button")).toBeNull();
   expect(screen.queryByRole("switch")).toBeNull();
   expect(document.body).not.toHaveTextContent("token");
   expect(document.body).not.toHaveTextContent(AGY_ID);
   expect(mocks.useVault).toHaveBeenCalledWith(USER);
-  expect(screen.getByRole("link", { name: "Settings, Plugins, Workflow refinement" })).toHaveAttribute("href", HREF);
+  const link = screen.getByRole("link", { name: "Change Workflow refinement plugin pick in Settings" });
+  expect(link).toHaveAttribute("href", HREF);
+  expect(link).toHaveTextContent("Change");
   expect(mocks.useRemovedCredential).toHaveBeenCalledWith(USER, AGY_ID, [credential()]);
 });
 
@@ -98,7 +99,7 @@ it("shows a removed credential using the Plugins page's own wording", () => {
   render(<WorkflowProxyLine />);
 
   expect(screen.getByText("old-agy-login — removed")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Settings, Plugins, Workflow refinement" })).toHaveAttribute("href", HREF);
+  expect(screen.getByRole("link", { name: "Change Workflow refinement plugin pick in Settings" })).toHaveAttribute("href", HREF);
 });
 
 it("renders nothing and reads neither plugins nor credentials for a non-owner", () => {
@@ -169,7 +170,7 @@ it("renders nothing when the workflow-refinement card is absent", () => {
 it("shows loading while plugins or credentials are still pending", () => {
   stubState({ cards: undefined, credentials: [], pluginsPending: true });
   const first = render(<WorkflowProxyLine />);
-  expect(screen.getByRole("status")).toHaveTextContent("CLI proxy / API keys · loading…");
+  expect(screen.getByRole("status")).toHaveTextContent("Plugins pick: loading…");
   first.unmount();
 
   stubState({ cards: [card(AGY_ID)], credentials: undefined });

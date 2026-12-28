@@ -574,7 +574,7 @@ it("enforces owner vs shared-reader boundaries and keeps Target + Retry usable w
   expect(screen.getByText("Claude Code")).not.toBeVisible();
   toggle();
   expect(screen.getByText("Claude Code")).toBeVisible();
-  expect(screen.getByText("Lanes inherit these settings except Target.")).toBeVisible();
+  expect(screen.getByText("Lanes inherit these except Target.")).toBeVisible();
   expect(screen.queryByText(/You can override them/)).toBeNull();
   expect(screen.queryAllByRole("combobox")).toEqual([]);
   expect(shared.credReads).toBe(0);
@@ -667,7 +667,7 @@ it("keeps an unlinked lane on its own Link a repository control without falling 
   expect(within(target).queryByText("Workflow's")).toBeNull();
   expect(within(target).getByRole("button", { name: "Link a repository" })).toBeInTheDocument();
   expect(within(target).queryByRole("button", { name: /Change|Unlink/ })).toBeNull();
-  expect(screen.getByText("Empty fields use settings from Rex lanes, except Target.")).toBeVisible();
+  expect(screen.getByText("Empty fields inherit from Rex lanes, except Target.")).toBeVisible();
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings for control-plane" }).querySelector("details")).toHaveAttribute("open");
@@ -798,7 +798,7 @@ it("ignores stale historical service target records when no app repository is li
   expect(screen.getByText(/No target: runs wait/)).toBeInTheDocument();
   expect(screen.getByRole("region", { name: "Loop settings" })).toBeVisible();
   expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
-  expect(screen.getByText("Lanes inherit these settings except Target. You can override them on each lane's page.")).toBeVisible();
+  expect(screen.getByText("Lanes inherit these except Target.")).toBeVisible();
   wfView.unmount();
 
   renderCard(
@@ -3826,8 +3826,19 @@ it("shows read-only pre-switch-on defaults for owner and shared reader with sing
     wrapper: Wrapper,
   });
   const card = await screen.findByRole("region", { name: "Loop settings" });
+  const details = card.querySelector("details")!;
+  const summary = card.querySelector("summary")!;
+  expect(details).not.toHaveAttribute("open");
+  expect(summary).not.toHaveClass("border-b");
+  expect(summary).toHaveClass("group-open:border-b");
   expect(within(card).getAllByRole("status")).toHaveLength(1);
-  expect(within(card).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(within(summary).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(within(summary).getByRole("status")).toBeVisible();
+  expect(within(card).getByText(/agents' sessions can also be kept/)).not.toBeVisible();
+  // Expanding reveals the read-only defaults and the ADR-0099 retention disclosure inside the card.
+  fireEvent.click(summary);
+  expect(details).toHaveAttribute("open");
+  expect(within(card).getByText(/agents' sessions can also be kept/)).toBeVisible();
   expect(within(within(card).getByRole("group", { name: "Target" })).getByText("—")).toBeInTheDocument();
   expect(within(within(card).getByRole("group", { name: "Database" })).getByText("—")).toBeInTheDocument();
   expect(card.textContent).not.toMatch(/No target: runs wait|None linked|No database connected/);
@@ -3845,21 +3856,24 @@ it("shows read-only pre-switch-on defaults for owner and shared reader with sing
   fireEvent.change(cliSelect, { target: { value: "codex" } });
   expect(cliSelect).toHaveValue("claude");
   expect(within(card).queryByRole("group", { name: "Sign-in or key" })).toBeNull();
-  // Folding the card keeps the single off indicator visible in the region.
-  const summary = card.querySelector("summary")!;
+  // Folding the card again keeps the single off indicator visible in summary and hides the retention note.
   fireEvent.click(summary);
-  expect(within(card).getByRole("status")).toBeVisible();
-  expect(within(card).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(within(summary).getByRole("status")).toBeVisible();
+  expect(within(summary).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  expect(within(card).getByText(/agents' sessions can also be kept/)).not.toBeVisible();
   expect(fetchSpy).not.toHaveBeenCalled();
   expect(streamSubjects()).toEqual([]);
   ownerView.unmount();
 
-  // Shared reader lane off-mode: plain text Default brief, no controls, no model catalog, zero fetches.
+  // Shared reader lane off-mode: starts collapsed, plain text Default brief, no controls, no model catalog, zero fetches.
   render(<LoopSettingsCard folder={folder({ owner_id: "owner-other", refinement: null })} userId={USER} lane="mac" credentialMode="summary" />, {
     wrapper: liveWrapper().Wrapper,
   });
   const laneCard = await screen.findByRole("region", { name: "Loop settings for mac" });
-  expect(within(laneCard).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  const laneDetails = laneCard.querySelector("details")!;
+  expect(laneDetails).not.toHaveAttribute("open");
+  expect(within(laneCard.querySelector("summary")!).getByRole("status")).toHaveTextContent("Refinement is not switched on yet.");
+  fireEvent.click(laneCard.querySelector("summary")!);
   expect(within(within(laneCard).getByRole("group", { name: "Brief" })).getByText("Default")).toBeInTheDocument();
   expect(within(laneCard).getByRole("group", { name: "Planner helpers" })).toHaveTextContent(/1 by default.*0 by default on Codex/);
   expect(within(laneCard).getByRole("group", { name: "Stop at" })).not.toHaveTextContent("Where a separate lane");

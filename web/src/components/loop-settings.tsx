@@ -175,13 +175,15 @@ export const LaneAgentCatalog = createContext<{
 } | null>(null);
 
 /** Reusable collapsible Loop settings card for a workflow or one of its lanes. */
-export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit", children }: {
+export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit", defaultOpen, children }: {
   folder: TraceFolderDetail;
   userId: string;
   lane?: string;
   children?: ReactNode;
   /** `"summary"` on mounted workflow/lane pages; `"edit"` (default) on standalone `/settings`. */
   credentialMode?: "edit" | "summary";
+  /** Override the initial open state when refinement is on (used by standalone `/settings`). */
+  defaultOpen?: boolean;
 }) {
   const owned = folder.owner_id === userId;
   const serviceOn = Boolean(folder.refinement);
@@ -204,6 +206,7 @@ export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit"
       lane={lane}
       serviceOn={serviceOn}
       credentialMode={credentialMode}
+      defaultOpen={defaultOpen}
       canKeepWriting={canKeepWriting}
     >
       {children}
@@ -212,12 +215,13 @@ export function LoopSettingsCard({ folder, userId, lane, credentialMode = "edit"
 }
 
 /** One workflow-or-lane scope of the Loop settings card, holding its own debounced save queue. */
-function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, canKeepWriting, children }: {
+function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, defaultOpen, canKeepWriting, children }: {
   folder: TraceFolderDetail;
   userId: string;
   lane?: string;
   serviceOn: boolean;
   credentialMode: "edit" | "summary";
+  defaultOpen?: boolean;
   canKeepWriting: (expectedUserId: string) => boolean;
   children?: ReactNode;
 }) {
@@ -268,7 +272,7 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   // Target uses app-owned repository links strictly at the requested scope (never falling back to workflow).
   const scopeRepository = serviceOn ? (lane !== undefined ? repositoryForLane(folder.refinement, lane) : (folder.refinement?.repository ?? null)) : null;
   const [outlet, setOutlet] = useState<HTMLDivElement | null>(null);
-  const [open, setOpen] = useState(() => !scopeRepository || interrupted);
+  const [open, setOpen] = useState(() => (serviceOn ? (defaultOpen ?? (!scopeRepository || interrupted)) : false));
 
   /** Cancel every pending debounced timer on this scope without sending it. */
   const dropPendingTimers = useCallback(() => {
@@ -692,61 +696,67 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, ca
   }
 
   const card = (
-    <div className="space-y-2">
-      <section aria-label={heading} className="surface-card">
-        <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-          <summary className="cursor-pointer rounded-t-[inherit] border-b border-border-soft bg-elev/65 px-4 py-2.5">
-            <h2 className="inline-block max-w-[calc(100%-1.5rem)] break-words align-top font-mono text-[12px] font-medium">
-              <span>{heading}</span>{" "}
-              <span className="block text-[11px] font-normal text-muted">{summaryParts.join(" · ")}</span>
-            </h2>
-          </summary>
-          <div className="px-4 py-3">
-            <p className="mb-1 text-[11.5px] text-muted">
-              {lane
-                ? `Empty fields use settings from ${folder.name}, except Target.`
-                : `Lanes inherit these settings except Target.${owned ? " You can override them on each lane's page." : ""}`}
-            </p>
-            {serviceOn && !accessLost && !settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
-            {serviceOn && source && !settings.isError && visibleRows.length === 0 ? (
-              <p role="status" className="py-2 font-mono text-[11px] text-faint">No settings returned for this scope.</p>
+    <section aria-label={heading} className="surface-card">
+      <details className="group" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary className="cursor-pointer rounded-[inherit] bg-elev/65 px-4 py-2.5 group-open:rounded-b-none group-open:border-b group-open:border-border-soft">
+          <h2 className="inline-block max-w-[calc(100%-1.5rem)] break-words align-top font-mono text-[12px] font-medium">
+            <span>{heading}</span>
+            {!serviceOn || summaryParts.length > 0 ? (
+              <>
+                {" "}
+                <span className="text-[11px] font-normal text-muted">
+                  {!serviceOn ? (
+                    <>
+                      <span role="status">Refinement is not switched on yet.</span>
+                      {summaryParts.length > 0 ? " · " : null}
+                    </>
+                  ) : null}
+                  {summaryParts.join(" · ")}
+                </span>
+              </>
             ) : null}
-            <LoopSettingsAlerts.Provider value={open ? null : outlet}>
-              {flatRows.length > 0 ? <div className="divide-y divide-border-soft">{flatRows}</div> : null}
-            </LoopSettingsAlerts.Provider>
-          </div>
-        </details>
-        <div ref={setOutlet} className="space-y-2 px-4 py-2 empty:hidden" />
-        <div className="space-y-2 px-4 py-2 empty:hidden">
-          {!serviceOn ? (
-            <p role="status" className="text-[11.5px] text-muted">
-              Refinement is not switched on yet.
-            </p>
+          </h2>
+        </summary>
+        <div className="px-4 py-3">
+          <p className="mb-1 text-[11.5px] text-muted">
+            {lane
+              ? `Empty fields inherit from ${folder.name}, except Target.`
+              : "Lanes inherit these except Target."}
+          </p>
+          {serviceOn && !accessLost && !settings.data && !settings.isError ? <p role="status" className="py-2 font-mono text-[11px] text-faint">Loading settings…</p> : null}
+          {serviceOn && source && !settings.isError && visibleRows.length === 0 ? (
+            <p role="status" className="py-2 font-mono text-[11px] text-faint">No settings returned for this scope.</p>
           ) : null}
-          {cardFailure}
-          {status && !accessLost ? (
-            <p
-              role={status.startsWith("Not saved:") ? "alert" : "status"}
-              className={`text-[11.5px] ${status.startsWith("Not saved:") ? "text-err" : status === "Saved." ? "text-ok" : "text-muted"}`}
-            >
-              {status}
-            </p>
-          ) : null}
-          {interrupted && !accessLost ? (
-            <p role="alert" className="text-[11.5px] text-err">
-              Not saved: {INTERRUPTED_NOTICE}
+          <LoopSettingsAlerts.Provider value={open ? null : outlet}>
+            {flatRows.length > 0 ? <div className="divide-y divide-border-soft">{flatRows}</div> : null}
+          </LoopSettingsAlerts.Provider>
+          {owned && !accessLost ? (
+            <p className="mt-3 border-t border-border-soft pt-2.5 text-[11.5px] text-muted">
+              When your workflow is refined or an eval is made for it, the agents&apos; sessions can also be kept for the
+              admins of {SITE_NAME}, who use them to improve refinement. They can hold parts of your traces and your
+              repository, and are deleted together with your workflow.
             </p>
           ) : null}
         </div>
-      </section>
-      {owned && !accessLost ? (
-        <p className="px-1 text-xs text-muted">
-          When your workflow is refined or an eval is made for it, the agents&apos; sessions can also be kept for the
-          admins of {SITE_NAME}, who use them to improve refinement. They can hold parts of your traces and your
-          repository, and are deleted together with your workflow.
-        </p>
-      ) : null}
-    </div>
+      </details>
+      <div ref={setOutlet} className="space-y-2 px-4 py-2 empty:hidden" />
+      <div className="space-y-2 px-4 py-2 empty:hidden">
+        {cardFailure}
+        {status && !accessLost ? (
+          <p
+            role={status.startsWith("Not saved:") ? "alert" : "status"}
+            className={`text-[11.5px] ${status.startsWith("Not saved:") ? "text-err" : status === "Saved." ? "text-ok" : "text-muted"}`}
+          >
+            {status}
+          </p>
+        ) : null}
+        {interrupted && !accessLost ? (
+          <p role="alert" className="text-[11.5px] text-err">
+            Not saved: {INTERRUPTED_NOTICE}
+          </p>
+        ) : null}
+      </div>
+    </section>
   );
   return children ? (
     <>

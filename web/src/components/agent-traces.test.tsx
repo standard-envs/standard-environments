@@ -77,7 +77,7 @@ it("shows the viewer’s Plugins pick above a shared-only workflow list", async 
   renderSection();
 
   const row = await screen.findByRole("listitem", { name: "Refactors" });
-  const link = await screen.findByRole("link", { name: "Settings, Plugins, Workflow refinement" });
+  const link = await screen.findByRole("link", { name: "Change Workflow refinement plugin pick in Settings" });
   expect(link).toHaveAttribute("href", WORKFLOW_PLUGIN_HREF);
   expect(link.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(await screen.findByText("my-agy-login · OAuth subscription")).toBeVisible();

@@ -1003,10 +1003,11 @@ In `workflow-round.tsx`, `pr_opening` reads `PR status unconfirmed` and a `runni
 recorded `started_at` time), because the build finished with no recorded pull request result
 (STA-1730).
 
-The Workflows overview shows the signed-in viewer's **CLI proxy / API keys** line even
-when every workflow is shared with them (STA-1646). On a workflow's lane list and each
+The Workflows overview shows the signed-in viewer's compact **Plugins pick** line (`Plugins pick: <state> · Change`) even
+when every workflow is shared with them (STA-1646, STA-1751). On a workflow's lane list and each
 lane's run list, only the owner gets the line. Shared readers and the Event log skip its
-reads. The line uses the `workflow-refinement` card's `agent` pick and links to that card
+reads. The line uses the `workflow-refinement` card's `agent` pick and links via `Change`
+(with `aria-label="Change Workflow refinement plugin pick in Settings"`) to that card
 in Settings → Plugins. An unlisted card hides the line. Off and an empty pick skip the vault.
 For a saved pick on an enabled card, the line reads the viewer's credential label, kind and
 usability and looks up a removed label if the live list lacks the pick. A failed read leaves
@@ -1035,10 +1036,14 @@ the input is empty (STA-1703). The preview accepts nonnegative safe integers, in
 Without a usable answer, the card shows the current safe integer for a default or a lane
 that inherits from the workflow. Other clears stay blank. An ordinary save refusal keeps
 the preview and reports the error.
-The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, mounts the reusable
-`LoopSettingsCard` section (`web/src/components/loop-settings.tsx`, STA-1647, STA-1660).
-The disclosure heading includes Target and, when present, Stop at and workflow New lanes.
-It starts open without a repository at this scope or after an interrupted agent save.
+The page `/tasks/workflows/{id}/settings`, `?lane=` for a lane, renders `<WorkflowCrumbs>`
+(including the lane crumb when `?lane=` is set) and `<h1>Loop settings</h1>`, and mounts the reusable
+`LoopSettingsCard` section with `defaultOpen` (`web/src/components/loop-settings.tsx`, STA-1647, STA-1660, STA-1751).
+The inline disclosure heading includes `"Refinement is not switched on yet."` (`role="status"`) when off,
+Target when on and accessible, and, when present, Stop at and workflow New lanes, with its bottom border only when open.
+When refinement is off, the card starts collapsed even if `defaultOpen` is passed; when on, it honors
+`defaultOpen` and otherwise starts open without a repository at this scope or after an interrupted agent save.
+The owner's ADR-0099 session-retention disclosure sits inside the expanded `<details>` footer.
 A late interruption reopens it. Toggling leaves the fields mounted. The settings read
 error and Retry, save status and interruption notice sit outside the disclosure.
 While closed, the card shows Target, Database and credential failures in its own section
@@ -1128,9 +1133,9 @@ literal `%2F`, and legacy `/` trace lanes intact.
 
 Both level 2 (`workflow-page.tsx`, when `!log`) and level 3 (`lane-page.tsx`) mount
 `LoopSettingsCard` with `credentialMode="summary"` (STA-1632). When `folder.refinement` is
-absent (`serviceOn === false`), the card renders verbatim `DEFAULT_LOOP_SETTINGS`
+absent (`serviceOn === false`), the card starts collapsed and renders verbatim `DEFAULT_LOOP_SETTINGS`
 (`web/src/data/loop-settings-defaults.json`) read-only with `"Refinement is not switched on yet."`
-visible in the outer card status area, `"Default"` for Brief, `"—"` for unfetched Target and
+(`role="status"`) in the disclosure summary, `"Default"` for Brief, `"—"` for unfetched Target and
 Database (no absent-repo/DB claims), locked non-selected choice options, read-only typed inputs,
 and zero `/refinement/*` or `/credentials` requests (shared readers see plain values with no
 model list). When `serviceOn === true`, the card never substitutes defaults during errors or

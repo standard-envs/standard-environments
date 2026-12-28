@@ -8,7 +8,7 @@ import { usePluginCards } from "@/data/plugin-cards-hooks";
 import { KIND_LABEL } from "@/lib/credential-catalog";
 import { useIdentity } from "@/lib/identity";
 
-const LABEL = "CLI proxy / API keys";
+const LABEL = "Plugins pick";
 const REFINEMENT_PLUGIN = "workflow-refinement";
 const REFINEMENT_ROLE = "agent";
 
@@ -24,15 +24,14 @@ function OwnerProxyLine() {
     return <p role="alert" className="font-mono text-[11.5px] text-err">Could not read the plugins.</p>;
   }
   if (plugins.isPending && !plugins.data) {
-    return <p role="status" className="font-mono text-[11px] text-faint">{LABEL} · loading…</p>;
+    return <p role="status" className="font-mono text-[11px] text-faint">{LABEL}: loading…</p>;
   }
   const card = plugins.data?.find(/** The workflow card. */ (each) => each.plugin === REFINEMENT_PLUGIN);
   if (!card) return null;
   const pick = card.roles?.find(/** One pick for planner and builder. */ (role) => role.role === REFINEMENT_ROLE);
   return (
     <p className="flex flex-wrap items-center gap-1.5 font-mono text-[11.5px]">
-      <span className="text-text">{LABEL}</span>
-      <span className="text-muted">· Your Plugins pick</span>
+      <span className="text-muted">{LABEL}:</span>
       {card.launch === "off" ? (
         <span className="text-muted">Off</span>
       ) : pick?.credentialId ? (
@@ -40,9 +39,13 @@ function OwnerProxyLine() {
       ) : (
         <span className="text-muted">Uses your defaults</span>
       )}
-      <span className="text-faint">·</span>
-      <Link href={pluginSettingsHref(REFINEMENT_PLUGIN)} className="text-accent hover:underline">
-        Settings, Plugins, Workflow refinement
+      <span aria-hidden="true" className="text-faint">·</span>
+      <Link
+        href={pluginSettingsHref(REFINEMENT_PLUGIN)}
+        aria-label="Change Workflow refinement plugin pick in Settings"
+        className="text-accent hover:underline"
+      >
+        Change
       </Link>
     </p>
   );

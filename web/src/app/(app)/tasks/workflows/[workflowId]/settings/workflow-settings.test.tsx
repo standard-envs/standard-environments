@@ -615,3 +615,33 @@ it("says the page was not found, and asks the service nothing, where refinement 
   expect(await screen.findByText("This page was not found.")).toBeInTheDocument();
   expect(made.reads).toEqual([]);
 });
+
+it("opens Loop settings expanded on /settings even with a linked repository and renders breadcrumbs", async () => {
+  const repo = { source_id: "src-1", full_name: "acme/toolkit", folder: "skills", linked_at: "2026-12-25T10:00:00Z" };
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async (folderId) => ({
+    folder_id: folderId,
+    owner_id: USER,
+    name: "Refactors",
+    created_at: "2026-12-04T10:00:00Z",
+    groups: [],
+    refinement: { repository: repo, lane_repositories: new Map([["control/plane", repo]]) },
+  }));
+  service([when("now")]);
+
+  const wfView = renderPage();
+  expect(await screen.findByRole("heading", { level: 1, name: "Loop settings" })).toBeInTheDocument();
+  const wfNav = within(screen.getByRole("navigation", { name: "Where you are" }));
+  expect(wfNav.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
+  expect(wfNav.getByRole("link", { name: "Refactors" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
+  expect(screen.getByRole("region", { name: "Loop settings" }).querySelector("details")).toHaveAttribute("open");
+  expect(screen.getByText(/agents' sessions can also be kept/)).toBeVisible();
+  wfView.unmount();
+
+  renderPage("control/plane");
+  expect(await screen.findByRole("heading", { level: 1, name: "Loop settings" })).toBeInTheDocument();
+  const laneNav = within(screen.getByRole("navigation", { name: "Where you are" }));
+  expect(laneNav.getByRole("link", { name: "Workflows" })).toHaveAttribute("href", "/tasks?section=workflows");
+  expect(laneNav.getByRole("link", { name: "Refactors" })).toHaveAttribute("href", `/tasks/workflows/${WF}`);
+  expect(laneNav.getByRole("link", { name: "control/plane" })).toHaveAttribute("href", `/tasks/workflows/${WF}/lanes/control%2Fplane`);
+  expect(screen.getByRole("region", { name: "Loop settings for control/plane" }).querySelector("details")).toHaveAttribute("open");
+});

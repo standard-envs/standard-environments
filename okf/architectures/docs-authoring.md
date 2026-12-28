@@ -368,11 +368,12 @@ start is requested and resolved selected plan names or count-only fallback), the
 list, what each charges for, what a failed master says, and how a master's plan page and a
 grouped lane's link to each other.
 Its subsection "Loop settings" (`tasks-agent-traces-loop-settings`, STA-1396, updated in
-STA-1660, STA-1632 and STA-1639) covers how to open or close a workflow's or a lane's Loop settings card
-mounted on workflow and lane pages (read-only defaults before switch-on with
-`"Refinement is not switched on yet."`, `"Default"` for Brief, and `"—"` for unfetched
+STA-1660, STA-1632, STA-1639 and STA-1751) covers how to open or close a workflow's or a lane's Loop settings card
+mounted on workflow and lane pages (collapsed read-only defaults before switch-on with
+`"Refinement is not switched on yet."` in the heading summary, `"Default"` for Brief, and `"—"` for unfetched
 Target/Database; live service settings after switch-on, with inline Sign-in or key summaries
-only for saved overrides) and on the standalone settings route, when it starts open, how to
+only for saved overrides, and the owner session-retention disclosure inside the expanded footer)
+and on the standalone settings route (open by default with breadcrumbs), when it starts open, how to
 retry a failed read while closed, who sees controls, owner link/change/unlink controls and
 read-only viewer display for scope-only app-linked Target (`"None linked for this lane."`
 with no workflow fallback on a lane), `Skills and plugins to bundle` (`extras` repository-root-relative folders,
