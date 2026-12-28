@@ -4973,6 +4973,27 @@ def test_codex_receipt_refuses_incomplete_native_reviews(
     assert "did not complete" in _load_review_receipt().reviewed_head(path, BASE)[1]
 
 
+def test_codex_review_runs_without_a_sandbox_and_older_receipts_still_count(
+    tmp_path: Path,
+) -> None:
+    """The read-only sandbox failed every Codex command in a container (2026-12-28)."""
+    module = _load_review_receipt()
+    path = tmp_path / "review.codex.json"
+    data = _write_codex_receipt(path, HEAD, BASE)
+    assert data["command"][:4] == [
+        "codex",
+        "exec",
+        "--dangerously-bypass-approvals-and-sandbox",
+        "review",
+    ]
+    older = ["codex", "exec", "--sandbox", "read-only", *data["command"][3:]]
+    path.write_text(json.dumps(data | {"command": older}))
+    assert module.reviewed_head(path, BASE) == (HEAD, "")
+    other = ["codex", "exec", "--sandbox", "workspace-write", *data["command"][3:]]
+    path.write_text(json.dumps(data | {"command": other}))
+    assert module.reviewed_head(path, BASE)[0] is None
+
+
 @pytest.mark.parametrize(
     "patch, reason",
     [
