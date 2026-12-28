@@ -636,6 +636,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     </>
   );
 
+  /** Open the workflow's Custom models disclosure and focus its input when refinement is on. */
   const onAddCustom = serviceOn && !lane
     ? () => {
       if (custom.current) {

@@ -888,22 +888,33 @@ function LoopSettingsScope({ folder, userId, lane, serviceOn, credentialMode, de
   const offStatusText = owned
     ? "Refinement is not switched on yet. Edits are saved and apply automatically when it is."
     : "Refinement is not switched on yet.";
+  const hasWaitingStaged = stagedLeft.some((item) => item.reason === null);
   const handoff409 = handoff.isError && handoff.error instanceof DatasetRequestError && handoff.error.status === 409;
   const handoffAccessErr = handoff.isError && accessErrorStatus(handoff.error) !== null;
+  const refreshedAfter409 = handoff409 && settings.dataUpdatedAt > handoff.submittedAt;
   let handoffNotice: ReactNode = null;
   if (handoff.isPending) {
     handoffNotice = <p role="status" className="text-[11.5px] text-muted">Sending saved settings to Refinement…</p>;
-  } else if (handoff409 && stagedLeft.some((item) => item.reason === null)) {
+  } else if (handoff409 && hasWaitingStaged && !refreshedAfter409) {
     handoffNotice = (
       <p role="status" className="text-[11.5px] text-muted">
         Saved settings are being sent to Refinement. This page will update when done.
       </p>
     );
+  } else if (handoff409 && hasWaitingStaged && refreshedAfter409) {
+    handoffNotice = (
+      <div role="status" className="flex flex-wrap items-center gap-2 text-[11.5px] text-warn">
+        <span>Some saved settings are still waiting to be applied.</span>
+        <button type="button" className="button-secondary" onClick={() => handoff.mutate()}>
+          Send saved settings
+        </button>
+      </div>
+    );
   } else if (handoff.isError && !handoff409 && !handoffAccessErr) {
     const handoffMsg = handoff.error instanceof DatasetRequestError && handoff.error.status === 503
       ? UNAVAILABLE
       : refusalOf(handoff.error);
-    handoffNotice = <p role="alert" className="text-[11.5px] text-err">{handoffMsg}</p>;
+    handoffNotice = <Failure text={handoffMsg} onRetry={() => handoff.mutate()} />;
   }
 
   let statusClass = "text-muted";

@@ -253,7 +253,7 @@ function UnrefinedLanes({ workflowId, userId, owned, links, groups }: {
       refinement={links}
       serviceOn={false}
       records={null}
-      stagedSettings={owned ? staged.data : undefined}
+      stagedSettings={owned && !staged.isError ? staged.data : undefined}
       query={query}
       groups={groups}
     />
@@ -334,7 +334,7 @@ function LaneList({
               owned={owned}
               linked={Boolean(repositoryForLane(refinement, name))}
               serviceOn={serviceOn}
-              stagedGrouping={!serviceOn && owned ? stagedGroupingFor(stagedSettings, name) : undefined}
+              stagedGrouping={!serviceOn && owned && stagedSettings !== undefined ? stagedGroupingFor(stagedSettings, name) : undefined}
             />
           ))}
         </ul>

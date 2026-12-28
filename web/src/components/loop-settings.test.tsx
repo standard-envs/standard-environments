@@ -4205,7 +4205,7 @@ it("displays staged_left notices with Clear and runs staged handoff once on open
     { lane: "", name: "database_env", value: "DSN", reason: "The service has no such setting." },
   ];
   let handoffCalls = 0;
-  const handoffStatus = 409;
+  let handoffStatus = 409;
   const cleared: { path: string; body: unknown }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = String(input);
@@ -4249,10 +4249,18 @@ it("displays staged_left notices with Clear and runs staged handoff once on open
   expect(screen.getByText(/database_env/)).toBeInTheDocument();
   expect(screen.getByText(/The service has no such setting\./)).toBeInTheDocument();
 
-  // A live-event refetch while waiting rows remain MUST NOT re-trigger handoff (no loop).
+  // A live-event refetch while waiting rows remain MUST NOT auto-retrigger handoff (no loop),
+  // and replaces the stale 409 "being sent" text with an explicit Send saved settings action.
   act(() => emitChange([`refinement:${WF}`]));
-  await waitFor(() => expect(screen.getByText(/Invalid Linear issue\./)).toBeInTheDocument());
+  const resend = await screen.findByRole("button", { name: "Send saved settings" });
+  expect(screen.queryByText(/Saved settings are being sent to Refinement/i)).toBeNull();
   expect(handoffCalls).toBe(1);
+
+  // Explicit click retries handoff once and clears the waiting notice on 200.
+  handoffStatus = 200;
+  fireEvent.click(resend);
+  await waitFor(() => expect(handoffCalls).toBe(2));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Send saved settings" })).toBeNull());
 
   // Clicking Clear on the refused Linear row sends PUT /staged-settings/linear with { value: "" } (no lane).
   fireEvent.click(within(linearGroup).getByRole("button", { name: "Clear" }));

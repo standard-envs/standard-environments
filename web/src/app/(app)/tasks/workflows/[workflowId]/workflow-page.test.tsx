@@ -296,7 +296,7 @@ it("renders level 2 lanes with owner Settings and staged Grouping while refineme
     "href",
     `/tasks/workflows/${WF}/settings?lane=control%2Fplane`,
   );
-  const cpGroup = within(cp).getByRole("combobox", { name: "Grouping" });
+  const cpGroup = await within(cp).findByRole("combobox", { name: "Grouping" });
   expect(cpGroup).toHaveValue("off");
   expect(within(cp).queryByRole("checkbox")).toBeNull();
 
@@ -829,6 +829,22 @@ it("mounts editable Loop settings, Target, and Database on level 2 before switch
   expect(within(sharedRow).queryByRole("combobox")).toBeNull();
   expect(sharedMade.calls).toEqual([`/refinement/workflows/${WF}/database`]);
   databaseOwner = USER;
+});
+
+it("hides off-mode lane Grouping selects while staged settings fail so Separate is never shown falsely", async () => {
+  app({ setUp: false, lanes: [laneRow("mac", 1)] });
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const raw = String(input);
+    if (raw.includes("/staged-settings")) return Response.json({ detail: "Unavailable" }, { status: 503 });
+    if (raw.endsWith("/database")) return Response.json({ is_set: false, connections: [] });
+    if (raw.includes("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+    throw new Error(`unexpected fetch ${raw}`);
+  }));
+  renderPage();
+
+  const row = await screen.findByRole("listitem", { name: "mac lane" });
+  expect(await screen.findByText("Could not load saved settings.")).toBeInTheDocument();
+  expect(within(row).queryByRole("combobox", { name: "Grouping" })).toBeNull();
 });
 
 it("unmounts cached workflow and Loop settings immediately on live 403 access loss with no Retry", async () => {

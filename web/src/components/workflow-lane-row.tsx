@@ -194,14 +194,13 @@ export function WorkflowLaneRow({
       Settings
     </Link>
   ) : null;
-  const effectiveStagedGrouping = stagedGrouping ?? "off";
-  const stagedGroupChoices = [...new Set(["on", "review", "off", effectiveStagedGrouping])];
-  const stagedGroupingControl = owned && !serviceOn ? (
+  const stagedGroupChoices = stagedGrouping !== undefined ? [...new Set(["on", "review", "off", stagedGrouping])] : [];
+  const stagedGroupingControl = owned && !serviceOn && stagedGrouping !== undefined ? (
     <>
       <select
         className="input h-8 w-auto text-[12px]"
         aria-label="Grouping"
-        value={effectiveStagedGrouping}
+        value={stagedGrouping}
         disabled={deleting || stagedGroupSave.isPending}
         onChange={(event) => stagedGroupSave.mutate(event.target.value)}
       >
