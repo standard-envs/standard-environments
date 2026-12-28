@@ -92,7 +92,6 @@ from ge_api.services.workflow_archive import (
     prepare_archive_traces,
     read_ended_sessions,
     read_uploads,
-    skip_covered_live,
 )
 from ge_api.services.workflow_repositories import (
     TargetLane,
@@ -801,12 +800,16 @@ async def download_workflow_run(
     await session.close()
     wf_prefix = workflow_prefix(owner, workflow_id)
     run_prefix = workflow_run_prefix(owner, workflow_id, lane, run_folder)
-    listed = [path.removeprefix(wf_prefix) async for path in store.names(run_prefix)]
     run_rel = f"{lane}/{run_folder}/"
-    traces = [
-        name.removeprefix(run_rel)
-        for name in await skip_covered_live(store, wf_prefix, listed, ended_sessions)
-    ]
+    kept, wf_listed = await prepare_archive_traces(
+        store, wf_prefix, ended_sessions, scope_prefix=run_prefix
+    )
+    traces = [name.removeprefix(run_rel) for name in kept]
+    listed = (
+        {name.removeprefix(run_rel): entry for name, entry in wf_listed.items()}
+        if wf_listed is not None
+        else None
+    )
     archive = RunArchive(
         run_id,
         workflow_id,
@@ -816,6 +819,7 @@ async def download_workflow_run(
         run_name,
         run_prefix,
         traces,
+        listed=listed,
     )
     return RunArchiveResponse(archive, cast(WorkflowSaveStore, store))
 

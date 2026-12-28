@@ -11,7 +11,7 @@ import zipfile
 from collections.abc import AsyncIterator, Callable, Iterable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import httpx
@@ -1180,3 +1180,134 @@ async def test_single_run_archive_missing_file_breaks_off(tmp_path: Path) -> Non
     world.traces.open_read = vanish  # type: ignore[method-assign]
     with pytest.raises(NamedObjectMissing):
         await world.get_run(run_id)
+
+
+async def test_single_run_archive_checks_listed_gcs_generation(
+    tmp_path: Path,
+) -> None:
+    """Break: a replaced ATIF after listing is packed with the old run.json."""
+    world = await _add_clean_world(tmp_path)
+    run_id = UUID(int=250)
+    run_dir = "review/2026-12-24-gen"
+    other_dir = "review/2026-12-24-other"
+    world.rows.append(_run_row(run_id, folder="2026-12-24-gen"))
+    manifest = _run_json(
+        [
+            {
+                "cli": "codex",
+                "sessions": [
+                    {"id": "cli-g", "atif": "atif/codex/cli-g.json", "batches": 1}
+                ],
+            }
+        ]
+    )
+    atif_rel = f"{run_dir}/atif/codex/cli-g.json"
+    other_rel = f"{other_dir}/run.json"
+    bucket = _Bucket(
+        {
+            f"{run_dir}/run.json": manifest,
+            atif_rel: b'{"steps": []}',
+            other_rel: b"{}",
+        }
+    )
+    store = GcsNamedObjectStore("traces", project="fixture", client=bucket)
+    real_list = store.list_objects
+
+    async def list_then_replace(prefix: str) -> Any:
+        """Replace the ATIF generation right after listing completes."""
+        entries = await real_list(prefix)
+        bucket.generations[PREFIX + atif_rel] += 1
+        return entries
+
+    store.list_objects = list_then_replace  # type: ignore[method-assign]
+    world.traces = store
+    with pytest.raises(CorruptObject, match="atif/codex/cli-g.json"):
+        await world.get_run(run_id)
+    assert PREFIX + other_rel not in bucket.reads
+    assert bucket.lookups == []
+
+
+async def test_single_run_archive_closes_active_reader_on_disconnect() -> None:
+    """Break: disconnecting mid-stream leaves the run archive generator open."""
+    run_id = UUID(int=260)
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+    closed = threading.Event()
+    release = threading.Event()
+
+    class TrackedReader(io.RawIOBase):
+        """Reader that signals start, waits, and records deterministic close."""
+
+        def __init__(self) -> None:
+            """Track whether the first chunk has been returned."""
+            super().__init__()
+            self._first = True
+
+        def readable(self) -> bool:
+            """Always readable."""
+            return True
+
+        def read(self, size: int = -1) -> bytes:
+            """Yield one chunk, wait for disconnect, then return EOF."""
+            if self._first:
+                self._first = False
+                loop.call_soon_threadsafe(started.set)
+                return b"x" * 1024
+            release.wait(timeout=2)
+            return b""
+
+        def close(self) -> None:
+            """Record that the response closed the active handle."""
+            closed.set()
+            super().close()
+
+    class TrackedStore:
+        """Minimal store returning `TrackedReader`."""
+
+        def open_read(self, name: str) -> io.RawIOBase:
+            """Return a tracked reader for *name*."""
+            return TrackedReader()
+
+    archive = workflow_archive.RunArchive(
+        run_id,
+        WORKFLOW,
+        "Night shift",
+        "review",
+        "2026-12-24-disc",
+        "disc",
+        f"{PREFIX}review/2026-12-24-disc/",
+        ["run.json"],
+    )
+    response = workflow_archive.RunArchiveResponse(
+        archive,
+        cast(Any, TrackedStore()),
+    )
+    asked = [{"type": "http.request", "body": b"", "more_body": False}]
+
+    async def receive() -> dict[str, Any]:
+        """Disconnect as soon as the first file read starts."""
+        if asked:
+            return asked.pop()
+        await started.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: Any) -> None:
+        """Release the blocked reader after the first body chunk is sent."""
+        if message["type"] == "http.response.body":
+            release.set()
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": f"/workflows/{WORKFLOW}/runs/{run_id}/archive",
+        "query_string": b"",
+        "headers": [],
+    }
+    try:
+        async with asyncio.timeout(5):
+            await response(scope, receive, send)
+    finally:
+        release.set()
+    assert closed.is_set()
+    assert getattr(response, "_chunks", None) is not None
+    assert response._chunks.gi_frame is None

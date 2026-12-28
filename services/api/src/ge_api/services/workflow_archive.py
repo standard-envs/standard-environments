@@ -30,7 +30,7 @@ from anyio import CancelScope, from_thread
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette._utils import create_collapsing_task_group
-from starlette.concurrency import iterate_in_threadpool, run_in_threadpool
+from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
 from ge_api.db.tables import TraceGroup, TraceLane, TraceRun, TraceSession
@@ -337,16 +337,19 @@ async def prepare_archive_traces(
     store: NamedObjectStore,
     prefix: str,
     ended_sessions: dict[str, list[EndedSession]],
+    *,
+    scope_prefix: str | None = None,
 ) -> tuple[list[str], dict[str, ListedNamedObject] | None]:
     """Apply the coverage rule to listed paths and keep GCS metadata for the ZIP."""
+    list_prefix = scope_prefix or prefix
     if isinstance(store, ListedNamedObjectStore):
         listed = {
             entry.name.removeprefix(prefix): entry
-            for entry in await store.list_objects(prefix)
+            for entry in await store.list_objects(list_prefix)
         }
         kept = await skip_covered_live(store, prefix, list(listed), ended_sessions)
         return kept, {name: listed[name] for name in kept}
-    names = [name.removeprefix(prefix) async for name in store.names(prefix)]
+    names = [name.removeprefix(prefix) async for name in store.names(list_prefix)]
     return await skip_covered_live(store, prefix, names, ended_sessions), None
 
 
@@ -404,19 +407,21 @@ def archive_trace_members(
     prefix: str,
     traces: Sequence[str],
     listed: Mapping[str, ListedNamedObject] | None,
+    *,
+    member_prefix: str = "traces/",
 ) -> Generator[Member]:
     """Open trace files in ZIP order, with read-ahead when the listing pins them."""
     if listed is None or not isinstance(store, ListedNamedObjectStore):
         for name in traces:
-            yield f"traces/{name}", partial(store.open_read, prefix + name)
+            yield f"{member_prefix}{name}", partial(store.open_read, prefix + name)
         return
     # The ZIP writer rejects an unsafe member. Stop read-ahead before its path.
-    safe = takewhile(lambda name: inside_folder(f"traces/{name}"), traces)
+    safe = takewhile(lambda name: inside_folder(f"{member_prefix}{name}"), traces)
     with closing(_prefetched_chunks(store, (listed[name] for name in safe))) as chunks:
         for name in traces:
             count = len(listed[name].chunk_offsets())
             opened = partial(_ChunkReader, islice(chunks, count))
-            yield f"traces/{name}", cast(Callable[[], IO[bytes]], opened)
+            yield f"{member_prefix}{name}", cast(Callable[[], IO[bytes]], opened)
 
 
 def _run_forms(traces: Sequence[str]) -> list[tuple[str, str]]:
@@ -578,6 +583,7 @@ class RunArchive:
     run_name: str
     prefix: str
     traces: Sequence[str]
+    listed: Mapping[str, ListedNamedObject] | None = None
 
     @property
     def root(self) -> str:
@@ -607,26 +613,41 @@ class RunArchive:
         lines += ["", "Its keys and workflow refinement records are not included."]
         return "\n".join(lines) + "\n"
 
-    def members(self, store: WorkflowSaveStore) -> Iterator[Member]:
-        """Yield `README.md` and each run object through `store.open_read`."""
+    def members(self, store: WorkflowSaveStore) -> Generator[Member]:
+        """Yield `README.md` and each run object through the shared read path."""
         readme = self.readme(datetime.now(UTC)).encode()
         yield "README.md", partial(io.BytesIO, readme)
-        for name in self.traces:
-            yield name, partial(store.open_read, self.prefix + name)
+        yield from archive_trace_members(
+            store, self.prefix, self.traces, self.listed, member_prefix=""
+        )
+
+    def chunks(self, store: WorkflowSaveStore) -> Generator[bytes]:
+        """Close the active member source when the ZIP body stops."""
+        with closing(self.members(store)) as members:
+            yield from zipped(members, self.root, whole=True)
 
 
 class RunArchiveResponse(StreamingResponse):
-    """Stream one run's `.zip` without storing it or caching it."""
+    """Stream one run's `.zip`, closing its generator on exit or disconnect."""
 
     def __init__(self, archive: RunArchive, store: WorkflowSaveStore) -> None:
         """Nothing is opened until the response is sent."""
+        self._chunks = archive.chunks(store)
         super().__init__(
-            iterate_in_threadpool(
-                zipped(archive.members(store), archive.root, whole=True)
-            ),
+            self._chunks,
             media_type="application/zip",
             headers={
                 "Content-Disposition": f'attachment; filename="{archive.root}.zip"',
                 "Cache-Control": "private, no-store",
             },
         )
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Let the writer exit before closing its active storage reader."""
+        try:
+            # Cancel the writer's scope even when the server cancels this ASGI task.
+            async with create_collapsing_task_group() as group:
+                group.start_soon(super().__call__, scope, receive, send)
+        finally:
+            with CancelScope(shield=True):
+                await run_in_threadpool(self._chunks.close)

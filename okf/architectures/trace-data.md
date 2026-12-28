@@ -2407,10 +2407,12 @@ refinement as one zip (STA-1772 skips covered `live/` raw step batches):
 - **Single-run download (STA-1779).** `GET /workflows/{workflow_id}/runs/{run_id}/archive` gives
   the workflow's owner (signed in with a browser; 404 for non-owners or missing runs, 403 for API
   keys) one run as `run-<run_id>.zip`, free and unmetered, with no refinement service call. It
-  reuses `read_ended_sessions(..., run_id=run_id)`, `skip_covered_live`, `_run_forms`,
-  `store.open_read` and `zipped(..., whole=True)` via `RunArchive` and `RunArchiveResponse`,
-  packing `README.md` (with the run's packed form) and the run's files directly under
-  `run-<run_id>/`. `Download run (.zip)` renders owner-only in the run page header
+  reuses `read_ended_sessions(..., run_id=run_id)`, `prepare_archive_traces(..., scope_prefix=run_prefix)`,
+  `archive_trace_members(..., member_prefix="")`, `_run_forms` and `zipped(..., whole=True)` via
+  `RunArchive` and `RunArchiveResponse`, keeping STA-1786's generation-checked GCS reads and
+  shielded `self._chunks.close` on exit or disconnect. It packs `README.md` (with the run's packed
+  form) and the run's files directly under `run-<run_id>/`. `Download run (.zip)` renders owner-only
+  in the run page header
   (`web/src/app/(app)/tasks/workflows/[workflowId]/runs/[runId]/workflow-run.tsx`) through
   `fetchWorkflowRunArchive` and `useZipDownload`, grouped beside `Source` when present.
 

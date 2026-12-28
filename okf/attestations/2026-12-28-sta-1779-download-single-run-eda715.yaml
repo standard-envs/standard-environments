@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched adr-0093 for archive, download, export and workflow-runs-client (only sources line 20 matched). Note body was not re-read."
   details: "Named because fetchWorkflowRunArchive was added to web/src/data/workflow-runs-client.ts."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1779-download-single-run"
+  at: "2026-12-28T21:09:36.153974Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines 2406-2420 and checked against prepare_archive_traces, archive_trace_members, RunArchive, RunArchiveResponse and download_workflow_run after Round 1 fixes. Other sections were not re-read."
+  details: "Updated single-run download bullet for generation-pinned prepare_archive_traces/archive_trace_members reuse and shielded self._chunks.close on disconnect."
