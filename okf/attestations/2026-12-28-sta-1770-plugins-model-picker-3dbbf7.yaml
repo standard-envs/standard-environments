@@ -26,3 +26,10 @@
   status: pass
   method: "Read edited line 644 against services/api/src/ge_api/docs_seed/settings-plugins.json:40-55,672-680,1145-1240; other sections not re-read."
   details: "STA-1770: documented settings-plugins.json updates for separate Credential / route select, Model drop-down, removed credential wording, and conditional Free only."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agent3/sta-1770-plugins-model-picker"
+  at: "2026-12-28T16:11:01.282281Z"
+  kind: reread
+  status: pass
+  method: "Read edited line 970 against web/src/components/agent-selector.tsx:1925-1980 and web/src/components/openrouter-model-combobox.tsx:700-875 after local-review Finding 1 fix; other sections not re-read."
+  details: "STA-1770 local-review fix: always render Credential / route select for a loaded dropdown card (disabled with 'no credential' or 'choose your API key or sign-in\u2026' when routeOptions is empty) and state Free only parity across all OpenRouterModelCombobox callers."

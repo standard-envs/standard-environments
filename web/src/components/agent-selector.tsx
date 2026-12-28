@@ -1928,7 +1928,7 @@ export function AgentSelector({
                 ? removedCredential
                 : undefined;
             const routeMissing = !routeOptions.some((option) => option.value === routeValue);
-            const route = routeOptions.length > 0 || Boolean(removedMatch) ? (
+            const route = (
               <div className="grid w-full min-w-0 gap-1">
                 <label
                   htmlFor={routeId}
@@ -1940,7 +1940,7 @@ export function AgentSelector({
                   id={routeId}
                   aria-label="Credential / route"
                   className="h-7 min-w-0 max-w-full rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-muted disabled:opacity-50"
-                  disabled={isLoading || harnessLoading || switchingCredential}
+                  disabled={isLoading || harnessLoading || switchingCredential || routeOptions.length === 0}
                   value={routeValue}
                   onChange={(event) => {
                     if (event.target.value !== routeValue) pickRoute(event.target.value);
@@ -1953,6 +1953,10 @@ export function AgentSelector({
                   ) : needsOwnRoute ? (
                     <option value={routeValue} disabled>
                       choose your API key or sign-in…
+                    </option>
+                  ) : routeOptions.length === 0 ? (
+                    <option value={routeValue} disabled>
+                      no credential
                     </option>
                   ) : routeMissing ? (
                     <option value={routeValue} disabled>
@@ -1967,7 +1971,7 @@ export function AgentSelector({
                   ))}
                 </select>
               </div>
-            ) : undefined;
+            );
             const mark = notOfferedPick ? " — not offered" : "";
             const modelSummary = target.providerModelId
               ? `${selectedModel?.displayName ?? target.providerModelId}${mark}`

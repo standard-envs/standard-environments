@@ -935,6 +935,37 @@ it.each([
   expect(screen.queryByText(/AGY retired sign-in/)).not.toBeInTheDocument();
 });
 
+it.each([
+  ["a saved pick with no credentials left", REMOVED_CREDENTIAL_ID, null, "no credential"],
+  ["a platform-routed saved pick with no own credentials", null, "litellm" as const, "choose your API key or sign-in…"],
+])("keeps Credential / route visible when routeOptions is empty: %s", async (_case, credentialId, gateway, expected) => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{
+    ...UNSET,
+    clis: ["antigravity-cli"],
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId,
+    gateway,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  }]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  stubAgentRoster({
+    items: [{
+      ...AGY_ROSTER,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      credentialChoices: [],
+      modelRoutes: [],
+    }],
+  });
+  renderPage();
+
+  const route = await screen.findByRole("combobox", { name: "Credential / route" });
+  expect(route).toBeDisabled();
+  expect(route).toHaveDisplayValue(expected);
+});
+
 /** A plugin that declares roles shows one picker per role and saves each role's pick. */
 it("saves a separate pick for each role a plugin declares", async () => {
   const user = userEvent.setup();
