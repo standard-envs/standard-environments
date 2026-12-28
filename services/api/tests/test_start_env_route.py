@@ -195,8 +195,8 @@ network_mode = "public"
 @pytest.mark.parametrize(
     ("network", "offered"),
     [
-        ("", {"claude", "listed", "unlisted", "openai"}),
-        (ALLOWLIST, {"claude", "listed"}),
+        ("", {"claude", "listed", "unlisted", "odd", "openai"}),
+        (ALLOWLIST, {"claude", "listed", "unlisted"}),
         (OFFLINE, set()),
     ],
     ids=["open", "allowlist", "offline"],
@@ -204,8 +204,8 @@ network_mode = "public"
 async def test_the_judge_is_offered_the_logins_its_verifier_can_reach(
     bundle_storage: Any, network: str, offered: set[str]
 ) -> None:
-    """The verifier's own network decides, not the agents'; a proxy whose CLI needs a
-    longer address than the saved one cannot be written as names."""
+    """The verifier's own network decides, not the agents', and an allowlist takes any
+    proxy Harbor can name; one whose CLI needs a longer address has no names."""
     anthropic, kind = CredentialProvider.ANTHROPIC, CredentialKind.API_PROXY
     keys = {
         "claude": stored_key(
@@ -216,6 +216,9 @@ async def test_the_judge_is_offered_the_logins_its_verifier_can_reach(
         ),
         "unlisted": stored_key(
             anthropic, kind, secret_ref="v-2", proxy_url="https://other.example.com"
+        ),
+        "odd": stored_key(
+            anthropic, kind, secret_ref="v-5", proxy_url="https://my_box.example.com"
         ),
         "openai": stored_key(secret_ref="v-3"),
         "codex proxy": stored_key(
@@ -243,6 +246,7 @@ async def test_the_judge_is_offered_the_logins_its_verifier_can_reach(
         "claude": {"JUDGE_ENV_CLAUDE_CODE_OAUTH_TOKEN": "key"},
         "listed": proxy,
         "unlisted": proxy,
+        "odd": proxy,
         "openai": {"JUDGE_ENV_OPENAI_API_KEY": "key"},
     }
     assert env == {name: expected[name] for name in offered}

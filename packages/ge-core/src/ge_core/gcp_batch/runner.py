@@ -126,6 +126,7 @@ from ge_core.layer_manifest import put_run_tree
 from ge_core.live.vm import VmLivePublication
 from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.models.start_env import (
+    judge_address_host,
     launcher_gateway_env_names,
     login_texts,
     start_env_text,
@@ -1767,6 +1768,7 @@ async def run_phase(
                     grades=not (spec.harbor_job_config.get("verifier") or {}).get(
                         "disable"
                     ),
+                    judge_host=judge_address_host(launcher_env, saved),
                 )
             )
         elif operator is not None:

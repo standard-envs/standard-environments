@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import tomllib
 from pathlib import Path
 from uuid import uuid4
 
@@ -19,8 +20,10 @@ from ge_core.models.start_env import (
     DeclaredName,
     StartEnv,
     declared_names,
+    judge_address_host,
     login_texts,
     start_env_text,
+    with_verifier_host,
 )
 
 EXAMPLE = """\
@@ -208,3 +211,80 @@ def test_only_a_cli_that_reads_a_login_file_signs_in_with_one(
 ) -> None:
     """Claude's sign-in is a one-line token; Codex's and Grok's are files."""
     assert sign_in_is_file(provider, kind) is is_file
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        '[verifier.environment]\nnetwork_mode = "no-network"\n',
+        '[verifier.environment]\nnetwork_mode = "public"\n',
+        '[environment]\nnetwork_mode = "allowlist"\nallowed_hosts = ["pypi.org"]\n',
+        '[verifier]\nnetwork_mode = "allowlist"\nallowed_hosts = ["box.example.com"]\n',
+    ],
+    ids=["offline", "open", "the agents'", "already there"],
+)
+def test_a_judges_host_changes_only_a_verifiers_own_allowlist(held: str) -> None:
+    """Nothing opens a closed verifier, or the network the agents share."""
+    assert with_verifier_host(held.encode(), "box.example.com") == held.encode()
+
+
+def test_a_judges_host_joins_each_allowlist_the_verifier_has() -> None:
+    """Harbor reads the phase's list and its environment's, so both take the host."""
+    held = """
+[verifier]
+network_mode = "allowlist"
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["a.example"]
+"""
+    opened = tomllib.loads(with_verifier_host(held.encode(), "b.example").decode())
+    assert opened["verifier"]["allowed_hosts"] == ["b.example"]
+    hosts = opened["verifier"]["environment"]["allowed_hosts"]
+    assert hosts == ["a.example", "b.example"]
+
+
+def test_a_judges_host_joins_a_graded_steps_own_allowlist() -> None:
+    """A step's verifier environment replaces the task's, so it takes the host too."""
+    held = """
+[[steps]]
+name = "build"
+[steps.verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["a.example"]
+
+[[steps]]
+name = "offline"
+[steps.verifier.environment]
+network_mode = "no-network"
+"""
+    opened = tomllib.loads(with_verifier_host(held.encode(), "b.example").decode())
+    build, offline = (step["verifier"]["environment"] for step in opened["steps"])
+    assert build["allowed_hosts"] == ["a.example", "b.example"]
+    assert offline == {"network_mode": "no-network"}
+
+
+def test_a_host_harbor_refuses_leaves_the_task_as_it_was() -> None:
+    """An allowlist entry Harbor cannot read would fail the whole run."""
+    held = b'[verifier]\nnetwork_mode = "allowlist"\nallowed_hosts = ["a.example"]\n'
+    assert with_verifier_host(held, "my_box.example.com") == held
+
+
+@pytest.mark.parametrize(
+    ("env", "host"),
+    [
+        ({"JUDGE_ENV_URL": {"part": "address"}}, "box.example.com"),
+        ({"JUDGE_ENV_KEY": {"part": "key"}}, None),
+        ({"JUDGE_ENV_LOST": {"part": "address"}}, None),
+        ({"JUDGE_ENV_URL": {"value": "https://typed.example"}}, None),
+        ({"LANE_PROXY": {"part": "address"}}, None),
+    ],
+    ids=["address", "key", "no secret", "plain text", "the team's"],
+)
+def test_only_a_judges_saved_address_names_a_host(
+    env: dict[str, dict[str, str]], host: str | None
+) -> None:
+    """The team's own proxy and a value typed as text open nothing."""
+    secrets = dict.fromkeys(
+        ("JUDGE_ENV_URL", "JUDGE_ENV_KEY", "LANE_PROXY"), "https://box.example.com/v1"
+    )
+    assert judge_address_host(env, secrets) == host

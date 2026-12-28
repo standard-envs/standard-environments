@@ -26,6 +26,7 @@ from ge_core.gcp_batch.operator_exec import (
     recover_operator,
 )
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
+from ge_core.models.start_env import with_verifier_host
 from ge_core.thread_work import joined, shielded_thread
 
 if TYPE_CHECKING:
@@ -128,6 +129,13 @@ def _write_members(package: Path, members: Mapping[str, Mapping[str, Any]]) -> N
     path.write_bytes(tomlkit.dumps(document).encode())
 
 
+def _open_verifier(package: Path, host: str | None) -> None:
+    """Let this run's verifier call *host*, the picked judge's proxy, if any."""
+    if host:
+        path = package / "task" / "task.toml"
+        path.write_bytes(with_verifier_host(path.read_bytes(), host))
+
+
 async def _create(
     work: Path,
     job_id: UUID,
@@ -137,6 +145,7 @@ async def _create(
     env: str,
     members: Mapping[str, Mapping[str, Any]],
     grades: bool,
+    judge_host: str | None,
 ) -> StartShLaunch:
     """Create the launcher's container, its folders at the VM's own paths, since the
     Docker daemon it drives resolves every mount there."""
@@ -145,6 +154,7 @@ async def _create(
     package = await shielded_thread(_restore, bundle, private, jobs)
     await asyncio.to_thread(_write_env, package, env)
     await asyncio.to_thread(_write_members, package, members)
+    await asyncio.to_thread(_open_verifier, package, judge_host)
     environment = {
         **harbor_telemetry_env(),
         "HOME": str(private / "home"),
@@ -201,14 +211,15 @@ async def start_sh_container(
     env: str = "",
     members: Mapping[str, Mapping[str, Any]] | None = None,
     grades: bool = True,
+    judge_host: str | None = None,
 ) -> AsyncIterator[StartShLaunch]:
-    """Hold one launcher container; its package and settings go with it, unshipped.
-    *env* is its `.env` text, *members* the picked agents, *grades* off for a grader."""
+    """Hold one launcher container, unshipped with its files. *env* is its `.env` text,
+    *members* the picks, *grades* off for our grader, *judge_host* the judge's proxy."""
     await recover_operator(work, job_id)
     completed = False
     try:
         yield await _create(
-            work, job_id, bundle, image, args, env, members or {}, grades
+            work, job_id, bundle, image, args, env, members or {}, grades, judge_host
         )
         completed = True
     finally:
