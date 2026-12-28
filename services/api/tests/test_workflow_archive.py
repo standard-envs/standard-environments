@@ -268,6 +268,7 @@ class _Bucket:
         self.files = {PREFIX + name: data for name, data in files.items()}
         self.generations = dict.fromkeys(self.files, 7)
         self.reads: dict[str, list[tuple[int | None, int | None, int | None]]] = {}
+        self.reads_lock = threading.Lock()
         self.lookups: list[str] = []
         self.before_read: Callable[[str], None] | None = None
 
@@ -319,9 +320,10 @@ class _Blob:
         """Apply the GCS generation precondition and inclusive byte range."""
         from google.api_core.exceptions import NotFound, PreconditionFailed
 
-        self.bucket.reads.setdefault(self.name, []).append(
-            (start, end, if_generation_match)
-        )
+        with self.bucket.reads_lock:
+            self.bucket.reads.setdefault(self.name, []).append(
+                (start, end, if_generation_match)
+            )
         if self.bucket.before_read:
             self.bucket.before_read(self.name)
         if self.name not in self.bucket.files:
@@ -365,7 +367,11 @@ async def test_workflow_zip_reads_the_listed_gcs_generation(
         )
         for name, data in traces.items()
     }
-    assert bucket.reads == expected
+    actual = {
+        name: sorted(calls, key=lambda call: -1 if call[0] is None else call[0])
+        for name, calls in bucket.reads.items()
+    }
+    assert actual == expected
 
 
 @pytest.mark.parametrize("changed", ["missing", "replaced", "short"])

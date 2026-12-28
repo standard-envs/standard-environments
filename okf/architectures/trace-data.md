@@ -2392,6 +2392,8 @@ refinement as one zip (STA-1772 skips covered `live/` raw step batches):
   through the listed size, with a shorter last range when needed. Each request checks the
   listed generation. The ZIP writer consumes the reads in listing order and starts up to
   four chunks ahead. Closing the response cancels queued reads and waits for started ones.
+  The archive test compares complete ZIP bytes and checks each object's range and generation
+  requests independently of when the storage workers reach the fixture.
 - **Whole or broken off.** A missing file, an uploaded trace that isn't its stored size, an unsafe
   name, a GCS trace that changed generation or does not match the listed length, or a service tar
   that stops before its end raises, and the server cuts the connection. The web client
