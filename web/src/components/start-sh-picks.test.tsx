@@ -228,6 +228,27 @@ it.each([true, false])("offers an agent only the harnesses its package's roster 
   expect(/aider/i.test(options("Harness").join())).toBe(!own);
 });
 
+it("offers a lineup for several packages only the harnesses and logins each of them takes", async () => {
+  roster = selectorRoster([CODEX, openRouterAgent("aider")]);
+  const other = "0b6f7c1e-3f0a-4c55-8a3d-3a7f5f0f2c11";
+  const aider = { ...PLAN, members: [{ ...member, harnesses: ["codex"] }, { ...member, name: "worker", cli: "aider", harnesses: ["aider"] }] };
+  vi.mocked(fetch).mockImplementation(async (url) => Response.json(String(url).includes(`${other}/start-env`)
+    ? { ...OFFER, agent_logins: OFFER.agent_logins.slice(1) } : String(url).endsWith("/start-env") ? OFFER
+      : { tasks: { [TASK]: PLAN, [other]: aider }, trials: "2" }));
+  render(<LineupHost user="me" start={start} tasks={[TASK, other].map((id) => ({ id, title: id, tags: ["team-harness"], contributorId: "me" }))} />,
+    { wrapper: liveWrapper().Wrapper });
+  await userEvent.click(await screen.findByLabelText("Configure lead"));
+  // The second package takes no key for codex, so one lineup for both cannot either.
+  await waitFor(() => expect(options("Credential")).toEqual(["Task default"]));
+  await userEvent.click(screen.getByRole("button", { name: "Change harness or model" }));
+  expect(options("Harness").join()).toMatch(/codex/i);
+  expect(options("Harness").join()).not.toMatch(/aider|claude/i);
+
+  await userEvent.selectOptions(screen.getByLabelText("Lineup for"), TASK);
+  await userEvent.click(screen.getByLabelText("Configure lead"));
+  expect(options("Credential")).toEqual(["Task default", expect.stringContaining("work key")]);
+});
+
 const effort = () => screen.queryByLabelText("codex reasoning effort");
 
 it("keeps the package's effort for an agent left on its CLI until one is picked", async () => {

@@ -294,8 +294,9 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
       (!team.members.length || Boolean(lane.supportsTeamHarness)) && (!team.offer || Boolean(lane.supportsStartSh))),
     /** Seats whose own setup differs between the tasks shown. */
     varied: alone ? new Set<string>() : roster.varied,
-    /** Harnesses the package's own launcher is known to run. */
-    harnesses: members.flatMap((member) => member.harnesses ?? []),
+    /** Harnesses that every package shown is known to run. */
+    harnesses: (alone ? [alone] : packages).map((team) => team.members.flatMap((member) => member.harnesses ?? []))
+      .reduce<readonly string[] | null>((kept, other) => kept ? kept.filter((name) => other.includes(name)) : other, null) ?? [],
     keys: alone?.keys,
     hasOwn: Boolean(several && alone && picks.own[alone.task.id]),
     /** Give the shown task the shared lineup again. */
