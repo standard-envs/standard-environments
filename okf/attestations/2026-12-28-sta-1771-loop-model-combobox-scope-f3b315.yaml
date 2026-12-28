@@ -47,3 +47,17 @@
   status: pass
   method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 124, 156-224 and 243-269 (matches by model/credential label/provider only, filter scope, in-scope pending guard, warn-colour status, pinned reset and stable onOpenChange), and the added native-select sentence against web/src/components/agent-dropdown.tsx lines 97-106; ran the seven focused Vitest files (357 tests). The rest of each note was not re-read."
   details: "LoopModelCombobox scopes empty queries to the active credential while its list loads, pins a credential filter per open session, matches credential label and provider names without credential kind words, and shows a warn-colour status after in-scope reads settle; native selects keep their own keys."
+- note: "okf/architectures/trace-data.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T16:40:07.171638Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 39-51 and 155-243 (duplicate label ids, pinned/missing scope, loading/empty status, matches, filter options) and the native-select sentence against web/src/components/agent-dropdown.tsx lines 100-106; ran the seven focused Vitest files (360 tests) after the last edit. The rest of each note was not re-read."
+  details: "LoopModelCombobox keeps pinned credentials scoped when their group disappears, disambiguates duplicate labels with a short credential id, and shows a loading status while in-scope reads are pending with no rows; native selects keep their own keys."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "deepseek/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T16:40:07.171638Z"
+  kind: reread
+  status: pass
+  method: "Read the changed LoopModelCombobox sentences against web/src/components/loop-model-combobox.tsx lines 39-51 and 155-243 (duplicate label ids, pinned/missing scope, loading/empty status, matches, filter options) and the native-select sentence against web/src/components/agent-dropdown.tsx lines 100-106; ran the seven focused Vitest files (360 tests) after the last edit. The rest of each note was not re-read."
+  details: "LoopModelCombobox keeps pinned credentials scoped when their group disappears, disambiguates duplicate labels with a short credential id, and shows a loading status while in-scope reads are pending with no rows; native selects keep their own keys."

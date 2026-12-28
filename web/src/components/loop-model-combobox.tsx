@@ -36,6 +36,20 @@ interface Group {
   pending: boolean;
 }
 
+/** Add a short credential id suffix when two offered credentials share the same label. */
+function credentialLabels(groups: readonly Group[]) {
+  const counts = new Map<string, number>();
+  for (const group of groups) {
+    const label = credentialLabel(group.credential);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return new Map(groups.map((group) => {
+    const label = credentialLabel(group.credential);
+    const id = group.credential.credential_id;
+    return [id, (counts.get(label) ?? 0) > 1 ? `${label} · ${id.slice(0, 8)}` : label] as const;
+  }));
+}
+
 interface PickerProps {
   userId: string;
   cli: string;
@@ -176,17 +190,17 @@ function Results({ props, groups, pick, pinned, onPin }: {
   const active = groups.find((group) => group.credential.credential_id === props.active && group.models.some((model) => model.value === props.model));
   const activeGroup = groups.find((group) => group.credential.credential_id === props.active);
   const activePending = Boolean(activeGroup?.pending && !activeGroup.models.length);
-  const pinnedGroup = pinned && pinned !== "all" ? groups.find((group) => group.credential.credential_id === pinned) : undefined;
-  const scope = pinnedGroup ? pinnedGroup.credential.credential_id
-    : pinned === "all" ? "all"
-    : query ? "all"
-    : activeGroup?.models.length || activePending ? activeGroup?.credential.credential_id ?? "all" : "all";
+  const pinnedMissing = Boolean(pinned && pinned !== "all" && !groups.some((group) => group.credential.credential_id === pinned));
+  let scope = "all";
+  if (pinned) scope = pinned;
+  else if (!query && activeGroup && (activeGroup.models.length || activePending)) scope = activeGroup.credential.credential_id;
   const scopeGroups = groups.filter((group) => scope === "all" || group.credential.credential_id === scope);
   const scopePending = scopeGroups.some((group) => group.pending && !group.models.length);
   const credentialGroups = scopeGroups.filter((group) =>
     group.models.some((model) => matches(model, query, group.credential)));
   const catalogModels = props.models.filter((model) => matches(model, query));
   const hasRows = Boolean(credentialGroups.length || catalogModels.length || (props.inherit && !query));
+  const labels = credentialLabels(groups);
   return (
     <div className="grid min-w-0 gap-1">
       {groups.length > 1 ? (
@@ -196,8 +210,9 @@ function Results({ props, groups, pick, pinned, onPin }: {
         >
           {groups.map((group) => {
             const id = group.credential.credential_id;
-            return <option key={id} value={id}>{credentialLabel(group.credential)}{id === props.active ? " (active)" : ""}</option>;
+            return <option key={id} value={id}>{labels.get(id) ?? credentialLabel(group.credential)}{id === props.active ? " (active)" : ""}</option>;
           })}
+          {pinnedMissing && pinned ? <option value={pinned} disabled>Credential no longer offered</option> : null}
           <option value="all">All credentials</option>
         </select>
       ) : null}
@@ -206,7 +221,7 @@ function Results({ props, groups, pick, pinned, onPin }: {
           {props.inherit && !query ? <Option model={{ value: props.inherit, efforts: [] }} selected={!props.model} onPick={() => pick({ value: "", efforts: [] })} /> : null}
           {credentialGroups.map((group) => {
             const id = group.credential.credential_id;
-            const title = credentialLabel(group.credential) + (id === props.active ? " (active)" : "");
+            const title = (labels.get(id) ?? credentialLabel(group.credential)) + (id === props.active ? " (active)" : "");
             /** Keep identical slugs on different keys separately selectable. */
             const render = (model: Model) => (
               <Option key={model.value} model={model} selected={id === props.active && model.value === props.model} onPick={() => pick(model, id)} />
@@ -221,7 +236,11 @@ function Results({ props, groups, pick, pinned, onPin }: {
               ))}
             </DropdownGroup>
           </div>
-          {!hasRows && !scopePending ? <div role="status" className="px-1.5 py-1 text-xs text-warn">{query ? "No models match." : "No models available."}</div> : null}
+          {!hasRows ? (
+            <div role="status" className={`px-1.5 py-1 text-xs ${scopePending ? "text-accent" : "text-warn"}`}>
+              {scopePending ? "Loading models…" : query ? "No models match." : "No models available."}
+            </div>
+          ) : null}
         </div>
         {props.onAdd ? (
           <button type="button" className="px-1.5 py-1 text-left text-xs text-accent" onClick={() => { list.close(); props.onAdd?.(); }}>

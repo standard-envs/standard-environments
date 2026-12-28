@@ -1153,11 +1153,13 @@ When more than one credential is offered, a credential filter sits above the lis
 Each opening starts on the active credential when it has models or its list is
 still loading, else all groups. An empty search shows that scoped view plus
 Built-in and custom models; the filter can be switched to any offered credential
-or All credentials, and that choice stays pinned until the popover closes. Typing
-searches every credential unless pinned, matching model ID, display name,
-credential label and provider label, including OpenRouter lists. Selecting a match
-selects the credential of its group. If no rows remain after loading, the picker
-shows a status message.
+or All credentials, and that choice stays pinned until the popover closes. Duplicate
+credential labels add a short credential ID, and a pinned credential that disappears
+stays scoped with a "Credential no longer offered" option. Typing searches every
+credential unless pinned, matching model ID, display name, credential label and
+provider label, including OpenRouter lists. Selecting a match selects the credential
+of its group. If no rows remain, the picker shows "Loading models…" while in-scope
+reads are pending, else a status message.
 Loop settings, Refine and Eval keep the last full account list on a failed refresh
 if it still applies to the route. A 401, 403 or 404 hides the list until a successful read.
 Built-in and custom choices in Loop settings leave role

@@ -300,6 +300,50 @@ it("keeps an OpenRouter model selectable under both keys and uses the chosen gro
   expect(screen.getByRole("button", { name: "Model: vendor/shared" })).toBeVisible();
 });
 
+it("disambiguates credentials that share a label in the filter and groups", async () => {
+  offerModels();
+  const first = { ...key, credential_id: "11111111-1111-4111-8111-111111111111", label: "Work" };
+  const second = { ...key, credential_id: "22222222-2222-4222-8222-222222222222", label: "Work" };
+  render(<Picker credentials={[first, second]} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  const filter = screen.getByRole("combobox", { name: "Credential filter" });
+  expect(within(filter).getByRole("option", { name: /Work · DeepSeek API key · 11111111/ })).toBeVisible();
+  expect(within(filter).getByRole("option", { name: /Work · DeepSeek API key · 22222222/ })).toBeVisible();
+  expect(await screen.findByRole("group", { name: /Work · DeepSeek API key · 11111111/ })).toBeVisible();
+  expect(screen.getByRole("group", { name: /Work · DeepSeek API key · 22222222/ })).toBeVisible();
+});
+
+it("keeps a pinned credential scoped after it disappears from the offered groups", async () => {
+  const offered = offerModels();
+  const other = { ...key, credential_id: "f0000000-0000-4000-8000-000000000009", label: "Other" };
+  const { rerender } = render(<Picker credentials={[...offered.credentials, other]} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  await screen.findByRole("option", { name: /gpt-6\.2-sol/ });
+  fireEvent.change(screen.getByRole("combobox", { name: "Credential filter" }), { target: { value: key.credential_id } });
+  expect(await screen.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
+  rerender(<Picker credentials={[login, other]} />);
+  expect(screen.getByRole("combobox", { name: "Credential filter" })).toHaveValue(key.credential_id);
+  expect(screen.getByRole("option", { name: "Credential no longer offered" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /gpt-6\.2-sol/ })).toBeNull();
+  expect(screen.queryByRole("option", { name: "deepseek-v4-pro" })).toBeNull();
+});
+
+it("shows a loading status while a scoped read is pending and no rows match", async () => {
+  const offered = offerModels();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.fetchCredentialModels>>>();
+  vi.mocked(api.fetchCredentialModels).mockImplementation(() => pending.promise);
+  render(
+    <LoopModelCombobox
+      userId="alice" cli="codex" credentials={offered.credentials} active={key.credential_id}
+      models={[]} model="" effort="" onModel={vi.fn()} onEffort={vi.fn()}
+    >
+      {(model, effort) => <>{model}{effort}</>}
+    </LoopModelCombobox>, { wrapper: liveWrapper().Wrapper },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Model: Choose a model" }));
+  expect(screen.getByText("Loading models…")).toBeVisible();
+});
+
 it("clears and disables effort for an unfolded Antigravity slug", async () => {
   const slug = "gemini-4-neon-xhigh";
   const native = openRouterAgent("antigravity-cli", [model(slug)]);
