@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 
 import { AgentDropdown, DropdownGroup, useDropdownList } from "@/components/agent-dropdown";
 import type { AgentCatalogModel, AgentModelCatalog, CredentialKind, CredentialProvider } from "@/contracts";
@@ -33,6 +33,7 @@ interface Group {
   credential: CredentialRead;
   models: Model[];
   complete: boolean;
+  pending: boolean;
 }
 
 interface PickerProps {
@@ -120,7 +121,7 @@ function CredentialModels({ props, harness, credentials }: {
     else if (catalog?.freshness === "unavailable") models = [];
     else models = listed(catalog?.models ?? [], catalog?.choices);
     const complete = !unavailable && Boolean(full || (catalog?.freshness === "fresh" && !catalog.truncated));
-    return { credential, models, complete };
+    return { credential, models, complete, pending: Boolean(read?.isPending) };
   });
   /** Put the active account first, then sign-ins and proxies before API keys. */
   const order = ({ credential }: Group) => {
@@ -174,11 +175,12 @@ function Results({ props, groups, pick, pinned, onPin }: {
   const query = list.query.trim().toLowerCase();
   const active = groups.find((group) => group.credential.credential_id === props.active && group.models.some((model) => model.value === props.model));
   const activeGroup = groups.find((group) => group.credential.credential_id === props.active);
+  const activePending = Boolean(activeGroup?.pending && !activeGroup.models.length);
   const pinnedGroup = pinned && pinned !== "all" ? groups.find((group) => group.credential.credential_id === pinned) : undefined;
   const scope = pinnedGroup ? pinnedGroup.credential.credential_id
     : pinned === "all" ? "all"
     : query ? "all"
-    : activeGroup?.models.length ? activeGroup.credential.credential_id : "all";
+    : activeGroup?.models.length || activePending ? activeGroup?.credential.credential_id ?? "all" : "all";
   const credentialGroups = groups.filter((group) => (scope === "all" || group.credential.credential_id === scope)
     && group.models.some((model) => matches(model, query, group.credential)));
   const catalogModels = props.models.filter((model) => matches(model, query));
@@ -217,7 +219,7 @@ function Results({ props, groups, pick, pinned, onPin }: {
               ))}
             </DropdownGroup>
           </div>
-          {!hasRows ? <div role="status" className="px-1.5 py-1 text-xs text-muted">{query ? "No models match." : "No models available."}</div> : null}
+          {!hasRows && !activePending ? <div role="status" className="px-1.5 py-1 text-xs text-muted">{query ? "No models match." : "No models available."}</div> : null}
         </div>
         {props.onAdd ? (
           <button type="button" className="px-1.5 py-1 text-left text-xs text-accent" onClick={() => { list.close(); props.onAdd?.(); }}>
@@ -238,6 +240,11 @@ function Picker({ props, groups, failed, onOpenChange }: {
 }) {
   const [picked, setPicked] = useState<{ model: Model; id: string; cli: string }>();
   const [pinned, setPinned] = useState<string | null>(null);
+  /** Keep the dropdown from refocusing search on every picker render. */
+  const onOpenChangeStable = useCallback((open: boolean) => {
+    if (!open) setPinned(null);
+    onOpenChange?.(open);
+  }, [onOpenChange]);
   const value = props.effectiveModel ?? props.model;
   const applies = picked && (props.split ? props.rolesToCheck?.some((role) => role.active === picked.id) : picked.id === props.active);
   const recent = applies && picked.model.value === value && picked.cli === props.cli
@@ -257,7 +264,7 @@ function Picker({ props, groups, failed, onOpenChange }: {
   });
   const model = (
     <>
-      <AgentDropdown summary={summary} onOpenChange={(open) => { if (!open) setPinned(null); onOpenChange?.(open); }} disabled={props.disabled} names={{ held: props.label ?? "Model", searched: "models" }}>
+      <AgentDropdown summary={summary} onOpenChange={onOpenChangeStable} disabled={props.disabled} names={{ held: props.label ?? "Model", searched: "models" }}>
         <Results props={props} groups={groups} pinned={pinned} onPin={setPinned} pick={(item, id) => {
           setPicked(id ? { cli: props.cli, id, model: item } : undefined);
           props.onModel(item.value, levels(props, item), id);

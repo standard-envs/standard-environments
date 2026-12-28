@@ -102,6 +102,8 @@ export function AgentDropdown({
       close();
       return;
     }
+    // Native select controls keep their arrow keys and type-ahead.
+    if (event.target instanceof HTMLSelectElement) return;
     const rows = Array.from(
       root.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [],
     );

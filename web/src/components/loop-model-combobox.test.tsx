@@ -299,6 +299,46 @@ it("clears and disables effort for an unfolded Antigravity slug", async () => {
   expect(screen.getByRole("status")).toHaveTextContent("unset");
 });
 
+it("keeps focus and arrow keys on the credential filter while open", async () => {
+  render(<Picker credentials={offerModels().credentials} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  await screen.findByRole("option", { name: /gpt-6\.2-sol/ });
+  const filter = screen.getByRole("combobox", { name: "Credential filter" });
+  filter.focus();
+  fireEvent.change(filter, { target: { value: key.credential_id } });
+  expect(filter).toHaveFocus();
+  fireEvent.keyDown(filter, { key: "ArrowDown" });
+  expect(filter).toHaveFocus();
+  fireEvent.keyDown(filter, { key: "L" });
+  expect(filter).toHaveFocus();
+});
+
+it("keeps the active credential scope while its list is still loading", async () => {
+  const offered = offerModels();
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.fetchCredentialModels>>>();
+  vi.mocked(api.fetchCredentialModels).mockImplementation(() => pending.promise);
+  render(
+    <LoopModelCombobox
+      userId="alice" cli="codex" credentials={offered.credentials} active={key.credential_id}
+      models={[{ value: "initial", efforts: ["high"] }]} model="initial" effort="high"
+      onModel={vi.fn()} onEffort={vi.fn()}
+    >
+      {(model, effort) => <>{model}{effort}</>}
+    </LoopModelCombobox>, { wrapper: liveWrapper().Wrapper },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  const filter = screen.getByRole("combobox", { name: "Credential filter" });
+  expect(filter).toHaveValue(key.credential_id);
+  expect(screen.getByRole("option", { name: "initial" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /gpt-6\.2-sol/ })).toBeNull();
+  await waitFor(() => expect(api.fetchCredentialModels).toHaveBeenCalled());
+  await act(async () => pending.resolve({
+    freshness: "fresh", total: 1, items: [model("deepseek-v4-pro")],
+  }));
+  expect(await screen.findByRole("option", { name: /deepseek-v4-pro/ })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /gpt-6\.2-sol/ })).toBeNull();
+});
+
 it("keeps a failed key out of search without losing the native sign-in or the saved model", async () => {
   const { credentials } = offerModels();
   vi.mocked(api.fetchCredentialModels).mockRejectedValue(new Error("Unavailable"));
