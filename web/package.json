@@ -21,7 +21,7 @@
     "@blocknote/core": "0.57.0",
     "@blocknote/react": "0.57.0",
     "@heroui/react": "3.2.8",
-    "@heroui/styles": "3.2.8",
+    "@heroui/styles": "3.2.9",
     "@rocicorp/zero": "1.12.0",
     "@tanstack/react-query": "5.108.9",
     "@workos-inc/authkit-nextjs": "4.7.0",
