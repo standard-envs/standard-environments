@@ -1161,9 +1161,10 @@ the picker. Typing searches every credential unless pinned to a specific group,
 matching model ID, display name, credential label and
 provider label, including OpenRouter lists. Selecting a match selects the credential
 of its group. If there are no rows to display, the picker shows "Loading models…"
-while an in-scope account read is fetching and has no response data, including
-when the roster already supplied a partial catalog. Otherwise it distinguishes
-an empty search result from an empty model list.
+while a credential in scope awaits its first roster row or an API key's first
+account response. A partial catalog from the roster can be shown before the
+account read finishes. Otherwise the picker distinguishes an empty search result
+from an empty model list.
 Loop settings, Refine and Eval keep the last full account list on a failed refresh
 if it still applies to the route. A 401, 403 or 404 hides the list until a successful read.
 Built-in and custom choices in Loop settings leave role

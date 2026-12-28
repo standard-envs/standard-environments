@@ -250,7 +250,9 @@ it("shows loading for a search beyond the embedded OpenRouter page until the ful
   expect(screen.queryByText("Loading models…")).toBeNull();
 
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "vendor/later" } });
-  expect(screen.getByRole("listbox", { name: "Model results" })).toHaveTextContent("Loading models…");
+  const dialog = within(screen.getByRole("dialog", { name: "Model choices" }));
+  expect(dialog.getByRole("status")).toHaveTextContent("Loading models…");
+  expect(within(dialog.getByRole("listbox")).queryByRole("status")).toBeNull();
 
   await act(async () => pending.resolve({
     freshness: "fresh", total: 2, items: [model("vendor/first"), model("vendor/later")],
@@ -420,6 +422,31 @@ it("keeps the active credential scope while its list is still loading", async ()
   }));
   expect(await screen.findByRole("option", { name: /deepseek-v4-pro/ })).toBeVisible();
   expect(screen.queryByRole("option", { name: /gpt-6\.2-sol/ })).toBeNull();
+});
+
+it.each(["oauth_subscription", "api_proxy"] as const)("waits for an active %s roster before reporting no matches", async (kind) => {
+  offerModels();
+  const active = { ...login, kind };
+  const row = {
+    ...openRouterAgent("codex", [model("vendor/native")], active.credential_id),
+    credentialProvider: "openai" as const,
+    credentialKinds: [kind],
+    satisfyingCredentialSource: kind === "oauth_subscription" ? "byo_oauth" as const : "byo_api_key" as const,
+  };
+  const pending = Promise.withResolvers<Awaited<ReturnType<typeof api.fetchAgentModels>>>();
+  stubAgentRoster({ items: [row] }).models.mockReturnValue(pending.promise);
+  render(<Picker credentials={[active, key]} />, { wrapper: liveWrapper().Wrapper });
+  fireEvent.click(screen.getByRole("button", { name: "Model: initial" }));
+  const filter = screen.getByRole("combobox", { name: "Credential filter" });
+  expect(filter).toHaveValue(active.credential_id);
+  expect(screen.getByRole("option", { name: "initial" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "deepseek-v4-pro" })).toBeNull();
+
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Personal" } });
+  expect(screen.getByText("Loading models…")).toBeVisible();
+  await act(async () => pending.resolve(row));
+  expect(await screen.findByRole("option", { name: /vendor\/native/ })).toBeVisible();
+  expect(screen.queryByText("Loading models…")).toBeNull();
 });
 
 it("waits for pending keys in the search scope before reporting no matches", async () => {

@@ -98,8 +98,9 @@ function CredentialModels({ props, harness, credentials }: {
   credentials: readonly CredentialRead[];
 }) {
   const picks = useMemo(() => credentials.map(({ credential_id }) => ({ harness, credentialId: credential_id })), [credentials, harness]);
-  const { rows, rowErrors } = usePickerRoster(props.userId, picks, true);
+  const { rows, rowErrors, pendingRows } = usePickerRoster(props.userId, picks, true);
   const row = rows.get(harness);
+  const rosterPending = pendingRows.has(harness);
   const [open, setOpen] = useState(false);
   const eager = new Set([props.active, ...(props.rolesToCheck ?? []).map((role) => role.active)]);
   const keys = credentials.filter((each) => each.kind === "api_key")
@@ -135,7 +136,8 @@ function CredentialModels({ props, harness, credentials }: {
     else if (catalog?.freshness === "unavailable") models = [];
     else models = listed(catalog?.models ?? [], catalog?.choices);
     const complete = !unavailable && Boolean(full || (catalog?.freshness === "fresh" && !catalog.truncated));
-    return { credential, models, complete, pending: Boolean(read?.isFetching && !read?.data) };
+    const pending = !unavailable && (Boolean(read?.isFetching && !read?.data) || (rosterPending && !full));
+    return { credential, models, complete, pending };
   });
   /** Put the active account first, then sign-ins and proxies before API keys. */
   const order = ({ credential }: Group) => {
@@ -262,12 +264,12 @@ function Results({ props, groups, pick, pinned, onPin }: {
               ))}
             </DropdownGroup>
           </div>
-          {view.status ? (
-            <div role="status" className={`px-1.5 py-1 text-xs ${view.status === "loading" ? "text-accent" : "text-warn"}`}>
-              {STATUS_TEXT[view.status]}
-            </div>
-          ) : null}
         </div>
+        {view.status ? (
+          <div role="status" className={`px-1.5 py-1 text-xs ${view.status === "loading" ? "text-accent" : "text-warn"}`}>
+            {STATUS_TEXT[view.status]}
+          </div>
+        ) : null}
         {props.onAdd ? (
           <button type="button" className="px-1.5 py-1 text-left text-xs text-accent" onClick={() => { list.close(); props.onAdd?.(); }}>
             + Add custom model…

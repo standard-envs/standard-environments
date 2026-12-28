@@ -75,3 +75,50 @@
   status: pass
   method: "Compared the picker paragraph at docs-authoring.md lines 397\u2013400 with tasks.json line 142 and the related trace-data.md paragraph at lines 1146\u20131164. Other sections were not re-read."
   details: "The guide describes credential filter choices and recovery, cross-credential search, and loading and empty result messages."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:02:29.937236Z"
+  kind: reread
+  status: pass
+  method: "Read the changed picker loading sentences against hooks.ts lines 1484-1516 and 1564-1576, and loop-model-combobox.tsx lines 98-103, 127-140 and 267-272. Other sections were not re-read."
+  details: "The picker keeps the active credential scoped and shows loading while its first roster row is pending. A status beside the listbox announces loading or empty results."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:02:29.937236Z"
+  kind: reread
+  status: pass
+  method: "Read the changed picker loading sentences against hooks.ts lines 1484-1516 and 1564-1576, and loop-model-combobox.tsx lines 98-103, 127-140 and 267-272. Other sections were not re-read."
+  details: "The picker keeps the active credential scoped and shows loading while its first roster row is pending. A status beside the listbox announces loading or empty results."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:04:54.970790Z"
+  kind: reread
+  status: pass
+  method: "Re-read the relevant display, recorded status and Dataset Library read passages. Compared the hooks.ts diff to their named functions and checked that the dataset hooks, useWorkspace and withRecordedVersion are unchanged. The rest of each note was not re-read."
+  details: "Only usePickerRoster gains initial roster-row state for credential model pickers; dataset, trial and run outcome reads are unaffected."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:04:54.970790Z"
+  kind: reread
+  status: pass
+  method: "Re-read the relevant display, recorded status and Dataset Library read passages. Compared the hooks.ts diff to their named functions and checked that the dataset hooks, useWorkspace and withRecordedVersion are unchanged. The rest of each note was not re-read."
+  details: "Only usePickerRoster gains initial roster-row state for credential model pickers; dataset, trial and run outcome reads are unaffected."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:04:54.970790Z"
+  kind: reread
+  status: pass
+  method: "Re-read the relevant display, recorded status and Dataset Library read passages. Compared the hooks.ts diff to their named functions and checked that the dataset hooks, useWorkspace and withRecordedVersion are unchanged. The rest of each note was not re-read."
+  details: "Only usePickerRoster gains initial roster-row state for credential model pickers; dataset, trial and run outcome reads are unaffected."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:04:57.062351Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for zero-display-sync, usePickerRoster, agentPickCards and the credential filter. Only the shared Zero note is named, and only its plugin-picker passage changed. The campaign and benchmark comparison details were not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1771-loop-model-combobox-scope"
+  at: "2026-12-28T18:04:57.062351Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for zero-display-sync, usePickerRoster, agentPickCards and the credential filter. Only the shared Zero note is named, and only its plugin-picker passage changed. The campaign and benchmark comparison details were not re-read."
