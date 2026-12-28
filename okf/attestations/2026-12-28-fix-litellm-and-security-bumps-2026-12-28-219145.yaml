@@ -110,3 +110,17 @@
   status: unknown
   method: "Dependency-only: Searched for setup_hosts and registry.npmjs, from the one changed test line; no match. The notes were not re-read."
   details: "One assertion rewritten to check the same host; no text change."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:58:33.789066Z"
+  kind: reread
+  status: pass
+  method: "Read the whole body. Checked Decision 3 against images/litellm-proxy/Dockerfile, OVERLAY_SPECS, variables.tf and infra/litellm/pyproject.toml; main.tf changed only in comments, so its other claims were read but not re-tested."
+  details: "The mirrored image is litellm from v1.112.9, the pin history gains it, and the overlay list gains dnspython, filelock and oauthlib."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/fix-litellm-and-security-bumps-2026-12-28"
+  at: "2026-12-28T14:58:35.128254Z"
+  kind: reread
+  status: pass
+  method: "Read section 1 from the apply-failure table to its end against the Dockerfile, check_overlay.py, variables.tf, main.tf and the socket-only Postgres starts of 2026-12-28, with and without USE_V2_MIGRATION_RESOLVER=false. Sections 2 to 7 were not re-read; main.tf changed only in comments."
+  details: "Mirroring uses litellm, the orjson stand-in paragraph is replaced, and 1.112.9's v2 resolver failure is recorded."
