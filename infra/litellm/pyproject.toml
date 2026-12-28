@@ -14,7 +14,7 @@ dependencies = [
 
 [tool.uv]
 package = false
-exclude-newer = "2 weeks"
+exclude-newer = "1 week"
 
 [tool.uv.exclude-newer-package]
 # GHSA-6g5v-v6mm-qqfv, GHSA-pr9m-xfj5-j534 (Critical) and more; principal approved 1.112.9 on 2026-12-28.

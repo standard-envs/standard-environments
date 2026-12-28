@@ -570,7 +570,7 @@ unit suite or correct schema does not replace the integration scenarios.
 | T23 | Owner can urgently disable/cancel with an existing authorized session when fresh-authentication service is unavailable; the exception cannot reconnect, read secrets, or approve replacements. |
 
 Run focused tests with a unique test database per worktree; obey exact dependency pins,
-14-day quarantine, one Alembic head, and repository pre-push gates. No live customer
+7-day package age rule, one Alembic head, and repository pre-push gates. No live customer
 secrets are needed for destructive/race tests. Paid provider smoke tests need bounded
 test credentials, declared cost ceilings, and honest retained evidence.
 

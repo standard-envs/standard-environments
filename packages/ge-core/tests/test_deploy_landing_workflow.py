@@ -57,7 +57,7 @@ def test_the_deploy_runs_the_wrangler_the_lockfile_pins() -> None:
     assert "pnpm install --frozen-lockfile" in runs
     assert "pnpm exec wrangler deploy" in runs
     assert f"version: {pinned['wrangler']}" in (LANDING / "pnpm-lock.yaml").read_text()
-    assert "minimumReleaseAge: 20160" in (LANDING / "pnpm-workspace.yaml").read_text()
+    assert "minimumReleaseAge: 10080" in (LANDING / "pnpm-workspace.yaml").read_text()
 
 
 def test_the_worker_serves_the_apex_as_its_custom_domain() -> None:
@@ -102,4 +102,4 @@ def test_dependabot_keeps_the_landing_package_current() -> None:
         and "/landing" in [u.get("directory"), *u.get("directories", [])]
     ]
 
-    assert landing["cooldown"]["default-days"] == 14
+    assert landing["cooldown"]["default-days"] == 7

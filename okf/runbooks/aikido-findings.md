@@ -71,13 +71,13 @@ Then search the whole repository for the package name outside the lockfiles: ima
   A floor set that way makes step 5's `version >= floor` hold every affected interval; a range with no later fix leaves the line without a fixed release (next bullet).
 - When the copy's major line has no fixed release, move to the lowest fixed release on the next major and run the tests for the code that calls the package (oauthlib moved from 3.3.1 to 4.0.0 on 2026-10-05, and its note records the OAuth URI construction and token-response parsing checks run on 4.0.0).
 - Read its publish date from the registry (`npm view <package> time`, or the PyPI release page).
-  Dependencies rule 2 requires every new or updated package to be at least 14 days old when resolved; the Harbor fork's commit pin is outside this age rule, as recorded beside the pin in `packages/ge-core/pyproject.toml`.
-- A fix newer than 14 days needs the principal's approval and the advisories recorded beside the exception. An alert-triage run has that approval standing (principal, 2026-11-09), so it does not wait:
+  Dependencies rule 2 requires every new or updated package to be at least 7 days old when resolved; the Harbor fork's commit pin is outside this age rule, as recorded beside the pin in `packages/ge-core/pyproject.toml`.
+- A security fix newer than 7 days does not wait for approval (principal, 2026-12-28) when three things hold: the project's own release pipeline published it (PyPI or npm provenance names its repository), Aikido has not flagged it, and the tests and image builds that use it pass. Record the advisories beside the exception:
   - uv: a cutoff under `[tool.uv.exclude-newer-package]` in `pyproject.toml` (and `infra/litellm/pyproject.toml` when it locks the package), with a comment naming the advisory and the approval date.
-    Both files keep `exclude-newer = "2 weeks"`.
+    Both files keep `exclude-newer = "1 week"`.
   - pnpm: an exact `<package>@<version>` entry under `minimumReleaseAgeExclude` in that root's `pnpm-workspace.yaml`, with the same comment.
-    Exclude every package the fixed release needs that is also younger than 14 days, not just the advisory's package (#1124 excluded `next`, `@next/env`, the `@next/swc-*` builds, `@next/eslint-plugin-next` and `eslint-config-next` at 16.4.1).
-    `minimumReleaseAge` stays `20160`.
+    Exclude every package the fixed release needs that is also younger than 7 days, not just the advisory's package (#1124 excluded `next`, `@next/env`, the `@next/swc-*` builds, `@next/eslint-plugin-next` and `eslint-config-next` at 16.4.1).
+    `minimumReleaseAge` stays `10080`.
   - npm (`services/zero`): nothing enforces the cooldown, so diff each changed npm lock and check the publish date of every package it adds or updates, not only the advisory's, and record them in the research note.
   - Node.js itself is pinned by version and digest, not resolved, so it needs no exception.
 - When the finding is in Node.js, first raise `NODE_FLOOR` in the floor test to the fixed release, so the old runtime fails `test_nvmrc_is_at_the_node_floor`.
@@ -90,8 +90,8 @@ Then search the whole repository for the package name outside the lockfiles: ima
 - A direct dependency gets an exact pin: `==` in `pyproject.toml`, an exact version in `package.json`.
   `scripts/check_dependency_policy.py` refuses anything looser.
 - A transitive Python copy gets no pin: step 6 moves its lockfile entry to the chosen release, and the floor row from step 5 keeps it there.
-  When the fix is newer than 14 days, its `[tool.uv.exclude-newer-package]` cutoff sits just after the chosen release, so the lock takes that release and nothing newer (#1165's certifi cutoff takes 2026.10.19, not 2026.10.23).
-  An older cutoff already listed for the package blocks even a fix past 14 days, so it moves to just after the chosen release too (grpcio's 2026-08-30 quarantine cutoff moved for 1.83.2 on 2026-12-06).
+  When the fix is newer than 7 days, its `[tool.uv.exclude-newer-package]` cutoff sits just after the chosen release, so the lock takes that release and nothing newer (#1165's certifi cutoff takes 2026.10.19, not 2026.10.23).
+  An older cutoff already listed for the package blocks even a fix past 7 days, so it moves to just after the chosen release too (grpcio's 2026-08-30 quarantine cutoff moved for 1.83.2 on 2026-12-06).
 - For a transitive Node copy, first check its parent: when a newer release of the parent accepts the fixed version, upgrade the parent (#1124 moved `solid-js` to 1.9.16, whose `~1.6.8` range takes the fixed seroval; 1.9.15 allowed only `~1.5.4`).
 - An exact override in the root's `package.json` is for a parent that still pins the vulnerable release:
   - pnpm roots (`web`, `landing`, `ramp-up`, `motion`, `scripts/polling_guard/parser`) keep overrides under `pnpm.overrides`;
@@ -125,7 +125,7 @@ For the same reason, pass `--no-build` to every `uv lock`, so no build backend r
 Run the floor test again; it passes against the new lockfiles.
 Then run the build or tests of every app whose dependency or parent changed, whether or not its major moved: #1439 ran Zero's web tests, landing's Astro diagnostics and its build tests.
 The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers `landing`, `services/zero` and `motion`, so `ramp-up` needs its checks run by hand.
-These checks run in the session's own checkout, as #1439's did, with no sandbox: the 14-day cooldown and the disabled install and build hooks above guard against a compromised release.
+These checks run in the session's own checkout, as #1439's did, with no sandbox: the 7-day cooldown and the disabled install and build hooks above guard against a compromised release.
 A review on 2026-11-05 asked for a credential-free sandbox; it was declined under the principal's direction to default to the less strict design.
 
 ## 7. Write the research note
@@ -134,7 +134,7 @@ Add `okf/research/aikido-<package or date>-<date>.md` with:
 
 - the Aikido issue id and link, and every advisory with its CVE and GHSA ids;
 - each affected path with its version before and after;
-- the publish dates against the 14-day rule, and any exception with its approval;
+- the publish dates against the 7-day rule, and any exception with its approval;
 - whether the runtime (`.nvmrc`, Dockerfiles) needs a change;
 - the deployment boundary: a merged fix changes future installs and builds, not running containers or an existing landing deployment;
 - what was verified, and what was not run.

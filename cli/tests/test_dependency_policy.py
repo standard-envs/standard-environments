@@ -19,12 +19,12 @@ version = "0.1.0"
 dependencies = ["httpx==0.28.1"]
 
 [tool.uv]
-exclude-newer = "2 weeks"
+exclude-newer = "1 week"
 """
     )
     web = root / "web"
     web.mkdir()
-    (web / "pnpm-workspace.yaml").write_text("minimumReleaseAge: 20160\n")
+    (web / "pnpm-workspace.yaml").write_text("minimumReleaseAge: 10080\n")
     (web / "package.json").write_text(
         '{"dependencies":{"react":"19.2.0"},"devDependencies":{},'
         '"packageManager":"pnpm@10.32.1"}\n'
@@ -40,13 +40,13 @@ def _run_policy(root: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_valid_exact_pins_and_fourteen_day_cooldowns_pass(tmp_path: Path) -> None:
+def test_valid_exact_pins_and_seven_day_cooldowns_pass(tmp_path: Path) -> None:
     _write_valid_repository(tmp_path)
 
     result = _run_policy(tmp_path)
 
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "dependency policy ok: exact pins, 14-day cooldowns\n"
+    assert result.stdout == "dependency policy ok: exact pins, 7-day cooldowns\n"
 
 
 def test_generated_next_packages_are_not_dependency_manifests(tmp_path: Path) -> None:
@@ -148,18 +148,18 @@ def test_node_dependency_must_be_exactly_pinned(tmp_path: Path) -> None:
     assert "dependencies.react is not exactly pinned: ^19.2.0" in result.stderr
 
 
-def test_python_cooldown_must_remain_fourteen_days(tmp_path: Path) -> None:
+def test_python_cooldown_must_remain_seven_days(tmp_path: Path) -> None:
     _write_valid_repository(tmp_path)
     project = tmp_path / "pyproject.toml"
-    project.write_text(project.read_text().replace('"2 weeks"', '"1 day"'))
+    project.write_text(project.read_text().replace('"1 week"', '"1 day"'))
 
     result = _run_policy(tmp_path)
 
     assert result.returncode == 1
-    assert '[tool.uv] exclude-newer must be "2 weeks"' in result.stderr
+    assert '[tool.uv] exclude-newer must be "1 week"' in result.stderr
 
 
-def test_pnpm_cooldown_must_remain_fourteen_days(tmp_path: Path) -> None:
+def test_pnpm_cooldown_must_remain_seven_days(tmp_path: Path) -> None:
     _write_valid_repository(tmp_path)
     workspace = tmp_path / "web" / "pnpm-workspace.yaml"
     workspace.write_text("minimumReleaseAge: 1440\n")
@@ -167,7 +167,7 @@ def test_pnpm_cooldown_must_remain_fourteen_days(tmp_path: Path) -> None:
     result = _run_policy(tmp_path)
 
     assert result.returncode == 1
-    assert "minimumReleaseAge must be 20160" in result.stderr
+    assert "minimumReleaseAge must be 10080" in result.stderr
 
 
 def test_lockless_standalone_uv_project_must_have_its_own_cooldown(
@@ -190,7 +190,7 @@ package = false
 
     assert result.returncode == 1
     assert (
-        'infra/gateway/pyproject.toml: [tool.uv] exclude-newer must be "2 weeks"'
+        'infra/gateway/pyproject.toml: [tool.uv] exclude-newer must be "1 week"'
         in result.stderr
     )
 
@@ -222,7 +222,7 @@ package = false
 
     assert result.returncode == 1
     assert (
-        'infra/gateway/pyproject.toml: [tool.uv] exclude-newer must be "2 weeks"'
+        'infra/gateway/pyproject.toml: [tool.uv] exclude-newer must be "1 week"'
         in result.stderr
     )
 

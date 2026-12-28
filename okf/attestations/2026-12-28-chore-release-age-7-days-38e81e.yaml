@@ -1,0 +1,91 @@
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:58.411420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W, the values that changed; no match. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; no text change."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:58.411420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W, the values that changed; no match. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; no text change."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:58.411420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W, the values that changed; no match. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; no text change."
+- note: "okf/architectures/live-events.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:58.411420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W, the values that changed; no match. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; no text change."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:58.411420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W, the values that changed; no match. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; no text change."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:58.411420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W, the values that changed; no match. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; no text change."
+- note: "okf/research/fastapi-ghsa-f56c-2026-12-05.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:58.411420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W, the values that changed; no match. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; no text change."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:58.411420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W, the values that changed; no match. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; no text change."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:59.817245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W; every match records what the rule was on the note's own date. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; the dated records stand."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:59.817245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W; every match records what the rule was on the note's own date. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; the dated records stand."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:59.817245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W; every match records what the rule was on the note's own date. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; the dated records stand."
+- note: "okf/research/dependabot-2026-12-28.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:59.817245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W; every match records what the rule was on the note's own date. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; the dated records stand."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/chore-release-age-7-days"
+  at: "2026-12-28T16:33:59.817245Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for 14-day, 14 days, 2 weeks, 20160 and P2W; every match records what the rule was on the note's own date. The notes were not re-read."
+  details: "The package age rule moves from 14 days to 7; the dated records stand."
