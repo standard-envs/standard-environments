@@ -5,6 +5,7 @@ import { liveSubject } from "@/lib/live-events";
 
 import { apiUrl } from "./test-support";
 import {
+  deleteWorkflowLane,
   endWorkflowRun,
   fetchWorkflowLanes,
   fetchWorkflowRun,
@@ -381,6 +382,40 @@ describe("workflow repository link client", () => {
       name: "DatasetRequestError",
       status: 503,
       message: "Repository request failed with HTTP 503",
+    });
+  });
+});
+
+describe("workflow lane delete client", () => {
+  it("deletes one lane with its percent-encoded name", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(deleteWorkflowLane(WORKFLOW_ID, "control/plane team%20")).resolves.toBeUndefined();
+    expect(fetchMock).toHaveBeenCalledWith(
+      apiUrl(`/workflows/${WORKFLOW_ID}/lanes?lane=control%2Fplane%20team%2520`),
+      { method: "DELETE" },
+    );
+  });
+
+  it("propagates DatasetRequestError status and detail when lane deletion is refused", async () => {
+    const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+      .mockResolvedValueOnce(Response.json(
+        { detail: "This lane is being deleted. Try again once cleanup finishes." },
+        { status: 409 },
+      ))
+      .mockResolvedValueOnce(new Response("upstream unavailable", { status: 503 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(deleteWorkflowLane(WORKFLOW_ID, "nightly")).rejects.toMatchObject({
+      name: "DatasetRequestError",
+      status: 409,
+      message: "This lane is being deleted. Try again once cleanup finishes.",
+    });
+    await expect(deleteWorkflowLane(WORKFLOW_ID, "nightly")).rejects.toMatchObject({
+      name: "DatasetRequestError",
+      status: 503,
+      message: "Workflow run request failed with HTTP 503",
     });
   });
 });

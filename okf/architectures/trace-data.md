@@ -62,6 +62,7 @@ sources:
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
   - resource: "web/src/components/agent-traces.tsx"
   - resource: "web/src/components/workflow-lane-row.tsx"
+  - resource: "web/src/components/workflow-lane-delete.tsx"
   - resource: "web/src/components/workflow-proxy-line.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/layout.tsx"
   - resource: "web/src/app/(app)/tasks/workflows/workflows-nav-shell.tsx"
@@ -87,6 +88,7 @@ sources:
   - resource: "services/worker/src/ge_worker/workflows/trace_conversion.py"
 covers:
   - "web/src/components/workflow-lane-row.test.tsx"
+  - "web/src/data/workflow-runs-client.test.ts"
   - "web/src/app/(app)/tasks/workflows/workflow-route-ids.test.tsx"
   - "web/src/app/(app)/tasks/workflows/workflows-nav-shell.test.tsx"
   - "web/src/app/(app)/tasks/workflows/[workflowId]/workflow-run-actions.test.tsx"
@@ -999,6 +1001,8 @@ press may be under way (unless the app says it sent nothing), and presses nothin
 live session SSE stream; its header shows breadcrumbs to `Workflows`, the workflow and the lane
 while collected runs keep their back link to `Workflow refinement`, and its root uses `h-full`
 instead of `h-[calc(100dvh-3.5rem)]` so Sessions and transcript keep scrolling inside the rail grid (STA-1750).
+
+On level 2 and level 3, only the workflow owner sees a lane's actions menu (`WorkflowLaneDeleteMenu`) with `Delete…`; shared readers see none. Opening it shows an inline danger confirmation with `Delete` and `Keep` (`Delete lane "<name>"?`), matching `WorkflowManage`. Confirming calls `DELETE /workflows/{workflow_id}/lanes?lane=<name>` via `deleteWorkflowLane` (`workflow-runs-client.ts`); on success the hook drops the lane from `workflowKeys.lanes` and removes its `workflowKeys.runs` entry, invalidates `workflowKeys.lanes`, `traceKeys.folder` and `refinementKeys.workflow`, and on level 3 redirects to `workflowHref(workflowId)`. While deleting, the row or header shows `Deleting…`, disables `Settings`, `Grouping` and `On`, and shows a refusal's message in a `role="alert"` under the lane. It works for 0-run service-only and refinement-off lanes.
 
 On level 2, owners and shared readers see the selected run’s save time on enabled lanes
 (STA-1718). The detail must identify the run by folder and ID and agree with the run’s lane,

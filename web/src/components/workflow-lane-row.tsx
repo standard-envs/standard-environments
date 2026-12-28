@@ -19,6 +19,7 @@ import {
 import type { WorkflowLane } from "@/data/workflow-runs-client";
 import { cn, formatViewerTimestamp } from "@/lib/utils";
 
+import { WorkflowLaneDeleteMenu, useWorkflowLaneDeletion } from "./workflow-lane-delete";
 import { isOn, LaneHeading } from "./workflow-lane-controls";
 import { counted } from "./workflow-refinement";
 import { RoundChip } from "./workflow-round";
@@ -110,6 +111,8 @@ export function WorkflowLaneRow({
   /** Whether the workflow has the refinement service configured. */
   readonly serviceOn: boolean;
 }) {
+  const deletion = useWorkflowLaneDeletion(userId, workflowId, name);
+  const deleting = deletion.deleting;
   const laneHref = workflowLaneHref(workflowId, name);
   const newestRunning = lane !== undefined && lane.newest.ended_at === null;
   const runningLabel = newestRunning ? "newest running" : undefined;
@@ -126,13 +129,24 @@ export function WorkflowLaneRow({
   const serviceSettings =
     owned && serviceOn ? (
       <Link
-        className="button-secondary"
+        className={cn("button-secondary", deleting && "pointer-events-none opacity-40")}
         href={workflowSettingsHref(workflowId, name)}
         aria-label={`${name} settings`}
+        aria-disabled={deleting || undefined}
+        tabIndex={deleting ? -1 : undefined}
+        onClick={(event) => {
+          if (deleting) event.preventDefault();
+        }}
       >
         Settings
       </Link>
     ) : null;
+  const deleteMenu = owned ? (
+    <WorkflowLaneDeleteMenu deletion={deletion} name={name} serviceOn={serviceOn} part="menu" />
+  ) : null;
+  const deleteFeedback = owned ? (
+    <WorkflowLaneDeleteMenu deletion={deletion} name={name} serviceOn={serviceOn} part="feedback" />
+  ) : null;
 
   return (
     <li
@@ -151,8 +165,10 @@ export function WorkflowLaneRow({
             linked={linked}
             title={title}
             runningLabel={runningLabel}
-            extra={serviceSettings}
+            extra={<>{serviceSettings}{deleteMenu}</>}
+            disabled={deleting}
           />
+          {deleteFeedback}
           {overrides.length > 0 ? (
             <p className="mt-1 break-words font-mono text-[10.5px] text-muted">
               {overrides.map(formatLaneOverride).join(" · ")}
@@ -169,16 +185,24 @@ export function WorkflowLaneRow({
           ) : null}
         </>
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          {title}
-          {runningLabel ? <Chip tone="accent">{runningLabel}</Chip> : null}
-          {lane ? (
-            <span className="font-mono text-[10.5px] text-faint">
-              {counted(lane.runs, "run")} · newest {formatViewerTimestamp(lane.newest.ended_at ?? lane.newest.started_at)}
-            </span>
-          ) : null}
-          {serviceSettings ? <span className="ml-auto">{serviceSettings}</span> : null}
-        </div>
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            {title}
+            {runningLabel ? <Chip tone="accent">{runningLabel}</Chip> : null}
+            {lane ? (
+              <span className="font-mono text-[10.5px] text-faint">
+                {counted(lane.runs, "run")} · newest {formatViewerTimestamp(lane.newest.ended_at ?? lane.newest.started_at)}
+              </span>
+            ) : null}
+            {serviceSettings || deleteMenu ? (
+              <span className="ml-auto flex flex-wrap items-center gap-2">
+                {serviceSettings}
+                {deleteMenu}
+              </span>
+            ) : null}
+          </div>
+          {deleteFeedback}
+        </>
       )}
     </li>
   );

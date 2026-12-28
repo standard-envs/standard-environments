@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { WorkflowPageView } from "@/app/(app)/tasks/workflows/[workflowId]/workflow-page";
@@ -76,6 +77,90 @@ function mount(doc: RefinementDocument, app: WorkflowLane | null = lane, linked 
   );
   return screen.getByRole("listitem", { name: "evals-prod lane" });
 }
+
+/** The queued-build document with the owner's lane switch and grouping offers. */
+function ownerDoc(): RefinementDocument {
+  const doc = detail();
+  doc.lanes![0].actions = [
+    { id: "switch", label: "On", enabled: true, why_not: null, input: [{ name: "on", type: "boolean", choices: null, required: true }] },
+    { id: "group", label: "Grouping", enabled: true, why_not: null, input: [{ name: "group", type: "choice", choices: ["on", "review", "off"], required: true }] },
+  ];
+  return doc;
+}
+
+/** Mount the row for an owner with optional service records and refinement state. */
+function mountRow(aDoc: RefinementDocument | null, app: WorkflowLane | null = lane, owned = true, serviceOn = true) {
+  const { Wrapper } = liveWrapper();
+  render(
+    <WorkflowLaneRow workflowId={workflow} userId="viewer" name={name} lane={app ?? undefined}
+      records={aDoc ? recordsOf([aDoc], workflow) : null} owned={owned} linked={false} serviceOn={serviceOn} />,
+    { wrapper: Wrapper },
+  );
+  return screen.getByRole("listitem", { name: "evals-prod lane" });
+}
+
+it("lets only the owner open the lane delete confirmation and Keep closes it without a request", async () => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const row = mountRow(ownerDoc());
+
+  await userEvent.click(within(row).getByRole("button", { name: "Actions for lane evals-prod" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  expect(within(row).getByText(/Delete lane "evals-prod"\?/)).toBeInTheDocument();
+  expect(within(row).getByText(/saved lane repository link, database connection and credential overrides/)).toBeInTheDocument();
+
+  await userEvent.click(within(row).getByRole("button", { name: "Keep" }));
+  expect(within(row).queryByText(/Delete lane "evals-prod"\?/)).toBeNull();
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toEqual([]);
+});
+
+it("hides the lane delete menu from a shared reader", () => {
+  mountRow(ownerDoc(), lane, false);
+  expect(screen.queryByRole("button", { name: "Actions for lane evals-prod" })).toBeNull();
+});
+
+it("disables row controls while deleting and restores them with an alert on refusal", async () => {
+  let finish!: (response: Response) => void;
+  const fetchMock = vi.fn(() => new Promise<Response>((resolve) => { finish = resolve; }));
+  vi.stubGlobal("fetch", fetchMock);
+  const row = mountRow(ownerDoc());
+  const settings = within(row).getByRole("link", { name: "evals-prod settings" });
+
+  await userEvent.click(within(row).getByRole("button", { name: "Actions for lane evals-prod" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  await userEvent.click(within(row).getByRole("button", { name: "Delete" }));
+
+  expect(await within(row).findByText("Deleting…")).toBeInTheDocument();
+  expect(settings).toHaveAttribute("aria-disabled", "true");
+  expect(within(row).getByRole("combobox", { name: "Grouping" })).toBeDisabled();
+  expect(within(row).getByRole("checkbox", { name: "On" })).toBeDisabled();
+  expect(fetchMock).toHaveBeenCalledWith(`/api/ge/workflows/${workflow}/lanes?lane=evals-prod`, { method: "DELETE" });
+
+  finish(Response.json({ detail: "This lane is being deleted. Try again once cleanup finishes." }, { status: 409 }));
+  expect(await within(row).findByRole("alert")).toHaveTextContent("This lane is being deleted. Try again once cleanup finishes.");
+  expect(settings).not.toHaveAttribute("aria-disabled", "true");
+  expect(within(row).getByRole("combobox", { name: "Grouping" })).toBeEnabled();
+  expect(within(row).getByRole("checkbox", { name: "On" })).toBeEnabled();
+});
+
+it.each([
+  ["service-only", null, ownerDoc(), true],
+  ["refinement-off", lane, null, false],
+] as const)("deletes a %s lane from its row", async (_kind, app, aDoc, serviceOn) => {
+  const fetchMock = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetchMock);
+  const row = mountRow(aDoc, app, true, serviceOn);
+
+  await userEvent.click(within(row).getByRole("button", { name: "Actions for lane evals-prod" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  if (serviceOn) {
+    expect(within(row).getByText(/active refinement jobs for this lane are stopped and removed/)).toBeInTheDocument();
+  } else {
+    expect(within(row).getByText('Delete lane "evals-prod"? Its runs and saved traces are deleted now.')).toBeInTheDocument();
+  }
+  await userEvent.click(within(row).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(1));
+});
 
 it("shows the queued build and the selected save without borrowing the plan or tracker time", () => {
   const row = mount(detail());
@@ -285,4 +370,40 @@ it.each([
   expect(fetchDetail).toHaveBeenCalledTimes(5);
   expect(reads).not.toHaveBeenCalled();
   expect(streamSubjects().some((key) => key.startsWith("trace_run:"))).toBe(false);
+});
+
+it("removes the lane row after the owner confirms deletion on the workflow page", async () => {
+  const viewer = identityStore.PRESETS.contributor;
+  identityStore.setIdentity(viewer);
+  vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({
+    folder_id: workflow, owner_id: viewer.userId, name: "Shop",
+    created_at: saved, groups: [], refinement: { repository: null },
+  });
+  vi.spyOn(runsApi, "fetchWorkflowLanes").mockResolvedValueOnce([lane]).mockResolvedValue([]);
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([]);
+  vi.spyOn(refinementApi, "fetchWorkflowRefinement").mockResolvedValueOnce(ownerDoc()).mockResolvedValue({ ...detail(), lanes: [] });
+  const deleted: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (init?.method === "DELETE") {
+      deleted.push(path);
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("/refinements")) return Response.json({ format: 1, refinements: [], refinement_texts: [], rounds: [], pull_requests: [], earlier: 0 });
+    if (path.endsWith("/settings")) return Response.json({ format: 1, settings: [], setting_texts: [], setting_defaults: [] });
+    if (path.endsWith("/database")) return Response.json({ is_set: false, connections: null });
+    if (path.endsWith("/credentials")) return Response.json({ clis: [], choices: [], picks: [] });
+    throw new Error(`Unexpected read ${path}`);
+  }));
+  const { Wrapper } = liveWrapper();
+  render(<WorkflowPageView workflowId={workflow} />, { wrapper: Wrapper });
+  const row = await screen.findByRole("listitem", { name: "evals-prod lane" });
+
+  await userEvent.click(within(row).getByRole("button", { name: "Actions for lane evals-prod" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  await userEvent.click(within(row).getByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(screen.queryByRole("listitem", { name: "evals-prod lane" })).toBeNull());
+  expect(deleted).toEqual([`/api/ge/workflows/${workflow}/lanes?lane=evals-prod`]);
 });

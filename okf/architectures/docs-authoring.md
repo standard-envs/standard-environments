@@ -335,6 +335,10 @@ which runs count as waiting and how owners and shared readers see activity and r
 The Agent traces link paragraph says uppercase workflow and run UUIDs keep receiving live updates (STA-1728).
 The Plugins paragraph (`tasks-agent-traces-workflow-plugin-p`, STA-1646) explains where the
 viewer sees their Workflow refinement pick, how to change it and what the credential states mean.
+The lane deletion paragraph (`tasks-agent-traces-workflow-lane-delete-p`, STA-1760) documents
+the owner-only Delete lane menu and confirmation on workflow lane rows and the lane page header,
+what deletion removes, the disabled controls and Deleting… status while it runs, and the redirect
+back to the workflow from the lane page.
 Its subsection "A plan's page" (`tasks-agent-traces-plan-page`, STA-1398, updated in STA-1761) covers reaching a
 round's plan with Open the plan, its versions and what Compare with marks, who may comment and
 when a comment is saved (with `+ Comment` hidden while open), what happens to words not yet saved,

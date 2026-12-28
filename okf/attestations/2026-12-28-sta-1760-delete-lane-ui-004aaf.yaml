@@ -1,0 +1,28 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent9/sta-1760-delete-lane-ui"
+  at: "2026-12-28T02:03:49.548603Z"
+  kind: reread
+  status: pass
+  method: "Read the edited lines 64-65, 88-89 and 993 at this head against web/src/components/workflow-lane-delete.tsx:1-137, web/src/components/workflow-lane-row.tsx:110-209, web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx:45-115, web/src/data/workflow-runs-client.ts:245-270, and trace-data.md:2172-2185; other sections not re-read."
+  details: "Documented owner-only lane delete menu, confirmation, DELETE call, cache updates, disabled controls, error alert, service-only/refinement-off lanes, and added the new component/test resources."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9/sta-1760-delete-lane-ui"
+  at: "2026-12-28T02:03:51.326967Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/rest-inventory.md lines 98-100 at this head against web/rest-inventory.json line 509 and web/src/data/workflow-runs-client.ts:250-260; other sections not re-read."
+  details: "Recorded STA-1760 UI caller for DELETE /workflows/{workflow_id}/lanes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-1760-delete-lane-ui"
+  at: "2026-12-28T02:03:52.943057Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md lines 338-343 at this head against services/api/src/ge_api/docs_seed/tasks.json line 95 and web/src/components/workflow-lane-delete.tsx:32-137, web/src/components/workflow-lane-row.tsx:144-208, and web/src/app/(app)/tasks/workflows/[workflowId]/lanes/[lane]/lane-page.tsx:71-115; other sections not re-read."
+  details: "Recorded the new tasks-agent-traces-workflow-lane-delete-p guide paragraph."
+- note: "okf/adrs/adr-0093-workflow-run-ended-event.md"
+  by: "agent9/sta-1760-delete-lane-ui"
+  at: "2026-12-28T02:03:54.675227Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0093-workflow-run-ended-event.md lines 1-148 in full at this head and web/src/data/workflow-runs-client.ts:250-260; the new deleteWorkflowLane call is separate from the run-ended event contract, so no ADR text changed."
+  details: "Reread after workflow-runs-client.ts changed; run-ended event contract unchanged."

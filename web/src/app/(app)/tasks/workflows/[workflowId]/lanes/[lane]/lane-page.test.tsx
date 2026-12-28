@@ -18,6 +18,9 @@ import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubje
 import { WorkflowLaneView } from "./lane-page";
 import WorkflowLanePage from "./page";
 
+const push = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
+
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
 
@@ -138,11 +141,21 @@ function service(answer: Answer = doc()) {
     answer,
     calls: [] as string[],
     sent: [] as [string, unknown][],
+    deleted: [] as string[],
+    deleteReply: null as Answer | null,
     press: null as Answer | Promise<Answer> | null,
     settings: { body: { format: 1, settings: [], setting_texts: [], setting_defaults: [] } } as Answer,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input).replace(/^.*?(\/refinement\/)/, "$1");
+    const raw = String(input);
+    if (raw.includes("/workflows/") && raw.includes("/lanes?lane=") && init?.method === "DELETE") {
+      made.deleted.push(raw);
+      const reply = made.deleteReply;
+      if (!reply) return new Response(null, { status: 204 });
+      if (reply.status === 0) throw new TypeError("Failed to fetch");
+      return new Response(JSON.stringify(reply.body), { status: reply.status ?? 204 });
+    }
+    const path = raw.replace(/^.*?(\/refinement\/)/, "$1");
     if (!path.startsWith("/refinement/")) throw new Error(`unexpected fetch ${String(input)}`);
     if ((init?.method ?? "GET") === "POST") {
       made.sent.push([path, init?.body ? JSON.parse(String(init.body)) : undefined]);
@@ -207,6 +220,7 @@ function setup({
 
 beforeEach(() => {
   installFakeEventSource();
+  push.mockClear();
   vi.spyOn(plugins, "fetchOwnPluginPicks").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   live.cards = undefined;
@@ -1370,4 +1384,39 @@ it("passes exact escaped lane scope to Loop settings on level 3 with no workflow
   expect(within(within(card).getByRole("group", { name: "Target" })).getByText("None linked for this lane.")).toBeInTheDocument();
   await waitFor(() => expect(made.calls).toContain(`/refinement/workflows/${WF}/settings?lane=a%2520b`));
   expect(streamSubjects().some((subject) => subject.startsWith("trace_run:"))).toBe(false);
+});
+
+it("lets the owner delete the lane from its header and returns to the workflow", async () => {
+  const made = service(doc(refinedBy("building")));
+  setup({ setUp: true });
+  expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Settings" })).toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  expect(screen.getByText(/Delete lane "control-plane"\?/)).toBeInTheDocument();
+  expect(screen.getByText(/active refinement jobs for this lane are stopped and removed/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+  await waitFor(() => expect(made.deleted).toEqual([`/api/ge/workflows/${WF}/lanes?lane=control-plane`]));
+  await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
+});
+
+it("hides the lane delete menu from a shared reader on the lane page", async () => {
+  service();
+  setup({ owner: "someone-else", setUp: true });
+  expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Actions for lane control-plane" })).toBeNull();
+});
+
+it("lets an owner delete a lane on a refinement-off lane page", async () => {
+  const made = service();
+  setup({ setUp: false });
+  expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
+  expect(screen.getByText('Delete lane "control-plane"? Its runs and saved traces are deleted now.')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(made.deleted).toEqual([`/api/ge/workflows/${WF}/lanes?lane=control-plane`]));
+  await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
 });

@@ -247,6 +247,18 @@ export async function fetchWorkflowLanes(
   return workflowLaneListSchema.parse(payload).lanes;
 }
 
+/** Delete one lane of the caller's workflow; its runs, saved traces and lane config go at once. */
+export async function deleteWorkflowLane(workflowId: string, lane: string): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/lanes?lane=${encodeURIComponent(lane)}`,
+    { method: "DELETE" },
+  );
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
+}
+
 /** Event fields sent with an explicit owner end so refinement can act on it (ADR-0093). */
 const RUN_ENDED_EVENT = { type: "workflow.run.ended", version: 1 } as const;
 
