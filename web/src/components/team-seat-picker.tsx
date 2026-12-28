@@ -24,13 +24,17 @@ function sameSetup(a: RunTargetSelection, b: RunTargetSelection) {
     a.gateway === b.gateway && [...Object.keys(one), ...Object.keys(other)].every((name) => one[name] === other[name]);
 }
 
+/** What an unpicked seat says while several tasks are selected: it names no task's setup, even where they agree,
+ *  as an ordinary benchmark names none. */
+export const BY_TASK = "Set by each task";
+
 /** The ordinary harness card, filled with what the task gives the seat, or a credential for a CLI no harness runs. */
 export function TeamSeatPicker({ user, credentials: saved, credentialOptions, endpoints, vaultError, pick, change,
   seat, defaultDescription, effort, level, varied = false, resolvedId, offer, harnesses }: {
   seat: Seat; defaultDescription: ReactNode; effort?: string; resolvedId?: string | null; offer?: StartEnvOptions;
   /** The effort the task's own command runs at, where the site starts it. */
   level?: string | null;
-  /** Whether the selected tasks give this seat different setups. */
+  /** Several tasks are selected, so the card opens on none of their setups. */
   varied?: boolean;
   /** The only harnesses to offer; every one when absent. */
   harnesses?: readonly string[];
@@ -111,8 +115,8 @@ export function TeamSeatPicker({ user, credentials: saved, credentialOptions, en
       <div className="break-all font-mono text-xs text-muted">Task default · {defaultDescription}</div>
       {authored ? <div className="grid min-w-0 gap-2">
         <div className="grid min-w-0 gap-2 @md:grid-cols-3">
-          {[[own ? "Harness" : "CLI", own ?? seat.cli], ["Model", varied ? "Set by each task" : seat.model],
-            ["Reasoning effort", varied ? "Set by each task" : effort]].flatMap(([label, value]) => value ?
+          {[[own ? "Harness" : "CLI", own ?? seat.cli], ["Model", varied ? BY_TASK : seat.model],
+            ["Reasoning effort", varied ? BY_TASK : effort]].flatMap(([label, value]) => value ?
             <label key={label} className="grid min-w-0 gap-1">
               <span className="font-medium text-text">{label}</span>
               <input readOnly className="input h-8 min-w-0 w-full text-xs text-model" value={value} />

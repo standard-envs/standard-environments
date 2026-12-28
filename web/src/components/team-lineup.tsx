@@ -24,7 +24,7 @@ import {
 import { mayRunStartSh, TEAM_HARNESS } from "@/lib/team-run";
 import { NO_MODEL_REFUSAL, useTargetPick, type useJudgeSetup } from "./run-setup";
 import { ownKeyRoute, routeLacksModelRefusal } from "./target-refusal";
-import { TeamSeatPicker } from "./team-seat-picker";
+import { BY_TASK, TeamSeatPicker } from "./team-seat-picker";
 
 /** One selected version, as every launcher knows it. */
 export type LineupTask = {
@@ -140,7 +140,7 @@ function shownPicks(held: Choices, fitted: Choices): Choices {
 function sharedRoster(teams: readonly Team[]) {
   const members = new Map<string, Seat>();
   for (const seat of teams.flatMap((team) => team.members)) if (!members.has(seat.name)) members.set(seat.name, seat);
-  return { members: [...members.values()] };
+  return [...members.values()];
 }
 
 /** The team part of any launcher: reads which selected versions name their own agents, holds one lineup
@@ -202,12 +202,12 @@ export function useTeamLineup({ user, tasks, judge: rawJudge, enabled = true, ke
   // The one shown: a single task's, or what every selected team can take.
   const alone = several ? teams.find(({ task }) => task.id === scope) : teams[0];
   const offer = alone ? alone.offer : everyOffer;
-  const members = alone ? alone.members : roster.members;
+  const members = alone ? alone.members : roster;
   const ownPicks = alone && picks.own[alone.task.id];
   const held = ownPicks ?? picks.shared;
   // The shared lineup shows a pick that one of the tasks cannot take, since that pick is what holds the launch.
   const choices = alone ? chosen(alone)
-    : shownPicks(forRoster(picks.shared, roster.members), fit(picks.shared, roster.members, everyOffer));
+    : shownPicks(forRoster(picks.shared, roster), fit(picks.shared, roster, everyOffer));
 
   const byId = new Map(teams.map((team) => [team.task.id, siteGrades(team, rawJudge, names)]));
   const everySite = packages.every(({ task }) => byId.get(task.id));
@@ -423,9 +423,6 @@ export function TeamNames({ lineup, disabled = false }: { lineup: Lineup; disabl
     })}
   </fieldset>;
 }
-
-/** What an unpicked seat says while several tasks are selected: it opens on no task's setup, as an ordinary benchmark does. */
-const BY_TASK = "Set by each task";
 
 /** Display the actual selection, or the member's task-defined arguments with the effort the launch found on *key*.
  *  *unnamed*: a pick with no level names none, since the default is not what it runs at. *packaged*: its package starts it. */
