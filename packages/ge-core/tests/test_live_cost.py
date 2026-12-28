@@ -315,6 +315,12 @@ def test_carbon_keeps_googles_price_over_the_bundled_promotion(provider: str) ->
     ) == pytest.approx(4.0 + 2.0)
 
 
+@pytest.mark.parametrize("model", ["neon", "carbon", "hydrogen"])
+def test_vertex_gemini_4_cache_writes_are_unpriced(model: str) -> None:
+    """Google prices no Gemini 4 cache write yet, on Vertex AI as on AI Studio."""
+    assert _writes(f"vertex_ai/gemini-4-{model}", 1_000) is None
+
+
 def test_gemini_api_argon_with_effort_uses_bundled_price() -> None:
     """Argon with an effort suffix falls back to the bundled gemini/gemini-4-argon."""
     usage = {

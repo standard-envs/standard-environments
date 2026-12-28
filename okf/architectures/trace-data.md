@@ -1929,7 +1929,7 @@ shown model name; only on a miss is a trailing `-xhigh`, `-high`, `-medium` or `
 row's provider when `provider/name` is also in the list, since `cost_per_token` cannot infer
 one and raises; a name the list lacks stays unpriced.
 A `github_copilot` or `chatgpt` name stays unpriced, because pricing it starts a sign-in.
-The table's Google rows (`gemini/` Neon, Carbon and Hydrogen, `vertex_ai/` Carbon) win over
+The table's Google rows (Neon, Carbon and Hydrogen under `gemini/` and `vertex_ai/`) win over
 the bundled list, because LiteLLM 1.112.9 holds Carbon at the half price Google ended on
 2026-11-30 and prices Gemini 4 cache writes that have no price yet (2026-12-28).
 The bundled list wins for every other model it has, so `gemini/gemini-4-argon` keeps

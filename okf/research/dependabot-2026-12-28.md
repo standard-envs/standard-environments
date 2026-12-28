@@ -39,6 +39,8 @@ root lock. LiteLLM uses `meteorjson` directly since 1.112.5, so the image's stan
 
 LiteLLM 1.112.9 was 10 days old. Its proxy extra pins `litellm-enterprise`, `litellm-proxy` and
 `litellm-proxy-extras` exactly, so each has its own cutoff in `infra/litellm/pyproject.toml`.
+Dave approved all four on 2026-12-28. `litellm-proxy` is one optional Rust server binary, which
+the gateway does not run.
 
 ## Breaking-change check
 
@@ -57,7 +59,7 @@ and memory limit, a Postgres that listens only on a socket, and a mock provider.
 - **Names.** Every LiteLLM name this repository imports exists in 1.112.9, and none it uses was removed.
 - **Prices.** LiteLLM now bundles Carbon at a price Google ended on 2026-11-30, so
   `ge_core/live/cost.py` keeps its own Google rows ahead of the bundled list.
-- **Tests.** 7,277 tests in the files that touch LiteLLM, orjson or task identity pass.
+- **Tests.** 7,278 tests in the files that touch LiteLLM, orjson or task identity pass.
 
 The new gateway costs more to run. Over five 45-second rounds at 40 calls at once on one CPU it
 served about 15% fewer requests per second (45 against 53) and settled at 1.27 GiB of

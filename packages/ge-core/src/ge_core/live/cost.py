@@ -43,7 +43,9 @@ _CURRENT_MODEL_PRICES: dict[
     "gemini/gemini-4-neon": (3e-06, 1.5e-05, None, None, 1.5e-07),
     "gemini/gemini-4-carbon": (4e-06, 2e-05, None, None, 2e-07),
     "gemini/gemini-4-hydrogen": (1.5e-06, 7.5e-06, None, None, 7.5e-08),
+    "vertex_ai/gemini-4-neon": (3e-06, 1.5e-05, None, None, 1.5e-07),
     "vertex_ai/gemini-4-carbon": (4e-06, 2e-05, None, None, 2e-07),
+    "vertex_ai/gemini-4-hydrogen": (1.5e-06, 7.5e-06, None, None, 7.5e-08),
 }
 # Efforts `agy 1.6.2` lists on model slugs (`agy models`).
 _AGY_EFFORT_SUFFIX = re.compile(r"-(?:xhigh|high|medium|low)$")
@@ -88,6 +90,8 @@ def _pricing_name(model_cost: Any, model_name: str) -> str | None:
     a Google model priced above."""
     # LiteLLM 1.112.9 bundles Carbon at the half price Google ended on 2026-11-30, and
     # charges Gemini 4 cache writes, which have no price until 2027-01-12.
+    # Review, shown invalid: gateway spend needs no such rows, since the gateway has no
+    # `gemini/` or `vertex_ai/` route.
     if model_name.startswith(("gemini/", "vertex_ai/")) and (
         model_name in _CURRENT_MODEL_PRICES
     ):
