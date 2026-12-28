@@ -99,7 +99,7 @@ export function WorkflowLaneDeleteMenu({
     />
   );
   const feedback = deletion.deleting ? (
-    <p role="status" className="w-full font-mono text-[11px] text-muted">
+    <p role="status" className="w-full font-mono text-[11px] text-accent">
       Deleting…
     </p>
   ) : (
@@ -111,10 +111,10 @@ export function WorkflowLaneDeleteMenu({
       ) : null}
       {deletion.confirming ? (
         <div className="flex w-full flex-wrap items-center gap-2 border-t border-border-soft pt-1.5">
-          <span className="font-mono text-[11px] text-muted">
+          <span className="font-mono text-[11px] text-warn">
             {serviceOn
-              ? `Delete lane "${name}"? Its runs and saved traces are deleted now, its saved lane repository link, database connection and credential overrides are removed, and any active refinement jobs for this lane are stopped and removed. Pull requests and branches stay in your repository.`
-              : `Delete lane "${name}"? Its runs and saved traces are deleted now.`}
+              ? `Delete lane "${name}"? Its runs and the traces saved for them are deleted now, its saved lane repository link, database connection and credential overrides are removed, and any active refinement jobs for this lane are stopped and removed. Uploaded trace groups, workflow settings and admin-collected sessions stay. Pull requests and branches stay in your repository.`
+              : `Delete lane "${name}"? Its runs and the traces saved for them are deleted now.`}
           </span>
           <Button size="sm" variant="danger" onClick={() => void deletion.confirm()}>
             Delete

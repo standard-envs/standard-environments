@@ -1415,7 +1415,7 @@ it("lets an owner delete a lane on a refinement-off lane page", async () => {
   expect(await screen.findByRole("heading", { name: "control-plane" })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
   await userEvent.click(screen.getByRole("menuitem", { name: "Delete…" }));
-  expect(screen.getByText('Delete lane "control-plane"? Its runs and saved traces are deleted now.')).toBeInTheDocument();
+  expect(screen.getByText('Delete lane "control-plane"? Its runs and the traces saved for them are deleted now.')).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Delete" }));
   await waitFor(() => expect(made.deleted).toEqual([`/api/ge/workflows/${WF}/lanes?lane=control-plane`]));
   await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
