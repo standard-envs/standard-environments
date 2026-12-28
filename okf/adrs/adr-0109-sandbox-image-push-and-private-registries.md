@@ -28,7 +28,7 @@ links:
 
 Accepted on 2026-12-28 for [STA-1743](https://linear.app/standard-environments/issue/STA-1743/when-user-push-images-from-se-cli-we-push-to-hub-and-record-url) (5-PR plan, Option A).
 
-**Implementation status:** PR 1 adds the optional `registry_secret` field on `SandboxSection` in `packages/ge-cli-core/src/ge_cli_core/sandbox_manifest.py`. Items 2–5 below record the accepted target design implemented by PRs 2–5 and are not yet present on `main`.
+**Implementation status:** The public repository implements the optional `registry_secret` field and the CLI commands in items 1 and 5. Items 2–4 describe the corresponding hosted-service design.
 
 ## Context
 

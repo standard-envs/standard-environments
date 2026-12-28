@@ -1811,6 +1811,12 @@ def _hosts(hosts: list[str]) -> set[str]:
     return {host.strip().lower().rstrip(".") for host in hosts}
 
 
+def _registry_host(host: str) -> str:
+    """Match the server's Docker Hub registry host aliases."""
+    host = host.strip().lower().rstrip(".")
+    return "index.docker.io" if host in ("docker.io", "registry-1.docker.io") else host
+
+
 def _organization(name: str | None) -> str | None:
     """The organization id, or `None` for the caller's own secrets."""
     if name is None:
@@ -1934,7 +1940,9 @@ def _secret_cells(entry: dict[str, Any]) -> tuple[str, str, str, str, str]:
     return (
         _cell(entry["name"]),
         "you" if entry["owner_key"].startswith("user:") else "organization",
-        "a made-up value" if entry["kind"] == "stand_in" else "the value itself",
+        {"stand_in": "a made-up value", "registry": "builder pulls only"}.get(
+            entry["kind"], "the value itself"
+        ),
         _cell(",".join(entry["hosts"]) or "-"),
         _cell("; ".join(notes)),
     )
@@ -2144,6 +2152,73 @@ def secret_set_custom(
             fmt=fmt,
             as_json=as_json,
         )
+
+
+@secret_app.command("set-registry")
+def secret_set_registry(
+    name: Annotated[str, typer.Argument(help="Registry credential name.")],
+    registry: Annotated[str, typer.Option("--registry", help="Registry host.")],
+    username: Annotated[str, typer.Option("--username", help="Registry username.")],
+    org: Annotated[str | None, typer.Option("--org", help="Organization id.")] = None,
+    password_stdin: Annotated[bool, typer.Option("--password-stdin")] = False,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Save a build-only registry credential from stdin or a hidden prompt."""
+    del password_stdin
+    with _errors():
+        organization = _organization(org)
+        login = _push.load_login()
+        with _push.client() as http:
+            preview = _preview(organization, login=login, client=http)
+            me = _push.whoami(login, http)
+            owner = f"org_member:{organization}" if organization else f"user:{me}"
+            entry = _own_entry(preview["entries"], name, owner)
+            host = _registry_host(registry)
+            if entry is not None:
+                differences = []
+                if entry["kind"] != "registry":
+                    differences.append("kind")
+                if {_registry_host(h) for h in entry["hosts"]} != {host}:
+                    differences.append("hosts")
+                if differences:
+                    raise _push.PushRefused(
+                        f"{_cell(name)} differs: {' '.join(differences)}"
+                    )
+                method, path, action = (
+                    "PUT",
+                    f"/sandbox-secrets/{entry['secret_id']}/value",
+                    "updated",
+                )
+                body: dict[str, Any] = {}
+            else:
+                method, path, action = "POST", "/sandbox-secrets", "saved"
+                body = {
+                    "name": name,
+                    "kind": "registry",
+                    "hosts": [registry],
+                    "organization_id": organization,
+                }
+            body.update(username=username, value=_read_value(name))
+            try:
+                request(method, path, login=login, client=http, json=body)
+            except httpx.TransportError:
+                raise _push.PushRefused(
+                    f"The connection was lost; {_LOST_ANSWER}"
+                ) from None
+            except CreditRefused:
+                raise CreditRefused(
+                    "No prepaid credit left; add credit in Settings.", 402
+                ) from None
+            except Refused as exc:
+                raise Refused(_write_refusal(exc, method, name), exc.status) from None
+        if as_json:
+            typer.echo(
+                json.dumps(
+                    {"name": name, "action": action, "organization_id": organization}
+                )
+            )
+        else:
+            typer.echo(f"{action} {_cell(name)}")
 
 
 @secret_app.command("ls")

@@ -1,0 +1,311 @@
+"""Push a local image and register its digest as a sandbox setup."""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+import subprocess
+from typing import Annotated, Any
+from urllib.parse import urlsplit
+from urllib.request import parse_http_list, parse_keqv_list
+
+import httpx
+import typer
+
+from ge_cli import COMMAND, _push, _sandbox
+
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+_REFERENCE = re.compile(r"[a-z0-9][a-z0-9._:/-]*")
+_ACCEPT = ", ".join(
+    (
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+    )
+)
+
+
+def _repository(reference: str) -> tuple[str, str, str]:
+    """Return canonical repository, registry address and registry API path."""
+    if not _REFERENCE.fullmatch(reference) or "//" in reference:
+        raise _push.PushRefused(
+            "Use a registry image reference such as ghcr.io/you/image:tag."
+        )
+    first, slash, rest = reference.partition("/")
+    if slash and ("." in first or ":" in first or first == "localhost"):
+        authority, path = first, rest
+    else:
+        authority, path = "docker.io", reference
+        if not slash:
+            path = "library/" + path
+    if not path or any(not part for part in path.split("/")):
+        raise _push.PushRefused("Invalid image repository.")
+    parsed = urlsplit(f"//{authority}")
+    if not parsed.hostname or parsed.username or parsed.password:
+        raise _push.PushRefused("Invalid registry host.")
+    try:
+        port = parsed.port
+    except ValueError:
+        raise _push.PushRefused("Invalid registry port.") from None
+    host = _sandbox._registry_host(parsed.hostname)
+    if host == "index.docker.io" and "/" not in path:
+        path = "library/" + path
+    server = (
+        "registry-1.docker.io"
+        if host == "index.docker.io" and port is None
+        else authority
+    )
+    canonical = "docker.io" if host == "index.docker.io" and port is None else authority
+    return f"{canonical}/{path}", server, path
+
+
+def _published(value: str) -> tuple[str, str, str, str]:
+    """Validate and split a digest-pinned repository reference."""
+    repository, separator, digest = value.partition("@")
+    if not separator or not _DIGEST.fullmatch(digest):
+        raise _push.PushRefused(
+            "--published requires REPO@sha256:<64 lowercase hex digits>."
+        )
+    canonical, server, path = _repository(repository)
+    if ":" in path.rsplit("/", 1)[-1]:
+        raise _push.PushRefused("--published must name a repository without a tag.")
+    return f"{canonical}@{digest}", server, path, digest
+
+
+def _docker(*args: str) -> str:
+    """Run Docker and return its output, or describe its failure."""
+    try:
+        done = subprocess.run(
+            ["docker", *args], text=True, capture_output=True, check=False
+        )
+    except FileNotFoundError:
+        raise _push.PushRefused("Docker is not installed or is not on PATH.") from None
+    if done.returncode:
+        raise _push.PushRefused(
+            f"docker {args[0]} failed: {_sandbox._cell(done.stderr)}"
+        )
+    return done.stdout
+
+
+def _publish(local: str, target: str) -> str:
+    """Push an amd64 image and pin the digest Docker reports for its repository."""
+    inspect = json.loads(_docker("image", "inspect", local))
+    if (
+        not inspect
+        or inspect[0].get("Os") != "linux"
+        or inspect[0].get("Architecture") != "amd64"
+    ):
+        raise _push.PushRefused("The local image must be linux/amd64.")
+    repository = (
+        target.rsplit(":", 1)[0] if ":" in target.rsplit("/", 1)[-1] else target
+    )
+    canonical, _, _ = _repository(repository)
+    _docker("tag", local, target)
+    output = _docker("push", target)
+    matches = re.findall(r"\bdigest:\s*(sha256:[0-9a-f]{64})\b", output)
+    if not matches:
+        raise _push.PushRefused("Docker did not report a pushed digest.")
+    digest = matches[-1]
+    digests = (
+        json.loads(
+            _docker("image", "inspect", "--format", "{{json .RepoDigests}}", target)
+        )
+        or []
+    )
+    if not any(_published(item)[0] == f"{canonical}@{digest}" for item in digests):
+        raise _push.PushRefused(
+            "Docker's repository digests do not contain the pushed digest."
+        )
+    return f"{canonical}@{digest}"
+
+
+def _anonymous(server: str, path: str, digest: str, image: str) -> None:
+    """Verify an OCI manifest is anonymously readable, including Bearer challenges."""
+    url = f"https://{server}/v2/{path}/manifests/{digest}"
+    with httpx.Client(follow_redirects=True) as client:
+        response = client.head(url, headers={"Accept": _ACCEPT})
+        challenge = response.headers.get("www-authenticate", "")
+        if response.status_code == 401 and challenge.lower().startswith("bearer "):
+            params = parse_keqv_list(parse_http_list(challenge[7:]))
+            realm = params.pop("realm", "")
+            if urlsplit(realm).scheme != "https" or not urlsplit(realm).hostname:
+                raise _push.PushRefused(
+                    "The registry supplied an invalid anonymous token endpoint."
+                )
+            token_response = client.get(realm, params=params)
+            if token_response.is_success:
+                token_body = token_response.json()
+                token = token_body.get("token") or token_body.get("access_token")
+                if token:
+                    response = client.head(
+                        url,
+                        headers={"Accept": _ACCEPT, "Authorization": f"Bearer {token}"},
+                    )
+            else:
+                response = token_response
+        if response.status_code in (401, 403):
+            raise _push.PushRefused(
+                "The image is not anonymously readable. Save a pull credential with "
+                f"`{COMMAND} sandbox secret set-registry`, then retry with "
+                f"--published {image} --registry-secret NAME."
+            )
+        if not response.is_success:
+            raise _push.PushRefused(
+                "Anonymous registry manifest check failed: "
+                f"HTTP {response.status_code}."
+            )
+
+
+def _credential(
+    name: str, server: str, org: str | None, *, login: Any, client: Any
+) -> None:
+    """Check the build credential using the server's organization-first rule."""
+    if urlsplit(f"//{server}").port is not None:
+        raise _push.PushRefused("Registry credentials require a host without a port.")
+    preview = _sandbox._preview(org, login=login, client=client)
+    me = _push.whoami(login, client)
+    owner = f"org_member:{org}" if org else f"user:{me}"
+    personal = f"user:{me}"
+    entries = [
+        e
+        for e in preview["entries"]
+        if e["source"] == "sandbox"
+        and e["kind"] == "registry"
+        and e["name"] == name
+        and e["owner_key"] in (owner, personal)
+    ]
+    entry = min(entries, key=lambda e: e["owner_key"] != owner, default=None)
+    host = _sandbox._registry_host(urlsplit(f"//{server}").hostname or "")
+    if entry is None or host not in {
+        _sandbox._registry_host(h) for h in entry["hosts"]
+    }:
+        raise _push.PushRefused(
+            f"Registry credential {_sandbox._cell(name)} does not cover {host}."
+        )
+    if org and entry["owner_key"] == personal:
+        typer.echo(
+            f"{_sandbox._cell(name)}: this shared setup names your personal registry "
+            "credential for builds you start.",
+            err=True,
+        )
+        if not _sandbox._is_tty():
+            raise _push.PushRefused(
+                "Cannot confirm your personal registry credential without a terminal."
+            )
+        if not _sandbox._confirm("Use your personal registry credential?"):
+            raise _push.PushRefused("Nothing was registered.")
+
+
+def push(
+    name: Annotated[str, typer.Option("--name", help="Setup name.")],
+    local_image: Annotated[
+        str | None, typer.Argument(help="Local image to push.")
+    ] = None,
+    to: Annotated[str | None, typer.Option("--to", help="Registry image tag.")] = None,
+    size: Annotated[
+        str | None, typer.Option("--size", help="Size for a new setup.")
+    ] = None,
+    registry_secret: Annotated[str | None, typer.Option("--registry-secret")] = None,
+    published: Annotated[
+        str | None, typer.Option("--published", help="Already-pushed digest.")
+    ] = None,
+    org: Annotated[str | None, typer.Option("--org", help="Organization id.")] = None,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Push an image or register a published digest as a sandbox setup."""
+    with _sandbox._errors():
+        organization = _sandbox._organization(org)
+        if (published is not None and (local_image is not None or to is not None)) or (
+            published is None and (not local_image or not to)
+        ):
+            raise _push.PushRefused(
+                "Use LOCAL_IMAGE --to TAG, or --published REPO@sha256:DIGEST."
+            )
+        if size is not None and size not in _sandbox._SIZES:
+            raise _push.PushRefused(
+                "--size must be one of " + ", ".join(_sandbox._SIZES)
+            )
+        if published is not None:
+            image, server, path, digest = _published(published)
+        else:
+            assert to is not None
+            repository = to.rsplit(":", 1)[0] if ":" in to.rsplit("/", 1)[-1] else to
+            _, server, path = _repository(repository)
+            image = digest = ""
+        login = _push.load_login()
+        with _push.client() as client:
+            rows = _sandbox.request(
+                "GET", "/sandbox-setups", login=login, client=client
+            )
+            matches = [
+                r
+                for r in rows
+                if r["name"] == name and r["organization_id"] == organization
+            ]
+            if len(matches) > 1:
+                raise _push.PushRefused(
+                    "Several setups have this name in the selected workspace."
+                )
+            if not matches and size is None:
+                raise _push.PushRefused("A new setup requires --size.")
+            if registry_secret:
+                _credential(
+                    registry_secret, server, organization, login=login, client=client
+                )
+            if published is None:
+                assert local_image is not None and to is not None
+                image, server, path, digest = _published(_publish(local_image, to))
+            try:
+                if not registry_secret:
+                    _anonymous(server, path, digest, image)
+                body: dict[str, Any] = {
+                    "name": name,
+                    "image": image,
+                    "registry_secret": registry_secret,
+                }
+                if organization:
+                    body["organization_id"] = organization
+                if size is not None:
+                    body["size"] = size
+                if matches:
+                    body["expected_revision_id"] = matches[0]["revision"]["revision_id"]
+                result = _sandbox.request(
+                    "POST",
+                    "/sandbox-setups/from-image",
+                    login=login,
+                    client=client,
+                    json=body,
+                )
+            except (ValueError, OSError, httpx.HTTPError):
+                if published is None:
+                    retry = [
+                        COMMAND,
+                        "sandbox",
+                        "push",
+                        "--published",
+                        image,
+                        "--name",
+                        name,
+                    ]
+                    if size:
+                        retry.extend(("--size", size))
+                    if organization:
+                        retry.extend(("--org", organization))
+                    if registry_secret:
+                        retry.extend(("--registry-secret", registry_secret))
+                    typer.echo(
+                        f"Image was pushed; retry registration: {shlex.join(retry)}",
+                        err=True,
+                    )
+                raise
+        if as_json:
+            typer.echo(json.dumps({**result, "image": image}, indent=2))
+            typer.echo("Build this setup before launching.", err=True)
+        else:
+            typer.echo(
+                f"Setup {_sandbox._cell(name)}, "
+                f"revision {_sandbox._cell(result['number'])}\n"
+                f"Image {image}\nBuild this setup before launching."
+            )
