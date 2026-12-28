@@ -22,3 +22,9 @@
   kind: reread
   status: pass
   method: "Read run-start paragraph against start_run and _ensure_run: insertion leaves an existing run unchanged, including a missing link. Other sections not re-read for this record."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1769-trace-a"
+  at: "2026-12-28T16:29:44.439553Z"
+  kind: reread
+  status: pass
+  method: "Read the new batch URL rule against _check_source_url, add_batch, start_run and TraceRun source_url constraint; other sections not re-read for this record."

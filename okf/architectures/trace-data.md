@@ -1993,7 +1993,8 @@ in [Browser Live Events](live-events.md).
    Parsing and masking each run in a worker thread through `asyncio.to_thread`, not in the
    two projection slots transcript views share.
 3. Makes the run and session rows on a session's first batch. A caller can supply a
-   `source_url` for a new run; a run that already exists keeps its existing link.
+   `source_url` for a new run; a run that already exists keeps its existing link. The
+   source URL, if supplied, must start with `http://` or `https://`.
 4. Writes one create-only object (`write_new`) with no database connection held.
 5. Moves the rows on and queues the notices in one transaction, locking the run before its
    session, as `end_run` does.

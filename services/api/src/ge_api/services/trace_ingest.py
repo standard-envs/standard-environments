@@ -267,6 +267,12 @@ def _batch_store() -> Iterator[None]:
         raise StoreUnavailable from exc
 
 
+def _check_source_url(source_url: str | None) -> None:
+    """Reject links that do not match the run's database constraint."""
+    if source_url is not None and not re.match(SOURCE_URL_PATTERN, source_url):
+        raise ValueError("source_url must be an http or https link")
+
+
 async def start_run(
     session: AsyncSession,
     workflow_id: UUID,
@@ -280,9 +286,7 @@ async def start_run(
     # The names a batch would give it, so that later batches find this run.
     lane, run = clean_lane(lane), clean_name(run)
     require_indexable(lane=lane, run=run)
-    # The database's `source_url_is_web_link`, said before it has to.
-    if source_url is not None and not re.match(SOURCE_URL_PATTERN, source_url):
-        raise ValueError("source_url must be an http or https link")
+    _check_source_url(source_url)
     # FOR SHARE serializes run creation with lane deletion's FOR NO KEY UPDATE while
     # allowing concurrent run creation and end_run's FK FOR KEY SHARE.
     files_owner = await session.scalar(
@@ -316,12 +320,11 @@ async def add_batch(
     n_bytes: int,
     se_key_prefix: str | None = None,
     source: RunSource = _ITS_OWN,
-    # Review: the planned sandbox caller builds this from a normalized web origin;
-    # the database also checks the scheme when a run is inserted.
     source_url: str | None = None,
 ) -> BatchReceipt:
     """Store the session's next batch once and wake its readers; a repeat changes
     nothing, and no database connection is held while the object is written."""
+    _check_source_url(source_url)
     async with sessions() as db:
         place = await _place(db, workflow_id, batch)
     last_batch, last_step = place.last_batch or 0, place.step_count or 0

@@ -915,6 +915,25 @@ def test_a_start_without_a_time_zone_is_refused() -> None:
 LINK = "https://example.com/sandboxes/7"
 
 
+async def test_batch_refuses_a_non_web_source_url_before_writing(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A non-web source link cannot create a run or store a batch."""
+    with pytest.raises(ValueError, match="source_url must be an http or https link"):
+        await trace_ingest.add_batch(
+            database,  # type: ignore[arg-type]
+            store,
+            WORKFLOW,
+            _batch(1, 1),
+            n_bytes=100,
+            source_url="ftp://x",
+        )
+
+    assert database.rows["trace_runs"] == []
+    assert database.rows["trace_sessions"] == []
+    assert [name async for name in store.names("")] == []
+
+
 async def test_first_batch_saves_its_source_url(
     database: Database, store: LocalNamedObjectStore
 ) -> None:

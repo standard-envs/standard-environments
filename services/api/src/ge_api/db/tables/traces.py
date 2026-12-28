@@ -296,7 +296,7 @@ class TraceLane(Base):
     depth: Mapped[int] = mapped_column(sa.Integer, nullable=False)
 
 
-#: What a run's `source_url` must match; `trace_ingest.start_run` checks it first.
+#: What a run's `source_url` must match; `trace_ingest` checks it first.
 SOURCE_URL_PATTERN = "^https?://"
 
 
