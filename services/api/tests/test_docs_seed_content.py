@@ -1730,6 +1730,33 @@ def test_setups_messages_start_after_a_lead_in_sentence():
     assert lead["type"] == "paragraph" and _inline(lead["content"]).endswith(":")
 
 
+def test_sandbox_terminal_guide_names_the_main_tab():
+    """The browser label for the first terminal is Main."""
+    text = _inline(_block("sandboxes", "sandboxes-terminal-tabs")["content"])
+    assert "The first tab is Main." in text
+
+
+def test_sandbox_tracing_guide_explains_routing_and_links():
+    """The guide describes selection, link conditions and the host image dependency."""
+    text = _inline(_block("sandboxes", "sandboxes-tracing-p")["content"])
+    for term in (
+        ".se/workflow.json",
+        "workflow_id",
+        "lane",
+        "SE_WORKFLOW_ID",
+        "SE_WORKFLOW_LANE",
+        "SE_WORKFLOW_RUN",
+        "SE_WORKFLOW_SEAT",
+        "The requested workflow is used when it is live and the launcher owns it; "
+        "otherwise the setup's workflow is used if it is available.",
+        "If neither workflow is available, the server refuses the trace.",
+        "When a first batch creates a run, a valid web origin gives it a link "
+        "to the sandbox; an existing run keeps its link.",
+        "host image",
+    ):
+        assert term in text
+
+
 def test_end_time_bullets_follow_the_when_lead_in():
     """The `when` lead-in is followed directly by its signal, time and exit bullets."""
     blocks = next(g for g in load_seed_guides() if g["slug"] == "sandboxes")["blocks"]

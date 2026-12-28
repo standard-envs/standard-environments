@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "codex/sta-1769-sandboxes-guide-tracing-and-main-tab"
+  at: "2026-12-28T20:11:31.672348Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched ADR-0109 for ADR-0090 and guide references; read its matching lines only, not the full note. ADR-0090 change covers tracing, not registry push."
+  details: "Dependency-only: tracing and terminal documentation changed; image push behavior did not."
