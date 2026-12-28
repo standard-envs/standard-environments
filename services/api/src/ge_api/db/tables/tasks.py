@@ -172,10 +172,6 @@ class Task(Base):
     #: storage. An address, not an identity. Nullable because a task can be
     #: indexed from a manifest before its archive is uploaded.
     archive_digest: Mapped[str | None] = mapped_column(sa.Text, index=True)
-    #: Platform-owned declaration carrying the archive address it describes.
-    launcher_input_declaration: Mapped[dict[str, Any] | None] = mapped_column(
-        JSONB(none_as_null=True), nullable=True, deferred=True
-    )
     #: Set only when review seals an immutable authored revision into this task.
     source_draft_revision_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
 
