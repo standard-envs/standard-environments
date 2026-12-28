@@ -75,7 +75,7 @@ function doing(records: WorkflowRecords, lane: string, loaded: readonly Pick<Wor
 }
 
 /** A lane's heading: its name, status and counts, and for the owner its grouping and On switch. */
-export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra, trailing, details, compact = false, disabled = false }: {
+export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra, trailing, details, hideStatus = false, compact = false, disabled = false }: {
   workflowId: string;
   userId: string;
   name: string;
@@ -95,6 +95,8 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   trailing?: ReactNode;
   /** Level 2's own metadata lines, shown under the refinement counts. */
   details?: ReactNode;
+  /** Leave out the lane's own status chip where its round's chip says more. */
+  hideStatus?: boolean;
   /** Level 2's two-column row; the collected runs keep the single wrapping line. */
   compact?: boolean;
   /** Disable the lane's grouping and On switch while its owner deletes it. */
@@ -152,7 +154,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
           <div className={compact ? "flex flex-wrap items-center gap-2" : "contents"}>
             {title ?? <h4 className="font-mono text-[10.5px] text-muted">{name}</h4>}
             {runningLabel ? <Chip tone="accent">{runningLabel}</Chip> : null}
-            {label ? <Chip tone={tone}>{label}</Chip> : null}
+            {label && !hideStatus ? <Chip tone={tone}>{label}</Chip> : null}
           </div>
           {record ? (
             <span className={compact ? "block text-xs leading-snug text-muted" : "font-mono text-[10.5px] text-faint"}>

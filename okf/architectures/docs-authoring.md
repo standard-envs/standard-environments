@@ -322,7 +322,8 @@ ordering for matched newest ended runs and service-only lanes while preserving a
 open, reopened, app-only and unmatched runs, and `Hide the lanes that are off`
 (available when a lane is off or checked; off lanes with open runs, imports, unfinished rounds,
 or plans held by or used in an unfinished master stay visible), uploaded trace groups kept visible
-while lanes load or fail. STA-1774 adds the hide count and the `Own settings:` label. It covers
+while lanes load or fail. STA-1774 adds the hide count, the `Own settings:` label, and the lane
+marks with their legend. It covers
 each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
 `Show more` and `End run` for open owned runs, the compact run row and its `Usage` disclosure,
 each run's status (ordered precedence and

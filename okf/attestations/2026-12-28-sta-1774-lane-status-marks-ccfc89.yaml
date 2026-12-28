@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1774-marks"
+  at: "2026-12-28T20:22:48.643706Z"
+  kind: reread
+  status: pass
+  method: "Read this PR's changed sentences in each note against roundState, RoundChip and STATE_MARKS in web/src/components/workflow-round.tsx, laneMark, runActivity and LaneLegend in workflow-lane-row.tsx, hideStatus in workflow-lane-controls.tsx, LaneList in workflow-page.tsx, docs_seed/tasks.json, and lane_status in trace-to-skill page_records.py; other sections were not rechecked."
+  details: "Document the level 2 lane status marks, their legend, and the Done chip left out beside a waiting round."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1774-marks"
+  at: "2026-12-28T20:22:48.643706Z"
+  kind: reread
+  status: pass
+  method: "Read this PR's changed sentences in each note against roundState, RoundChip and STATE_MARKS in web/src/components/workflow-round.tsx, laneMark, runActivity and LaneLegend in workflow-lane-row.tsx, hideStatus in workflow-lane-controls.tsx, LaneList in workflow-page.tsx, docs_seed/tasks.json, and lane_status in trace-to-skill page_records.py; other sections were not rechecked."
+  details: "Document the level 2 lane status marks, their legend, and the Done chip left out beside a waiting round."
