@@ -622,3 +622,30 @@ it("hides master, replan, and retry buttons when owned is false even if cached r
   expect(card.queryByRole("checkbox")).toBeNull();
   expect(card.queryByText(/Starting a master runs on a new machine/)).toBeNull();
 });
+
+it("shows a newer untracked master inline as the featured fallback even when an older master is tracked", async () => {
+  const { Wrapper, response } = setup();
+  const base = pickerDetail(["lane-round"]);
+  const masterBase = base.rounds.find((r) => r.id === "master.2")!;
+  response.body = {
+    ...base,
+    rounds: [
+      base.rounds[0],
+      { ...masterBase, id: "master.0", group: 1, created_at: "2026-10-29T08:00:00Z" },
+      { ...masterBase, id: "master.1", group: 2, created_at: "2026-10-30T08:00:00Z" },
+      { ...masterBase, id: "master.2", group: 3, created_at: "2026-11-01T10:00:00Z" },
+    ],
+    tracker: [
+      base.tracker[0],
+      { ...base.tracker[2], round: "master.1", role: "earlier", at: "2026-10-30T08:00:00Z" },
+    ],
+  };
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+
+  const card = within(await screen.findByRole("region", { name: "Master & rounds" }));
+  expect(card.getByText("Master of group 3")).toBeVisible();
+  expect(card.getByText("Master of group 3").closest("details")).toBeNull();
+  expect(card.getAllByText("Master of group 2")).toHaveLength(1);
+  expect(card.getByText("1 earlier master")).toBeVisible();
+  expect(card.getByText("Master of group 1").closest("details")).not.toBeNull();
+});

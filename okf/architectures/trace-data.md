@@ -1749,8 +1749,8 @@ The round kind identifies a master. Each compact row shows its `RoundChip` statu
 `Run saved` when available, scoped failure summary via `reasonText`, and inline `Open` and
 `PR` links (omitting redundant `Phase` text and `RoundSteps`); master rows include `DrawnFrom`,
 any `plan_failed` note and `RetryBuild` inline without duplicating the latest master, while
-extra masters absent from `tracker` render as a featured fallback row (when `tracker` has no
-master) and a folded earlier-masters list.
+extra masters absent from `tracker` render as a featured fallback row (when the newest master
+overall is absent from `tracker`) and a folded earlier-masters list.
 
 An omitted tracker with no group leaves the card absent. A supplied empty tracker with no
 fallback master shows No rounds to show. Hide off applies to the separate lane list. Shared

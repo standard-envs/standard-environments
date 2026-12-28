@@ -204,13 +204,16 @@ function TrackerCardBody({ workflowId, userId, owned, records, trackerRows, runs
     setTicked((before) => new Set([...before].filter((id) => !removed.has(id))));
   }
 
-  // Deduplicate masters: skip any master already rendered in trackerRows.
+  // Deduplicate masters: feature the newest master overall when absent from trackerRows, and fold remaining untracked masters.
   const shownMasterIds = new Set((trackerRows ?? []).filter((r) => r.round.kind === "master").map((r) => r.round.id));
-  const extraMasters = rounds
-    .filter((round) => round.kind === "master" && !shownMasterIds.has(round.id))
+  const allMasters = rounds
+    .filter((round) => round.kind === "master")
     .sort((one, other) => (other.createdAt ?? "").localeCompare(one.createdAt ?? ""));
-  const featuredMaster = shownMasterIds.size === 0 ? (extraMasters[0] ?? null) : null;
-  const earlierMasters = shownMasterIds.size === 0 ? extraMasters.slice(1) : extraMasters;
+  const newestMaster = allMasters[0] ?? null;
+  const featuredMaster = newestMaster && !shownMasterIds.has(newestMaster.id) ? newestMaster : null;
+  const earlierMasters = allMasters.filter(
+    (round) => !shownMasterIds.has(round.id) && round.id !== featuredMaster?.id,
+  );
   const hasReplan = Boolean(owned && replan);
 
   return (
