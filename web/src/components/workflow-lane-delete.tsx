@@ -54,6 +54,7 @@ export function useWorkflowLaneDeletion(
       const runsKey = workflowKeys.runs(userId, workflowId, name);
       const cached = queryClient.getQueryData<{ pages: { runs: { run_id: string }[] }[] }>(runsKey);
       const runIds = cached?.pages.flatMap((page) => page.runs.map((run) => run.run_id)) ?? [];
+      /** Drop this lane's cached runs and run detail reads after a successful delete. */
       const dropRuns = () => {
         queryClient.removeQueries({ queryKey: runsKey });
         for (const runId of runIds) queryClient.removeQueries({ queryKey: workflowKeys.run(userId, workflowId, runId) });
