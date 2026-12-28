@@ -343,8 +343,9 @@ export function MasterActions({ workflowId, userId, workflow, group, rounds, nam
 
   const offered = legacy ? offeredPlans(rounds, named) : [];
   const legacyChosen = offered.filter((plan) => ticked.has(plan.id)).map((plan) => plan.id);
-  // A plan that left the list takes its tick with it, so it comes back unticked.
-  if (legacy && legacyChosen.length < ticked.size) setTicked(new Set(legacyChosen));
+  // A plan that left the list (or a legacy chooser that became unavailable) clears its tick.
+  if (legacyChosen.length < ticked.size) setTicked(new Set(legacyChosen));
+  if (!legacy && open) setOpen(false);
 
   if (!masterNow && !replan) return null;
 

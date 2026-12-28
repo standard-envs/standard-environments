@@ -183,7 +183,7 @@ function TrackerCardBody({ workflowId, userId, owned, records, trackerRows, runs
     ? new Set((trackerRows ?? []).filter(({ round }) => replan!.roundIds!.includes(round.id)).map(({ round }) => round.id))
     : new Set<string>();
   const chosen = useTrackerPicker ? [...ticked].filter((id) => offered.has(id)) : [];
-  if (useTrackerPicker && chosen.length < ticked.size) setTicked(new Set(chosen));
+  if (chosen.length < ticked.size) setTicked(new Set(chosen));
 
   /** Keep the owner's tick order as boxes are added or removed. */
   function tick(id: string, checked: boolean) {

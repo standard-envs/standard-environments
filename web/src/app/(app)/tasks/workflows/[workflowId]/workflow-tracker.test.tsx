@@ -678,3 +678,29 @@ it("keeps the Open link available on a fallback master row while its plan stage 
     card.getAllByRole("link", { name: "Open" }).some((link) => link.getAttribute("href") === `/tasks/workflows/${WF}/rounds/master.starting`),
   ).toBe(true);
 });
+
+it("clears saved tracker ticks when replan becomes unavailable and later returns within the same group", async () => {
+  const { Wrapper, response } = setup();
+  response.body = pickerDetail(OFFERED);
+  render(<WorkflowPageView workflowId={WF} />, { wrapper: Wrapper });
+
+  await screen.findByRole("button", { name: AGAIN });
+  fireEvent.click(pickedRows().get("lane-round")!);
+  expect(pickedRows().get("lane-round")).toBeChecked();
+
+  // Replan becomes unavailable (e.g. plugin switched off via withoutStarts) while the card stays mounted.
+  const withoutReplan = pickerDetail(OFFERED);
+  response.body = {
+    ...withoutReplan,
+    workflows: [{ ...withoutReplan.workflows[0], actions: [withoutReplan.workflows[0].actions[0]] }],
+  };
+  await refreshTracker();
+  await waitFor(() => expect(screen.queryByRole("button", { name: AGAIN })).toBeNull());
+  expect(pickedRows().size).toBe(0);
+
+  // Replan returns in the same group: the previously withdrawn tick must stay cleared.
+  response.body = pickerDetail(OFFERED);
+  await refreshTracker();
+  expect(await screen.findByRole("button", { name: AGAIN })).toBeDisabled();
+  expect(pickedRows().get("lane-round")).not.toBeChecked();
+});

@@ -19,3 +19,10 @@
   status: pass
   method: "Read updated trace-data.md lines 1720-1750 against workflow-tracker.tsx lines 195-225 after fixing newest-master fallback selection across tracked and untracked masters; other sections not re-read."
   details: "STA-1753: Feature the newest master overall when absent from tracker even if an older master is tracked."
+- note: "okf/architectures/trace-data.md"
+  by: "agy/sta-1753-compact-workflow-card"
+  at: "2026-12-28T03:20:27.932111Z"
+  kind: reread
+  status: pass
+  method: "Re-read trace-data.md lines 914-940 and 1720-1765 against workflow-tracker.tsx lines 170-200 and tasks.json lines 100-108 after rebasing onto origin/main 603220710 and resolving STA-1750/STA-1753 conflicts; other sections not re-read."
+  details: "STA-1753: Clear saved tracker/legacy picker ticks when picker becomes unavailable; preserve STA-1750 WorkflowCrumbs docs in rebase."
