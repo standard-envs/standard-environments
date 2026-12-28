@@ -40,3 +40,24 @@
   status: pass
   method: "Read the changed status refresh and refusal sentences against refinement-availability.tsx and its tests; unrelated sections were not rechecked."
   details: "Document stable lists during refresh and distinct 401/403 access messages."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1774"
+  at: "2026-12-28T19:45:59.881268Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status-read sentences against web/src/components/refinement-availability.tsx and the changed lane-mark sentence against laneMark and runActivity in workflow-lane-row.tsx and lane_status in trace-to-skill page_records.py; other sections were not rechecked."
+  details: "The last status answer stays in force through a failed refresh; a done lane with no confirmed round is named Result unconfirmed."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1774"
+  at: "2026-12-28T19:45:59.881268Z"
+  kind: reread
+  status: pass
+  method: "Read the changed status-read sentences against web/src/components/refinement-availability.tsx and the changed lane-mark sentence against laneMark and runActivity in workflow-lane-row.tsx and lane_status in trace-to-skill page_records.py; other sections were not rechecked."
+  details: "The last status answer stays in force through a failed refresh; a done lane with no confirmed round is named Result unconfirmed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1774"
+  at: "2026-12-28T19:46:01.490594Z"
+  kind: reread
+  status: pass
+  method: "Read the two changed sentences on the Evals and Refinements guide sections against docs_seed/tasks.json; other sections were not rechecked."
+  details: "The guide now says a list already shown stays when a later status check fails."

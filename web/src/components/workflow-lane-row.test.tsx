@@ -91,6 +91,20 @@ it("does not mark a mismatched run as a confirmed success", () => {
   expect(within(row).getByRole("img", { name: "Working" })).toHaveTextContent("●");
 });
 
+it.each(["manually marked", "mismatched"])("does not mark a %s done lane as a confirmed round success", (reason) => {
+  const doc = detail();
+  doc.lanes![0].status = "done";
+  if (reason === "manually marked") {
+    doc.runs![0].round = null;
+    doc.runs![0].refined_by = "user";
+  } else {
+    doc.lanes![0].ordering!.run_id = "different-run";
+  }
+  const row = mount(doc);
+  expect(within(row).getByText("Done")).toBeVisible();
+  expect(within(row).getByRole("img", { name: "Result unconfirmed" })).toHaveTextContent("○");
+});
+
 it("does not call an unpublished selected round done", () => {
   const doc = detail();
   doc.lanes![0].status = "done";

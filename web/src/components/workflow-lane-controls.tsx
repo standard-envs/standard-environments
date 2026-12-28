@@ -204,7 +204,9 @@ export function HideOffLanes({ workflowId, userId, hideOff, count }: { workflowI
     /** Stays "Saving…" until the workflow is read again. */
     onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, workflowId) }),
   });
-  const label = count ? `Hide ${count} inactive ${count === 1 ? "lane that is" : "lanes that are"} off` : "Hide the lanes that are off";
+  let label = "Hide the lanes that are off";
+  if (count === 1) label = "Hide 1 inactive lane that is off";
+  else if (count) label = `Hide ${count} inactive lanes that are off`;
   return (
     <div className="space-y-1">
       <label className="flex items-center gap-1.5 text-[12px]">

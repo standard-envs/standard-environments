@@ -806,7 +806,9 @@ settings and the key are in [the runbook](../runbooks/refinement-service.md).
 whether the app has a service URL; it does not check service reachability. Refinements and
 Evals read this first: false shows `Refinement is not switched on yet.` without mounting
 their lists or live subscriptions. A status refusal with 401 or 403 shows an access message;
-other status errors offer Retry. A background status refresh keeps a loaded list mounted.
+other status errors offer Retry. The page keeps the last answer (on, off or refused) while it
+reads the status again and when that read fails, so a loaded list and its live subscription stay
+mounted under the alert until an answer of off or a refusal. Until a first answer it shows loading or the error.
 A configured service's list failure, including 404 or 503, remains an error rather than an
 off-state message.
 
@@ -1016,7 +1018,9 @@ any service-only lane when refinement is set, and uploaded `TraceGroupRow`s at t
 rendered while lanes load or fail). When shown, the owner's checkbox counts lanes `hideable`
 would remove, with a generic label when that count is zero; the same predicate filters the list. A lane's
 mark and legend distinguish done, work, failure and waiting, off or unknown. Confirmed round
-marks use the selected matching run; the text retains the service's finer status. A matching
+marks use the selected matching run; the text retains the service's finer status. A lane the
+service calls `done` with no such round status keeps `○`, named `Result unconfirmed`, since that
+status also covers unpublished rounds and runs marked by hand. A matching
 `not_published` round suppresses the broader lane status chip, which can say Done. The workflow
 overview, lane, settings, plan, custom refine, eval and
 both run pages use `canonicalUuid` (`workflow-addresses.ts`) on the workflow route UUID before building cache

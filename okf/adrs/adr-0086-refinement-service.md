@@ -188,8 +188,10 @@ processes that serve every page.
    `GET /refinement/status` reports whether the app has a service address, without calling the
    service. Evaluations → Refinements and Evals read it before their lists: when false they show
    `"Refinement is not switched on yet."` and start no list read or live subscription. A status
-   read refused with 401 or 403 shows an access message; other failures offer Retry. A background
-   status refresh keeps a loaded list mounted. An address does not establish service reachability.
+   read refused with 401 or 403 shows an access message; other failures offer Retry. The last
+   answer stays in force while the status is read again and when that read fails: a loaded list and
+   its live subscription stay mounted under the Retry alert, until an answer of off or a refusal
+   removes them. An address does not establish service reachability.
 9. **One download.** A workflow's owner can export the workflow, the service's part
    included, as one zip (STA-1417); since STA-1772 it omits covered `live/` raw step
    batches when an ended run's `run.json` and saved `atif/` match `last_batch`, while

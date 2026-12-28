@@ -111,6 +111,9 @@ function laneMark(record: RefinementLane | undefined, status: string | null | un
     symbol = "●"; words = "Working"; color = "text-accent";
   } else if (!status && record.status === "failed") {
     symbol = "✕"; words = "Failed"; color = "text-err";
+  } else if (!status && record.status === "done") {
+    // Review finding (show ✓ here) shown invalid: the service also says done for an unpublished round or a run marked by hand.
+    words = "Result unconfirmed";
   }
   return <span role="img" aria-label={words} className={color}>{symbol}</span>;
 }

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { EvalsList } from "@/app/(app)/tasks/evals-list";
@@ -86,6 +87,73 @@ it.each([
   expect(screen.getByText(empty)).toBeVisible();
   expect(streamSubjects()).toContain(subject);
   await act(async () => { pending.resolve(Response.json({ configured: true })); });
+});
+
+const LISTS = [
+  ["Evals", <EvalsList key="evals" userId={PRESETS.contributor.userId} />, "No evals yet.", `refinement_evals:${PRESETS.contributor.userId}`],
+  ["Refinements", <Refinements key="refinements" />, "No workflows available.", `refinement_cards:${PRESETS.contributor.userId}`],
+] as const;
+
+/** Mount a list whose status reads answer in turn, and return a way to read the status again. */
+function mountWithStatuses(page: ReactElement, answers: readonly (() => Response | Promise<Response>)[]) {
+  let reads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = new URL(String(input), "http://localhost").pathname;
+    if (path === "/api/ge/refinement/status") return answers[reads++]();
+    if (path === "/api/ge/trace-folders" || path === "/api/ge/refinement/refinements") return Response.json([]);
+    return Response.json({ format: 1, evals: [], next: null });
+  }));
+  const { client, Wrapper } = liveWrapper();
+  render(page, { wrapper: Wrapper });
+  return () => act(() => client.refetchQueries({ queryKey: ["refinement-status", PRESETS.contributor.userId] }));
+}
+
+const configured = () => Response.json({ configured: true });
+const unavailable = () => Response.json({}, { status: 503 });
+
+it.each(LISTS)("keeps %s and its live subscription when a status refresh fails, until Retry succeeds", async (_name, page, empty, subject) => {
+  const refresh = mountWithStatuses(page, [configured, unavailable, configured]);
+  const list = await screen.findByText(empty, {}, { timeout: 350 });
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
+
+  await refresh();
+  expect(await screen.findByText("Could not refresh refinement status.", {}, { timeout: 350 })).toBeVisible();
+  expect(screen.getByText(empty)).toBe(list);
+  expect(streamSubjects()).toContain(subject);
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(screen.getByText(empty)).toBe(list);
+});
+
+it.each(LISTS.flatMap(([name, page, empty, subject]) => [
+  [name, "a 401", page, empty, subject, () => Response.json({}, { status: 401 }), "You don’t have access to refinements."] as const,
+  [name, "a 403", page, empty, subject, () => Response.json({}, { status: 403 }), "You don’t have access to refinements."] as const,
+  [name, "a switch-off", page, empty, subject, () => Response.json({ configured: false }), "Refinement is not switched on yet."] as const,
+]))("removes a loaded %s list after %s, also when the next refresh fails", async (_name, _why, page, empty, subject, answer, message) => {
+  const refresh = mountWithStatuses(page, [configured, answer, unavailable]);
+  await screen.findByText(empty, {}, { timeout: 350 });
+
+  await refresh();
+  expect(await screen.findByText(message, {}, { timeout: 350 })).toBeVisible();
+  expect(screen.queryByText(empty)).toBeNull();
+  expect(streamSubjects()).not.toContain(subject);
+
+  await refresh();
+  expect(await screen.findByText("Could not refresh refinement status.", {}, { timeout: 350 })).toBeVisible();
+  expect(screen.getByText(message)).toBeVisible();
+  expect(screen.queryByText(empty)).toBeNull();
+});
+
+it.each(LISTS)("does not call %s switched off while Retry reads a status that never loaded", async (_name, page, empty) => {
+  const pending = Promise.withResolvers<Response>();
+  mountWithStatuses(page, [unavailable, () => pending.promise]);
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }, { timeout: 350 }));
+
+  expect(await screen.findByText("Loading refinement status…", {}, { timeout: 350 })).toBeVisible();
+  expect(screen.queryByText("Refinement is not switched on yet.")).toBeNull();
+  await act(async () => { pending.resolve(configured()); });
+  expect(await screen.findByText(empty, {}, { timeout: 350 })).toBeVisible();
 });
 
 afterEach(() => {
