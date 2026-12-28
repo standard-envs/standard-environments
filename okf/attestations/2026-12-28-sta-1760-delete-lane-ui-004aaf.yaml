@@ -33,3 +33,17 @@
   status: pass
   method: "Read edited okf/architectures/trace-data.md lines 60-92 and 990-998 against web/src/components/workflow-lane-delete.tsx:1-359, web/src/data/workflow-runs-client.ts:115-135,250-270, web/src/data/refinement-client.ts:975-1015, and web/src/components/workflow-runs.tsx:180-200; other sections not re-read."
   details: "Documented shared dropDeletedLaneCaches helper covering audited workflowKeys, traceKeys, refinementKeys, and refinementCardsKey caches plus lane-page refetchType none."
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1760-delete-lane-ui"
+  at: "2026-12-28T05:17:05.934985Z"
+  kind: reread
+  status: pass
+  method: "Re-read after rebase onto origin/main: okf/architectures/trace-data.md lines 60-95 and 1000-1010 against web/src/components/workflow-lane-delete.tsx:1-359, web/src/data/workflow-runs-client.ts:115-135, web/src/data/refinement-client.ts:975-1015, and web/src/components/workflow-runs.tsx:180-200; other sections not re-read."
+  details: "Refreshed trace-data.md line refs (65, 91, 1005) after rebase onto origin/main."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent4/sta-1760-delete-lane-ui"
+  at: "2026-12-28T05:17:07.735720Z"
+  kind: reread
+  status: pass
+  method: "Re-read after rebase onto origin/main: okf/architectures/docs-authoring.md lines 335-345 against services/api/src/ge_api/docs_seed/tasks.json:95-100 and web/src/components/workflow-lane-delete.tsx:245-359; other sections not re-read."
+  details: "Refreshed docs-authoring.md line refs (338-341) after rebase onto origin/main and tasks.json merge."
