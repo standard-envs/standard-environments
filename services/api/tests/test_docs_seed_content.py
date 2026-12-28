@@ -1926,3 +1926,73 @@ def test_tasks_guide_scopes_not_published_and_documents_recovery_branches():
     assert "separate from the final pull request" in recovery
     assert ".github/workflows/" in recovery
     assert "—" not in recovery
+
+
+def test_tasks_and_plugins_guides_use_plain_language_and_match_current_rules():
+    """STA-1662 plain-language rewrite matches code rules without internal jargon."""
+    kept = _inline(_block("tasks", "tasks-agent-traces-refinement-kept-p")["content"])
+    assert "Only accounts with the admin role" in kept
+    assert "/settings?section=plugins&plugin=workflow-refinement" in kept
+    assert "Collect sessions" in kept
+    assert "Download" in kept
+    assert f"{KEPT_DAYS} days" in kept
+    assert "—" not in kept
+
+    models = _inline(
+        _block("tasks", "tasks-agent-traces-loop-settings-models-p")["content"]
+    )
+    assert "ordinary refusal" not in models.lower()
+    assert "before switch-on" not in models.lower()
+    assert "Add to <CLI>" in models
+    assert "You don't have access to these settings." in models
+    assert "Loop settings were not found." in models
+    assert "While refinement is off, it is read-only and sends no requests." in models
+
+    status = _inline(
+        _block("tasks", "tasks-agent-traces-workflow-page-status-p")["content"]
+    )
+    for phrase in (
+        "Status follows this order:",
+        "Importing the run's traces",
+        "Skipped: from before the lane was set up",
+        "Marked done",
+        "Being saved",
+        "Lane off",
+        "Next to refine",
+        "PR status unconfirmed",
+        "Not published",
+        "Trace to Skill has no report from the workflow that this run ended.",
+        "No refinement records yet.",
+    ):
+        assert phrase in status, phrase
+
+    switch = _inline(
+        _block("tasks", "tasks-agent-traces-refinement-switch-p")["content"]
+    )
+    assert "offered while a lane is off" not in switch
+    for phrase in (
+        "already checked",
+        "importing run",
+        "PR status unconfirmed",
+        "unfinished master plan",
+        "Every lane is off: untick Hide to see them.",
+    ):
+        assert phrase in switch, phrase
+
+    wf_page = _inline(_block("tasks", "tasks-agent-traces-workflow-page-p")["content"])
+    assert (
+        "off lanes with open runs, imports, unfinished rounds, or plans needed by a "
+        "master stay visible" in wf_page
+    )
+
+    upload = _inline(_block("tasks", "tasks-agent-traces-upload-p")["content"])
+    assert "—" not in upload
+
+    plugins_kept = _inline(
+        _block("settings-plugins", "settings-plugins-refinement-li-6")["content"]
+    )
+    assert "Accounts with the admin role alone also see" not in plugins_kept
+    assert "Only accounts with the admin role see Refinement sessions" in plugins_kept
+    assert "Collect sessions" in plugins_kept
+    assert "off by default" in plugins_kept
+    assert "Download" in plugins_kept

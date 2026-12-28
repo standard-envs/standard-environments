@@ -264,7 +264,7 @@ STA-1442 adds what the map of a map-only eval shows.
 Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
 to its own folders and that admins and devs can read only their own folders.
 `tasks-agent-traces-refinement-kept-p` tells owners what is collected of their refinements and
-when it goes, and tells accounts with the admin role to turn that on and read it under Settings →
+when it goes (30 days after deletion), and tells accounts with the admin role to turn that on and read it under Settings →
 Plugins → Workflow refinement (ADR-0099). `settings-plugins-refinement-li-6` notes the same block.
 It says how to create a workflow and follow its Setup panel, and `tasks-agent-traces-connected-p`
 (STA-1215) says a session's first send starts at the beginning of its transcript, that a clone
@@ -319,9 +319,11 @@ stored counts and newest times alongside any refinement controls, each lane's ow
 (including zero values, label-only hidden values, and Grouping kept separate), hosted lane
 ordering for matched newest ended runs and service-only lanes while preserving app activity for
 open, reopened, app-only and unmatched runs, and `Hide the lanes that are off`
-(which still shows an off lane while `has_open_run` is true), uploaded trace groups kept visible
+(available when a lane is off or checked; off lanes with open runs, imports, unfinished rounds,
+or plans held by or used in an unfinished master stay visible), uploaded trace groups kept visible
 while lanes load or fail, each lane's page at `/tasks/workflows/<workflowId>/lanes/<lane>` with
-`Show more` and `End run` for open owned runs, each run's status, steps and grade counts, and
+`Show more` and `End run` for open owned runs, each run's status (ordered precedence and
+`Not published` in `tasks-agent-traces-workflow-page-status-p`), steps and grade counts, and
 breadcrumbs back from `/tasks/workflows/<workflowId>/runs/<runId>`. It describes lane save and step times
 and when the lane can show `PR status unconfirmed` (STA-1718, STA-1730). Its actions paragraph
 (`tasks-agent-traces-workflow-page-actions-p`, STA-1440) covers the owner's buttons on a
@@ -388,10 +390,10 @@ The inheritance paragraph (`tasks-agent-traces-loop-settings-inherit-p`, STA-170
 explains the preview when clearing a number, a missing preview and a refused save.
 The saves paragraph (`tasks-agent-traces-loop-settings-save-p`, STA-1694) covers
 model list updates on an open page and when the settings can correct a saved choice on load.
-The `Your models` paragraph (`tasks-agent-traces-loop-settings-models-p`, STA-1633) covers
-the workflow-only owner control (add/remove, efforts, ordinary refusals keeping the draft,
+The `Your models` paragraph (`tasks-agent-traces-loop-settings-models-p`, STA-1633, updated in STA-1662) covers
+the workflow-only owner control (add/remove, efforts, non-access rejections keeping the draft,
 lost access or missing workflow hiding the control, omission on lanes and shared reads, and
-pre-switch-on read-only behavior).
+read-only behavior while refinement is off).
 The model list paragraph (`tasks-agent-traces-loop-settings-model-api-p`, STA-1631)
 describes the owner's API request to add or remove a model, the request defaults and
 the shared reader's view of the settings.
