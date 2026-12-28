@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { key, login, offerModels } from "@/components/loop-model-combobox.test-support";
 import * as analysesApi from "@/data/analyses-client";
 import { refinementKeys } from "@/data/refinement-client";
 import * as tracesApi from "@/data/traces-client";
@@ -250,6 +251,99 @@ it("picks none of two changed skills, and sends the one picked", async () => {
   await userEvent.click(await startButton());
   await waitFor(() => expect(made.sent).toHaveLength(1));
   expect(made.sent[0].folder).toBe("plugins/notes/skills/links");
+});
+
+it("pairs a gateway model and key for the builder and the matching solver", async () => {
+  const made = app();
+  made.keys = { ...KEYS, clis: [offerModels(), KEYS.clis[1]] };
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  const builder = part("Builder");
+  fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  await waitFor(() => expect(builder.queryByRole("option", { name: "deepseek-v4-pro" })).toBeVisible());
+  fireEvent.click(builder.getByRole("option", { name: "deepseek-v4-pro" }));
+  expect(builder.getByLabelText("Sign-in or key")).toHaveValue(key.credential_id);
+  expect(builder.getByLabelText("Effort")).toHaveValue("");
+  fireEvent.click(await startButton());
+  const pick = { cli: "codex", model: "deepseek-v4-pro", effort: "", credential_id: key.credential_id };
+  await waitFor(() => expect(made.sent[0]?.roles).toMatchObject({ builder: pick, solver: pick }));
+});
+
+it.each(["refresh", "remount", "absent", "removed"])("resolves both roles after the model key disappears (%s)", async (mode) => {
+  const made = app();
+  const offered = offerModels();
+  const saved = { ...login, credential_id: "f0000000-0000-4000-8000-000000000002", label: "Work" };
+  const choices = [{ lane: "", role: "builder", cli: "codex", credential: saved, problem: null }];
+  made.keys = { choices, clis: [{ ...offered, credentials: [...offered.credentials, saved] }, KEYS.clis[1]] };
+  const first = renderForm();
+  await startButton();
+  await chooseJudge();
+  const builder = part("Builder");
+  if (mode !== "absent") fireEvent.change(builder.getByLabelText("Sign-in or key"), { target: { value: login.credential_id } });
+  fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.click(await builder.findByRole("option", { name: "deepseek-v4-pro" }));
+  expect(builder.getByLabelText("Sign-in or key")).toHaveValue(key.credential_id);
+
+  const credentials = mode === "removed" ? [saved] : [login, saved];
+  made.keys = { choices, clis: [{ ...offered, credentials, default_id: saved.credential_id }, KEYS.clis[1]] };
+  if (mode === "remount") {
+    first.unmount();
+    renderForm();
+    await startButton();
+  } else {
+    await act(async () => first.client.invalidateQueries({ queryKey: refinementKeys.credentials(USER, WF) }));
+    await waitFor(() => expect(builder.queryByRole("option", { name: /Lab/ })).toBeNull());
+  }
+  const manual = mode === "refresh" || mode === "remount";
+  expect(part("Builder").getByLabelText("Sign-in or key")).toHaveValue(manual ? login.credential_id : "");
+  fireEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  const roles = made.sent[0].roles as Record<string, object>;
+  const pick = { cli: "codex", model: "deepseek-v4-pro", effort: "" };
+  expect(roles.builder).toEqual(manual ? { ...pick, credential_id: login.credential_id } : pick);
+  expect(roles.solver).toEqual({ ...pick, credential_id: manual ? login.credential_id : saved.credential_id });
+});
+
+it("warns when a manual sign-in lacks the selected model without changing the eval or blocking Start", async () => {
+  const made = app();
+  made.keys = { ...KEYS, clis: [offerModels(), KEYS.clis[1]] };
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  const builder = part("Builder");
+  fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.click(await builder.findByRole("option", { name: "deepseek-v4-pro" }));
+  fireEvent.change(builder.getByLabelText("Effort"), { target: { value: "low" } });
+  fireEvent.change(builder.getByLabelText("Sign-in or key"), { target: { value: login.credential_id } });
+  expect(builder.queryByText(/Builder.*doesn.t list deepseek-v4-pro/)).toBeVisible();
+  fireEvent.click(await startButton());
+  const pick = { cli: "codex", model: "deepseek-v4-pro", effort: "low", credential_id: login.credential_id };
+  await waitFor(() => expect(made.sent[0]?.roles).toMatchObject({ builder: pick, solver: pick }));
+});
+
+it.each([false, true])("drops the previous model's key on a built-in pick and restores a manual sign-in (%s)", async (manual) => {
+  const made = app();
+  made.keys = { ...KEYS, clis: [offerModels(), KEYS.clis[1]] };
+  renderForm();
+  await startButton();
+  await chooseJudge();
+  const builder = part("Builder");
+  const signIn = builder.getByLabelText("Sign-in or key");
+  if (manual) fireEvent.change(signIn, { target: { value: login.credential_id } });
+  fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.click(await builder.findByRole("option", { name: "deepseek-v4-pro" }));
+  fireEvent.change(builder.getByLabelText("Effort"), { target: { value: "low" } });
+  expect(signIn).toHaveValue(key.credential_id);
+  fireEvent.click(builder.getByRole("button", { name: /^Model:/ }));
+  fireEvent.click(builder.getByRole("option", { name: "made-up-codex" }));
+  expect(signIn).toHaveValue(manual ? login.credential_id : "");
+  fireEvent.click(await startButton());
+  const pick = { cli: "codex", model: "made-up-codex", effort: "low", ...(manual ? { credential_id: login.credential_id } : {}) };
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  const roles = made.sent[0].roles as Record<string, unknown>;
+  expect(roles.builder).toEqual(pick);
+  expect(roles.solver).toEqual(pick);
 });
 
 it("sends what the form shows: no sign-in unless one is picked, the solver as the builder", async () => {

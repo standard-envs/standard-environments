@@ -1,0 +1,252 @@
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T03:54:15.390205Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-432, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against tasks.json:101,127,139-141, test_docs_seed_content.py:1949-1952, loop-model-combobox.tsx:1-265, workflow-setting-field.tsx:382-402,433-457,481-493,506-530,589-630, refinement-client.ts:1098-1115, loop-settings.tsx:387-396,494-514, workflow-models-row.tsx:476-486,519-533,580-600, workflow-run-agent.tsx:28-50,62-78, eval-role-field.tsx:79-89 and eval-form.tsx:461-474. Other sections outside this reread."
+  details: "STA-1759 adds credential groups to the model picker. Loop settings preserves split choices, Refine keeps saved credentials and Eval pairs picks by role."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T03:54:15.390205Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-432, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against tasks.json:101,127,139-141, test_docs_seed_content.py:1949-1952, loop-model-combobox.tsx:1-265, workflow-setting-field.tsx:382-402,433-457,481-493,506-530,589-630, refinement-client.ts:1098-1115, loop-settings.tsx:387-396,494-514, workflow-models-row.tsx:476-486,519-533,580-600, workflow-run-agent.tsx:28-50,62-78, eval-role-field.tsx:79-89 and eval-form.tsx:461-474. Other sections outside this reread."
+  details: "STA-1759 adds credential groups to the model picker. Loop settings preserves split choices, Refine keeps saved credentials and Eval pairs picks by role."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T03:54:15.390205Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-432, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against tasks.json:101,127,139-141, test_docs_seed_content.py:1949-1952, loop-model-combobox.tsx:1-265, workflow-setting-field.tsx:382-402,433-457,481-493,506-530,589-630, refinement-client.ts:1098-1115, loop-settings.tsx:387-396,494-514, workflow-models-row.tsx:476-486,519-533,580-600, workflow-run-agent.tsx:28-50,62-78, eval-role-field.tsx:79-89 and eval-form.tsx:461-474. Other sections outside this reread."
+  details: "STA-1759 adds credential groups to the model picker. Loop settings preserves split choices, Refine keeps saved credentials and Eval pairs picks by role."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T04:06:49.069430Z"
+  kind: reread
+  status: pass
+  method: "After review of e70e5c8fc, reread ADR-0092:426-433, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against tasks.json:127,140, eval-form.tsx:306-326,358-365,461-473, eval-role-field.tsx:11-17,62,82-90, eval-form.test.tsx:5,273-296, workflow-setting-field.tsx:438-457,486-491,525-532, loop-model-combobox.tsx:82-96,184-190,199-206,226-243,260-267 and workflow-run-agent.tsx:28-34,49-53,68-77. Other sections outside this reread."
+  details: "Eval keeps the model credential separate from a manual choice. Picking a built-in model restores the manual choice or fallback for Builder and a matching Solver."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T04:06:49.069430Z"
+  kind: reread
+  status: pass
+  method: "After review of e70e5c8fc, reread ADR-0092:426-433, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against tasks.json:127,140, eval-form.tsx:306-326,358-365,461-473, eval-role-field.tsx:11-17,62,82-90, eval-form.test.tsx:5,273-296, workflow-setting-field.tsx:438-457,486-491,525-532, loop-model-combobox.tsx:82-96,184-190,199-206,226-243,260-267 and workflow-run-agent.tsx:28-34,49-53,68-77. Other sections outside this reread."
+  details: "Eval keeps the model credential separate from a manual choice. Picking a built-in model restores the manual choice or fallback for Builder and a matching Solver."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T04:06:49.069430Z"
+  kind: reread
+  status: pass
+  method: "After review of e70e5c8fc, reread ADR-0092:426-433, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against tasks.json:127,140, eval-form.tsx:306-326,358-365,461-473, eval-role-field.tsx:11-17,62,82-90, eval-form.test.tsx:5,273-296, workflow-setting-field.tsx:438-457,486-491,525-532, loop-model-combobox.tsx:82-96,184-190,199-206,226-243,260-267 and workflow-run-agent.tsx:28-34,49-53,68-77. Other sections outside this reread."
+  details: "Eval keeps the model credential separate from a manual choice. Picking a built-in model restores the manual choice or fallback for Builder and a matching Solver."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T04:17:43.799841Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-433, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against loop-model-combobox.tsx:1-279 (branch edits at 105-109,115-119,154-159,173), tasks.json:140, workflow-setting-field.tsx:438-457,486-491,525-532, workflow-models-row.tsx:520-528, workflow-run-agent.tsx:28-34,49-53,68-77, eval-role-field.tsx:11-17,62,82-90 and eval-form.tsx:306-326,358-365,461-473. Other sections outside this reread."
+  details: "The picker still orders the active account first and offers Show more for longer OpenRouter lists."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T04:17:43.799841Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-433, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against loop-model-combobox.tsx:1-279 (branch edits at 105-109,115-119,154-159,173), tasks.json:140, workflow-setting-field.tsx:438-457,486-491,525-532, workflow-models-row.tsx:520-528, workflow-run-agent.tsx:28-34,49-53,68-77, eval-role-field.tsx:11-17,62,82-90 and eval-form.tsx:306-326,358-365,461-473. Other sections outside this reread."
+  details: "The picker still orders the active account first and offers Show more for longer OpenRouter lists."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T04:17:43.799841Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-433, docs-authoring:394-397 and trace-data:76-77,885-888,1082,1104-1105,1125-1135 against loop-model-combobox.tsx:1-279 (branch edits at 105-109,115-119,154-159,173), tasks.json:140, workflow-setting-field.tsx:438-457,486-491,525-532, workflow-models-row.tsx:520-528, workflow-run-agent.tsx:28-34,49-53,68-77, eval-role-field.tsx:11-17,62,82-90 and eval-form.tsx:306-326,358-365,461-473. Other sections outside this reread."
+  details: "The picker still orders the active account first and offers Show more for longer OpenRouter lists."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:02:22.832234Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-434, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:101,140, workflow-run-agent.tsx:10,29-30,50, workflow-refinement.tsx:36-46, loop-model-combobox.tsx:229-255, workflow-setting-field.tsx:210-221,486-491,525-534,595-602,642-649, workflow-credential-field.tsx:123-130,226-235,270-278,297-322, loop-settings.tsx:414-426,497-512,522-527,561-578 and refinement-client.ts:1106-1115. Other sections outside this reread."
+  details: "Refine shows Retry on a failed credential read. A saved choice for either role preserves a split when the effective credential IDs differ."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:02:22.832234Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-434, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:101,140, workflow-run-agent.tsx:10,29-30,50, workflow-refinement.tsx:36-46, loop-model-combobox.tsx:229-255, workflow-setting-field.tsx:210-221,486-491,525-534,595-602,642-649, workflow-credential-field.tsx:123-130,226-235,270-278,297-322, loop-settings.tsx:414-426,497-512,522-527,561-578 and refinement-client.ts:1106-1115. Other sections outside this reread."
+  details: "Refine shows Retry on a failed credential read. A saved choice for either role preserves a split when the effective credential IDs differ."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:02:22.832234Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-434, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:101,140, workflow-run-agent.tsx:10,29-30,50, workflow-refinement.tsx:36-46, loop-model-combobox.tsx:229-255, workflow-setting-field.tsx:210-221,486-491,525-534,595-602,642-649, workflow-credential-field.tsx:123-130,226-235,270-278,297-322, loop-settings.tsx:414-426,497-512,522-527,561-578 and refinement-client.ts:1106-1115. Other sections outside this reread."
+  details: "Refine shows Retry on a failed credential read. A saved choice for either role preserves a split when the effective credential IDs differ."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:10:15.818422Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-435, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:140, loop-model-combobox.tsx:95-112,230-256,272-279 (split warnings at 250-255), refinement-client.ts:1106-1115, workflow-setting-field.tsx:486-490,525-533,594-602 and eval-role-field.tsx:57-62. Other sections outside this reread."
+  details: "Split roles without a matching offer prompt for a sign-in or key. A complete list that lacks the model gives a separate warning."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:10:15.818422Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-435, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:140, loop-model-combobox.tsx:95-112,230-256,272-279 (split warnings at 250-255), refinement-client.ts:1106-1115, workflow-setting-field.tsx:486-490,525-533,594-602 and eval-role-field.tsx:57-62. Other sections outside this reread."
+  details: "Split roles without a matching offer prompt for a sign-in or key. A complete list that lacks the model gives a separate warning."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:10:15.818422Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:426-435, docs-authoring:394-397 and trace-data:1129-1139 against tasks.json:140, loop-model-combobox.tsx:95-112,230-256,272-279 (split warnings at 250-255), refinement-client.ts:1106-1115, workflow-setting-field.tsx:486-490,525-533,594-602 and eval-role-field.tsx:57-62. Other sections outside this reread."
+  details: "Split roles without a matching offer prompt for a sign-in or key. A complete list that lacks the model gives a separate warning."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:58:42.719772Z"
+  kind: reread
+  status: pass
+  method: "After rebase on 3f46e23a9 reread ADR-0092:428-438, docs-authoring:392-395 and trace-data:78-79,888-891,1094,1116-1117,1137-1151 against tasks.json:101,127,139-141, workflow-setting-field.tsx:382-402,433-457,481-493,506-534,594-605,642-649, loop-settings.tsx:387-396,414-426,497-512,522-527,574-578, workflow-models-row.tsx:476-486,519-533,580-600, refinement-client.ts:1106-1115, loop-model-combobox.tsx:58-64,82-112,145-159,206-215,230-266,272-279, workflow-run-agent.tsx:29-42,50-56,69-80, eval-role-field.tsx:82-90 and eval-form.tsx:318-331,365-370,471-484. Other sections outside this reread."
+  details: "Loop settings preserves separate role choices when their effective credentials differ and a role has a saved choice. Refine keeps the saved credentials. Eval pairs the credential with the model for one role and restores the manual choice or fallback on a built-in or custom pick."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:58:42.719772Z"
+  kind: reread
+  status: pass
+  method: "After rebase on 3f46e23a9 reread ADR-0092:428-438, docs-authoring:392-395 and trace-data:78-79,888-891,1094,1116-1117,1137-1151 against tasks.json:101,127,139-141, workflow-setting-field.tsx:382-402,433-457,481-493,506-534,594-605,642-649, loop-settings.tsx:387-396,414-426,497-512,522-527,574-578, workflow-models-row.tsx:476-486,519-533,580-600, refinement-client.ts:1106-1115, loop-model-combobox.tsx:58-64,82-112,145-159,206-215,230-266,272-279, workflow-run-agent.tsx:29-42,50-56,69-80, eval-role-field.tsx:82-90 and eval-form.tsx:318-331,365-370,471-484. Other sections outside this reread."
+  details: "Loop settings preserves separate role choices when their effective credentials differ and a role has a saved choice. Refine keeps the saved credentials. Eval pairs the credential with the model for one role and restores the manual choice or fallback on a built-in or custom pick."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T05:58:42.719772Z"
+  kind: reread
+  status: pass
+  method: "After rebase on 3f46e23a9 reread ADR-0092:428-438, docs-authoring:392-395 and trace-data:78-79,888-891,1094,1116-1117,1137-1151 against tasks.json:101,127,139-141, workflow-setting-field.tsx:382-402,433-457,481-493,506-534,594-605,642-649, loop-settings.tsx:387-396,414-426,497-512,522-527,574-578, workflow-models-row.tsx:476-486,519-533,580-600, refinement-client.ts:1106-1115, loop-model-combobox.tsx:58-64,82-112,145-159,206-215,230-266,272-279, workflow-run-agent.tsx:29-42,50-56,69-80, eval-role-field.tsx:82-90 and eval-form.tsx:318-331,365-370,471-484. Other sections outside this reread."
+  details: "Loop settings preserves separate role choices when their effective credentials differ and a role has a saved choice. Refine keeps the saved credentials. Eval pairs the credential with the model for one role and restores the manual choice or fallback on a built-in or custom pick."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T06:42:22.840976Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-439, docs-authoring:393-398, trace-data:78-79,888-891,1094,1116-1117,1137-1155 against tasks.json:102,128,140-142, test_docs_seed_content.py:1940-1952, loop-model-combobox.tsx:52-67,82-125,145-177,187-227,232-286, loop-settings-defaults.ts:1-17, refinement-client.ts:1098-1109, workflow-credential-field.tsx:29-42,302-328, workflow-setting-field.tsx:380-402,432-458,485-490,503-534,591-626,638-648, loop-settings.tsx:387-396,414-426,497-512,522-527,574-578, workflow-models-row.tsx:476-486,519-533,580-600, workflow-run-agent.tsx:29-60,69-96, eval-role-field.tsx:70-110 and eval-form.tsx:318-347,360-372,471-488. Other sections outside this reread."
+  details: "Refine and Eval warn when a complete role list lacks the model. OpenRouter keys share pages by viewer and query. Saved models outside the loaded lists use CLI efforts, including levels from shadowed defaults."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T06:42:22.840976Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-439, docs-authoring:393-398, trace-data:78-79,888-891,1094,1116-1117,1137-1155 against tasks.json:102,128,140-142, test_docs_seed_content.py:1940-1952, loop-model-combobox.tsx:52-67,82-125,145-177,187-227,232-286, loop-settings-defaults.ts:1-17, refinement-client.ts:1098-1109, workflow-credential-field.tsx:29-42,302-328, workflow-setting-field.tsx:380-402,432-458,485-490,503-534,591-626,638-648, loop-settings.tsx:387-396,414-426,497-512,522-527,574-578, workflow-models-row.tsx:476-486,519-533,580-600, workflow-run-agent.tsx:29-60,69-96, eval-role-field.tsx:70-110 and eval-form.tsx:318-347,360-372,471-488. Other sections outside this reread."
+  details: "Refine and Eval warn when a complete role list lacks the model. OpenRouter keys share pages by viewer and query. Saved models outside the loaded lists use CLI efforts, including levels from shadowed defaults."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T06:42:22.840976Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-439, docs-authoring:393-398, trace-data:78-79,888-891,1094,1116-1117,1137-1155 against tasks.json:102,128,140-142, test_docs_seed_content.py:1940-1952, loop-model-combobox.tsx:52-67,82-125,145-177,187-227,232-286, loop-settings-defaults.ts:1-17, refinement-client.ts:1098-1109, workflow-credential-field.tsx:29-42,302-328, workflow-setting-field.tsx:380-402,432-458,485-490,503-534,591-626,638-648, loop-settings.tsx:387-396,414-426,497-512,522-527,574-578, workflow-models-row.tsx:476-486,519-533,580-600, workflow-run-agent.tsx:29-60,69-96, eval-role-field.tsx:70-110 and eval-form.tsx:318-347,360-372,471-488. Other sections outside this reread."
+  details: "Refine and Eval warn when a complete role list lacks the model. OpenRouter keys share pages by viewer and query. Saved models outside the loaded lists use CLI efforts, including levels from shadowed defaults."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:36:44.771203Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-398, trace-data:1141-1157 and harbor-harness-matrix:968-970 against tasks.json:128,141, agent-dropdown.tsx:3-25,34-95,132-162,178-195, loop-model-combobox.tsx:29-37,68-133,154-207,220-248,255-296,309-316, loop-settings.tsx:162-169,415-427,574-584, workflow-setting-field.tsx:96-102,592-607, workflow-run-agent.tsx:29-57,68-81, eval-role-field.tsx:72-91 and eval-form.tsx:315-331,364-370,471-485. Other sections outside this reread."
+  details: "Active and checked API keys load before opening Model. OpenRouter groups restrict shared results to their own lists. Eval checks the paired credential and manual pick separately, including for a Solver sharing Builder."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:36:44.771203Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-398, trace-data:1141-1157 and harbor-harness-matrix:968-970 against tasks.json:128,141, agent-dropdown.tsx:3-25,34-95,132-162,178-195, loop-model-combobox.tsx:29-37,68-133,154-207,220-248,255-296,309-316, loop-settings.tsx:162-169,415-427,574-584, workflow-setting-field.tsx:96-102,592-607, workflow-run-agent.tsx:29-57,68-81, eval-role-field.tsx:72-91 and eval-form.tsx:315-331,364-370,471-485. Other sections outside this reread."
+  details: "Active and checked API keys load before opening Model. OpenRouter groups restrict shared results to their own lists. Eval checks the paired credential and manual pick separately, including for a Solver sharing Builder."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:36:44.771203Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-398, trace-data:1141-1157 and harbor-harness-matrix:968-970 against tasks.json:128,141, agent-dropdown.tsx:3-25,34-95,132-162,178-195, loop-model-combobox.tsx:29-37,68-133,154-207,220-248,255-296,309-316, loop-settings.tsx:162-169,415-427,574-584, workflow-setting-field.tsx:96-102,592-607, workflow-run-agent.tsx:29-57,68-81, eval-role-field.tsx:72-91 and eval-form.tsx:315-331,364-370,471-485. Other sections outside this reread."
+  details: "Active and checked API keys load before opening Model. OpenRouter groups restrict shared results to their own lists. Eval checks the paired credential and manual pick separately, including for a Solver sharing Builder."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:36:44.771203Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-398, trace-data:1141-1157 and harbor-harness-matrix:968-970 against tasks.json:128,141, agent-dropdown.tsx:3-25,34-95,132-162,178-195, loop-model-combobox.tsx:29-37,68-133,154-207,220-248,255-296,309-316, loop-settings.tsx:162-169,415-427,574-584, workflow-setting-field.tsx:96-102,592-607, workflow-run-agent.tsx:29-57,68-81, eval-role-field.tsx:72-91 and eval-form.tsx:315-331,364-370,471-485. Other sections outside this reread."
+  details: "Active and checked API keys load before opening Model. OpenRouter groups restrict shared results to their own lists. Eval checks the paired credential and manual pick separately, including for a Solver sharing Builder."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:48:18.145144Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-395, trace-data:1141-1149, harbor-harness-matrix:970 against tasks.json:141, agent-dropdown.tsx:17-26,34-48,63-78,185-190, loop-model-combobox.tsx:1-13,30-35,67-126,146-183,207-224,240-252 and loop-model-combobox.test.tsx:82-171 after removing public paging. Other sections outside this reread."
+  details: "The picker filters each credential group locally by model ID or display name. OpenRouter uses the same account reads and matching as other API keys."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:48:18.145144Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-395, trace-data:1141-1149, harbor-harness-matrix:970 against tasks.json:141, agent-dropdown.tsx:17-26,34-48,63-78,185-190, loop-model-combobox.tsx:1-13,30-35,67-126,146-183,207-224,240-252 and loop-model-combobox.test.tsx:82-171 after removing public paging. Other sections outside this reread."
+  details: "The picker filters each credential group locally by model ID or display name. OpenRouter uses the same account reads and matching as other API keys."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:48:18.145144Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-395, trace-data:1141-1149, harbor-harness-matrix:970 against tasks.json:141, agent-dropdown.tsx:17-26,34-48,63-78,185-190, loop-model-combobox.tsx:1-13,30-35,67-126,146-183,207-224,240-252 and loop-model-combobox.test.tsx:82-171 after removing public paging. Other sections outside this reread."
+  details: "The picker filters each credential group locally by model ID or display name. OpenRouter uses the same account reads and matching as other API keys."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T07:48:18.145144Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0092:428-441, docs-authoring:393-395, trace-data:1141-1149, harbor-harness-matrix:970 against tasks.json:141, agent-dropdown.tsx:17-26,34-48,63-78,185-190, loop-model-combobox.tsx:1-13,30-35,67-126,146-183,207-224,240-252 and loop-model-combobox.test.tsx:82-171 after removing public paging. Other sections outside this reread."
+  details: "The picker filters each credential group locally by model ID or display name. OpenRouter uses the same account reads and matching as other API keys."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T08:02:27.607585Z"
+  kind: reread
+  status: pass
+  method: "Reread docs-authoring:393-395 and trace-data:1141-1159 (added 1147-1148) against tasks.json:141, loop-model-combobox.tsx:3,12,16,68-77,92-123,131-132,230-232, loop-model-combobox.test.tsx:82-109, benchmark-query.ts:3-6, zero-revocation-gate.ts:169-183,227-247 and harness-routing.ts:61-65. Other sections outside this reread."
+  details: "A failed refresh can keep the last full list for that route. A 401, 403 or 404 hides it through further failures until a successful read."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T08:02:27.607585Z"
+  kind: reread
+  status: pass
+  method: "Reread docs-authoring:393-395 and trace-data:1141-1159 (added 1147-1148) against tasks.json:141, loop-model-combobox.tsx:3,12,16,68-77,92-123,131-132,230-232, loop-model-combobox.test.tsx:82-109, benchmark-query.ts:3-6, zero-revocation-gate.ts:169-183,227-247 and harness-routing.ts:61-65. Other sections outside this reread."
+  details: "A failed refresh can keep the last full list for that route. A 401, 403 or 404 hides it through further failures until a successful read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T08:34:46.908761Z"
+  kind: reread
+  status: pass
+  method: "After rebase onto ac9f0ea69 reread docs-authoring:397-402 and trace-data:79-80,890-893,1098,1120-1121,1141-1163 against tasks.json:103,129,141-143, test_docs_seed_content.py:1949-1952, refinement-client.ts:1050-1052,1085,1102-1113, workflow-credential-field.tsx:30-41,79-98, workflow-setting-field.tsx:380-402,437-458,476-531,592-648, loop-settings.tsx:387-427,498-527,575-603, workflow-models-row.tsx:477-485,520-533,570-590, loop-settings-defaults.ts:7-17, loop-model-combobox.tsx:61-132,154-186,206-258, workflow-run-actions.tsx:97-112,118-140, workflow-run-agent.tsx:29-57,66-101, lane-page.test.tsx:566-603, eval-role-field.tsx:32-53,72-106 and eval-form.tsx:315-330,364-371,471-485. Other sections outside this reread."
+  details: "Search filters each loaded credential list locally. Refine sends a one-run agent override with the saved role credentials left in place. Eval pairs the model and credential for the selected role."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T08:34:46.908761Z"
+  kind: reread
+  status: pass
+  method: "After rebase onto ac9f0ea69 reread docs-authoring:397-402 and trace-data:79-80,890-893,1098,1120-1121,1141-1163 against tasks.json:103,129,141-143, test_docs_seed_content.py:1949-1952, refinement-client.ts:1050-1052,1085,1102-1113, workflow-credential-field.tsx:30-41,79-98, workflow-setting-field.tsx:380-402,437-458,476-531,592-648, loop-settings.tsx:387-427,498-527,575-603, workflow-models-row.tsx:477-485,520-533,570-590, loop-settings-defaults.ts:7-17, loop-model-combobox.tsx:61-132,154-186,206-258, workflow-run-actions.tsx:97-112,118-140, workflow-run-agent.tsx:29-57,66-101, lane-page.test.tsx:566-603, eval-role-field.tsx:32-53,72-106 and eval-form.tsx:315-330,364-371,471-485. Other sections outside this reread."
+  details: "Search filters each loaded credential list locally. Refine sends a one-run agent override with the saved role credentials left in place. Eval pairs the model and credential for the selected role."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T09:13:57.913869Z"
+  kind: reread
+  status: pass
+  method: "Reread docs-authoring:397-402 and trace-data:890-894,1160-1165,1185-1192 (edits at 892,1161-1162) against tasks.json:103,142, workflow-run-agent.tsx:13-15,37-45,66-81, loop-model-combobox.tsx:96-123,206-216,238-247, lane-page.test.tsx:584-616, loop-settings.tsx:240-260,283-307,405-412,576-590,620-625,726-734, loop-settings.test.tsx:211-214,650-679, workflow-setting-field.tsx:35-39, workflow-credential-field.tsx:320-330,347-369, refinement-client.ts:1122-1138, routers/refinement.py:689-717 and refinement_credentials.py:471-504. Other sections outside this reread."
+  details: "Refine keeps the account model when the user chooses a newly listed effort. Manual role saves share the settings access handler for 401, 403 and 404. A 409 remains a role error."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T09:13:57.913869Z"
+  kind: reread
+  status: pass
+  method: "Reread docs-authoring:397-402 and trace-data:890-894,1160-1165,1185-1192 (edits at 892,1161-1162) against tasks.json:103,142, workflow-run-agent.tsx:13-15,37-45,66-81, loop-model-combobox.tsx:96-123,206-216,238-247, lane-page.test.tsx:584-616, loop-settings.tsx:240-260,283-307,405-412,576-590,620-625,726-734, loop-settings.test.tsx:211-214,650-679, workflow-setting-field.tsx:35-39, workflow-credential-field.tsx:320-330,347-369, refinement-client.ts:1122-1138, routers/refinement.py:689-717 and refinement_credentials.py:471-504. Other sections outside this reread."
+  details: "Refine keeps the account model when the user chooses a newly listed effort. Manual role saves share the settings access handler for 401, 403 and 404. A 409 remains a role error."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1759-model-combobox"
+  at: "2026-12-28T09:25:51.945577Z"
+  kind: reread
+  status: pass
+  method: "Reread trace-data:1160-1167 (edits at 1162-1164) against tasks.json:141, workflow-setting-field.tsx:524-531,636-648, loop-settings.tsx:137-149,322-330,389-397,410-412,499-513,549-552,576-590,783-790, workflow-credential-field.tsx:320-330,347-369 and loop-settings.test.tsx:681-708. Other sections outside this reread."
+  details: "A successful manual role save clears the earlier error for that role. Picking a built-in model leaves the role refusal in place."

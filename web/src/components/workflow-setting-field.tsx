@@ -1,10 +1,15 @@
 "use client";
 
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useIsMutating, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+
+import { workflowSettingsHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
+import { LoopModelCombobox } from "@/components/loop-model-combobox";
 
 import { agentText, AgentSettingField, type AgentDraft } from "@/components/workflow-agent-field";
 import {
+  refinementRoles,
   useRefinementCredentials,
   WorkflowCredentialField,
   WorkflowCredentialSummary,
@@ -14,6 +19,8 @@ import { DatasetRequestError } from "@/data/dataset-client";
 import {
   appCli,
   picksFor,
+  refinementKeys,
+  type saveRefinementCredential,
   type AgentPick,
   type RefinementSetting,
   type SettingModel,
@@ -79,6 +86,8 @@ export interface LocalAgent {
   readonly effort?: string;
 }
 
+export type RoleWrite = Parameters<typeof saveRefinementCredential>[2];
+
 /** Shared card save engine: debounced per-field saves, unified agent coordinator and one bottom status line. */
 export interface SettingSaver {
   /** Queue one save of *field*; *wait* ms debounce (default 600; 0 for selects). */
@@ -88,9 +97,11 @@ export interface SettingSaver {
     wait?: number,
     onSettled?: (ok: boolean) => void,
   ) => void;
+  /** Save one role’s credential on the agent queue. */
+  readonly saveRole: (role: string, choice: RoleWrite) => Promise<void>;
   /** Dispatch one agent change on the shared scope coordinator, checking *expected* against pending parents. */
   readonly saveAgent: (
-    entries: readonly (readonly [string, string])[],
+    entries: readonly (readonly [string, string | RoleWrite])[],
     expected: AgentTarget,
   ) => void;
   /** Current shared agent queue state for this scope across remounts. */
@@ -350,7 +361,7 @@ function effortsOf(cliRecord: RefinementSetting, cli: string, model: string): re
   return modelsOf(cliRecord, cli).find((each) => each.value === model)?.efforts ?? [];
 }
 
-/** Three plain lists (`Agent CLI`, `Model`, `Effort`), workflow `Your models`, and the owner's credentials row. */
+/** Edit the linked agent settings and the credentials for this workflow or lane. */
 export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli, wfModel, wfEffort, serviceEfforts, place, saver, claimOpeningRepair, onAccessLost, canKeepWriting, scopeManaged }: {
   cliRecord: RefinementSetting;
   modelRecord: RefinementSetting;
@@ -377,6 +388,8 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   const ownModel = modelRecord.inheritedFrom === "lane";
   const ownEffort = effortRecord.inheritedFrom === "lane";
   const { pendingAgent } = saver.agentState();
+  const changingRole = useIsMutating({ mutationKey: refinementKeys.credentials(userId, workflowId) });
+  const custom = useRef<HTMLDetailsElement>(null);
 
   const baseWfCli = String((wfCli ?? cliRecord).value ?? "");
   const laneCli = ownCli ? String(cliRecord.value ?? "") : "";
@@ -431,9 +444,10 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     const inOther = cliRecord.choices.some(
       (choice) => choice.value !== effectiveCli && (choice.models ?? []).some((each) => each.value === rawEffectiveModel),
     );
-    if (inCurrent || !inOther) return;
+    if (inCurrent || !inOther || !modelRecord.instead) return;
+    // An explicit cross-provider pick has no substitution. A replacement outside this list still needs the first model.
     const replacement =
-      modelRecord.instead && listed.some((each) => each.value === modelRecord.instead)
+      listed.some((each) => each.value === modelRecord.instead)
         ? modelRecord.instead
         : (listed[0]?.value ?? "");
     const takes = effortsOf(cliRecord, effectiveCli, replacement);
@@ -459,29 +473,23 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     saver,
   ]);
 
-  // Wait for the Plugins pick when nothing is saved, so Claude doesn't flash before a Codex pick.
-  if (asked && allDefault && !credentials.isFetched) {
+  // Resolve role overrides before offering a model that would also change both credentials.
+  if (asked && !credentials.isFetched) {
     return <p role="status" className="py-2.5 font-mono text-[11px] text-faint">Loading agent…</p>;
   }
 
   const cliModels = modelsOf(cliRecord, effectiveCli);
-  const modelEfforts = effortsOf(cliRecord, effectiveCli, effectiveModel);
   const cliOptions: (readonly [string, string])[] = [
     ...(lane ? [["", `Same as ${workflowName}: ${choiceLabel(cliRecord, wfCliVal)}`] as const] : []),
     ...cliRecord.choices.map((choice) => [choice.value, choice.label] as const),
   ];
-  const modelOptions: (readonly [string, string])[] = [
-    ...(lane ? [["", `Same as ${workflowName}: ${effectiveWfModelVal}`] as const] : []),
-    ...cliModels.map((model) => [model.value, model.value] as const),
-  ];
+  const roles = refinementRoles(credentials.data, effectiveCli, lane);
+  const [planner, builder] = roles;
+  const split = (planner.saved || builder.saved) && planner.active !== builder.active;
+  const inheritedModel = lane ? `Same as ${workflowName}: ${effectiveWfModelVal}` : undefined;
   const emptyEffortLabel = lane
     ? `Same as ${workflowName}: ${wfEffortVal || "the CLI's own default"}`
     : "The CLI's own default";
-  const effortOptions: (readonly [string, string])[] = [
-    ["", emptyEffortLabel],
-    ...modelEfforts.map((effort) => [effort, effort] as const),
-  ];
-
   /** Save CLI, then its first model (or empty on lane clear), then empty effort as one root agent change. */
   const onCliChange = (nextCli: string) => {
     if (!serviceOn) return;
@@ -494,10 +502,10 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   };
 
   /** Save model (materializing Plugins CLI/effort on first edit), clearing effort if incompatible. */
-  const onModelChange = (nextModel: string) => {
+  const onModelChange = (nextModel: string, efforts: readonly string[], credentialId?: string) => {
     if (!serviceOn) return;
     const nextEffModel = nextModel || effectiveWfModelVal;
-    const takes = effortsOf(cliRecord, effectiveCli, nextEffModel);
+    const takes = nextModel ? efforts : effortsOf(cliRecord, effectiveCli, nextEffModel);
     const { hasPendingParent } = saver.agentState();
     const materialize = usingPluginsAgent && !hasPendingParent;
     // Review (clear inherited workflow effort on a lane): saving "" deletes the lane's own effort key
@@ -505,13 +513,19 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
     const currentEffort = materialize ? effectiveEffort : effortShown;
     const keepEffort = !currentEffort || takes.includes(currentEffort);
     const nextEffort = keepEffort ? currentEffort : "";
-    let entries: (readonly [string, string])[];
+    let entries: (readonly [string, string | RoleWrite])[];
     if (materialize) {
       entries = [["cli", effectiveCli], ["model", nextModel], ["effort", nextEffort]];
     } else if (keepEffort) {
       entries = [["model", nextModel]];
     } else {
       entries = [["model", nextModel], ["effort", nextEffort]];
+    }
+    const cli = appCli(effectiveCli);
+    // Save the model first so a refused model cannot move either role to a different account.
+    // A later role refusal stops the batch. Reverting earlier saves could overwrite a concurrent edit.
+    if (credentialId && cli && !split) {
+      for (const { role } of roles) entries.push([role, { cli, lane: lane ?? "", credential_id: credentialId }]);
     }
     saver.saveAgent(entries, { cli: effectiveCli, model: nextEffModel });
   };
@@ -528,6 +542,30 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
   };
 
   const effectiveCliLabel = choiceLabel(cliRecord, effectiveCli);
+
+  const agyHelp = "With none picked, Antigravity runs at high, where the model has it.";
+  const neutralHelp = effortRecord.help.replace(agyHelp, "").trim();
+  const help = effectiveCli === "agy" ? [neutralHelp, agyHelp].filter(Boolean).join(" ") : neutralHelp;
+
+  /** Keep the model and effort in separate settings rows. */
+  const modelRows = (model: ReactNode, effort: ReactNode) => (
+    <>
+      <div role="group" aria-label={modelRecord.label} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
+        <span className="self-start text-[12px] text-muted">{modelRecord.label}</span>
+        <div className="min-w-0 space-y-1">
+          {model}
+          {modelRecord.help ? <p className="text-[11px] text-muted">{modelRecord.help}</p> : null}
+        </div>
+      </div>
+      <div role="group" aria-label={effortRecord.label} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
+        <span className="self-start text-[12px] text-muted">{effortRecord.label}</span>
+        <div className="min-w-0 space-y-1">
+          {effort}
+          {help ? <p className="text-[11px] text-muted">{help}</p> : null}
+        </div>
+      </div>
+    </>
+  );
 
   return (
     <>
@@ -551,52 +589,33 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
         </div>
       </div>
 
-      <div role="group" aria-label={modelRecord.label} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
-        <span className="self-start text-[12px] text-muted">{modelRecord.label}</span>
-        <div className="min-w-0 space-y-1">
-          {owned ? (
-            <select
-              className="input max-w-full text-[12px]"
-              aria-label={modelRecord.label}
-              title={serviceOn ? undefined : OFF_TITLE}
-              value={modelShown}
-              onChange={(event) => onModelChange(event.target.value)}
-            >
-              <SelectOptions options={modelOptions} value={modelShown} lockOthers={!serviceOn} />
-            </select>
-          ) : (
-            <p className="break-words text-[12px]">{effectiveModel}</p>
-          )}
-          {modelRecord.help ? <p className="text-[11px] text-muted">{modelRecord.help}</p> : null}
-        </div>
-      </div>
-
-      <div role="group" aria-label={effortRecord.label} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
-        <span className="self-start text-[12px] text-muted">{effortRecord.label}</span>
-        <div className="min-w-0 space-y-1">
-          {owned ? (
-            <select
-              className="input max-w-full text-[12px]"
-              aria-label={effortRecord.label}
-              title={serviceOn ? undefined : OFF_TITLE}
-              value={effortShown}
-              onChange={(event) => onEffortChange(event.target.value)}
-            >
-              <SelectOptions options={effortOptions} value={effortShown} lockOthers={!serviceOn} />
-            </select>
-          ) : (
-            // Review (PR 4857, lane read-only effort): GET /settings returns saved or inherited effort
-            // verbatim (only launch coerces it) and shared responses omit choices[].models.
-            <p className="break-words text-[12px]">{effectiveEffort || "The CLI's own default"}</p>
-          )}
-          {effortRecord.help ? <p className="text-[11px] text-muted">{effortRecord.help}</p> : null}
-        </div>
-      </div>
+      {owned && serviceOn ? (
+        <LoopModelCombobox
+          userId={userId} cli={effectiveCli} models={cliModels} credentials={builder.offered?.credentials}
+          active={builder.active} disabled={changingRole > 0} model={modelShown} effectiveModel={effectiveModel} label={modelRecord.label}
+          inherit={inheritedModel} effort={effortShown} effortLabel={effortRecord.label} defaultEffort={emptyEffortLabel}
+          onModel={onModelChange} onEffort={onEffortChange}
+          split={split} rolesToCheck={split ? roles : undefined}
+          settingsLink={<Link className="text-accent underline" href={workflowSettingsHref(workflowId, lane)}>Edit credentials</Link>}
+          onAdd={lane ? undefined : () => {
+            if (custom.current) {
+              custom.current.open = true;
+              custom.current.querySelector("input")?.focus();
+            }
+          }}
+        >
+          {modelRows}
+        </LoopModelCombobox>
+      ) : modelRows(
+        <p className="break-words text-[12px]">{effectiveModel}</p>,
+        <p className="break-words text-[12px]">{effectiveEffort || "The CLI's own default"}</p>,
+      )}
 
       {owned && !lane ? (
         <YourModelsRow
           workflowId={workflowId}
           userId={userId}
+          disclosure={custom}
           cli={effectiveCli}
           cliLabel={effectiveCliLabel}
           models={cliModels}
@@ -622,6 +641,7 @@ export function AgentSettingsRows({ cliRecord, modelRecord, effortRecord, wfCli,
             cliName={effectiveCliLabel}
             credentials={credentials}
             place={place}
+            saveRole={saver.saveRole}
             usingPluginsAgent={usingPluginsAgent}
           />
         )

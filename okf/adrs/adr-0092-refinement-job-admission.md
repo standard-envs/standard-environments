@@ -425,6 +425,21 @@ another: every job's machine runs as the same Google account.
     off, saved cross-provider choices and picks show `choice_unusable` unless removed.
     Antigravity keeps its own sign-ins and proxies. Each credential names its provider.
 
+    In Loop settings, picking a model under a credential queues that credential for
+    Planner and Builder after the model and any effort change (STA-1759). A refusal
+    stops the remaining writes in that batch and leaves earlier saves in place.
+    If either role has a saved choice (including an inherited one) and the effective
+    credential IDs differ, both roles keep their credentials.
+    For split roles and Refine, the picker asks for a sign-in or key when a role
+    has no matching offer. Refine uses the saved credentials for both roles.
+    An eval pairs the selected credential with the model for that role in the form.
+    A built-in or custom model drops the pair and restores the manual choice or fallback.
+    If the paired credential disappears, the form uses the manual choice for the role
+    and CLI while it is still offered. A shared Solver follows Builder's choice.
+    Changing the eval credential keeps the model and effort.
+    Split settings, Refine and Eval warn when a role's complete list lacks the model.
+    The warning leaves admission to the server.
+
     The settings page shows the choice under the agent, for the CLI that level's agent runs.
     Where neither level has saved an agent, it shows the one picked under Settings, Plugins.
     The service's records name a CLI as it does itself (`claude`, `codex`, `agy`), so the page

@@ -1,3 +1,4 @@
+import { chooseModel } from "@/components/loop-model-combobox.test-support";
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -98,32 +99,38 @@ afterEach(() => {
 it.each([undefined, "build"])("keeps the selected model and effort after catalog removal in scope %s", async (lane) => {
   const service = stubSettings(settings("listed", lane));
   mount(lane);
-  const model = await screen.findByRole("combobox", { name: "Model" });
+  const model = await screen.findByRole("button", { name: /^Model:/ });
   const effort = screen.getByRole("combobox", { name: "Effort" });
-  expect(model).toHaveValue("shared-model");
+  /** Read the saved effort, default and available levels in menu order. */
+  const levels = () => within(effort).getAllByRole("option").map((option) => option.getAttribute("value"));
+  expect(model).toHaveTextContent("shared-model");
   expect(effort).toHaveValue("medium");
   expect(service.writes).toEqual([]);
 
   service.data = settings("cross-cli", lane);
   await catalogNotice();
-  await within(effort).findByRole("option", { name: "high" });
+  await waitFor(() => expect(levels()).toEqual(["medium", "", "high"]));
   expect(service.writes).toEqual([]);
-  expect(model).toHaveValue("shared-model");
+  expect(model).toHaveTextContent("shared-model");
   expect(effort).toHaveValue("medium");
 
   service.data = settings("gone", lane);
   await catalogNotice();
-  await waitFor(() => expect(within(effort).queryByRole("option", { name: "high" })).toBeNull());
+  await waitFor(() => expect(levels()).toEqual(["", "none", "minimal", "high", "medium"]));
+  expect(model).toHaveTextContent("shared-model");
+  expect(effort).toHaveValue("medium");
+  expect(service.writes).toEqual([]);
+
   service.data = settings("cross-cli", lane);
   await catalogNotice();
-  await within(effort).findByRole("option", { name: "high" });
+  await waitFor(() => expect(levels()).toEqual(["medium", "", "high"]));
   expect(service.writes).toEqual([]);
 });
 
 it("reads settings again when returning to a scope with a fresh cached selection", async () => {
   const service = stubSettings(settings("listed", "build"));
   const view = mount("build");
-  expect(await screen.findByRole("combobox", { name: "Model" })).toHaveValue("shared-model");
+  expect(await screen.findByRole("button", { name: /^Model:/ })).toHaveTextContent("shared-model");
   view.rerender(<LoopSettingsCard folder={folder} userId={USER} />);
   await waitFor(() => expect(service.reads).toContain(""));
   service.data = settings("cross-cli", "build");
@@ -142,7 +149,7 @@ it("waits for a successful opening read before repairing a cached mismatch", asy
   const opening = Promise.withResolvers<Response>();
   service.read = opening.promise;
   mount(undefined, folder, client);
-  await screen.findByRole("combobox", { name: "Model" });
+  await screen.findByRole("button", { name: /^Model:/ });
   expect(service.writes).toEqual([]);
 
   await act(async () => opening.resolve(Response.json({}, { status: 503 })));
@@ -169,12 +176,12 @@ it.each([false, true])("keeps an explicit pick made during the opening read (ref
   service.write = picked.promise;
   mount(undefined, folder, client);
 
-  const model = await screen.findByRole("combobox", { name: "Model" });
-  fireEvent.change(model, { target: { value: "other-model" } });
+  const model = await screen.findByRole("button", { name: /^Model:/ });
+  chooseModel(model, "other-model");
   const writes = [{ field: "model", value: "other-model" }];
   await waitFor(() => expect(service.writes).toEqual(writes));
   await act(async () => opening.resolve(Response.json(service.data)));
-  expect(model).toHaveValue("other-model");
+  expect(model).toHaveTextContent("other-model");
   expect(service.writes).toEqual(writes);
 
   service.read = null;
@@ -186,7 +193,7 @@ it.each([false, true])("keeps an explicit pick made during the opening read (ref
   else expect(await screen.findByText("Saved.")).toBeVisible();
 
   await catalogNotice();
-  await waitFor(() => expect(model).toHaveValue(refused ? "shared-model" : "other-model"));
+  await waitFor(() => expect(model).toHaveTextContent(refused ? "shared-model" : "other-model"));
   expect(service.writes).toEqual(writes);
 });
 
@@ -200,7 +207,7 @@ it("keeps a disabled card and a shared reader out of the opening repair", async 
   mount(undefined, { ...folder, owner_id: "other-owner" });
   const group = await screen.findByRole("group", { name: "Model" });
   expect(within(group).getByText("replacement-model")).toBeVisible();
-  expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
   expect(streamSubjects()).not.toContain(NOTICE);
   expect(service.writes).toEqual([]);
 });
@@ -231,6 +238,6 @@ it("does not start a repair when split fields appear after an empty opening read
 
   service.data = settings("cross-cli");
   await catalogNotice();
-  expect(await screen.findByRole("combobox", { name: "Model" })).toHaveValue("shared-model");
+  expect(await screen.findByRole("button", { name: /^Model:/ })).toHaveTextContent("shared-model");
   expect(service.writes).toEqual([]);
 });

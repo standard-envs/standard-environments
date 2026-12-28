@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -33,6 +34,7 @@ export function useDropdownList(): DropdownList | null {
 /** One button naming the current credential and model, which opens one search box over one scrolling list. */
 export function AgentDropdown({
   summary,
+  onOpenChange,
   disabled = false,
   beside,
   names = { held: "Credential and model", searched: "credential or model" },
@@ -40,6 +42,8 @@ export function AgentDropdown({
 }: {
   /** The current pick, or what it still lacks. */
   summary: string;
+  /** Let the picker defer account reads until the list opens. */
+  onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   /** A control shown on the button's row. */
   beside?: ReactNode;
@@ -60,11 +64,13 @@ export function AgentDropdown({
   function show() {
     setQuery("");
     setOpen(true);
+    onOpenChange?.(true);
   }
   /** Closes the list. The search empties at the next opening: emptied here, it would ask for a new list. */
-  function dismiss() {
+  const dismiss = useCallback(() => {
     setOpen(false);
-  }
+    onOpenChange?.(false);
+  }, [onOpenChange]);
   /** Closes the list and hands the keyboard back to the button. */
   function close() {
     dismiss();
@@ -85,8 +91,7 @@ export function AgentDropdown({
     };
     document.addEventListener("mousedown", pressed);
     return () => document.removeEventListener("mousedown", pressed);
-    // `dismiss` only calls state setters, so a new one each render changes nothing here.
-  }, [open]);
+  }, [open, dismiss]);
 
   /** Arrows walk the search box and the rows, Enter takes a match, Escape closes. */
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {

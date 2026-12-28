@@ -15,24 +15,30 @@ import {
   fetchRefinementCredentials,
   picksFor,
   refinementKeys,
-  saveRefinementCredential,
+  roleCredential,
   type AgentPick,
   type CredentialChoice,
   type PluginPick,
   type RefinementCredentials,
   type RefinementSetting,
 } from "@/data/refinement-client";
-import type { CredentialKind } from "@/contracts";
-import { KIND_LABEL } from "@/lib/credential-catalog";
+import { credentialLabel } from "@/components/loop-model-combobox";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { keyRefusal, maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 const LABEL = "Sign-in or key";
-const ROLES = [["planner", "Planner"], ["builder", "Builder"]] as const;
+export const REFINEMENT_ROLES = [["planner", "Planner"], ["builder", "Builder"]] as const;
 /** The select's value for a saved choice of which nothing is left. */
 const GONE = "gone";
 
 type CliCredentials = RefinementCredentials["clis"][number];
+
+/** Resolve the same lane and workflow choices for the settings rows and the Refine override. */
+export function refinementRoles(read: RefinementCredentials | undefined, cli: string, lane?: string) {
+  return REFINEMENT_ROLES.map(([role, label]) => ({
+    role, label, ...roleCredential(read, "workflow-refinement", role, cli, lane),
+  }));
+}
 
 /** A saved choice or pick by its name, with why it runs nothing. */
 export function choiceName(choice: Pick<CredentialChoice, "credential" | "problem">): string {
@@ -127,6 +133,7 @@ export function WorkflowAgentRows({ setting, inherited, place, saver }: {
             cliName={cliName}
             credentials={credentials}
             place={place}
+            saveRole={saver.saveRole}
             usingPluginsAgent={agent.inheritedFrom === "plugins"}
           />
         )
@@ -159,7 +166,7 @@ export function WorkflowCredentialSummary({ serviceCli, cliName, credentials, pl
   if (cli === undefined || absent) return null;
 
   const choices = denied ? [] : (credentials.data?.choices.filter((choice) => choice.cli === cli) ?? []);
-  const activeRoles = ROLES.flatMap(([role, roleLabel]) => {
+  const activeRoles = REFINEMENT_ROLES.flatMap(([role, roleLabel]) => {
     const roleChoices = choices.filter((choice) => choice.role === role);
     const own = roleChoices.find((choice) => choice.lane === (lane ?? ""));
     const inherited = lane ? roleChoices.find((choice) => choice.lane === "") : undefined;
@@ -225,13 +232,14 @@ export function WorkflowCredentialSummary({ serviceCli, cliName, credentials, pl
 }
 
 /** Which of the owner's sign-ins, keys and CLI API proxies the planner and the builder run on, under the agent they run. */
-export function WorkflowCredentialField({ serviceCli, cliName, credentials, place, usingPluginsAgent = false }: {
+export function WorkflowCredentialField({ serviceCli, cliName, credentials, place, saveRole, usingPluginsAgent = false }: {
   serviceCli: string;
   cliName: string;
   credentials: UseQueryResult<RefinementCredentials>;
   place: SettingPlace;
   /** Whether Settings, Plugins supplied the default agent for this level. */
   usingPluginsAgent?: boolean;
+  saveRole: SettingSaver["saveRole"];
 }) {
   const { workflowId, userId, lane } = place;
   const client = useQueryClient();
@@ -249,7 +257,7 @@ export function WorkflowCredentialField({ serviceCli, cliName, credentials, plac
   const pickOf = (role: string) =>
     denied ? undefined : picksFor(credentials.data, "workflow-refinement", role).find((pick) => pick.agent.cli === cli);
   // With nothing listed, saved or picked there is no select to draw.
-  const nothing = offered?.credentials.length === 0 && choices.length === 0 && !ROLES.some(([role]) => pickOf(role));
+  const nothing = offered?.credentials.length === 0 && choices.length === 0 && !REFINEMENT_ROLES.some(([role]) => pickOf(role));
 
   return (
     <div role="group" aria-label={LABEL} className="grid gap-1 py-2.5 sm:grid-cols-[11rem_minmax(0,1fr)] sm:gap-3">
@@ -266,10 +274,11 @@ export function WorkflowCredentialField({ serviceCli, cliName, credentials, plac
         ) : null}
         {offered && nothing ? <p className="text-[11.5px] text-warn">{noticeOf(undefined, undefined, offered, cliName)}</p> : null}
         {offered && !nothing
-          ? ROLES.map(([role, label]) => (
+          ? REFINEMENT_ROLES.map(([role, label]) => (
               <RoleSelect
                 // What one CLI's save said is not said about another.
                 key={`${cli} ${role}`}
+                saveRole={saveRole}
                 role={role}
                 label={label}
                 offered={offered}
@@ -293,7 +302,8 @@ export function WorkflowCredentialField({ serviceCli, cliName, credentials, plac
 }
 
 /** One role's select: what it falls back to, each usable credential, and a saved one that can't be used. */
-function RoleSelect({ role, label, offered, cliName, choices, pick, place }: {
+function RoleSelect({ role, label, offered, cliName, choices, pick, place, saveRole }: {
+  saveRole: SettingSaver["saveRole"];
   role: string;
   label: string;
   offered: CliCredentials;
@@ -310,8 +320,11 @@ function RoleSelect({ role, label, offered, cliName, choices, pick, place }: {
   const save = useMutation({
     // One select's changes go one after another, so an older pick never lands last.
     scope: { id: `refinement-credential ${workflowId} ${lane} ${role}` },
-    mutationFn: (value: string) =>
-      saveRefinementCredential(workflowId, role, { lane, cli: offered.cli, credential_id: value || null }),
+    mutationKey: refinementKeys.credentials(userId, workflowId),
+    mutationFn: (value: string) => {
+      const choice = { lane, cli: offered.cli, credential_id: value || null };
+      return saveRole(role, choice);
+    },
     /** Stays "Saving…" until the choices are read again. */
     onSuccess: () => client.invalidateQueries({ queryKey: refinementKeys.credentials(userId, workflowId) }),
   });
@@ -340,7 +353,7 @@ function RoleSelect({ role, label, offered, cliName, choices, pick, place }: {
         <option value="">{first}</option>
         {offered.credentials.map((each) => (
           <option key={each.credential_id} value={each.credential_id}>
-            {each.label} · {KIND_LABEL[each.kind as CredentialKind] ?? each.kind}
+            {credentialLabel(each)}
           </option>
         ))}
         {/* A saved one that is no longer usable would otherwise show as another. */}

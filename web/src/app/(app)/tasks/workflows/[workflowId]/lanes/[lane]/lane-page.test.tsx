@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { model as catalogModel } from "@/components/agent-selector.test-support";
+import { chooseModel, offerModels } from "@/components/loop-model-combobox.test-support";
 import { AGY_ID, WORKFLOW_PLUGIN_HREF, workflowCredential, workflowPluginCard } from "@/components/workflow-proxy-line.test-support";
 import * as analysesApi from "@/data/analyses-client";
 import * as api from "@/data/client";
@@ -139,6 +141,8 @@ function doc(over: { workflows?: unknown[]; lanes?: unknown[]; runs?: unknown[];
 function service(answer: Answer = doc()) {
   const made = {
     answer,
+    credentialStatus: 200,
+    credentials: { clis: [], choices: [], picks: [] } as object,
     calls: [] as string[],
     sent: [] as [string, unknown][],
     deleted: [] as string[],
@@ -171,7 +175,7 @@ function service(answer: Answer = doc()) {
       return new Response(JSON.stringify({ is_set: false, connections: null }), { status: 200 });
     }
     if (path.includes("/credentials")) {
-      return new Response(JSON.stringify({ clis: [], choices: [], picks: [] }), { status: 200 });
+      return new Response(JSON.stringify(made.credentials), { status: made.credentialStatus });
     }
     return new Response(JSON.stringify(made.answer.body), { status: made.answer.status ?? 200 });
   }));
@@ -560,6 +564,57 @@ async function refreshCatalog(made: ReturnType<typeof service>, settings: Answer
   await act(async () => emitChange([subject]));
 }
 
+it("retries a failed lane credential read from the Refine row", async () => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  made.credentialStatus = 503;
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  fireEvent.change(await row.findByRole("combobox", { name: "Round CLI" }), { target: { value: "codex" } });
+  await row.findByRole("button", { name: /^Round model:/ });
+  expect(await row.findByRole("alert")).toHaveTextContent(/sign-ins and keys/);
+  made.credentials = { clis: [offerModels()], choices: [], picks: [] };
+  made.credentialStatus = 200;
+  fireEvent.click(row.getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(row.queryByRole("alert")).toBeNull());
+  fireEvent.click(row.getByRole("button", { name: /^Round model:/ }));
+  expect(await row.findByRole("option", { name: "deepseek-v4-pro" })).toBeVisible();
+});
+
+it.each(["low", "high"])("keeps a credential model on one Refine override with %s effort and no lane writes", async (effort) => {
+  const made = service(doc({ runs: [record("nightly", { actions: agentButtons() })] }));
+  made.settings = catalog();
+  made.credentials = { clis: [offerModels()], choices: [], picks: [] };
+  setup({ setUp: true });
+  const row = within(await screen.findByRole("listitem", { name: "nightly" }));
+  fireEvent.change(await row.findByRole("combobox", { name: "Round CLI" }), { target: { value: "codex" } });
+  const button = row.queryByRole("button", { name: /^Round model:/ });
+  expect(button).toBeVisible();
+  fireEvent.click(button!);
+  fireEvent.click(await row.findByRole("option", { name: "deepseek-v4-pro" }));
+  expect(row.queryByText(/Planner.*doesn.t list deepseek-v4-pro/)).toBeVisible();
+  expect(row.queryByText(/Builder.*doesn.t list deepseek-v4-pro/)).toBeVisible();
+  expect(row.getByRole("link", { name: /lane settings/i })).toHaveAttribute("href", `/tasks/workflows/${WF}/settings?lane=control-plane`);
+  const levels = row.getByRole("combobox", { name: "Round effort" });
+  if (effort === "high") {
+    expect(within(levels).queryByRole("option", { name: "high" })).toBeNull();
+    vi.mocked(api.fetchCredentialModels).mockResolvedValue({
+      freshness: "fresh", total: 1, items: [{
+        ...catalogModel("deepseek-v4-pro"), provider: "deepseek", harborModelName: "deepseek/deepseek-v4-pro",
+        displayName: "deepseek-v4-pro", efforts: ["low", "high"],
+      }],
+    });
+    await act(async () => emitChange([`listings:${USER}`]));
+    await within(levels).findByRole("option", { name: "high" }, { timeout: 400 });
+  }
+  fireEvent.change(levels, { target: { value: effort } });
+  fireEvent.click(row.getByRole("button", { name: "Refine this run" }));
+  await waitFor(() => expect(made.sent).toHaveLength(1), { timeout: 400 });
+  expect(made.sent).toEqual([[`/refinement/workflows/${WF}/refine`, {
+    lane: "control-plane", run: "f-nightly", seen: null, agent: { cli: "codex", model: "deepseek-v4-pro", effort },
+  }]]);
+});
+
 it("shares one lane catalog across run picks and sends only the chosen row's override", async () => {
   const made = service(doc({ runs: [
     record("nightly", { actions: agentButtons("Refine again"), refined: true, refined_by: "loop", rounds: ["r1"], round: "r1" }),
@@ -576,14 +631,14 @@ it("shares one lane catalog across run picks and sends only the chosen row's ove
   const read = `${path}/settings?lane=control-plane`;
   expect(made.calls.filter((url) => url.includes("/settings"))).toEqual([read]);
   fireEvent.change(cli, { target: { value: "future" } });
-  const model = nightly.getByRole("combobox", { name: "Round model" });
+  const model = nightly.getByRole("button", { name: /^Round model:/ });
   const effort = nightly.getByRole("combobox", { name: "Round effort" });
-  expect(model).toHaveValue("z-first");
+  expect(model).toHaveTextContent("z-first");
   expect(within(effort).getAllByRole("option").map((option) => option.textContent)).toEqual(["", "high", "low"]);
-  fireEvent.change(model, { target: { value: "a-added" } });
+  chooseModel(model, "a-added");
   fireEvent.change(effort, { target: { value: "low" } });
   await refreshCatalog(made, catalog("removed"));
-  await waitFor(() => expect(model).toHaveValue("z-first"));
+  await waitFor(() => expect(model).toHaveTextContent("z-first"));
   expect(effort).toHaveValue("low");
   expect(made.calls.filter((url) => url.includes("/settings"))).toEqual([read, read]);
   await userEvent.click(other.getByRole("button", { name: "Refine this run" }));
@@ -709,7 +764,7 @@ it("hides a refused lane catalog through a 503 and keeps the stored run usable",
   setup({ setUp: true });
   const row = within(await screen.findByRole("listitem", { name: "nightly" }));
   fireEvent.change(await row.findByRole("combobox", { name: "Agent" }), { target: { value: "future" } });
-  expect(row.getByRole("combobox", { name: "Model" })).toHaveValue("z-first");
+  expect(row.getByRole("button", { name: /^Model:/ })).toHaveTextContent("z-first");
   await refreshCatalog(made, { status: 403, body: { detail: "denied" } });
   await screen.findByText("You don't have access to these settings.");
   expect(row.queryByRole("combobox")).toBeNull();
@@ -788,7 +843,7 @@ it.each([422, 503])("keeps the chosen agent after a settings write returns %i", 
   fireEvent.change(screen.getByRole("combobox", { name: "Stop at" }), { target: { value: "pr" } });
   await screen.findByText(/Not saved:/);
   expect(cli).toHaveValue("future");
-  expect(row.getByRole("combobox", { name: "Round model" })).toHaveValue("z-first");
+  expect(row.getByRole("button", { name: /^Round model:/ })).toHaveTextContent("z-first");
   expect(screen.getByRole("combobox", { name: "Stop at" })).toBeEnabled();
 });
 
@@ -806,7 +861,7 @@ it("keeps compatible picks through Mark, checks the newest history and clears ba
   const effort = row.getByRole("combobox", { name: "Round effort" });
   fireEvent.change(effort, { target: { value: "low" } });
   fireEvent.change(cli, { target: { value: "future" } });
-  expect(row.getByRole("combobox", { name: "Round model" })).toHaveValue("shared");
+  expect(row.getByRole("button", { name: /^Round model:/ })).toHaveTextContent("shared");
   expect(effort).toHaveValue("low");
   fireEvent.change(effort, { target: { value: "high" } });
   fireEvent.change(cli, { target: { value: "codex" } });
