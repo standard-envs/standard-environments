@@ -1,0 +1,112 @@
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:36.674931Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against repo_manifest.task_launcher, services/task_launcher.py, start_env.read_start_env, team_proxy_env and with_team_proxy, resolve_start_sh_launch, routers/jobs.create_job, routers/run_groups.create_run_group, start-sh-setup.tsx, benchmark-team-setup.tsx and workbench.tsx. The rest of each note was not re-read."
+  details: "A version names its launcher and the API follows it; the team's proxy is the saved one; the form asks only for open names."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:36.674931Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against repo_manifest.task_launcher, services/task_launcher.py, start_env.read_start_env, team_proxy_env and with_team_proxy, resolve_start_sh_launch, routers/jobs.create_job, routers/run_groups.create_run_group, start-sh-setup.tsx, benchmark-team-setup.tsx and workbench.tsx. The rest of each note was not re-read."
+  details: "A version names its launcher and the API follows it; the team's proxy is the saved one; the form asks only for open names."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:36.674931Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against repo_manifest.task_launcher, services/task_launcher.py, start_env.read_start_env, team_proxy_env and with_team_proxy, resolve_start_sh_launch, routers/jobs.create_job, routers/run_groups.create_run_group, start-sh-setup.tsx, benchmark-team-setup.tsx and workbench.tsx. The rest of each note was not re-read."
+  details: "A version names its launcher and the API follows it; the team's proxy is the saved one; the form asks only for open names."
+- note: "okf/architectures/team-harness.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:36.674931Z"
+  kind: reread
+  status: pass
+  method: "Read the added and changed sentences against repo_manifest.task_launcher, services/task_launcher.py, start_env.read_start_env, team_proxy_env and with_team_proxy, resolve_start_sh_launch, routers/jobs.create_job, routers/run_groups.create_run_group, start-sh-setup.tsx, benchmark-team-setup.tsx and workbench.tsx. The rest of each note was not re-read."
+  details: "A version names its launcher and the API follows it; the team's proxy is the saved one; the form asks only for open names."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:37.981584Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against launcher_line and its two callers, the import-from-github, task-format, validate-and-push and custom-benchmarks seeds, BenchmarkTeamSetup and landing/public/llms.txt. The rest of each note was not re-read."
+  details: "The Launcher line follows the launch rule; the guides cover the launcher setting and the saved proxy."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:37.981584Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against launcher_line and its two callers, the import-from-github, task-format, validate-and-push and custom-benchmarks seeds, BenchmarkTeamSetup and landing/public/llms.txt. The rest of each note was not re-read."
+  details: "The Launcher line follows the launch rule; the guides cover the launcher setting and the saved proxy."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:37.981584Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against launcher_line and its two callers, the import-from-github, task-format, validate-and-push and custom-benchmarks seeds, BenchmarkTeamSetup and landing/public/llms.txt. The rest of each note was not re-read."
+  details: "The Launcher line follows the launch rule; the guides cover the launcher setting and the saved proxy."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:37.981584Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against launcher_line and its two callers, the import-from-github, task-format, validate-and-push and custom-benchmarks seeds, BenchmarkTeamSetup and landing/public/llms.txt. The rest of each note was not re-read."
+  details: "The Launcher line follows the launch rule; the guides cover the launcher setting and the saved proxy."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:39.276464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, start_sh, launcher, team-harness and team lineup and read those hits; none describes who starts a package's agents or how its names are filled. The notes were not re-read."
+  details: "Named only because a file they list changed."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:39.276464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, start_sh, launcher, team-harness and team lineup and read those hits; none describes who starts a package's agents or how its names are filled. The notes were not re-read."
+  details: "Named only because a file they list changed."
+- note: "okf/adrs/adr-0105-register-authored-launcher-inputs.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:39.276464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, start_sh, launcher, team-harness and team lineup and read those hits; none describes who starts a package's agents or how its names are filled. The notes were not re-read."
+  details: "Named only because a file they list changed."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:39.276464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, start_sh, launcher, team-harness and team lineup and read those hits; none describes who starts a package's agents or how its names are filled. The notes were not re-read."
+  details: "Named only because a file they list changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:39.276464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, start_sh, launcher, team-harness and team lineup and read those hits; none describes who starts a package's agents or how its names are filled. The notes were not re-read."
+  details: "Named only because a file they list changed."
+- note: "okf/runbooks/incident-response.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:39.276464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, start_sh, launcher, team-harness and team lineup and read those hits; none describes who starts a package's agents or how its names are filled. The notes were not re-read."
+  details: "Named only because a file they list changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:39.276464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, start_sh, launcher, team-harness and team lineup and read those hits; none describes who starts a package's agents or how its names are filled. The notes were not re-read."
+  details: "Named only because a file they list changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1736-start-sh-default"
+  at: "2026-12-28T01:25:39.276464Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for start.sh, start_sh, launcher, team-harness and team lineup and read those hits; none describes who starts a package's agents or how its names are filled. The notes were not re-read."
+  details: "Named only because a file they list changed."

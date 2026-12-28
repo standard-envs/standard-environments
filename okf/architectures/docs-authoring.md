@@ -709,8 +709,9 @@ the `cli` guide's options table lists `--repo` beside `--trust` and `--allow`.
 The Import from GitHub guide shows how to publish a committed launcher
 package. It lists the files excluded on push, the local override mapping,
 the scan and trust options and the layout restored by pull. Its section
-"Run a package's own start.sh" (STA-1585) starts with the task page: who gets the
-option, which names the page lists, what a saved login or a plain value fills, what a
+"Run a package's own start.sh" (STA-1585) starts with which versions run theirs and who may
+launch them (`task_launcher`, which the Task format guide's Launcher section sets out), which
+names the page asks for, that the team's proxy is the saved one, what a saved login or a plain value fills, what a
 private proxy's key opens, which logins are not listed, `Pass exact arguments` (STA-1669:
 off by default, literal tokens with add/remove controls, zero-argument `literal_args: true`,
 plaintext warning and `start.sh` grading), where the `.env` goes, the machine the run gets,

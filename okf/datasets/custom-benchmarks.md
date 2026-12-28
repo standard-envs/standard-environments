@@ -1017,6 +1017,10 @@ the push first binds the new version to the superseded one's images it still nam
 
 ## Runs
 
+A selected team version that runs its own `start.sh`, added by the viewer, has a setup of its own
+above the others, and its Run makes one run group for it (`BenchmarkTeamSetup`, ADR-0098). The
+rest of this section is about the other team versions.
+
 In My Benchmarks the launcher previews a selected team version through
 `POST /tasks/team-plans`. Select every task includes team versions across
 pages. The client sends up to 500 versions per request, resumes after the
