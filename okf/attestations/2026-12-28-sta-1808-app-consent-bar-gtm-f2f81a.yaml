@@ -71,3 +71,10 @@
   status: pass
   method: "Reread the changed lines of Decision 3 and the bar Consequence against makeRoomFor and ConsentBar's refuse handler in web/src/components/analytics-consent.tsx, and against a browser run where late document and window click listeners missed the No thanks click and a capture one did not. The rest of the note was not reread for this record."
   details: "No thanks is kept from page click listeners, and the room under the bar is worked out again on every change (STA-1808)."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "claude/sta-1808-app-consent-bar-gtm"
+  at: "2026-12-28T23:54:08.618923Z"
+  kind: reread
+  status: pass
+  method: "Reread Decision 5 and the last Consequence against useGuideTagManager in web/src/components/analytics-consent.tsx, PUBLIC_GUIDE and isPublicGuide in web/src/lib/tag-manager.ts, and web/src/app/(app)/layout.tsx, whose recovery shell renders no page; a simulated outage answered 200 at /docs/quickstart and loaded no container. The rest of the note was not reread for this record."
+  details: "The container needs a page marked data-public-guide, not only a guide's address (STA-1808)."

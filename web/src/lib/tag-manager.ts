@@ -11,10 +11,10 @@ const CAMPAIGN_FIELDS = {
   utm_content: "campaign_content",
 } as const;
 
-/**
- * Whether a path is a guide anyone can open; a guide's `/edit` page is signed in. Until STA-1805 serves
- * public guides, `/docs` redirects into the app, so no document opens on one and nothing loads.
- */
+/** What a public guide's page puts on its outer element; no page has it until STA-1805 serves them. */
+export const PUBLIC_GUIDE = "[data-public-guide]";
+
+/** Whether a path is a public guide's address; a guide's `/edit` page is signed in. */
 export function isPublicGuide(path: string): boolean {
   return /^\/docs(?:\/[^/]*)?$/.test(path);
 }

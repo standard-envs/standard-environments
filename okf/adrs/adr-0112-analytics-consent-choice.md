@@ -51,8 +51,10 @@ the referrer, the address of the private benchmark the visitor came from.
    no bar and no "Analytics choices" link show, and nothing loads
    (`web/src/lib/analytics-settings.ts`).
 5. **Tag Manager stays on the public guides.** It loads on `/docs` and `/docs/<slug>`, and only in a
-   document that opened there. While it is loaded, a plain click on a same-site link is a full page
-   load. Any other move to a signed-in page in that document switches Google off and reloads.
+   document that opened there on a page marked `data-public-guide`. The address alone is not enough: when
+   account verification is unavailable, the signed-in app answers there with its own shell. While it is
+   loaded, a plain click on a same-site link is a full page load. Any other move to a signed-in page in
+   that document switches Google off and reloads.
 6. **Our code sends the page view.** One per document, with the origin and path as its address and
    the origin alone as its referrer. The five `utm_` tags go in Google's `campaign_*` fields, so the
    ad source survives a clean address. Google's click ID (`gclid`) does not.
@@ -74,5 +76,5 @@ the referrer, the address of the private benchmark the visitor came from.
   ([STA-1816](https://linear.app/standard-environments/issue/STA-1816)). The privacy page's "Site
   analytics" section ([STA-1809](https://linear.app/standard-environments/issue/STA-1809)) has to be live
   first too, since the bar's Details opens it.
-- No guide is public yet: `/docs` redirects into the app, so the container never loads until
-  [STA-1805](https://linear.app/standard-environments/issue/STA-1805) serves the guides there.
+- No page is marked `data-public-guide` yet, so the container never loads until
+  [STA-1805](https://linear.app/standard-environments/issue/STA-1805) serves the guides and marks them.

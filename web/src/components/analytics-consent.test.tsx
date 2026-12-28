@@ -14,11 +14,11 @@ vi.mock("@/lib/tag-manager", async (original) => ({
 
 import { AnalyticsChoicesButton, AnalyticsConsentProvider } from "./analytics-consent";
 
-/** Open the page at `path` with this container key. */
-function open(path: string, gtmId: string | null = "GTM-TEST") {
+/** Open the page at `path` with this container key; `guide` marks it as a public guide's own page does. */
+function open(path: string, gtmId: string | null = "GTM-TEST", guide = path === "/docs/quickstart") {
   route.path = path;
   window.history.replaceState({}, "", path);
-  return render(<AnalyticsConsentProvider settings={{ gtmId }}><a href="/elsewhere">App</a><AnalyticsChoicesButton /></AnalyticsConsentProvider>);
+  return render(<AnalyticsConsentProvider settings={{ gtmId }}><main data-public-guide={guide ? "" : undefined}><a href="/elsewhere">App</a><AnalyticsChoicesButton /></main></AnalyticsConsentProvider>);
 }
 
 const bar = () => screen.queryByRole("region", { name: "Analytics choices" });
@@ -84,7 +84,13 @@ it.each(["/benchmarks", "/docs/quickstart/edit"])("never loads the container in 
   const page = open(path);
   route.path = "/docs/quickstart";
   window.history.replaceState({}, "", "/docs/quickstart");
-  page.rerender(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST" }}>guide</AnalyticsConsentProvider>);
+  page.rerender(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST" }}><main data-public-guide="">guide</main></AnalyticsConsentProvider>);
+  expect(google.load).not.toHaveBeenCalled();
+});
+
+it("never loads the container at a guide's address when the page there is not a guide", () => {
+  document.cookie = "se_consent=1.allow; Path=/";
+  open("/docs/quickstart", "GTM-TEST", false);
   expect(google.load).not.toHaveBeenCalled();
 });
 
@@ -224,6 +230,24 @@ describe("room under the bar", () => {
     place(moving, 0, 200, 1440, 700);
     moving.dispatchEvent(new Event("scroll"));
     await waitFor(() => expect(rooms(moving)).toEqual(["93px"]));
+  });
+
+  it("reads no other element's style while a known pane scrolls, and finds one that starts to scroll", async () => {
+    const [under, turned] = [pane(1440, 900), pane(1440, 900)];
+    turned.style.overflowY = "visible";
+    const bystander = document.body.appendChild(document.createElement("p"));
+    open("/benchmarks");
+    placeBar();
+    await waitFor(() => expect(rooms(under, turned)).toEqual(["293px", "10px"]));
+    const styles = vi.spyOn(window, "getComputedStyle");
+    place(under, 0, 200, 1440, 700);
+    under.dispatchEvent(new Event("scroll"));
+    await waitFor(() => expect(rooms(under)).toEqual(["93px"]));
+    expect(styles).not.toHaveBeenCalledWith(bystander);
+    turned.style.overflowY = "auto";
+    turned.dispatchEvent(new Event("scroll"));
+    await waitFor(() => expect(rooms(turned)).toEqual(["293px"]));
+    styles.mockRestore();
   });
 
   it("lets a short pane scroll when its end is covered, and leaves one the room would only stretch or not help", async () => {

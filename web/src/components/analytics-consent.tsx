@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { clearTrackerCookies, onConsentChange, readConsent, trackingAllowed, writeConsent, type ConsentChoice } from "@/lib/analytics-consent";
 import type { AnalyticsSettings } from "@/lib/analytics-settings";
 import { SITE_ANALYTICS_URL } from "@/lib/site";
-import { fullLoadHref, isPublicGuide, loadTagManager, stopTagManager, tagManagerLoaded } from "@/lib/tag-manager";
+import { fullLoadHref, isPublicGuide, loadTagManager, PUBLIC_GUIDE, stopTagManager, tagManagerLoaded } from "@/lib/tag-manager";
 import { cn } from "@/lib/utils";
 
 interface AnalyticsConsent {
@@ -63,9 +63,11 @@ export function AnalyticsConsentProvider({ settings, children }: { settings: Ana
  */
 function useGuideTagManager(id: string | null, choice: ConsentChoice | null | undefined): void {
   const pathname = usePathname();
-  const [openedOnGuide] = useState(/** Fix the answer when the document opens. */ () => isPublicGuide(pathname));
+  const openedOnGuide = useRef<boolean | null>(null);
   useEffect(/** Follow the choice and the page for as long as the document lives. */ () => {
-    if (!id || !openedOnGuide) return;
+    // Fixed as the document opens. The address is not enough: a signed-in shell can answer there too.
+    openedOnGuide.current ??= document.querySelector(PUBLIC_GUIDE) !== null;
+    if (!id || !openedOnGuide.current) return;
     if (choice !== "allow" || !isPublicGuide(pathname)) {
       if (!tagManagerLoaded()) return;
       stopTagManager();
@@ -83,7 +85,7 @@ function useGuideTagManager(id: string | null, choice: ConsentChoice | null | un
     };
     document.addEventListener("click", onClick, { capture: true });
     return /** Stop following clicks. */ () => document.removeEventListener("click", onClick, { capture: true });
-  }, [id, openedOnGuide, choice, pathname]);
+  }, [id, choice, pathname]);
 }
 
 /**
@@ -93,6 +95,7 @@ function useGuideTagManager(id: string | null, choice: ConsentChoice | null | un
 function makeRoomFor(card: HTMLElement): () => void {
   const root = document.documentElement;
   const roomy = new Map<HTMLElement, { inline: string; own: number }>();
+  let panes: HTMLElement[] | null = null;
   let frame = 0;
   /** Set one pane's room from its own padding and what the bar and its robot cover now, or take the room back. */
   const fit = (pane: HTMLElement) => {
@@ -110,30 +113,39 @@ function makeRoomFor(card: HTMLElement): () => void {
     }
     if (roomy.delete(pane)) pane.style.paddingBottom = inline;
   };
-  /** Fit every scrolling pane again, once for all the changes in a frame. */
+  /** Fit every scrolling pane again, once for all the changes in a frame; the panes are looked up only when unknown. */
   const refit = () => {
     frame ||= requestAnimationFrame(/** Set the bar's height first, since it moves the panes on a phone. */ () => {
       frame = 0;
       root.style.setProperty("--consent-bar-height", `${card.offsetHeight}px`);
-      for (const element of document.body.querySelectorAll<HTMLElement>("*")) {
-        if (/auto|scroll/.test(getComputedStyle(element).overflowY)) fit(element);
-      }
+      panes ??= [...document.body.querySelectorAll<HTMLElement>("*")].filter(/** Keep what can scroll. */ (element) => /auto|scroll/.test(getComputedStyle(element).overflowY));
+      panes.forEach(fit);
     });
   };
+  /** Look the panes up again too, after a change that can add, remove or turn one. */
+  const rescan = () => {
+    panes = null;
+    refit();
+  };
+  /** Follow a scroll with the panes already known, unless this one is new. */
+  const onScroll = ({ target }: Event) => {
+    if (target instanceof HTMLElement && !panes?.includes(target)) rescan();
+    else refit();
+  };
   root.dataset.consentBar = "";
-  const sizes = new ResizeObserver(refit);
+  const sizes = new ResizeObserver(rescan);
   sizes.observe(card);
-  const contents = new MutationObserver(refit);
+  const contents = new MutationObserver(rescan);
   contents.observe(document.body, { childList: true, subtree: true });
-  window.addEventListener("resize", refit);
-  document.addEventListener("scroll", refit, { capture: true, passive: true });
+  window.addEventListener("resize", rescan);
+  document.addEventListener("scroll", onScroll, { capture: true, passive: true });
   refit();
   return /** Give every pane its own padding back. */ () => {
     cancelAnimationFrame(frame);
     sizes.disconnect();
     contents.disconnect();
-    window.removeEventListener("resize", refit);
-    document.removeEventListener("scroll", refit, { capture: true });
+    window.removeEventListener("resize", rescan);
+    document.removeEventListener("scroll", onScroll, { capture: true });
     for (const [pane, { inline }] of roomy) pane.style.paddingBottom = inline;
     delete root.dataset.consentBar;
     root.style.removeProperty("--consent-bar-height");
