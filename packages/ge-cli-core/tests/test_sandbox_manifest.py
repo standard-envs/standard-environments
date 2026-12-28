@@ -225,6 +225,49 @@ def test_on_timeout_is_read_and_an_unset_one_stays_out_of_a_dump() -> None:
         _read('on_timeout="pause"')
 
 
+def test_registry_secret_is_read_and_an_unset_one_stays_out_of_a_dump() -> None:
+    """A server stores the dump, so an unset key would break an older reader."""
+    section = _read('registry_secret="GHCR_PULL"')
+    assert section.registry_secret == "GHCR_PULL"
+    assert section.model_dump()["registry_secret"] == "GHCR_PULL"
+    assert '"registry_secret":"GHCR_PULL"' in section.model_dump_json()
+    unset = _read("")
+    assert unset.registry_secret is None
+    assert "registry_secret" not in unset.model_dump()
+    assert "registry_secret" not in unset.model_dump_json()
+    explicit_none = sandbox_manifest.validate_sandbox(
+        {"name": "demo", "size": "small", "registry_secret": None}
+    )
+    assert explicit_none.registry_secret is None
+    assert "registry_secret" not in explicit_none.model_dump()
+    for bad, hidden in (
+        ('registry_secret="1bad"', "1bad"),
+        ('registry_secret="bad-name"', "bad-name"),
+        ('registry_secret="X=abc"', "X=abc"),
+        ("registry_secret=123", "123"),
+    ):
+        with pytest.raises(SandboxInvalid, match="sandbox.registry_secret") as caught:
+            _read(bad)
+        assert hidden not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        pytest.param("ghp_" + "a" * 20, id="github-classic"),
+        pytest.param("github_pat_" + "a" * 30, id="github-fine-grained"),
+        pytest.param("AKIA" + "0" * 16, id="aws-access-key"),
+    ],
+)
+def test_registry_secret_rejects_credential_shaped_names(token: str) -> None:
+    """Secret names matching _SecretName must still pass the credential scan."""
+    with pytest.raises(
+        SandboxInvalid, match="sandbox.registry_secret: looks like a credential"
+    ) as caught:
+        _read(f'registry_secret="{token}"')
+    assert token not in str(caught.value)
+
+
 @pytest.mark.parametrize("text", ["private\ud800", "private\udfff"])
 def test_decoded_table_rejects_lone_surrogates(text: str) -> None:
     """JSON can decode a lone surrogate that cannot be stored as UTF-8."""
