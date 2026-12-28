@@ -13,8 +13,8 @@ beforeEach(() => {
 });
 
 it.each([
-  ["Refinements", <Refinements />, "Could not read refinements."],
-  ["Evals", <EvalsList userId={PRESETS.contributor.userId} />, "Could not load your evals."],
+  ["Refinements", <Refinements key="refinements" />, "Could not read refinements."],
+  ["Evals", <EvalsList key="evals" userId={PRESETS.contributor.userId} />, "Could not load your evals."],
 ])("treats a configured %s list 404 as a retryable error", async (_name, page, message) => {
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://localhost").pathname;
@@ -54,8 +54,8 @@ afterEach(() => {
 });
 
 it.each([
-  ["Refinements", <Refinements />],
-  ["Evals", <EvalsList userId={PRESETS.contributor.userId} />],
+  ["Refinements", <Refinements key="refinements" />],
+  ["Evals", <EvalsList key="evals" userId={PRESETS.contributor.userId} />],
 ])("shows %s as switched off without asking for lists or live notices", async (_name, page) => {
   const fetcher = vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://localhost").pathname;
