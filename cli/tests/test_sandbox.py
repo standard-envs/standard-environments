@@ -1324,6 +1324,25 @@ def test_registry_secret_refuses_changed_destination(
     assert not store.created and not store.replaced
 
 
+@pytest.mark.parametrize("saved", [False, True])
+def test_registry_secret_names_a_refused_username(
+    sandbox_env: Path, monkeypatch: pytest.MonkeyPatch, saved: bool
+) -> None:
+    """A refused username is named, on a new credential and on a rotation."""
+    entry = _entry(
+        name="PULL", kind="registry", hosts=["ghcr.io"], header=None, value_format=None
+    )
+    store, _ = _secret(monkeypatch, _preview(*([entry] if saved else [])))
+    store.status["PUT" if saved else "POST"] = (422, "invalid username")
+    command = ["sandbox", "secret", "set-registry", "PULL", "--registry", "ghcr.io"]
+    result = CliRunner().invoke(
+        app, [*command, "--username", "al:ice"], input=SECRET_VALUE
+    )
+    assert result.exit_code == 2
+    assert result.stderr.strip().endswith("invalid username")
+    assert SECRET_VALUE not in result.output
+
+
 def test_secret_set_reads_stdin_and_posts_a_stand_in(
     sandbox_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

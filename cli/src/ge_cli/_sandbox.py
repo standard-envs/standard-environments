@@ -1884,6 +1884,7 @@ _FIELDS = (
     "header",
     "value_format",
     "value",
+    "username",
     "secret_id",
     "body",
 )

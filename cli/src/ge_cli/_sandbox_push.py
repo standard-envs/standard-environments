@@ -103,6 +103,8 @@ def _publish(local: str, target: str) -> str | None:
         or inspect[0].get("Architecture") != "amd64"
     ):
         raise _push.PushRefused("The local image must be linux/amd64.")
+    # Review, shown invalid: a pushed index is fine, since the amd64 builder pulls
+    # its amd64 image from the same pinned digest.
     _docker("tag", local, target)
     output = _docker("push", target)
     matches = re.findall(r"\bdigest:\s*(sha256:[0-9a-f]{64})\b", output)
@@ -150,6 +152,8 @@ def _anonymous(server: str, path: str, digest: str) -> None:
                     )
             else:
                 response = token_response
+        # Review, shown invalid: a 404 is a missing image. Docker Hub, ghcr.io, GitLab,
+        # Quay, Google and ECR answered 401 or 403 for a hidden one (2026-12-28).
         if response.status_code in (401, 403):
             if urlsplit(f"//{server}").port is not None:
                 raise _push.PushRefused(
@@ -310,6 +314,7 @@ def push(
                     body["organization_id"] = organization
                 if size is not None:
                     body["size"] = size
+                # Review, shown invalid: the server's setup list requires a revision.
                 if matches:
                     body["expected_revision_id"] = matches[0]["revision"]["revision_id"]
                 result = _sandbox.request(
