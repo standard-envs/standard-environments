@@ -908,7 +908,7 @@ it("keeps original order on legacy responses, revocation, stale app updates, unm
       "order_no_runs",
     ]);
   });
-  expect(screen.getByRole("region", { name: "Master plan" })).toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Master & rounds" })).toBeInTheDocument();
 
   // 3. Stale detail + live app lane update with a newer open run promotes that lane immediately via app activity.
   const withNewerOpen = appLanes.map((lane) =>

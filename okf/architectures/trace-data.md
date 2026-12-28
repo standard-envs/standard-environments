@@ -892,13 +892,17 @@ while its request and the following workflow refresh are pending.
 
 Two press for a group of lanes (STA-1402): `POST /refinement/workflows/{id}/master` with the
 number `n` of the group the page showed, and `.../replan` with `n` and the ticked round ids.
-The workflow's page draws its **Master plan** card where the workflow's record has a `group`:
-the lanes by their state, the two buttons from the record's actions, and each master round with
-the rounds it was drawn from, which the card names by the runs the page has loaded and else by
-their folders. While a group has a start request or saved `picked` plans (`asked || picked.length > 0`)
-and non-empty `missing` lanes, the gathering list still shows `Not in yet` even when no lane is in
-yet; an unstarted group with no plans and no start request keeps its empty-group message (STA-1725).
-While `asked` is true with no `note` and `picked` is non-empty, `Standing` uses neutral wording
+The workflow's page combines saved rounds and master controls in one **Master & rounds** card
+(`WorkflowTracker` using `master-plan.tsx` helpers, STA-1753) whenever the detail has `rounds`
+and either `tracker` or `workflow.group`: a one-line `GroupHeader` (`Group N · plan done: …`,
+or `Group N · gathering from each lane's next run` / `no lane is grouped` when empty), a single
+`MasterStatus` line, compact day-grouped rows, deduplicated master rows with inline `DrawnFrom`
+and `RetryBuild` (folding any extra earlier masters), and one side-by-side `MasterActions` row
+with a single `MachineCost` line (keeping disabled `whyNot` on button tooltips for empty
+unstarted groups). While a group has a start request or saved `picked` plans (`asked || picked.length > 0`)
+and non-empty `missing` lanes, `GroupHeader` still shows `not in yet` even when no lane is in
+yet; an unstarted group with no plans and no start request keeps its empty-group line (STA-1725).
+While `asked` is true with no `note` and `picked` is non-empty, `MasterStatus` uses neutral wording
 (`Starting a master plan from the selected plan…` / `from N selected plans…`) for both owners and
 shared viewers, resolves each saved ID against the workflow detail's `rounds` in selected order
 (`Master of group N` for prior masters, lane names qualified by run name or viewer-zone minute only
@@ -915,9 +919,12 @@ to the same address is a press under the rule above, with no limit of the app's 
 The browser sends an id for this opening of the form, the lane, the run's folder and the typed
 `goal`, `wrong` and `notes`. The app adds the run's id and times and its lane's linked
 GitHub repository ID and folder. A missing lane link answers 409 even when the workflow-wide
-link exists. The app stores none of the text. The workflow's page lists them under Custom refinements and
-`/tasks/workflows/{id}/refine` is the form, whose header renders `Workflows` and the workflow name
-(`WorkflowCrumbs`) in `refine-form.tsx` (STA-1750). The page keeps what was typed in the tab. The form
+link exists. The app stores none of the text. The workflow's header holds `Start a refinement` for owners
+with workflow refinement enabled, and `CustomRefinements` renders its card only while loading,
+on error, or when rows or earlier refinements exist, with one shared `MachineCost` line at the
+foot when any visible row offers `Try again` (STA-1753). `/tasks/workflows/{id}/refine` is the form,
+whose header renders `Workflows` and the workflow name (`WorkflowCrumbs`) in `refine-form.tsx` (STA-1750).
+The page keeps what was typed in the tab. The form
 looks up the selected run's exact lane in `lane_repositories` from the current folder
 read, including when a restored selection is outside the loaded runs. Start needs that
 link, a selected run and either a goal or what went wrong. The repository row shows the
@@ -974,9 +981,9 @@ sub-millisecond fractional digits across UTC offsets and trailing zeros, never m
 name) or to a service-only lane, while preserving app activity for open,
 reopened, app-only and mismatched runs, service order on tied hosted rows, app order among app rows,
 and unmodified order on absent service data, legacy responses or refusals without mutating
-`query.data` or `records.lanes` for `MasterPlan` or other callers; it
-keeps the `Runs` and `Event log` tabs, `LaneHeading`, `HideOffLanes`, `MasterPlan`,
-`CustomRefinements` and `Settings` links when `folder.refinement` is set, and renders no
+`query.data` or `records.lanes` for `WorkflowTracker` or other callers; it
+keeps the `Runs` and `Event log` tabs, `LaneHeading`, `HideOffLanes`, `WorkflowTracker`,
+`CustomRefinements`, `Start a refinement` and `Settings` links when `folder.refinement` is set, and renders no
 disabled refinement controls when it is not. Each lane links to level 3,
 `/tasks/workflows/{id}/lanes/{lane}` (`encodeURIComponent(lane)`), which reads
 `GET /workflows/{id}/runs?lane=` a page at a time via `useRunPages` (re-read on
@@ -1731,28 +1738,36 @@ the owner gets controls. "Hide the lanes that are off" keeps a lane with a run s
 going, a round still working or a plan waiting for review, and hides nothing before the
 rounds are read. While the service does not answer, no lane reads off and the runs stay.
 
-### Saved rounds on a workflow (STA-1652)
+### Saved rounds and master controls on a workflow (STA-1652, STA-1753)
 
-On the workflow's Runs view, `RefinedLanes` passes the existing detail records to
-`WorkflowTracker` without waiting for the app's lane query. `resolvedTrackerOf` supplies the
-rows in service order. The card groups consecutive `at` dates in the viewer's time zone, with
-an Undated group for null times. Run saved uses the matched run's `runSavedAt`. The round kind
-identifies a master. Each row uses its round status, safe stages and failure summary, the
-supplied phase, the existing plan route and the filtered tracker PR URL when present.
+On the workflow's Runs view, `RefinedLanes` passes the existing detail records (along with any
+loaded lane newest runs from lifted `useWorkflowLanes`) to `WorkflowTracker` without waiting
+for the app's lane query. `resolvedTrackerOf` supplies the rows in service order inside the
+unified **Master & rounds** card. The card groups consecutive `at` dates in the viewer's time
+zone, with an Undated group for null times. Run saved uses the matched run's `runSavedAt`.
+The round kind identifies a master. Each compact row shows its `RoundChip` status, time,
+`Run saved` when available, scoped failure summary via `reasonText`, and inline `Open` and
+`PR` links (omitting redundant `Phase` text and `RoundSteps`); master rows include `DrawnFrom`,
+any `plan_failed` note and `RetryBuild` inline without duplicating the latest master, while
+extra masters absent from `tracker` render as a featured fallback row (when the newest master
+overall is absent from `tracker`) and a folded earlier-masters list.
 
-An omitted tracker leaves the card absent. A supplied empty tracker shows No rounds to show.
-Hide off applies to the separate lane list. Shared viewers can read the tracker and open its links.
+An omitted tracker with no group leaves the card absent. A supplied empty tracker with no
+fallback master shows No rounds to show. Hide off applies to the separate lane list. Shared
+viewers can read the card and open its links.
 
-#### Choosing saved plans for a master (STA-1657)
+#### Choosing saved plans for a master (STA-1657, STA-1753)
 
 The workflow's replan action carries optional `round_ids` on its `runs` input of type
 `rounds`. `replanActionOf` projects these IDs independently of choices and button state.
 A supplied array gives checkboxes to the resolved tracker rows with matching IDs, in
-tracker order, when the current owner has the workflow's replan action and a group.
-A supplied empty array gives no checkboxes. When the field is omitted, the Master plan
-card offers its earlier picker from round history. The card also keeps its master
-links and Plan the master now action. Shared viewers and readers without start access
-receive no tracker picker.
+tracker order, when the current owner has the workflow's replan action and a group, placing
+`Plan the master now` and `Plan the master again from the ticked plans` side by side with one
+`MachineCost` line. A supplied empty array gives no checkboxes. When `round_ids` is omitted
+(or `tracker` is absent), the same action row offers the legacy `Plan the master again…`
+chooser from round history, constrained to `round_ids` (and disabled when empty) whenever
+`round_ids` is supplied. Shared viewers and readers without start access receive no picker
+or action buttons.
 
 The tracker keeps ticks in click order for the current viewer, workflow and displayed
 group. It clears ticks for plans that leave the offer. The button needs a tick and

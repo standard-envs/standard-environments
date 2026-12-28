@@ -158,7 +158,7 @@ function show(shape: Shape = {}) {
 }
 
 /** The card, once the records are on screen. */
-const card = () => screen.findByRole("region", { name: "Master plan" });
+const card = () => screen.findByRole("region", { name: "Master & rounds" });
 
 beforeEach(() => {
   installFakeEventSource();
@@ -181,15 +181,11 @@ it("lists each lane of the gathering group once, under its own state", async () 
     lanes: ["billing", "search", "emails", "imports", "mobile"].map((name) => lane(name)),
   });
   const shown = await card();
-  expect(shown).toHaveTextContent("Group 3, gathering");
-  expect(within(shown).getAllByRole("term").map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
-    ["Plan done", "billing"],
-    ["Planning", "search"],
-    ["Waiting for you", "emails Open its plan"],
-    ["Failed twice", "imports"],
-    ["Not in yet", "mobile"],
-  ]);
-  expect(within(shown).getByRole("link", { name: "Open its plan" })).toHaveAttribute("href", `/tasks/workflows/${WF}/rounds/r3`);
+  expect(shown).toHaveTextContent(
+    "Group 3 · plan done: billing · planning: search · waiting for review: emails (Open plan) · failed twice: imports · not in yet: mobile",
+  );
+  expect(shown).toHaveTextContent("Master of group 3 · waits on 3 lanes, then Plan the master now.");
+  expect(within(shown).getByRole("link", { name: "Open plan" })).toHaveAttribute("href", `/tasks/workflows/${WF}/rounds/r3`);
 });
 
 it("says who is left for the next master: the lanes still planning, waiting or not in", async () => {
@@ -202,12 +198,14 @@ it("says who is left for the next master: the lanes still planning, waiting or n
   expect(await card()).toHaveTextContent("Left for the next master: search, emails, mobile.");
 });
 
-it("keeps Plan the master now off with the service's reason, and draws it from no status", async () => {
+it("keeps Plan the master now off with the service's reason on tooltip for an empty group", async () => {
   show({ actions: buttons({ now: "No lane's plan is done yet" }), group: group({ missing: ["mobile"] }) });
   const shown = await card();
-  expect(within(shown).getByRole("button", { name: "Plan the master now" })).toBeDisabled();
-  expect(shown).toHaveTextContent("No lane's plan is done yet");
-  expect(shown).toHaveTextContent("Nothing is in yet. It takes each lane's next run.");
+  const planNow = within(shown).getByRole("button", { name: "Plan the master now" });
+  expect(planNow).toBeDisabled();
+  expect(planNow).toHaveAttribute("title", "No lane's plan is done yet");
+  expect(shown).not.toHaveTextContent("No lane's plan is done yet");
+  expect(shown).toHaveTextContent("Group 3 · gathering from each lane's next run");
 });
 
 it("sends the group number the page showed, and shows a refusal and reads again", async () => {
@@ -333,7 +331,7 @@ it("leaves a plan unticked when it comes back to the list", async () => {
 it("shows someone who may not act the group and no button or box", async () => {
   show({ actions: [], group: group({ done: [member("billing", "r1")] }) });
   const shown = await card();
-  expect(shown).toHaveTextContent("Plan done");
+  expect(shown).toHaveTextContent("plan done: billing");
   expect(within(shown).queryByRole("button")).toBeNull();
   expect(within(shown).queryByRole("checkbox")).toBeNull();
 });
@@ -341,7 +339,7 @@ it("shows someone who may not act the group and no button or box", async () => {
 it("draws no card for a workflow that never grouped a lane", async () => {
   show({ group: null, actions: [], lanes: [lane("billing", { grouping: "off" })] });
   expect(await screen.findByRole("listitem", { name: "billing lane" })).toBeInTheDocument();
-  expect(screen.queryByRole("region", { name: "Master plan" })).toBeNull();
+  expect(screen.queryByRole("region", { name: "Master & rounds" })).toBeNull();
 });
 
 it("names the plans it still holds from lanes that are now separate", async () => {
@@ -350,13 +348,13 @@ it("names the plans it still holds from lanes that are now separate", async () =
     lanes: [lane("billing", { grouping: "off" }), lane("docs", { grouping: "off" })],
   });
   const shown = await card();
-  expect(shown).toHaveTextContent("Holds finished plans from billing, docs, from when they were grouped.");
-  expect(shown).not.toHaveTextContent("No lane is grouped");
+  expect(shown).toHaveTextContent("holds earlier plans from billing, docs");
+  expect(shown).not.toHaveTextContent("no lane is grouped");
 });
 
 it("says no lane is grouped when nothing is held either", async () => {
   show({ lanes: [lane("billing", { grouping: "off" })] });
-  expect(await card()).toHaveTextContent("No lane is grouped. Each lane that is on plans and builds on its own.");
+  expect(await card()).toHaveTextContent("Group 3 · no lane is grouped");
 });
 
 it("says a failed master is not tried again, with no retry button", async () => {
@@ -392,7 +390,7 @@ it("says what each master drew from, and folds the earlier ones", async () => {
   const shown = await card();
   expect(shown).toHaveTextContent("Master of group 2");
   expect(shown).toHaveTextContent("Drawn from billing (run-0412) · An earlier master plan");
-  expect(within(shown).getAllByRole("link", { name: "Open the master plan" }).map((link) => link.getAttribute("href"))).toEqual([
+  expect(within(shown).getAllByRole("link", { name: "Open" }).map((link) => link.getAttribute("href"))).toEqual([
     `/tasks/workflows/${WF}/rounds/m2`,
     `/tasks/workflows/${WF}/rounds/m1`,
   ]);
@@ -436,13 +434,11 @@ it("names selected plans in order and lists missing lanes while a ticked master 
     rounds: [round("b-alpha", "alpha", 80), round("b-beta", "beta", 60)],
   });
   const shown = await card();
-  expect(within(shown).getAllByRole("term").map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
-    ["Not in yet", "alpha, beta"],
-  ]);
+  expect(shown).toHaveTextContent("Group 2 · not in yet: alpha, beta");
   expect(within(shown).getByRole("status")).toHaveTextContent(
     "Starting a master plan from 2 selected plans: beta, alpha…",
   );
-  expect(shown).not.toHaveTextContent("Nothing is in yet.");
+  expect(shown).not.toHaveTextContent("gathering from each lane's next run");
   expect(within(shown).getByRole("button", { name: "Plan the master now" })).toBeDisabled();
   const paths = vi.mocked(fetch).mock.calls.map(([input]) => new URL(String(input), "http://localhost").pathname);
   expect(paths.filter((path) => path.endsWith(`/refinement/workflows/${WF}`))).toHaveLength(1);
@@ -565,9 +561,7 @@ it("retains count-only status without leaking IDs for missing or incomplete pick
     const status = within(shown).getByRole("status");
     expect(status).toHaveTextContent(item.expected);
     for (const id of item.picked) expect(shown.textContent).not.toContain(id);
-    expect(within(shown).getAllByRole("term").map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
-      ["Not in yet", "alpha"],
-    ]);
+    expect(shown).toHaveTextContent("Group 2 · not in yet: alpha");
     cleanup();
   }
 });
@@ -584,9 +578,7 @@ it("shows selected plans and missing lanes to shared viewers without buttons, an
     "Starting a master plan from 2 selected plans: alpha, Master of group 1…",
   );
   expect(shared).not.toHaveTextContent("you ticked");
-  expect(within(shared).getAllByRole("term").map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
-    ["Not in yet", "alpha, beta"],
-  ]);
+  expect(shared).toHaveTextContent("Group 2 · not in yet: alpha, beta");
   expect(within(shared).queryByRole("button")).toBeNull();
   cleanup();
 
@@ -605,9 +597,7 @@ it("shows selected plans and missing lanes to shared viewers without buttons, an
   expect(within(noted).queryByRole("status")).toBeNull();
   expect(noted).toHaveTextContent("The master could not start.");
   expect(within(noted).getByRole("button", { name: "Try again" })).toBeEnabled();
-  expect(within(noted).getAllByRole("term").map((term) => [term.textContent, term.nextElementSibling?.textContent])).toEqual([
-    ["Not in yet", "alpha, beta"],
-  ]);
+  expect(noted).toHaveTextContent("Group 2 · not in yet: alpha, beta");
 });
 
 it("restores the unstarted empty message when a live refresh clears picked plans and keeps picker drafts separate", async () => {
@@ -620,7 +610,7 @@ it("restores the unstarted empty message when a live refresh clears picked plans
   expect(within(await card()).getByRole("status")).toHaveTextContent(
     "Starting a master plan from 2 selected plans: alpha, beta…",
   );
-  expect(within(await card()).getAllByRole("term").map((term) => term.textContent)).toEqual(["Not in yet"]);
+  expect(await card()).toHaveTextContent("Group 2 · not in yet: alpha, beta");
 
   made.body = doc({
     group: group({ number: 3, asked: false, picked: [], missing: ["alpha", "beta"] }),
@@ -631,14 +621,14 @@ it("restores the unstarted empty message when a live refresh clears picked plans
   await waitFor(() => expect(streamSubjects()).toContain(`refinement:${WF}`));
   act(() => emitChange([`refinement:${WF}`]));
   await waitFor(async () => expect(within(await card()).queryByRole("status")).toBeNull());
-  expect(await card()).toHaveTextContent("Group 3, gathering. Nothing is in yet. It takes each lane's next run.");
-  expect(within(await card()).queryByRole("term")).toBeNull();
+  expect(await card()).toHaveTextContent("Group 3 · gathering from each lane's next run");
+  expect(await card()).not.toHaveTextContent("not in yet");
 
   // Ticking a checkbox in the local chooser does not change the saved starting summary.
   await userEvent.click(within(await card()).getByRole("button", { name: "Plan the master again…" }));
   await userEvent.click(within(await card()).getAllByRole("checkbox")[0]);
   expect(within(await card()).queryByRole("status")).toBeNull();
-  expect(await card()).toHaveTextContent("Group 3, gathering. Nothing is in yet. It takes each lane's next run.");
+  expect(await card()).toHaveTextContent("Group 3 · gathering from each lane's next run");
 });
 
 it("shows unconfirmed PR wording on a master while keeping recorded PR labels", async () => {
@@ -658,10 +648,22 @@ it("shows unconfirmed PR wording on a master while keeping recorded PR labels", 
   });
   const shown = await card();
   expect(within(shown).getByText("PR status unconfirmed")).toHaveClass("text-accent");
-  expect(within(shown).getByText("Pull request status unconfirmed")).toHaveClass("text-accent");
+  expect(within(shown).queryByRole("list", { name: "Steps" })).toBeNull();
   expect(shown).not.toHaveTextContent(/Opening the PR|Pull request running/);
   await userEvent.click(within(shown).getByText("1 earlier master"));
   expect(within(shown).getByText("PR opened")).toHaveClass("text-ok");
   await userEvent.click(within(shown).getByRole("button", { name: "Plan the master again…" }));
   expect(shown).toHaveTextContent("It already has a pull request");
+});
+
+it("shows a read-only waiting status to shared readers when every lane is in and waits for manual start", async () => {
+  show({
+    actions: [],
+    group: group({ done: [member("billing", "r1")], waits_for_button: true }),
+    lanes: [lane("billing")],
+  });
+  const shown = await card();
+  expect(shown).toHaveTextContent("Master of group 3 · every lane is in, waiting to start.");
+  expect(shown).not.toHaveTextContent("press Plan the master now");
+  expect(within(shown).queryByRole("button")).toBeNull();
 });

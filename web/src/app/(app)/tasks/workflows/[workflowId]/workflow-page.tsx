@@ -13,7 +13,7 @@ import { WorkflowDownloadButton } from "@/components/workflow-download";
 import { hideable, HideOffLanes, isOn } from "@/components/workflow-lane-controls";
 import { WorkflowLaneRow } from "@/components/workflow-lane-row";
 import { WorkflowProxyLine } from "@/components/workflow-proxy-line";
-import { Failure, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
+import { Failure, useSwitchedOn, useWorkflowRecords, WorkflowRefinementLine } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { useFollowPlugins } from "@/data/plugin-cards-hooks";
 import type { WorkflowRecords } from "@/data/refinement-client";
@@ -23,12 +23,21 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { tasksSectionHref } from "../../tasks-sections";
-import { canonicalUuid, workflowHref, workflowLogHref, workflowSettingsHref } from "../workflow-addresses";
+import { canonicalUuid, workflowHref, workflowLogHref, workflowRefineHref, workflowSettingsHref } from "../workflow-addresses";
 import { CustomRefinements } from "./custom-refinements";
-import { MasterPlan } from "./master-plan";
 import { WorkflowEvents } from "./workflow-events";
 import { orderWorkflowLanes } from "./workflow-lane-order";
 import { WorkflowTracker } from "./workflow-tracker";
+
+/** Owner's header link to the custom refinement form when workflow refinement starts are switched on. */
+function StartRefinementLink({ workflowId }: { workflowId: string }) {
+  if (useSwitchedOn("workflow-refinement", true) !== true) return null;
+  return (
+    <Link className="button-secondary" href={workflowRefineHref(workflowId)}>
+      Start a refinement
+    </Link>
+  );
+}
 
 /** A page of one workflow: *children* once its folder is read, or why there is no page. */
 export function WorkflowFolder({ workflowId, requireRefinement = true, children }: {
@@ -108,9 +117,12 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                 {!log && owned ? (
                   <WorkflowDownloadButton folder={folder}>
                     {serviceOn ? (
-                      <Link className="button-secondary" href={workflowSettingsHref(id)}>
-                        Settings
-                      </Link>
+                      <>
+                        <StartRefinementLink workflowId={id} />
+                        <Link className="button-secondary" href={workflowSettingsHref(id)}>
+                          Settings
+                        </Link>
+                      </>
                     ) : null}
                   </WorkflowDownloadButton>
                 ) : null}
@@ -145,13 +157,10 @@ export function WorkflowPageView({ workflowId, log = false }: { workflowId: stri
                       groups={folder.groups}
                     />
                   ) : (
-                    <LaneList
+                    <UnrefinedLanes
                       workflowId={id}
                       userId={userId}
                       owned={owned}
-                      refinement={null}
-                      serviceOn={false}
-                      records={null}
                       groups={folder.groups}
                     />
                   )}
@@ -174,6 +183,7 @@ function RefinedLanes({ workflowId, userId, owned, refinement, groups }: {
   groups: readonly TraceGroup[];
 }) {
   const records = useWorkflowRecords(workflowId, userId);
+  const lanesQuery = useWorkflowLanes(workflowId, userId);
   const held = records.data;
   const retry = () => void records.refetch();
   return (
@@ -190,6 +200,8 @@ function RefinedLanes({ workflowId, userId, owned, refinement, groups }: {
           userId={userId}
           owned={owned}
           records={held}
+          runs={lanesQuery.data?.map((lane) => lane.newest) ?? []}
+          refinement={refinement}
         />
       ) : null}
       {/* Records the list card cached hold no runs or rounds, so no lane's full status is read from them. */}
@@ -200,9 +212,32 @@ function RefinedLanes({ workflowId, userId, owned, refinement, groups }: {
         refinement={refinement}
         serviceOn
         records={held?.runs && held.rounds ? held : null}
+        query={lanesQuery}
         groups={groups}
       />
     </>
+  );
+}
+
+/** Stored lanes when refinement is switched off, reading only the app's lane query. */
+function UnrefinedLanes({ workflowId, userId, owned, groups }: {
+  workflowId: string;
+  userId: string;
+  owned: boolean;
+  groups: readonly TraceGroup[];
+}) {
+  const query = useWorkflowLanes(workflowId, userId);
+  return (
+    <LaneList
+      workflowId={workflowId}
+      userId={userId}
+      owned={owned}
+      refinement={null}
+      serviceOn={false}
+      records={null}
+      query={query}
+      groups={groups}
+    />
   );
 }
 
@@ -214,6 +249,7 @@ function LaneList({
   refinement,
   serviceOn,
   records,
+  query,
   groups,
 }: {
   workflowId: string;
@@ -222,9 +258,9 @@ function LaneList({
   refinement: TraceFolderDetail["refinement"];
   serviceOn: boolean;
   records: WorkflowRecords | null;
+  query: ReturnType<typeof useWorkflowLanes>;
   groups: readonly TraceGroup[];
 }) {
-  const query = useWorkflowLanes(workflowId, userId);
   const retry = () => void query.refetch();
   if (!query.data) {
     return (
@@ -259,19 +295,6 @@ function LaneList({
     <>
       {query.isError ? (
         <Failure text="Could not refresh this workflow's lanes." onRetry={retry} />
-      ) : null}
-      {/* Review note: _with_run_names supplies known names for older sources, so MasterPlan needs only the newest run per lane. */}
-      {records?.workflow?.group ? (
-        <MasterPlan
-          workflowId={workflowId}
-          userId={userId}
-          workflow={records.workflow}
-          group={records.workflow.group}
-          lanes={records.lanes}
-          rounds={records.rounds ?? []}
-          runs={query.data.map((lane) => lane.newest)}
-          linked={Boolean(refinement?.repository)}
-        />
       ) : null}
       {hideOff || anyOff ? (
         <HideOffLanes workflowId={workflowId} userId={userId} hideOff={hideOff} />

@@ -569,11 +569,11 @@ it.each([
     const expectedOverrides = "Compact at: 75 · Planner helpers: 0 · Helper builders: 2 · Notes · Rules for this repo";
     const refusalText = "You don't have access to these refinement results.";
 
-    // 1. Initial 200: overrides, Stored: counts, Saved rounds tracker, and owner-only replan picker render.
+    // 1. Initial 200: overrides, Stored: counts, Master & rounds card, and owner-only replan picker render.
     const web200 = within(await screen.findByRole("listitem", { name: "web lane" }));
     expect(await web200.findByText(expectedOverrides)).toBeInTheDocument();
     expect(web200.getByText(/^Stored: 3 runs · newest /)).toBeInTheDocument();
-    const tracker200 = await screen.findByRole("region", { name: "Saved rounds" });
+    const tracker200 = await screen.findByRole("region", { name: "Master & rounds" });
     if (isOwner) {
       expect(within(tracker200).getByRole("button", { name: "Plan the master again from the ticked plans" })).toBeInTheDocument();
     } else {
@@ -582,7 +582,7 @@ it.each([
     expect(detailLog).toEqual([200]);
     await waitFor(() => expect(streamSubjects()).toContain(`refinement:${SHOP}`));
 
-    // 2. Detail 403 via live notice: overrides and Saved rounds disappear while stored runs stay visible.
+    // 2. Detail 403 via live notice: overrides and Master & rounds disappear while stored runs stay visible.
     detailStatus = 403;
     act(() => emitChange([`refinement:${SHOP}`]));
     const alert403 = (await screen.findByText(refusalText)).closest('[role="alert"]') as HTMLElement;
@@ -591,9 +591,9 @@ it.each([
     const web403 = within(screen.getByRole("listitem", { name: "web lane" }));
     expect(web403.queryByText(expectedOverrides)).toBeNull();
     expect(web403.getByText(/^3 runs · newest /)).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Saved rounds" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Master & rounds" })).toBeNull();
 
-    // 3. Detail 503 via the detail refusal alert's Retry button: overrides and Saved rounds stay masked.
+    // 3. Detail 503 via the detail refusal alert's Retry button: overrides and Master & rounds stay masked.
     detailStatus = 503;
     await userEvent.click(within(alert403).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(detailLog).toEqual([200, 403, 503]));
@@ -602,16 +602,16 @@ it.each([
     const web503 = within(screen.getByRole("listitem", { name: "web lane" }));
     expect(web503.queryByText(expectedOverrides)).toBeNull();
     expect(web503.getByText(/^3 runs · newest /)).toBeInTheDocument();
-    expect(screen.queryByRole("region", { name: "Saved rounds" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Master & rounds" })).toBeNull();
 
-    // 4. Detail 200 recovery via Retry: overrides, Stored:, and Saved rounds restore cleanly.
+    // 4. Detail 200 recovery via Retry: overrides, Stored:, and Master & rounds restore cleanly.
     detailStatus = 200;
     await userEvent.click(within(alert503).getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(detailLog).toEqual([200, 403, 503, 200]));
     const webRecovered = within(screen.getByRole("listitem", { name: "web lane" }));
     expect(await webRecovered.findByText(expectedOverrides)).toBeInTheDocument();
     expect(webRecovered.getByText(/^Stored: 3 runs · newest /)).toBeInTheDocument();
-    expect(await screen.findByRole("region", { name: "Saved rounds" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Master & rounds" })).toBeInTheDocument();
     expect(screen.queryByText(refusalText)).toBeNull();
   },
 );

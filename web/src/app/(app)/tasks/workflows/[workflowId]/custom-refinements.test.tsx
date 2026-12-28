@@ -334,3 +334,22 @@ it("shows unconfirmed PR wording for pr_opening and keeps recorded PR links", as
   expect(within(doneRow).getByText("PR opened")).toHaveClass("text-ok");
   expect(within(doneRow).getByRole("link", { name: "Pull request #42" })).toHaveAttribute("href", prUrl);
 });
+
+it("hides the Custom refinements card once loaded with no rows", async () => {
+  service({ [PATH]: listed([]) });
+  const { container } = renderCard();
+  expect(screen.getByRole("region", { name: "Custom refinements" })).toBeVisible();
+  expect(screen.getByText("Loading refinements…")).toBeVisible();
+  await vi.waitFor(() => expect(screen.queryByRole("region", { name: "Custom refinements" })).toBeNull());
+  expect(container).toBeEmptyDOMElement();
+});
+
+it("shows one shared MachineCost line even when multiple rows offer Try again", async () => {
+  const tryAgain = { id: "try_again", label: "Try again", enabled: true, why_not: null, input: [] };
+  service({ [PATH]: listed([record("a1", { actions: [tryAgain] }), record("a2", { actions: [tryAgain] })]) });
+  renderCard();
+
+  expect(await screen.findAllByRole("button", { name: "Try again" })).toHaveLength(2);
+  expect(screen.getAllByText(/Starting a refinement runs on a new machine/)).toHaveLength(1);
+  expect(screen.queryByRole("link", { name: "Start a refinement" })).toBeNull();
+});
