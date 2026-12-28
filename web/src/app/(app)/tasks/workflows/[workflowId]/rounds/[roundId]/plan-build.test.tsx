@@ -361,6 +361,6 @@ it("shows one shared cost line when both retry buttons are offered", async () =>
   expect(costLines[0]).toHaveTextContent(/only building runs a model/i);
   expect(within(costLines[0]).getByRole("link", { name: "key or sign-in" })).toHaveAttribute(
     "href",
-    "/settings?section=credentials",
+    "/settings",
   );
 });

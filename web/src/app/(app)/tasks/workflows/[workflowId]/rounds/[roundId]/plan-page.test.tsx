@@ -422,8 +422,8 @@ it("offers a comment on the whole plan and on every point with text of its own",
   app();
   renderPlan();
   await point("R1");
-  expect(screen.getByRole("button", { name: "Comment on the whole plan" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Comment on R2" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Comment on the whole plan" })).toHaveClass("text-accent");
+  expect(screen.getByRole("button", { name: "Comment on R2" })).toHaveClass("text-accent");
   expect(screen.queryByRole("button", { name: "Comment on Findings" })).not.toBeInTheDocument();
 });
 

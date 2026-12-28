@@ -175,7 +175,7 @@ export function PointComments({
         <button
           ref={button}
           type="button"
-          className="w-fit rounded px-1.5 py-0.5 text-[11.5px] font-medium text-muted transition-colors hover:bg-panel hover:text-ink"
+          className="w-fit rounded px-1.5 py-0.5 text-[11.5px] font-medium text-accent transition-colors hover:bg-panel"
           aria-label={`Comment on ${name}`}
           onClick={() => setOpen(true)}
         >

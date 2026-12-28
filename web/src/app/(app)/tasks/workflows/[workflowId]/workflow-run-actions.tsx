@@ -2,8 +2,9 @@
 
 import { useIsMutating, useMutation, useQueryClient, type MutationKey } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRef } from "react";
+import { type ReactNode, useRef } from "react";
 
+import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 import { MachineCost } from "@/components/machine-cost";
 import { refusalOf, useSwitchedOn } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -173,6 +174,19 @@ export function RetryBuild({ userId, workflowId, round }: {
     buildShown ? round.retryBuild?.note : null,
     prShown ? round.retryPullRequest?.note : null,
   ].filter((note): note is string => Boolean(note));
+  let costLine: ReactNode;
+  if (buildShown && prShown) {
+    costLine = (
+      <p className="text-[11px] text-muted">
+        Each retry runs on a new machine. Its time is charged to your balance; only building runs a model on your saved{" "}
+        <Link className="underline" href={settingsSectionHref("credentials")}>key or sign-in</Link>.
+      </p>
+    );
+  } else if (buildShown) {
+    costLine = <MachineCost what="Building" />;
+  } else {
+    costLine = <MachineCost what="Opening the pull request" model={false} />;
+  }
   return (
     <div className="space-y-1">
       {buildShown || prShown ? (
@@ -190,16 +204,7 @@ export function RetryBuild({ userId, workflowId, round }: {
             ) : null}
             {notes.map((note) => <span key={note} className="text-[11px] text-muted">{note}</span>)}
           </div>
-          {buildShown && prShown ? (
-            <p className="text-[11px] text-muted">
-              Each retry runs on a new machine. Its time is charged to your balance; only building runs a model on your saved{" "}
-              <Link className="underline" href="/settings?section=credentials">key or sign-in</Link>.
-            </p>
-          ) : buildShown ? (
-            <MachineCost what="Building" />
-          ) : (
-            <MachineCost what="Opening the pull request" model={false} />
-          )}
+          {costLine}
         </>
       ) : null}
       {buildRetry.isError ? <Refused error={buildRetry.error} on="round" /> : null}

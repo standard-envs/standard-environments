@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { counted, Failure, UNAVAILABLE, useSwitchedOn } from "@/components/workflow-refinement";
@@ -212,6 +212,12 @@ function RoundDetails({
   );
 }
 
+/** Clears Saved Markdown state when a readable version disappears or changes scope. */
+function MarkdownScopeGuard({ scopeKey, onLeave }: { scopeKey: string; onLeave: (key: string) => void }) {
+  useEffect(() => () => onLeave(scopeKey), [onLeave, scopeKey]);
+  return null;
+}
+
 /** A round's plan, or what stands in its place while there is none. */
 function Plan({ place, data, owned }: { place: CommentPlace; data: RoundPlan; owned: boolean }) {
   const newest = data.versions.at(-1);
@@ -251,11 +257,10 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
   if (latest && data.commentAction) mode = data.commentAction.enabled ? "write" : "closed";
   const unsent = data.comments.filter((comment) => comment.state === "draft");
   const currentMarkdownKey = shown.text === null ? null : `${place.roundId} ${shown.version} ${owned}`;
-  // Clear open preview state immediately when the text disappears or scope changes.
-  if (markdownOpenKey !== null && markdownOpenKey !== currentMarkdownKey) {
-    setMarkdownOpenKey(null);
-  }
   const markdownOpen = currentMarkdownKey !== null && markdownOpenKey === currentMarkdownKey;
+  const resetMarkdown = useCallback((closedKey: string) => {
+    setMarkdownOpenKey((current) => (current === closedKey ? null : current));
+  }, []);
   const markdownBytes = shown.text !== null ? new TextEncoder().encode(shown.text).length : 0;
 
   const controls = (
@@ -320,6 +325,9 @@ function Versions({ place, data, owned, newest }: { place: CommentPlace; data: R
 
   return (
     <>
+      {currentMarkdownKey !== null ? (
+        <MarkdownScopeGuard key={currentMarkdownKey} scopeKey={currentMarkdownKey} onLeave={resetMarkdown} />
+      ) : null}
       <RoundDetails data={data} hasVersions reportIndex={index} />
       <PlanGroup workflowId={place.workflowId} round={data} />
       {AT_PLANNING.has(data.status) ? <p className="text-[12.5px] text-muted">Being revised.</p> : null}
