@@ -456,7 +456,7 @@ describe("TasksSurface sidebar and category views", () => {
 
     // Agent traces no longer renders under My benchmarks.
     const benchmarksView = renderPage({ section: "benchmarks" });
-    await waitFor(() => expect(screen.queryByRole("region", { name: "Agent traces" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Workflows list" })).not.toBeInTheDocument());
     benchmarksView.unmount();
 
     const user = userEvent.setup();
@@ -464,7 +464,7 @@ describe("TasksSurface sidebar and category views", () => {
     const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
     expect(within(nav).getByRole("link", { name: "Workflows" })).toHaveAttribute("aria-current", "page");
     const workflowsSection = screen.getByRole("region", { name: "Workflows" });
-    const tracesSection = await within(workflowsSection).findByRole("region", { name: "Agent traces" });
+    const tracesSection = await within(workflowsSection).findByRole("region", { name: "Workflows list" });
     expect(await within(tracesSection).findByRole("listitem", { name: "Workflow traces" })).toBeVisible();
     expect(launch.mock.calls.map(([, plugin]) => plugin)).not.toContain("trace-to-skill");
 

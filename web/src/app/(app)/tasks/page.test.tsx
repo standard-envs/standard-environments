@@ -123,7 +123,7 @@ describe("TasksPage", () => {
 
     renderPage({ section: "workflows" });
 
-    const section = await screen.findByRole("region", { name: "Agent traces" });
+    const section = await screen.findByRole("region", { name: "Workflows list" });
     expect(await within(section).findByRole("listitem", { name: "Refactors" })).toBeInTheDocument();
   });
 

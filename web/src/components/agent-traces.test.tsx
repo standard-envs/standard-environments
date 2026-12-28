@@ -150,7 +150,7 @@ it.each([404, 503])("keeps the section and offers a retry when the folder list r
 
   renderSection();
 
-  const section = await screen.findByRole("region", { name: "Agent traces" });
+  const section = await screen.findByRole("region", { name: "Workflows list" });
   const alert = await within(section).findByRole("alert");
   expect(alert).toHaveTextContent("Could not load your workflows.");
   expect(within(alert).getByRole("button", { name: "Retry" })).toHaveClass("button-secondary");
@@ -261,7 +261,7 @@ it("says so when the caller has no trace folders", async () => {
 
   renderSection();
 
-  const section = await screen.findByRole("region", { name: "Agent traces" });
+  const section = await screen.findByRole("region", { name: "Workflows list" });
   expect(await within(section).findByText("No workflows yet.")).toBeInTheDocument();
 });
 
@@ -301,7 +301,7 @@ it("shows the upload drop zone with button-styled pickers and the privacy notice
 
   renderSection();
 
-  const section = await screen.findByRole("region", { name: "Agent traces" });
+  const section = await screen.findByRole("region", { name: "Workflows list" });
   const dropZone = await within(section).findByRole("region", { name: "Upload traces" });
   expect(within(dropZone).getByText("Masking catches known secret shapes, not every secret or personal detail.")).toHaveClass("text-warn");
   expect(within(dropZone).getByRole("button", { name: "Choose trace files" })).toHaveClass("button-secondary");
@@ -314,7 +314,7 @@ it("hides the upload drop zone while the first folder read fails", async () => {
 
   renderSection();
 
-  const section = await screen.findByRole("region", { name: "Agent traces" });
+  const section = await screen.findByRole("region", { name: "Workflows list" });
   await within(section).findByRole("alert");
   expect(within(section).queryByRole("region", { name: "Upload traces" })).toBeNull();
 });
