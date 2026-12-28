@@ -2379,9 +2379,15 @@ refinement as one zip (STA-1772 skips covered `live/` raw step batches):
   current `last_batch`. Open runs, missing or unreadable `run.json`, `without_atif` sessions,
   sessions whose `last_batch` moved past `batches`, and batches numbered past `batches` keep
   their `live/` files.
+- **GCS trace reads (STA-1786).** The listing supplies each trace file's size and generation.
+  A trace ZIP member up to 2 MiB takes one media GET. A larger member takes 1 MiB ranges
+  through the listed size, with a shorter last range when needed. Each request checks the
+  listed generation. The ZIP writer consumes the reads in listing order and starts up to
+  four chunks ahead. Closing the response cancels queued reads and waits for started ones.
 - **Whole or broken off.** A missing file, an uploaded trace that isn't its stored size, an unsafe
-  name, or a service tar that stops before its end raises, and the server cuts the connection. So
-  the web client (`fetchWorkflowArchive`) reads the zip to its end in memory before it saves it.
+  name, a GCS trace that changed generation or does not match the listed length, or a service tar
+  that stops before its end raises, and the server cuts the connection. The web client
+  (`fetchWorkflowArchive`) reads the zip to its end in memory before it saves it.
 - **The service first.** The app opens the service's tar before it answers, so a service that
   cannot be reached is a 503 and no zip. After a 404 the app asks the service for the workflow,
   and only an answer that it holds none counts as nothing to include. A copy of the app with no

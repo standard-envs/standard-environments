@@ -8,7 +8,7 @@
 # and are deleted by that writer before its call returns, DERIVED a read-only copy
 # of one CAS object, extracted under GE_DATA_DIR and served until a newer digest
 # replaces it; Cloud SQL names the version and the CAS holds it, so losing the copy
-# loses nothing.
+# loses nothing, STREAM a bounded in-memory read for one control-plane response.
 # An entry nothing uses fails the test; `get_bytes` is never allowed outside the
 # test fixtures.
 
@@ -26,6 +26,13 @@ function = "GcsStorage._download_to"
 names = ["download_to_filename"]
 host = "SCRATCH"
 reason = "on the control plane, the API's catalog search load (extract_dir) and the guide seed's duplicate put_file download an archive or verification copy to a tempfile.mkstemp file under TMPDIR=/run/ge and unlink it in a finally; execution hosts also materialise blobs here, and the catalog target the archive extracts into is the separate DERIVED copy"
+
+[[allow]]
+module = "packages/ge-core/src/ge_core/gcp_batch/objects.py"
+function = "GcsNamedObjectStore.read_object_chunk"
+names = ["download_as_bytes"]
+host = "STREAM"
+reason = "one generation-conditional read for the API's workflow ZIP: at most 2 MiB for a small object or 1 MiB for a range"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/plugin_exec.py"

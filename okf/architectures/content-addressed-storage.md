@@ -8,6 +8,8 @@ covers:
   - "packages/ge-core/src/ge_core/google_http.py"
   - "packages/ge-core/src/ge_core/gcs_locations.py"
   - "packages/ge-core/src/ge_core/config.py"
+  - "packages/ge-core/tests/control_plane_allowlist.toml"
+  - "packages/ge-core/tests/test_control_plane_stores_nothing.py"
 tags:
   - architecture
   - cas
@@ -335,6 +337,8 @@ SN-U14 removed `get_bytes` from the port (adapters keep it for tests), and a sta
 guard, `packages/ge-core/tests/test_control_plane_stores_nothing.py` with its
 `control_plane_allowlist.toml`, fails on the next control-plane whole read, temp tree or
 data-dir path that does not name its host and reason.
+The `STREAM` entry covers the [workflow ZIP](trace-data.md#downloading-a-workflow-sta-1417)
+reader's bounded in-memory GCS requests for one response.
 
 For a linked CLI proxy, and to try a workflow's private database, the API creates one
 private socket directory under `GE_DATA_DIR`. The ephemeral Tailscale node holds its state in memory.

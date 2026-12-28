@@ -20,11 +20,20 @@ from typing import IO, Any, Protocol, cast, runtime_checkable
 from uuid import uuid4
 
 import google.auth
-from google.api_core.exceptions import NotFound, PreconditionFailed
+from google.api_core.exceptions import (
+    NotFound,
+    PreconditionFailed,
+    RequestRangeNotSatisfiable,
+)
 from google.auth import downscoped
 
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
-from ge_core.storage_stream import run_blocking
+from ge_core.storage_stream import (
+    SMALL_OBJECT_BYTES,
+    STREAM_CHUNK_BYTES,
+    CorruptObject,
+    run_blocking,
+)
 
 
 class NamedObjectMissing(FileNotFoundError):
@@ -103,6 +112,34 @@ class WorkflowSaveStore(NamedObjectStore, Protocol):
         self, name: str, data: bytes, expected: str | None
     ) -> bool:
         """Write *name* only when its version matches *expected* (None = absent)."""
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class ListedNamedObject:
+    """An object's live generation and stored length when it was listed."""
+
+    name: str
+    size: int
+    generation: int
+
+    def chunk_offsets(self) -> range:
+        """Where to start each media read, including a GET for an empty object."""
+        if self.size <= SMALL_OBJECT_BYTES:
+            return range(1)
+        return range(0, self.size, STREAM_CHUNK_BYTES)
+
+
+@runtime_checkable
+class ListedNamedObjectStore(Protocol):
+    """A named store that can read the generation returned in its listing."""
+
+    async def list_objects(self, prefix: str) -> list[ListedNamedObject]:
+        """Return the listed objects in name order."""
+        ...
+
+    def read_object_chunk(self, entry: ListedNamedObject, start: int) -> bytes:
+        """Fetch and verify one of the listed object's chunks."""
         ...
 
 
@@ -504,6 +541,46 @@ class GcsNamedObjectStore:
             raise NamedObjectMissing(name)
         reader: IO[bytes] = blob.open("rb")
         return reader
+
+    async def list_objects(self, prefix: str) -> list[ListedNamedObject]:
+        """Keep the size and generation of each listed object."""
+
+        def listed() -> list[ListedNamedObject]:
+            """Read the prefix off the event loop and keep name order."""
+            blobs = self._client.list_blobs(self._bucket, prefix=prefix)
+            return sorted(
+                (
+                    ListedNamedObject(blob.name, int(blob.size), int(blob.generation))
+                    for blob in blobs
+                ),
+                key=lambda entry: entry.name,
+            )
+
+        return await run_blocking(listed)
+
+    def read_object_chunk(self, entry: ListedNamedObject, start: int) -> bytes:
+        """Read one whole small object or an inclusive range of a larger one."""
+        blob = self._bucket.blob(entry.name)
+        expected = entry.size
+        bounds: dict[str, int] = {}
+        if entry.size > SMALL_OBJECT_BYTES:
+            expected = min(STREAM_CHUNK_BYTES, entry.size - start)
+            bounds = {"start": start, "end": start + expected - 1}
+        try:
+            # Workflow batches are create-only. If the saver replaces its ATIF or
+            # run.json, the archive must break off at the listed generation.
+            data: bytes = blob.download_as_bytes(
+                raw_download=True, if_generation_match=entry.generation, **bounds
+            )
+        except NotFound as exc:
+            raise NamedObjectMissing(entry.name) from exc
+        except (PreconditionFailed, RequestRangeNotSatisfiable) as exc:
+            raise CorruptObject(
+                f"listed GCS generation unavailable: {entry.name}"
+            ) from exc
+        if len(data) != expected:
+            raise CorruptObject(f"listed GCS object size changed: {entry.name}")
+        return data
 
     def open_write(
         self, name: str, *, content_type: str = "text/plain", atomic: bool = False
