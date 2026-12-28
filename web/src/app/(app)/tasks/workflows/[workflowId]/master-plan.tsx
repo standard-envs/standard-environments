@@ -216,6 +216,8 @@ export function MasterStatus({ owned, workflow, group, lanes, rounds, named }: {
         </p>
       );
     } else if (!group.waitsForButton && workflow.masterDue) {
+      // Review finding (automatic-start fallback when !masterDue) shown invalid: master_due is computed
+      // synchronously with group, and cleared only under only_a_click (with group.note), where no wake runs.
       statusLine = <p className="text-[11px] text-muted">Master of group {group.number} · every lane is in, starting shortly.</p>;
     }
   } else if (started) {
