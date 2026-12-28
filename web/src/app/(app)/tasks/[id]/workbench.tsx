@@ -68,7 +68,7 @@ import { useMarkContent } from "@/lib/page-reads";
 import { useRestoreFocus } from "@/lib/modal-focus";
 import { displayModelName } from "@/lib/self-hosted";
 import type { TaskSection } from "@/lib/task-links";
-import { isTeamRun, TEAM_HARNESS } from "@/lib/team-run";
+import { isTeamRun, mayRunStartSh } from "@/lib/team-run";
 import { cn } from "@/lib/utils";
 import { ModuleHost } from "@/modules/host";
 import { STAGE_TONE, STATUS_TONE, stageTone } from "@/app/(app)/runs/stage-tone";
@@ -770,7 +770,7 @@ export function Workbench({
               taskId={task.id}
               contributorId={task.contributorId}
               devUserId={identity.userId}
-              team={task.tags?.includes(TEAM_HARNESS)}
+              team={mayRunStartSh(task.tags)}
               start={startTask}
               disabled={runBlocked}
               refusal={taskRunRefusal ?? run.unavailableReason}

@@ -3,6 +3,14 @@
 /** The harness whose run is a team: no one model ran it, and each seat keeps its own steps. */
 export const TEAM_HARNESS = "team-harness";
 
+/** The tag of a version with no team whose own start.sh starts its agent. */
+const PACKAGE_TAG = "start-sh";
+
+/** Whether a version's own start.sh may be what launches it, so its setup has to be read. */
+export function mayRunStartSh(tags?: readonly string[] | null) {
+  return Boolean(tags?.includes(TEAM_HARNESS) || tags?.includes(PACKAGE_TAG));
+}
+
 /** A launcher can store seats under another name, and a regrade can keep the harness without seats. */
 export function isTeamRun(agent?: string, trial?: { agent_name: string; team_members: readonly unknown[] }) {
   return agent === TEAM_HARNESS || trial?.agent_name === TEAM_HARNESS || Boolean(trial?.team_members.length);

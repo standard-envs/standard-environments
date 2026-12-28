@@ -9,7 +9,7 @@ import type { RunLaunchRequest } from "@/data/run-setup";
 import { startShBody } from "@/data/start-env-client";
 import { startEnvQuery } from "@/data/start-env-query";
 import { wireLineup } from "@/data/team-plans-client";
-import { TEAM_HARNESS } from "@/lib/team-run";
+import { mayRunStartSh, TEAM_HARNESS } from "@/lib/team-run";
 import { StartShSetup } from "./start-sh-setup";
 import { TeamSetup } from "./team-planner";
 
@@ -18,13 +18,13 @@ type Version = ComponentProps<typeof TeamSetup>["tasks"][number] & {
 };
 type Shared = { devUserId: string; onLaunchingChange?: (launching: boolean) => void };
 
-/** A benchmark selection's setup: each team package the person added runs its own start.sh, the rest launch as before. */
+/** A benchmark selection's setup: each package the person added runs its own start.sh, the rest launch as before. */
 export function BenchmarkTeamSetup({ tasks, source, children, ...shared }: {
   tasks: readonly Version[]; children: ReactNode;
   /** Absent for a prompt comparison, whose arms share one launch, so no package runs by its script there. */
   source?: BenchmarkSource;
 } & Shared) {
-  const own = source ? tasks.filter((task) => task.tags?.includes(TEAM_HARNESS) && task.contributorId === shared.devUserId) : [];
+  const own = source ? tasks.filter((task) => mayRunStartSh(task.tags) && task.contributorId === shared.devUserId) : [];
   const reads = useQueries({ queries: own.map(({ id }) => startEnvQuery(id, shared.devUserId)) });
   const packages = own.filter((_, index) => reads[index].data || reads[index].isError);
   const reading = reads.some((read) => read.isPending);
@@ -37,7 +37,7 @@ export function BenchmarkTeamSetup({ tasks, source, children, ...shared }: {
         `TeamSetup` never mounts it, so a package and a team started here each launch alone. */}
     {teams || (!packages.length && !reading) ? <TeamSetup tasks={rest} source={source} {...shared}>{children}</TeamSetup>
       : rest.length > 0 && packages.length > 0 && <p className="p-3 text-xs text-warn">
-        Only the {packages.length} team tasks are included. Select ordinary tasks separately to run them.
+        Only the {packages.length} tasks above are included. Select ordinary tasks separately to run them.
       </p>}
   </>;
 }

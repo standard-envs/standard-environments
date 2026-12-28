@@ -184,6 +184,8 @@ LAUNCHER = "team/launcher"
 Launcher = Literal["agent", "team", "package"]
 #: The `[metadata.ge]` key; a version without it runs as what it holds says.
 LAUNCHER_KEY = "launcher"
+#: The tag of a version with no team whose `start.sh` starts its agent.
+PACKAGE_TAG = "start-sh"
 #: The heading of the start sheet's line on a `start.sh`.
 LAUNCHER_HEADING = "Launcher"
 

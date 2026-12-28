@@ -738,6 +738,21 @@ def test_team_launcher_tag_comes_from_frozen_roster(tmp_path: Path) -> None:
     assert "team-harness" in parse_bundle(root).tags
 
 
+@pytest.mark.parametrize("script", [True, False])
+def test_a_package_with_no_team_is_tagged_by_the_launcher_it_names(
+    tmp_path: Path, script: bool
+) -> None:
+    """Its benchmark page then offers its script; naming one it lacks tags nothing."""
+    root = write_bundle(tmp_path / "solo", name="owner/solo")
+    if script:
+        (root / "team/launcher").mkdir(parents=True)
+        (root / "team/launcher/start.sh").write_text("#!/bin/sh\n")
+    assert "start-sh" not in parse_bundle(root).tags
+    with (root / "task.toml").open("a") as stream:
+        stream.write('\n[metadata.ge]\nlauncher = "package"\n')
+    assert ("start-sh" in parse_bundle(root).tags) is script
+
+
 async def test_existing_team_version_refresh_preserves_other_tags(monkeypatch) -> None:
     """Refresh labels after acquiring locks and add the marker only once."""
     from uuid import uuid4

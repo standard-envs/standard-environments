@@ -83,7 +83,9 @@ that already names `start_sh` is unchanged, whatever the key says. Run again and
 the launch they were given. Campaigns and comparisons take no team. A group that mixes `package` tasks with others is
 refused, naming the tasks to launch apart. The pages have no option to switch: they show the
 `start.sh` form when `GET /tasks/{id}/start-env` answers, which it does only for `package`.
-The contributor rule stands, and anyone else gets its reason. `se task team-run` follows the
+A benchmark page
+reads that answer only for versions tagged `team-harness`, or `start-sh`, which indexing gives a
+`package` version with no team (`bundles.py`). The contributor rule stands, and anyone else gets its reason. `se task team-run` follows the
 same rule.
 
 ### The site fills what it already knows (2026-12-28, STA-1736)

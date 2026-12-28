@@ -91,7 +91,13 @@ from ge_cli_core.harbor.task_instruction import (
     has_required_instruction,
 )
 from ge_cli_core.human_review import ReviewSettings, validate_human_review_metadata
-from ge_cli_core.repo_manifest import LAUNCHER, authored_package_task, package_version
+from ge_cli_core.repo_manifest import (
+    LAUNCHER,
+    PACKAGE_TAG,
+    authored_package_task,
+    package_version,
+    task_launcher,
+)
 from ge_cli_core.secret_scan import task_toml_refusal
 from ge_cli_core.team import TEAM_HARNESS, linked_path, plugin_sources
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -480,6 +486,10 @@ def parse_bundle(
     tags = _string_list(metadata.get("tags"), task_table.get("keywords"))
     if runtime.has_team:
         tags = [*tags, TEAM_HARNESS]
+    elif (root / LAUNCHER / "start.sh").is_file() and (
+        task_launcher(raw, holds_start_sh=True) == "package"
+    ):
+        tags = [*tags, PACKAGE_TAG]
     launcher_inputs = metadata.get("launcher_inputs")
     if launcher_inputs is not None and not (
         isinstance(root, ManifestPath)
