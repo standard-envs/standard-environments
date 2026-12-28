@@ -102,14 +102,21 @@ function CredentialModels({ props, harness, credentials }: {
     const listing = route ? currentListing(route, read?.data) : read?.data;
     const full = listing && (!listing.freshness || listing.freshness === "fresh");
     const unavailable = read?.isError || listing?.freshness === "unavailable";
-    const models = unavailable ? [] : full ? listed(listing.items)
-      : catalog?.freshness === "unavailable" ? [] : listed(catalog?.models ?? [], catalog?.choices);
+    let models: Model[];
+    if (unavailable) models = [];
+    else if (full) models = listed(listing.items);
+    else if (catalog?.freshness === "unavailable") models = [];
+    else models = listed(catalog?.models ?? [], catalog?.choices);
     const more = credential.provider === "openrouter" && Boolean(!catalog || catalog.truncated || !models.length);
     const complete = !unavailable && Boolean(full || (catalog?.freshness === "fresh" && !catalog.truncated));
     return { credential, models, more, complete };
   });
   /** Put the active account first, then sign-ins and proxies before API keys. */
-  const order = ({ credential }: Group) => credential.credential_id === props.active ? 0 : credential.kind === "api_key" ? 2 : 1;
+  const order = ({ credential }: Group) => {
+    if (credential.credential_id === props.active) return 0;
+    if (credential.kind === "api_key") return 2;
+    return 1;
+  };
   groups.sort((a, b) => order(a) - order(b));
   return <Picker props={props} groups={groups} failed={rowErrors.has(harness) || reads.some((read) => read.isError)} />;
 }
@@ -144,7 +151,12 @@ function RouterGroup({ userId, group, render }: { userId: string; group: Group; 
     queryFn: ({ pageParam, signal }) => fetchOpenRouterModelSearch({ q: query, offset: pageParam }, signal),
     getNextPageParam: (last) => last.offset + last.limit < last.total ? last.offset + last.limit : undefined,
   });
-  const models = pages.data ? listed(pages.data.pages.flatMap((page) => page.items)) : query ? [] : group.models;
+  let models: Model[] = [];
+  if (pages.data) models = listed(pages.data.pages.flatMap((page) => page.items));
+  else if (!query) models = group.models;
+  let label = "Show more";
+  if (pages.isFetching) label = "Searching…";
+  else if (pages.isError) label = "Retry search";
   return (
     <>
       {models.map(render)}
@@ -158,7 +170,7 @@ function RouterGroup({ userId, group, render }: { userId: string; group: Group; 
             else setExpanded(true);
           }}
         >
-          {pages.isFetching ? "Searching…" : pages.isError ? "Retry search" : "Show more"}
+          {label}
         </button>
       ) : null}
     </>
