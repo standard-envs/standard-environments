@@ -55768,9 +55768,6 @@
               }
             },
             "description": "Successful Response"
-          },
-          "404": {
-            "description": "Workflow not found"
           }
         },
         "summary": "Whether the refinement service is configured",
