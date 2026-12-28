@@ -46,7 +46,7 @@ def _selects_live_dotenv(markexpr: str) -> bool:
         )
 
     try:
-        # pytest's private API: 9.2 returns the names too, so recheck this on a pytest bump.
+        # pytest's private API: 9.2 returns the names too. Recheck on a pytest bump.
         tree, _ = expression(Scanner(markexpr))
         return positive_live(tree)
     except SyntaxError as exc:
