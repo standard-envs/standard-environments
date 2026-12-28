@@ -91,6 +91,16 @@ it("does not mark a mismatched run as a confirmed success", () => {
   expect(within(row).getByRole("img", { name: "Working" })).toHaveTextContent("●");
 });
 
+it("does not call an unpublished selected round done", () => {
+  const doc = detail();
+  doc.lanes![0].status = "done";
+  doc.rounds![0].status = "not_published";
+  const row = mount(doc);
+  expect(within(row).getByRole("img", { name: "Waiting" })).toHaveTextContent("○");
+  expect(within(row).getByText("Not published")).toBeVisible();
+  expect(within(row).queryByText("Done")).toBeNull();
+});
+
 /** Mount the shared row with the same workflow projection as the page. */
 function mount(doc: RefinementDocument, app: WorkflowLane | null = lane, linked = false) {
   const { Wrapper } = liveWrapper();

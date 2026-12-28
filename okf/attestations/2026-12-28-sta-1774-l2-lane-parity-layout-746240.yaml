@@ -19,3 +19,10 @@
   status: pass
   method: "Read the changed status, lane display and inventory sections against refinement.py, refinement-availability.tsx, workflow-page.tsx, workflow-lane-row.tsx and web/rest-inventory.json; unrelated sections were not rechecked."
   details: "Document service availability, counted lane hiding, status marks and the new REST inventory row."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1774"
+  at: "2026-12-28T18:37:11.227671Z"
+  kind: reread
+  status: pass
+  method: "Read the changed unpublished-round sentence against runActivity and the hideStatus prop in workflow-lane-row.tsx and workflow-lane-controls.tsx; unrelated sections were not rechecked."
+  details: "Document the selected unpublished round suppressing the broader lane status chip."

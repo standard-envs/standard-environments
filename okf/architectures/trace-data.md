@@ -1014,7 +1014,8 @@ any service-only lane when refinement is set, and uploaded `TraceGroupRow`s at t
 rendered while lanes load or fail). When shown, the owner's checkbox counts lanes `hideable`
 would remove, with a generic label when that count is zero; the same predicate filters the list. A lane's
 mark and legend distinguish done, work, failure and waiting, off or unknown. Confirmed round
-marks use the selected matching run; the text retains the service's finer status. The workflow
+marks use the selected matching run; the text retains the service's finer status. A matching
+`not_published` round suppresses the broader lane status chip, which can say Done. The workflow
 overview, lane, settings, plan, custom refine, eval and
 both run pages use `canonicalUuid` (`workflow-addresses.ts`) on the workflow route UUID before building cache
 keys and live subjects (STA-1728). Both run pages also apply it to the run UUID. The helper preserves

@@ -215,6 +215,7 @@ export function WorkflowLaneRow({
             trailing={deleteMenu ? <span className="[&>span>button]:h-8">{deleteMenu}</span> : null}
             marker={marker}
             details={details}
+            hideStatus={activity?.status === "not_published"}
             compact
             disabled={deleting}
           />

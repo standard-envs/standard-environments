@@ -75,7 +75,7 @@ function doing(records: WorkflowRecords, lane: string, loaded: readonly Pick<Wor
 }
 
 /** A lane's heading: its name, status and counts, and for the owner its grouping and On switch. */
-export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra, trailing, marker, details, compact = false, disabled = false }: {
+export function LaneHeading({ workflowId, userId, name, runs, records, owned, linked, title, runningLabel, extra, trailing, marker, details, hideStatus = false, compact = false, disabled = false }: {
   workflowId: string;
   userId: string;
   name: string;
@@ -96,6 +96,8 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
   /** Level 2's status mark and separate metadata lines. */
   marker?: ReactNode;
   details?: ReactNode;
+  /** Omit the broad lane chip when a selected round gives a more precise state. */
+  hideStatus?: boolean;
   compact?: boolean;
   /** Disable the lane's grouping and On switch while its owner deletes it. */
   disabled?: boolean;
@@ -152,7 +154,7 @@ export function LaneHeading({ workflowId, userId, name, runs, records, owned, li
             {marker}
             {title ?? <h4 className="font-mono text-[10.5px] text-muted">{name}</h4>}
             {runningLabel ? <Chip tone="accent">{runningLabel}</Chip> : null}
-            {label ? <Chip tone={tone}>{label}</Chip> : null}
+            {label && !hideStatus ? <Chip tone={tone}>{label}</Chip> : null}
           </div>
           {record ? (
             <span className={compact ? "block text-xs leading-snug text-muted" : "font-mono text-[10.5px] text-faint"}>
