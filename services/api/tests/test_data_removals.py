@@ -408,6 +408,20 @@ async def test_open_lane_removal_helpers_ignore_completed_and_other_workflows() 
     assert world.wakes == 2
 
 
+async def test_date_lane_removal_uses_literal_partial_index_predicate() -> None:
+    """ON CONFLICT index_where must emit literal SQL so Postgres matches the index."""
+    executed: list[Any] = []
+
+    class _Recorder:
+        async def execute(self, stmt: Any) -> None:
+            executed.append(stmt)
+
+    await date_lane_removal(_Recorder(), "ann", WORKFLOW, "mac")  # type: ignore[arg-type]
+    sql = str(executed[0].compile(dialect=postgresql.dialect()))
+    assert "ON CONFLICT (owner_id, workflow_id, lane) " in sql
+    assert "WHERE scope = 'lane' AND removed_at IS NULL DO NOTHING" in sql
+
+
 async def test_an_account_opened_again_is_left_alone(world: World) -> None:
     """An operator can take a deletion back, and its date must not outlive it."""
     row = world.removal(workflow_id=None, name=None, remove_at=NOW)

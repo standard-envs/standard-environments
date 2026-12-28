@@ -498,6 +498,9 @@ async def delete_workflow_lane(
         if not had_app_rows and service_has_lane is None:
             raise TraceServiceUnavailable
         if had_app_rows or service_has_lane:
+            # Review, shown invalid: per-owner lane-removal and worker concurrency caps
+            # are omitted without a measured incident (CLAUDE.md Code rules 12 & 14;
+            # see ge_worker/data_removals.py _waiting).
             await date_lane_removal(session, owner_id, workflow_id, cleaned)
             await notify_refinement(session, workflow_id, rounds=affected_rounds)
     for run in runs:

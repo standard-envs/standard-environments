@@ -69,9 +69,7 @@ async def date_lane_removal(
                 DataRemoval.workflow_id,
                 DataRemoval.lane,
             ],
-            index_where=sa.and_(
-                DataRemoval.scope == "lane", DataRemoval.removed_at.is_(None)
-            ),
+            index_where=sa.text("scope = 'lane' AND removed_at IS NULL"),
         )
     )
     await wake(session)

@@ -845,6 +845,8 @@ async def _owner_press(
 
         # No lock is held over the call: a switch, setting or mark sets one value, and
         # the service's reservation keeps Refine and Retry to one job.
+        # Review, shown invalid: signed claims expire in 5m vs LAST_TOKEN's 1h wait
+        # before /removals/remove, and admit_job holds FOR SHARE + lane_deleting.
         await session.commit()
         claim = OwnedWorkflows(principal.user_id, (workflow_id,))
         if round_id is not None and deleting:

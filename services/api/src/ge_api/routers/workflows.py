@@ -592,6 +592,9 @@ async def delete_workflow_lane(
         if owned is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found")
         try:
+            # Review, shown invalid: reading service state before inserting a removal
+            # prevents unbounded rows on nonexistent lanes; a concurrent create on one
+            # linearizes after delete, matching delete_trace_folder.
             document = await refinement.read(
                 principal.user_id,
                 OwnedWorkflows(principal.user_id, (workflow_id,)),
