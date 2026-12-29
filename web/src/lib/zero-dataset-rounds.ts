@@ -83,8 +83,10 @@ export function selectZeroIncompleteRow<R extends Row>(rows: readonly R[], query
   return { row, index, incompleteOffset: clamped ? index : requested, missingOffset, missingLimit, wanted: row?.missingOrdinals ? row.missingOrdinals.slice(missingOffset, missingOffset + missingLimit) : EMPTY_ORDINALS };
 }
 
-/** Describe observed rounds before filtering. Only REST also knows the task flags. */
+/** Describe observed rounds before filtering. */
 function observedWorkflows(rows: CompetitorRow[]): NonNullable<Workflows> {
+  // datasets.rounds carries row facets. REST also reads public task flags and can
+  // report multi_step before any round has a counted step score.
   const { roles, labels, steps, kinds } = extractWorkflowFacets(rows);
   const { single = 0, team = 0, unresolved = 0 } = kinds;
   const modes: NonNullable<Workflows>["modes"] = [];
