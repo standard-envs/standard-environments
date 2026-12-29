@@ -1589,9 +1589,18 @@ class LocalHarborRunner:
                 "kwargs": entry["kwargs"],
                 "env": {**env, **entry["env"]},
             }
+        runtime_roster = {
+            **roles.roster,
+            "members": [
+                {k: v for k, v in m.items() if k != "labels"}
+                for m in roles.roster["members"]
+            ],
+        }
         self._write_private_file(
             secrets_dir / TEAM_SEATS_FILE,
-            json.dumps({"team": _without_nulls(roles.roster), "seats": seats}).encode(),
+            json.dumps(
+                {"team": _without_nulls(runtime_roster), "seats": seats}
+            ).encode(),
         )
 
     def _write_team_gateway_file(

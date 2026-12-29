@@ -28813,6 +28813,13 @@
             "title": "Is Scripted",
             "type": "boolean"
           },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "object"
+          },
           "model": {
             "anyOf": [
               {
@@ -33942,6 +33949,13 @@
             "title": "Harnesses",
             "type": "array"
           },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "object"
+          },
           "model": {
             "anyOf": [
               {
@@ -37499,6 +37513,13 @@
               }
             ],
             "title": "Cost Usd"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "object"
           },
           "lifecycle_status": {
             "enum": [

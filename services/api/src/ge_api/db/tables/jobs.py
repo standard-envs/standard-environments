@@ -210,6 +210,7 @@ class JobTeamSeat(Base):
         sa.CheckConstraint(
             "jsonb_typeof(options) = 'object'", name="options_is_object"
         ),
+        sa.CheckConstraint("jsonb_typeof(labels) = 'object'", name="labels_is_object"),
     )
 
     job_id: Mapped[UUID] = mapped_column(
@@ -219,6 +220,9 @@ class JobTeamSeat(Base):
     )
     seat_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     role: Mapped[str | None] = mapped_column(sa.Text)
+    labels: Mapped[dict[str, str]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=sa.text("'{}'::jsonb")
+    )
     cli: Mapped[str] = mapped_column(sa.Text, nullable=False)
     model: Mapped[str | None] = mapped_column(sa.Text)
     reasoning: Mapped[str | None] = mapped_column(sa.Text)

@@ -55,6 +55,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, cast
 from uuid import UUID
 
@@ -242,7 +243,7 @@ from ge_cli_core.harbor.safe_read import (
 from ge_cli_core.models.model_shapes import SELF_HOSTED_MODEL_PREFIX
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.scrubber import scrub_structure
-from ge_cli_core.team import TEAM_HARNESS
+from ge_cli_core.team import TEAM_HARNESS, normalize_member_labels
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import (
     DIGEST_FILES,
@@ -4028,6 +4029,7 @@ def _planned_team_seats(
             cli=row.cli,
             model=row.model,
             reasoning=row.reasoning,
+            labels=MappingProxyType(normalize_member_labels(row.labels)),
         )
         for row in rows
     }
@@ -4291,6 +4293,18 @@ def _scrub_optional_text(value: str | None, scrub: Callable[[str], str]) -> str 
     return scrub(value) if value is not None else None
 
 
+def _scrub_labels(
+    labels: Mapping[str, str], scrub: Callable[[str], str]
+) -> dict[str, str]:
+    """Scrub each label key and value, dropping entries emptied by redaction."""
+    cleaned: dict[str, str] = {}
+    for raw_key, raw_value in normalize_member_labels(labels).items():
+        key, value = scrub(raw_key).strip(), scrub(raw_value).strip()
+        if key and value:
+            cleaned[key] = value
+    return cleaned
+
+
 def _scrub_team_member_rows(
     trial_id: UUID,
     members: Sequence[TeamMemberEvidence],
@@ -4319,6 +4333,7 @@ def _scrub_team_member_rows(
                 "trial_id": trial_id,
                 "seat_name": safe_seat,
                 "role": _scrub_optional_text(member.role, scrub),
+                "labels": _scrub_labels(member.labels, scrub),
                 "planned_cli": _scrub_optional_text(member.planned_cli, scrub),
                 "planned_model": _scrub_optional_text(member.planned_model, scrub),
                 "planned_reasoning": _scrub_optional_text(

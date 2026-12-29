@@ -560,3 +560,18 @@ async def test_an_operators_team_still_needs_its_operator(tmp_path: Path) -> Non
     roles = TeamRolePayload.model_validate({**data, "contract_digest": DIGEST})
     with pytest.raises(UnsafeModelRoute, match="requires an operator"):
         await _runner(tmp_path).submit(_spec(roles))
+
+
+def test_plain_team_strips_labels_from_team_seats_file(tmp_path: Path) -> None:
+    """Strip member labels from `TEAM_SEATS_FILE` for `team-harness` compatibility."""
+    roles = _roles(_seats())
+    assert roles.roster is not None
+    labeled_members = [
+        {**member, "labels": {"rung": "HIGH"}} for member in roles.roster["members"]
+    ]
+    labeled_roles = roles.model_copy(
+        update={"roster": {**roles.roster, "members": labeled_members}}
+    )
+    _, payload = _written(_runner(tmp_path), _spec(labeled_roles))
+    assert payload["team"]["members"]
+    assert all("labels" not in member for member in payload["team"]["members"])

@@ -6,8 +6,9 @@ import hashlib
 import json
 import os
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Literal
 
 from ge_cli_core.harbor.safe_read import (
@@ -16,7 +17,13 @@ from ge_cli_core.harbor.safe_read import (
     open_confined_bytes,
 )
 from ge_cli_core.task_layout import STEPS_DIR, is_step_name
-from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS, used_reasoning, workflow
+from ge_cli_core.team import (
+    SEAT_PATH,
+    TEAM_HARNESS,
+    normalize_member_labels,
+    used_reasoning,
+    workflow,
+)
 from ge_core.harbor.harness_releases import bare_version
 from ge_core.harbor.trajectory_metrics import metric_number, trajectory_metrics
 from ge_core.task_tree import ManifestPath, TaskPath
@@ -50,6 +57,7 @@ class PlannedSeatSpec:
     cli: str | None = None
     model: str | None = None
     reasoning: str | None = None
+    labels: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +85,7 @@ class TeamMemberEvidence:
     cost_usd: float | None = None
     unpriced_requests: int | None = None
     trace_digest: str | None = None
+    labels: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +156,10 @@ def planned_roster(
         # The name holds the level as written, also one the command has no place for.
         named = _text(member.get("reasoning")) or ""
         model = model and model.replace("{reasoning}", named)
-        plan[name] = PlannedSeatSpec(_text(member.get("role")), cli, model, effort)
+        labels = MappingProxyType(normalize_member_labels(member.get("labels")))
+        plan[name] = PlannedSeatSpec(
+            _text(member.get("role")), cli, model, effort, labels
+        )
     return plan
 
 
@@ -507,6 +519,9 @@ def _merge_member(rows: Sequence[TeamMemberEvidence]) -> TeamMemberEvidence:
         return next((value for value in reversed(values) if value is not None), None)
 
     assigned = {row.assigned for row in rows}
+    merged_labels: dict[str, str] = {}
+    for row in rows:
+        merged_labels.update(normalize_member_labels(row.labels))
     return TeamMemberEvidence(
         rows[0].seat_name,
         last("role"),
@@ -529,6 +544,7 @@ def _merge_member(rows: Sequence[TeamMemberEvidence]) -> TeamMemberEvidence:
         _total(rows, "cost_usd"),
         _int32(_total(rows, "unpriced_requests")),
         last("trace_digest"),
+        MappingProxyType(merged_labels),
     )
 
 
@@ -733,6 +749,13 @@ def _parse_agent_folder(
         # The CLI's own word, then what its launcher passed on. A log needs its trace,
         # which names the CLI that the log is read by.
         said = LEVEL_SEPARATOR.join(logged.get(trajs[seat].parent, ())) if t else None
+        labels = MappingProxyType(
+            {
+                **normalize_member_labels(res.get("labels")),
+                **normalize_member_labels(life.get("labels")),
+                **normalize_member_labels(plan.labels),
+            }
+        )
         members.append(
             TeamMemberEvidence(
                 seat,
@@ -754,6 +777,7 @@ def _parse_agent_folder(
                 cost,
                 unpriced,
                 tf.get("digest"),
+                labels,
             )
         )
     total_usage = _parse_usage(usage_doc.get("total"))
@@ -820,6 +844,7 @@ def merge_team_member_evidence(
         if (seat := _text(raw_name)) is None:
             continue
         cur = by_seat.get(seat)
+        planned_labels = normalize_member_labels(spec.labels)
         by_seat[seat] = (
             TeamMemberEvidence(
                 seat,
@@ -830,6 +855,7 @@ def merge_team_member_evidence(
                 lifecycle_status="unassigned",
                 assigned=False,
                 assignment_count=0,
+                labels=MappingProxyType(planned_labels),
             )
             if cur is None
             else replace(
@@ -838,6 +864,9 @@ def merge_team_member_evidence(
                 planned_cli=spec.cli or cur.planned_cli,
                 planned_model=spec.model or cur.planned_model,
                 planned_reasoning=spec.reasoning or cur.planned_reasoning,
+                labels=MappingProxyType(
+                    {**normalize_member_labels(cur.labels), **planned_labels}
+                ),
             )
         )
     return tuple(by_seat[name] for name in sorted(by_seat))

@@ -1,0 +1,111 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:51.588480Z"
+  kind: reread
+  status: pass
+  method: "Read updated lines in adr-0063-team-evaluations.md, team-harness.md, and run-outcome-classification.md against team_contract.py, team_evidence.py, local_runner.py, results.py, schemas.py, and 20261229_team_member_labels.py"
+  details: "Documented open member labels map on [[metadata.team.members]], seat tables, ingest merge/scrub, and TEAM_SEATS_FILE stripping (STA-1836)"
+- note: "okf/architectures/team-harness.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:51.588480Z"
+  kind: reread
+  status: pass
+  method: "Read updated lines in adr-0063-team-evaluations.md, team-harness.md, and run-outcome-classification.md against team_contract.py, team_evidence.py, local_runner.py, results.py, schemas.py, and 20261229_team_member_labels.py"
+  details: "Documented open member labels map on [[metadata.team.members]], seat tables, ingest merge/scrub, and TEAM_SEATS_FILE stripping (STA-1836)"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:51.588480Z"
+  kind: reread
+  status: pass
+  method: "Read updated lines in adr-0063-team-evaluations.md, team-harness.md, and run-outcome-classification.md against team_contract.py, team_evidence.py, local_runner.py, results.py, schemas.py, and 20261229_team_member_labels.py"
+  details: "Documented open member labels map on [[metadata.team.members]], seat tables, ingest merge/scrub, and TEAM_SEATS_FILE stripping (STA-1836)"
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/architectures/run-submission.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/architectures/task-qa.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"
+- note: "okf/schemas/agent-roster.md"
+  by: "agent3/sta-1836-member-labels"
+  at: "2026-12-29T02:33:53.182783Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 15 dependency-only impacted notes with rg for labels, seat table names, FrozenSeat, TrialTeamMemberRead, RunGroupSeatRead, and TeamSeat; none describes member labels or changed contract semantics, full note bodies not re-read"

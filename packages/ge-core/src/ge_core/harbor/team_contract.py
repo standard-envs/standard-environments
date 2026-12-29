@@ -22,6 +22,7 @@ from ge_cli_core.team import (
     Experiment,
     LineupPlan,
     canonical_team_bytes,
+    normalize_member_labels,
     team_digest,
 )
 from ge_core.models.common import Digest
@@ -61,9 +62,27 @@ class FrozenSeat(_Frozen):
     command: str | None = Field(default=None, repr=False)
     start: Literal["now", "on_message"] = "now"
     role: str | None = None
+    labels: Mapping[str, str] = Field(default_factory=lambda: MappingProxyType({}))
     seat: str | None = None
     prompt: str | None = Field(default=None, repr=False)
     plugins: tuple[str, ...] = ()
+
+    @field_validator("labels", mode="before")
+    @classmethod
+    def _validate_labels(cls, value: object) -> dict[str, str]:
+        """Validate flat non-empty string labels before Pydantic typing."""
+        return normalize_member_labels(value, strict=True)
+
+    @field_validator("labels", mode="after")
+    @classmethod
+    def _freeze_labels(cls, value: Mapping[str, str]) -> Mapping[str, str]:
+        """Freeze label mapping contents as well as model attributes."""
+        return MappingProxyType(dict(value))
+
+    @field_serializer("labels")
+    def _serialize_labels(self, value: Mapping[str, str]) -> dict[str, str]:
+        """Return a detached dictionary for JSON encoding."""
+        return dict(value)
 
 
 class _Member(FrozenSeat):

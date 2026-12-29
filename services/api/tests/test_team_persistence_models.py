@@ -33,6 +33,7 @@ _GRADE_STATUSES = frozenset({"complete", "incomplete", "withheld", "errored"})
 _BINDING_MIGRATION = _MIGRATION.with_name("20261222_job_seat_binding.py")
 _OWNER_PAID_MIGRATION = _MIGRATION.with_name("20261223_owner_paid_team_seats.py")
 _EFFORTS_MIGRATION = _MIGRATION.with_name("20261225_team_member_efforts.py")
+_LABELS_MIGRATION = _MIGRATION.with_name("20261229_team_member_labels.py")
 _BINDING_CHECK = "ck_job_seat_credentials_binding_is_object"
 
 
@@ -160,6 +161,7 @@ def test_new_team_persistence_columns_and_check_constraints() -> None:
         "target_ordinal",
         "seat_name",
         "role",
+        "labels",
         "cli",
         "model",
         "reasoning",
@@ -181,6 +183,7 @@ def test_new_team_persistence_columns_and_check_constraints() -> None:
     assert "ck_run_group_team_target_seats_cli_nonempty" in target_seat_checks
     assert "ck_run_group_team_target_seats_gateway_supported" in target_seat_checks
     assert "ck_run_group_team_target_seats_options_is_object" in target_seat_checks
+    assert "ck_run_group_team_target_seats_labels_is_object" in target_seat_checks
 
     assert set(_table(JobTeamLineup).columns.keys()) == {
         "job_id",
@@ -202,6 +205,7 @@ def test_new_team_persistence_columns_and_check_constraints() -> None:
         "job_id",
         "seat_name",
         "role",
+        "labels",
         "cli",
         "model",
         "reasoning",
@@ -215,6 +219,7 @@ def test_new_team_persistence_columns_and_check_constraints() -> None:
     assert "ck_job_team_seats_seat_name_nonempty" in job_seat_checks
     assert "ck_job_team_seats_cli_nonempty" in job_seat_checks
     assert "ck_job_team_seats_options_is_object" in job_seat_checks
+    assert "ck_job_team_seats_labels_is_object" in job_seat_checks
 
     assert set(_table(JobSeatCredential).columns.keys()) == {
         "job_id",
@@ -230,6 +235,7 @@ def test_new_team_persistence_columns_and_check_constraints() -> None:
         "trial_id",
         "seat_name",
         "role",
+        "labels",
         "planned_cli",
         "planned_model",
         "planned_reasoning",
@@ -252,6 +258,7 @@ def test_new_team_persistence_columns_and_check_constraints() -> None:
     }
     member_checks = _check_map(TrialTeamMember)
     assert PG_DIGEST_REGEX in member_checks["ck_trial_team_members_trace_digest_format"]
+    assert "ck_trial_team_members_labels_is_object" in member_checks
     lifecycle_sql = member_checks["ck_trial_team_members_lifecycle_status_known"]
     found_statuses = set(re.findall(r"'([a-z_]+)'", lifecycle_sql))
     assert found_statuses == _LIFECYCLE_STATUSES
@@ -420,6 +427,26 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
             lambda table, col: scratch.tables[table].append_column(col),
         )
         _load_migration(_EFFORTS_MIGRATION).upgrade()
+    # Member labels arrived in STA-1836 across all three seat tables.
+    with monkeypatch.context() as labels_op:
+        labels_ctx = MagicMock()
+        labels_ctx.autocommit_block.side_effect = _autocommit
+        labels_op.setattr(alembic.op, "get_context", lambda: labels_ctx)
+        labels_op.setattr(alembic.op, "execute", lambda _statement: None)
+        labels_op.setattr(
+            alembic.op,
+            "add_column",
+            lambda table, col, **_kw: scratch.tables[table].append_column(col),
+        )
+        labels_op.setattr(
+            alembic.op,
+            "create_check_constraint",
+            lambda name, table, cond, **_kw: scratch.tables[table].append_constraint(
+                sa.CheckConstraint(cond, name=sa.sql.elements.conv(str(name)))
+            ),
+        )
+        _load_migration(_LABELS_MIGRATION).upgrade()
+    autocommit_calls.pop()
     assert created_tables == [
         "run_group_team_target_seats",
         "job_team_lineups",
@@ -626,3 +653,86 @@ def test_a_seat_with_no_saved_key_can_be_stored(
     loosened = set(changed)
     module.downgrade()
     assert changed == dict.fromkeys(loosened, False)
+
+
+def test_the_labels_migration_matches_the_orm_and_validates_without_locking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Labels DDL matches ORM on all three seat tables and validates after commit."""
+    from ge_api.db.tables import JobTeamSeat, RunGroupTeamTargetSeat, TrialTeamMember
+
+    models = {
+        "run_group_team_target_seats": RunGroupTeamTargetSeat,
+        "job_team_seats": JobTeamSeat,
+        "trial_team_members": TrialTeamMember,
+    }
+    module = _load_migration(_LABELS_MIGRATION)
+    steps: list[tuple[Any, ...]] = []
+
+    @contextmanager
+    def autocommit() -> Any:
+        """Record transaction boundary before VALIDATE CONSTRAINT."""
+        steps.append(("commit", None))
+        yield
+
+    def add_column(table: str, column: sa.Column[Any], **options: Any) -> None:
+        """Compare the added labels column with the ORM definition."""
+        orm = _table(models[table]).columns[column.name]
+        assert options == {"if_not_exists": True}
+        assert column.nullable is orm.nullable is False
+        assert isinstance(column.type, type(orm.type))
+        steps.append(("add", table, column.name))
+
+    def add_check(name: str, table: str, condition: str, **options: Any) -> None:
+        """Compare the NOT VALID labels CHECK constraint with the ORM."""
+        assert options == {"postgresql_not_valid": True}
+        assert condition == _check_map(models[table])[name]
+        steps.append(("check", table, name))
+
+    context = MagicMock()
+    context.autocommit_block.side_effect = autocommit
+    for name, value in {
+        "add_column": add_column,
+        "create_check_constraint": add_check,
+        "f": lambda name: name,
+        "get_context": lambda: context,
+        "execute": lambda sql: steps.append(("sql", sql)),
+        "drop_constraint": lambda name, table, **_: steps.append(
+            ("drop_ck", table, name)
+        ),
+        "drop_column": lambda table, name: steps.append(("drop_col", table, name)),
+    }.items():
+        monkeypatch.setattr(alembic.op, name, value)
+
+    module.upgrade()
+    expected_upgrade: list[tuple[Any, ...]] = [("sql", "SET LOCAL lock_timeout = '2s'")]
+    for table in models:
+        ck = f"ck_{table}_labels_is_object"
+        expected_upgrade.extend(
+            [
+                ("add", table, "labels"),
+                ("sql", f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {ck}"),
+                ("check", table, ck),
+            ]
+        )
+    expected_upgrade.append(("commit", None))
+    for table in models:
+        ck = f"ck_{table}_labels_is_object"
+        expected_upgrade.append(
+            ("sql", f"ALTER TABLE {table} VALIDATE CONSTRAINT {ck}")
+        )
+    assert steps == expected_upgrade
+
+    steps.clear()
+    module.downgrade()
+    expected_downgrade: list[tuple[Any, ...]] = [
+        ("sql", "SET LOCAL lock_timeout = '2s'")
+    ]
+    for table in reversed(tuple(models)):
+        expected_downgrade.extend(
+            [
+                ("drop_ck", table, f"ck_{table}_labels_is_object"),
+                ("drop_col", table, "labels"),
+            ]
+        )
+    assert steps == expected_downgrade

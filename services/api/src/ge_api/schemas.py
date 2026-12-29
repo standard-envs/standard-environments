@@ -97,7 +97,13 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_cli_core.scrubber import without_stray_whitespace
 from ge_cli_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
-from ge_cli_core.team import TEAM_HARNESS, LineupChoices, SeatOverride, SeatTarget
+from ge_cli_core.team import (
+    TEAM_HARNESS,
+    LineupChoices,
+    SeatOverride,
+    SeatTarget,
+    normalize_member_labels,
+)
 from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import EFFORT_OPTION, GATEWAY_OPTION_PROVIDERS
@@ -2085,12 +2091,19 @@ class RunGroupSeatRead(BaseModel):
 
     seat_name: str
     role: str | None = None
+    labels: dict[str, str] = Field(default_factory=dict)
     cli: str
     model: str | None = None
     reasoning: str | None = None
     harness_version: str | None = None
     gateway: str | None = None
     is_scripted: bool = False
+
+    @field_validator("labels", mode="before")
+    @classmethod
+    def _default_labels(cls, value: object) -> dict[str, str]:
+        """Coerce unset ORM defaults to an empty label map."""
+        return normalize_member_labels(value)
 
 
 class RunGroupTargetRead(BaseModel):
@@ -3818,6 +3831,7 @@ class TrialTeamMemberRead(ORMModel):
 
     seat_name: str
     role: str | None = None
+    labels: dict[str, str] = Field(default_factory=dict)
     planned_cli: str | None = None
     planned_model: str | None = None
     planned_reasoning: str | None = None
@@ -3839,6 +3853,12 @@ class TrialTeamMemberRead(ORMModel):
     cost_usd: float | None = None
     unpriced_requests: int | None = None
     trace_digest: str | None = None
+
+    @field_validator("labels", mode="before")
+    @classmethod
+    def _default_labels(cls, value: object) -> dict[str, str]:
+        """Coerce unset ORM defaults to an empty label map."""
+        return normalize_member_labels(value)
 
 
 class TrialDetail(TrialRead):

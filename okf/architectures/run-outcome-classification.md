@@ -3101,9 +3101,9 @@ took a step, called a model or left a trace, and a failed start with none of tho
 trace names in `agent.extra`, else each level its CLI's own session log states (`effort_log_fields`, read at ingestion from
 the seat's folder when it has a trace), else its `lifecycle.json` record's, else its `result.json` record's, under `reasoning`,
 `effort` or `reasoning_effort` (STA-1591). Several levels are stored as `high, low`. An imported run's logs are not read
-(`task_history._team_evidence`). Its planned role, harness, model and effort come from the job's frozen `job_team_seats`,
+(`task_history._team_evidence`). Its planned role, labels, harness, model and effort come from the job's frozen `job_team_seats`,
 else from the roster of the one stored version the job ran (`planned_roster`), as
-[ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md) says for a `start.sh` run and [ADR-0076](../adrs/adr-0076-private-job-history.md) for an imported one. That plan is the job's own, so ingest stores it on every lane even when the
+[ADR-0098](../adrs/adr-0098-launch-from-a-packages-start-sh.md) says for a `start.sh` run and [ADR-0076](../adrs/adr-0076-private-job-history.md) for an imported one; planned `labels` keys override observed seat `labels` while observed-only keys are kept and scrubbed before persisting to `trial_team_members.labels`, without altering `evaluation_config` digests (STA-1836). That plan is the job's own, so ingest stores it on every lane even when the
 run's files are not read as evidence, as after a cancel: such a seat is `"unknown"` with nothing recorded beside its plan, and
 a later record of the run replaces it (`recorded_agent`, `services/trial_policy.py`). `NEVER_WORKED` holds the two states
 of a seat that made no model call, `"unassigned"` and `"startup_failed"`. The authored-run state

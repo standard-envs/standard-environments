@@ -1382,3 +1382,134 @@ def test_a_failed_start_reads_assigned_when_the_run_shows_it_had_work(
         assigned,
         count,
     )
+
+
+def test_team_evidence_preserves_member_labels_without_changing_lineup_digest(
+    tmp_path: Path,
+) -> None:
+    """Propagate planned and observed labels without changing lineup digest."""
+    from ge_cli_core.team import Experiment, LineupPlan, preview, workflow
+
+    labeled_toml = b"""
+[[metadata.team.members]]
+name = "lead"
+cli = "claude"
+model = "claude-opus-5-6"
+role = "orchestrator"
+labels = { rung = "HIGH", tier = "lead" }
+
+[[metadata.team.members]]
+name = "builder"
+cli = "codex"
+model = "gpt-6-luna"
+role = "builder"
+labels = { rung = "MEDIUM" }
+"""
+    plain_toml = b"""
+[[metadata.team.members]]
+name = "lead"
+cli = "claude"
+model = "claude-opus-5-6"
+role = "orchestrator"
+
+[[metadata.team.members]]
+name = "builder"
+cli = "codex"
+model = "gpt-6-luna"
+role = "builder"
+"""
+    [(labeled_digest, _)] = list(
+        LineupPlan(workflow(labeled_toml), Experiment()).targets()
+    )
+    [(plain_digest, _)] = list(LineupPlan(workflow(plain_toml), Experiment()).targets())
+    assert labeled_digest == plain_digest
+
+    preview_doc = json.loads("".join(preview(labeled_toml, b"rounds = 1\n")))
+    assert preview_doc["targets"][0]["members"][0]["labels"] == {
+        "rung": "HIGH",
+        "tier": "lead",
+    }
+    plain_doc = json.loads("".join(preview(plain_toml, b"rounds = 1\n")))
+    assert "labels" not in plain_doc["targets"][0]["members"][0]
+
+    roster = planned_roster(labeled_toml)
+    assert roster["lead"].labels == {"rung": "HIGH", "tier": "lead"}
+    assert roster["builder"].labels == {"rung": "MEDIUM"}
+
+    # Planned keys win over lifecycle/result labels; observed-only keys are kept.
+    hub = tmp_path / "agent" / "hub"
+    _write_json(
+        hub / "lifecycle.json",
+        {
+            "seats": {
+                "lead": {
+                    "status": "completed",
+                    "labels": {"rung": "LOW", "from_life": "yes", "bad": 123},
+                }
+            }
+        },
+    )
+    payload = {
+        "agent_result": {
+            "metadata": {
+                "team": {
+                    "seats": {
+                        "lead": {"labels": {"from_res": "ok", "from_life": "older"}},
+                        "guest": {
+                            "cli": "codex",
+                            "labels": {"rung": "LOW", " ": "skip"},
+                        },
+                    }
+                }
+            }
+        }
+    }
+    parsed = parse_team_evidence(tmp_path, payload, planned_seats=roster)
+    by_seat = {m.seat_name: m for m in parsed.members}
+    assert dict(by_seat["lead"].labels) == {
+        "rung": "HIGH",
+        "tier": "lead",
+        "from_life": "yes",
+        "from_res": "ok",
+    }
+    assert dict(by_seat["builder"].labels) == {"rung": "MEDIUM"}
+    assert dict(by_seat["guest"].labels) == {"rung": "LOW"}
+
+    # Multi-step merge preserves planned labels and accumulates step-observed keys.
+    step_root = tmp_path / "stepped"
+    _write_json(
+        step_root / "steps" / "s1" / "agent" / "hub" / "lifecycle.json",
+        {"seats": {"lead": {"status": "completed", "labels": {"phase": "one"}}}},
+    )
+    _write_json(
+        step_root / "steps" / "s2" / "agent" / "hub" / "lifecycle.json",
+        {"seats": {"lead": {"status": "completed", "labels": {"phase": "two"}}}},
+    )
+    stepped = {
+        m.seat_name: m
+        for m in parse_team_evidence(
+            step_root,
+            {"step_results": [{"step_name": "s1"}, {"step_name": "s2"}]},
+            planned_seats=roster,
+        ).members
+    }
+    assert dict(stepped["lead"].labels) == {
+        "rung": "HIGH",
+        "tier": "lead",
+        "phase": "two",
+    }
+
+    # merge_team_member_evidence carries planned labels onto unassigned/observed seats.
+    merged = {
+        m.seat_name: m
+        for m in merge_team_member_evidence(
+            (TeamMemberEvidence("lead", labels={"rung": "WRONG", "extra": "kept"}),),
+            planned_seats=roster,
+        )
+    }
+    assert dict(merged["lead"].labels) == {
+        "rung": "HIGH",
+        "tier": "lead",
+        "extra": "kept",
+    }
+    assert dict(merged["builder"].labels) == {"rung": "MEDIUM"}
