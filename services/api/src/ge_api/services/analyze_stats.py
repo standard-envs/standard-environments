@@ -1502,13 +1502,18 @@ async def _keep_page(
 
         rows = [*page.items, *page.incomplete]
         if isinstance(session, _AsyncSession):
+            previous = page.workflows
             await enrich_benchmark_rows(session, rows)
-            page.workflows = None
-            await attach_workflows(
-                session,
-                page,
-                task_ids=[UUID(str(task)) for task in tasks],
-            )
+            if previous is None:
+                await attach_workflows(
+                    session,
+                    page,
+                    task_ids=[UUID(str(task)) for task in tasks],
+                )
+            else:
+                from ge_api.services.leaderboard_workflows import workflow_descriptor
+
+                page.workflows = workflow_descriptor((), rows, base=previous)
         else:
             for stored_page_row in rows:
                 if stored_page_row.competitor_kind is None:
@@ -4268,7 +4273,12 @@ async def rebuild_dataset(
             if pair is not None and published is not None:
                 await pair(writer)
 
-        return Computed(partial(_lock_dataset, dataset_id=dataset_id), store, fresh)
+        async def lock(writer: AsyncSession) -> None:
+            """Take the groups lock first, as a group save does, then the board lock."""
+            await dataset_groups.lock_dataset_groups(writer, dataset_id)
+            await _lock_dataset(writer, dataset_id)
+
+        return Computed(lock, store, fresh)
 
     # Review finding (STA-254 pre-push, totals first delay the header for no reader)
     # does not hold: STA-155's boards read these rows, so they commit first, and the

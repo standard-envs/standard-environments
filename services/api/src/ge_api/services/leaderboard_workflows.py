@@ -94,7 +94,9 @@ def _row_mapping(row: Any) -> Mapping[str, Any]:
 
 
 def workflow_descriptor(
-    tasks: Iterable[Any] = (), rows: Iterable[Any] = ()
+    tasks: Iterable[Any] = (),
+    rows: Iterable[Any] = (),
+    base: LeaderboardWorkflowsRead | None = None,
 ) -> LeaderboardWorkflowsRead:
     """Derive the descriptor from indexed task flags and stored row facets."""
     flags = [_flag_of(task) for task in tasks]
@@ -104,14 +106,15 @@ def workflow_descriptor(
     counts = {
         kind: int(kinds.get(kind, 0)) for kind in ("single", "team", "unresolved")
     }
+    base_modes = base.modes if base is not None else ()
     team_tasks = any("team-harness" in flag.tags for flag in flags)
     multi_tasks = any(
         "multi-step" in flag.tags or flag.has_explicit_steps is True for flag in flags
     )
     single_tasks = any("team-harness" not in flag.tags for flag in flags)
-    has_team = team_tasks or counts["team"] > 0
-    has_single = single_tasks or counts["single"] > 0
-    has_multi = multi_tasks or bool(facets.get("steps"))
+    has_team = team_tasks or counts["team"] > 0 or "team" in base_modes
+    has_single = single_tasks or counts["single"] > 0 or "single" in base_modes
+    has_multi = multi_tasks or bool(facets.get("steps")) or "multi_step" in base_modes
     modes: list[Literal["single", "team", "multi_step", "mixed"]] = []
     if has_single:
         modes.append("single")

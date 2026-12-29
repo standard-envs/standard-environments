@@ -774,7 +774,6 @@ async def stored_groups_summary(
                 AnalyzeGroupStats.group_id,
                 AnalyzeGroupStats.board_id,
                 AnalyzeGroupStats.group_summary,
-                AnalyzeGroupStats.page["workflows"].label("workflows"),
                 *COVERAGE_COLUMNS,
             ).where(
                 AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
