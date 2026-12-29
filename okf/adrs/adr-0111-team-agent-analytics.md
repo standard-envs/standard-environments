@@ -57,8 +57,9 @@ they were.
 
 1. **Every write to a seat row marks the boards that count its run.** Statement triggers on
    `trial_team_members` add a `score_refresh_queue` row that names the trial's job and is `drain_only`.
-   Row triggers send `trial:<id>`, `job:<id>` and `run_group:<id>` to open pages. No timer re-reads a
-   seat.
+   Row triggers send `trial:<id>`, `job:<id>` and `run_group:<id>` to open pages. A change to
+   `startup_error`, `trajectory_path` or `trace_digest` alone sends only the notices, because no board holds
+   those three. No timer re-reads a seat.
 2. **A lineup is one competitor.** Any trial with a seat roster is scored as a team, whichever harness
    started it. A seat counts as planned, or as observed where it has no plan. A seat that ran something
    else keeps its planned identity and is shown as drifted. Teams started by a task's own `start.sh`
@@ -123,6 +124,7 @@ Scratch PostgreSQL 18.7, synthetic rows, JIT off as the app sets it, 2026-12-29.
 | 203,000, 558 bytes each | 693,000 | 53.2 ms | 92.8 ms | primary key | primary key |
 | 203,000, 1,166 bytes each | 693,000 | 37.3 ms | 101.6 ms | primary key | primary key |
 
+A second run of the third row gave 70.8 ms and 99.7 ms, so differences of that size between rows mean little.
 No index is needed. Narrow rows left most columns empty, at about 154 bytes, so the whole table was cheap to
 read. The table sizes and row widths were chosen for the test and are not production's. The final queries
 are timed again when they are built.

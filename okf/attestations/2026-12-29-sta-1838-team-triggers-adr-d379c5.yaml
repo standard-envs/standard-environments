@@ -30,9 +30,9 @@
   by: "agent1/sta-1838"
   at: "2026-12-29T02:27:49.621854Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read whole. Decision 1 and the queue row section were checked against the new migration, score_projection.py and results.py, and the figures against the scratch PostgreSQL 18.7 output. Decisions 2 to 6 state the agreed epic plan and its specs; no code exists for them to be read against."
-  details: "New ADR."
+  details: "New ADR.\nRetraction: Stamped before the final text was read whole; retracted."
 - note: "okf/architectures/campaigns.md"
   by: "agent1/sta-1838"
   at: "2026-12-29T02:27:51.418564Z"
@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Searched both notes for trial_team_members, TrialTeamMember, drain_only, score_refresh_queue, LIVE_TABLES and live_change_; none is named. The notes were not re-read."
   details: "Named only because analyze-board.md and live-events.md changed."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "agent1/sta-1838"
+  at: "2026-12-29T02:28:48.859576Z"
+  kind: reread
+  status: pass
+  method: "Read the final text whole. Decision 1, the queue row section and the consequences were checked against the new migration, score_projection.py and results.py, and the figures against the scratch PostgreSQL 18.7 output. Decisions 2 to 6 state the agreed epic plan and its specs; no code exists for them to be read against."
+  details: "New ADR."
