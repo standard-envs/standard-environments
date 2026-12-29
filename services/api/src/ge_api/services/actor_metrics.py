@@ -372,12 +372,11 @@ class ActorPass:
     def rows(self, resolved: ResolvedTrialArtifacts) -> list[dict[str, Any]]:
         """A row for each step and each seat, never for each seat of each step: a hub
         names its seats itself, so 1,000 of each would ask for a million. Blocking."""
-        steps = list(dict.fromkeys([*self.steps, *filter(None, self.traces)]))
-        named = {*self.members, *self.traces.get("", {})}
         # As the retained metrics do: 300,000 names in one import took 332 MB
         # (2026-12-29). The save then clears the rows of an earlier import.
-        if max(len(steps), len(named)) > _MAX_RETAINED_STEP_ENTRIES:
+        if max(len(self.steps), len(self.members)) > _MAX_RETAINED_STEP_ENTRIES:
             return []
+        steps = list(dict.fromkeys([*self.steps, *filter(None, self.traces)]))
         files = _split(resolved, "steps/")
         rows = [self._row(step, "", self._phase(files(step), step)) for step in steps]
         # As `parse_team_evidence`: the trial's own folder is read when no step has a

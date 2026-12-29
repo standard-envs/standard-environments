@@ -1127,6 +1127,16 @@ async def test_a_result_that_names_too_many_parts_stores_no_row(
     assert len(run.actor_rows) == (0 if over else len(names))
 
 
+def test_the_limit_counts_the_parts_that_a_run_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`current_actor_trials` sees no files. Were folders counted here too, a run of
+    many would get no row and be queued by each backfill."""
+    monkeypatch.setattr(actor_metrics, "_MAX_RETAINED_STEP_ENTRIES", 1)
+    _write(tmp_path, {**_one_seat("dev", DEV_BUILD), **_one_seat("late", DEV_BUILD)})
+    assert set(_extract(tmp_path)) == {("", "dev"), ("", "late")}
+
+
 @pytest.mark.parametrize("named", ["steps", "seats"])
 async def test_a_run_imported_again_with_too_many_parts_loses_its_rows(
     prepare: Callable[..., Any], tmp_path: Path, named: str
