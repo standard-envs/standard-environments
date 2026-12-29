@@ -340,9 +340,13 @@ re-mints every client.
   `management_invoker_members`, but on 2026-09-29 that stack's live invokers lacked it, so apply
   that stack before turning `legacy_public_management_enabled` off.
   In a build that takes payments, Stripe Checkout reads `GE_API_STRIPE_SECRET_KEY`,
-  `GE_API_STRIPE_WEBHOOK_SECRET` and `GE_API_WEB_ORIGIN` from the control-plane env file. This
-  repository's settings have neither Stripe value since STA-1061 slice 1.17 and ignore both.
-  Compose overrides both Stripe secrets with empty values in the workers. Use a restricted Stripe key
+  `GE_API_STRIPE_WEBHOOK_SECRET`, optional `GE_API_STRIPE_PUBLISHABLE_KEY` and
+  `GE_API_WEB_ORIGIN` from the control-plane env file. `GE_API_STRIPE_PUBLISHABLE_KEY` is the
+  runtime publishable key for Stripe Payment Element; omitting it keeps the hosted Checkout
+  redirect. It is a public key, so compose does not mask it in workers. This repository's
+  settings have none of these Stripe values since STA-1061 slice 1.17 and ignore them.
+  Compose overrides `GE_API_STRIPE_SECRET_KEY` and `GE_API_STRIPE_WEBHOOK_SECRET` with empty
+  values in the workers. Use a restricted Stripe key
   with Customers and Checkout Sessions write access (including Session reads)
   and read access to list Refunds. Verify those permissions in Stripe test mode.
   Register the public `/api/stripe/webhook` endpoint (served by a web build that takes payments;
