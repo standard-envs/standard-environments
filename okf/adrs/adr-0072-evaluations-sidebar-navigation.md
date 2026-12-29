@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0072: Evaluations sidebar navigation and category views on /tasks"
+title: "ADR-0072: Hub sidebar navigation and category views on /tasks"
 description: "Convert /tasks into a left-sidebar workspace backed by ?section= and ?tab= query parameters while placing each existing section inside its category."
 resource: "web/src/app/(app)/tasks/page.tsx"
 tags: [adr, frontend, tasks, evaluations, navigation]
@@ -34,9 +34,10 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1108"
   - "https://linear.app/standard-environments/issue/STA-1109"
   - "https://linear.app/standard-environments/issue/STA-1110"
+  - "https://linear.app/standard-environments/issue/STA-1911"
 ---
 
-# ADR-0072: Evaluations sidebar navigation and category views on /tasks
+# ADR-0072: Hub sidebar navigation and category views on /tasks
 
 Agreed in [STA-1106](https://linear.app/standard-environments/issue/STA-1106) on 2026-12-21. Implemented across [STA-1108](https://linear.app/standard-environments/issue/STA-1108), [STA-1109](https://linear.app/standard-environments/issue/STA-1109), and [STA-1110](https://linear.app/standard-environments/issue/STA-1110).
 
@@ -46,7 +47,11 @@ Agreed in [STA-1106](https://linear.app/standard-environments/issue/STA-1106) on
 
 ## Decision
 
-Keep the `/tasks` route and convert it into a `WorkspaceHeader` + left-sidebar + scrollable main-pane workspace driven by `?section=` and `?tab=` query parameters, mirroring `/settings` (`settings-sections.ts`, `settings-surface.tsx`) and `replaceUrl` (`web/src/lib/url-view.ts`):
+[STA-1911](https://linear.app/standard-environments/issue/STA-1911) renames Evaluations to Hub.
+Keep `/tasks`, its sidebar and the scrollable pane driven by `?section=` and `?tab=`.
+Remove the Hub banner and keep a screen-reader heading. Place the task and fork totals
+and the two benchmark actions in the My benchmarks tab. Retire blank task creation
+in the browser. Existing drafts still open in the editor used by Edit and Fork to edit.
 
 1. **Core left sidebar plus build-time deployment sections** (core items ordered top to bottom in `CORE_TASKS_SECTIONS`):
    - **My benchmarks** (`benchmarks`, default on `/tasks`) — shows the benchmark count badge and hosts **My benchmarks**, conditional **Shared with me** (`?tab=shared`), and conditional **My organization** benchmarks (`?tab=organization`).
@@ -60,7 +65,7 @@ Keep the `/tasks` route and convert it into a `WorkspaceHeader` + left-sidebar +
    - Split `OrganizationWork` (`web/src/app/(app)/tasks/organization-work.tsx`) around one shared `useSharedOrganization` hook so `BenchmarksPane` reads teammates' benchmarks into `OrganizationBenchmarksCard` (under **My benchmarks**) and `OrganizationTasks` reads teammates' tasks (under **Tasks**), preserving zero reads for accounts not in a shared organization.
    - Scope section-specific queries (`useSharedBenchmarks`, `useOrganizationBenchmarks`, `useDraftList`, `usePersonNames`, `OrganizationTasks`, `AgentTraces`) to their owning section while keeping header/sidebar counts on the shared shell.
 3. **Preserved shared shell state**:
-   - Keep `IdentityTasksSurface` mounted (keyed only by `identity.userId`) across `?section=` and `?tab=` switches so `+ New task`, `Create custom benchmark`, `creatingAny` mutual exclusion, and cross-table `SelectionRun` picks spanning **Tasks** and **Forks** persist without aborting in-flight creates or launches.
+   - Keep `IdentityTasksSurface` mounted (keyed only by `identity.userId`) across `?section=` and `?tab=` switches so the benchmark form state, its lock with `SelectionRun` and the picks across **Tasks** and **Forks** survive section changes.
    - Remove the `/tasks`-only `FourRowScroll` caps and `SectionHeaderBar` collapse toggles once `Tasks`, `Drafts`, `Forks`, and `My organization` tasks live in separate full-height sub-tabs (preserving sticky headers, `Tasks` infinite scroll, and `Forks` / `My organization` pagination).
 4. **Layout frame & in-app docs parity**:
    - Outer shell obeys `web/src/components/layout-frames.test.ts` (`overflow-clip`, `min-h-0`, `min-w-0`, explicit `grid-cols-1`, responsive horizontal strip below `md` and `220px` left rail on `md+`).

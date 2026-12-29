@@ -205,7 +205,7 @@ it("forks multiple tasks with no benchmark and links to the Tasks section", asyn
 
   expect(await screen.findByRole("status")).toHaveTextContent("2 of 2 forked.");
   expect(forkBodies(fetchMock)).toEqual([{ task_ids: [taskId(7), taskId(8)] }]);
-  expect(screen.getByRole("link", { name: "Open Evaluations" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Open Hub" })).toHaveAttribute(
     "href",
     "/tasks?section=tasks&tab=forks",
   );
@@ -529,7 +529,7 @@ it("offers no retry when a chunk's outcome is unknown", async () => {
     "The server may have forked these tasks",
   );
   expect(screen.queryByRole("button", { name: "Retry remaining" })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Open Evaluations" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Open Hub" })).toHaveAttribute(
     "href",
     "/tasks?section=tasks&tab=forks",
   );

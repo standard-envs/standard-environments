@@ -194,7 +194,7 @@ function ConnectDatabaseCard({
       <section aria-label="Connect a database" className="surface-card space-y-2 p-4 text-[12px]">
         <p className="text-muted">
           You don&apos;t own any workflows yet. Create one under{" "}
-          <Link className="text-accent underline" href="/tasks?section=workflows">Evaluations → Workflows</Link>{" "}
+          <Link className="text-accent underline" href="/tasks?section=workflows">Hub → Workflows</Link>{" "}
           first.
         </p>
         <Button size="sm" onClick={onDone}>Close</Button>

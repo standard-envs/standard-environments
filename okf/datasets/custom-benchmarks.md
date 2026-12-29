@@ -338,7 +338,7 @@ visible and disable Save from the archived detail.
 
 The benchmark header's Share action grants View or Edit access by an existing, active GE account's complete email address, matched case-insensitively after trimming input whitespace. The owner and existing operators manage recipients; an editor cannot re-share the benchmark. A grant or a removal checks that the caller is the owner or an operator from an unlocked read, then takes the benchmark's review key before its row lock and checks again, so a review open, save or preparation that waited on the key is refused with 403 if its Edit share was lowered or removed ([repository human review](../architectures/repository-human-review.md), STA-900). Recipient listing uses the typed `BenchmarkShareRead` response (`user_id`, nullable email and display name, and `can_edit`). A listed recipient without an email keeps its existing grant and can be removed by account ID; changing its permission is disabled and the callback refuses a missing email. A recipient must sign in before receiving a grant. Missing or duplicate email matches are refused rather than selecting an arbitrary account. Each My benchmarks card's ⋯ menu offers the same Share action, above Delete. A grant also refuses an account whose WorkOS identity was deleted, since it can no longer sign in (`can_sign_in` in `services/identity.py`, the same rule sign-in applies). The dialog's email field suggests the accounts such a grant would accept from the caller's own shared organization, read from `GET /custom-benchmarks/{id}/share-candidates` (`share_candidates` in `benchmark_sharing.py`): a member of a shared organization the caller is in (`own_organizations` in `organization_access.py`), able to sign in, with an email no other such account shares, not the owner, and not already a recipient; a benchmark with an unapproved generated member returns the grant's 422 instead. The caller is whoever opens Share, so an operator sharing another account's benchmark sees its own organization's members, and a caller in no shared organization gets an empty list. Until 2026-12-12 the list held every such account on the platform, names and emails, for any owner or operator ([ADR-0038](../adrs/adr-0038-share-suggestions-from-organization.md)). Editors and other recipients get 404. Anyone else is shared with by typing their exact email. The grant still answers an email no single active account holds with the 422 above and grants one that matches, so a share manager can test one typed email at a time; each email that matches creates a real grant its recipient sees.
 
-Evaluations keeps My benchmarks owner-scoped and adds Shared with me. Someone in a shared organization also gets My organization, with the private benchmarks and tasks their teammates made there. The generated API documents `shared=true` as the recipient view and email matching as whitespace-trimmed and case-insensitive. List and detail task counts include only members the caller can read. Every benchmark response, including lists, forks and mutations, reports the caller’s benchmark edit and sharing capabilities. Archived or deleting benchmarks report no edit capability; sharing management remains owner/operator-only. Account-level write capability remains a separate requirement: a read-only lab account cannot use a benchmark Edit grant for task authoring, and benchmark edit capabilities remain false for that role. Sharing management for an owner remains separate. View includes current member task versions, ordinary evaluation groups, retries, scores, trial evidence and reports. Ordinary evaluations launched by editors appear in scores, leaderboards, comparison-group run choices and task-source choices alongside the owner's runs. Editors can save only benchmark-wide-readable leaderboard source groups; their private draft executions cannot become the shared source. Owners and operators retain their existing private-draft source settings, which may intentionally appear unavailable to recipients. Shared settings and comparison choices apply the same task/evidence visibility rules as member reads, including approval of generated tasks added after a grant. Edit also permits benchmark changes and saving a member task's next private version, preserving its owner. An editor save updates only live benchmarks the editor may edit; other benchmarks keep their pinned version. Archived or deleting benchmarks retain member read access but no longer supply task-edit permission. Members added later inherit the benchmark grant; removing a member removes that route to task access. Existing independent task grants and operator permissions remain effective.
+Hub keeps My benchmarks owner-scoped and adds Shared with me. Someone in a shared organization also gets My organization, with the private benchmarks and tasks their teammates made there. The generated API documents `shared=true` as the recipient view and email matching as whitespace-trimmed and case-insensitive. List and detail task counts include only members the caller can read. Every benchmark response, including lists, forks and mutations, reports the caller’s benchmark edit and sharing capabilities. Archived or deleting benchmarks report no edit capability; sharing management remains owner/operator-only. Account-level write capability remains a separate requirement: a read-only lab account cannot use a benchmark Edit grant for task authoring, and benchmark edit capabilities remain false for that role. Sharing management for an owner remains separate. View includes current member task versions, ordinary evaluation groups, retries, scores, trial evidence and reports. Ordinary evaluations launched by editors appear in scores, leaderboards, comparison-group run choices and task-source choices alongside the owner's runs. Editors can save only benchmark-wide-readable leaderboard source groups; their private draft executions cannot become the shared source. Owners and operators retain their existing private-draft source settings, which may intentionally appear unavailable to recipients. Shared settings and comparison choices apply the same task/evidence visibility rules as member reads, including approval of generated tasks added after a grant. Edit also permits benchmark changes and saving a member task's next private version, preserving its owner. An editor save updates only live benchmarks the editor may edit; other benchmarks keep their pinned version. Archived or deleting benchmarks retain member read access but no longer supply task-edit permission. Members added later inherit the benchmark grant; removing a member removes that route to task access. Existing independent task grants and operator permissions remain effective.
 
 A View or Edit share opens the benchmark's Prompts tab: View reads the committed prompts, and Edit works the owner's drafts and runs them from overlays of its own; neither reaches repository files outside its prompts ([prompt workspaces](../architectures/prompt-workspaces.md)). Sharing does not publish tasks, expose provider credentials, or permit cancellation or retry of another person's jobs. Owner-only groups, jobs, trials and reports remain restricted to their submitter on every lane. Groups that execute unpublished draft revisions do not inherit benchmark sharing. Both kinds stay out of the benchmark's shared human review and are compared only with their owner's own such groups ([repository human review](../architectures/repository-human-review.md)). Shared lineage preserves retries of the same pinned task version; a descendant that selects another task version requires independent read access to that version. The same holds on every lane for a job a shared run's slot holds: since 2026-11-27 a group Regrade may register a job on another version than the slot's, and it is shared only with a reader who can read that version (`test_a_slot_regrade_on_a_version_the_reader_cannot_see_stays_private`). `_in_shared_run` counts a slot's job only on the slot's own version, so `shared_job` reaches this one through the job or trial it regraded, a step it takes only for a reader of the newer version. Such a job also gets no benchmark key from its slot, so the Runs list and sync ask `shared_job` about it for each reader. `benchmark_access.shared_job` decides this from the job outward. It works out the caller's shared runs once per statement, tests the job's own run, and follows parents only from a job that names one (456 of production's 14,531 jobs on 2026-11-13). A read's cost follows the jobs it asks about; before 2026-11-13 every read rebuilt every shared run's history first, 130 ms each on production. `test_shared_job_walk_up.py` held the check to the answers that earlier form gave, until STA-107 deleted its tests. Since STA-895, `shared_job` also accepts a same-statement `Select` or `CompoundSelect` `candidate_job_ids` anchor. Since STA-1351 it limits the lineage seed, the direct shared runs and the runs the walk is checked against, so it must name every job the caller tests; recursive parent steps, the STA-946 `job_submissions` bound, and public `IN` semantics are unchanged. `shared_job_exists`, whose callers may read a direct run their candidates leave out, still limits only the lineage seed and provides an explicit positive `EXISTS` form for enclosing-`EXISTS` callers (`visibility.trial_visible_to_candidates`), which also builds the reader's whole organization set: STA-1351 left that trial-set check's SQL as it was. Repository credentials, repository connections and Task QA sessions are not shared by a benchmark grant. Comparison reports remain private to their launcher and operators even when the recipient can read every source report. Generated tasks still require security approval before sharing. Evaluation reads recheck their pinned task origins, including tasks added after a grant.
 
@@ -882,7 +882,7 @@ the destination is still in the private list. When earlier requests filled a
 benchmark, "Choose another destination" opens the form for the remaining tasks.
 Earlier copies stay in place even if the benchmark has since been published.
 With no answer or a 5xx the chunk may
-have committed, so the dialog sends the user to Evaluations instead of re-sending
+have committed, so the dialog sends the user to Hub instead of re-sending
 it. A refusal before anything was forked (a taken name, invalid fields) returns
 to the form with the choice and fields kept and the server's reason shown. A 402 from
 the fork-creation policy takes these same paths. On the first request its reason is
@@ -893,7 +893,7 @@ The form requires a primary only on the axes the API stores (domain, capability,
 environment), matching the server, so a new registry axis cannot block it.
 When the owner's benchmark list fails to load, the dialog says so with a Retry
 instead of reading as "none yet". The finished dialog links to the benchmark it
-filled, else to the one fork, or to Evaluations for several. Tags are compared with
+filled, else to the one fork, or to Hub for several. Tags are compared with
 the tags last shown, and a comma inside a tag is shown as `\,` (a backslash as
 `\\`; any other backslash is kept as typed), so a stored comma-bearing tag survives
 an edit; Cancel waits for a create.
@@ -1350,7 +1350,7 @@ draw the same board over their community pool (2026-10-27), with the lineup in i
 ## Where it shows
 
 The private benchmark detail header shows its name and privacy badge without a subtitle.
-The detail header's back arrow returns to Community for a published benchmark the viewer does not own, and to Evaluations otherwise.
+The detail header's back arrow returns to Community for a published benchmark the viewer does not own, and to Hub otherwise.
 The breadcrumb beside the arrow is plain text.
 Its tab strip (`role="tablist"`, "Benchmark views") carries `data-docs-target="custom-benchmark-tabs"`, the anchor
 for the Custom benchmarks guide's Tabs section; the public benchmark page's strip carries
@@ -1681,26 +1681,26 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   (`TaskLabel`, ui-lab-consoles.md); the dialog reads the names for its own forks in one
   `usePersonNames` read, and the page reads them for its rows in another. Close
   stays available while forking and aborts the request in flight; forks that
-  already landed show in Evaluations (`/tasks`). A chosen benchmark must still be in the live
+  already landed show in Hub (`/tasks`). A chosen benchmark must still be in the live
   list, so one archived meanwhile is not resent. The dialog's heading counts the resolved tasks;
   Tab stays inside it (`trapTab` in `lib/modal-focus.ts`, shared with the command
   palette), and closing returns focus to the control that opened it.
-- **Evaluations (`/tasks`)**: "Create custom benchmark", a "My benchmarks" list, and a "Forks"
-  list (`contributor_id` = me, `benchmark_reference`, `forked=true`), by lineage,
-  so a fork its author shared stays listed. The header's count is the caller's own
-  tasks, with the forks named beside it ("0 tasks · 1 fork"). Evaluations no longer
-  forks. Selected versions from the Evaluations table and Forks run as a custom benchmark: one
+- **Hub (`/tasks`)** opens My benchmarks. Once the caller's contributed task
+  total loads, the header shows it with any nonzero fork total ("0 tasks · 1 fork"). The Forks
+  tab under Tasks lists the caller's forks by lineage (`benchmark_reference`,
+  `forked=true`), including ones the author shared.
+  Selected versions from the Evaluations table and Forks run as a custom benchmark: one
   holding exactly them is reused (`POST /custom-benchmarks/match`), or a new one, "Selection <date> (n tasks)", is created holding them
   by one `POST /custom-benchmarks` that carries `tasks` (ui-lab-consoles.md). A create
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving
-  the page aborts a pending create, so it never navigates. All three create flows (New task,
-  the benchmark, and a selection's benchmark) are held while any runs.
+  the page aborts a pending create, so it never navigates. A pending custom benchmark creation locks
+  the selection launcher. A busy selection locks Create custom benchmark.
   The create form's Repository choice lists each eval set (each `se.toml`) of the
   caller's connected repositories with no benchmark yet; creating with one links that
   set (`PUT /repo-sources/{id}/benchmark`) and starts its first import. A link or start that fails keeps the form, says which
   of the two failed, and links to the created benchmark (`okf/architectures/repo-imports.md`).
 - **Benchmarks**: the public catalog only; private collections are neither fetched
-  nor displayed here. They remain available under Evaluations.
+  nor displayed here. They remain available under Hub.
 - **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
   the reason and cannot be ticked; a member whose org is an account's user id shows the person's
@@ -1849,7 +1849,7 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   in place of the page on a first load, above the cached page on a refetch.
 - **Task workbench**: Edit shows on the owner's private task when the workspace's
   `can_edit` is true (the current version), in place of Submit; opening it
-  invalidates the cached draft list and the draft's cached workspace, so Evaluations
+  invalidates the cached draft list and the draft's cached workspace, so Hub
   shows a new draft and a resumed one opens at its current revision, and leaving
   the page aborts a pending Edit so it never navigates. A save invalidates the superseded
   version's cached preview, so its Edit does not linger. Its draft shows "Save version" in
@@ -1862,7 +1862,7 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   and while the Harbor editor holds staged operations or a file edit not yet
   compiled (`onStagedChange`), since the redirect after a save would discard
   them. Leaving
-  the page mid-save drops the redirect; the saved version still lands in Evaluations.
+  the page mid-save drops the redirect; the saved version still lands in Hub.
 
 ## Owned generated tasks
 

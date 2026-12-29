@@ -85,6 +85,7 @@ it("drops a collection's picks when its selected tasks change", async () => {
       disabled={false} saving={false} onSave={onSave} initiallyOpen
     /></QueryClientProvider>);
     const user = userEvent.setup();
+    expect(screen.getByText("0 tasks currently selected in Hub.")).toBeVisible();
     await user.click(screen.getByText("Tasks (1 selected)"));
     await user.click(screen.getByLabelText("Old task"));
     await user.click(screen.getByLabelText("New task"));

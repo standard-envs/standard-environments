@@ -3,7 +3,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { AgentTraces } from "@/components/agent-traces";
 import {
@@ -17,9 +17,7 @@ import {
   isSelectable,
   type TaskSetSelection,
 } from "@/components/task-set-table";
-import { WorkspaceHeader } from "@/components/workspace-header";
 import type { Identity } from "@/contracts";
-import { createNewDraft } from "@/data/authoring-client";
 import { useChatAccess } from "@/data/chat-access";
 import {
   createCustomBenchmark,
@@ -28,7 +26,6 @@ import {
 import { customBenchmarkKeys, useCustomBenchmarks } from "@/data/custom-benchmarks-hooks";
 import type { CorpusTask } from "@/data/dataset-client";
 import { useInfiniteOwnTaskRows, useOwnTaskRows } from "@/data/hooks";
-import { orgKeys, useOrgs } from "@/data/orgs-hooks";
 import { linkRepoBenchmark, startRepoImport, type RepoImport } from "@/data/repo-sources-client";
 import { useIdentity } from "@/lib/identity";
 import type { ModuleCapabilities } from "@/modules/types";
@@ -76,7 +73,7 @@ function forkCount(total: number | undefined): string {
   return total ? ` · ${total} fork${total === 1 ? "" : "s"}` : "";
 }
 
-/** Render the Evaluations sidebar workspace keyed by the active viewer identity. */
+/** Render the Hub sidebar workspace keyed by the active viewer identity. */
 export function TasksSurface({
   section = DEFAULT_TASKS_SECTION,
   tab,
@@ -96,7 +93,7 @@ export function TasksSurface({
   );
 }
 
-/** Evaluations shell holding the header, sidebar navigation, shared forms, and cross-table selection. */
+/** Keep benchmark creation and cross-table selection state across Hub section switches. */
 function IdentityTasksSurface({
   identity,
   capabilities,
@@ -109,7 +106,6 @@ function IdentityTasksSurface({
   tab?: string;
 }) {
   const router = useRouter();
-  // The builder's launch switch decides who is offered it.
   const builder = useChatAccess(BUILDER.name);
   const [forkOffset, setForkOffset] = useState(0);
   /* My Tasks: the corpus lives under /benchmarks -- this page is the caller's
@@ -205,13 +201,6 @@ function IdentityTasksSurface({
     };
   }
 
-  const [isCreating, setIsCreating] = useState(false);
-  const [createOpen, setCreateOpen] = useState(false);
-  const [createOrg, setCreateOrg] = useState(identity.userId);
-  const [createName, setCreateName] = useState("");
-  const orgs = useOrgs(identity.userId);
-  const [createError, setCreateError] = useState<string>();
-  const createController = useRef<AbortController | undefined>(undefined);
   const benchmarkController = useRef<AbortController | undefined>(undefined);
   const queryClient = useQueryClient();
   const [benchmarkOpen, setBenchmarkOpen] = useState(false);
@@ -225,9 +214,8 @@ function IdentityTasksSurface({
   const repoSources = repoSets.sources;
   // Set when the benchmark exists but its repository link or import did not start.
   const [createdId, setCreatedId] = useState<string>();
-  // One create at a time: each navigates when it lands, so two would race.
-  // A selection's benchmark create counts too, so no create navigates away from it.
-  const creatingAny = isCreating || benchmarkBusy || selectionHeld;
+  // Creating a benchmark navigates away, so it must wait for an active selection run.
+  const creatingAny = benchmarkBusy || selectionHeld;
 
   /** Creates a custom benchmark and opens it; a refusal shows under the form. */
   async function submitBenchmark(fields: CustomBenchmarkFields) {
@@ -279,45 +267,8 @@ function IdentityTasksSurface({
     }
   }
 
-  // Leaving the page aborts a pending create, so neither one navigates the reader back.
-  useEffect(
-    () => () => {
-      createController.current?.abort();
-      benchmarkController.current?.abort();
-    },
-    [],
-  );
-
-  /** Create a blank task draft and open it in the authoring workbench. */
-  async function submitCreate(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (creatingAny || !createName) return;
-    const controller = new AbortController();
-    createController.current?.abort();
-    createController.current = controller;
-    setIsCreating(true);
-    setCreateError(undefined);
-    try {
-      const result = await createNewDraft(
-        createOrg,
-        createName,
-        "",
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      // A draft under an unused org claims it, so the org list is stale now.
-      void queryClient.invalidateQueries({ queryKey: orgKeys.own(identity.userId) });
-      router.push(`/tasks/drafts/${result.draftId}`);
-    } catch (createRequestError) {
-      setCreateError(
-        createRequestError instanceof Error
-          ? createRequestError.message
-          : "Create request failed",
-      );
-    } finally {
-      if (!controller.signal.aborted) setIsCreating(false);
-    }
-  }
+  // A pending create must not navigate back after the user leaves the Hub.
+  useEffect(() => () => benchmarkController.current?.abort(), []);
 
   const sectionCounts: Record<CoreTasksSection, number | undefined> = {
     benchmarks: benchmarks.data?.length,
@@ -329,7 +280,7 @@ function IdentityTasksSurface({
   };
   const current = TASKS_SECTIONS.find(/** Match the active section metadata. */ (each) => each.id === section);
 
-  /** Render the active Evaluations sidebar section body. */
+  /** Render the active Hub sidebar section body. */
   function renderSection() {
     if (current && !sectionVisibleTo(current.audience ?? "all", capabilities)) {
       return (
@@ -345,156 +296,40 @@ function IdentityTasksSurface({
             identity={identity}
             benchmarks={benchmarks}
             initialTab={benchmarksTabFrom(tab)}
-          />
-        );
-      case "tasks":
-        return (
-          <TasksPane
-            identity={identity}
-            capabilities={capabilities}
-            initialTab={tasksTabFrom(tab)}
-            tasksQuery={tasksQuery}
-            forks={forks}
-            setForkOffset={setForkOffset}
-            selectionFor={selectionFor}
-            unpick={unpick}
-            selectionHeld={selectionHeld}
-          />
-        );
-      case "evals":
-        return <EvalsList userId={identity.userId} />;
-      case "eval-library":
-        return <EvalLibrary userId={identity.userId} />;
-      case "workflows":
-        return (
-          <section aria-label="Workflows" className="min-h-0">
-            <AgentTraces />
-          </section>
-        );
-      case "refinements":
-        return <Refinements />;
-      default: {
-        const body = (EXTRA_TASKS_SECTION_BODY as TasksSectionBodies<string>)[section];
-        return body ? <ExtensionSectionBody key={section} renderBody={body} tab={tab} /> : null;
-      }
-    }
-  }
-
-  return (
-    <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr] min-h-0 min-w-0 overflow-clip">
-      <WorkspaceHeader
-        sticky={false}
-        title="Evaluations"
-        description="This is where all your forked and custom evaluations go."
-        actions={
-          <>
-            <span className="font-mono text-[11px] text-faint">
-              {tasksQuery.data ? `${tasksQuery.data.total} tasks${forkCount(forks.data?.total)}` : "—"}
-            </span>
-            {capabilities.canWrite ? (
-              <button
-                type="button"
-                data-docs-target="tasks-new-draft"
-                className="button-primary"
-                disabled={creatingAny}
-                onClick={() => {
-                  setCreateOpen((open) => !open);
-                  setCreateError(undefined);
-                }}
-              >
-                <span aria-hidden="true">+</span> New task
-              </button>
-            ) : null}
-            {capabilities.canWrite ? (
-              <button
-                type="button"
-                data-docs-target="tasks-create-benchmark"
-                className="button-secondary"
-                disabled={creatingAny}
-                onClick={() => {
-                  setBenchmarkOpen((open) => !open);
-                  // A closed form starts over, so an earlier benchmark or repository
-                  // never carries into the next create.
-                  setCreatedId(undefined);
-                  setBenchmarkRepo("");
-                  setBenchmarkError(undefined);
-                }}
-              >
-                Create custom benchmark
-              </button>
-            ) : null}
-            {capabilities.canWrite && builder.shown ? (
-              <Link data-docs-target="tasks-build-agent" className="button-secondary" href="/tasks/build">
-                Build with agent
-              </Link>
-            ) : null}
-          </>
-        }
-      />
-
-      <TasksNavShell section={section} counts={sectionCounts} capabilities={capabilities}>
-        <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
-            {createOpen && capabilities.canWrite ? (
-              <form
-                className="surface-card mb-4 grid max-w-md gap-3 p-4"
-                onSubmit={submitCreate}
-              >
-                <p className="font-mono text-[11px] text-muted">
-                  A new draft opens in the workbench; nothing is published until it
-                  passes the validity gate and you publish it.
-                </p>
-                <label className="grid gap-1 text-[11.5px]">
-                  <span className="section-label">org</span>
-                  <input
-                    className="input"
-                    value={createOrg}
-                    onChange={(event) => setCreateOrg(event.target.value)}
-                    list="your-orgs"
-                    required
-                  />
-                  {/* Your orgs; an unused name becomes yours when the draft is created. */}
-                  <datalist id="your-orgs">
-                    {(orgs.data?.orgs ?? []).map((org) => (
-                      <option key={org.name} value={org.name}>
-                        {org.displayName ?? org.name}
-                      </option>
-                    ))}
-                  </datalist>
-                </label>
-                <label className="grid gap-1 text-[11.5px]">
-                  <span className="section-label">name</span>
-                  <input
-                    className="input"
-                    value={createName}
-                    onChange={(event) => setCreateName(event.target.value)}
-                    placeholder="my-first-task"
-                    required
-                  />
-                </label>
-                {createError ? (
-                  <p role="alert" className="font-mono text-[11.5px] text-danger">
-                    {createError}
-                  </p>
-                ) : null}
-                <div className="flex gap-2">
-                  <button type="submit" className="button-primary" disabled={creatingAny}>
-                    {isCreating ? "Creating…" : "Create draft"}
-                  </button>
+            actions={
+              <>
+                <span className="font-mono text-[11px] text-faint">
+                  {tasksQuery.data ? `${tasksQuery.data.total} tasks${forkCount(forks.data?.total)}` : "—"}
+                </span>
+                {capabilities.canWrite ? (
                   <button
                     type="button"
+                    data-docs-target="tasks-create-benchmark"
+                    aria-expanded={benchmarkOpen}
                     className="button-secondary"
-                    onClick={() => setCreateOpen(false)}
+                    disabled={creatingAny}
+                    onClick={() => {
+                      setBenchmarkOpen((open) => !open);
+                      // Keep typed fields but clear any previous repository and partial result.
+                      setCreatedId(undefined);
+                      setBenchmarkRepo("");
+                      setBenchmarkError(undefined);
+                    }}
                   >
-                    Cancel
+                    Create custom benchmark
                   </button>
-                </div>
-              </form>
-            ) : null}
-
-            {benchmarkOpen && capabilities.canWrite ? (
+                ) : null}
+                {capabilities.canWrite && builder.shown ? (
+                  <Link data-docs-target="tasks-build-agent" className="button-secondary" href="/tasks/build">
+                    Build with agent
+                  </Link>
+                ) : null}
+              </>
+            }
+            creationForm={benchmarkOpen && capabilities.canWrite ? (
               <section
                 aria-label="New custom benchmark"
-                className="surface-card mb-4 grid max-w-xl gap-3 p-4"
+                className="grid min-w-0 max-w-xl gap-3 p-4"
               >
                 <p className="font-mono text-[11px] text-muted">
                   A private benchmark you fill by forking tasks from any benchmark, or from a
@@ -504,7 +339,7 @@ function IdentityTasksSurface({
                   <span className="section-label">repository</span>
                   <select
                     aria-label="Repository"
-                    className="input max-w-xs"
+                    className="input w-full min-w-0 max-w-xs"
                     value={benchmarkRepo}
                     disabled={creatingAny}
                     onChange={(event) => setBenchmarkRepo(event.target.value)}
@@ -575,20 +410,59 @@ function IdentityTasksSurface({
                 ) : null}
               </section>
             ) : null}
+          />
+        );
+      case "tasks":
+        return (
+          <TasksPane
+            identity={identity}
+            capabilities={capabilities}
+            initialTab={tasksTabFrom(tab)}
+            tasksQuery={tasksQuery}
+            forks={forks}
+            setForkOffset={setForkOffset}
+            selectionFor={selectionFor}
+            unpick={unpick}
+            selectionHeld={selectionHeld}
+          />
+        );
+      case "evals":
+        return <EvalsList userId={identity.userId} />;
+      case "eval-library":
+        return <EvalLibrary userId={identity.userId} />;
+      case "workflows":
+        return (
+          <section aria-label="Workflows" className="min-h-0">
+            <AgentTraces />
+          </section>
+        );
+      case "refinements":
+        return <Refinements />;
+      default: {
+        const body = (EXTRA_TASKS_SECTION_BODY as TasksSectionBodies<string>)[section];
+        return body ? <ExtensionSectionBody key={section} renderBody={body} tab={tab} /> : null;
+      }
+    }
+  }
 
-            {picked.size > 0 ? (
-              <SelectionRun
-                key={shownPicks.map((task) => task.id).join()}
-                devUserId={identity.userId}
-                tasks={shownPicks}
-                onClear={() => setPicked(new Map())}
-                onBusyChange={setSelectionHeld}
-                canCreate={capabilities.canWrite}
-                locked={isCreating || benchmarkBusy}
-              />
-            ) : null}
+  return (
+    <>
+      <h1 className="sr-only">Hub</h1>
+      <TasksNavShell section={section} counts={sectionCounts} capabilities={capabilities}>
+        <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
+          {picked.size > 0 ? (
+            <SelectionRun
+              key={shownPicks.map((task) => task.id).join()}
+              devUserId={identity.userId}
+              tasks={shownPicks}
+              onClear={() => setPicked(new Map())}
+              onBusyChange={setSelectionHeld}
+              canCreate={capabilities.canWrite}
+              locked={benchmarkBusy}
+            />
+          ) : null}
 
-            {renderSection()}
+          {renderSection()}
 
           {!capabilities.canWrite ? (
             <p className="px-3.5 py-3 font-mono text-[11px] text-faint">
@@ -597,6 +471,6 @@ function IdentityTasksSurface({
           ) : null}
         </div>
       </TasksNavShell>
-    </div>
+    </>
   );
 }

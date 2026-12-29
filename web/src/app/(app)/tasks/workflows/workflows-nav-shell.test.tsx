@@ -46,7 +46,7 @@ it.each([
   [`/tasks/workflows/${WF}/rounds/r1/eval`, "from=refinements", "workflows"],
   [`/tasks/workflows/${WF}/settings`, "lane=web", "workflows"],
   [`/tasks/workflows/${WF}/refine`, "", "workflows"],
-])("selects %s?%s as %s in the Evaluations rail", (pathname, search, expected) => {
+])("selects %s?%s as %s in the Hub rail", (pathname, search, expected) => {
   expect(activeWorkflowsSection(pathname, new URLSearchParams(search).getAll("from"))).toBe(expected);
   navState.pathname = pathname;
   navState.search = search;
@@ -57,7 +57,7 @@ it.each([
     </WorkflowsNavShell>,
     { wrapper: Wrapper },
   );
-  const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+  const nav = screen.getByRole("navigation", { name: "Hub sections" });
   const label = expected === "refinements" ? "Refinements" : "Workflows";
   const other = expected === "refinements" ? "Workflows" : "Refinements";
   expect(within(nav).getByRole("link", { name: label })).toHaveAttribute("aria-current", "page");
@@ -70,7 +70,7 @@ it.each([
   expect(screen.getByTestId("child")).toHaveTextContent("page");
 });
 
-it("reveals the active Evaluations link on mobile viewports", () => {
+it("reveals the active Hub link on mobile viewports", () => {
   const scrollIntoView = vi.fn();
   const originalScroll = Element.prototype.scrollIntoView;
   const originalMatchMedia = window.matchMedia;
@@ -88,7 +88,7 @@ it("reveals the active Evaluations link on mobile viewports", () => {
     );
     expect(scrollIntoView).toHaveBeenCalledWith({ inline: "nearest", block: "nearest" });
     expect(scrollIntoView.mock.contexts[0]).toBe(
-      within(screen.getByRole("navigation", { name: "Evaluations sections" })).getByRole("link", { name: "Refinements" }),
+      within(screen.getByRole("navigation", { name: "Hub sections" })).getByRole("link", { name: "Refinements" }),
     );
   } finally {
     Element.prototype.scrollIntoView = originalScroll;
@@ -96,11 +96,11 @@ it("reveals the active Evaluations link on mobile viewports", () => {
   }
 });
 
-it("wraps TraceGroupPage in the Evaluations rail with Workflows active and no counts", async () => {
+it("wraps TraceGroupPage in the Hub rail with Workflows active and no counts", async () => {
   const page = await TraceGroupPage({ params: Promise.resolve({ groupId: "g-1" }) });
   const { Wrapper } = liveWrapper();
   render(page, { wrapper: Wrapper });
-  const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+  const nav = screen.getByRole("navigation", { name: "Hub sections" });
   expect(within(nav).getByRole("link", { name: "Workflows" })).toHaveAttribute("aria-current", "page");
   expect(within(nav).getByRole("link", { name: "Tasks" })).not.toHaveTextContent(/\d/);
   expect(screen.getByTestId("trace-group")).toHaveTextContent("g-1");
@@ -112,7 +112,7 @@ it("keeps isWorkflowRoundPath in sync with workflowRoundHref", () => {
   expect(isWorkflowRoundPath(workflowRoundHref(WF, "r1") + "/eval")).toBe(false);
 });
 
-it("reveals the active Evaluations link when resized from desktop to mobile", () => {
+it("reveals the active Hub link when resized from desktop to mobile", () => {
   const scrollIntoView = vi.fn();
   const originalScroll = Element.prototype.scrollIntoView;
   const originalMatchMedia = window.matchMedia;
@@ -139,7 +139,7 @@ it("reveals the active Evaluations link when resized from desktop to mobile", ()
     for (const listener of listeners) listener();
     expect(scrollIntoView).toHaveBeenCalledWith({ inline: "nearest", block: "nearest" });
     expect(scrollIntoView.mock.contexts[0]).toBe(
-      within(screen.getByRole("navigation", { name: "Evaluations sections" })).getByRole("link", { name: "Refinements" }),
+      within(screen.getByRole("navigation", { name: "Hub sections" })).getByRole("link", { name: "Refinements" }),
     );
     view.unmount();
     expect(media.removeEventListener).toHaveBeenCalledTimes(1);

@@ -114,7 +114,7 @@ describe("AppShell narrow-screen controls", () => {
   it("links the app brand to benchmarks while keeping Tasks available", () => {
     render(<AppShell><p>workspace</p></AppShell>);
     expect(screen.getByRole("link", { name: "standard environments" })).toHaveAttribute("href", "/benchmarks");
-    expect(screen.getByRole("link", { name: "Evaluations" })).toHaveAttribute("href", "/tasks");
+    expect(screen.getByRole("link", { name: "Hub" })).toHaveAttribute("href", "/tasks");
   });
 
   it("keeps palette, theme, and identity controls on a click path", async () => {
@@ -215,7 +215,9 @@ it("disables the palette shortcut while the narrow docs modal is open", /** Chec
   expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
   await user.click(within(screen.getByRole("dialog", { name: "Documentation" })).getByRole("button", { name: "Close documentation" }));
   await user.keyboard("{Meta>}k{/Meta}");
-  expect(screen.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+  const palette = screen.getByRole("dialog", { name: "Command palette" });
+  expect(palette).toBeVisible();
+  expect(within(palette).getByText("Go to Hub")).toBeVisible();
   vi.unstubAllGlobals();
 });
 
@@ -231,7 +233,7 @@ it("names the desktop documentation toggle for its current action", /** Check th
 it("keeps top nav full header height with vertical scroll suppressed so the active underline stays inside", /** Check compiled nav styles hold height: 100%, overflow-x: auto and overflow-y: hidden beside the -bottom-[11px] underline. */ async () => {
   render(<AppShell><p>workspace</p></AppShell>);
   const nav = screen.getByRole("navigation");
-  const active = within(nav).getByRole("link", { name: "Evaluations" });
+  const active = within(nav).getByRole("link", { name: "Hub" });
   const indicator = active.querySelector("span.h-px");
   expect(indicator).not.toBeNull();
   const compiler = await compile("@tailwind utilities;");

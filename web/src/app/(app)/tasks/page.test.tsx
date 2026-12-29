@@ -1,4 +1,3 @@
-import type { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,13 +7,14 @@ import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTaskPage } from "@/data/dataset-client";
 import * as organizationsApi from "@/data/organizations-client";
-import * as orgsApi from "@/data/orgs-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as tracesApi from "@/data/traces-client";
 import { customBenchmark } from "@/data/custom-benchmarks.test-support";
+import { revealInApp } from "@/lib/docs-reveal.test-support";
 import * as identityStore from "@/lib/identity-store";
 
+import { TasksSurface } from "./tasks-surface";
 import { EMPTY_PAGE, mockPageDefaults, mockTaskLists, ownTask, renderPage } from "./page.test-support";
 
 const routerPush = vi.hoisted(() => vi.fn());
@@ -64,6 +64,7 @@ const ONE_SET: repoSourcesApi.RepoManifestStatus = {
 const builderAccess = vi.hoisted(() => ({ known: true, shown: true, needsPick: false }));
 vi.mock("@/data/chat-access", () => ({ useChatAccess: () => builderAccess }));
 vi.mock("next/navigation", () => ({
+  usePathname: () => "/tasks",
   useRouter: () => ({ push: routerPush }),
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
@@ -105,10 +106,12 @@ describe("TasksPage", () => {
 
     renderPage();
 
-    const buildWithAgent = await screen.findByRole("link", { name: "Build with agent" });
+    expect(screen.queryByRole("button", { name: "New task" })).toBeNull();
+    const mine = within(screen.getByRole("region", { name: "My benchmarks" }));
+    const buildWithAgent = await mine.findByRole("link", { name: "Build with agent" });
     expect(buildWithAgent).toHaveAttribute("href", "/tasks/build");
     expect(buildWithAgent).toHaveAttribute("data-docs-target", "tasks-build-agent");
-    expect(screen.getByRole("button", { name: "Create custom benchmark" })).toHaveAttribute(
+    expect(mine.getByRole("button", { name: "Create custom benchmark" })).toHaveAttribute(
       "data-docs-target",
       "tasks-create-benchmark",
     );
@@ -454,86 +457,32 @@ describe("TasksPage", () => {
     expect(screen.getByRole("region", { name: "Evaluations" }).scrollTop).toBe(0);
   });
 
-  it("creates a blank draft and opens its workbench", async () => {
-    mockTaskLists(() => taskPage(0, "Mine"));
-    const create = vi
-      .spyOn(authoringApi, "createNewDraft")
-      .mockResolvedValue({
-        draftId: "7f9f0f9a-a9f9-4f6e-9a55-0d9f6a1b2c3d",
-        revisionId: "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
-        org: "dev-contributor",
-        name: "my-first-task",
-      });
-    const user = userEvent.setup();
-
-    renderPage({ section: "tasks" });
-    await screen.findByText("Mine");
-    await user.click(screen.getByRole("button", { name: "New task" }));
-    await user.type(
-      screen.getByRole("textbox", { name: "name" }),
-      "my-first-task",
-    );
-    await user.click(screen.getByRole("button", { name: "Create draft" }));
-
-    expect(create).toHaveBeenCalledWith(
-      "dev-contributor",
-      "my-first-task",
-      "",
-      expect.anything(),
-    );
-    expect(routerPush).toHaveBeenCalledWith(
-      "/tasks/drafts/7f9f0f9a-a9f9-4f6e-9a55-0d9f6a1b2c3d",
-    );
+  it.each([
+    ["tasks-custom-benchmarks", "region", "My benchmarks"],
+    ["tasks-create-benchmark", "button", "Create custom benchmark"],
+    ["tasks-build-agent", "link", "Build with agent"],
+  ] as const)("reveals %s from Drafts without activating it", async (target, role, name) => {
+    mockTaskLists(() => EMPTY_PAGE);
+    const { rerender } = renderPage({ section: "tasks", tab: "drafts" });
+    Element.prototype.scrollIntoView = vi.fn();
+    await revealInApp(target);
+    expect(routerPush).toHaveBeenCalledWith("/tasks");
+    window.history.replaceState(null, "", "/tasks");
+    rerender(<TasksSurface />);
+    await waitFor(() => expect(screen.getByRole(role, { name })).toHaveFocus());
+    expect(screen.queryByRole("region", { name: "New custom benchmark" })).toBeNull();
+    expect(routerPush).toHaveBeenCalledTimes(1);
   });
 
-
-  it("refreshes my orgs once a draft claims an unused one", async () => {
-    mockTaskLists(() => taskPage(0, "Mine"));
-    vi.spyOn(authoringApi, "createNewDraft").mockResolvedValue({
-      draftId: "7f9f0f9a-a9f9-4f6e-9a55-0d9f6a1b2c3d",
-      revisionId: "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
-      org: "brand-new",
-      name: "first",
-    });
-    const orgs = vi.spyOn(orgsApi, "fetchOrgs");
-    const user = userEvent.setup();
-
-    renderPage({ section: "tasks" });
-    await screen.findByText("Mine");
-    await user.click(screen.getByRole("button", { name: "New task" }));
-    const before = orgs.mock.calls.length;
-    await user.type(screen.getByRole("textbox", { name: "name" }), "first");
-    await user.click(screen.getByRole("button", { name: "Create draft" }));
-
-    await waitFor(() => expect(orgs.mock.calls.length).toBeGreaterThan(before));
-  });
-
-  it("suggests the orgs I belong to for a new task", async () => {
-    mockTaskLists(() => taskPage(0, "Mine"));
-    vi.spyOn(orgsApi, "fetchOrgs").mockResolvedValue({
-      orgs: [{
-        name: "general-environments",
-        displayName: "Standard Environments",
-        githubLogin: null,
-        role: "member",
-        members: [],
-      }],
-      githubOrganizations: [],
-    });
-    const user = userEvent.setup();
-
-    renderPage({ section: "tasks" });
-    await screen.findByText("Mine");
-    await user.click(screen.getByRole("button", { name: "New task" }));
-
-    const org = screen.getByRole("combobox", { name: "org" });
-    const list = document.getElementById(org.getAttribute("list") ?? "");
-    await waitFor(() =>
-      expect(within(list as HTMLElement).getByText("Standard Environments")).toHaveAttribute(
-        "value",
-        "general-environments",
-      ),
-    );
+  it("keeps both creation actions available while My benchmarks loads", async () => {
+    mockTaskLists(() => EMPTY_PAGE);
+    vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockReturnValue(new Promise(() => undefined));
+    renderPage();
+    const mine = within(screen.getByRole("region", { name: "My benchmarks" }));
+    expect(await mine.findByText("0 tasks")).toBeVisible();
+    expect(mine.getByRole("button", { name: "Create custom benchmark" })).toBeEnabled();
+    expect(mine.getByRole("link", { name: "Build with agent" })).toBeVisible();
+    expect(mine.queryByText(/No custom benchmarks yet/)).toBeNull();
   });
 
   it("lists my benchmarks, or says how to make one", async () => {
@@ -546,6 +495,8 @@ describe("TasksPage", () => {
     expect(
       await screen.findByText(/No custom benchmarks yet/),
     ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create custom benchmark" })).toBeEnabled();
+    expect(screen.getByRole("link", { name: "Build with agent" })).toBeVisible();
     first.unmount();
 
     renderPage();
@@ -616,30 +567,26 @@ describe("TasksPage", () => {
     expect(toggle).toBeDisabled();
   });
 
-  // Code review, PR 577: a benchmark create could start while a new task was still
-  // being created, and whichever finished last decided where the page went.
-  it("holds each create flow while the other is in flight", async () => {
-    mockTaskLists(() => taskPage(0, "Mine"));
-    vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockReturnValue(
-      new Promise(() => undefined),
-    );
+  it("restores the custom benchmark form on returning to My benchmarks", async () => {
+    mockTaskLists(() => EMPTY_PAGE, {
+      ...EMPTY_PAGE,
+      total: 2,
+      items: manyTasks(2).map((task) => ({ ...task, provenance: "benchmark_reference" })),
+    });
+    vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
     const user = userEvent.setup();
-
-    renderPage();
-    await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
-    const form = screen.getByRole("region", { name: "New custom benchmark" });
-    await user.type(within(form).getByRole("textbox", { name: "name" }), "Tuning set");
-    await user.selectOptions(
-      await within(form).findByRole("combobox", { name: "Add domain" }),
-      "software_computing",
-    );
-    await user.selectOptions(
-      within(form).getByRole("combobox", { name: "Add capability" }),
-      "coding_software_maintenance",
-    );
-    await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
-
-    expect(screen.getByRole("button", { name: /New task/ })).toBeDisabled();
+    const { rerender } = renderPage();
+    const mine = within(screen.getByRole("region", { name: "My benchmarks" }));
+    expect(await mine.findByText("0 tasks · 2 forks")).toBeVisible();
+    expect(mine.getByRole("link", { name: "Build with agent" })).toBeVisible();
+    await user.click(mine.getByRole("button", { name: "Create custom benchmark" }));
+    await user.type(mine.getByRole("textbox", { name: "name" }), "Tuning set");
+    rerender(<TasksSurface section="tasks" />);
+    expect(screen.queryByRole("link", { name: "Build with agent" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "New custom benchmark" })).toBeNull();
+    rerender(<TasksSurface />);
+    expect(screen.getByRole("button", { name: "Create custom benchmark", expanded: true })).toBeVisible();
+    expect(screen.getByRole("textbox", { name: "name" })).toHaveValue("Tuning set");
   });
 
   it("creates a custom benchmark and opens it", async () => {
@@ -682,13 +629,11 @@ describe("TasksPage", () => {
   });
 
   /** Open the create form, pick the repository and fill the required fields. */
-  let lastClient: QueryClient;
-
   async function fillRepositoryBenchmark(user: ReturnType<typeof userEvent.setup>) {
     vi.spyOn(customBenchmarksApi, "createCustomBenchmark").mockResolvedValue(customBenchmark());
     vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([REPO_SOURCE]);
     vi.spyOn(repoSourcesApi, "fetchRepoManifest").mockResolvedValue(ONE_SET);
-    lastClient = renderPage().client;
+    const view = renderPage();
     await user.click(await screen.findByRole("button", { name: "Create custom benchmark" }));
     const form = screen.getByRole("region", { name: "New custom benchmark" });
     await user.selectOptions(
@@ -704,7 +649,7 @@ describe("TasksPage", () => {
       within(form).getByRole("combobox", { name: "Add capability" }),
       "coding_software_maintenance",
     );
-    return form;
+    return { form, ...view };
   }
 
   it("creates a benchmark from a repository, keeps it on its imports and imports", async () => {
@@ -721,8 +666,8 @@ describe("TasksPage", () => {
       state: "running",
     } as repoSourcesApi.RepoImport;
     const start = vi.spyOn(repoSourcesApi, "startRepoImport").mockResolvedValue(started);
-    const form = await fillRepositoryBenchmark(user);
-    const seed = vi.spyOn(lastClient, "setQueryData");
+    const { form, client } = await fillRepositoryBenchmark(user);
+    const seed = vi.spyOn(client, "setQueryData");
     await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
 
     expect(link).toHaveBeenCalledWith(REPO_SOURCE.source_id, BENCHMARK_ID, "se.toml");
@@ -801,7 +746,7 @@ describe("TasksPage", () => {
     vi.spyOn(repoSourcesApi, "startRepoImport").mockRejectedValue(
       new Error("no folder under evals/ holds a task.toml at 1a49895"),
     );
-    const form = await fillRepositoryBenchmark(user);
+    const { form } = await fillRepositoryBenchmark(user);
     await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
 
     expect(
@@ -871,7 +816,7 @@ describe("TasksPage", () => {
       import_id: null,
     });
     vi.spyOn(repoSourcesApi, "startRepoImport").mockRejectedValue(new Error("down"));
-    const form = await fillRepositoryBenchmark(user);
+    const { form } = await fillRepositoryBenchmark(user);
     vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([
       {
         ...REPO_SOURCE,
@@ -899,20 +844,23 @@ describe("TasksPage", () => {
   it("keeps a benchmark whose repository link failed instead of creating another", async () => {
     mockTaskLists(() => taskPage(0, "Mine"));
     const user = userEvent.setup();
-    vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockRejectedValue(
-      new Error("the repository or the benchmark already belongs to another pair"),
-    );
+    const link = Promise.withResolvers<never>();
+    vi.spyOn(repoSourcesApi, "linkRepoBenchmark").mockReturnValue(link.promise);
     const start = vi.spyOn(repoSourcesApi, "startRepoImport");
-    const form = await fillRepositoryBenchmark(user);
+    const { form, rerender } = await fillRepositoryBenchmark(user);
     await user.click(within(form).getByRole("button", { name: "Create benchmark" }));
-
-    expect(
-      await within(form).findByText(
-        "Created the benchmark, but could not link the repository: the repository or the benchmark already belongs to another pair",
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Create custom benchmark" })).toBeDisabled();
+    rerender(<TasksSurface section="tasks" />);
+    expect(screen.queryByRole("region", { name: "New custom benchmark" })).toBeNull();
+    await act(async () => link.reject(new Error("the repository or the benchmark already belongs to another pair")));
+    rerender(<TasksSurface />);
+    const restored = within(screen.getByRole("region", { name: "New custom benchmark" }));
+    expect(restored.getByText(
+      "Created the benchmark, but could not link the repository: the repository or the benchmark already belongs to another pair",
+    )).toBeVisible();
+    expect(restored.getByRole("button", { name: "Create benchmark" })).toBeDisabled();
     expect(start).not.toHaveBeenCalled();
-    expect(within(form).getByRole("link", { name: "Open the benchmark" })).toBeInTheDocument();
+    expect(restored.getByRole("link", { name: "Open the benchmark" })).toBeInTheDocument();
     expect(routerPush).not.toHaveBeenCalled();
   });
 
@@ -954,6 +902,8 @@ describe("TasksPage", () => {
     renderPage();
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Could not load your benchmarks");
+    expect(screen.getByRole("button", { name: "Create custom benchmark" })).toBeEnabled();
+    expect(screen.getByRole("link", { name: "Build with agent" })).toBeVisible();
     expect(screen.queryByText(/No custom benchmarks yet/)).toBeNull();
 
     await user.click(within(alert).getByRole("button", { name: "Retry" }));
@@ -1089,17 +1039,19 @@ describe("TasksPage", () => {
       },
     );
 
-    renderPage({ section: "tasks", tab: "forks" });
+    const { rerender } = renderPage({ section: "tasks", tab: "forks" });
 
     const forks = await screen.findByRole("region", { name: "Forks" });
     expect(forks).toHaveTextContent("1");
-    // Code review, PR 576: the header counted only authored tasks above the forks.
-    expect(screen.getByText("0 tasks · 1 fork")).toBeInTheDocument();
+    expect(screen.queryByText("0 tasks · 1 fork")).toBeNull();
     expect(forks).not.toHaveTextContent("private");
     expect(screen.getByRole("link", { name: /apex-0001-fork/ })).toHaveAttribute(
       "href",
       "/tasks/5d0c1e2f-0000-4000-8000-0000000f0f0f",
     );
+    window.history.replaceState(null, "", "/tasks");
+    rerender(<TasksSurface />);
+    expect(await screen.findByText("0 tasks · 1 fork")).toBeVisible();
   });
 
   it("renders empty and failed source pages without fixture fallback", async () => {
@@ -1109,6 +1061,7 @@ describe("TasksPage", () => {
     expect(
       await screen.findByText(/You haven't authored any tasks yet/),
     ).toBeInTheDocument();
+    expect(screen.getByText("se push")).toBeVisible();
     expect(screen.queryByText("EMR Intake Summarisation")).not.toBeInTheDocument();
     empty.unmount();
 

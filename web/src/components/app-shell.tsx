@@ -36,7 +36,7 @@ export function AccountRecoveryShell({ notice }: { notice: string }) {
     <div data-app-shell className="app-atmosphere grid h-screen grid-rows-[auto_1fr]">
       <header className="flex h-[62px] items-center gap-4 border-b border-border px-4">
         <Link href={DEFAULT_APP_PATH} prefetch={false}>{SITE_NAME.toLowerCase()}</Link>
-        <nav className="flex gap-4"><Link href="/tasks" prefetch={false}>Evaluations</Link><Link href="/benchmarks" prefetch={false}>Benchmarks</Link></nav>
+        <nav className="flex gap-4"><Link href="/tasks" prefetch={false}>Hub</Link><Link href="/benchmarks" prefetch={false}>Benchmarks</Link></nav>
       </header>
       <main className="p-4">
         <p role="status" className="text-warn">{notice}</p>

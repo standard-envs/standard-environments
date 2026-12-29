@@ -188,10 +188,13 @@ The API keys deletion control registers `settings-api-keys-call-records-deletion
 `/settings?section=api-keys`; following selects its passage and revealing focuses the control region without submitting a deletion.
 A reveal may open a safe list route and wait
 for its visible control; hidden controls remain pending until they become visible. Run
-setup falls back to Evaluations (`/tasks`), including from the benchmark builder, and the
-`Evaluations` header exposes contextual targets for `+ New task`, `Create custom benchmark`,
-and `Build with agent` alongside `My benchmarks`, `Forks`, and `Evaluations`; Task QA falls
-back to the benchmark library, remains pending through the Community list, and
+setup falls back to Hub (`/tasks`), including from the benchmark builder.
+My benchmarks, Create custom benchmark and Build with agent use the same fallback.
+Revealing a missing control from another Hub section or tab returns to My benchmarks.
+The two actions require write access. A pending Build with agent reveal explains
+why the link may be absent. The reader ignores the retired `tasks-new-draft` target
+in older guides. The Drafts heading keeps the `tasks-new-task` block ID for bookmarks.
+Task QA falls back to the benchmark library, remains pending through the Community list, and
 appears on custom benchmark details. Other benchmark route families cancel it. Selecting its tab can follow that context.
 The Analyze board's Sector section carries `analyze-sectors` (the `/benchmarks` route family, bound to the
 Analyze guide's Sectors section). Where that section is not on screen, a reveal shows the target's notice, opens

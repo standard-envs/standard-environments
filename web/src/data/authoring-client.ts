@@ -667,13 +667,6 @@ export async function writeDraftInstruction(
   return updated;
 }
 
-export interface ForkDraftResult {
-  readonly draftId: string;
-  readonly revisionId: string;
-  readonly org: string;
-  readonly name: string;
-}
-
 export async function authoringJson(
   path: string,
   init?: RequestInit,
@@ -789,28 +782,6 @@ export async function fetchDraftList(
     state: draft.state,
     updatedAt: draft.updated_at,
   }));
-}
-
-export async function createNewDraft(
-  org: string,
-  name: string,
-  description: string,
-  signal?: AbortSignal,
-): Promise<ForkDraftResult> {
-  const wire = draftDetailWireSchema.parse(
-    await authoringJson(`/drafts`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ org, name, description }),
-      signal,
-    }),
-  );
-  return {
-    draftId: wire.draft_id,
-    revisionId: wire.current.revision_id,
-    org: wire.org,
-    name: wire.name,
-  };
 }
 
 type GateWire = z.infer<typeof gateWireSchema>;

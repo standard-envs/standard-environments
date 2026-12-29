@@ -71,7 +71,7 @@ export function ForkDialog({
   const [formError, setFormError] = useState<string>();
   const resolveRef = useRef(resolveTasks);
   const dialogRef = useRef<HTMLElement>(null);
-  // Closing mid-fork aborts the request; forks that already landed show in Evaluations.
+  // Closing mid-fork aborts the request; forks that already landed show in Hub.
   // Each run makes its own, since StrictMode's mount, cleanup, mount aborts one made early.
   const forkController = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => forkController.current?.abort(), []);
@@ -318,10 +318,10 @@ export function ForkDialog({
               <>
                 <p role="alert" className="font-mono text-[11.5px] text-danger">
                   The server may have forked these tasks before the connection dropped;
-                  check Evaluations before forking them again. ({status.error.message})
+                  check Hub before forking them again. ({status.error.message})
                 </p>
                 <Link href="/tasks?section=tasks&tab=forks" className="font-mono text-[11.5px] underline">
-                  Open Evaluations
+                  Open Hub
                 </Link>
               </>
             ) : status.kind === "failed" ? (
@@ -367,7 +367,7 @@ export function ForkDialog({
   );
 }
 
-/** Links to the benchmark, the one fork, or Evaluations, by what was made. */
+/** Links to the benchmark, the one fork, or Hub, by what was made. */
 function ResultLink({
   progress,
   people,
@@ -393,7 +393,7 @@ function ResultLink({
   }
   return progress.forks.length > 0 ? (
     <Link href="/tasks?section=tasks&tab=forks" className={className}>
-      Open Evaluations
+      Open Hub
     </Link>
   ) : null;
 }

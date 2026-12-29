@@ -28,7 +28,7 @@ it.each([
   vi.stubGlobal("fetch", fetched);
   identityStore.setIdentity(preset);
   renderPage({ section: "refinements" });
-  const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+  const nav = screen.getByRole("navigation", { name: "Hub sections" });
   expect(within(nav).getByRole("link", { name: "Refinements" })).toHaveAttribute(
     "href", "/tasks?section=refinements",
   );

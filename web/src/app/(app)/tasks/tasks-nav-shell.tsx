@@ -16,7 +16,7 @@ import {
   type TasksSection,
 } from "./tasks-sections";
 
-/** Docs follow targets for core Evaluations sidebar links. */
+/** Docs follow targets for core Hub sidebar links. */
 const SECTION_FOLLOW_TARGETS: Record<CoreTasksSection, string | undefined> = {
   benchmarks: "tasks-custom-benchmarks",
   tasks: "tasks-table",
@@ -26,7 +26,7 @@ const SECTION_FOLLOW_TARGETS: Record<CoreTasksSection, string | undefined> = {
   refinements: undefined,
 };
 
-/** Responsive Evaluations left rail (`220px` desktop) / mobile strip around a section body. */
+/** Responsive Hub left rail (`220px` desktop) / mobile strip around a section body. */
 export function TasksNavShell({
   section,
   counts,
@@ -59,7 +59,7 @@ export function TasksNavShell({
   return (
     <div className="grid h-full min-h-0 min-w-0 grid-cols-1 grid-rows-[auto_1fr] overflow-clip md:grid-cols-[220px_minmax(0,1fr)] md:grid-rows-1">
       <nav
-        aria-label="Evaluations sections"
+        aria-label="Hub sections"
         className="flex gap-1 overflow-x-auto border-b border-border bg-panel/75 px-3 py-2 md:flex-col md:overflow-x-visible md:overflow-y-auto md:border-b-0 md:border-r md:px-2.5 md:py-3"
       >
         {TASKS_SECTIONS.filter(/** Hide sections the viewer cannot access. */ (each) =>

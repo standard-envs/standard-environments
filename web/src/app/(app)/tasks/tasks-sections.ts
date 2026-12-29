@@ -1,7 +1,7 @@
 import type { SettingsAudience } from "../settings/settings-sections";
 import { EXTRA_TASKS_SECTIONS } from "./tasks-extensions";
 
-/** Server-safe metadata for one Evaluations sidebar section; `audience` only hides UI.
+/** Server-safe metadata for one Hub sidebar section; `audience` only hides UI.
  * The API behind a section enforces access, not `audience`. */
 export interface TasksSectionMeta {
   readonly id: string;
@@ -9,7 +9,7 @@ export interface TasksSectionMeta {
   readonly audience?: SettingsAudience;
 }
 
-/** Core Evaluations sidebar sections, one row each. */
+/** Core Hub sidebar sections, one row each. */
 export const CORE_TASKS_SECTIONS = [
   { id: "benchmarks", label: "My benchmarks" },
   { id: "tasks", label: "Tasks" },
@@ -21,7 +21,7 @@ export const CORE_TASKS_SECTIONS = [
 
 export type CoreTasksSection = (typeof CORE_TASKS_SECTIONS)[number]["id"];
 
-/** Append extra Evaluations sections after core sections, throwing on any duplicate id. */
+/** Append extra Hub sections after core sections, throwing on any duplicate id. */
 export function composeTasksSections<
   const Extra extends readonly TasksSectionMeta[],
   const Core extends readonly TasksSectionMeta[] = typeof CORE_TASKS_SECTIONS,
@@ -39,7 +39,7 @@ export function composeTasksSections<
   return [...core, ...extra];
 }
 
-/** Return whether *section* is one of the core Evaluations sections. */
+/** Return whether *section* is one of the core Hub sections. */
 export function isCoreTasksSection(section: string): section is CoreTasksSection {
   return CORE_TASKS_SECTIONS.some(/** Match a core section id. */ (item) => item.id === section);
 }
@@ -110,7 +110,7 @@ const SECTION_ALIASES = new Map<string | undefined, TasksSection>([
   ["refinement-sessions", "refinements"],
 ]);
 
-/** Resolve a requested `?section=` query parameter to a registered Evaluations section id. */
+/** Resolve a requested `?section=` query parameter to a registered Hub section id. */
 export function tasksSectionFrom(requested: string | undefined): TasksSection {
   const id = SECTION_ALIASES.get(requested) ?? requested;
   return (
