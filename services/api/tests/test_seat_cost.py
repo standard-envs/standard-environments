@@ -176,6 +176,37 @@ def test_a_long_context_rate_needs_the_size_of_each_request(
     assert (flat.priced_calls, flat.cost_source) == (requests, "openrouter")
 
 
+@pytest.mark.parametrize(
+    ("rate", "priced"),
+    [
+        ("input_cost_per_token", 0),
+        ("output_cost_per_token", 0),
+        ("cache_read_input_token_cost", 0),
+        ("cache_creation_input_token_cost", 0),
+        ("input_cost_per_audio_token", 2),
+    ],
+)
+def test_a_tier_of_any_text_rate_needs_the_size_of_each_request(
+    monkeypatch: pytest.MonkeyPatch, rate: str, priced: int
+) -> None:
+    """LiteLLM applies each text rate's own tier; Gemini Flash has one for audio only,
+    which no turn of a seat pays."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    entry = {
+        "input_cost_per_token": 1e-6,
+        "output_cost_per_token": 1e-6,
+        "cache_read_input_token_cost": 1e-7,
+        "cache_creation_input_token_cost": 1e-6,
+        f"{rate}_above_272k_tokens": 9e-6,
+        "litellm_provider": "openai",
+        "mode": "chat",
+    }
+    monkeypatch.setitem(litellm.model_cost, "gpt-5.5", entry)
+    call = SeatCall("openai", "gpt-5.5", 300_000, 1000, requests=2)
+    assert seat_cost([call]).priced_calls == priced
+
+
 def test_an_off_peak_model_needs_the_time_of_a_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

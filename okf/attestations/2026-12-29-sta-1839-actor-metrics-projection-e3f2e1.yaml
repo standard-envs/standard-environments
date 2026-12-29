@@ -89,3 +89,24 @@
   status: pass
   method: "Read the section on seat metrics against _read_json and _hub_seats in actor_metrics.py and _bundled and _price in seat_cost.py. The rest of the note was not re-read."
   details: "STA-1839 round 10: no list prices a call of a model that LiteLLM knows when the call lacks what its rates need; a hub file past the trajectory structure limit counts as absent."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T17:49:01.714382Z"
+  kind: reread
+  status: pass
+  method: "Read the section on seat metrics against ActorPass (expect, observe, rows, _seat, _row) in actor_metrics.py and _TIER, _bundled and _price in seat_cost.py. The rest of the note was not re-read."
+  details: "STA-1839 round 11: the files of the agent/hub folder are not read until STA-1839-C, so wall time is empty and a seat's figures come from its own trace and session; a seat with no readable trace has unknown call counts."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T17:49:03.188371Z"
+  kind: reread
+  status: pass
+  method: "Read decision 4 against rows and _seat in actor_metrics.py. The other decisions were not checked again."
+  details: "STA-1839 round 11: what a team's hub files give follows in STA-1839-C."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T17:49:04.761884Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on a seat's tokens and cost against _seat_tokens and _seat_cost in team_evidence.py. The rest of the note was not re-read."
+  details: "STA-1839 round 11: the two functions keep the names they have on main."

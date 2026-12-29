@@ -164,7 +164,7 @@ The same preparation stores each seat's metrics in `trial_actor_metric_projectio
 prepared from a new source.
 `extract_playback` shows each seat's document to `ActorPass.observe`, so a trajectory is decoded once
 for both. One whose saved playback is already current is read for its metrics alone, and its display row is not
-written. After the last trajectory, `ActorPass.rows` reads the trial's own `agent/hub/` folder and the session
+written. After the last trajectory, `ActorPass.rows` reads the seats' session
 files in one more projection slot, with no database connection held. The rows are saved in one transaction, 500 to
 a statement, if the trial's source and queue generation have not moved.
 
@@ -184,18 +184,19 @@ or fills `score`, until STA-1839-C.
 - `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
   has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
   `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls. A count too
-  large for its column is stored as unknown, and so are both counts of a recorded amount when no call was read.
-- A seat's cost is the amount of `team_evidence.seat_recorded_cost`: its trace's own total, else its hub's when
-  that priced every call. Else its trace's calls are priced, and last comes the estimate that its CLI sealed.
-  `total_calls` is then the trace's count, because the hub's also has refused calls. With no call to price and no
-  such estimate, the call counts and the partial sum come from the hub's `usage.json`. The hub's log of each call,
-  `model_calls.json`, is not read until STA-1839-C, which is to stream it. A CLI's estimate stays in
-  `estimated_cost_usd`. A trace's turn is priced at its own time.
+  large for its column is stored as unknown, and so are both counts of a seat with no readable trace and of a
+  recorded amount when no call was read.
+- A seat's tokens and cost come from its own trace. The cost is the trace's own total. Else its calls are priced,
+  each turn at its own time, and last comes the estimate that its CLI sealed, which stays in
+  `estimated_cost_usd`.
+- The files of the trial's `agent/hub/` folder (`lifecycle.json`, `usage.json` and `model_calls.json`) are not read
+  until STA-1839-C, so until then these rows can differ from `trial_team_members`, which has the hub's figures.
+  `wall_seconds` is empty, a seat with no trace has no tokens, cost or calls, and a traced seat whose cost only its
+  hub recorded has an estimate or none.
 - LiteLLM's bundled list prices a call before OpenRouter's flat one does. No list prices a call of a model that
   the first one knows when the call lacks what its rates need: a cached or written count that has its own rate,
   the prompt of each request when their sum passes a long-context limit, or the time of an off-peak price where
   the vendor's registry row has no price either. A seat's own frozen route is used before both lists.
-- A hub file past `MAX_TRAJECTORY_STRUCTURE` (100,000 containers and members) is not decoded and counts as absent.
 - Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
   `MAX_TRIAL_BYTES` (128 MiB). Each trajectory is priced as it is read, so none of its calls stay in memory.
 - `status` is `unavailable` for a row with no kept document. A trajectory past that limit, or past the limits of

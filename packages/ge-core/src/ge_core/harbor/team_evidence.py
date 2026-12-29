@@ -237,7 +237,7 @@ def _discover_trajectories(agent: TaskPath, root: TaskPath) -> dict[str, TaskPat
     return out
 
 
-def parse_usage(entry: object) -> TeamUsageSummary | None:
+def _parse_usage(entry: object) -> TeamUsageSummary | None:
     """Convert one `usage.json` total or agent entry into Harbor token semantics."""
     if not isinstance(entry, Mapping):
         return None
@@ -391,7 +391,7 @@ def _trajectory_facts(path: TaskPath, root: TaskPath) -> dict[str, Any] | None:
     }
 
 
-def seat_tokens(
+def _seat_tokens(
     trace: Mapping[str, Any], hub: TeamUsageSummary
 ) -> tuple[int | None, int | None, int | None]:
     """A seat's input, cached and output tokens from one source: its own trace, as for
@@ -409,7 +409,7 @@ def seat_tokens(
     return counted if hub_whole or own == (None, None, None) else own
 
 
-def seat_recorded_cost(
+def _seat_cost(
     trace: Mapping[str, Any], hub: TeamUsageSummary
 ) -> tuple[float | None, int | None]:
     """A seat's cost and its calls without a price: its own trace's cost, else the hub's
@@ -712,7 +712,7 @@ def _parse_agent_folder(
     }
     has_hub = bool(life_doc or msg_present or traj_facts)
     agents = _seat_map(usage_doc.get("agents"))
-    usage_map = {s: u for s, e in agents.items() if (u := parse_usage(e))}
+    usage_map = {s: u for s, e in agents.items() if (u := _parse_usage(e))}
     res_seats = result_team_seats(result_payload)
     planned = {n: s for k, s in (planned_seats or {}).items() if (n := _text(k))}
     members: list[TeamMemberEvidence] = []
@@ -743,7 +743,7 @@ def _parse_agent_folder(
             assigned = True if active else (False if msg_present else None)
         cnt = 0 if status == "unassigned" and cnt is None else cnt
         tf = t or {}
-        cost, unpriced = seat_recorded_cost(tf, us)
+        cost, unpriced = _seat_cost(tf, us)
         raw_ver = _text(tf.get("ver"), life.get("version"), res.get("version"))
         obs_ver = v if raw_ver and len(v := bare_version(raw_ver)) <= 64 else None
         # The CLI's own word, then what its launcher passed on. A log needs its trace,
@@ -773,14 +773,14 @@ def _parse_agent_folder(
                 startup_err,
                 f"{folder}/{seat}/trajectory.json" if t else None,
                 n_steps,
-                *seat_tokens(tf, us),
+                *_seat_tokens(tf, us),
                 cost,
                 unpriced,
                 tf.get("digest"),
                 labels,
             )
         )
-    total_usage = parse_usage(usage_doc.get("total"))
+    total_usage = _parse_usage(usage_doc.get("total"))
     # The hub counts a call it refused for want of a seat's token under `(unknown)`.
     called = {
         seat

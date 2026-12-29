@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -35,31 +34,18 @@ from ge_api.services.seat_cost import (
 from ge_api.services.session_ttft import member_session_ttft
 from ge_api.services.trace_metrics import (
     EXTRACTOR_VERSION,
-    MAX_METRIC_FOLD_BYTES,
     compact_trajectory,
     measurement,
     step_token_extra,
 )
 from ge_api.services.trace_outline import mapping, objects
 from ge_api.services.trace_tool_metrics import TraceProjectionLimitExceeded
-from ge_api.services.trial_artifacts import (
-    MAX_TRAJECTORY_STRUCTURE,
-    ResolvedTrialArtifacts,
-    agent_files,
-    trajectory_structure_budget,
-)
+from ge_api.services.trial_artifacts import ResolvedTrialArtifacts
 from ge_cli_core.models.model_providers import PROXY_PROVIDERS
 from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_cli_core.team import is_seat_trace
 from ge_core.adapters.model_catalogs import OPENROUTER_PROVIDER_ID
-from ge_core.harbor.team_evidence import (
-    TeamUsageSummary,
-    parse_usage,
-    result_team_seats,
-    seat_recorded_cost,
-    seat_tokens,
-    step_records,
-)
+from ge_core.harbor.team_evidence import result_team_seats, step_records
 from ge_core.harbor.trajectory_metrics import (
     WRITE_TOTAL_KEYS,
     cost_is_estimated,
@@ -70,7 +56,6 @@ from ge_core.layer_manifest import LayerEntry
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import ModelPrice
 from ge_core.run_plugins import SEAT_ROLE_PREFIX
-from ge_core.storage_stream import TooLarge
 
 #: Raise the last three digits for a change here; the trace extractor raises the rest.
 ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 1
@@ -229,44 +214,6 @@ def _split(
     )
 
 
-def _read_json(resolved: ResolvedTrialArtifacts, name: str) -> Any:
-    """One JSON file of the trial's `agent/hub/`; None when absent, malformed or past
-    the structure a trajectory may have (3,000,000 seats took 673 MB, 2026-12-29)."""
-    pattern = re.compile(rf"hub/{re.escape(name)}")
-    try:
-        for (body,) in agent_files(
-            resolved, [""], pattern, ("",), MAX_METRIC_FOLD_BYTES
-        ):
-            if trajectory_structure_budget(body, MAX_TRAJECTORY_STRUCTURE) >= 0:
-                return json.loads(body)
-    except (TooLarge, ValueError, RecursionError):
-        return None
-    return None
-
-
-def _hub_seats(
-    resolved: ResolvedTrialArtifacts, name: str, key: str
-) -> dict[str, Mapping[str, Any]]:
-    """One of a team hub's logs, by seat. Its `model_calls.json` can list a million
-    calls, so STA-1839-C is to stream it."""
-    found = mapping(mapping(_read_json(resolved, name)).get(key))
-    return {seat: entry for seat, entry in found.items() if isinstance(entry, dict)}
-
-
-def _cache_writes(
-    usage: Mapping[str, Any], buckets: Mapping[str, Any], n_in: int | None, cached: Any
-) -> int | None:
-    """Cache writes a trace sealed, else its hub's where they fit the seat's input."""
-    extra = mapping(usage.get("extra"))
-    sealed = next((extra[key] for key in WRITE_TOTAL_KEYS if key in extra), None)
-    names = ("cache_write", "cache_write_1h")
-    counted = (metric_number(buckets.get(name), count=True) for name in names)
-    known = [n for n in counted if n is not None]
-    if sealed is not None or not known:
-        return sealed
-    return int(sum(known)) if (cached or 0) + sum(known) <= (n_in or 0) else None
-
-
 def _or_harness(cost: SeatCostSummary, usage: Mapping[str, Any]) -> SeatCostSummary:
     """*cost*, else the whole estimate that the CLI sealed in its trace."""
     guess = usage.get("estimated_cost_usd")
@@ -363,88 +310,35 @@ class ActorPass:
         # As `parse_team_evidence`: the trial's own folder is read when no step has a
         # seat. A seat that ran in steps keeps an empty row until STA-1839-C reads it.
         stepped = self.stepped or any(map(result_team_seats, self.steps.values()))
-        seats = {} if stepped else self._seats(resolved)
         empty = _Part({}, None, seat_cost([]))
+        files = _split(resolved, "agent/")
         return [
-            self._row(seat, seats.get(seat, empty))
-            for seat in sorted({*self.members, *seats})
+            self._row(seat, empty if stepped else self._seat(files(seat), seat))
+            for seat in sorted({*self.members, *({} if stepped else self.traces)})
         ]
 
-    def _seats(self, resolved: ResolvedTrialArtifacts) -> dict[str, _Part]:
-        """Each seat with a trace or a hub record in the trial's own folder."""
-        files = _split(resolved, "agent/")
-        lives = _hub_seats(files("hub"), "lifecycle.json", "seats")
-        usage = _hub_seats(files("hub"), "usage.json", "agents")
-        # The hub also counts calls it could not name a seat for.
-        known = {*self.traces, *lives, *usage} & {*self.members, *self.traces}
-        return {
-            seat: self._seat(
-                files(seat), seat, lives.get(seat, {}), usage.get(seat, {})
-            )
-            for seat in sorted(known)
-        }
-
-    def _seat(
-        self,
-        resolved: ResolvedTrialArtifacts,
-        seat: str,
-        life: Mapping[str, Any],
-        entry: Mapping[str, Any],
-    ) -> _Part:
-        """One seat over the whole trial, with its hub's *life* and usage *entry*."""
+    def _seat(self, resolved: ResolvedTrialArtifacts, seat: str) -> _Part:
+        """One seat over the whole trial, from its own trace and its CLI's session. Its
+        launch times and its hub's counts and cost come with STA-1839-C."""
         trace = self.traces.get(seat)
         document = trace.document if trace else None
         usage = trace.usage if trace else {}
-        own = tuple(usage.get(key) for key in _TOKENS.values())
-        summary = parse_usage(entry)
-        tokens = (
-            seat_tokens(dict(zip(("in", "cache", "out"), own, strict=True)), summary)
-            if summary is not None
-            else own
-        )
-        traced = usage if tokens == own else {}
-        written = _cache_writes(
-            traced, mapping(entry.get("tokens")), tokens[0], tokens[1]
-        )
-        # The amount its `trial_team_members` row records, else a price for each call.
-        cost = trace.cost if trace else seat_cost([])
-        sealed = {"usd": usage.get("total_cost_usd")}
-        amount, _ = seat_recorded_cost(sealed, summary or TeamUsageSummary())
-        asked = (summary.requests if summary else None) or 0
-        if amount is None:
-            # The hub counts refused calls too, so its count stands only with no trace.
-            if not cost.total_calls:
-                cost = seat_cost([], total_requests=asked)
-                # No call to price: the hub's own sum over those it priced.
-                known = summary.cost_usd if summary else None
-                unpriced = (summary.unpriced_requests if summary else None) or asked
-                if known is not None and asked > unpriced:
-                    cost = replace(
-                        cost,
-                        known_subtotal_usd=known,
-                        priced_calls=asked - unpriced,
-                        cost_source="measured",
-                    )
-            cost = _or_harness(cost, usage)
-        elif sealed["usd"] is None:
-            cost = _own_cost(amount, asked)
-        launched = {
-            "started_at": life.get("launch_utc"),
-            "finished_at": life.get("exit_utc"),
+        extra = mapping(usage.get("extra"))
+        figures = {
+            **_document_figures(document),
+            **{column: usage.get(key) for column, key in _TOKENS.items()},
+            "n_cache_write_tokens": next(
+                (extra[key] for key in WRITE_TOTAL_KEYS if key in extra), None
+            ),
         }
         told = mapping((document or {}).get("trace_metadata"))
         # Review finding (a nameless trace is read as the CLI "unknown") shown invalid:
         # ATIF requires the name, Harbor's four converters write the readers' own keys,
         # and `observed_cli` is that same name, from the trace before the launcher.
         return _Part(
-            {
-                **_document_figures(document),
-                **dict(zip(_TOKENS, tokens, strict=True)),
-                "n_cache_write_tokens": written,
-                "wall_seconds": _seconds(launched),
-            },
+            figures if trace else {},
             document,
-            cost,
+            _or_harness(trace.cost, usage) if trace else seat_cost([]),
             member_session_ttft(
                 resolved,
                 seat,
@@ -475,8 +369,8 @@ class ActorPass:
                 max(cost.priced_calls, 1),
                 max(cost.total_calls, 1),
             )
-        # An amount with no call read says nothing of how many there were.
-        counted = cost.total_calls or cost.known_subtotal_usd is None
+        # No trace, or an amount with no call read, does not say how many there were.
+        counted = part.figures and (cost.total_calls or cost.known_subtotal_usd is None)
         row = {
             "trial_id": self.trial_id,
             "phase": "",

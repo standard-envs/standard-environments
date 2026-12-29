@@ -27,7 +27,10 @@ from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import ModelPrice
 
 #: A rate for the whole of a request whose prompt passes this many thousand tokens.
-_TIER = re.compile(r"input_cost_per_token_above_(\d+)k_tokens")
+_TIER = re.compile(
+    r"(?:(?:in|out)put_cost_per_token|cache_(?:read|creation)_input_token_cost)"
+    r"_above_(\d+)k_tokens"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,7 +162,7 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> tuple[float | None, bool]
             return None, fresh is not None
 
     # The sum of several prompts does not say which of them passed a tier.
-    tiers = [int(found[1]) * 1000 for name in entry if (found := _TIER.match(name))]
+    tiers = [int(found[1]) * 1000 for name in entry if (found := _TIER.fullmatch(name))]
     if call.requests > 1 and tiers and prompt > min(tiers):
         return None, True
 

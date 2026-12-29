@@ -43,7 +43,7 @@ from ge_api.services.retained_agent_metadata import _MAX_RETAINED_STEP_ENTRIES
 from ge_api.services.trace_metrics import compact_trajectory
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, StoredTree
 from ge_cli_core.scrubber import Scrubber
-from ge_core.harbor.team_evidence import parse_team_evidence, step_records
+from ge_core.harbor.team_evidence import parse_team_evidence
 from ge_core.ports.model_gateway import ModelPrice
 from ge_core.run_plugins import SEAT_ROLE_PREFIX
 
@@ -116,26 +116,9 @@ def _trace(cli: str, model: str, *turns: dict[str, Any]) -> dict[str, Any]:
     return {"schema_version": "ATIF-v1.7", "agent": agent, "steps": list(turns)}
 
 
-def _tokens(fresh: int, output: int, read: int = 0) -> dict[str, int]:
-    """The hub's disjoint token buckets."""
-    return {
-        "input": fresh,
-        "output": output,
-        "cache_read": read,
-        "cache_write": 0,
-        "cache_write_1h": 0,
-    }
-
-
 def _one_seat(seat: str, trace: Any) -> dict[str, Any]:
     """The files of a team whose one seat left *trace*."""
     return {f"agent/{seat}/trajectory.json": trace}
-
-
-def _hub_usage(**entry: Any) -> dict[str, Any]:
-    """A hub's `usage.json` for one seat, `dev`."""
-    counts = {"requests": 3, "unpriced": 0, "usd": 0.2, "tokens": _tokens(100, 10)}
-    return {"agent/hub/usage.json": {"agents": {"dev": {**counts, **entry}}}}
 
 
 LEAD = _trace(
@@ -198,7 +181,8 @@ def _write(root: Path, files: dict[str, Any]) -> None:
 
 
 def _team_files() -> dict[str, Any]:
-    """A lead and a developer, each with its own trace, and their hub's logs."""
+    """A lead and a developer, each with its own trace, and their hub's logs, which
+    are not read until STA-1839-C."""
     launched = {"launch_utc": _clock(0), "exit_utc": _clock(70)}
     return {
         "agent/lead/trajectory.json": LEAD,
@@ -211,7 +195,7 @@ def _team_files() -> dict[str, Any]:
                     "requests": 2,
                     "unpriced": 0,
                     "usd": 0.03,
-                    "tokens": _tokens(1600, 100, 1400),
+                    "tokens": {"input": 1600, "output": 100, "cache_read": 1400},
                 }
             }
         },
@@ -449,8 +433,8 @@ async def test_actor_metrics_extracts_all_seat_metrics_in_one_pass_off_db_sessio
     assert (classes["read"], classes["edit"]) == (1, 1)
     tokens = ("n_input_tokens", "n_cache_tokens", "n_output_tokens")
     assert _picked(lead, *tokens) == (3000, 1400, 100)
-    assert _picked(lead, *COST) == (pytest.approx(0.03), None, 2, 2)
-    assert _picked(lead, "wall_seconds", "agent_seconds") == (70, 60)
+    assert _picked(lead, *COST) == (None, None, 0, 2)
+    assert _picked(lead, "wall_seconds", "agent_seconds") == (None, 60)
 
     dev = rows[("", "dev")]
     assert _picked(dev, "status", *tokens, "turns") == ("available", 400, 0, 40, 2)
@@ -478,7 +462,6 @@ async def test_seats_that_ran_in_steps_get_no_figures_from_a_part_of_them(
         "steps/build/agent/trajectory.json": LEAD,
         f"steps/build/agent/{CODEX}": _codex(400),
         **{f"steps/build/{name}": body for name, body in _team_files().items()},
-        **_hub_usage(),
     }
     if damaged:
         for seat in ("dev", "lead"):
@@ -491,8 +474,7 @@ async def test_seats_that_ran_in_steps_get_no_figures_from_a_part_of_them(
     assert set(rows) == {("", "dev"), ("", "lead")}
     assert {row["status"] for row in rows.values()} == {"unavailable"}
     shown = ("turns", "n_input_tokens", *COST, "ttft_p50_ms")
-    empty = (None, None, None, None, 0, 0, None)
-    assert _picked(rows[("", "dev")], *shown) == empty
+    assert _picked(rows[("", "dev")], *shown) == (None,) * 7
 
 
 async def test_a_step_that_names_seats_leaves_the_trials_own_folder_out(
@@ -506,7 +488,7 @@ async def test_a_step_that_names_seats_leaves_the_trials_own_folder_out(
     run = SavedRun({"step_results": [record]}, seats=("dev",))
     await prepare(run)
     row = run.actor_rows[("", "dev")]
-    assert _picked(row, "status", "turns", *COST) == ("unavailable", *[None] * 3, 0, 0)
+    assert _picked(row, "status", "turns", *COST) == ("unavailable", *[None] * 5)
 
 
 async def test_a_call_is_priced_by_the_vendor_of_its_model(
@@ -533,13 +515,11 @@ async def test_a_call_is_priced_by_the_vendor_of_its_model(
     assert (known["value"], known["covered"], known["eligible"]) == (price, 1, 2)
 
 
-async def test_a_seats_own_recorded_cost_wins_over_unpriced_hub_calls(
+async def test_a_seat_keeps_its_own_recorded_cost_and_one_without_files_its_row(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
-    """As its `trial_team_members` row does: Codex seats of a live run recorded a cost
-    on every turn while the hub counted each call without one."""
-    unpriced = _hub_usage(requests=2, unpriced=2, usd=0)
-    _write(tmp_path / "trial", {**_one_seat("dev", DEV_BUILD), **unpriced})
+    """A seat that left nothing has an unknown number of calls, not a complete zero."""
+    _write(tmp_path / "trial", _one_seat("dev", DEV_BUILD))
     run = SavedRun({}, seats=("dev", "idle"))
     await prepare(run)
     row = run.actor_rows[("", "dev")]
@@ -554,7 +534,7 @@ async def test_a_seats_own_recorded_cost_wins_over_unpriced_hub_calls(
         "unavailable",
         None,
         None,
-        0,
+        None,
     )
 
 
@@ -587,28 +567,12 @@ def _unknown_cache(**fields: Any) -> dict[str, Any]:
     return usage
 
 
-@pytest.mark.parametrize(
-    ("files", "folders"),
-    [
-        (_hub_usage(), ()),
-        (_hub_usage(), ("steps/build/verifier",)),
-        (_hub_usage(unpriced=1), ()),
-        ({"agent/dev/trajectory.json": DEV_BUILD, **_hub_usage()}, ()),
-        ({"agent/dev/trajectory.json": DEV_CHECK, **_hub_usage()}, ()),
-    ],
-    ids=["hub", "hub beside steps", "part priced", "both", "trace unpriced"],
-)
-def test_a_seats_recorded_figures_are_those_of_its_member_row(
-    tmp_path: Path, files: dict[str, Any], folders: tuple[str, ...]
-) -> None:
-    """Tokens and recorded cost come from the functions `trial_team_members` uses, so
-    the two tables agree on every mix of files."""
-    _write(tmp_path, files)
-    for folder in folders:
-        (tmp_path / folder).mkdir(parents=True)
-    payload = {"step_results": [{"step_name": "build"}]} if folders else {}
-    member = parse_team_evidence(tmp_path, payload).members[0]
-    row = _extract(tmp_path, dict(step_records(payload)))[("", "dev")]
+def test_a_seats_recorded_figures_are_those_of_its_member_row(tmp_path: Path) -> None:
+    """A trace that states its totals gives the tokens and cost of the seat's row in
+    `trial_team_members`."""
+    _write(tmp_path, _one_seat("dev", DEV_BUILD))
+    member = parse_team_evidence(tmp_path, {}).members[0]
+    row = _extract(tmp_path)[("", "dev")]
     names = ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd")
     assert _picked(row, *names) == tuple(getattr(member, name) for name in names)
     assert member.n_input_tokens
@@ -645,49 +609,6 @@ def _extract(
     return {(row["phase"], row["actor"]): row for row in actors.rows(artifacts)}
 
 
-@pytest.mark.parametrize(
-    ("entry", "counted"),
-    [
-        ({"unpriced": 1}, (None, None, 2, 3, 0.2)),
-        ({"unpriced": 3, "usd": 0}, (None, None, 0, 3, None)),
-    ],
-    ids=["part priced", "none priced"],
-)
-def test_a_hub_counts_the_calls_of_a_seat_that_left_no_trace(
-    tmp_path: Path, entry: dict[str, Any], counted: tuple[Any, ...]
-) -> None:
-    """Its summary says how many calls there were and what the priced ones cost."""
-    _write(tmp_path, _hub_usage(**entry))
-    row = _extract(tmp_path)[("", "dev")]
-    known = row["document"]["metrics"].get("known_cost_usd", {}).get("value")
-    assert (*_picked(row, *COST), known) == counted
-
-
-@pytest.mark.parametrize(
-    ("others", "counted"), [(1023, (100, 3)), (100_000, (None, 0))]
-)
-def test_a_hub_file_of_too_many_seats_is_not_decoded(
-    tmp_path: Path, others: int, counted: tuple[int | None, int]
-) -> None:
-    """3,000,000 names in one 35 MB file took 673 MB. Its seats are read as with no
-    file, and the file of a full team is read."""
-    hub = _hub_usage()
-    agents = hub["agent/hub/usage.json"]["agents"]
-    agents |= {f"dev{n}": agents["dev"] if others < 1024 else {} for n in range(others)}
-    _write(tmp_path, hub)
-    row = _extract(tmp_path)[("", "dev")]
-    assert _picked(row, "n_input_tokens", "total_calls") == counted
-
-
-def test_a_traced_seat_is_counted_by_its_trace_beside_the_hub(tmp_path: Path) -> None:
-    """The hub also counts refused calls, which would hide the price of every turn."""
-    trace = _trace("claude-code", LISTED, _turn(0, metrics=_usage(700, 7, 200)))
-    hub = _hub_usage(requests=2, unpriced=1)
-    _write(tmp_path, {**_one_seat("dev", trace), **hub})
-    row = _extract(tmp_path)[("", "dev")]
-    assert _picked(row, *COST) == (None, pytest.approx(0.00127), 1, 1)
-
-
 def test_a_trials_files_are_listed_once_for_all_its_seats() -> None:
     """Building the rows of 800 parts took 3 s when each one went through all files."""
 
@@ -721,7 +642,7 @@ def test_a_trials_files_are_listed_once_for_all_its_seats() -> None:
 
 
 async def test_a_stored_trial_gives_the_rows_of_its_local_files(tmp_path: Path) -> None:
-    """A shipped run is read from its bucket's tree, its hub and sessions included."""
+    """A shipped run is read from its bucket's tree, its sessions included."""
     root = tmp_path / "trial"
     _write(root, _team_files())
     seats = ("dev", "lead")
@@ -732,29 +653,25 @@ async def test_a_stored_trial_gives_the_rows_of_its_local_files(tmp_path: Path) 
     assert found == {
         key: {**row, "trial_id": stored.trial_id} for key, row in local.items()
     }
-    assert found[("", "lead")]["wall_seconds"] == 70
     assert found[("", "dev")]["ttft_p50_ms"] == 220
 
 
-async def test_seat_files_beside_a_steps_folder_keep_their_hub_and_session(
+async def test_seat_files_beside_a_steps_folder_keep_their_session(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
     """The trial's own `agent/` is read by name, also beside a step's folder."""
-    launched = {"launch_utc": _clock(0), "exit_utc": _clock(70)}
     _write(
         tmp_path / "trial",
         {
             "agent/dev/trajectory.json": DEV_CHECK,
             f"agent/dev/{CODEX}": _codex(500, model=LISTED),
-            "agent/hub/lifecycle.json": {"seats": {"dev": launched}},
             "steps/build/verifier/reward.txt": b"1",
-            **_hub_usage(),
         },
     )
     run = SavedRun({"step_results": [{"step_name": "build"}]}, seats=("dev",))
     await prepare(run)
     row = run.actor_rows[("", "dev")]
-    assert _picked(row, "wall_seconds", *COST) == (70, 0.2, None, 3, 3)
+    assert _picked(row, *COST) == (None, pytest.approx(0.00147), 1, 1)
     assert _picked(row, "ttft_p50_ms", "ttft_source") == (500, "session")
 
 
@@ -798,27 +715,6 @@ def test_a_turn_is_priced_by_what_it_says_of_its_cache_and_requests(
     amount, *calls = expected
     wanted = None if amount is None else pytest.approx(amount)
     assert _picked(row, *COST) == (None, wanted, *calls)
-
-
-@pytest.mark.parametrize(
-    ("trace", "tokens", "written"),
-    [
-        (DEV_CHECK, {**_tokens(100, 10), "cache_write": 7}, 7),
-        (None, {**_tokens(100, 10), "cache_write": 7}, 7),
-        (None, {"input": 100, "output": 10, "cache_write": 7}, 7),
-        (None, {"input": 100, "output": 10}, None),
-        # More than the trace's whole input cannot be part of it.
-        (DEV_CHECK, {**_tokens(100, 10), "cache_write": 701}, None),
-    ],
-    ids=["trace says none", "hub alone", "one bucket", "never recorded", "past input"],
-)
-def test_cache_writes_come_from_the_hub_only_where_it_counted_them(
-    tmp_path: Path, trace: Any, tokens: dict[str, int], written: int | None
-) -> None:
-    """The hub fills a count the seat's trace left empty; no count is no zero."""
-    traced = {"agent/dev/trajectory.json": trace} if trace else {}
-    _write(tmp_path, {**traced, **_hub_usage(tokens=tokens)})
-    assert _extract(tmp_path)[("", "dev")]["n_cache_write_tokens"] == written
 
 
 async def test_a_credential_of_the_run_is_masked_in_its_rows(
@@ -902,7 +798,7 @@ async def test_a_run_that_moved_during_the_read_stores_nothing(
     rows = actor_metrics.ActorPass.rows
 
     def meanwhile(self: Any, resolved: Any) -> Any:
-        """Change the run while its hub and sessions are read."""
+        """Change the run while its sessions are read."""
         found = rows(self, resolved)
         if moved == "generation":
             run.generation += 1
@@ -925,9 +821,9 @@ async def test_a_run_that_moved_during_the_read_stores_nothing(
     [
         (_one_seat("dev", DEV_BUILD), 2, 2),
         # Its last page needs no read, so no slot has released the connection.
-        (_hub_usage(), None, 3),
+        ({f"agent/dev/{CODEX}": _codex(100)}, None, None),
     ],
-    ids=["traced", "only the hub's count"],
+    ids=["traced", "only a session"],
 )
 async def test_a_current_playback_is_measured_and_not_written_again(
     prepare: Callable[..., Any],
@@ -935,7 +831,7 @@ async def test_a_current_playback_is_measured_and_not_written_again(
     read: Counter[str],
     files: dict[str, Any],
     turns: int | None,
-    calls: int,
+    calls: int | None,
 ) -> None:
     """A backfilled team reads each trace once and leaves its saved pages alone, with
     no connection held while its rows are built."""
