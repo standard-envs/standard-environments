@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agy/agent3"
+  at: "2026-12-29T13:23:00.122743Z"
+  kind: reread
+  status: pass
+  method: "Read rebased ADR-0120 lines 1-326 against benchmark_public_scores.py lines 1-642 (incl. directory symlink escape/broken guard), cli.py lines 815-860, 4540-4615, and 6215-6230, and docs_seed/settings-admin.json lines 18-39. Did not edit public_score_adapters.py, public_score_registry.py, public_score_import.py, search_metrics_rollup.py, or DB migrations."
+  details: "Added standalone benchmark-level leaderboard registry and generic Parquet/CSV/TSV/JSON/JSONL/YAML extractor for agentvqa, enterprise-bench-l1-l2-v2, and gaia, CLI benchmark-sources and extract-benchmark subcommands, settings-admin.json updates, and skip rationales for navital-gym and tau-indian-banking."
