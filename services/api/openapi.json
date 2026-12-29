@@ -11900,6 +11900,18 @@
             "default": {},
             "title": "Values",
             "type": "object"
+          },
+          "variation_of": {
+            "anyOf": [
+              {
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variation Of"
           }
         },
         "required": [
@@ -56146,6 +56158,57 @@
           }
         },
         "summary": "The caller's Eval library, newest first",
+        "tags": [
+          "refinement"
+        ]
+      }
+    },
+    "/refinement/eval-library/{source}/variation": {
+      "get": {
+        "description": "Read the saved settings by library task UUID or eval ID for the owner alone.",
+        "operationId": "getRefinementEvalVariation",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "title": "Source",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Getrefinementevalvariation",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Eval not found, or refinement is not set up"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Refinement is unavailable"
+          }
+        },
+        "summary": "Editable settings for a variation of the caller's eval or library task",
         "tags": [
           "refinement"
         ]

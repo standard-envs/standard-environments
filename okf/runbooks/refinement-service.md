@@ -90,6 +90,9 @@ The owner's Eval library reads (`GET /refinement/eval-library` and
 library routes (STA-1860). With an older service they fail rather than returning an empty library.
 The app forwards the filters with the same owner-only claim as an eval read; malformed cursors
 and task IDs answer 404 `Eval not found` before the service is called.
+Make variation (STA-1897) needs the service's `GET /v1/eval-library/{source}/variation`
+and `variation_of` support on `POST /v1/evals` (STA-1885). If the seed read fails, the eval
+page omits Make variation and the form reports the variation as unavailable.
 
 1. Check that the VM's runtime account may call the service (`roles/run.invoker`).
 2. Make the key pair in shell variables, so the private key never becomes a file. This

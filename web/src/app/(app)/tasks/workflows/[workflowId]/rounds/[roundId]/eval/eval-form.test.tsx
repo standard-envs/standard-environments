@@ -18,6 +18,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 const USER = identityStore.PRESETS.contributor.userId;
 const WF = "f0000000-0000-4000-8000-000000000001";
 const ROUND = "shop-web-1";
+const PARENT = "eval-0123456789abcdef";
+const LIBRARY = "cd14d2fa-f954-5a59-9c54-2d8aba279e27";
 const AT = "2026-12-23T10:00:00Z";
 
 /** One role of the form as the service lists it. */
@@ -51,7 +53,7 @@ function formDoc({ folders = ["skills/deploy"], rubric = true, team = undefined 
     help: "",
     choices: null as object[] | null,
     default: fallback,
-    ...(extra as { placeholder?: string }),
+    ...(extra as { placeholder?: string; minimum?: number }),
   });
   const mac = team && !team.reason;
   return {
@@ -120,6 +122,7 @@ function app(form = formDoc(), settings: object[] = []) {
     /** A read that fails, by the end of its path. */
     down: "",
     downStatus: 503,
+    seed: {} as Record<string, unknown>,
     /** What a start waits for before it is answered. */
     hold: undefined as Promise<void> | undefined,
   };
@@ -128,6 +131,14 @@ function app(form = formDoc(), settings: object[] = []) {
     const workflow = `/refinement/workflows/${WF}`;
     let answer: Answer;
     if (made.down && pathname.endsWith(made.down)) answer = { status: made.downStatus, body: {} };
+    else if (pathname.endsWith(`/eval-library/${LIBRARY}/variation`) || pathname.endsWith(`/eval-library/${PARENT}/variation`)) {
+      const source = pathname.split("/").at(-2);
+      answer = { body: { format: 1, seed: {
+        variation_of: source, eval: PARENT, workflow: WF, round: ROUND, commit: "abc1234", folder: "skills/second",
+        use_refinement_rubric: false, scenarios: "Parent scenario", check: false, analyze: false, max_tasks: 3,
+        ...made.seed,
+      } } };
+    }
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}/eval-form`)) answer = { body: form };
     else if (pathname.endsWith(`${workflow}/rounds/${ROUND}`)) {
       answer = { body: { format: 1, rounds: [{ id: ROUND, kind: "lane", workflow: WF, lane: "web", run: "run-1", group: null, sources: [], status: "done", stages: [], failure: null, actions: [] }], plans: [], plan_texts: [], comments: [], comment_texts: [], pull_requests: [] } };
@@ -674,6 +685,7 @@ it("offers no build from a form that leaves out which roles it takes", async () 
 it("sends a build under its own id, which a map without an answer does not take", async () => {
   const made = await openTeam();
   made.answers = [{ status: 503, body: {} }];
+  /** Press the named start button and wait for the expected number of submissions. */
   const press = async (name: string, count: number) => {
     fireEvent.click(screen.getByRole("button", { name }));
     await waitFor(() => expect(made.sent).toHaveLength(count));
@@ -1102,4 +1114,136 @@ it("scopes the horizontal Agents role grid to 52rem and the Model/Effort split t
   expect(modelEffortGrid.className).toMatch(/@\[22rem\]:/);
   expect(modelEffortGrid.className).not.toMatch(/\bsm:|@\[24rem\]:/);
   expect(modelEffortGrid.parentElement).toHaveClass("@container");
+});
+
+/** Open the variation through the real round page, including query parsing. */
+function variationPage(variation: string | string[]) {
+  return RoundEvalPage({ params: Promise.resolve({ workflowId: WF, roundId: ROUND }), searchParams: Promise.resolve({ variation }) });
+}
+
+it("starts a task variation with edited settings, new role choices and the current commit", async () => {
+  const doc = formDoc({ folders: ["skills/deploy", "skills/second"] });
+  doc.form.fields.push(
+    { ...doc.form.fields[0], name: "mcps", label: "MCP names" },
+    { ...doc.form.fields[2], name: "repair_rounds", label: "Repairs", minimum: 0 },
+  );
+  const made = app(doc, [AGENT]);
+  made.seed = { mcps: ["calendar", "notes"], repair_rounds: 0 };
+  renderForm(USER, await variationPage(LIBRARY));
+  expect(await screen.findByLabelText("Scenarios")).toHaveValue("Parent scenario");
+  expect(screen.getByLabelText("second")).toBeChecked();
+  expect(screen.getByLabelText("MCP names")).toHaveValue("calendar, notes");
+  expect(screen.getByLabelText("Repairs")).toHaveValue(0);
+  expect(screen.getByText("Source eval")).toHaveAttribute("href", `/tasks/evals/${PARENT}`);
+  expect(screen.getByText("Source task")).toHaveAttribute("href", `/tasks/eval-library/${LIBRARY}`);
+  const [builder, solver, judge] = screen.getAllByLabelText("Harness");
+  const submit = screen.getByText("Start eval");
+  expect(builder).toHaveValue("");
+  expect(submit).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Scenarios"), { target: { value: "Changed" } });
+  fireEvent.change(builder, { target: { value: "codex" } });
+  expect(solver).toHaveValue("");
+  fireEvent.click(screen.getByLabelText("Solver: same as builder"));
+  fireEvent.change(judge, { target: { value: "codex" } });
+  expect(submit).toBeEnabled();
+  expect(screen.getByLabelText("Repairs")).toBeValid();
+  fireEvent.click(submit);
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  const role = { cli: "codex", model: "made-up-codex", effort: "high" };
+  expect(made.sent[0]).toEqual({
+    id: expect.any(String), variation_of: LIBRARY, commit: "abc1234def", folder: "skills/second",
+    use_refinement_rubric: false, roles: { builder: role, solver: role, judge: role },
+    values: { scenarios: "Changed", mcps: "calendar, notes", repair_rounds: 0, check: false, analyze: false, max_tasks: 3 },
+  });
+});
+
+it("isolates variation drafts and restores the seed and a fresh ID on Start over", async () => {
+  app();
+  const slot = `ge.eval-form.v1:${USER}:${WF}:${ROUND}`;
+  const plain = JSON.stringify({ id: "original", values: { scenarios: "Plain" } });
+  window.sessionStorage.setItem(slot, plain);
+  const page = renderForm(USER, await variationPage(PARENT));
+  expect(await screen.findByLabelText("Scenarios")).toHaveValue("Parent scenario");
+  fireEvent.change(screen.getByLabelText("Scenarios"), { target: { value: "Edited" } });
+  /** The request ID that would be reused on reload. */
+  const id = (source: string) => JSON.parse(window.sessionStorage.getItem(`${slot}:variation:${source}`)!).id;
+  const first = id(PARENT);
+  expect(first).not.toBe("original");
+  page.rerender(await variationPage(LIBRARY));
+  expect(await screen.findByLabelText("Scenarios")).toHaveValue("Parent scenario");
+  expect(id(LIBRARY)).not.toBe(first);
+  page.rerender(await variationPage(PARENT));
+  expect(await screen.findByLabelText("Scenarios")).toHaveValue("Edited");
+  expect(id(PARENT)).toBe(first);
+
+  const builder = part("Builder");
+  fireEvent.change(builder.getByLabelText("Harness"), { target: { value: "codex" } });
+  fireEvent.change(builder.getByLabelText("Sign-in or key"), { target: { value: "codex-other" } });
+  expect(builder.getByLabelText("Sign-in or key")).toHaveValue("codex-other");
+  fireEvent.click(screen.getByLabelText("Solver: same as builder"));
+  fireEvent.change(part("Judge").getByLabelText("Harness"), { target: { value: "codex" } });
+  expect(screen.getByText("Start eval")).toBeEnabled();
+
+  fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+  expect(screen.getByLabelText("Scenarios")).toHaveValue("Parent scenario");
+  expect(id(PARENT)).not.toBe(first);
+  expect(screen.getByText("Start eval")).toBeDisabled();
+  const roles = screen.getAllByLabelText("Harness");
+  expect(roles).toHaveLength(3);
+  for (const role of roles) expect(role).toHaveValue("");
+
+  // Choosing the same builder again reveals the credential and solver controls.
+  fireEvent.change(part("Builder").getByLabelText("Harness"), { target: { value: "codex" } });
+  expect(part("Builder").getByLabelText("Sign-in or key")).toHaveValue("");
+  expect(screen.getByLabelText("Solver: same as builder")).not.toBeChecked();
+  expect(window.sessionStorage.getItem(slot)).toBe(plain);
+});
+
+it.each<[string, string | string[], Record<string, unknown>, number?]>([
+  ["empty", "", {}], ["repeated", [PARENT, LIBRARY], {}], ["malformed", "eval-bad", {}],
+  ["wrong source", PARENT, { variation_of: LIBRARY }], ["wrong round", LIBRARY, { round: "other" }],
+  ["wrong workflow", PARENT, { workflow: null }], ["not found", LIBRARY, {}, 404], ["older service", PARENT, {}, 503],
+])("refuses variation (%s) without opening the plain form", async (_, source, seed, status) => {
+  const made = app();
+  made.seed = seed;
+  if (status) {
+    made.down = "/variation";
+    made.downStatus = status;
+  }
+  renderForm(USER, await variationPage(source));
+  const refusal = await screen.findByRole("alert");
+  expect(refusal).toBeVisible();
+  expect(refusal).toHaveTextContent("This variation is unavailable.");
+  expect(screen.queryByLabelText("Scenarios")).toBeNull();
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it("lets the owner clear a variation folder outside the shortened list", async () => {
+  const doc = formDoc();
+  doc.form.cut = true;
+  app(doc);
+  renderForm(USER, await variationPage(PARENT));
+  const extra = await screen.findByLabelText("Another folder in the repository");
+  expect(extra).toHaveValue("skills/second");
+  fireEvent.change(extra, { target: { value: "" } });
+  expect(extra).toHaveValue("");
+  fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+  expect(extra).toHaveValue("skills/second");
+});
+
+it("maps a team variation from its eval with the current team and a fresh builder", async () => {
+  const made = app(formDoc({ team: teamDoc() }));
+  made.seed = { type: "mac", folder: "plugins/shop", team_timeout_minutes: 240 };
+  renderForm(USER, await variationPage(PARENT));
+  const map = await screen.findByText("Map the workflow");
+  expect(map).toBeDisabled();
+  expect(screen.getByLabelText("Team time limit")).toHaveValue(240);
+  fireEvent.change(part("Builder").getByLabelText("Harness"), { target: { value: "codex" } });
+  fireEvent.click(map);
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).toEqual({
+    id: expect.any(String), variation_of: PARENT, commit: "abc1234def", folder: "plugins/shop", map_only: true,
+    roles: { builder: { cli: "codex", model: "made-up-codex", effort: "high" } }, use_refinement_rubric: false,
+    values: { scenarios: "Parent scenario", type: "mac", team_timeout_minutes: 240 },
+  });
 });

@@ -92,6 +92,8 @@ STA-1442 (2026-12-24) adds one operation tagged `refinement`, called from `web/s
 
 STA-1871 (2026-12-29) adds two operations tagged `refinement`, both called from `web/src/data/refinement-client.ts`: `GET /refinement/eval-library` and `GET /refinement/eval-library/{task_id}` (`page-read`).
 
+STA-1897 (2026-12-29) adds `GET /refinement/eval-library/{source}/variation` as a `refinement` page read from `web/src/data/refinement-client.ts` (`page-read`).
+
 STA-1402 (2026-12-23) adds two more `write` operations tagged `refinement`, called from the same file: `POST /refinement/workflows/{workflow_id}/master` and `.../replan`.
 
 STA-1441 (2026-12-23) adds two operations tagged `refinement`: `GET /refinement/workflows/{workflow_id}/credentials` (`page-read` since the settings page calls it, the same day) and `PUT /refinement/workflows/{workflow_id}/credentials/{role}` (`write`).

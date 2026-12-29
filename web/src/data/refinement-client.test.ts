@@ -8,6 +8,7 @@ import {
   fetchEvalLibrary,
   fetchEvalLibraryTask,
   fetchEvalMap,
+  fetchEvalVariation,
   fetchEvals,
   fetchRefinementList,
   fetchRoundPlan,
@@ -1811,4 +1812,14 @@ it("exposes setup decisions only on setup_draft tasks and forwards confirmed tar
     repository: "example-org/notes",
     repository_id: 101,
   });
+});
+
+it("reads editable variation settings without carrying launch inputs", async () => {
+  const seed = {
+    variation_of: LIBRARY_TASK, eval: "eval-0123456789abcdef", workflow: WF, round: "round-1",
+    commit: null, folder: null, use_refinement_rubric: false, lint: false, mcps: ["notes"], repair_rounds: 0,
+  };
+  const calls = mockFetch(200, { format: 1, seed: { ...seed, roles: {}, state_pack: "prior", team_overrides: {}, live: true } });
+  expect(await fetchEvalVariation(LIBRARY_TASK)).toEqual(seed);
+  expect(calls).toEqual([`/api/ge/refinement/eval-library/${LIBRARY_TASK}/variation`]);
 });

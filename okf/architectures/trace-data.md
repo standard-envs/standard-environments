@@ -91,6 +91,7 @@ sources:
   - resource: "web/src/app/(app)/tasks/evals/[evalId]/eval-files.tsx"
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/page.tsx"
   - resource: "web/src/app/(app)/tasks/eval-library/[taskId]/eval-library-task-page.tsx"
+  - resource: "web/src/app/(app)/tasks/eval-variation.tsx"
   - resource: "web/src/components/workflow-lane-controls.tsx"
   - resource: "web/src/components/refinements.tsx"
   - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
@@ -1461,6 +1462,20 @@ the rules of the build's retry. `GET .../rounds/{round_id}/patch`, offered where
 `kept.patch` is true, passes the service's text on to the owner alone as a file download,
 answers 404 for anyone else or where there is none, and 503 when the service gives no
 usable answer.
+
+For Make variation (STA-1897), the eval page reads
+`GET /refinement/eval-library/{source}/variation` with the caller as owner and no workflow.
+The app accepts a lowercase task UUID or `eval-` followed by 16 lowercase hex digits.
+Other source strings answer 404 before forwarding. A seed with the eval's round and a
+workflow supplies the form link on each task card, or on the eval when it has no tasks.
+
+The round form reads `?variation={source}` under the workflow owner and Eval creator checks.
+It refuses empty, repeated or malformed sources, a failed seed read or a different source,
+workflow or round. A fresh variation uses the current form's fields and commit with saved
+editable settings and unselected roles. The tab keeps a separate draft and request UUID
+per user, workflow address, round and source. Start over restores the initial settings
+with a new UUID. The start forwards the top-level `variation_of` and ignores that name in
+`values`. The new eval links to the source task or eval.
 
 A round's eval form is at `/tasks/workflows/{id}/rounds/{round}/eval` (STA-1399). Its header
 renders `<WorkflowCrumbs>` with `Workflows`, the workflow, and the round plan label from
