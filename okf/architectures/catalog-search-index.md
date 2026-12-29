@@ -65,10 +65,9 @@ A direct task share or benchmark grant can change access before the next
 index build. Its trigger advances `access_generation` and sends
 `search_v2_access_changed` at commit. A change to indexed text, membership
 or runtime evidence advances `content_generation` and sends
-`search_v2_content_changed`. Task visibility and Community publication affect
-both. The channels carry empty payloads. Consumers should subscribe before
-reading revisions, read again on reconnect and check `task_access.visible_to`
-on each request.
+`search_v2_content_changed`. The channels carry empty payloads.
+Consumers should subscribe before reading revisions, read again on
+reconnect and check `task_access.visible_to` on each request.
 
 Migration `a2f7c4e91d68` lists the inputs for each counter in `_INPUTS`.
 Statement triggers check for matching rows on insert and delete. Truncation
@@ -78,6 +77,16 @@ the score worker's `projected_at` writes and advances content once per
 transaction when a selected value changes.
 Runtime metric and audience filters follow `task_run_times.TIMINGS` and
 `run_visibility.account_run_keys`.
+
+Migration `e7c153e1bd42` scopes the content checks for custom benchmarks
+and their memberships to public benchmarks that are neither archived nor
+being deleted. For tasks, metadata documents and taxonomy assignments, it
+checks benchmark visibility or membership in such a benchmark with no
+unapproved generated origin. Updates check both old and new rows so
+publishing and withdrawing a Community benchmark each request a build.
+Private-only changes to these inputs advance access when the watched
+values change, keeping viewer-specific results current without a build.
+Truncation advances both counters on these five tables.
 
 Writers take a free row in `search_v2_revisions` with `FOR UPDATE SKIP LOCKED`
 or insert one when none is available. `read_search_v2_revisions(session)`

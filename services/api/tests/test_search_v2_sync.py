@@ -35,6 +35,86 @@ from ge_core.config import TemporalSettings
 from ge_core.ports.identity import Principal, Role
 
 
+def _migration_sql(filename: str, direction: str) -> str:
+    """Render one revision under the deployed PostgreSQL naming convention."""
+    migration = load_python_file(str(API_ROOT / "migrations/versions"), filename)
+    output = StringIO()
+    context = MigrationContext.configure(
+        dialect_name="postgresql",
+        opts={
+            "as_sql": True,
+            "output_buffer": output,
+            "target_metadata": Base.metadata,
+        },
+    )
+    with Operations.context(context):
+        getattr(migration, direction)()
+    return " ".join(output.getvalue().split())
+
+
+_PUBLICATION = "20261229_search_v2_index_versions.py"
+
+
+def _handler(sql: str, table: str) -> str:
+    """Isolate one installed trigger function from offline DDL."""
+    header = f"FUNCTION search_v2_{table}() RETURNS trigger"
+    assert header in sql
+    return sql.split(header)[1].split("$$;")[0]
+
+
+def test_private_writes_invalidate_live_reads_without_rebuilding() -> None:
+    """Check publication transitions and restore the old triggers on rollback."""
+    original = _migration_sql("20261229_search_v2_revisions.py", "upgrade")
+    up = _migration_sql(_PUBLICATION, "upgrade")
+    down = _migration_sql(_PUBLICATION, "downgrade")
+    live = (
+        "visibility = 'public' AND archived_at IS NULL AND deletion_started_at IS NULL"
+    )
+    for table in (
+        "custom_benchmarks",
+        "custom_benchmark_tasks",
+        "tasks",
+        "task_metadata_documents",
+        "task_taxonomy_assignments",
+    ):
+        body = _handler(up, table)
+        assert _handler(down, table) == _handler(original, table)
+        update, rest = body.split("ELSIF TG_OP = 'INSERT'")
+        insert, rest = rest.split("ELSIF TG_OP = 'DELETE'")
+        delete = rest.split("ELSE")[0]
+        for event, rows in ((insert, "new_rows"), (delete, "old_rows")):
+            content_check, access_check = event.split("access_changed :=")
+            assert (
+                f"content_changed := EXISTS (SELECT 1 FROM {rows} WHERE"
+                in content_check
+            )
+            assert live in content_check
+            if table in {"tasks", "custom_benchmarks", "custom_benchmark_tasks"}:
+                assert f"EXISTS (SELECT 1 FROM {rows});" in access_check
+            else:
+                assert f"EXISTS (SELECT 1 FROM {rows} WHERE NOT" in access_check
+        content, access = update.split("access_changed :=")
+        for rows in ("old_rows", "new_rows"):
+            assert f"FROM {rows} WHERE" in content
+            assert f"FROM {rows}" in access
+        if table == "tasks":
+            assert "title" in access and "WHERE NOT" in access
+        assert content.count("EXCEPT ALL") == 2
+        assert "search_v2_advance(content_changed, access_changed)" in body
+        for event in (content, insert, delete):
+            assert live in event
+            if table != "custom_benchmarks":
+                assert "FROM custom_benchmarks" in event
+            if table in {
+                "tasks",
+                "task_metadata_documents",
+                "task_taxonomy_assignments",
+            }:
+                assert "visibility = 'benchmark'" in event
+                assert "generated_origin IS DISTINCT FROM 'unapproved'" in event
+                assert "FROM custom_benchmark_tasks" in event
+
+
 def test_publication_schema_and_downgrade() -> None:
     """The migration and mapping must store the complete pair apart from v1."""
     name = "search_v2_index_versions"
@@ -67,22 +147,9 @@ def test_publication_schema_and_downgrade() -> None:
         "built_at",
         "manifest_digest",
     ]
-    migration = load_python_file(
-        str(API_ROOT / "migrations/versions"), "20261229_search_v2_index_versions.py"
+    ddl = _migration_sql(_PUBLICATION, "upgrade") + _migration_sql(
+        _PUBLICATION, "downgrade"
     )
-    output = StringIO()
-    context = MigrationContext.configure(
-        dialect_name="postgresql",
-        opts={
-            "as_sql": True,
-            "output_buffer": output,
-            "target_metadata": Base.metadata,
-        },
-    )
-    with Operations.context(context):
-        migration.upgrade()
-        migration.downgrade()
-    ddl = " ".join(output.getvalue().split())
     for statement in (
         sa.schema.CreateTable(table),
         sa.schema.CreateIndex(index),
