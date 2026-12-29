@@ -4,6 +4,7 @@ import json
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -1283,3 +1284,551 @@ def test_the_gateway_pair_is_unset_by_default_and_never_serialized():
     assert not {"taxonomy_gateway_url", "taxonomy_gateway_key"} & set(
         settings.model_dump()
     )
+
+
+async def test_application_mode_supports_explicit_task_id_correction(
+    monkeypatch, tmp_path
+):
+    """Explicit correction freezes named tasks and never skips assigned ones."""
+    task_id = uuid4()
+    seen = {}
+
+    class Provider:
+        """A counted paid provider response."""
+
+        async def classify(self, request):
+            """Return an exact cost for the correction request."""
+            return ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.01")))
+
+    class Session:
+        """Fail if correction checks already-assigned rows to skip them."""
+
+        async def scalars(self, statement):
+            """Raise if correction queries assignments or recovered runs."""
+            raise AssertionError(f"unexpected query: {statement}")
+
+    class Lease:
+        """An owned taxonomy lease with direct await semantics."""
+
+        async def run(self, operation):
+            """Await the guarded operation."""
+            return await operation
+
+        def raise_if_lost(self):
+            """Keep the test lease active."""
+
+    @asynccontextmanager
+    async def sessions(settings):
+        """Supply the fake database boundary."""
+        yield Session()
+
+    async def candidates(session, **kwargs):
+        """Fail if explicit correction calls the backlog candidate query."""
+        raise AssertionError("controlled_taxonomy_candidate_task_ids called")
+
+    async def backfill(session, *, primary, apply, **kwargs):
+        """Record the explicit correction kwargs and return one accepted task."""
+        seen["apply"] = apply
+        seen["task_ids"] = kwargs["task_ids"]
+        seen["candidate_task_ids"] = kwargs["candidate_task_ids"]
+        seen["scope"] = kwargs["scope"]
+        response = await primary.classify(
+            TaxonomyEvidence(str(task_id), "correction", instructions="robot task")
+        )
+        task = ControlledBackfillTaskReport(
+            str(task_id),
+            "sha256:" + "0" * 64,
+            "accepted",
+            "jev",
+            None,
+            False,
+            1,
+            0,
+            0,
+            response.usage.cost_usd,
+            True,
+            (),
+            (),
+        )
+        return ControlledBackfillReport(
+            apply,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            cost_usd=response.usage.cost_usd,
+            cost_complete=True,
+            tasks=(task,),
+        )
+
+    async def status(session):
+        """Report complete coverage so correction exits zero."""
+        return ControlledTaxonomyStatus(
+            1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, Decimal("0.01")
+        )
+
+    monkeypatch.setattr(rollout, "session_scope", sessions)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_candidate_task_ids", candidates)
+    monkeypatch.setattr(rollout, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_status", status)
+    monkeypatch.setattr(
+        rollout, "OpenRouterJevTaxonomyClassifier", lambda *args, **kwargs: Provider()
+    )
+    monkeypatch.setattr(rollout, "taxonomy_fallback", lambda *args: None)
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="none",
+        taxonomy_subscription_fallback_routes="",
+    )
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "correction.jsonl"),
+            "--budget-mode",
+            "application",
+            "--budget-ledger",
+            str(tmp_path / "budget.jsonl"),
+            "--total-cost-usd",
+            "5",
+            "--max-cost-usd",
+            "1",
+            "--max-tasks",
+            "1",
+            "--batch-size",
+            "1",
+            "--task-id",
+            str(task_id),
+            "--apply",
+        ]
+    )
+
+    result = await rollout.run_application_taxonomy_rollout(
+        args,
+        settings=cast(Any, settings),
+        core=cast(Any, SimpleNamespace(bundle_root=tmp_path / "bundles")),
+        secret="gateway-test-key",
+        gateway_url=GATEWAY_URL,
+        commit_sha="a" * 40,
+        lease=cast(Any, Lease()),
+        storage=cast(Any, object()),
+    )
+
+    assert result == 0
+    assert seen == {
+        "apply": True,
+        "task_ids": (task_id,),
+        "candidate_task_ids": None,
+        "scope": "all",
+    }
+    header = json.loads((tmp_path / "correction.jsonl").read_text().splitlines()[0])
+    assert header["identity"]["mode"] == "correction"
+    assert header["identity"]["task_ids"] == [str(task_id)]
+    assert header["task_ids"] == [str(task_id)]
+
+
+@pytest.mark.parametrize("invalid", ["dry_run", "current_only", "historical_only"])
+async def test_application_correction_rejects_invalid_flags(invalid, tmp_path):
+    """Explicit task IDs require apply mode and no backlog scope filter."""
+    args = SimpleNamespace(
+        task_id=[uuid4()],
+        apply=invalid != "dry_run",
+        current_only=invalid == "current_only",
+        historical_only=invalid == "historical_only",
+        budget_ledger=tmp_path / "budget.jsonl",
+        total_cost_usd=Decimal("5"),
+        report_json=tmp_path / "correction.jsonl",
+        reconcile_request=None,
+        reconciled_cost_usd=None,
+        reconciliation_evidence=None,
+    )
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="none",
+        taxonomy_subscription_fallback_routes="",
+    )
+
+    with pytest.raises(ControlledBackfillInvalidSelection):
+        await rollout.run_application_taxonomy_rollout(
+            cast(Any, args),
+            settings=cast(Any, settings),
+            core=cast(Any, SimpleNamespace()),
+            secret="gateway-test-key",
+            commit_sha="a" * 40,
+            lease=cast(Any, SimpleNamespace()),
+            storage=cast(Any, object()),
+        )
+
+
+async def test_application_correction_does_not_leak_mode_into_backlog_header(
+    monkeypatch, tmp_path
+):
+    """Backlog stage headers keep their existing identity keys."""
+    task_id = uuid4()
+
+    class Lease:
+        """An owned taxonomy lease with direct await semantics."""
+
+        async def run(self, operation):
+            """Await the guarded operation."""
+            return await operation
+
+        def raise_if_lost(self):
+            """Keep the test lease active."""
+
+    @asynccontextmanager
+    async def sessions(settings):
+        """Return no assigned rows."""
+        yield SimpleNamespace(scalars=lambda *args, **kwargs: _empty_async())
+
+    async def _empty_async():
+        """Return an empty list asynchronously."""
+        return []
+
+    async def candidates(session, **kwargs):
+        """Return one backlog candidate."""
+        return (task_id,)
+
+    async def backfill(session, **kwargs):
+        """Verify backlog mode passes candidate_task_ids, not task_ids."""
+        assert kwargs["task_ids"] is None
+        assert kwargs["candidate_task_ids"] == (task_id,)
+        return ControlledBackfillReport(False, 0, 0, 0, 0, 0, 0)
+
+    async def status(session):
+        """Leave the backlog pending."""
+        return ControlledTaxonomyStatus(1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0, Decimal(0))
+
+    monkeypatch.setattr(rollout, "session_scope", sessions)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_candidate_task_ids", candidates)
+    monkeypatch.setattr(rollout, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_status", status)
+    monkeypatch.setattr(rollout, "taxonomy_fallback", lambda *args: None)
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "backlog.jsonl"),
+            "--budget-mode",
+            "application",
+            "--budget-ledger",
+            str(tmp_path / "budget.jsonl"),
+            "--total-cost-usd",
+            "5",
+            "--max-cost-usd",
+            "1",
+            "--max-tasks",
+            "1",
+            "--current-only",
+        ]
+    )
+
+    await rollout.run_application_taxonomy_rollout(
+        args,
+        settings=cast(
+            Any,
+            SimpleNamespace(
+                taxonomy_fallback_transport="none",
+                taxonomy_subscription_fallback_routes="",
+            ),
+        ),
+        core=cast(Any, SimpleNamespace(bundle_root=tmp_path / "bundles")),
+        secret="gateway-test-key",
+        gateway_url=GATEWAY_URL,
+        commit_sha="a" * 40,
+        lease=cast(Any, Lease()),
+        storage=cast(Any, object()),
+    )
+
+    header = json.loads((tmp_path / "backlog.jsonl").read_text().splitlines()[0])
+    assert "mode" not in header["identity"]
+    assert "task_ids" not in header["identity"]
+    assert "cache_namespace" not in header
+
+
+async def test_application_correction_isolates_cache_per_stage_and_resumes_itself(
+    monkeypatch, tmp_path
+):
+    """Correction skips earlier cached answers but reuses its own on resume."""
+    task_id = uuid4()
+    evidence = TaxonomyEvidence(str(task_id), "correction", instructions="robot task")
+    calls = 0
+
+    class Provider:
+        """Count provider calls across backlog and correction stages."""
+
+        async def classify(self, request):
+            """Return a distinct paid cost per live provider call."""
+            nonlocal calls
+            calls += 1
+            return ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.01")))
+
+    class Fallback:
+        """Count unpaid fallback calls across correction stages."""
+
+        calls = 0
+
+        async def classify(self, request):
+            """Return a fresh zero-cost fallback response."""
+            self.calls += 1
+            return ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal(0)))
+
+    class Session:
+        """Fail if correction queries assignments or backlog rows."""
+
+        async def scalars(self, statement):
+            """Raise on unexpected query."""
+            raise AssertionError(f"unexpected query: {statement}")
+
+    class Lease:
+        """Direct-await lease fake."""
+
+        async def run(self, operation):
+            """Await the guarded operation."""
+            return await operation
+
+        def raise_if_lost(self):
+            """Keep the test lease active."""
+
+    @asynccontextmanager
+    async def sessions(settings):
+        """Supply the fake database boundary."""
+        yield Session()
+
+    replayed: list[bool] = []
+    fallback_replayed: list[bool] = []
+
+    async def backfill(session, *, primary, fallback, apply, **kwargs):
+        """Call primary and fallback directly and record replay flags."""
+        response = await primary.classify(evidence)
+        replayed.append(response.replayed)
+        if fallback is not None:
+            fallback_replayed.append((await fallback.classify(evidence)).replayed)
+        task = ControlledBackfillTaskReport(
+            str(task_id),
+            "sha256:" + "0" * 64,
+            "accepted",
+            "jev",
+            None,
+            response.replayed,
+            1,
+            0,
+            0,
+            response.usage.cost_usd,
+            True,
+            (),
+            (),
+        )
+        return ControlledBackfillReport(
+            apply,
+            1,
+            1,
+            0,
+            0,
+            0,
+            0,
+            cost_usd=response.usage.cost_usd,
+            cost_complete=True,
+            tasks=(task,),
+        )
+
+    async def status(session):
+        """Keep stage status complete."""
+        return ControlledTaxonomyStatus(
+            1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, Decimal("0.01")
+        )
+
+    ledger = tmp_path / "budget.jsonl"
+    prior_fallback = Fallback()
+    monkeypatch.setattr(rollout, "session_scope", sessions)
+    monkeypatch.setattr(rollout, "backfill_controlled_taxonomy", backfill)
+    monkeypatch.setattr(rollout, "controlled_taxonomy_status", status)
+    monkeypatch.setattr(
+        rollout, "OpenRouterJevTaxonomyClassifier", lambda *args, **kwargs: Provider()
+    )
+    monkeypatch.setattr(rollout, "taxonomy_fallback", lambda *args: prior_fallback)
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="subscription",
+        taxonomy_subscription_fallback_routes="codex/gpt-6-luna:medium",
+    )
+    identity = {
+        "taxonomy_version": rollout.TAXONOMY_REGISTRY.version,
+        "classifier_version": rollout.TAXONOMY_CLASSIFIER_VERSION,
+        "primary_model": rollout.OPENROUTER_JEV_MODEL,
+        "confidence_bar": rollout.TAXONOMY_CONFIDENCE_BAR,
+        "fallback_routes": rollout.taxonomy_fallback_route(cast(Any, settings)),
+        "key_digest": rollout.hashlib.sha256(b"gateway-test-key").hexdigest(),
+    }
+    seeded = rollout.ApplicationTaxonomyBudget(
+        ledger, limit=Decimal("5"), identity=identity
+    )
+    await rollout.BudgetedTaxonomyClassifier(
+        Provider(), seeded, route=rollout.OPENROUTER_JEV_MODEL, paid=True
+    ).classify(evidence)
+    await rollout.BudgetedTaxonomyClassifier(
+        prior_fallback,
+        seeded,
+        route=rollout.taxonomy_fallback_route(cast(Any, settings)),
+        paid=False,
+    ).classify(evidence)
+    assert calls == 1
+    assert prior_fallback.calls == 1
+    assert seeded.spent == Decimal("0.01")
+
+    def correction_args(name: str):
+        """Parse CLI arguments for a named correction stage report."""
+        return cli.build_parser().parse_args(
+            [
+                "controlled-taxonomy-backfill",
+                "--report-json",
+                str(tmp_path / name),
+                "--budget-mode",
+                "application",
+                "--budget-ledger",
+                str(ledger),
+                "--total-cost-usd",
+                "5",
+                "--max-cost-usd",
+                "1",
+                "--max-tasks",
+                "1",
+                "--batch-size",
+                "1",
+                "--task-id",
+                str(task_id),
+                "--apply",
+            ]
+        )
+
+    await rollout.run_application_taxonomy_rollout(
+        correction_args("corr-1.jsonl"),
+        settings=cast(Any, settings),
+        core=cast(Any, SimpleNamespace(bundle_root=tmp_path / "bundles")),
+        secret="gateway-test-key",
+        gateway_url=GATEWAY_URL,
+        commit_sha="a" * 40,
+        lease=cast(Any, Lease()),
+        storage=cast(Any, object()),
+    )
+    assert calls == 2
+    assert prior_fallback.calls == 2
+    assert replayed == [False]
+    assert fallback_replayed == [False]
+
+    # Drop the batch record from corr-1 so reopening simulates crash recovery.
+    corr1_path = tmp_path / "corr-1.jsonl"
+    corr1_lines = corr1_path.read_text().splitlines()
+    corr1_header = json.loads(corr1_lines[0])
+    assert corr1_header["cache_namespace"]
+    corr1_path.write_text(corr1_lines[0] + "\n")
+    await rollout.run_application_taxonomy_rollout(
+        correction_args("corr-1.jsonl"),
+        settings=cast(Any, settings),
+        core=cast(Any, SimpleNamespace(bundle_root=tmp_path / "bundles")),
+        secret="gateway-test-key",
+        gateway_url=GATEWAY_URL,
+        commit_sha="a" * 40,
+        lease=cast(Any, Lease()),
+        storage=cast(Any, object()),
+    )
+    assert calls == 2
+    assert prior_fallback.calls == 2
+    assert replayed == [False, True]
+    assert fallback_replayed == [False, True]
+
+    await rollout.run_application_taxonomy_rollout(
+        correction_args("corr-2.jsonl"),
+        settings=cast(Any, settings),
+        core=cast(Any, SimpleNamespace(bundle_root=tmp_path / "bundles")),
+        secret="gateway-test-key",
+        gateway_url=GATEWAY_URL,
+        commit_sha="a" * 40,
+        lease=cast(Any, Lease()),
+        storage=cast(Any, object()),
+    )
+    corr2_header = json.loads((tmp_path / "corr-2.jsonl").read_text().splitlines()[0])
+    assert corr2_header["cache_namespace"] != corr1_header["cache_namespace"]
+    assert calls == 3
+    assert prior_fallback.calls == 3
+    assert replayed == [False, True, False]
+    assert fallback_replayed == [False, True, False]
+    reopened = rollout.ApplicationTaxonomyBudget(
+        ledger, limit=Decimal("5"), identity=identity
+    )
+    assert reopened.spent == Decimal("0.03")
+
+
+async def test_application_correction_rejects_header_without_cache_namespace(tmp_path):
+    """A correction header lacking cache_namespace refuses to share backlog cache."""
+    task_id = uuid4()
+    report = tmp_path / "corr-missing-ns.jsonl"
+    ledger = tmp_path / "budget.jsonl"
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(report),
+            "--budget-mode",
+            "application",
+            "--budget-ledger",
+            str(ledger),
+            "--total-cost-usd",
+            "5",
+            "--max-cost-usd",
+            "1",
+            "--max-tasks",
+            "1",
+            "--batch-size",
+            "1",
+            "--task-id",
+            str(task_id),
+            "--apply",
+        ]
+    )
+    settings = SimpleNamespace(
+        taxonomy_fallback_transport="none",
+        taxonomy_subscription_fallback_routes="",
+    )
+    identity = {
+        "taxonomy_version": rollout.TAXONOMY_REGISTRY.version,
+        "classifier_version": rollout.TAXONOMY_CLASSIFIER_VERSION,
+        "primary_model": rollout.OPENROUTER_JEV_MODEL,
+        "confidence_bar": rollout.TAXONOMY_CONFIDENCE_BAR,
+        "fallback_routes": rollout.taxonomy_fallback_route(cast(Any, settings)),
+        "key_digest": rollout.hashlib.sha256(b"gateway-test-key").hexdigest(),
+        "mode": "correction",
+        "task_ids": [str(task_id)],
+        "commit_sha": "a" * 40,
+        "apply": True,
+        "scope": "all",
+        "max_tasks": 1,
+        "batch_size": 1,
+        "concurrency": 4,
+        "max_cost_usd": "1",
+        "seed": 0,
+        "budget_ledger": str(ledger.resolve()),
+    }
+    report.write_text(
+        json.dumps(
+            {
+                "type": "header",
+                "identity": identity,
+                "starting_cost_usd": "0",
+                "task_ids": [str(task_id)],
+            }
+        )
+        + "\n"
+    )
+    with pytest.raises(
+        rollout.ControlledTaxonomyAccountingBlocked, match="cache namespace"
+    ):
+        await rollout.run_application_taxonomy_rollout(
+            args,
+            settings=cast(Any, settings),
+            core=cast(Any, SimpleNamespace(bundle_root=tmp_path / "bundles")),
+            secret="gateway-test-key",
+            gateway_url=GATEWAY_URL,
+            commit_sha="a" * 40,
+            lease=cast(Any, SimpleNamespace()),
+            storage=cast(Any, object()),
+        )

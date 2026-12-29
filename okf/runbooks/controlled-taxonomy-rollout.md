@@ -452,8 +452,12 @@ A new registry term leaves the tasks already labelled as they are until their da
 published again, which asks every task in it once more under the new classifier version.
 To offer the term sooner to the tasks it was added for, name them all in one command, one
 `--task-id` each, with `--max-tasks` and `--batch-size` both at least the number of tasks,
-or the command refuses to start. Keep the default `--budget-mode provider`: `application` refuses
-`--task-id`.
+or the command refuses to start. Both `--budget-mode provider` (capped key) and
+`--budget-mode application` (with `--budget-ledger` and `--total-cost-usd`, including through
+the gateway) accept `--task-id` with `--apply`. Each new correction stage in application mode
+records its own response-reuse namespace in its report header, so it calls the provider fresh
+instead of replaying earlier stages' cached answers while retaining same-stage resume and
+cumulative spend accounting.
 
 ## Forks
 
