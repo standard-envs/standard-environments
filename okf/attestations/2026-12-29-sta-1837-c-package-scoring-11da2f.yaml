@@ -1,0 +1,49 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:01.220912Z"
+  kind: reread
+  status: pass
+  method: "Compared the Runs and Analyze guide passages and seed layout with runs-package-scoring and analyze-package-team, their source references, and the unchanged guide target lists. Checked package_scoring, evaluate_configuration and the leaderboard membership predicates. Did not review editor behavior."
+  details: "The two guides describe package team setup identity and judge isolation."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:02.942071Z"
+  kind: reread
+  status: pass
+  method: "Compared decisions 1 and 2 with the GET handler in llms.txt.ts and the feature list in renderLlmsTxt. Checked the package distinction against agent_options in evaluate_configuration. Did not run a public build or fetch counts."
+  details: "The Analyze feature summary distinguishes eligible package teams from hosted teams."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:04.566841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for run-submission.md, package, start.sh, start_sh, credential_source, judge_exposed_to_agent and evaluation-config-backfill. Checked the run_scrubber reference against the submission diff. Did not review artifact preparation or display."
+  details: "Run submission now describes package scoring and task matching. The scrubber reference is unchanged."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:07.596594Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed package passages with package_scoring, package_credential_sources, start_sh_judge_env, the start_sh proxy grant, evaluate_configuration, both ingest paths and backfill. Checked slot_task_id and the digest predicates in _member_trials and ran_in_slot. Did not examine live records or reread unrelated sections."
+  details: "The notes cover package launch evidence, judge isolation through regrades, setup identity and the separate task digest check."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:07.596594Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed package passages with package_scoring, package_credential_sources, start_sh_judge_env, the start_sh proxy grant, evaluate_configuration, both ingest paths and backfill. Checked slot_task_id and the digest predicates in _member_trials and ran_in_slot. Did not examine live records or reread unrelated sections."
+  details: "The notes cover package launch evidence, judge isolation through regrades, setup identity and the separate task digest check."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:07.596594Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed package passages with package_scoring, package_credential_sources, start_sh_judge_env, the start_sh proxy grant, evaluate_configuration, both ingest paths and backfill. Checked slot_task_id and the digest predicates in _member_trials and ran_in_slot. Did not examine live records or reread unrelated sections."
+  details: "The notes cover package launch evidence, judge isolation through regrades, setup identity and the separate task digest check."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T11:27:07.596594Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed package passages with package_scoring, package_credential_sources, start_sh_judge_env, the start_sh proxy grant, evaluate_configuration, both ingest paths and backfill. Checked slot_task_id and the digest predicates in _member_trials and ran_in_slot. Did not examine live records or reread unrelated sections."
+  details: "The notes cover package launch evidence, judge isolation through regrades, setup identity and the separate task digest check."

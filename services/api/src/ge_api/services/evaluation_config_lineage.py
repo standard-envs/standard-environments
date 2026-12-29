@@ -166,6 +166,79 @@ async def package_credential_sources(
     return sources
 
 
+@dataclass(frozen=True, slots=True)
+class PackageScoring:
+    """Funding of the agent launch and judge evidence for one grading."""
+
+    funding: CredentialSource
+    exposed: bool
+    selectors: dict[str, str]
+
+
+async def package_scoring(
+    session: AsyncSession, agent_jobs: Mapping[UUID, UUID]
+) -> dict[UUID, PackageScoring]:
+    """Resolve each grading against its own and its agent job's saved judge bindings."""
+    from ge_api.services.jobs import start_sh_judge_env
+
+    if not agent_jobs:
+        return {}
+    ids = set(agent_jobs) | set(agent_jobs.values())
+    credentials = EVALUATION_CREDENTIALS.c
+    rows = await session.execute(
+        sa.select(
+            JobSubmission.job_id,
+            JobSubmission.orchestration,
+            JobSubmission.harbor_job_config,
+            credentials.credential_id,
+        )
+        .outerjoin(
+            EVALUATION_CREDENTIALS,
+            sa.and_(
+                credentials.job_id == JobSubmission.job_id,
+                credentials.job_id.in_(ids),
+                credentials.role == CredentialRole.JUDGE,
+            ),
+        )
+        .where(JobSubmission.job_id.in_(ids))
+    )
+    launches = {}
+    judges = {}
+    for job_id, orchestration, config, judge_id in rows.all():
+        if judge_id is not None:
+            judges[job_id] = str(judge_id)
+        # External imports copy config.json from disk, including any launcher claim.
+        if (
+            orchestration == "temporal"
+            and (launch := package_launch(config)) is not None
+        ):
+            launches[job_id] = launch
+    funding = await package_credential_sources(
+        session,
+        {job: launches[job] for job in set(agent_jobs.values()) if job in launches},
+    )
+    evidence = {}
+    for job, agent in agent_jobs.items():
+        if agent not in funding:
+            continue
+        pair = {job, agent}
+        judge_ids = {judges[key] for key in pair if key in judges}
+        # A private proxy's start_sh grant covers every model, including the judge.
+        exposed = any(
+            entry.get("credential") in judge_ids
+            or (
+                name.startswith(JUDGE_ENV_PREFIX)
+                and (entry.get("credential") is not None or bool(entry.get("value")))
+            )
+            for key in pair
+            for name, entry in (launches.get(key, {}).get("env") or {}).items()
+        )
+        evidence[job] = PackageScoring(
+            funding[agent], exposed, start_sh_judge_env(launches.get(job), {})
+        )
+    return evidence
+
+
 #: What a route froze for its model: the context window, the token count its agents
 #: were told to compact at, each set sampling field and the round's load settings.
 type ModelParameters = dict[str, float | int | str | list[str]]

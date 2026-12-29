@@ -1,0 +1,378 @@
+"""Scoring evidence for package launches, replacement grades and historical trials."""
+
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+from session_reads_support import Rows
+from sqlalchemy.ext.asyncio import AsyncSession
+from test_team_ingest_and_rubrics import (
+    FINISHED,
+    _MockIngestSession,
+    _stub_ingest,
+    _team_payload,
+)
+
+from ge_api.db.tables import JobSubmission, Trial
+from ge_api.services import results
+from ge_api.services.evaluation_config import UnrecordedReason, evaluate_configuration
+from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.evaluation_config_lineage import SourceAgentQuantization
+from ge_core.harbor.team_evidence import PlannedSeatSpec
+from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
+from ge_core.models.market import CredentialSource
+
+
+def _payload(trial_id: UUID, model: str) -> dict[str, Any]:
+    """Harbor records the package class as the name on a CLI launch."""
+    payload = _team_payload(
+        trial_id=trial_id, seats={"lead": {"cli": "claude", "model": model}}
+    )
+    payload["config"].update(
+        agent={"name": "fixture.team:TeamAgent", "import_path": None, "kwargs": {}},
+        environment={
+            "type": None,
+            "import_path": "fixture.team:TeamEnvironment",
+            "delete": False,
+            "kwargs": {"keep_containers": True},
+        },
+        verifier={"env": {"ANTHROPIC_API_KEY": ""}},
+    )
+    return payload
+
+
+async def _project(
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    case: str,
+    *,
+    model: str = "claude-haiku-5-5",
+) -> dict[str, Any]:
+    """Exercise the real scoring writes with a retained package job and one seat."""
+    job_id, trial_id, agent_key, judge, replacement = (uuid4() for _ in range(5))
+    regrade = case.startswith("regrade")
+    source_id = uuid4() if regrade else job_id
+    payload = _payload(trial_id, model)
+    kind = (
+        CredentialKind.API_PROXY
+        if case.endswith("proxy") or case == "address"
+        else CredentialKind.API_KEY
+    )
+    provider = CredentialProvider.ANTHROPIC
+    env = {"AGENT_TOKEN": {"credential": str(agent_key), "part": "key"}}
+    if case in ("regrade-original", "regrade-proxy", "proxy", "address"):
+        env["LANE_PROXY_KEY"] = {
+            "credential": str(judge),
+            "part": "address" if case == "address" else "key",
+        }
+    if case == "regrade-new":
+        env["OTHER_KEY"] = {"credential": str(replacement)}
+    if case in ("literal", "empty", "regrade-literal"):
+        env["JUDGE_ENV_SETTING"] = {"value": "" if case == "empty" else "setting"}
+    if case in ("judge-address", "regrade-judge-address"):
+        env["JUDGE_ENV_URL"] = {"credential": str(uuid4()), "part": "address"}
+    if case == "unfunded":
+        env = {}
+    launch = {"start_sh": {"args": [], "env": env}}
+    current = {"source_jobs": [str(source_id)]} if regrade else launch
+    orchestration = "external" if case == "external" else "temporal"
+    job = JobSubmission(
+        job_id=job_id,
+        environment="gcpbatch",
+        orchestration=orchestration,
+        submitted_at=FINISHED,
+        harbor_job_config=current,
+        retry_of_trial_id=uuid4() if regrade else None,
+        source_agent_job_id=source_id if regrade else None,
+    )
+    judges = {source_id: judge}
+    if regrade:
+        judges[job_id] = replacement
+    credentials = [
+        (key, CredentialRole.JUDGE, value, kind, provider)
+        for key, value in judges.items()
+    ]
+    trial = Trial(
+        trial_id=trial_id,
+        job_id=job_id,
+        agent_name="team-harness",
+        task_name=payload["task_name"],
+        trial_name=payload["trial_name"],
+        credential_source=CredentialSource.BYO_API_KEY,
+        harbor_payload=payload,
+    )
+    stored = _MockIngestSession(job_submission=job)
+    _stub_ingest(monkeypatch, stored, None)
+    fallback = stored.execute
+    read_scalar = stored.scalar
+
+    async def scalar(stmt: Any) -> Any:
+        """Return the old agent job tier, which differs from its saved launch."""
+        if str(stmt).startswith("SELECT job_submissions.credential_source"):
+            return CredentialSource.BYO_API_KEY
+        return await read_scalar(stmt)
+
+    async def read(stmt: Any, params: Any = None) -> Any:
+        """Serve one job's rows and both judge bindings for a replacement."""
+        sql = str(stmt)
+        if "job_submissions.orchestration" in sql and "evaluation_credentials" in sql:
+            return Rows(
+                (key, orchestration, launch if key == source_id else current, value)
+                for key, value in judges.items()
+            )
+        if sql.startswith("SELECT evaluation_credentials.credential_id"):
+            return SimpleNamespace(
+                tuples=lambda: SimpleNamespace(one_or_none=lambda: None)
+            )
+        if "evaluation_credentials" in sql:
+            if path == "backfill":
+                return Rows(credentials)
+            return Rows([row[1:] for row in credentials if row[0] == job_id])
+        if "user_credentials.kind" in sql:
+            return Rows(
+                [
+                    (source_id, agent_key, CredentialKind.OAUTH_SUBSCRIPTION, provider),
+                    (source_id, judge, kind, provider),
+                    (source_id, replacement, kind, provider),
+                ]
+            )
+        if "job_submissions.environment" in sql and "harbor_job_config" in sql:
+            if path == "backfill":
+                return Rows(
+                    [
+                        (
+                            job_id,
+                            job.retry_of_trial_id,
+                            job.source_agent_job_id,
+                            job.environment,
+                            FINISHED,
+                            current,
+                        )
+                    ]
+                )
+            return SimpleNamespace(one_or_none=lambda: job)
+        if "source_agent_provenance" in sql and regrade:
+            lineage = SimpleNamespace(
+                retry_of_trial_id=job.retry_of_trial_id,
+                source_agent_job_id=source_id,
+                source_agent_provenance=None,
+                source_payload=_payload(cast(UUID, job.retry_of_trial_id), model),
+                source_job_id=source_id,
+            )
+            return SimpleNamespace(one_or_none=lambda: lineage)
+        if "endpoint_models" in sql:
+            return Rows([])
+        if "trial_team_members" in sql and "source_agent_job_id" in sql:
+            return Rows(
+                [
+                    SimpleNamespace(
+                        trial_id=trial_id,
+                        _mapping={
+                            "logged": None,
+                            "seat_name": "lead",
+                            "planned_cli": "claude",
+                            "planned_model": model,
+                            "planned_reasoning": None,
+                            "observed_cli": "claude-code",
+                            "observed_model": model,
+                            "observed_reasoning": None,
+                            "observed_version": None,
+                            "agent_name": trial.agent_name,
+                            "source_payload": None,
+                        },
+                    )
+                ]
+            )
+        if path != "backfill":
+            return await fallback(stmt, params)
+        if "job_submissions.credential_source" in sql:
+            return Rows([(source_id, None, None, CredentialSource.BYO_API_KEY)])
+        return Rows([])
+
+    if path == "backfill":
+        session = AsyncMock()
+        session.scalars.side_effect = [[trial], []]
+        session.execute.side_effect = read
+        session.scalar.return_value = trial_id
+        await backfill_evaluation_configs(session)
+        return dict(session.scalar.await_args.args[0].compile().params)
+
+    if regrade:
+        monkeypatch.setattr(results, "ask_recheck", lambda *_: None)
+        monkeypatch.setattr(
+            results, "source_job_trial_counts", AsyncMock(return_value={source_id: 1})
+        )
+        monkeypatch.setattr(
+            results, "_regrade_source_failure", AsyncMock(return_value=None)
+        )
+        monkeypatch.setattr(
+            results,
+            "source_agent_quantization",
+            AsyncMock(return_value=SourceAgentQuantization(True)),
+        )
+    monkeypatch.setattr(stored, "scalar", scalar)
+    monkeypatch.setattr(stored, "execute", read)
+    roster = {"lead": PlannedSeatSpec(cli="claude", model=model)}
+    db = cast(AsyncSession, stored)
+    if path == "direct":
+        await results.ingest_trial_result(
+            db,
+            payload,
+            job_id=job_id,
+            _job_roster=roster,
+            credential_source=CredentialSource.BYO_API_KEY,
+        )
+    else:
+        await results.ingest_job_result(
+            db,
+            job_id,
+            {"id": str(uuid4()), "trial_results": [payload]},
+            _roster=roster,
+            credential_source=CredentialSource.BYO_API_KEY,
+        )
+    return stored.trials[trial_id]
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "regrade-original",
+        "regrade-new",
+        "regrade-literal",
+        "regrade-proxy",
+        "regrade-judge-address",
+    ],
+)
+async def test_replacement_checks_both_judges(
+    monkeypatch: pytest.MonkeyPatch, path: str, case: str
+) -> None:
+    """Changing judges cannot make the original launcher evidence disappear."""
+    row = await _project(monkeypatch, path, case)
+    assert row.get("evaluation_config_unrecorded") == "judge_exposed_to_agent"
+    assert row.get("evaluation_config_digest") is None
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+@pytest.mark.parametrize("case", ["proxy", "address", "literal", "judge-address"])
+async def test_package_judge_exposure(
+    monkeypatch: pytest.MonkeyPatch, path: str, case: str
+) -> None:
+    """Launcher proxy grants include every model, and address parts also count."""
+    row = await _project(monkeypatch, path, case)
+    assert row.get("evaluation_config_unrecorded") == "judge_exposed_to_agent"
+    assert row.get("evaluation_config_digest") is None
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+async def test_funded_package_projects_distinct_setups(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """Distinct planned models survive the same package and retention settings."""
+    first = await _project(monkeypatch, path, "empty")
+    other = await _project(monkeypatch, path, "clean", model="claude-sonnet-5-6")
+    assert first.get("evaluation_config_digest") and other.get(
+        "evaluation_config_digest"
+    )
+    assert first["evaluation_config_digest"] != other["evaluation_config_digest"]
+    config = first["evaluation_config"]
+    assert config["credential_source"] == "byo_oauth"
+    assert config["agent_options"]["launcher"] == "package"
+    assert config["agent_options"]["package_class"] == "fixture.team:TeamAgent"
+    assert config["environment"]["package_class"] == "fixture.team:TeamEnvironment"
+    assert config["environment"]["delete"] is False
+    assert config["environment"]["keep_containers"] is True
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("external", "agent_option_not_accepted"),
+        ("unfunded", "credential_source_unknown"),
+    ],
+)
+async def test_import_or_missing_funding_cannot_prove_package(
+    monkeypatch: pytest.MonkeyPatch, path: str, case: str, reason: str
+) -> None:
+    """An imported config or an ordinary job tier cannot prove launch funding."""
+    row = await _project(monkeypatch, path, case)
+    assert row.get("evaluation_config_unrecorded") == reason
+    assert row.get("evaluation_config_digest") is None
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+async def test_clean_replacement_keeps_package_identity(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A new grade under the same judge settings keeps the original funded plan."""
+    original = await _project(monkeypatch, "job", "clean")
+    grade = await _project(monkeypatch, path, "regrade-clean")
+    assert grade.get("evaluation_config_digest")
+    assert grade["evaluation_config_digest"] == original["evaluation_config_digest"]
+    assert grade["evaluation_config"]["credential_source"] == "byo_oauth"
+
+
+def _evaluate(
+    payload: dict[str, Any], *, package: bool = True
+) -> tuple[dict[str, object], str] | UnrecordedReason:
+    """Score a fixed roster while varying only the launch settings."""
+    return evaluate_configuration(
+        payload,
+        credential_source=CredentialSource.BYO_OAUTH,
+        team_seats={"lead": {"cli": "claude", "model": "claude-haiku-5-5"}},
+        is_package_launcher=package,
+    )
+
+
+@pytest.mark.parametrize(
+    ("section", "overrides"),
+    [
+        ("agent", {"name": "invalid"}),
+        ("agent", {"import_path": "another:TeamAgent"}),
+        ("agent", {"kwargs": {"temperature": 0.5}}),
+        ("agent", {"model_name": "claude-opus-5-5"}),
+        ("environment", {"import_path": "invalid"}),
+        ("environment", {"kwargs": {"extra": True}}),
+        ("environment", {"kwargs": {"keep_containers": "false"}}),
+        ("environment", {"delete": 0}),
+        ("environment", {"override_cpus": 4}),
+        ("verifier", {"disable": True}),
+    ],
+)
+def test_package_retention_does_not_relax_other_controls(
+    section: str, overrides: dict[str, Any]
+) -> None:
+    """Custom classes still require safe agent, environment and verifier options."""
+    payload = _payload(uuid4(), "claude-haiku-5-5")
+    payload["config"][section].update(overrides)
+    assert _evaluate(payload) is UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
+
+
+def test_class_and_retention_belong_to_package_identity() -> None:
+    """Changing the launcher, either class or either retention flag separates setups."""
+    payload = _payload(uuid4(), "claude-haiku-5-5")
+    config = payload["config"]
+    agent = config["agent"]
+    environment = config["environment"]
+    first = _evaluate(payload)
+    assert isinstance(first, tuple)
+    agent.update(name=None, import_path="fixture.team:TeamAgent")
+    assert _evaluate(payload) == first
+    digests = {first[1]}
+    for target, key, value in [
+        (agent, "import_path", "team_harness.harbor:TeamAgent"),
+        (environment, "import_path", "team_harness.harbor:TeamEnvironment"),
+        (environment, "delete", True),
+        (environment, "kwargs", {}),
+    ]:
+        target[key] = value
+        result = _evaluate(payload)
+        assert isinstance(result, tuple)
+        assert result[1] not in digests
+        digests.add(result[1])
+    hosted = _evaluate(payload, package=False)
+    assert isinstance(hosted, tuple)
+    assert hosted[1] not in digests

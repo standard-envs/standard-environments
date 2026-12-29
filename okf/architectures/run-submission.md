@@ -3686,19 +3686,20 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## A start.sh run's trial and its task (2026-12-24, STA-1585)
 
-A job whose config holds `start_sh` runs the package's own launcher, which adds files to
-its copy of the task, so the digest in the trial's `lock.json` names no task row. For a
-`harbor_run` job with that key the worker skips the digest lookup and passes ingest the
+A package's `start.sh` can add files to its copy of the task. The digest in the trial's
+`lock.json` can then differ from the stored version's. For a `harbor_run` job with
+a `start_sh` launch, the worker skips the digest lookup and passes ingest the
 job's own `task_id` (`_finish_terminal` in `ge_worker/service.py`, `slot_task_id`), as it
 does for a draft run. The trial keeps the digest it ran. The dataset and benchmark
 leaderboards count a trial only when that digest is a task version's or its group's
 recorded draft (`_member_trials` in `dataset_leaderboard.py`, `ran_in_slot` in
-`leaderboard_groups.py`), so a start.sh run, which runs on `gcpbatch` alone, is on neither.
+`leaderboard_groups.py`). A package team can therefore have a recorded setup and still miss
+a leaderboard when the digest differs.
 
-Its score is in no per-setup total either: the job names no key, so the worker ingests its
-trial with the credential source `unknown`, and `evaluate_configuration` records no setup
-for it. Its trial and reward are readable by whoever reads an ordinary run of that version,
-on the trial and in the runs lists, and the task's graded run and trial counts can include it.
+For GCP Batch package teams, ingest and `evaluation-config-backfill` derive setup funding
+from the agent's saved launch bindings and routes. A regrade uses the original agent job.
+[Run outcome classification](run-outcome-classification.md) describes which teams qualify
+and how a judge credential exposed to the launcher rules out a setup.
 
 ## Where run files live (2026-10-05, #710)
 

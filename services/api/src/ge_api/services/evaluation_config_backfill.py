@@ -38,6 +38,8 @@ from ge_api.services.evaluation_config_lineage import (
     load_job_team_seat_rows,
     load_run_teams,
     member_seat_config_map,
+    package_launch,
+    package_scoring,
     scoring_seats,
     self_hosted_route_facts,
     team_operator_classes,
@@ -110,6 +112,10 @@ async def backfill_evaluation_configs(
             source.job_id == regrade.source_agent_job_id,
             source.credential_source.is_not(None),
             source.credential_source != CredentialSource.UNKNOWN,
+            # Package funding is proven from launch bindings, not a legacy job tier.
+            Trial.evaluation_config["agent_options"][
+                "launcher"
+            ].astext.is_distinct_from("package"),
         )
         .where(
             Trial.evaluation_config["credential_source"].astext
@@ -281,9 +287,11 @@ async def backfill_evaluation_configs(
 
         route_facts = await self_hosted_route_facts(session, job_ids | source_job_ids)
     members = await _run_seats(session, trials)
+    team_jobs: dict[UUID, UUID] = {}
     if job_ids:
-        team_agent_job_ids = {
-            lineage_by_job.get(trial.job_id, (None, None))[1] or trial.job_id
+        team_jobs = {
+            trial.job_id: lineage_by_job.get(trial.job_id, (None, None))[1]
+            or trial.job_id
             for trial in trials
             if trial.job_id is not None
             and (
@@ -293,14 +301,26 @@ async def backfill_evaluation_configs(
                 )
             )
         }
-        if team_agent_job_ids:
-            seat_rows = await load_job_team_seat_rows(session, team_agent_job_ids)
+        if team_jobs:
+            seat_rows = await load_job_team_seat_rows(session, set(team_jobs.values()))
             team_seats_by_job = {
                 seat_job_id: team_seat_config_map(rows)
                 for seat_job_id, rows in seat_rows.items()
                 if rows
             }
 
+    packages = await package_scoring(
+        session,
+        {
+            job: agent
+            for job, agent in team_jobs.items()
+            if job != agent
+            or (
+                job in execution_by_job
+                and package_launch(execution_by_job[job][2]) is not None
+            )
+        },
+    )
     projected: list[UUID] = []
     unresolved: list[UUID] = []
     raced: list[UUID] = []
@@ -352,16 +372,20 @@ async def backfill_evaluation_configs(
             operator = (
                 team_operator_classes(execution[2], installed) if execution else None
             )
+            package = packages.get(trial.job_id) if trial.job_id is not None else None
+            judge_env = (
+                env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
+            )
             document = evaluate_configuration(
                 payload,
                 agent_proxy=agent_credential_job_id is not None
                 and (agent_credential_job_id, CredentialRole.AGENT) in proxy_roles,
                 judge_proxy=trial.job_id is not None
                 and (trial.job_id, CredentialRole.JUDGE) in proxy_roles,
-                judge_env=(
-                    env_by_job.get(trial.job_id, {}) if trial.job_id is not None else {}
-                ),
-                credential_source=configuration_credential_source(
+                judge_env=package.selectors | judge_env if package else judge_env,
+                credential_source=package.funding
+                if package
+                else configuration_credential_source(
                     trial.credential_source,
                     source_credential_sources.get(source_agent_job_id)
                     if source_agent_job_id is not None
@@ -395,7 +419,8 @@ async def backfill_evaluation_configs(
                     if execution is not None
                     else True
                 ),
-                judge_credential_exposed=(
+                judge_credential_exposed=(package is not None and package.exposed)
+                or (
                     judge_credential_exposed_to_agent(
                         execution[0],
                         execution[1],
@@ -428,6 +453,7 @@ async def backfill_evaluation_configs(
                 )
                 or ({} if trial.trial_id in members else None),
                 team_operator=operator,
+                is_package_launcher=package is not None,
             )
         except (TypeError, ValueError, OverflowError):
             document = UnrecordedReason.RECORD_UNREADABLE

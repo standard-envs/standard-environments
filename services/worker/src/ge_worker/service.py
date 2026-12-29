@@ -6089,10 +6089,8 @@ class JobService:
             elif job.kind == TRIAL_ANALYZE_KIND:
                 resolve_task_by_digest = False
             elif job.kind == HARBOR_RUN_KIND:
-                # A package's launcher runs a changed copy of its task (STA-1585).
-                # Review finding (public only on a digest match) shown invalid: it ran
-                # the version's own stored start.sh, its readers are an ordinary run's,
-                # and no leaderboard, campaign or per-setup total counts its score.
+                # The stored launcher can change the task copy. Keep the version's
+                # readers and the trial's digest for leaderboard matching (STA-1585).
                 resolve_task_by_digest = (
                     start_sh_args(job.harbor_job_config) is None
                     and await session.get(DraftRevisionRun, job.job_id) is None

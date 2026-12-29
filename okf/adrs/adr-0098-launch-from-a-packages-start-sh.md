@@ -290,6 +290,13 @@ are stored as they started. A grading takes the plan of the run it grades. A job
 stored version, or whose version cannot be read, gets no plan and shows none. Ingest can retain a
 [lineup digest](adr-0063-team-evaluations.md) even when unknown credentials leave the run unranked.
 
+For scoring, keep the judge's login out of the launcher's `.env`. A saved credential bound
+to the original or replacement judge rules out a team setup if either launcher receives it,
+even as a proxy address. A private proxy grants the launcher access to every model on it.
+A saved login or nonempty value under any `JUDGE_ENV_*` name also rules out the setup.
+[Run outcome classification](../architectures/run-outcome-classification.md) covers funding,
+class names and retention settings for [STA-1837](https://linear.app/standard-environments/issue/STA-1837).
+
 What the launcher leaves behind is what any team run leaves: the same files, in the same
 places, read by the same code (`team_evidence.py`). Only the writer differs, since the
 launcher starts the agents. The Import from GitHub guide lists them, with what the page

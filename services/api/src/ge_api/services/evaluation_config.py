@@ -73,6 +73,7 @@ from ge_core.harbor.team_contract import (
     TEAM_SEATS_FILE,
 )
 from ge_core.harbor.team_evidence import is_team_trial_payload
+from ge_core.live.watcher import _is_import_path
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
     PROVIDER_CREDENTIAL_ENV_NAMES,
@@ -690,7 +691,7 @@ def _pinned_kwargs(kwargs: object) -> bool:
 
 
 def _safe_environment(
-    value: object, *, team: TeamClasses | None = None
+    value: object, *, team: TeamClasses | None = None, package: bool = False
 ) -> dict[str, object] | None:
     """Project default or runner-owned Docker/Team environment controls."""
     if not isinstance(value, Mapping):
@@ -701,6 +702,8 @@ def _safe_environment(
     import_path = environment.get("import_path")
     if team is not None and team.environment and import_path == team.environment:
         skip = {"type", "import_path", "kwargs"}
+        if package:
+            skip.add("delete")
         env_def = {
             n: d for n, d in _ENVIRONMENT_CONTROL_DEFAULTS.items() if n not in skip
         }
@@ -709,10 +712,25 @@ def _safe_environment(
             environment.get("type") not in (None, "docker", "team")
             or not _uses_only_defaults(env_ctl, env_def)
             or type(environment.get("kwargs", {})) is not dict
-            or bool(environment.get("kwargs"))
         ):
             return None
-        return dict(_TEAM_ENVIRONMENT)
+        kwargs = environment.get("kwargs", {})
+        if package:
+            delete = environment.get("delete", _ENVIRONMENT_CONTROL_DEFAULTS["delete"])
+            keep = kwargs.get("keep_containers", False)
+            if (
+                type(delete) is not bool
+                or type(keep) is not bool
+                or kwargs.keys() - {"keep_containers"}
+            ):
+                return None
+            return {
+                **_TEAM_ENVIRONMENT,
+                "package_class": team.environment,
+                "delete": delete,
+                "keep_containers": keep,
+            }
+        return None if kwargs else dict(_TEAM_ENVIRONMENT)
     source_build = import_path == _SOURCE_BUILD_IMPORT
     pinned = import_path == _PINNED_IMPORT
     if import_path is not None and (
@@ -966,6 +984,25 @@ def _is_plain_team(config: Mapping[str, Any]) -> bool:
     )
 
 
+def _package_classes(config: Mapping[str, Any]) -> TeamClasses | None:
+    """Read Harbor's CLI name or explicit import path without loading package code."""
+    agent = config.get("agent")
+    environment = config.get("environment", {})
+    if not isinstance(agent, Mapping) or not isinstance(environment, Mapping):
+        return None
+    path = agent.get("import_path")
+    if path is None:
+        path = agent.get("name")
+    if not isinstance(path, str) or not _is_import_path(path):
+        return None
+    env = environment.get("import_path")
+    if env is None or (isinstance(env, str) and env in _DOCKER_IMPORTS):
+        return TeamClasses(path)
+    if not isinstance(env, str) or not _is_import_path(env):
+        return None
+    return TeamClasses(path, env)
+
+
 def _without_team_launch(config: Mapping[str, Any]) -> Mapping[str, Any]:
     """The config without what `local_runner` gives a plain team: its seats file and its
     agents' hosts. A setup host no harness has stays, leaving the run unresolved."""
@@ -1018,6 +1055,7 @@ def _safe_options(
     judge_env: Mapping[str, str] | None = None,
     judge_proxy: bool = False,
     team: TeamClasses | None = None,
+    package: bool = False,
 ) -> tuple[dict[str, object], dict[str, object], bool] | None:
     """A stored trial config's admitted options, its environment identity and whether
     its agent was told to compact against the route's context length; None if unsafe."""
@@ -1039,7 +1077,9 @@ def _safe_options(
         if plain_team
         else _without_runner_hosts(harness, config, routed=agent_routed)
     )
-    environment_identity = _safe_environment(config.get("environment", {}), team=team)
+    environment_identity = _safe_environment(
+        config.get("environment", {}), team=team, package=package
+    )
     if environment_identity is None:
         return None
     if plain_team:
@@ -1113,7 +1153,10 @@ def _safe_options(
     agent_name = agent.get("name")
     if agent_name is not None and (
         not isinstance(agent_name, str)
-        or agent_name != harness
+        or (
+            agent_name != harness
+            and not (package and team and agent_name == team.agent)
+        )
         or len(agent_name) > 128
     ):
         return None
@@ -1157,9 +1200,15 @@ def _safe_options(
         own_env=compaction_env,
     ):
         return None
-    if harness == TEAM_HARNESS:
+    if harness == TEAM_HARNESS or package:
         if requested_model is not None or type(kwargs) is not dict or bool(kwargs):
             return None
+        if package and team is not None:
+            return (
+                {"launcher": "package", "package_class": team.agent},
+                environment_identity,
+                False,
+            )
         return {}, environment_identity, False
     if "kwargs" not in agent and not compaction_kwargs:
         return {}, environment_identity, compacted
@@ -1568,6 +1617,7 @@ def evaluate_configuration(
     judge_isolation_unproven: bool = False,
     team_seats: Mapping[str, Mapping[str, Any]] | None = None,
     team_operator: TeamClasses | None = None,
+    is_package_launcher: bool = False,
 ) -> tuple[dict[str, object], str] | UnrecordedReason:
     """Return comparable configuration identity, else the check that stopped it. A
     routed run passes what its job froze; a regrade names its agent job's route."""
@@ -1589,6 +1639,7 @@ def evaluate_configuration(
         harness_version = bare_version(harness_version)
     hosted = harness == TEAM_HARNESS
     is_team = team_seats is not None or is_team_trial_payload(trial_payload)
+    package = is_package_launcher and is_team
     model_info = agent_info.get("model_info")
     if not is_team and not isinstance(model_info, Mapping):
         return UnrecordedReason.NO_MODEL_INFO
@@ -1603,7 +1654,7 @@ def evaluate_configuration(
         judge_env = {**(judge_env or {}), **recorded_judge}
     agent_routed = (
         False
-        if hosted
+        if hosted or package
         else agent_proxy
         or (
             uses_gateway_route
@@ -1646,6 +1697,11 @@ def evaluate_configuration(
     team_classes = team_operator or (
         _PLAIN_TEAM_CLASSES if _is_plain_team(config) else _LOCAL_TEAM_CLASSES
     )
+    if package:
+        classes = _package_classes(config)
+        if classes is None:
+            return UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
+        team_classes = classes
     safe_options = _safe_options(
         harness,
         config,
@@ -1659,7 +1715,8 @@ def evaluate_configuration(
         agent_routed=agent_routed,
         judge_env=_grader_judge_env(config, judge_env or {}),
         judge_proxy=judge_proxy,
-        team=team_classes if hosted else None,
+        team=team_classes if hosted or package else None,
+        package=package,
     )
     if safe_options is None:
         return UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED

@@ -1081,23 +1081,23 @@ Time limits on getting ready (`agent_setup_timeout_multiplier`,
 `environment_build_timeout_multiplier`) are not identity; the task-time ones are.
 An Antigravity run launched before the `antigravity/` route prefix, as
 `google/`, `anthropic/` or `openai/<model>`, is the Antigravity provider's model
-(`ModelProvider.earlier_prefixes`). A run whose job has no judge rows takes its judge
-from the judge selectors in its grader env; an empty selector there means unset, and
+(`ModelProvider.earlier_prefixes`). A run with no judge selectors in job rows or reviewed
+launcher settings takes its judge from the grader env; an empty selector there means unset, and
 a direct judge whose provider has one sign-in kind (agy) is read as signed in with it,
 except on a GCP agent run before 2026-09-22 (`predates_gcp_role_isolation`), where
 a missing judge binding stays unproven and the run unresolved.
 A grader env's `REWARDKIT_MODEL` equal to an API judge's selector, on a job that named
 no judge model, is the runner's fill (`api_judge_model_fill`; see the verifier handoff
-in run-submission) and leaves the record and round as they were before the fill; a job
-with no judge rows reads its judge from the grader env with that fill left out. Any
+in run-submission) and leaves the record and round as they were before the fill; the grader
+env fallback also leaves out that fill. Any
 other judge selector the job never named leaves the trial unrecorded as
 `agent_option_not_accepted`, on the local Docker lane and the GCP Batch lane alike.
-Distinct agent and judge credentials remain comparable because the runner delivers
+On ordinary runs, distinct agent and judge credentials remain comparable because the runner delivers
 them through separate role channels, so the judge credential never reaches the
 contributed agent container. Historical GCP runs submitted before 2026-09-22 remain
 unresolved because they predate the metadata and Compose host-control guards. A fresh run remains intentionally unresolved when one
-gateway key exposes a distinct judge model; a grader-only replacement remains
-eligible because no agent phase receives that capability.
+gateway key exposes a distinct judge model. A grader-only replacement gives no agent that
+gateway key. Package teams still undergo the launcher checks below.
 
 Why a trial has no record (issue 1777, 2026-11-13). `evaluate_configuration` in
 `evaluation_config.py` returns the record and digest, or the `UnrecordedReason` label of the
@@ -1239,7 +1239,9 @@ grader's by the regrade job's, so a regrade whose credentialed judge left it rou
 still resolves. A regrade's configuration is likewise proven under the source agent job's
 credential source (`configuration_credential_source`), not the judge's its own job carries, so
 a sign-in agent regraded by an API-key judge resolves (until 2026-11-03 it stayed unresolved),
-and `evaluation-config-backfill` re-proves a regrade whose stated source is not its source job's.
+and `evaluation-config-backfill` re-proves a regrade whose stated source differs from its source job's.
+A setup marked `launcher: "package"` is exempt from that comparison because its funding comes from
+the agent launch bindings.
 
 A run stored before the change still carries the alias as its model. Its row is not
 rewritten; `evaluation-config-backfill` names it by the endpoint model its route's entry
@@ -3240,6 +3242,25 @@ projected root, falling back to the parent itself or, without a parent, the sour
 Without member rows, ingest and configuration repair read explicit custom seats from the run's
 retained result. A bare `team-harness` result cannot supply a plan. Ingest checks the run's team
 evidence before deciding whether a regrade or replay has a complete cost.
+
+For a GCP Batch package team, `package_scoring` reads the agent job's saved `start_sh` launch.
+A regrade follows `source_agent_job_id`. A launch copied into an external import cannot prove
+a package setup. Ingest and `evaluation-config-backfill` use `package_credential_sources` to
+check the submitter's saved bindings and routes. Unknown funding leaves the trial unrecorded
+as `credential_source_unknown`, even if its old job or trial tier is known.
+
+With funding established, either job's `start_sh.env` can cause `judge_exposed_to_agent`.
+Any binding to either job's judge credential counts, including an address or private proxy.
+So does any `JUDGE_ENV_*` binding to a credential or a nonempty literal. The current job's judge
+rows take precedence over its reviewed launcher selectors. The existing judge checks still apply.
+
+The package agent must name a Python `module:Class` in `import_path` or, when absent, `name`.
+It takes no model override or nonempty agent kwargs. A custom environment must also name
+a class and may set boolean `delete` and `kwargs.keep_containers` (defaults true and false).
+Its type may be unset, `docker` or `team`. Other environment controls must keep their defaults.
+The ordinary Docker and verifier checks still apply. The setup records `agent_options.launcher`
+as `package` and `agent_options.package_class` as the agent class. For a package environment
+it also records `environment.package_class` and both retention flags.
 
 A team run as one ordinary task ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md))
 names `team_harness.harbor:PlainTeam` as its agent, in the task's own environment, on GCP Batch and

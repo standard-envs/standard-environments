@@ -405,10 +405,7 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
                     cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
                 )
             )
-        if (
-            "evaluation_credentials.credential_id" in sql
-            and "evaluation_credentials.role," not in sql
-        ):
+        if sql.startswith("SELECT evaluation_credentials.credential_id"):
             return SimpleNamespace(
                 tuples=lambda: SimpleNamespace(one_or_none=lambda: None)
             )
