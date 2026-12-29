@@ -56,6 +56,11 @@ from ge_api.services.leaderboard_sources import (
     fetch_rows,
     task_sources,
 )
+from ge_api.services.leaderboard_workflows import (
+    attach_workflows,
+    live_workflows,
+    load_task_workflow_flags,
+)
 from ge_api.services.run_groups import (
     custom_benchmark_membership_digest,
 )
@@ -419,11 +424,6 @@ async def read_leaderboard(
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
     """A page for a viewer: the stored page answers first, else the live computation."""
-    from ge_api.services.leaderboard_workflows import (
-        attach_workflows,
-        load_task_workflow_flags,
-    )
-
     if stored := await stored_leaderboard_page(
         session,
         benchmark,
@@ -540,14 +540,11 @@ async def benchmark_leaderboard(
         leaderboard_row(key, configuration, list(members))
         for key, configuration in scored.items()
     ]
-    from ge_api.services.leaderboard_workflows import (
-        attach_workflows,
-        load_task_workflow_flags,
-    )
-
     ranked = rank_rows(rows)
     progress = incomplete_rows(rows)
-    all_rows = [*ranked, *progress]
+    task_ids = [UUID(label) for label in members]
+    flags = await load_task_workflow_flags(session, benchmark, principal, task_ids)
+    workflows = live_workflows(flags, [*ranked, *progress])
     page = await order_page(
         session,
         ranked,
@@ -560,7 +557,8 @@ async def benchmark_leaderboard(
     )
     # Review (`pools` holds other revisions' runs) does not hold: `_matching_samples`
     # counts from every one of `pools` too, by its members, so both admit the same runs.
-    result = BenchmarkLeaderboardPage(
+    return BenchmarkLeaderboardPage(
+        workflows=workflows,
         items=page,
         total=len(ranked),
         limit=limit,
@@ -581,10 +579,3 @@ async def benchmark_leaderboard(
         scores_updating=updating,
         scores_stale=stale,
     ).with_scored([*ranked, *progress], list(members), pools)
-    task_ids = [UUID(label) for label in members]
-    attach_workflows(
-        result,
-        await load_task_workflow_flags(session, benchmark, principal, task_ids),
-        all_rows,
-    )
-    return result

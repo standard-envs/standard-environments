@@ -74,6 +74,7 @@ from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.leaderboard_workflows import (
     attach_workflows,
     initial_metadata,
+    live_workflows,
     workflow_descriptor,
 )
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
@@ -909,7 +910,7 @@ async def model_group_page(
     )
     ranked = rank_rows(aggregated)
     incomplete = [row for row in aggregated if not row.completed_rounds]
-    workflows = workflow_descriptor(workflow_tasks, [*ranked, *incomplete])
+    workflows = live_workflows(workflow_tasks, [*ranked, *incomplete])
     # Review (unfinished rows interleave under a column sort): by design. Rule 6, which
     # the principal confirmed, keeps them after ranked rows in rank order while a column
     # sort places them by their value.

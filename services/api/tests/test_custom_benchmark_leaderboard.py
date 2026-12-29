@@ -973,3 +973,53 @@ async def test_building_group_does_not_advertise_unselected_team(
     )
     assert page.workflows is not None
     assert page.workflows.modes == ["single"]
+
+
+@pytest.mark.parametrize(
+    ("field", "other", "suffix"),
+    [
+        ("cli", "cursor", "lead cursor m high 1"),
+        ("reasoning", "low", "lead codex m low 1"),
+        ("harness_version", "2", "lead codex m high 2"),
+    ],
+)
+async def test_live_lineup_labels_distinguish_off_page_seats(
+    seams: SimpleNamespace, field: str, other: str, suffix: str
+) -> None:
+    """Two lineups sharing a short label stay distinct across page boundaries."""
+    from ge_api.services.evaluation_config import team_lineup
+
+    held, first = board(), task("team", tags=["team-harness"])
+    run, slots = launched(held, [first])
+    seat = {"cli": "codex", "model": "m", "reasoning": "high", "harness_version": "1"}
+    for key, plan in (("a", seat), ("b", seat | {field: other})):
+        lineup = team_lineup({"lead": plan})
+        assert lineup is not None
+        seats, digest = lineup
+        entry = scored(key, str(run.group_id), [first], rounds=1)
+        entry.samples[0]["config"].update(
+            harness="team-harness",
+            model_name=digest,
+            agent_options={"lineup_digest": digest, "seats": seats},
+        )
+        seams.scored[key] = entry
+
+    labels = []
+    for offset in (0, 1):
+        session = Reads(
+            {MEMBERS: [[member(held, 0, first)]], RUNS: [[(run,)]], SLOTS: [slots]}
+        )
+        page = await lb.benchmark_leaderboard(
+            session,
+            held,
+            OWNER,
+            revision=None,
+            limit=1,
+            offset=offset,
+            include_usage=False,
+        )
+        [row] = page.items
+        assert row.rank == 1
+        assert row.team is not None
+        labels.append(row.team.label)
+    assert labels == ["m [lead codex m high 1]", f"m [{suffix}]"]

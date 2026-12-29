@@ -23,6 +23,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
+    BenchmarkLeaderboardRow,
     CompetitorKind,
     LeaderboardTeamRead,
     LeaderboardTeamSeatRead,
@@ -163,16 +164,18 @@ async def load_task_workflow_flags(
     return [TaskWorkflowFlag(tuple(tags or ()), steps) for tags, steps in result.all()]
 
 
-def attach_workflows(
-    page: BenchmarkLeaderboardPage,
-    tasks: Iterable[Any],
-    rows: Iterable[Any] | None = None,
-) -> None:
+def attach_workflows(page: BenchmarkLeaderboardPage, tasks: Iterable[Any]) -> None:
     """Preserve the complete descriptor when a stored page has been sliced."""
     if page.workflows is None:
-        page.workflows = workflow_descriptor(
-            tasks, rows if rows is not None else [*page.items, *page.incomplete]
-        )
+        page.workflows = workflow_descriptor(tasks, [*page.items, *page.incomplete])
+
+
+def live_workflows(
+    tasks: Iterable[Any], rows: Sequence[BenchmarkLeaderboardRow]
+) -> LeaderboardWorkflowsRead:
+    """Label competing lineups and collect facets before slicing the live page."""
+    _label([row.team for row in rows if row.team])
+    return workflow_descriptor(tasks, rows)
 
 
 type Metadata = tuple[
@@ -204,7 +207,7 @@ def _seat(
     )
 
 
-def _metadata(
+def row_metadata(
     config: Mapping[str, Any], members: Iterable[Mapping[str, Any]]
 ) -> Metadata:
     """Prefer the root trial's lineup and use frozen seats before ingest."""
@@ -258,7 +261,7 @@ def _label(teams: list[LeaderboardTeamRead]) -> None:
 
 def initial_metadata(configuration: Mapping[str, Any]) -> Metadata:
     """Live row metadata without a trial read."""
-    kind, team, steps = _metadata(configuration, ())
+    kind, team, steps = row_metadata(configuration, ())
     if team:
         _label([team])
     return kind, team, steps
@@ -348,7 +351,7 @@ async def enrich_row_metadata(
     results: list[Metadata] = []
     for spec in specs:
         roots = sorted({root_by_trial.get(tid, tid) for tid in spec.trial_ids})
-        kind, team, _ = _metadata(
+        kind, team, _ = row_metadata(
             spec.config, (member for root in roots for member in members_by_root[root])
         )
         steps = _step_scores(

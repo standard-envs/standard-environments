@@ -83,6 +83,7 @@ from ge_api.services.leaderboard_scoring import (
 from ge_api.services.leaderboard_settings import read_settings
 from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.leaderboard_sources import fetch_rows
+from ge_api.services.leaderboard_workflows import live_workflows, workflow_descriptor
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, pinned_version_of
@@ -759,8 +760,6 @@ async def read_groups(
         )
         for g in groups
     ]
-    from ge_api.services.leaderboard_workflows import workflow_descriptor
-
     if summary_only:
         return LeaderboardGroupsSummary(
             archived=benchmark.archived_at is not None,
@@ -1582,13 +1581,11 @@ async def group_page(
         # the row keeps its own configuration; the status read first marks it updating.
         merge_original_configurations(row, merged[key], configuration.observed)
         aggregated.append(row)
-    from ge_api.services.leaderboard_workflows import workflow_descriptor
-
     ranked = rank_rows(aggregated)
     progress = incomplete_rows(aggregated)
     visible = [*source.visible_tasks, *(task for task, allowed in chosen if allowed)]
     keys = set(task_keys)
-    workflows = workflow_descriptor(
+    workflows = live_workflows(
         (t for t in visible if str(t.task_id) in keys), [*ranked, *progress]
     )
     page = await order_page(
