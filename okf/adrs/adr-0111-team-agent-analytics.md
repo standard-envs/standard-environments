@@ -73,7 +73,8 @@ they were.
    queue reads the files once and stores the figures. First-token times come from the seat's own gateway
    route, or from its session files. A cost estimated from the catalog is stored apart from the measured
    `cost_usd`, with how many calls each covers. The rows are in `trial_actor_metric_projections`, one for each
-   seat, step and seat in a step ([prepared display reads](../architectures/prepared-display-reads.md)).
+   seat and each step ([prepared display reads](../architectures/prepared-display-reads.md)). A seat in one step
+   follows in STA-1839-C, and so do the figures of seats that ran in steps.
 5. **The figures are parts of the board.** A rebuild reads the seat rows in its read phase, outside any
    write transaction, and stores `["team_seats", <config>]` and `["team_roles"]` beside the parts of
    [ADR-0089](adr-0089-analyze-first-view-parts.md). Four rules hold:

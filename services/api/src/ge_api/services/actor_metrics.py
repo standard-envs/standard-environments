@@ -9,7 +9,6 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from itertools import chain
 from typing import Any
 from uuid import UUID
 
@@ -17,7 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     PluginRunGatewayRoute,
@@ -35,16 +34,12 @@ from ge_api.services.seat_cost import (
     seat_prices,
 )
 from ge_api.services.session_ttft import (
-    TimedCalls,
-    member_session_calls,
-    pooled_ttft,
+    member_session_ttft,
     session_ttft,
 )
 from ge_api.services.trace_metrics import (
-    _COUNT_MAPS,
     EXTRACTOR_VERSION,
     MAX_METRIC_FOLD_BYTES,
-    check_projection_limits,
     compact_trajectory,
     measurement,
     step_token_extra,
@@ -69,7 +64,6 @@ from ge_core.harbor.trajectory_metrics import (
     cost_is_estimated,
     harness_estimate_total,
     metric_number,
-    metric_sum,
     trajectory_metrics,
 )
 from ge_core.layer_manifest import LayerEntry
@@ -80,6 +74,8 @@ from ge_core.storage_stream import TooLarge
 
 #: Raise the last three digits for a change here; the trace extractor raises the rest.
 ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 1
+#: Rows of one insert: asyncpg binds at most 32,767 values, and a row has 31.
+SAVE_BATCH_ROWS = 500
 #: Columns the score drain owns: a saver's rewrite of them alone is no change.
 TTFT_COLUMNS = ("ttft_p50_ms", "ttft_p90_ms", "ttft_source")
 #: Each count column and the registry metric that fills it.
@@ -99,8 +95,8 @@ _TOKENS = {
     "n_cache_tokens": "total_cached_tokens",
     "n_output_tokens": "total_completion_tokens",
 }
-#: Columns a row over several steps or seats adds up.
-_SUMMED = (
+#: Every column of figures but cost and first-token times.
+_FIGURES = (
     *_COUNTS,
     *_TOKENS,
     "n_cache_write_tokens",
@@ -133,13 +129,12 @@ class _Hub:
 
 @dataclass(slots=True)
 class _Part:
-    """One actor's figures in one phase, before any are added up."""
+    """One actor's figures in one phase."""
 
     figures: dict[str, Any]
     document: dict[str, Any] | None
     cost: SeatCostSummary
-    timed: TimedCalls | None = None
-    #: Percentiles read whole, for a step whose calls are pooled with no other.
+    #: The session's percentiles, the calls timed and the calls made.
     timing: tuple[tuple[float, ...], int, int] | None = None
 
 
@@ -242,13 +237,12 @@ def _split(
     )
 
 
-def _read_json(resolved: ResolvedTrialArtifacts, step: str, name: str) -> Any:
-    """One JSON file of a step's `agent/hub/`, or of the trial's own for ""; None when
-    absent or malformed."""
+def _read_json(resolved: ResolvedTrialArtifacts, name: str) -> Any:
+    """One JSON file of the trial's `agent/hub/`; None when absent or malformed."""
     pattern = re.compile(rf"hub/{re.escape(name)}")
     try:
         for (body,) in agent_files(
-            resolved, [step], pattern, ("",), MAX_METRIC_FOLD_BYTES
+            resolved, [""], pattern, ("",), MAX_METRIC_FOLD_BYTES
         ):
             return json.loads(body)
     except (TooLarge, ValueError, RecursionError):
@@ -258,19 +252,18 @@ def _read_json(resolved: ResolvedTrialArtifacts, step: str, name: str) -> Any:
 
 def _read_hub(
     resolved: ResolvedTrialArtifacts,
-    step: str,
     routes: Mapping[str, PluginRunGatewayRoute],
 ) -> _Hub:
-    """Read one hub's logs once. A call's `provider` is the protocol its CLI spoke, so
-    the vendor comes from `_identity`."""
+    """Read a team hub's logs. A call's `provider` is the protocol its CLI spoke, so the
+    vendor comes from `_identity`."""
     hub = _Hub()
     for target, name, key in (
         (hub.seats, "lifecycle.json", "seats"),
         (hub.usage, "usage.json", "agents"),
     ):
-        found = mapping(mapping(_read_json(resolved, step, name)).get(key))
+        found = mapping(mapping(_read_json(resolved, name)).get(key))
         target.update({k: v for k, v in found.items() if isinstance(v, dict)})
-    for row in objects(_read_json(resolved, step, "model_calls.json")):
+    for row in objects(_read_json(resolved, "model_calls.json")):
         seat = row.get("agent") if isinstance(row, dict) else None
         if not isinstance(seat, str) or not seat:
             continue
@@ -331,35 +324,9 @@ def _or_harness(cost: SeatCostSummary, usage: Mapping[str, Any]) -> SeatCostSumm
     return SeatCostSummary(None, float(guess), float(guess), calls, calls, "harness")
 
 
-def _whole(values: Iterable[Any]) -> Any:
-    """The sum of *values*, or None when there are none or any is unknown."""
-    known = list(values)
-    return None if not known or None in known else sum(known)
-
-
 def _own_cost(amount: float, calls: int) -> SeatCostSummary:
     """A complete recorded cost over *calls*."""
     return SeatCostSummary(amount, None, amount, calls, calls, "measured")
-
-
-def _add_costs(costs: Sequence[SeatCostSummary]) -> SeatCostSummary:
-    """Costs of several parts: a total only when every part has one."""
-    totals = [
-        c.measured_usd if c.measured_usd is not None else c.estimated_usd for c in costs
-    ]
-    whole = _whole(totals)
-    measured = _whole(c.measured_usd for c in costs)
-    known = [c.known_subtotal_usd for c in costs if c.known_subtotal_usd is not None]
-    sources = {s for c in costs if c.priced_calls for s in c.cost_source.split("+")}
-    subtotal = metric_sum(known)
-    return SeatCostSummary(
-        measured,
-        whole if measured is None else None,
-        None if subtotal is None else float(subtotal),
-        sum(c.priced_calls for c in costs),
-        sum(c.total_calls for c in costs),
-        "+".join(sorted(sources)) or "unpriced",
-    )
 
 
 def _document_figures(document: dict[str, Any] | None) -> dict[str, Any]:
@@ -379,52 +346,6 @@ def _document_figures(document: dict[str, Any] | None) -> dict[str, Any]:
         "agent_seconds": _seconds({"started_at": stamps[0], "finished_at": stamps[-1]})
         if len(stamps) > 1
         else None,
-    }
-
-
-def _merged_document(named: Mapping[str, dict[str, Any] | None]) -> dict[str, Any]:
-    """The traces of several steps or seats as one, each named in `step_metrics`."""
-    documents = {name: d for name, d in named.items() if d is not None}
-    if not documents:
-        return {"trace_status": "unavailable"}
-    whole = len(documents) == len(named) and all(
-        d["trace_status"] == "available" for d in documents.values()
-    )
-    metrics: dict[str, dict[str, Any]] = {}
-    maps: dict[str, Counter[str]] = {
-        f: Counter() for f in (*_COUNT_MAPS, "tool_classes")
-    }
-    turns: list[dict[str, Any]] = []
-    for document in documents.values():
-        for key, entry in document["metrics"].items():
-            before = metrics.get(key, measurement(None, entry["source"], 0, 0))
-            values = [v for v in (before["value"], entry["value"]) if v is not None]
-            metrics[key] = measurement(
-                sum(values) if values else None,
-                entry["source"],
-                before["covered"] + entry["covered"],
-                before["eligible"] + entry["eligible"],
-            )
-        for name, counts in maps.items():
-            counts.update(document.get(name) or {})
-        turns += document.get("trace_steps", ())
-    metadata = [d["trace_metadata"] for d in documents.values()]
-    return {
-        "trace_status": "available" if whole else "unavailable",
-        "metrics": metrics,
-        **{name: dict(counts) for name, counts in maps.items()},
-        "skill_reads": all(d["skill_reads"] for d in documents.values()),
-        "trace_metadata": metadata[0]
-        if len({m["agent"] for m in metadata}) == 1
-        else None,
-        "step_metrics": {
-            name: {
-                key: sum(row[key] for row in document["step_metrics"].values())
-                for key in ("turns", "tool_calls")
-            }
-            for name, document in documents.items()
-        },
-        "trace_steps": [{**turn, "turn": n} for n, turn in enumerate(turns, 1)],
     }
 
 
@@ -456,12 +377,6 @@ class ActorPass:
         *_, seat, _file = parts = path.split("/")
         return (parts[1] if parts[0] == "steps" else ""), seat
 
-    def expect(self, paths: Iterable[str]) -> None:
-        """Note each trajectory the trial lists, so one its reader refuses leaves its
-        actor's totals incomplete rather than too small."""
-        for step, actor in filter(None, map(self.scope, paths)):
-            self.traces.setdefault(step, {}).setdefault(actor, None)
-
     def observe(
         self,
         path: str,
@@ -473,6 +388,8 @@ class ActorPass:
         if (scope := self.scope(path)) is None:
             return
         step, actor = scope
+        found = self.traces.setdefault(step, {})
+        found[actor] = None
         # Review finding (other sources' totals are lost) shown invalid: a seat's or a
         # step's path is one file. Only the trial's own path joins several.
         if sealed:
@@ -487,52 +404,40 @@ class ActorPass:
         self.room -= size
         usage = trajectory_metrics(document)
         calls = _trace_calls(document, usage, self.routes.get(actor))
-        self.traces.setdefault(step, {})[actor] = _Trace(compact, usage, calls)
+        found[actor] = _Trace(compact, usage, calls)
 
     def rows(self, resolved: ResolvedTrialArtifacts) -> list[dict[str, Any]]:
-        """Every row of the trial, reading its hub and session files once. Blocking."""
+        """A row for each step and each seat, never for each seat of each step: a hub
+        names its seats itself, so 1,000 of each would ask for a million. Blocking."""
         steps = list(dict.fromkeys([*self.steps, *filter(None, self.traces)]))
         files = _split(resolved, "steps/")
+        rows = [self._row(step, "", self._phase(files(step), step)) for step in steps]
+        # As `parse_team_evidence`: the trial's own folder is read when no step has a
+        # seat. A seat that ran in steps keeps an empty row until STA-1839-C reads it.
+        seats = {} if any(map(self._seated, steps)) else self._seats(resolved)
+        empty = _Part({}, None, seat_cost([]))
+        return rows + [
+            self._row("", seat, seats.get(seat, empty))
+            for seat in sorted({*self.members, *seats})
+        ]
+
+    def _seated(self, step: str) -> bool:
+        """Whether a seat left a trajectory in *step*."""
+        return any(self.traces.get(step, {}))
+
+    def _seats(self, resolved: ResolvedTrialArtifacts) -> dict[str, _Part]:
+        """Each seat with a trace or a hub record in the trial's own folder."""
+        files = _split(resolved, "agent/")
+        hub = _read_hub(files("hub"), self.routes)
+        traced = {*self.traces.get("", {})}
+        found = {*traced, *hub.calls, *hub.seats, *hub.usage}
         # The hub also logs calls it could not name a seat for.
-        seats = {*self.members, *chain.from_iterable(self.traces.values())} - {""}
-        parts = {step: self._seats(files(step), step, seats) for step in steps}
-        # As `parse_team_evidence`: the whole trial's folder when no step holds a seat.
-        if not any(parts.values()):
-            parts[""] = self._seats(resolved, "", seats)
-        rows = [
-            self._row(step, seat, part)
-            for step, found in parts.items()
-            if step
-            for seat, part in found.items()
-        ]
-        rows += [
-            self._row(step, "", self._phase(files(step), step, parts[step]))
-            for step in steps
-        ]
-        for seat in sorted({*self.members, *(s for f in parts.values() for s in f)}):
-            found = {step: f[seat] for step, f in parts.items() if seat in f}
-            part = found[""] if "" in found else self._total(found)
-            rows.append(self._row("", seat, part))
-        return rows
+        known = found & {*self.members, *traced}
+        return {seat: self._seat(files(seat), seat, hub) for seat in sorted(known)}
 
-    def _seats(
-        self, resolved: ResolvedTrialArtifacts, step: str, seats: Collection[str]
-    ) -> dict[str, _Part]:
-        """Each of *seats* with a trace or a hub record in one step, or in the whole
-        trial."""
-        files = _split(resolved, f"steps/{step}/agent/" if step else "agent/")
-        hub = _read_hub(files("hub"), step, self.routes)
-        found = {*self.traces.get(step, {}), *hub.calls, *hub.seats, *hub.usage}
-        return {
-            seat: self._seat(files(seat), step, seat, hub)
-            for seat in sorted(found.intersection(seats))
-        }
-
-    def _seat(
-        self, resolved: ResolvedTrialArtifacts, step: str, seat: str, hub: _Hub
-    ) -> _Part:
-        """One seat in one step, or in the whole of a trial without steps."""
-        trace = self.traces.get(step, {}).get(seat)
+    def _seat(self, resolved: ResolvedTrialArtifacts, seat: str, hub: _Hub) -> _Part:
+        """One seat over the whole trial."""
+        trace = self.traces.get("", {}).get(seat)
         document = trace.document if trace else None
         usage = trace.usage if trace else {}
         own = tuple(usage.get(key) for key in _TOKENS.values())
@@ -591,40 +496,36 @@ class ActorPass:
             },
             document,
             cost,
-            member_session_calls(
+            member_session_ttft(
                 resolved,
                 seat,
                 told.get("agent") or self.members.get(seat) or "",
-                step=step,
+                step="",
                 model=told.get("model"),
             ),
         )
 
-    def _phase(
-        self, resolved: ResolvedTrialArtifacts, step: str, seats: dict[str, _Part]
-    ) -> _Part:
-        """One step: its seats added up, or its only agent's trace, under Harbor's own
-        usage and times. Seats run several models, so a team's step has no TTFT."""
+    def _phase(self, resolved: ResolvedTrialArtifacts, step: str) -> _Part:
+        """One step: its only agent's trace, under Harbor's own usage and times. A
+        team's step has Harbor's alone, as one trace is not the step's."""
         record = self.steps.get(step, {})
-        trace = self.traces.get(step, {}).get("")
-        if seats:
-            part = self._total(seats)
-        else:
-            document = trace.document if trace else None
-            calls, usage = (trace.calls, trace.usage) if trace else ([], {})
-            whole = usage.get("total_cost_usd")
-            part = _Part(
-                _document_figures(document),
-                document,
-                _or_harness(seat_cost(calls, prices=self.prices), usage)
-                if whole is None
-                else _own_cost(whole, max(sum(c.requests for c in calls), 1)),
-            )
-            part.figures["n_cache_write_tokens"] = _cache_writes(usage, {}, None, None)
-            part.figures |= {column: usage.get(key) for column, key in _TOKENS.items()}
+        team = self._seated(step)
+        trace = None if team else self.traces.get(step, {}).get("")
+        document = trace.document if trace else None
+        calls, usage = (trace.calls, trace.usage) if trace else ([], {})
+        whole = usage.get("total_cost_usd")
+        part = _Part(
+            _document_figures(document),
+            document,
+            _or_harness(seat_cost(calls, prices=self.prices), usage)
+            if whole is None
+            else _own_cost(whole, max(sum(c.requests for c in calls), 1)),
+        )
+        part.figures["n_cache_write_tokens"] = _cache_writes(usage, {}, None, None)
+        part.figures |= {column: usage.get(key) for column, key in _TOKENS.items()}
+        if not team:
             model = mapping((document or {}).get("trace_metadata")).get("model")
             part.timing = session_ttft(resolved, [step], model, MAX_METRIC_FOLD_BYTES)
-        part.timed = None
         result = mapping(record.get("agent_result"))
         for column in _TOKENS:
             if (count := metric_number(result.get(column), count=True)) is not None:
@@ -637,10 +538,11 @@ class ActorPass:
             }
         )
         # As `copied_harness_estimate_cost`: Harbor copies a CLI's own estimate too.
-        if (amount := metric_number(result.get("cost_usd"))) is not None and not (
-            guess is not None and math.isclose(amount, guess, rel_tol=1e-12)
-        ):
-            part.cost = _own_cost(float(amount), max(part.cost.total_calls, 1))
+        if (amount := metric_number(result.get("cost_usd"))) is not None:
+            if guess is not None and math.isclose(amount, guess, rel_tol=1e-12):
+                part.cost = _or_harness(part.cost, {"estimated_cost_usd": guess})
+            else:
+                part.cost = _own_cost(float(amount), max(part.cost.total_calls, 1))
         ran, graded = mapping(record.get("agent_execution")), record.get("verifier")
         part.figures["agent_seconds"] = _seconds(ran)
         part.figures["wall_seconds"] = _seconds(
@@ -651,37 +553,12 @@ class ActorPass:
         )
         return part
 
-    @staticmethod
-    def _total(parts: Mapping[str, _Part]) -> _Part:
-        """Several steps of a seat, or seats of a step: a sum needs every part, and
-        first-token delays are pooled, never averaged."""
-        timed = [part.timed for part in parts.values()]
-        pooled = None
-        if timed and None not in timed:
-            pooled = TimedCalls()
-            for calls in timed:
-                assert calls is not None
-                pooled.calls += calls.calls
-                pooled.delays.extend(calls.delays)
-        return _Part(
-            {
-                column: _whole(p.figures.get(column) for p in parts.values())
-                for column in _SUMMED
-            },
-            _merged_document({name: p.document for name, p in parts.items()}),
-            _add_costs([p.cost for p in parts.values()]),
-            pooled,
-        )
-
     def _row(self, step: str, seat: str, part: _Part) -> dict[str, Any]:
-        """One stored row; figures stay when a merged document passes the limits."""
-        # A copy: a step's document is added up again into its seat's.
-        document = dict(part.document or {"trace_status": "unavailable"})
-        document["metrics"] = metrics = dict(document.get("metrics", {}))
+        """One stored row."""
+        document = part.document or {"trace_status": "unavailable"}
+        metrics = document.setdefault("metrics", {})
         available = document["trace_status"] == "available"
         cost, timing = part.cost, part.timing
-        if part.timed is not None:
-            timing = pooled_ttft([part.timed])
         pair: tuple[Any, ...] = (None, None, None)
         if timing is not None:
             values, timed, calls = timing
@@ -697,20 +574,15 @@ class ActorPass:
                 cost.priced_calls,
                 cost.total_calls,
             )
-        try:
-            check_projection_limits(document)
-        except TraceProjectionLimitExceeded:
-            # The drain falls back to these times once the gateway drops its calls.
-            document = {"trace_status": "unavailable", "metrics": metrics}
         return {
             "trial_id": self.trial_id,
             "phase": step,
             "actor": seat,
-            "kind": "phase" if not seat else "step_seat" if step else "seat",
+            "kind": "seat" if seat else "phase",
             "source_revision": self.source,
             "extractor_version": ACTOR_EXTRACTOR_VERSION,
             "status": "available" if available else "unavailable",
-            **{column: part.figures.get(column) for column in _SUMMED},
+            **{column: part.figures.get(column) for column in _FIGURES},
             **dict(zip(TTFT_COLUMNS, pair, strict=True)),
             "cost_usd": cost.measured_usd,
             "estimated_cost_usd": cost.estimated_usd,
@@ -753,6 +625,19 @@ async def current_actor_trials(
         for trial_id, found in versions.items()
         if found == {(now[trial_id], ACTOR_EXTRACTOR_VERSION)}
     }
+
+
+async def trials_with_actor_rows(
+    session: AsyncSession, trial_ids: Iterable[UUID]
+) -> set[UUID]:
+    """The trials that have a stored row."""
+    table = TrialActorMetricProjection
+    found = await session.scalars(
+        sa.select(table.trial_id)
+        .where(table.trial_id == sa.any_(uuid_array(trial_ids)))
+        .distinct()
+    )
+    return set(found)
 
 
 async def actor_pass(
@@ -822,8 +707,8 @@ async def lock_actor_rows(
 async def save_actor_rows(
     session: AsyncSession, trial_id: UUID, rows: Sequence[dict[str, Any]]
 ) -> None:
-    """Replace a trial's rows in one statement, so its boards are marked once. A read
-    row outlives files that are gone, and an unchanged one is not written."""
+    """Replace a trial's rows. A read row outlives files that are gone, and an
+    unchanged one is not written, so it marks no board."""
     table = TrialActorMetricProjection
     rewards = {
         row.dimension: row.value
@@ -831,8 +716,13 @@ async def save_actor_rows(
             sa.select(TrialReward.dimension, TrialReward.value).where(
                 TrialReward.trial_id == trial_id,
                 TrialReward.status == "scored",
-                TrialReward.dimension.in_(
-                    [f"{row['phase']}/reward" for row in rows if row["kind"] == "phase"]
+                TrialReward.dimension
+                == sa.any_(
+                    text_array(
+                        f"{row['phase']}/reward"
+                        for row in rows
+                        if row["kind"] == "phase"
+                    )
                 ),
             )
         )
@@ -843,47 +733,47 @@ async def save_actor_rows(
     for row in rows:
         if row["kind"] == "phase":
             row["score"] = rewards.get(f"{row['phase']}/reward")
-    found = {(row["phase"], row["actor"]): row for row in rows}
-    gone = [
-        (phase, actor)
-        for phase, actor in await lock_actor_rows(session, [trial_id])
-        if (phase, actor) not in found
-        # A seat whose files are gone has no row for a step it was read in before.
-        and ((seat := found.get(("", actor))) is None or seat["status"] == "available")
-    ]
+    found = {(row["phase"], row["actor"]) for row in rows}
+    stored = await lock_actor_rows(session, [trial_id])
+    gone = [key for key in stored if key not in found]
     if gone:
         await session.execute(
             sa.delete(table).where(
                 table.trial_id == trial_id,
-                sa.tuple_(table.phase, table.actor).in_(gone),
+                in_arrays(
+                    (table.phase, table.actor),
+                    text_array(phase for phase, _ in gone),
+                    text_array(actor for _, actor in gone),
+                ),
             )
         )
-    if not rows:
-        return
-    statement = insert(table).values(list(rows))
     keys = {"trial_id", "phase", "actor"}
     names = [c.name for c in table.__table__.columns if c.name not in keys]
-    await session.execute(
-        statement.on_conflict_do_update(
-            index_elements=["trial_id", "phase", "actor"],
-            set_={name: statement.excluded[name] for name in names},
-            # Review finding (a kept row names an older source) shown invalid: that is
-            # the source its figures were read from, kept as a saved transcript is.
-            where=sa.and_(
-                sa.or_(
-                    table.status != "available",
-                    statement.excluded.status == "available",
+    for start in range(0, len(rows), SAVE_BATCH_ROWS):
+        statement = insert(table).values(list(rows[start : start + SAVE_BATCH_ROWS]))
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["trial_id", "phase", "actor"],
+                set_={name: statement.excluded[name] for name in names},
+                # Review finding (a kept row names an older source) shown invalid: that
+                # is the source its figures were read from, as with a saved transcript.
+                where=sa.and_(
+                    sa.or_(
+                        table.status != "available",
+                        statement.excluded.status == "available",
+                    ),
+                    sa.or_(
+                        *(
+                            getattr(table, name).is_distinct_from(
+                                statement.excluded[name]
+                            )
+                            for name in names
+                            if name not in TTFT_COLUMNS
+                        )
+                    ),
                 ),
-                sa.or_(
-                    *(
-                        getattr(table, name).is_distinct_from(statement.excluded[name])
-                        for name in names
-                        if name not in TTFT_COLUMNS
-                    )
-                ),
-            ),
+            )
         )
-    )
 
 
 async def refresh_seat_ttft(session: AsyncSession, trials: Mapping[UUID, UUID]) -> bool:

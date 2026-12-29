@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from array import array
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
@@ -39,9 +38,7 @@ from ge_api.services import (
     trial_display,
 )
 from ge_api.services.actor_metrics import ActorPass
-from ge_api.services.session_ttft import TimedCalls
 from ge_api.services.trace_metrics import compact_trajectory
-from ge_api.services.trace_tool_metrics import MAX_TOOL_MAP_ENTRIES
 from ge_api.services.trial_artifacts import ResolvedTrialArtifacts, StoredTree
 from ge_cli_core.scrubber import Scrubber
 from ge_core.harbor.team_evidence import parse_team_evidence, step_records
@@ -205,22 +202,17 @@ def _write(root: Path, files: dict[str, Any]) -> None:
 
 
 def _team_files() -> dict[str, Any]:
-    """Two steps of a team: a lead only in the first, a developer in both."""
+    """A lead and a developer, each with its own trace, and their hub's logs."""
     launched = {"launch_utc": _clock(0), "exit_utc": _clock(70)}
     return {
-        "steps/build/agent/lead/trajectory.json": LEAD,
-        "steps/build/agent/dev/trajectory.json": DEV_BUILD,
-        "steps/check/agent/dev/trajectory.json": DEV_CHECK,
-        f"steps/build/agent/dev/{CODEX}": _codex(100, 300),
-        f"steps/check/agent/dev/{CODEX}": _codex(500, model=LISTED),
-        "steps/build/agent/hub/lifecycle.json": {"seats": {"lead": launched}},
-        "steps/build/agent/hub/model_calls.json": [
+        "agent/lead/trajectory.json": LEAD,
+        "agent/dev/trajectory.json": DEV_BUILD,
+        f"agent/dev/{CODEX}": _codex(100, 300),
+        "agent/hub/lifecycle.json": {"seats": {"lead": launched}},
+        "agent/hub/model_calls.json": [
             _hub_call("lead", "claude-haiku-5-5", _tokens(600, 40, 400), 0.01),
             _hub_call("lead", "claude-haiku-5-5", _tokens(1000, 60, 1000), 0.02),
             _hub_call("lead", "", "", 0, path="v1/models"),
-        ],
-        "steps/check/agent/hub/model_calls.json": [
-            _hub_call("dev", LISTED, _tokens(500, 7, 200))
         ],
     }
 
@@ -381,6 +373,7 @@ def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., An
                 tmp_path / "trial",
                 tmp_path,
                 saved.trial.agent_name,
+                team_members_enabled=bool(saved.members),
             ),
             None,
         )
@@ -423,13 +416,10 @@ def _picked(row: dict[str, Any], *names: str) -> tuple[Any, ...]:
 
 
 async def test_actor_metrics_extracts_all_seat_and_step_metrics_in_one_pass_off_db_session(  # noqa: E501
-    prepare: Callable[..., Any],
-    read: Counter[str],
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    prepare: Callable[..., Any], read: Counter[str], tmp_path: Path
 ) -> None:
-    """A two-step team keeps a row per seat, step and seat in a step, each read with
-    the seat's own CLI, from one read of every file."""
+    """A team keeps a row per seat, read with the seat's own CLI, and one per step with
+    Harbor's own figures, from one read of every file."""
     _write(tmp_path / "trial", _team_files())
     run = SavedRun(_payload(), seats=("dev", "lead"))
     run.rewards = [
@@ -445,11 +435,7 @@ async def test_actor_metrics_extracts_all_seat_and_step_metrics_in_one_pass_off_
         ("", "lead"): "seat",
         ("build", ""): "phase",
         ("check", ""): "phase",
-        ("build", "dev"): "step_seat",
-        ("build", "lead"): "step_seat",
-        ("check", "dev"): "step_seat",
     }
-    assert {row["status"] for row in rows.values()} == {"available"}
 
     lead = rows[("", "lead")]
     counts = ("turns", "llm_calls", "truncated_turns", "tool_calls", "tool_errors")
@@ -465,29 +451,52 @@ async def test_actor_metrics_extracts_all_seat_and_step_metrics_in_one_pass_off_
     assert _picked(lead, *cost) == (pytest.approx(0.03), None, 2, 2)
     assert _picked(lead, "wall_seconds", "agent_seconds") == (70, 60)
 
-    dev = rows[("build", "dev")]
+    dev = rows[("", "dev")]
+    assert _picked(dev, "status", *tokens, "turns") == ("available", 400, 0, 40, 2)
     assert _picked(dev, *cost) == (0.75, None, 2, 2)
     ttft = ("ttft_p50_ms", "ttft_p90_ms", "ttft_source")
     assert _picked(dev, *ttft) == (220, 316, "session")
     assert _picked(dev, "wall_seconds", "agent_seconds") == (None, 30)
 
-    # The step's 100 and 340 ms with the next step's 500, never the two medians' mean.
-    assert _picked(rows[("", "dev")], *ttft) == (340, 468, "session")
-    assert _picked(rows[("", "dev")], *tokens, "turns") == (1100, 0, 47, 3)
-
     build = rows[("build", "")]
     assert _picked(build, *tokens, "cost_usd") == (3400, 1400, 140, 0.78)
     assert _picked(build, "score", "agent_seconds", "wall_seconds") == (0.5, 80, 90)
-    assert _picked(build, "turns", "tool_calls") == (4, 5)
     assert rows[("check", "")]["score"] == 1.0
 
     trajectories = {n: c for n, c in read.items() if n.endswith("trajectory.json")}
     assert trajectories == {
-        "steps/build/agent/lead/trajectory.json": 1,
-        "steps/build/agent/dev/trajectory.json": 1,
-        "steps/check/agent/dev/trajectory.json": 1,
+        "agent/lead/trajectory.json": 1,
+        "agent/dev/trajectory.json": 1,
     }
     assert max(read.values()) == 1, read
+
+
+async def test_seats_that_ran_in_steps_get_no_figures_from_a_part_of_them(
+    prepare: Callable[..., Any], tmp_path: Path
+) -> None:
+    """Seats' files in steps are not read yet (STA-1839-C): a hub cannot ask for a row
+    of each seat in each step, and no figure is shown that covers a part only."""
+    files = {
+        "agent/dev/trajectory.json": DEV_CHECK,
+        "steps/build/agent/trajectory.json": LEAD,
+        f"steps/build/agent/{CODEX}": _codex(400),
+        **{f"steps/build/{name}": body for name, body in _team_files().items()},
+        **_hub_usage(),
+    }
+    _write(tmp_path / "trial", files)
+    run = SavedRun(_payload(), seats=("dev", "lead"))
+    run.trial.agent_name = "codex"
+    await prepare(run)
+    rows = run.actor_rows
+    assert set(rows) == {("", "dev"), ("", "lead"), ("build", ""), ("check", "")}
+    assert {row["status"] for row in rows.values()} == {"unavailable"}
+    shown = ("turns", "n_input_tokens", *COST, "ttft_p50_ms")
+    empty = (None, None, None, None, 0, 0, None)
+    assert _picked(rows[("", "dev")], *shown) == empty
+    # Harbor's own usage and times of the step, and nothing of its one lead's trace.
+    build = rows[("build", "")]
+    assert _picked(build, *shown) == (None, 3400, 0.78, None, 1, 1, None)
+    assert build["agent_seconds"] == 80
 
 
 async def test_a_steps_estimated_cost_is_not_stored_as_measured(
@@ -672,12 +681,8 @@ def _extract(
         str,
         trial_display.MAX_TRIAL_BYTES,
     )
-    names = [
-        path.relative_to(root).as_posix()
-        for path in sorted(root.rglob("trajectory.json"))
-    ]
-    actors.expect(names)
-    for name in names:
+    for path in sorted(root.rglob("trajectory.json")):
+        name = path.relative_to(root).as_posix()
         if actors.scope(name):
             trial_display.extract_playback(artifacts, name, str, actors.observe)
     return {(row["phase"], row["actor"]): row for row in actors.rows(artifacts)}
@@ -703,32 +708,13 @@ def test_a_hub_that_kept_no_call_log_still_counts_its_calls(
         assert (*_picked(row, *COST), known) == counted
 
 
-async def test_a_step_whose_trajectory_is_unreadable_leaves_no_whole_total(
-    prepare: Callable[..., Any], tmp_path: Path
-) -> None:
-    """The seat ran in both steps, so the figures of one are not its total."""
-    bad = {"steps/check/agent/dev/trajectory.json": b"{"}
-    good = {"steps/build/agent/dev/trajectory.json": DEV_BUILD}
-    _write(tmp_path / "trial", {**good, **bad})
-    run = SavedRun(
-        {"step_results": [{"step_name": "build"}, {"step_name": "check"}]},
-        seats=("dev",),
-    )
-    await prepare(run)
-    states = {key: row["status"] for key, row in run.actor_rows.items()}
-    assert states[("build", "dev")] == "available"
-    assert (states[("check", "dev")], states[("", "dev")]) == ("unavailable",) * 2
-    assert run.actor_rows[("", "dev")]["n_input_tokens"] is None
-
-
 @pytest.mark.parametrize(
     ("homes", "seats", "passes"),
     [
-        ([f"steps/s{n}/agent" for n in range(20)], ["dev"], 1),
         (["agent"], [f"dev{n}" for n in range(20)], 2),
         ([f"steps/s{n}/agent" for n in range(20)], [], 2),
     ],
-    ids=["steps", "seats", "no team"],
+    ids=["seats", "steps"],
 )
 def test_a_trials_files_are_listed_once_for_all_its_parts(
     homes: list[str], seats: list[str], passes: int
@@ -758,38 +744,34 @@ def test_a_trials_files_are_listed_once_for_all_its_parts(
         uuid4(), root, root.parent, "team-harness" if seats else "codex", tree=tree
     )
     members: dict[str, str | None] = dict.fromkeys(seats, "codex")
-    actors = ActorPass(uuid4(), "rev", {}, members, {}, {}, str, 1)
-    paths = [f"{folder}/trajectory.json" for folder in folders]
-    actors.expect(paths)
-    rows = {(row["phase"], row["actor"]) for row in actors.rows(artifacts)}
-    assert rows >= set(filter(None, map(actors.scope, paths)))
+    steps: dict[str, Any] = {h.split("/")[1]: {} for h in homes if "/" in h}
+    actors = ActorPass(uuid4(), "rev", steps, members, {}, {}, str, 1)
+    assert len(actors.rows(artifacts)) == 20
     assert entries.passes == passes
 
 
-@pytest.mark.parametrize("home", ["", "steps/build/"], ids=["trial", "step"])
-async def test_a_stored_trial_gives_the_rows_of_its_local_files(
-    tmp_path: Path, home: str
-) -> None:
+async def test_a_stored_trial_gives_the_rows_of_its_local_files(tmp_path: Path) -> None:
     """A shipped run is read from its bucket's tree, its hub and sessions included."""
     root = tmp_path / "trial"
-    launched = {"launch_utc": _clock(0), "exit_utc": _clock(70)}
-    files = {
-        "agent/dev/trajectory.json": DEV_CHECK,
-        f"agent/dev/{CODEX}": _codex(500, model=LISTED),
-        "agent/hub/lifecycle.json": {"seats": {"dev": launched}},
-        **_hub_usage(unpriced=1),
-    }
-    _write(root, {f"{home}{name}": body for name, body in files.items()})
-    steps = {"build": {"step_name": "build"}} if home else {}
-    local = _extract(root, steps)
-    stored = await _stored(root, "team-harness")
-    stored = replace(stored, trial_id=UUID(int=0), team_members_enabled=True)
-    found = await asyncio.to_thread(_extract, root, steps, stored=stored)
-    seat = found[("build" if home else "", "dev")]
-    assert _picked(seat, "wall_seconds", "ttft_p50_ms") == (70.0, 500.0)
-    assert found == {
-        key: {**row, "trial_id": stored.trial_id} for key, row in local.items()
-    }
+    step = {"trajectory.json": DEV_CHECK, CODEX: _codex(500, model=LISTED)}
+    _write(root, _team_files())
+    _write(root, {f"steps/build/agent/{name}": body for name, body in step.items()})
+    steps = {"build": {"step_name": "build"}}
+    for cli, seats in (("team-harness", ("dev", "lead")), ("codex", ())):
+        local = _extract(root, steps, seats=seats)
+        stored = await _stored(root, cli)
+        stored = replace(stored, trial_id=UUID(int=0), team_members_enabled=bool(seats))
+        found = await asyncio.to_thread(
+            _extract, root, steps, seats=seats, stored=stored
+        )
+        assert found == {
+            key: {**row, "trial_id": stored.trial_id} for key, row in local.items()
+        }
+        if seats:
+            assert found[("", "lead")]["wall_seconds"] == 70
+            assert found[("", "dev")]["ttft_p50_ms"] == 220
+        else:
+            assert found[("build", "")]["ttft_p50_ms"] == 500
 
 
 async def test_seat_files_beside_a_steps_folder_keep_their_hub_and_session(
@@ -835,6 +817,13 @@ def test_a_steps_cache_writes_and_copied_estimate_keep_what_its_trace_says(
     names = ("n_cache_write_tokens", "cost_usd", "estimated_cost_usd", "cost_source")
     assert _picked(rows[("one", "")], *names) == (40, None, 0.25, "harness")
     assert _picked(rows[("two", "")], *names) == (40, 0.3, None, "measured")
+
+    # Harbor adds up a team's seats, whose estimates are still no charge.
+    team = {f"steps/one/agent/{seat}/trajectory.json": guess for seat in ("a", "b")}
+    _write(tmp_path / "team", team)
+    copied = {"one": {"agent_result": {"cost_usd": 0.5}}}
+    step = _extract(tmp_path / "team", copied, seats=("a", "b"))[("one", "")]
+    assert _picked(step, *names) == (None, None, 0.5, "harness")
 
 
 @pytest.mark.parametrize(
@@ -920,17 +909,16 @@ async def test_documents_past_the_trials_display_limit_are_left_out(
     prepare: Callable[..., Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Seats share the limit their transcripts have, so many large ones cannot fill the
-    worker's memory; a step that lost one is not shown as whole."""
+    worker's memory."""
     names = ("ann", "bob", "cat")
-    files = {f"steps/build/agent/{n}/trajectory.json": DEV_CHECK for n in names}
+    files = {f"agent/{n}/trajectory.json": DEV_CHECK for n in names}
     _write(tmp_path / "trial", files)
     kept = len(json.dumps(compact_trajectory(DEV_CHECK)))
     monkeypatch.setattr(trial_display, "MAX_TRIAL_BYTES", int(kept * 2.5))
-    run = SavedRun({"step_results": [{"step_name": "build"}]}, seats=names)
+    run = SavedRun({}, seats=names)
     await prepare(run)
-    states = {key: row["status"] for key, row in run.actor_rows.items()}
-    assert [states[("build", name)] for name in names].count("available") == 2
-    assert states[("build", "")] == "unavailable"
+    states = Counter(row["status"] for row in run.actor_rows.values())
+    assert states == {"available": 2, "unavailable": 1}
 
 
 async def test_rows_of_another_roster_are_not_current(
@@ -1094,21 +1082,11 @@ async def test_a_run_whose_seats_are_gone_loses_their_rows(
     assert run.actor_rows == {}
 
 
-@pytest.mark.parametrize(
-    ("status", "roster", "gone"),
-    [
-        ("unavailable", ("dev",), []),
-        ("available", ("dev",), [("build", "dev")]),
-        ("unavailable", (), [("", "dev"), ("build", "dev")]),
-    ],
-    ids=["files gone", "read elsewhere", "seat gone"],
-)
-async def test_a_save_locks_the_stored_rows_and_drops_those_it_disproves(
-    status: str, roster: tuple[str, ...], gone: list[tuple[str, str]]
-) -> None:
-    """The lock comes first, in the order the drain updates seats, or the two deadlock.
-    A seat's step row outlives files that are gone, as its other rows do."""
-    stored = [("", "dev"), ("build", ""), ("build", "dev")]
+async def test_a_save_of_a_long_trial_fits_the_drivers_statement_limit() -> None:
+    """asyncpg binds at most 32,767 values, and one insert of 1,100 steps' rows needed
+    34,000; the lock comes first, in the order the drain updates seats."""
+    old = [("", "gone"), *((f"old{n}", "") for n in range(20_000))]
+    stored = [*old, ("s0", "")]
     session = AsyncMock()
     session.execute.side_effect = lambda query: (
         [SimpleNamespace(phase=p, actor=a) for p, a in stored]
@@ -1117,48 +1095,29 @@ async def test_a_save_locks_the_stored_rows_and_drops_those_it_disproves(
     )
     columns = dict.fromkeys(TrialActorMetricProjection.__table__.columns.keys())
     rows = [
-        {**columns, "phase": phase, "actor": actor, "kind": kind, "status": status}
-        for phase, actor, kind in [
-            ("build", "", "phase"),
-            *(("", seat, "seat") for seat in roster),
-        ]
+        {**columns, "phase": f"s{n}", "actor": "", "kind": "phase"} for n in range(1100)
     ]
-    await actor_metrics.save_actor_rows(session, uuid4(), rows)
+    trial = uuid4()
+    await actor_metrics.save_actor_rows(session, trial, rows)
+    render = {"render_postcompile": True}
     queries = [
-        call.args[0].compile(dialect=postgresql.dialect())
+        call.args[0].compile(dialect=postgresql.dialect(), compile_kwargs=render)
         for call in session.execute.await_args_list
     ]
+    assert max(len(query.params) for query in queries) <= 32_767
+    [reward] = [q for q in queries if "FROM trial_rewards" in str(q)]
+    assert [f"s{n}/reward" for n in range(1100)] in reward.params.values()
     [lock, *writes] = [q for q in queries if TABLE in str(q)]
     assert re.search(
         rf"ORDER BY {TABLE}.trial_id, {TABLE}.phase, {TABLE}.actor FOR NO KEY",
         str(lock),
     )
-    deleted = [q for q in writes if str(q).startswith("DELETE")]
-    assert [v for q in deleted for v in q.params.values() if isinstance(v, list)] == (
-        [gone] if gone else []
-    )
-
-
-def test_a_seat_past_the_document_limit_keeps_the_figures_its_drain_reads() -> None:
-    """Two steps whose tools fit apart but not together lose the maps only, so the
-    drain still finds the session's times to fall back to."""
-    parts = {}
-    for step in ("build", "check"):
-        names = [f"{step}_{n}" for n in range(MAX_TOOL_MAP_ENTRIES // 2 + 1)]
-        turn = _turn(0, tuple((name, {}) for name in names))
-        document = compact_trajectory(_trace("codex", LISTED, turn))
-        parts[step] = actor_metrics._Part(
-            {"tool_calls": len(names)},
-            document,
-            actor_metrics._own_cost(0.5, 1),
-            TimedCalls(1, array("d", [100.0])),
-        )
-    actors = ActorPass(uuid4(), "rev", {}, {"dev": None}, {}, {}, str, 0)
-    row = actors._row("", "dev", actors._total(parts))
-    assert _picked(row, "tool_calls", "cost_usd", "ttft_p50_ms") == (1026, 1.0, 100)
-    assert "tools" not in row["document"]
-    saved = row["document"]["metrics"]
-    assert (saved["ttft_p50_ms"]["value"], saved["known_cost_usd"]["value"]) == (100, 1)
+    [delete, *inserts] = writes
+    assert str(delete).startswith("DELETE")
+    lists = [value for value in delete.params.values() if isinstance(value, list)]
+    assert list(zip(*lists, strict=True)) == old
+    saved = [v for q in inserts for k, v in q.params.items() if k.startswith("phase_m")]
+    assert saved == [row["phase"] for row in rows]
 
 
 def _seat_row(trial: UUID, actor: str, shown: Any, saved: Any) -> SimpleNamespace:
@@ -1321,18 +1280,26 @@ async def test_backfill_asks_for_seats_and_steps_that_were_never_measured(
         ([], {team, steps}),
         ([stored(team, now), stored(steps, now - 1)], {steps}),
         ([stored(team, now), stored(steps, now)], set()),
+        # Its seats are gone and its page is current, so only its rows show it.
+        ([stored(team, now), stored(steps, now), stored(plain, now - 1)], {plain}),
     ):
         queue.reset_mock()
 
         async def execute(statement: Any, rows: Any = rows) -> Rows:
-            """The seats, or the saved rows."""
-            return Rows(
-                team.members if "trial_team_members" in str(statement) else rows
-            )
+            """The seats, or the saved rows, of the trials it asks for."""
+            [asked] = statement.compile().params.values()
+            kept = team.members if "trial_team_members" in str(statement) else rows
+            return Rows([row for row in kept if row.trial_id in asked])
+
+        async def scalars(statement: Any, execute: Any = execute) -> Any:
+            """The page of trials, or those with a saved row."""
+            if TABLE in str(statement):
+                return {row.trial_id for row in await execute(statement)}
+            return [run.trial for run in runs.values()]
 
         session: Any = SimpleNamespace(
             get=get,
-            scalars=AsyncMock(return_value=[run.trial for run in runs.values()]),
+            scalars=scalars,
             execute=execute,
         )
         await display_preparation.backfill_display_jobs(session, kind="trial")

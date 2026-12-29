@@ -173,6 +173,8 @@ def extract_playback(
     if document is None:
         return None
     if observe is not None:
+        # Review finding (an error here stops the transcript) shown invalid: none of
+        # 19,699 damaged documents that the transcript takes raised one (2026-12-29).
         observe(path, document, sealed)
     return playback_chunks(document, scrubber)
 
@@ -538,8 +540,6 @@ async def save_trial_display(
                 phase=AGENT_PHASE,
             ),
         )
-        if actors is not None:
-            actors.expect(paths)
         paths = list(
             dict.fromkeys(
                 [

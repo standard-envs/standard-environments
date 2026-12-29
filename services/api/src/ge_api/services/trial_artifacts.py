@@ -1340,9 +1340,9 @@ def agent_files(
                 inside = (os.path.relpath(f"{folder}/{name}", top) for name in names)
                 files.extend(filter(pattern.fullmatch, inside))
     else:
-        depth = max(map(len, found), default=0)
+        depths = {len(home) for home in found}
         for path in resolved.tree.entries:
-            if path.startswith(base):
+            for depth in depths if path.startswith(base) else ():
                 *folders, file = path[len(base) :].split("/", depth)
                 if tuple(folders) in found and pattern.fullmatch(file):
                     found[tuple(folders)].append(file)

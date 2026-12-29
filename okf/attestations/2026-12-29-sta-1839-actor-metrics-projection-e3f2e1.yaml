@@ -19,13 +19,6 @@
   status: pass
   method: "Read each line this change added or edited against actor_metrics.py, trial_display.py (extract_playback, measure_playback, save_trial_display), display_preparation.backfill_display_jobs, display_purge.py and its two callers, score_projection.project_family and migration 20261229_trial_actor_metric_projections. The rest of each note was not re-read."
   details: "STA-1839: each seat's and step's metrics are stored in trial_actor_metric_projections by display preparation; writes and a seat's gateway calls queue the score drain, which refreshes first-token times."
-- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
-  by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T03:52:33.410208Z"
-  kind: reread
-  status: pass
-  method: "Read each line this change added or edited against actor_metrics.py, trial_display.py (extract_playback, measure_playback, save_trial_display), display_preparation.backfill_display_jobs, display_purge.py and its two callers, score_projection.project_family and migration 20261229_trial_actor_metric_projections. The rest of each note was not re-read."
-  details: "STA-1839: each seat's and step's metrics are stored in trial_actor_metric_projections by display preparation; writes and a seat's gateway calls queue the score drain, which refreshes first-token times."
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-1839-actor-metrics-projection"
   at: "2026-12-29T03:52:38.183479Z"
@@ -61,13 +54,6 @@
   status: unknown
   method: "Dependency-only: Searched each note for _parse_usage, _seat_tokens, _seat_cost, trial_metric_projections, actor_metric, display_prep, trial_team_members, first-token and TTFT. Only adr-0063 matched, at its two trial_team_members passages (lines 160 and 168), which this change does not alter. The rest was not read."
   details: "STA-1839: a new table and its triggers, and two helpers in team_evidence.py made public; nothing these notes state changed."
-- note: "okf/adrs/adr-0111-team-agent-analytics.md"
-  by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T04:12:18.879126Z"
-  kind: reread
-  status: pass
-  method: "Read the note after the rebase onto 1ddcc024a. Checked the status rows for STA-1836 and STA-1839 against migrations 20261229_team_member_labels and 20261229_trial_actor_metric_projections. Its measurements were not re-run and its other decisions were not checked against code."
-  details: "STA-1839: kept the labels row from #5053 and named PR 04a and 04b in the seat and step metrics row."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/sta-1839-actor-metrics-projection"
   at: "2026-12-29T05:19:35.947629Z"
@@ -77,8 +63,22 @@
   details: "STA-1839: seat_tokens and seat_recorded_cost are public names now; their rules did not change."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T06:38:48.047243Z"
+  at: "2026-12-29T08:06:43.596937Z"
   kind: reread
   status: pass
-  method: "Read the cost bullet of 'Seat and step metrics' again against ActorPass._seat, seat_cost and seat_recorded_cost, and the section's other lines against actor_metrics.py (_split, ActorPass.expect, observe, rows, _seats, _phase, _total) and save_trial_display. The rest of the note was not re-read."
-  details: "STA-1839: seats' and steps' metrics are stored by display preparation; a seat with no call to price takes its counts and partial sum from its hub's usage.json, and a listed trajectory that cannot be read leaves its totals unavailable."
+  method: "Read the section 'Seat and step metrics' and the backfill paragraph against actor_metrics.py (observe, rows, _seated, _seats, _seat, _phase, _row, actor_pass, current_actor_trials, trials_with_actor_rows, lock_actor_rows, save_actor_rows), save_trial_display and backfill_display_jobs. The rest of the note was not re-read."
+  details: "STA-1839: one row for each seat and each step, saved 500 to a statement; seats that ran in steps keep empty rows until STA-1839-C; the backfill also queues a trial that lost its seats and steps but still has rows."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T08:06:45.102547Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on trial_actor_metric_projections against actor_metrics.refresh_seat_ttft, ActorPass._row and migration 20261229_trial_actor_metric_projections. The rest of the note was not re-read."
+  details: "STA-1839: seat rows keep the gateway's or the session's first-token pair; no row for a seat in one step is written, so the sentence on them is gone."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T08:06:46.541878Z"
+  kind: reread
+  status: pass
+  method: "Read decision 4 and the STA-1839 status row against actor_metrics.py and migration 20261229_trial_actor_metric_projections. The other decisions and the measurements were not checked again."
+  details: "STA-1839: the table holds one row for each seat and each step; a seat in one step, and figures of seats that ran in steps, follow in STA-1839-C."

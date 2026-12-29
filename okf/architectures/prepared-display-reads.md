@@ -164,22 +164,23 @@ with rows in `trial_team_members` or records in its result's `step_results`. Any
 one that no longer has either loses its rows when it is next prepared from a new source.
 `extract_playback` shows each document it decodes to `ActorPass.observe`, so a trajectory is decoded once
 for both. One whose saved playback is already current is read for its metrics alone, and its display row is not
-written. After the last trajectory, `ActorPass.rows` reads each `hub/` folder and the seats' session files in
-one more projection slot, with no database connection held. The rows are saved in one transaction if the trial's
-source and queue generation have not moved.
+written. After the last trajectory, `ActorPass.rows` reads the trial's own `agent/hub/` folder and the session
+files in one more projection slot, with no database connection held. The rows are saved in one transaction, 500 to
+a statement, if the trial's source and queue generation have not moved.
 
 | `kind` | `phase` | `actor` | Holds |
 | -- | -- | -- | -- |
 | `seat` | empty | seat | the seat over the whole trial |
-| `phase` | step | empty | one step, its seats added up when it has any |
-| `step_seat` | step | seat | one seat in one step |
+| `phase` | step | empty | one step |
 
-When no step holds a seat's files, seats are read from the trial's own `agent/` folder, as
-`team_evidence.parse_team_evidence` does.
+A trial has one row for each step and one for each seat, so their number grows with steps plus seats. The table
+also allows a `step_seat` row, one seat in one step, which nothing writes yet (STA-1839-C).
 
-- A total needs every part: a step or seat with an unknown count leaves the sum empty. Session first-token
-  delays are pooled over a seat's steps before the percentiles are taken. A team's step has none, since its
-  seats run several models.
+- Seats are read from the trial's own `agent/` folder. When a seat left a trajectory in a step, that folder does
+  not hold the whole of its work, so each seat of the trial keeps a row with status `unavailable` and no figures
+  until STA-1839-C reads the steps. The score drain still gives those rows the gateway's first-token times.
+- A step of one agent takes its counts from that agent's trajectory. A team's step has only what Harbor recorded
+  for it: tokens, cost, times and score.
 - `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
   has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
   `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls.
@@ -193,9 +194,7 @@ When no step holds a seat's files, seats are read from the trial's own `agent/` 
   ([ADR-0067](../adrs/adr-0067-run-facts-and-grade-facts.md)).
 - Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
   `MAX_TRIAL_BYTES` (128 MiB). A trajectory past that counts as unreadable.
-- `status` is `unavailable` for a row with no readable trajectory, or with some of its parts' missing. Such a
-  row never replaces an `available` one. A seat whose whole-trial row is `unavailable` also keeps the step rows
-  it had. A merged document over the projection limits keeps its `metrics` and loses its maps.
+- `status` is `unavailable` for a row with no readable trajectory. Such a row never replaces an `available` one.
 - The score drain owns the three first-token columns
   ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)). It updates seats in the order
   of the table's key, so a save and a purge first lock the trial's rows in that order (`lock_actor_rows`).
@@ -204,7 +203,8 @@ A row's `source_revision` covers the trial's source and its seats' names and CLI
 seat or its CLI writes the trial's row, whose trigger queues the preparation (`task_history._project`).
 
 Historical backfill (`backfill_display_jobs`) also queues a trial with seats or steps whose rows are missing or
-from an older source or extractor, even when its display is current. It scans bounded UUID-ordered pages across
+from an older source or extractor, even when its display is current, and one that lost its seats and steps but
+still has rows, which are then cleared. It scans bounded UUID-ordered pages across
 all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses, and
 retry attempts). Only a genuine vault or database outage blocks preparation; missing,
 revoked, or expired credentials fall back to live vault keys and shape patterns.

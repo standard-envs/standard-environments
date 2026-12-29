@@ -518,6 +518,20 @@ def test_a_file_is_let_go_before_the_next_is_read(monkeypatch):
     assert session_ttft(trial, None, "grok-4.7", 1) == ((250.0, 250.0), 3, 3)
 
 
+def test_a_stored_trials_own_files_are_read_beside_a_steps(tmp_path):
+    """The two folders lie at different depths, and a local tree gives both."""
+    trial = tmp_path / "trial"
+    for home in ("agent", "steps/one/agent"):
+        (trial / home / CODEX).parent.mkdir(parents=True)
+        (trial / home / CODEX).write_bytes(_codex(400))
+    stored = asyncio.run(_stored(trial, "codex"))
+    local = ResolvedTrialArtifacts(uuid4(), trial, trial, "codex")
+    for artifacts in (local, stored):
+        found = session_ttft(artifacts, ["", "one"], "gpt-6-luna", 1 << 20)
+        assert found is not None
+        assert found[1:] == (2, 2)
+
+
 def test_the_stored_files_are_listed_once_for_all_steps():
     """4,000 steps of three files took 1.4 s when each step went through all."""
 

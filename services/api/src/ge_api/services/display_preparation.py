@@ -18,7 +18,10 @@ from ge_api.db.tables import (
     Trial,
     TrialDisplayProjection,
 )
-from ge_api.services.actor_metrics import current_actor_trials
+from ge_api.services.actor_metrics import (
+    current_actor_trials,
+    trials_with_actor_rows,
+)
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.task_display import (
     PROJECTOR_VERSION as TASK_PROJECTOR_VERSION,
@@ -94,6 +97,8 @@ async def backfill_display_jobs(
         await session.scalars(trial_query.order_by(Trial.trial_id).limit(limit))
     )
     with_members = await trials_with_team_members(session, [t.trial_id for t in trials])
+    # As `actor_pass`: rows can outlive a trial's seats and steps, and are cleared then.
+    saved = await trials_with_actor_rows(session, [t.trial_id for t in trials])
     # The revision of each trial with seats or steps, whose metrics are stored apart.
     acting: dict[UUID, str] = {}
     pending: list[UUID] = []
@@ -106,7 +111,7 @@ async def backfill_display_jobs(
         if job is None:
             continue
         source = source_revision(trial, job, is_team=is_team)
-        if trial.trial_id in with_members or step_records(trial.harbor_payload):
+        if trial.trial_id in with_members | saved or step_records(trial.harbor_payload):
             acting[trial.trial_id] = source
         if (
             not cached_trial

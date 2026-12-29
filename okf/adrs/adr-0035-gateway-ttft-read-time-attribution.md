@@ -122,8 +122,7 @@ columns and in `document`. When the score drain projects a trial's job, `refresh
 in the columns of each `seat` row that has one, and the session's back in the others. `ttft_source` names which. A
 late call is seen through two triggers on `gateway_call_records`, for an insert and for an update, which find
 the job through the call's `seat/<name>` route. As for a trial, no trigger fires when calls expire or are deleted:
-the pair stays until the job is next projected. A late call never changes a stored cost. Rows for one step of a
-seat keep the session's pair, because a call is not placed in a step.
+the pair stays until the job is next projected. A late call never changes a stored cost.
 
 ## Alternatives considered
 
