@@ -4354,8 +4354,13 @@ refinement, task QA, observability) still call the calculator.
 
 For a package target with no launch lineup or seats, the calculator uses a lineup
 digest when every finished, retained package trial produced the same usable lineup.
-The stored detail keeps those rosters and marks their targets for the REST reader's
-trial-access check. The summary sent to Zero carries frozen launch lineups.
+The stored detail keeps those rosters and their seat labels for REST readers who can
+open the contributing trials. The summary sent to Zero carries frozen launch lineups.
+
+For a package launch, the worker derives its funding tier from the stored agent
+bindings and routes. An unknown package tier falls through to the job's ordinary
+funding calculation. At gateway-seat activation, an unknown package tier uses the
+activated seats' API-key funding.
 
 Launch and comparison write the first row in their own request. Cancel, pause and resume store
 what they answer (`store_answer`), so the actor's next read shows their own change; that write

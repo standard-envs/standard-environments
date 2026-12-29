@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -13,12 +14,51 @@ import ge_worker.service as worker_service
 from ge_api.db.tables import Task
 from ge_api.services.api_proxy import ProxyUse
 from ge_api.services.credentials import TaskSecretMissing
+from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.gateway_route import GatewayRuntime
+from ge_core.ports.runner import JobSpec
 from ge_worker.service import JobService
 
 TASK_KEY, LOGIN = uuid4(), uuid4()
 PICK = {"credential": str(LOGIN), "part": "key"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("package_source", "expected"),
+    [
+        (CredentialSource.UNKNOWN, CredentialSource.BYO_API_KEY),
+        (CredentialSource.BYO_OAUTH, CredentialSource.BYO_OAUTH),
+    ],
+)
+async def test_activated_launcher_seat_replaces_only_unknown_funding(
+    monkeypatch: pytest.MonkeyPatch,
+    package_source: CredentialSource,
+    expected: CredentialSource,
+) -> None:
+    """The committed handoff uses activated BYO funding when its spec is unknown."""
+    origin = "https://launcher.example"
+    runtime = GatewayRuntime(key="fixture", base_url=origin)
+    monkeypatch.setattr(worker_service, "launcher_gateway_origin", lambda _: origin)
+    service = SimpleNamespace(
+        _services=SimpleNamespace(settings=None),
+        _require_launch_owner=AsyncMock(),
+        _stopped_before_launch=AsyncMock(return_value=False),
+        _team_gateway_activation=lambda *_: nullcontext({"lead": (None, runtime)}),
+    )
+    job = _job({"start_sh": {}})
+    spec = JobSpec(
+        job_id=job.job_id,
+        harbor_job_config=job.harbor_job_config,
+        package_credential_source=package_source,
+    )
+    session = AsyncMock()
+    assert await JobService._commit_launcher_seats(
+        cast(JobService, service), session, job, "run-1", spec, []
+    )
+    assert job.credential_source is expected
 
 
 def _job(config: dict[str, Any], submitted_by: str | None = "owner") -> Any:

@@ -2078,8 +2078,12 @@ class JobService:
                             else "bearer",
                         }
                     )
+                package_source = spec.package_credential_source
                 job.credential_source = (
-                    spec.package_credential_source or CredentialSource.BYO_API_KEY
+                    package_source
+                    if package_source is not None
+                    and package_source is not CredentialSource.UNKNOWN
+                    else CredentialSource.BYO_API_KEY
                 )
                 await session.commit()
         except BaseException:

@@ -47,12 +47,6 @@ from ge_core.models.market import CredentialSource
 from ge_core.models.sampling import SAMPLING_FIELDS
 from ge_core.models.start_env import JUDGE_ENV_PREFIX
 
-# Tailnet proxy bindings get signed grants. Public proxies pass the raw key.
-_SCOPED_PROXY_KEY = sa.and_(
-    UserCredential.kind == CredentialKind.API_PROXY,
-    UserCredential.tailnet_id.is_not(None),
-).label("scoped_proxy_key")
-
 # Proxy agents bind the credential to their gateway route. Judges and direct
 # agents bind it to the job. Use the same evidence on ingestion and backfill.
 EVALUATION_CREDENTIALS = sa.union(
@@ -62,7 +56,6 @@ EVALUATION_CREDENTIALS = sa.union(
         JobCredential.credential_id,
         UserCredential.kind,
         UserCredential.provider,
-        _SCOPED_PROXY_KEY,
     )
     .join(UserCredential, UserCredential.credential_id == JobCredential.credential_id)
     .where(JobCredential.role.in_((CredentialRole.AGENT, CredentialRole.JUDGE))),
@@ -72,7 +65,6 @@ EVALUATION_CREDENTIALS = sa.union(
         JobGatewayRoute.credential_id,
         UserCredential.kind,
         UserCredential.provider,
-        _SCOPED_PROXY_KEY,
     )
     .join(UserCredential, UserCredential.credential_id == JobGatewayRoute.credential_id)
     .where(UserCredential.kind == CredentialKind.API_PROXY),

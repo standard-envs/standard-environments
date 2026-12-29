@@ -1009,21 +1009,6 @@ every judge that takes a level one, so `provider_default` remains only on earlie
 a judge with no levels (a self-hosted endpoint, an agy Claude slug). A campaign compares judges by model and level only (principal, 2026-11-28): the model reads as `<provider>/<slug>` under the provider row's Harbor prefix, so the claude-code CLI, the Anthropic route and a saved Anthropic key name one judge, while agy, OpenRouter and a selector the registry cannot resolve keep their own; it reads a record with no level as the level a judge naming none runs at now (`_judge_key` in `evaluation_config.py`, [campaigns](campaigns.md)). Credential identifiers, worker lane, paths, registry coordinates,
 and rejected option values are never part of this public identity.
 
-A stored `start_sh` agent job can score as a package team when it has a proven funding
-source and a usable team roster. Ingest and `evaluation-config-backfill` use the agent
-job's frozen seats, then the root run's stored member plans or their observed runtimes
-when no plan exists. A package team keeps `agent_options.launcher = "package"` and the
-custom import identifiers Harbor retained. Its environment identity includes the effective
-`delete` and `keep_containers` values for a custom package environment. The normal verifier
-and judge rules still apply. An initial grade or regrade is excluded from comparisons
-if the original launcher received a saved key or nonempty literal under a `JUDGE_ENV_*`
-name, or shares a raw key with the effective judge. Changes to a trial's
-configuration queue a score refresh. Hosted team rows come from platform launches.
-
-For a package run-group target without a frozen lineup, REST supplies a roster when
-every finished, retained package trial produced the same usable lineup and the reader
-can open the contributing trials. The replica's shared summary carries frozen launch lineups.
-
 A run's model identity comes from its route. A gateway-routed run must name the
 harness's gateway channel prefix; a run without a gateway route on a harness that also
 has a channel (grok-build's channel is `openai/`, its own provider `xai/`) resolves

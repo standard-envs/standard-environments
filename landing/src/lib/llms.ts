@@ -95,7 +95,7 @@ export function renderLlmsTxt({
     "- **Evaluations and custom benchmarks:** Author tasks in the browser or locally, import from connected GitHub repositories, fork published evaluations into ordered suites, and compare setups side by side.",
     "- **Harnesses, models, and credentials:** Pick pinned harness releases or bring your own, and run with saved provider API keys, CLI sign-ins, CLI API proxies, or self-hosted OpenAI-compatible servers.",
     "- **Grading and trials:** Score work with programmatic checks or rubric judges, validate tasks before they count, and inspect transcripts, logs, outputs, and grades for every trial.",
-    "- **Analyze and comparisons:** Compare run groups across cost, tokens, speed, consistency, significance tests, tool behavior, and grader agreement. Compare eligible package team lineups in Leaderboard and Analyze.",
+    "- **Analyze and comparisons:** Compare run groups across cost, tokens, speed, consistency, significance tests, tool behavior, and grader agreement.",
     "- **Campaigns:** Split a public benchmark across contributors on one locked setup, with each contributor running a slice on their own credentials.",
     "- **Repositories and prompts:** Sync committed evaluations and skills from GitHub, test edited prompts against committed ones, and open a pull request with the winner.",
     "- **Built-in plugins:** Run SE Analyze, Task QA, Benchmark builder, Skill refinement, Workflow refinement, and Eval creator with your chosen harness, model, and credential.",

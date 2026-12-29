@@ -2417,6 +2417,7 @@ async def _package_target_rosters(
             Trial.trial_id,
             *MEMBER_FACTS,
             TrialTeamMember.role,
+            TrialTeamMember.labels,
         )
         .select_from(slot)
         .join(
@@ -2452,10 +2453,13 @@ async def _package_target_rosters(
         target = by_target.setdefault(key, {})
         if digest in target:
             continue
-        roles = {member["seat_name"]: member["role"] for member in members}
+        metadata = {
+            member["seat_name"]: {"role": member["role"], "labels": member["labels"]}
+            for member in members
+        }
         target[digest] = [
             RunGroupSeatRead.model_validate(
-                {**seat, "seat_name": name, "role": roles.get(name)}
+                {**seat, "seat_name": name, **metadata.get(name, {})}
             )
             for name, seat in seats.items()
         ]

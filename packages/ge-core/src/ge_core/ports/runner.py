@@ -466,8 +466,12 @@ class JobSpec(BaseModel):
         unattributable run is ineligible for delivery, which is the safe
         direction to be wrong in.
         """
-        if self.package_credential_source is not None:
-            return self.package_credential_source
+        package_source = self.package_credential_source
+        if (
+            package_source is not None
+            and package_source is not CredentialSource.UNKNOWN
+        ):
+            return package_source
         if self.team_roles is not None and self.team_roles.seats:
             # One tier per job. R24 puts sign-ins first, then a saved API key or proxy;
             # the caller names the owner's keys only when they pay for every model seat.

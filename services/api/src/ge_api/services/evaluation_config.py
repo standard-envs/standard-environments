@@ -37,7 +37,6 @@ from ge_cli_core.models.platform_gateway_providers import (
 )
 from ge_cli_core.team import TEAM_HARNESS, team_digest
 from ge_core.bundle import materialised_skill_parts
-from ge_core.gcp_batch.start_sh import START_SH_KEY
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
     TASK_CONTINUATION_KEY,
@@ -83,7 +82,6 @@ from ge_core.models.credential import (
 from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.market import CredentialSource
 from ge_core.models.sampling import REASONING
-from ge_core.models.start_env import JUDGE_ENV_PREFIX
 from ge_core.pinned_clis import UPDATE_OFF, VERIFIER_RUNNER_ENV
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -348,26 +346,8 @@ def judge_credential_exposed_to_agent(
     harbor_job_config: Mapping[str, object],
     *,
     has_distinct_judge_credential: bool,
-    source_package_launch: Mapping[str, object] | None = None,
-    raw_judge_credential_id: UUID | None = None,
 ) -> bool:
-    """Whether a package launcher got a judge key or a run predates role isolation."""
-    judge_key = str(raw_judge_credential_id) if raw_judge_credential_id else None
-    if any(
-        isinstance(entry, Mapping)
-        and entry.get("part", "key") == "key"
-        and (
-            (
-                name.startswith(JUDGE_ENV_PREFIX)
-                and (entry.get("credential") is not None or entry.get("value"))
-            )
-            or (judge_key is not None and entry.get("credential") == judge_key)
-        )
-        for launch in (harbor_job_config.get(START_SH_KEY), source_package_launch)
-        if isinstance(launch, Mapping)
-        for name, entry in (launch.get("env") or {}).items()
-    ):
-        return True
+    """Whether a distinct judge credential sat in a run before GCP role isolation."""
     return has_distinct_judge_credential and predates_gcp_role_isolation(
         environment, submitted_at, harbor_job_config
     )
@@ -710,7 +690,7 @@ def _pinned_kwargs(kwargs: object) -> bool:
 
 
 def _safe_environment(
-    value: object, *, team: TeamClasses | None = None, package: bool = False
+    value: object, *, team: TeamClasses | None = None
 ) -> dict[str, object] | None:
     """Project default or runner-owned Docker/Team environment controls."""
     if not isinstance(value, Mapping):
@@ -721,33 +701,16 @@ def _safe_environment(
     import_path = environment.get("import_path")
     if team is not None and team.environment and import_path == team.environment:
         skip = {"type", "import_path", "kwargs"}
-        if package:
-            skip.add("delete")
         env_def = {
             n: d for n, d in _ENVIRONMENT_CONTROL_DEFAULTS.items() if n not in skip
         }
         env_ctl = {n: v for n, v in environment.items() if n not in skip}
-        kwargs = environment.get("kwargs", {})
         if (
             environment.get("type") not in (None, "docker", "team")
             or not _uses_only_defaults(env_ctl, env_def)
-            or type(kwargs) is not dict
+            or type(environment.get("kwargs", {})) is not dict
+            or bool(environment.get("kwargs"))
         ):
-            return None
-        if package:
-            if (
-                type(environment.get("delete", True)) is not bool
-                or kwargs.keys() - {"keep_containers"}
-                or type(kwargs.get("keep_containers", False)) is not bool
-            ):
-                return None
-            return {
-                **_TEAM_ENVIRONMENT,
-                "package_class": team.environment,
-                "delete": environment.get("delete", True),
-                "keep_containers": kwargs.get("keep_containers", False),
-            }
-        if kwargs:
             return None
         return dict(_TEAM_ENVIRONMENT)
     source_build = import_path == _SOURCE_BUILD_IMPORT
@@ -1003,41 +966,6 @@ def _is_plain_team(config: Mapping[str, Any]) -> bool:
     )
 
 
-def _package_class(value: object) -> str | None:
-    """Return a retained Python import reference as text without importing it."""
-    if isinstance(value, str):
-        module, separator, name = value.partition(":")
-        if (
-            separator
-            and name.isidentifier()
-            and all(part.isidentifier() for part in module.split("."))
-        ):
-            return value
-    return None
-
-
-def _package_team_classes(config: Mapping[str, Any]) -> TeamClasses | None:
-    """Read the package agent class from Harbor's import path or CLI name."""
-    agent = config.get("agent")
-    if not isinstance(agent, Mapping):
-        return None
-    agent_class = _package_class(agent.get("import_path") or agent.get("name"))
-    if agent_class is None:
-        return None
-    environment = config.get("environment")
-    environment_class = (
-        _package_class(environment.get("import_path"))
-        if isinstance(environment, Mapping)
-        else None
-    )
-    # Package launch evidence covers the agent and environment classes.
-    # _safe_options applies the separate verifier class rules.
-    return TeamClasses(
-        agent_class,
-        None if environment_class in _DOCKER_IMPORTS else environment_class,
-    )
-
-
 def _without_team_launch(config: Mapping[str, Any]) -> Mapping[str, Any]:
     """The config without what `local_runner` gives a plain team: its seats file and its
     agents' hosts. A setup host no harness has stays, leaving the run unresolved."""
@@ -1090,7 +1018,6 @@ def _safe_options(
     judge_env: Mapping[str, str] | None = None,
     judge_proxy: bool = False,
     team: TeamClasses | None = None,
-    package: bool = False,
 ) -> tuple[dict[str, object], dict[str, object], bool] | None:
     """A stored trial config's admitted options, its environment identity and whether
     its agent was told to compact against the route's context length; None if unsafe."""
@@ -1112,9 +1039,7 @@ def _safe_options(
         if plain_team
         else _without_runner_hosts(harness, config, routed=agent_routed)
     )
-    environment_identity = _safe_environment(
-        config.get("environment", {}), team=team, package=package
-    )
+    environment_identity = _safe_environment(config.get("environment", {}), team=team)
     if environment_identity is None:
         return None
     if plain_team:
@@ -1186,10 +1111,9 @@ def _safe_options(
     ):
         return None
     agent_name = agent.get("name")
-    package_class = team.agent if package and team is not None else None
     if agent_name is not None and (
         not isinstance(agent_name, str)
-        or agent_name not in (harness, package_class)
+        or agent_name != harness
         or len(agent_name) > 128
     ):
         return None
@@ -1233,13 +1157,10 @@ def _safe_options(
         own_env=compaction_env,
     ):
         return None
-    if harness == TEAM_HARNESS or package_class is not None:
+    if harness == TEAM_HARNESS:
         if requested_model is not None or type(kwargs) is not dict or bool(kwargs):
             return None
-        options: dict[str, object] = (
-            {"package_class": package_class} if package_class is not None else {}
-        )
-        return options, environment_identity, False
+        return {}, environment_identity, False
     if "kwargs" not in agent and not compaction_kwargs:
         return {}, environment_identity, compacted
     try:
@@ -1647,7 +1568,6 @@ def evaluate_configuration(
     judge_isolation_unproven: bool = False,
     team_seats: Mapping[str, Mapping[str, Any]] | None = None,
     team_operator: TeamClasses | None = None,
-    is_package_launcher: bool = False,
 ) -> tuple[dict[str, object], str] | UnrecordedReason:
     """Return comparable configuration identity, else the check that stopped it. A
     routed run passes what its job froze; a regrade names its agent job's route."""
@@ -1669,7 +1589,6 @@ def evaluate_configuration(
         harness_version = bare_version(harness_version)
     hosted = harness == TEAM_HARNESS
     is_team = team_seats is not None or is_team_trial_payload(trial_payload)
-    package_team = is_package_launcher and is_team
     model_info = agent_info.get("model_info")
     if not is_team and not isinstance(model_info, Mapping):
         return UnrecordedReason.NO_MODEL_INFO
@@ -1684,7 +1603,7 @@ def evaluate_configuration(
         judge_env = {**(judge_env or {}), **recorded_judge}
     agent_routed = (
         False
-        if hosted or package_team
+        if hosted
         else agent_proxy
         or (
             uses_gateway_route
@@ -1727,7 +1646,6 @@ def evaluate_configuration(
     team_classes = team_operator or (
         _PLAIN_TEAM_CLASSES if _is_plain_team(config) else _LOCAL_TEAM_CLASSES
     )
-    package_classes = _package_team_classes(config) if package_team else None
     safe_options = _safe_options(
         harness,
         config,
@@ -1741,8 +1659,7 @@ def evaluate_configuration(
         agent_routed=agent_routed,
         judge_env=_grader_judge_env(config, judge_env or {}),
         judge_proxy=judge_proxy,
-        team=package_classes or (team_classes if hosted else None),
-        package=package_classes is not None,
+        team=team_classes if hosted else None,
     )
     if safe_options is None:
         return UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
@@ -1755,8 +1672,6 @@ def evaluate_configuration(
         options = {**options, SKILL_OVERLAY_OPTION: overlay}
     if is_team and team_seat_doc is not None:
         options = {**options, "lineup_digest": model_name, "seats": team_seat_doc}
-        if package_team:
-            options["launcher"] = "package"
         if not hosted:
             options["outer_harness"] = harness
         model_quantization = None
