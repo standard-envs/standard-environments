@@ -86,12 +86,30 @@ class _Asks:
             raise OSError("Temporal unreachable")
 
 
+class _Owed:
+    """Answers whether a build is owed, and can fail."""
+
+    def __init__(self, answer: bool = True) -> None:
+        """Owe a build unless told otherwise."""
+        self.answer = answer
+        self.checks = 0
+        self.failures = 0
+
+    async def __call__(self) -> bool:
+        """One check."""
+        self.checks += 1
+        if self.failures:
+            self.failures -= 1
+            raise OSError("database unreachable")
+        return self.answer
+
+
 @pytest.fixture
 def parts(tmp_path: Path, monkeypatch):
     """A holder and its stand-ins, serving for this test only."""
     monkeypatch.setattr(catalog_search, "_RETRY_DELAYS", (0.0,))
     sessions, storage, asks = _Sessions(), _Storage(tmp_path / "cas"), _Asks()
-    holder = CatalogSearchHolder(sessions, storage, tmp_path / "live", asks)
+    holder = CatalogSearchHolder(sessions, storage, tmp_path / "live", asks, _Owed())
     set_catalog_search(holder)
     yield holder, sessions, storage, asks
     set_catalog_search(None)
@@ -99,7 +117,7 @@ def parts(tmp_path: Path, monkeypatch):
 
 async def _settled(holder: CatalogSearchHolder) -> None:
     """Let passes the holder started run to their end."""
-    for pass_ in (holder._loader, holder._asker):
+    for pass_ in (holder._loader, holder._checker, holder._asker):
         while pass_._task is not None and not pass_._task.done():
             await asyncio.sleep(0)
 
@@ -121,7 +139,9 @@ async def test_a_restart_leaves_one_extracted_copy(parts, tmp_path) -> None:
     await holder.start()
     await _settled(holder)
 
-    restarted = CatalogSearchHolder(sessions, storage, tmp_path / "live", _Asks())
+    restarted = CatalogSearchHolder(
+        sessions, storage, tmp_path / "live", _Asks(), _Owed()
+    )
     await restarted.start()
     await _settled(restarted)
 
@@ -134,7 +154,7 @@ async def test_leftovers_are_gone_before_any_notice_can_start_a_load(tmp_path) -
     leftover.mkdir(parents=True)
 
     CatalogSearchHolder(
-        _Sessions(), _Storage(tmp_path / "cas"), tmp_path / "live", _Asks()
+        _Sessions(), _Storage(tmp_path / "cas"), tmp_path / "live", _Asks(), _Owed()
     )
 
     assert not leftover.exists()
@@ -200,8 +220,8 @@ async def test_no_holder_at_all_is_unavailable() -> None:
         await matching_task_ids(_QUERY)
 
 
-async def test_start_loads_what_is_stored_and_asks_for_a_build(parts) -> None:
-    """A notice sent while no API was up is gone, so every start asks."""
+async def test_start_loads_what_is_stored_and_asks_for_an_owed_build(parts) -> None:
+    """A notice sent while no API was up is gone, so a start asks for what is owed."""
     holder, sessions, storage, asks = parts
     storage.version("v1", 2)
     sessions.digest = "v1"
@@ -246,7 +266,42 @@ async def test_a_failed_download_keeps_serving_the_old_version(parts) -> None:
     assert len(await matching_task_ids(_QUERY)) == 3
 
 
-async def test_a_reconnect_rereads_the_version_and_asks_for_a_build(parts) -> None:
+async def test_a_start_or_reconnect_with_nothing_owed_asks_for_no_build(parts) -> None:
+    """STA-1573: every release rebuilt an unchanged catalog on the new worker."""
+    holder, sessions, storage, asks = parts
+    holder._build_owed.answer = False
+    storage.version("v1", 1)
+    sessions.digest = "v1"
+    await holder.start()
+    await _settled(holder)
+    holder.resync()
+    await _settled(holder)
+    assert holder._build_owed.checks == 2
+    assert asks.count == 0
+    assert len(await matching_task_ids(_QUERY)) == 1
+
+
+async def test_a_failed_check_retries_until_it_answers(parts) -> None:
+    """A start that could not read the marks must not leave an owed build unasked."""
+    holder, *_, asks = parts
+    holder._build_owed.failures = 2
+    await holder.start()
+    await _settled(holder)
+    assert asks.count == 1
+
+
+async def test_a_change_notice_asks_without_a_check(parts) -> None:
+    """A `NOTIFY` sent by hand leaves no mark and still has to rebuild."""
+    holder, *_, asks = parts
+    holder._build_owed.answer = False
+    holder.receive_changed(None, 0, "ch", "")
+    await _settled(holder)
+    assert asks.count == 1
+
+
+async def test_a_reconnect_rereads_the_version_and_asks_for_an_owed_build(
+    parts,
+) -> None:
     """Either notice may have been lost while LISTEN was down."""
     holder, sessions, storage, asks = parts
     await holder.start()
