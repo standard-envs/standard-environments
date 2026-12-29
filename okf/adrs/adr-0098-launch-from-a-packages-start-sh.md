@@ -290,7 +290,10 @@ are stored as they started. A grading takes the plan of the run it grades. A job
 stored version, or whose version cannot be read, gets no plan and shows none. Ingest can retain a
 [lineup digest](adr-0063-team-evaluations.md) even when unknown credentials leave the run unranked.
 
-For scoring, keep the judge's login separate from agent logins. A team cannot rank if either
+A package team needs a separate grader to rank. The launcher controls the agent VM, so
+a grade produced there cannot count. A separate regrade can qualify.
+
+Keep the judge's login separate from agent logins. A team cannot rank if either
 launcher's `.env` or gateway seats use a saved credential bound to the original or replacement
 judge. Even a proxy address counts. A private proxy grants the launcher access to every model on it.
 A saved login or nonempty value under any `JUDGE_ENV_*` name also rules out the setup.

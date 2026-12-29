@@ -24,6 +24,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
+    PackageGrading,
     TeamClasses,
 )
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
@@ -173,6 +174,7 @@ class PackageScoring:
     funding: CredentialSource
     exposed: bool
     selectors: dict[str, str]
+    grading: PackageGrading
 
 
 async def package_scoring(
@@ -191,6 +193,7 @@ async def package_scoring(
             JobSubmission.orchestration,
             JobSubmission.harbor_job_config,
             credentials.credential_id,
+            JobSubmission.sandbox_graded_in_place,
         )
         .outerjoin(
             EVALUATION_CREDENTIALS,
@@ -204,7 +207,9 @@ async def package_scoring(
     )
     launches = {}
     judges = {}
-    for job_id, orchestration, config, judge_id in rows.all():
+    grading: dict[UUID, PackageGrading] = {}
+    for job_id, orchestration, config, judge_id, in_place in rows.all():
+        grading[job_id] = "in_place" if in_place else "separate"
         if judge_id is not None:
             judges[job_id] = str(judge_id)
         # External imports copy config.json from disk, including any launcher claim.
@@ -239,7 +244,10 @@ async def package_scoring(
             for grant in (launches.get(key, {}).get("gateway_seats") or {}).values()
         )
         evidence[job] = PackageScoring(
-            funding[agent], exposed, start_sh_judge_env(launches.get(job), {})
+            funding=funding[agent],
+            exposed=exposed,
+            selectors=start_sh_judge_env(launches.get(job), {}),
+            grading=grading[job],
         )
     return evidence
 

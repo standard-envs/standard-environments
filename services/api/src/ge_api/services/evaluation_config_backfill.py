@@ -453,7 +453,7 @@ async def backfill_evaluation_configs(
                 )
                 or ({} if trial.trial_id in members else None),
                 team_operator=operator,
-                is_package_launcher=package is not None,
+                package_grading=package.grading if package else None,
             )
         except (TypeError, ValueError, OverflowError):
             document = UnrecordedReason.RECORD_UNREADABLE

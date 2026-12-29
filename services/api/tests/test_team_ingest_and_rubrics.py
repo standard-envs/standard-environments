@@ -885,7 +885,8 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
             return Rows([(before, None, None, CredentialSource.OWNER_KEYS)])
         if "job_submissions.orchestration" in sql:
             return Rows(
-                (job, "temporal", configs[job], None) for job in (before, regrade)
+                (job, "temporal", configs[job], None, False)
+                for job in (before, regrade)
             )
         return Rows(job_rows if "job_submissions.harbor_job_config" in sql else [])
 
@@ -2832,7 +2833,9 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
         if "FROM job_submissions" in sql and "credential_source" in sql:
             return Rows(source_rows)
         if "job_submissions.orchestration" in sql:
-            return Rows((job, "temporal", {}, None) for job in (job_id, regrade_job_id))
+            return Rows(
+                (job, "temporal", {}, None, False) for job in (job_id, regrade_job_id)
+            )
         if "FROM job_submissions" in sql and "harbor_job_config" in sql:
             return Rows(job_rows)
         return Rows([])

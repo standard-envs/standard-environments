@@ -3255,6 +3255,11 @@ gateway seat grants separately from its environment. Addresses and private proxi
 as does any `JUDGE_ENV_*` binding to a credential or a nonempty literal. The current job's judge
 rows take precedence over its reviewed launcher selectors. The existing judge checks still apply.
 
+A package team needs a separate grader. After the funding and exposure checks above, ingest
+and backfill leave a grade unrecorded as `package_graded_in_place` when the grading job has
+`sandbox_graded_in_place` set. A separate regrade can qualify even if the original launcher
+graded its own run.
+
 The package agent must name a Python `module:Class` in `import_path` or, when absent, `name`.
 It takes no model override or nonempty agent kwargs. A custom environment must also name
 a class and may set boolean `delete` and `kwargs.keep_containers` (defaults true and false).

@@ -3697,7 +3697,8 @@ recorded draft (`_member_trials` in `dataset_leaderboard.py`, `ran_in_slot` in
 a leaderboard when the digest differs.
 
 For GCP Batch package teams, ingest and `evaluation-config-backfill` derive setup funding
-from the agent's saved launch bindings and routes. A regrade uses the original agent job.
+from the agent's saved launch bindings and routes. A regrade uses the original agent job
+for funding and the grading job to check that a separate grader ran.
 [Run outcome classification](run-outcome-classification.md) describes which teams qualify
 and how a judge credential exposed to the launcher rules out a setup.
 

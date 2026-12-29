@@ -3431,7 +3431,7 @@ async def ingest_trial_result(
             agent_uses_gateway_route=agent_routed,
             team_seats=team_seats_config,
             team_operator=_team_operator,
-            is_package_launcher=package is not None,
+            package_grading=package.grading if package else None,
         )
         if source_quantization_proven
         else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
@@ -3744,7 +3744,7 @@ async def ingest_trial_result(
                 agent_uses_gateway_route=agent_routed,
                 team_seats=team_seats_config,
                 team_operator=_team_operator,
-                is_package_launcher=package is not None,
+                package_grading=package.grading if package else None,
             )
             if source_quantization_proven
             else UnrecordedReason.REGRADE_SOURCE_UNPROVEN

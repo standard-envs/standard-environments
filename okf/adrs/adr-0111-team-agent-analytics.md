@@ -80,7 +80,7 @@ they were.
    carry `launcher: "package"` in `agent_options`. The package agent class and, for a package
    environment, its class and container retention settings distinguish setups with the same seats.
    Ingest and backfill check the original launch's funding and the [judge isolation rules](adr-0098-launch-from-a-packages-start-sh.md)
-   even when a replacement grade names a new judge.
+   even when a replacement grade names a new judge. Package teams need a separate grader to rank.
 3. **Labels are open.** A member may declare any flat map of text labels, such as `rung = "HIGH"`. Labels
    group and filter; they are no part of a lineup's identity, as `role` is not.
 4. **Seat and step metrics are extracted off the ingest path.** The event-driven `display_preparation`

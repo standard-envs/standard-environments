@@ -68,3 +68,38 @@
   status: pass
   method: "Checked the package judge paragraphs and Runs guide against start_sh_picks, launcher_seat_grants, worker activation, package_scoring and its ingest and backfill callers. Checked guide source references. Did not inspect live jobs or unrelated guide sections."
   details: "A gateway seat using either judge login disqualifies the package setup even with an empty launcher environment."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:05:23.009415Z"
+  kind: reread
+  status: pass
+  method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
+  details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:05:23.009415Z"
+  kind: reread
+  status: pass
+  method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
+  details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:05:23.009415Z"
+  kind: reread
+  status: pass
+  method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
+  details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:05:23.009415Z"
+  kind: reread
+  status: pass
+  method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
+  details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-c-package-scoring"
+  at: "2026-12-29T15:05:23.009415Z"
+  kind: reread
+  status: pass
+  method: "Checked the package grading passages and the Runs and Analyze guide blocks and sources against start_sh_grading, sandbox_columns, replacement job construction, package_scoring, evaluate_configuration, ingest and backfill. Did not review unrelated sections or live records."
+  details: "Scoring checks whether the current package team grade ran in place. A separate regrade can qualify."

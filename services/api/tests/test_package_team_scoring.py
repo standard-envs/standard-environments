@@ -76,6 +76,9 @@ async def _project(
     if case == "unfunded":
         env = {}
     launch: dict[str, Any] = {"start_sh": {"args": [], "env": env}}
+    in_place = case in ("in-place", "regrade-in-place-source")
+    if in_place:
+        launch["start_sh"]["literal_args"] = True
     if "gateway" in case:
         provider = CredentialProvider.OPENROUTER
         seat_key = {
@@ -111,10 +114,11 @@ async def _project(
         orchestration=orchestration,
         submitted_at=FINISHED,
         harbor_job_config=current,
+        sandbox_graded_in_place=in_place and not regrade,
         retry_of_trial_id=uuid4() if regrade else None,
         source_agent_job_id=source_id if regrade else None,
     )
-    judges = {source_id: judge}
+    judges = {} if in_place else {source_id: judge}
     if regrade:
         judges[job_id] = replacement
     credentials = [
@@ -146,8 +150,14 @@ async def _project(
         sql = str(stmt)
         if "job_submissions.orchestration" in sql and "evaluation_credentials" in sql:
             return Rows(
-                (key, orchestration, launch if key == source_id else current, value)
-                for key, value in judges.items()
+                (
+                    key,
+                    orchestration,
+                    launch if key == source_id else current,
+                    judges.get(key),
+                    in_place and key == source_id,
+                )
+                for key in {source_id, job_id}
             )
         if sql.startswith("SELECT evaluation_credentials.credential_id"):
             return SimpleNamespace(
@@ -263,6 +273,21 @@ async def _project(
 
 
 @pytest.mark.parametrize("path", ["job", "direct", "backfill"])
+@pytest.mark.parametrize("case", ["in-place", "regrade-in-place-source"])
+async def test_package_requires_an_independent_grade(
+    monkeypatch: pytest.MonkeyPatch, path: str, case: str
+) -> None:
+    """A script's own grade cannot rank even with no judge login to expose."""
+    row = await _project(monkeypatch, path, case)
+    if case == "in-place":
+        assert row.get("evaluation_config_digest") is None
+        assert row.get("evaluation_config_unrecorded") == "package_graded_in_place"
+    else:
+        assert row.get("evaluation_config_digest")
+        assert row["evaluation_config"]["agent_options"]["launcher"] == "package"
+
+
+@pytest.mark.parametrize("path", ["job", "direct", "backfill"])
 @pytest.mark.parametrize(
     "case",
     ["gateway", "regrade-gateway-original", "regrade-gateway-new", "gateway-clean"],
@@ -368,7 +393,7 @@ def _evaluate(
         payload,
         credential_source=CredentialSource.BYO_OAUTH,
         team_seats={"lead": {"cli": "claude", "model": "claude-haiku-5-5"}},
-        is_package_launcher=package,
+        package_grading="separate" if package else None,
     )
 
 

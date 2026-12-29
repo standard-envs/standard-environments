@@ -9,7 +9,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import PurePath
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 from uuid import UUID
 
 from ge_cli_core.models.job_env import (
@@ -176,6 +176,9 @@ _GUARDED_IMPORT = "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
 _DOCKER_IMPORTS = frozenset({_SOURCE_BUILD_IMPORT, _PINNED_IMPORT, _GUARDED_IMPORT})
 
 
+type PackageGrading = Literal["in_place", "separate"]
+
+
 class TeamClasses(NamedTuple):
     """The Harbor classes one team trial may name; None is an ordinary task's own."""
 
@@ -244,6 +247,7 @@ class UnrecordedReason(StrEnum):
 
     CREDENTIAL_SOURCE_UNKNOWN = "credential_source_unknown"
     JUDGE_EXPOSED_TO_AGENT = "judge_exposed_to_agent"
+    PACKAGE_GRADED_IN_PLACE = "package_graded_in_place"
     NO_MODEL_INFO = "no_model_info"
     CLI_VERSION_MISSING = "cli_version_missing"
     MODEL_IDENTITY_UNPROVEN = "model_identity_unproven"
@@ -263,6 +267,9 @@ UNRECORDED_REASON_TEXT: dict[str, str] = {
     ),
     UnrecordedReason.JUDGE_EXPOSED_TO_AGENT: (
         "The agent could reach the judge's credential or model."
+    ),
+    UnrecordedReason.PACKAGE_GRADED_IN_PLACE: (
+        "The package graded its own run. Ranking requires a separate grader."
     ),
     UnrecordedReason.NO_MODEL_INFO: "Harbor recorded no model information.",
     UnrecordedReason.CLI_VERSION_MISSING: "The CLI or its version was not recorded.",
@@ -1617,7 +1624,7 @@ def evaluate_configuration(
     judge_isolation_unproven: bool = False,
     team_seats: Mapping[str, Mapping[str, Any]] | None = None,
     team_operator: TeamClasses | None = None,
-    is_package_launcher: bool = False,
+    package_grading: PackageGrading | None = None,
 ) -> tuple[dict[str, object], str] | UnrecordedReason:
     """Return comparable configuration identity, else the check that stopped it. A
     routed run passes what its job froze; a regrade names its agent job's route."""
@@ -1639,7 +1646,9 @@ def evaluate_configuration(
         harness_version = bare_version(harness_version)
     hosted = harness == TEAM_HARNESS
     is_team = team_seats is not None or is_team_trial_payload(trial_payload)
-    package = is_package_launcher and is_team
+    package = package_grading is not None and is_team
+    if package and package_grading == "in_place":
+        return UnrecordedReason.PACKAGE_GRADED_IN_PLACE
     model_info = agent_info.get("model_info")
     if not is_team and not isinstance(model_info, Mapping):
         return UnrecordedReason.NO_MODEL_INFO
