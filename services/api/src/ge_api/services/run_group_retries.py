@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
 from typing import Any, Literal, NamedTuple
@@ -86,6 +86,7 @@ from ge_api.services.jobs import (
     GRADING_OUTPUTS_UNAVAILABLE,
     RETAINED_AGENT_RESULT_MISSING,
     AdmitTaskVersion,
+    ImagePublishPlan,
     JobSubmissionRefused,
     ModelAdmission,
     _billed_gateway_judge,
@@ -94,6 +95,7 @@ from ge_api.services.jobs import (
     judge_key_secret_ref,
     no_task_refusal,
     own_key_retry_prices,
+    publish_admitted_images,
     regrade_root_trial,
     replacement_gradings,
     replacement_hold,
@@ -1304,6 +1306,7 @@ class GradingRegrade:
     may_spend_owner_keys: bool
     lane_refusal: Callable[[str], str | None]
     admit_version: AdmitTaskVersion | None = None
+    pending_publishes: dict[UUID, ImagePublishPlan] | None = None
 
 
 LineageCursor = tuple[int, int, int, int]
@@ -3244,6 +3247,7 @@ async def _trial_regrade_job(
             storage=regrade.storage,
             task_id=chosen.task_id if chosen is not None else own,
             admit_version=regrade.admit_version,
+            pending_publishes=regrade.pending_publishes,
             gateway_route_lifecycle=gateway_route_lifecycle,
             estimated_tokens_per_trial=regrade.estimated_tokens_per_trial,
             blended_usd_per_million_tokens=regrade.blended_usd_per_million_tokens,
@@ -3931,6 +3935,9 @@ async def retry_run_group_failures(
         regrade=regrade,
         job_ids=job_ids,
     )
+    publishes: dict[UUID, ImagePublishPlan] = {}
+    if regrade is not None:
+        regrade = replace(regrade, pending_publishes=publishes)
     async with session.begin_nested():
         result = await _retry_run_group_failures(
             session,
@@ -3968,6 +3975,15 @@ async def retry_run_group_failures(
                 await admit_launch(
                     session, user_id=submitted_by, organization_id=organization_id
                 )
+            # A per-source savepoint may have discarded a previously planned job.
+            try:
+                await publish_admitted_images(
+                    publishes[key]
+                    for key in result.replacement_job_ids
+                    if key in publishes
+                )
+            except JobSubmissionRefused as exc:
+                raise RunGroupRefused(str(exc)) from exc
     return result
 
 

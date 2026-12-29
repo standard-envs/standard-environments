@@ -15,7 +15,7 @@ import time
 import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 from itertools import chain
 from typing import Any, Protocol
@@ -34,6 +34,7 @@ from ge_api.services.image_bindings import (
 from ge_api.services.jobs import (
     AdmitTaskVersion,
     DraftRunSubject,
+    ImagePublishPlan,
     JobSubmissionRefused,
     image_publish_hold,
 )
@@ -246,10 +247,47 @@ ImagePublishStarter = Callable[[str], Awaitable[tuple[str, str | None] | None]]
 ImageLiveness = Callable[[set[str]], Awaitable[set[str]]]
 
 
+@dataclass(frozen=True, slots=True)
+class DeferredPublisher:
+    """Plan the hold during sandbox resolution and contact Temporal after admission."""
+
+    publisher: ImagePublishStarter
+
+    def hold(
+        self, dataset: str, environment: str, kwargs: dict[str, Any], refusal: str
+    ) -> ImagePublishPending:
+        """Keep the diagnostic for a publish that cannot start after admission."""
+        from ge_api.services.temporal_control import images_workflow_id
+
+        async def start() -> str:
+            """Start or join the dataset's publish and return its workflow ID."""
+            started, failure = await _start_publish(dataset, self.publisher)
+            if started is None:
+                why = f" (auto-publish unavailable: {failure})" if failure else ""
+                raise JobSubmissionRefused(refusal + why)
+            return started[0]
+
+        workflow_id = images_workflow_id(dataset)
+        return ImagePublishPending(
+            dataset=dataset,
+            workflow_id=workflow_id,
+            run_id=None,
+            environment_kwargs=kwargs,
+            environment=environment,
+            plan=ImagePublishPlan(workflow_id, start),
+        )
+
+
+def defer_publish(publisher: ImagePublishStarter | None) -> DeferredPublisher | None:
+    """Keep publication disabled when the launch has no publisher."""
+    return DeferredPublisher(publisher) if publisher is not None else None
+
+
+type Publisher = ImagePublishStarter | DeferredPublisher | None
+
+
 class ImagePublishPending(JobSubmissionRefused):
-    """Raised instead of a plain refusal when the *only* reason is local-only
-    images and the publish workflow just started (422): the caller should hold
-    the job rather than fail the submission outright."""
+    """A sandbox waiting for its dataset's image workflow, planned or started."""
 
     def __init__(
         self,
@@ -259,6 +297,7 @@ class ImagePublishPending(JobSubmissionRefused):
         run_id: str | None,
         environment_kwargs: dict[str, Any],
         environment: str = RunnerEnvironment.GCPBATCH.value,
+        plan: ImagePublishPlan | None = None,
     ) -> None:
         """*environment* is the lane the held job is created on."""
         super().__init__(f"waiting for image publish {workflow_id}")
@@ -266,6 +305,7 @@ class ImagePublishPending(JobSubmissionRefused):
         self.dataset = dataset
         self.workflow_id = workflow_id
         self.run_id = run_id
+        self.plan = plan
         self.environment_kwargs = environment_kwargs
 
 
@@ -518,7 +558,7 @@ async def resolve_sandbox(
     storage: ObjectStorage,
     task: StoredRunSubject,
     session: AsyncSession | None = None,
-    image_publisher: ImagePublishStarter | None = None,
+    image_publisher: Publisher = None,
     image_liveness: ImageLiveness | None = None,
     gateway: str | None = None,
     start_sh: bool = False,
@@ -565,8 +605,8 @@ def version_admission(
 
     async def admit(
         task: Task, selection: dict[str, Any]
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """*task*'s sandbox kwargs on *selection*, and any publish hold it starts."""
+    ) -> tuple[dict[str, Any], dict[str, Any] | ImagePublishPlan]:
+        """Return the sandbox and leave publication to the checked regrade."""
         # Review (a gke source fails this validation) stands: run groups launch only on
         # registered lanes, and production holds no gke job (read-only, 2026-11-27), so
         # no slot or trial a regrade admits names a lane `SandboxSelection` refuses.
@@ -579,11 +619,13 @@ def version_admission(
                 session=session,
                 # Any user's regrade may start a publish, as any retry may: a publish
                 # only records an org's images or builds them from its catalog.
-                image_publisher=image_publisher,
+                image_publisher=defer_publish(image_publisher),
                 image_liveness=image_liveness,
             )
         except ImagePublishPending as exc:
-            return exc.environment_kwargs, image_publish_hold(exc.workflow_id)
+            return exc.environment_kwargs, exc.plan or image_publish_hold(
+                exc.workflow_id
+            )
         return kwargs, {}
 
     return admit
@@ -596,7 +638,7 @@ async def _resolve_sandbox(
     storage: ObjectStorage,
     task: StoredRunSubject,
     session: AsyncSession | None,
-    image_publisher: ImagePublishStarter | None,
+    image_publisher: Publisher,
     image_liveness: ImageLiveness | None,
     gateway: str | None,
     start_sh: bool,
@@ -786,6 +828,12 @@ async def _resolve_sandbox(
                 # A clean `reasons` here means images are the *only* refusal
                 # (422): hold the job for the publish instead of failing it.
                 only_images_refused = not reasons
+                if isinstance(image_publisher, DeferredPublisher):
+                    if only_images_refused:
+                        raise await _batch_hold(
+                            image_publisher, task.org, dict(kwargs), unmapped
+                        )
+                    image_publisher = None
                 unmapped_reasons, started = await _unmapped_reasons(
                     unmapped, task.org, image_publisher
                 )
@@ -1269,7 +1317,7 @@ async def _resolve_docker_group(
     settings: Settings,
     session: AsyncSession,
     storage: ObjectStorage | None,
-    image_publisher: ImagePublishStarter | None,
+    image_publisher: Publisher,
     trusted_ids: set[UUID],
 ) -> list[tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending]:
     """Validate and freeze the group before starting any image publication."""
@@ -1326,7 +1374,7 @@ async def _resolve_docker_group(
         else:
             group_budget.charge(0, docker_frozen_new_references(found, frozen))
             docker.append((RunnerEnvironment.DOCKER.value, frozen))
-    # Every task resolved without another refusal: only now start the publishes.
+    # Every task resolved without another refusal, so collect the publish holds.
     held: list[
         tuple[str, dict[str, Any]] | ImagePublishPending | SandboxPreflightPending
     ] = []
@@ -1344,7 +1392,7 @@ async def resolve_run_group_sandboxes(
     settings: Settings,
     tasks: list[StoredRunSubject],
     session: AsyncSession,
-    image_publisher: ImagePublishStarter | None = None,
+    image_publisher: Publisher = None,
     image_liveness: ImageLiveness | None = None,
     gateway: str | None = None,
     storage: ObjectStorage | None = None,
@@ -1553,6 +1601,16 @@ async def resolve_run_group_sandboxes(
         if unmapped:
             # Every other per-task and group-wide reason already raised above,
             # so this task's only refusal is local-only images (422).
+            if isinstance(image_publisher, DeferredPublisher):
+                resolved.append(
+                    await _batch_hold(
+                        image_publisher,
+                        task.org,
+                        {**kwargs, **task_extras(task)},
+                        unmapped,
+                    )
+                )
+                continue
             unmapped_reasons, started = await _unmapped_reasons(
                 unmapped, task.org, image_publisher
             )
@@ -1686,10 +1744,9 @@ def _refuse_standalone_draft(task: StoredRunSubject, refusal: UnrecordedImages) 
 
 
 async def _docker_or_hold(
-    publisher: ImagePublishStarter | None, task: StoredRunSubject, **kwargs: Any
+    publisher: Publisher, task: StoredRunSubject, **kwargs: Any
 ) -> dict[str, Any]:
-    """`_docker_frozen_images`, or `ImagePublishPending` once a publish is started
-    for images that have no recorded digest."""
+    """Freeze Docker images or request a publish for missing digests."""
     try:
         return await _docker_frozen_images(task, **kwargs)
     except UnrecordedImages as refusal:
@@ -1700,10 +1757,16 @@ async def _docker_or_hold(
 async def _hold_on_publish(
     task: StoredRunSubject,
     refusal: UnrecordedImages,
-    publisher: ImagePublishStarter | None,
+    publisher: Publisher,
 ) -> ImagePublishPending:
-    """Start *task*'s dataset publish and hold on it, or raise *refusal*, naming why a
-    start failed, when there is no publisher or it cannot start."""
+    """Plan or start the Docker publish, raising the original refusal if disabled."""
+    if isinstance(publisher, DeferredPublisher):
+        return publisher.hold(
+            task.org,
+            RunnerEnvironment.DOCKER.value,
+            refusal.environment_kwargs,
+            str(refusal),
+        )
     started, failure = await _start_publish(task.org, publisher)
     if started is None:
         if failure:
@@ -1737,6 +1800,19 @@ def local_only_image_reason(ref: str) -> str:
     return (
         f"image {ref!r} is local-only with no pushed registry digest; a Batch VM "
         "cannot pull it"
+    )
+
+
+async def _batch_hold(
+    publisher: DeferredPublisher,
+    dataset: str,
+    kwargs: dict[str, Any],
+    unmapped: list[str],
+) -> ImagePublishPending:
+    """Plan the Batch publish with the same advice as an unavailable publisher."""
+    reasons, _ = await _unmapped_reasons(unmapped, dataset, None)
+    return publisher.hold(
+        dataset, GCPBATCH, kwargs, "gcpbatch refused at submit: " + "; ".join(reasons)
     )
 
 

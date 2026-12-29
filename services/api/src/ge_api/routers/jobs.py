@@ -109,6 +109,7 @@ from ge_api.services.run_outputs import (
 from ge_api.services.runs import viewer_owns
 from ge_api.services.sandbox import (
     ImagePublishPending,
+    defer_publish,
     gateway_when_reachable,
     resolve_sandbox,
 )
@@ -417,7 +418,7 @@ async def create_job(
                 *(body.seat_credential_ids if body.team_lineup else ()),
             ]
         )
-        # Refuse a pick before resolve_sandbox can start an image publish.
+        # Refuse a pick before resolving the sandbox.
         frozen_versions = await freeze_launch_versions(
             session,
             targets=target_harnesses(body),
@@ -434,15 +435,15 @@ async def create_job(
                 storage=services.storage,
                 task=subject,
                 session=session,
-                image_publisher=image_publisher if principal.is_admin else None,
+                image_publisher=defer_publish(image_publisher)
+                if principal.is_admin
+                else None,
                 image_liveness=image_liveness,
                 gateway=body.gateway,
                 start_sh=body.start_sh is not None,
             )
         except ImagePublishPending as exc:
-            # Hold the job on the publish it started instead of failing the
-            # submission outright (422); the worker resubmits it once the
-            # publish completes.
+            # Only a new job that passes its spend checks starts the publish.
             pending = exc
             environment = exc.environment
             environment_kwargs = exc.environment_kwargs
@@ -494,6 +495,7 @@ async def create_job(
                 ),
                 continuation,
                 credential_preflight,
+                image_publish_plan=pending.plan if pending else None,
             )
             return await _read(session, job, principal)
         job = await submit_task_job(
@@ -545,6 +547,7 @@ async def create_job(
             image_publish_workflow_id=(
                 pending.workflow_id if pending is not None else None
             ),
+            image_publish_plan=pending.plan if pending else None,
             may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
             task_continuation=continuation,
             compaction=body.compaction,

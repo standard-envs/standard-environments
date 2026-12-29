@@ -172,7 +172,13 @@ def _regrade(
         )
 
     return SimpleNamespace(
-        press=press, queued=constructor, admit=admit, select=select, task=task
+        press=press,
+        queued=constructor,
+        admit=admit,
+        select=select,
+        task=task,
+        session=session,
+        trial=trial,
     )
 
 
@@ -277,7 +283,9 @@ async def test_a_regrade_of_a_run_we_graded_keeps_the_images_it_ran_on(
 ):
     """On its own version and lane no such run is admitted again, a start.sh one whose
     grader was ours included."""
-    config = {"agents": [{"name": "codex"}]} | ({"start_sh": {}} if launcher else {})
+    config: dict = {"agents": [{"name": "codex"}]} | (
+        {"start_sh": {}} if launcher else {}
+    )
     regrade = _regrade(monkeypatch, _job(JOB, config, sandbox_graded_in_place=False))
 
     await regrade.press()
