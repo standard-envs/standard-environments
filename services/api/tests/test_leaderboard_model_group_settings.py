@@ -54,6 +54,10 @@ class Result:
         """Hold *rows*, read whole, iterated, or as the first one."""
         self._rows = list(rows) if isinstance(rows, (list, tuple)) else rows
 
+    def mappings(self) -> "Result":
+        """Member rows already use the selected column names."""
+        return self
+
     def all(self) -> list[object]:
         """Every row the statement selected."""
         return list(self._rows or ())
@@ -1292,8 +1296,8 @@ async def test_page_merges_every_scored_groups_original_configurations(
                 "config": {},
                 "original_config_digest": "d1",
                 "included": True,
-                "trial_id": str(FIRST),
-                "root_trial_id": str(SECOND),
+                "trial_id": SECOND,
+                "root_trial_id": FIRST,
             }
         ],
     )

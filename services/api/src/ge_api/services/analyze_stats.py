@@ -55,11 +55,14 @@ from ge_api.db.tables import (
     RunGroupTask,
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
+    StoredDatasetRoundRow,
     StoredDatasetRounds,
     Task,
     TaskRunReturn,
     Trial,
     TrialOutcome,
+    TrialReward,
+    TrialTeamMember,
 )
 from ge_api.db.tables.analyze_stats import ReaderPage, StoredBoard, StoredPage
 from ge_api.schemas import (
@@ -187,6 +190,12 @@ from ge_api.services.leaderboard_model_refresh import (
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
 )
+from ge_api.services.leaderboard_workflows import (
+    WORKFLOW_ENRICHED,
+    scored_step_candidate,
+)
+from ge_api.services.leaderboard_workflows import row_group as _row_group
+from ge_api.services.leaderboard_workflows import row_id as _row_id
 from ge_api.services.lock_order import lock_owners
 from ge_api.services.metric_registry import (
     MEDIAN_KEYS,
@@ -425,21 +434,6 @@ async def _compared_task_ids(
     chosen = selected_families(saved_definitions(stored), group, rows)
     kept = without_removed_members(group, chosen, members).task_ids
     return await normalize_public_task_ids(session, benchmark, kept, families=chosen)
-
-
-def _row_group(row: BenchmarkLeaderboardRow) -> UUID | None:
-    """The model group a Model groups row stands for; None for a Standard row."""
-    # Review finding (PR 1382, a model row could lose `model_group_id` and pass as
-    # Standard) does not hold: `LeaderboardModelRow` requires the field, and the
-    # builder also takes Standard rows, which have none, so this reads it where present.
-    return getattr(row, "model_group_id", None)
-
-
-def _row_id(row: BenchmarkLeaderboardRow) -> str:
-    """A row's board identity: its model group, since two groups of one model share a
-    configuration id, else its configuration."""
-    group = _row_group(row)
-    return row.configuration_id if group is None else f"group:{group.hex}"
 
 
 def _admitted(
@@ -1497,6 +1491,7 @@ async def _keep_page(
         row.page = json.loads(page.model_dump_json(exclude={"board_computed_at"}))
         row.page["evidence_board_id"] = str(row.board_id)
         row.page[SAVED_ORDER] = True
+        row.page[WORKFLOW_ENRICHED] = True
         # `task_keys` is never dumped (no response carries it); the row keeps it here.
         if group:
             row.page["task_keys"] = page.task_keys
@@ -2696,6 +2691,11 @@ async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) 
                             AnalyzeBoardPart.board_id == StoredDatasetRounds.board_id,
                             AnalyzeBoardPart.part == WORKFLOWS,
                         ),
+                        sa.exists().where(
+                            StoredDatasetRoundRow.dataset_id
+                            == StoredDatasetRounds.dataset_id,
+                            StoredDatasetRoundRow.payload[WORKFLOW_ENRICHED].is_(None),
+                        ),
                         StoredDatasetRounds.published.is_(False),
                     ),
                     ~sa.exists().where(
@@ -2830,21 +2830,22 @@ PAGE_ROW_FIELDS = ("unfinished", "usage.retried_attempts", "competitor_kind")
 
 
 def _missing_row_fields(table: str, key: str, page: str) -> str:
-    """Rows of *table* whose *page* holds a leaderboard row without a field
-    `PAGE_ROW_FIELDS` names."""
+    """Find older row formats and pages built before enrichment, even empty ones."""
     absent = " || ".join(f"!(exists(@.{field}))" for field in PAGE_ROW_FIELDS)
     found = " OR ".join(
         f"jsonb_path_exists(s.{page}, '{path}[*] ? ({absent})')"
         for path in ("$.items", "$.incomplete")
     )
-    return f"SELECT s.{key} AS id FROM {table} s WHERE {found}"
+    return (
+        f"SELECT s.{key} AS id FROM {table} s WHERE jsonb_typeof(s.{page}) = 'object' "
+        f"AND (s.{page} -> '{WORKFLOW_ENRICHED}' IS NULL OR {found})"
+    )
 
 
 async def mark_pages_missing_row_fields(
     sessions: async_sessionmaker[AsyncSession],
 ) -> int:
-    """Mark each board, a model setup's too, whose stored rows lack a field
-    `PAGE_ROW_FIELDS` names; the score worker's start runs it. Returns how many."""
+    """Mark stored pages with missing row fields or no enrichment marker at startup."""
     # Read-only on production (2026-11-02): 14 boards of 8 benchmarks and 1 model page,
     # 0.06 s; a rebuilt page has every field, so each is marked once.
     return await _mark_pages(sessions, _missing_row_fields, "row field")
@@ -3979,9 +3980,18 @@ def reader_page_stamp(benchmark_id: UUID, settings_id: UUID) -> sa.Select[Any]:
     )
 
 
+def enriched_reader_page(table: type[StoredPage]) -> sa.ColumnElement[bool]:
+    """Keep blank reader partitions and pages built with workflow enrichment."""
+    return sa.or_(
+        table.page.is_(None),
+        sa.func.jsonb_typeof(table.page) == "null",
+        table.page[WORKFLOW_ENRICHED].is_not(None),
+    )
+
+
 def unbuilt_reader_pages() -> sa.Select[tuple[UUID]]:
-    """Every benchmark with a readers' answer and an owner's setup page whose
-    readers' row is absent or stamped on another answer or owner build."""
+    """Find owner setup pages with an ordinary audience and a missing or stale
+    reader copy, including copies built before workflow enrichment."""
     # Review finding (ask only fresh answers) shown invalid: a pass started here while
     # the answer is not fresh builds nothing and changes no page, at most once per
     # process start, which is the start pass recovery CLAUDE.md Code rule 11 allows.
@@ -4005,6 +4015,7 @@ def unbuilt_reader_pages() -> sa.Select[tuple[UUID]]:
                     reader.reader_generation == manifest.generation,
                     reader.base_generation == manifest.base_generation,
                     reader.owner_computed_at == owner.computed_at,
+                    enriched_reader_page(reader),
                 )
                 .correlate(owner, manifest),
             ),
@@ -4041,7 +4052,8 @@ async def store_reader_model_pages(
             kept = (
                 await read.execute(
                     sa.select(*built_on).where(
-                        AnalyzeReaderModelStats.settings_id == settings_id
+                        AnalyzeReaderModelStats.settings_id == settings_id,
+                        enriched_reader_page(AnalyzeReaderModelStats),
                     )
                 )
             ).first()
@@ -4555,15 +4567,27 @@ async def _dataset_header_boards(
 async def _settled_headers(
     session: AsyncSession, dataset_ids: Collection[UUID], trials: Collection[UUID]
 ) -> set[UUID]:
-    """The published rounds headers of these datasets that store all of *trials*; not a
-    marked one, over which a pass still running may store what it read before them."""
+    """Skip unmarked, published plain rounds covering these trials when the reread
+    has no root members or candidate step scores."""
     header = StoredDatasetRounds
     marked = sa.exists().where(
         AnalyzeBoardPart.board_id == header.board_id, AnalyzeBoardPart.part == MARK
     )
-    workflows = sa.exists().where(
-        AnalyzeBoardPart.board_id == header.board_id, AnalyzeBoardPart.part == WORKFLOWS
+    # A prior team or step may have lost its last member or score on this reread.
+    content = AnalyzeBoardPart.content
+    plain = sa.exists().where(
+        AnalyzeBoardPart.board_id == header.board_id,
+        AnalyzeBoardPart.part == WORKFLOWS,
+        content["counts"]["team"].as_integer() == 0,
+        content["counts"]["unresolved"].as_integer() == 0,
+        sa.func.jsonb_array_length(content["steps"]) == 0,
     )
+    grades = sa.any_(uuid_array(trials))
+    members = sa.exists().where(
+        TrialTeamMember.trial_id == TrialOutcome.root_trial_id,
+        TrialOutcome.trial_id == grades,
+    )
+    steps = sa.exists().where(TrialReward.trial_id == grades, scored_step_candidate())
     found = await session.scalars(
         sa.select(header.board_id).where(
             header.dataset_id == sa.any_(uuid_array(dataset_ids)),
@@ -4571,7 +4595,9 @@ async def _settled_headers(
             header.public_rows,
             header.trial_ids.contains(uuid_array(trials)),
             ~marked,
-            workflows,
+            plain,
+            ~members,
+            ~steps,
         )
     )
     return set(found)

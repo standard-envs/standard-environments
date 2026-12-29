@@ -1157,3 +1157,342 @@ async def test_round_gap_keeps_the_matched_competitor(
         assert progress["team"]["seats"][0]["name"] == "lead"
     else:
         assert "team" not in progress
+
+
+def _team_attempts(versions: list[Task], pool: str, rounds: int = 1) -> Any:
+    """Use the same frozen plan for each attempt, with grades on distinct trials."""
+    from ge_api.services.evaluation_config import team_lineup
+
+    lineup = team_lineup({"lead": {"cli": "codex", "model": "m", "reasoning": "high"}})
+    assert lineup is not None
+    seats, digest = lineup
+    entry = scored(digest, pool, versions, rounds)
+    for sample in entry.samples:
+        sample["trial_id"] = uuid4()
+        sample["original_config_digest"] = digest
+        sample["config"].update(
+            harness="team-harness",
+            model_provider="team-harness",
+            agent_options={"lineup_digest": digest, "seats": seats},
+        )
+    return entry
+
+
+def _lead(
+    sample: dict[str, Any], role: str, effort: str = "high", model: str = "m"
+) -> dict[str, Any]:
+    """The lead agent on the root of a graded attempt."""
+    return dict(
+        trial_id=sample["root_trial_id"],
+        role=role,
+        labels={"color": "blue", "job": role, "prompt": "private"},
+        seat_name="lead",
+        planned_cli="codex",
+        planned_model=model,
+        planned_reasoning="high",
+        observed_cli="codex",
+        observed_model=model,
+        observed_reasoning=effort,
+        observed_version="1",
+    )
+
+
+class _WorkflowReads(Reads):
+    """Limit member and reward facts to the trial IDs requested by the scorer."""
+
+    def __init__(
+        self,
+        seats: list[dict[str, Any]],
+        rewards: list[tuple[Any, ...]],
+        **kwargs: Any,
+    ) -> None:
+        """Keep roots and grades separate, including unselected attempts."""
+        super().__init__(**kwargs)
+        self.seats = seats
+        self.rewards = rewards
+
+    async def execute(self, statement: Any, *args: object) -> Any:
+        """Project the two enrichment reads from their respective trials."""
+        from custom_benchmarks_unit_support import Result
+        from selected_reads_support import asked
+
+        columns, _ = asked(statement)
+        if "seat_name" in columns or "step_results" in columns:
+            ids = {
+                key
+                for value in bound(statement)
+                if isinstance(value, list)
+                for key in value
+            }
+            if "seat_name" in columns:
+                return Result(seat for seat in self.seats if seat["trial_id"] in ids)
+            return Result(row for row in self.rewards if row[0] in ids)
+        return await super().execute(statement, *args)
+
+
+async def _workflow_page(
+    seams: SimpleNamespace,
+    versions: list[Task],
+    entry: Any,
+    seats: list[dict[str, Any]],
+    rewards: list[tuple[Any, ...]] | None = None,
+) -> BenchmarkLeaderboardPage:
+    """Score one comparison from the given attempt, root and grade facts."""
+    held = board()
+    run, slots = launched(held, versions)
+    for sample in entry.samples:
+        sample["round_pool"] = str(run.group_id)
+    seams.scored = {"team": entry}
+    session: Any = _WorkflowReads(
+        seats,
+        rewards or [],
+        answers={
+            MEMBERS: [[member(held, i, t) for i, t in enumerate(versions)]],
+            RUNS: [[(run,)]],
+            SLOTS: [slots],
+            ("tags", "runtime_has_explicit_steps"): [
+                [(t.tags or [], t.runtime_has_explicit_steps) for t in versions]
+            ],
+        },
+    )
+    return await lb.benchmark_leaderboard(
+        session, held, OWNER, revision=None, limit=1, offset=0, include_usage=False
+    )
+
+
+@pytest.mark.parametrize("frozen", [True, False])
+async def test_enrichment_rejects_incompatible_root_plans(
+    seams: SimpleNamespace,
+    frozen: bool,
+) -> None:
+    """Two different lead models cannot form one team by sharing a seat name."""
+    versions = [task("first"), task("second")]
+    entry = _team_attempts(versions, str(uuid4()))
+    a, b = entry.samples
+    if not frozen:
+        for sample in (a, b):
+            sample["config"]["agent_options"] = {}
+    page = await _workflow_page(
+        seams, versions, entry, [_lead(a, "writer"), _lead(b, "writer", model="other")]
+    )
+    [row] = page.items
+    assert (row.competitor_kind, row.team) == ("unresolved", None)
+    assert page.workflows and page.workflows.counts["unresolved"] == 1
+
+
+async def test_enrichment_agrees_across_root_orders(seams: SimpleNamespace) -> None:
+    """An effort change on either root survives, a disputed role and label do not."""
+    versions = [task("first"), task("second")]
+    entry = _team_attempts(versions, str(uuid4()))
+    a, b = entry.samples
+    seats = [_lead(a, "writer"), _lead(b, "reviewer", "low")]
+    for order in (seats, seats[::-1]):
+        page = await _workflow_page(seams, versions, entry, order)
+        [row] = page.items
+        assert row.team is not None
+        [seat] = row.team.seats
+        assert seat.effective_reasoning == "Mixed (high, low)"
+        assert seat.drifted and seat.reasoning == "high"
+        assert seat.role is None and seat.labels == {"color": "blue"}
+        assert page.workflows and page.workflows.label_keys == ["color"]
+        assert page.workflows.roles == []
+
+
+async def test_enrichment_uses_the_frozen_plan_for_an_unobserved_root(
+    seams: SimpleNamespace,
+) -> None:
+    """Missing agents contribute their plan, without endorsing another root's labels."""
+    versions = [task("first"), task("second")]
+    entry = _team_attempts(versions, str(uuid4()))
+    page = await _workflow_page(seams, versions, entry, [])
+    assert page.items[0].team is not None
+    assert page.items[0].team.seats[0].effective_reasoning == "high"
+    observed = _lead(entry.samples[0], "writer", "low")
+    page = await _workflow_page(seams, versions, entry, [observed])
+    assert page.items[0].team is not None
+    [seat] = page.items[0].team.seats
+    assert seat.effective_reasoning == "Mixed (high, low)" and seat.drifted
+    assert seat.role is None and seat.labels == {}
+
+
+async def test_enrichment_averages_one_reward_per_counted_step(
+    seams: SimpleNamespace,
+) -> None:
+    """Pick each step's preferred scored dimension before averaging across grades."""
+    versions = [task("first"), task("second")]
+    entry = scored("m", str(uuid4()), versions, 1)
+    rows = []
+    for sample, value in zip(entry.samples, (0.25, 0.75), strict=True):
+        steps = [
+            {
+                "step_name": "review",
+                "verifier_result": {"rewards": {"reward": value, "extra": 1}},
+            },
+            {
+                "step_name": "review",
+                "verifier_result": {"rewards": {"quality/score": 0.125}},
+            },
+        ]
+        rewards = {
+            "review[1]/reward": value,
+            "review[1]/extra": 1,
+            "review[2]/quality/score": 0.125,
+            "review[2]/reward": 0.75,
+        }
+        rows.append((sample["trial_id"], steps, rewards))
+    page = await _workflow_page(seams, versions, entry, [], rows)
+    assert page.items[0].step_scores == {"review[1]": 0.5, "review[2]": 0.125}
+
+
+async def test_enrichment_requires_counted_step_provenance(
+    seams: SimpleNamespace,
+) -> None:
+    """A slash on a root and a step on an excluded grade both stay out."""
+    single, multi = task("one"), task("two", runtime_has_explicit_steps=True)
+    entry = scored("m", str(uuid4()), [single, multi], 1)
+    first, replacement = entry.samples
+    replacement["trial_id"] = uuid4()
+    excluded = attempt("m", str(uuid4()), multi) | {
+        "included": False,
+        "sample_round": 2,
+    }
+    entry.samples.append(excluded)
+    steps = [{"step_name": "verify", "verifier_result": {"rewards": {"reward": 0.25}}}]
+    rewards = [
+        (first["trial_id"], [], {"quality/score": 1.0}),
+        (replacement["trial_id"], steps, {"verify/reward": 0.25, "verify/bonus": 1.0}),
+        (excluded["trial_id"], steps, {"verify/reward": 0.75}),
+    ]
+    plain = scored("m", str(uuid4()), [single], 1)
+    plain.samples[0] = first
+    page = await _workflow_page(seams, [single], plain, [], rewards)
+    assert page.items[0].step_scores is None
+    assert page.workflows and page.workflows.modes == ["single"]
+    page = await _workflow_page(seams, [single, multi], entry, [], rewards)
+    assert page.items[0].step_scores == {"verify": 0.25}
+    assert page.workflows and page.workflows.steps == ["verify"]
+    assert page.workflows.modes == ["single", "multi_step"]
+
+
+async def test_enrichment_matches_stored_and_live_model_groups(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An off-page incomplete group keeps its own role despite a shared config ID."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.db.tables import AnalyzeDatasetModelStats, LeaderboardModelSettings
+    from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
+    from ge_api.services import analyze_stats
+    from ge_api.services import leaderboard_model_groups as models
+
+    tasks = [task(name, tags=["team-harness"]) for name in ("one", "two")]
+    owner = models.ModelGroupOwner(uuid4(), None, kind="public")
+    entries = [
+        _team_attempts(tasks, str(owner.owner_id)),
+        _team_attempts(tasks[:1], str(owner.owner_id), rounds=0),
+    ]
+    groups, seats = [], []
+    for n, (role, entry) in enumerate(
+        zip(("writer", "reviewer"), entries, strict=True), 1
+    ):
+        for sample in entry.samples:
+            sample["config"]["harness_version"] = str(n)
+            seats.append(_lead(sample, role))
+        groups.append(
+            LeaderboardModelGroupDefinition(
+                group_id=uuid4(),
+                name=role,
+                model_provider="team-harness",
+                model_name=entry.samples[0]["config"]["model_name"],
+                reasoning_effort="high",
+                task_version_from=1,
+                task_version_to=1,
+                harness_versions={"team-harness": [str(n)]},
+            )
+        )
+    settings = LeaderboardModelSettings(
+        id=uuid4(),
+        dataset_id=owner.owner_id,
+        kind="public",
+        computed_at=EARLIER,
+        definition={"task_ids": [str(t.task_id) for t in tasks]},
+    )
+    evidence = stored_evidence(LeaderboardTaskTotals.__table__)
+    context = models.ModelGroupContext(owner, evidence, tasks, settings, groups)
+    scores = {str(g.group_id): e for g, e in zip(groups, entries, strict=True)}
+    monkeypatch.setattr(models, "score_samples", AsyncMock(return_value=scores))
+    monkeypatch.setattr(models, "_stored_model_page", AsyncMock(return_value=None))
+    monkeypatch.setattr(models, "_read_evidence", AsyncMock(return_value=evidence))
+    for service in (models, analyze_stats):
+        monkeypatch.setattr(
+            service, "scores_state", AsyncMock(return_value=(False, False))
+        )
+    monkeypatch.setattr(analyze_stats, "marks_of", AsyncMock(return_value={}))
+    monkeypatch.setattr(analyze_stats, "store_evidence", AsyncMock())
+    session: Any = _WorkflowReads(seats, [], answers={})
+    live = await models.model_group_page(session, context, limit=1, include_usage=False)
+    full = await models.model_group_page(
+        session, context, use_prepared=False, include_usage=False
+    )
+    stored = AnalyzeDatasetModelStats(settings_id=settings.id, board_id=uuid4())
+    await analyze_stats._keep_page(
+        session,
+        stored,
+        full,
+        (owner.owner_id, settings.id, ""),
+        [],
+        [],
+        [],
+        [t.task_id for t in tasks],
+    )
+    assert stored.page is not None
+    assert len(live.items) == 1 and len(stored.page["items"]) == 2
+    assert live.items[0].configuration_id == live.incomplete[0].configuration_id
+    assert live.workflows and live.workflows.roles == ["reviewer", "writer"]
+    assert live.workflows.counts["team"] == 2
+    assert stored.page["workflows"] == live.workflows.model_dump(mode="json")
+    for row, raw, role in zip(
+        [live.items[0], live.incomplete[0]],
+        stored.page["items"],
+        ("writer", "reviewer"),
+        strict=True,
+    ):
+        assert row.team and row.team.seats[0].role == role
+        assert raw["team"] == row.team.model_dump(mode="json")
+        assert raw["team"]["seats"][0]["labels"] == {"color": "blue", "job": role}
+
+
+async def test_enrichment_keeps_an_empty_legacy_selection(
+    seams: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The startup rewrite marks an empty page current without adding task modes."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.db.tables import AnalyzeGroupStats
+    from ge_api.services import analyze_stats
+
+    held = board(leaderboard_task_ids=[uuid4()])
+    hidden = task("unselected", tags=["team-harness"])
+    session = Reads({MEMBERS: [[member(held, 0, hidden)]]})
+    page = await lb.benchmark_leaderboard(
+        session, held, OWNER, revision=None, limit=10, offset=0, include_usage=False
+    )
+    assert page.task_keys == []
+    assert page.workflows and page.workflows.modes == []
+    saved = AnalyzeGroupStats(
+        benchmark_id=held.benchmark_id, group_id=LEGACY_GROUP_ID, partition_id=""
+    )
+    monkeypatch.setattr(
+        analyze_stats, "scores_state", AsyncMock(return_value=(False, False))
+    )
+    monkeypatch.setattr(analyze_stats, "marks_of", AsyncMock(return_value={}))
+    monkeypatch.setattr(analyze_stats, "store_evidence", AsyncMock())
+    await analyze_stats._keep_page(
+        session, saved, page, (held.benchmark_id, LEGACY_GROUP_ID, ""), [], [], [], []
+    )
+    assert saved.page is not None
+    assert saved.page["task_keys"] == [] and saved.page["workflow_enriched"] is True
+    assert saved.page["workflows"]["modes"] == []
+    query = analyze_stats._missing_row_fields("boards", "board_id", "page")
+    assert "s.page -> 'workflow_enriched' IS NULL" in query

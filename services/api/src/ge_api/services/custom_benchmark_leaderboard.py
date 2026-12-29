@@ -57,8 +57,8 @@ from ge_api.services.leaderboard_sources import (
     task_sources,
 )
 from ge_api.services.leaderboard_workflows import (
-    live_workflows,
     load_task_workflow_flags,
+    scored_workflows,
 )
 from ge_api.services.run_groups import (
     custom_benchmark_membership_digest,
@@ -527,11 +527,12 @@ async def benchmark_leaderboard(
     progress = incomplete_rows(rows)
     task_ids = [UUID(label) for label in members]
     flags = await load_task_workflow_flags(session, benchmark, principal, task_ids)
-    workflows = live_workflows(flags, [*ranked, *progress])
+    roots = sample_roots(scored)
+    workflows = await scored_workflows(session, flags, [*ranked, *progress], roots)
     page = await order_page(
         session,
         ranked,
-        sample_roots(scored),
+        roots,
         sort,
         offset=offset,
         limit=limit,

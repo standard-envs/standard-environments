@@ -85,6 +85,10 @@ class _Result:
         """Remember the rows this statement's shape selected."""
         self._rows = rows
 
+    def mappings(self) -> "_Result":
+        """Member rows already use the selected column names."""
+        return self
+
     def all(self) -> list[object]:
         """Every row, as SQLAlchemy's result does."""
         return list(self._rows)
@@ -105,6 +109,10 @@ def _keys(statement: Any) -> list[str | None]:
 def _kind(statement: Any) -> str:
     """Which read this statement is, from the columns it selects."""
     keys = _keys(statement)
+    if "seat_name" in keys:
+        return "seats"
+    if "step_results" in keys:
+        return "steps"
     if "config_key" in keys:
         return "configs"
     if "partition_id" in keys:
@@ -260,6 +268,8 @@ def _session(answers: dict[str, list[object]] | None = None) -> AsyncSession:
         "members": BENCH,
         "visible": BENCH,
         "chosen": TASK,
+        "seats": ROOT,
+        "steps": TRIAL,
         "definitions": BENCH,
     }
 
@@ -615,6 +625,8 @@ async def test_group_page_scores_the_chosen_partition(monkeypatch: object) -> No
 
     monkeypatch.setattr(subject, "score_samples", watch)  # type: ignore[attr-defined]
     answers = _answers(EARLY)
+    steps = [{"step_name": "review", "verifier_result": {"rewards": {"reward": 0.5}}}]
+    answers["steps"] = [(TRIAL, steps, {"review/reward": 0.5})]
     answers["partitions"] = [
         (LATER, [str(EXTRA)], 3, 7),
         (EARLY, [str(RUN)], 1, 4),
@@ -642,6 +654,8 @@ async def test_group_page_scores_the_chosen_partition(monkeypatch: object) -> No
     assert EARLY not in bound
     assert by_id[LATER].label == "Later revision"
     assert page.exclusions["Runs without eligible graded attempts"] == 1
+    assert page.items[0].step_scores == {"review": 0.5}
+    assert page.workflows and page.workflows.steps == ["review"]
     assert page.items[0].configuration_id == PROJECTED
     assert page.items[0].configuration.harness == "Mixed (harbor, terminus)"
     assert page.items[0].configuration.agent_options["top_p"] == "Mixed"

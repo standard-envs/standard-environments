@@ -920,13 +920,24 @@ async def test_header_backfill_finds_rows_that_predate_the_facet_part(
 
     from ge_api.db.tables import AnalyzeBoardPart
 
-    legacy, marked, current = [_header(uuid4()) for _ in range(3)]
-    for header in (legacy, marked, current):
+    legacy, marked, current, configured = [_header(uuid4()) for _ in range(4)]
+    for header in (legacy, marked, current, configured):
         header.public_rows = True
+    fresh = _stored_row(current.dataset_id)
+    fresh.payload["workflow_enriched"] = True
     stored = [
         legacy,
         marked,
         current,
+        fresh,
+        configured,
+        _stored_row(configured.dataset_id),
+        AnalyzeBoardPart(
+            board_id=configured.board_id,
+            part='["workflows"]',
+            digest="old",
+            content={"counts": {"team": 1}},
+        ),
         AnalyzeBoardPart(
             board_id=current.board_id,
             part='["workflows"]',
@@ -943,7 +954,7 @@ async def test_header_backfill_finds_rows_that_predate_the_facet_part(
 
     @asynccontextmanager
     async def sessions() -> Any:
-        """Apply the start pass selection to the three stored headers."""
+        """Apply the start pass selection to the stored headers."""
         session = MagicMock()
         session.execute = AsyncMock(
             side_effect=lambda stmt: _result(selected_rows(stmt, stored))
@@ -956,8 +967,11 @@ async def test_header_backfill_finds_rows_that_predate_the_facet_part(
     monkeypatch.setattr(analyze_stats, "mark_boards", AsyncMock())
     requested = MagicMock()
     monkeypatch.setattr(analyze_stats, "request_rebuilds", requested)
-    assert await analyze_stats._backfill_dataset_headers(sessions) == 1  # type: ignore[arg-type]
-    assert requested.call_args.args[1] == [("dataset", legacy.dataset_id)]
+    assert await analyze_stats._backfill_dataset_headers(sessions) == 2  # type: ignore[arg-type]
+    assert set(requested.call_args.args[1]) == {
+        ("dataset", legacy.dataset_id),
+        ("dataset", configured.dataset_id),
+    }
 
 
 async def test_regrade_preserves_both_access_dependencies() -> None:
@@ -972,9 +986,16 @@ async def test_regrade_preserves_both_access_dependencies() -> None:
         "complete": True,
         "missing_ordinals": None,
         "dependencies": [root, grade],
+        "counted": {str(grade): str(root)},
     }
     session = MagicMock(
-        execute=AsyncMock(return_value=_result([fetched], mappings=True))
+        execute=AsyncMock(
+            side_effect=[
+                _result([fetched], mappings=True),
+                _result([], mappings=True),
+                _result([]),
+            ]
+        )
     )
     built = await stored_dataset_rounds.dataset_rounds_for_store(session, dataset)
     assert set(built.trial_ids) == {root, grade}
@@ -990,6 +1011,7 @@ async def test_round_writer_labels_configured_lineups_before_publication(
     from ge_api.services.evaluation_config import team_lineup
 
     dataset = uuid4()
+    members = [uuid4(), uuid4()]
     rounds = []
     for i, version in enumerate(("1", "2")):
         lineup = team_lineup(
@@ -1018,19 +1040,28 @@ async def test_round_writer_labels_configured_lineups_before_publication(
             covered_tasks=2 - i,
             missing_ordinals=[1] if i else None,
         )
+        grades = [uuid4() for _ in range(source.covered_tasks)]
         rounds.append(
-            stored_dataset_rounds.StoredRound(
-                config_digest=digest,
-                round_pool=source.round_pool,
-                round_number=source.round_number,
-                complete=source.complete,
-                score=source.score,
-                completed_at=source.completed_at,
-                covered_tasks=source.covered_tasks,
-                payload=source.payload,
-                missing_ordinals=source.missing_ordinals,
-            )
+            {
+                **stored_dataset_rounds.stored_round(source),
+                "members": len(members),
+                "member_ids": members,
+                "member_ordinals": [1, 2],
+                "complete": source.complete,
+                "missing_ordinals": source.missing_ordinals,
+                "dependencies": grades,
+                "counted": {str(grade): str(grade) for grade in grades},
+            }
         )
+    reader = MagicMock(
+        execute=AsyncMock(
+            side_effect=[
+                _result(rounds, mappings=True),
+                _result([], mappings=True),
+                _result([]),
+            ]
+        )
+    )
     writer = MagicMock(
         execute=AsyncMock(return_value=_result([])),
         scalar=AsyncMock(return_value=uuid4()),
@@ -1043,9 +1074,7 @@ async def test_round_writer_labels_configured_lineups_before_publication(
     )
     parts = AsyncMock()
     monkeypatch.setattr(stored_dataset_rounds, "_write_parts", parts)
-    built = stored_dataset_rounds.StoredDatasetBuild(
-        [uuid4(), uuid4()], [], rounds, complete_round_count=1
-    )
+    built = await stored_dataset_rounds.dataset_rounds_for_store(reader, dataset)
     await stored_dataset_rounds._replace_rows(writer, dataset, built)
     [written] = [
         call.args[1] for call in writer.execute.await_args_list if len(call.args) == 2
@@ -1106,8 +1135,11 @@ async def test_round_labels_include_off_page_peers(
         {
             "config_digest": None,
             "progress_config_digest": None,
-            "peer_digest": digest,
+            "peer_config_digest": digest,
             "peer_config": config,
+            "peer_round_pool": "community",
+            "peer_round_number": 1,
+            "peer_counted": {str(uuid4()): str(uuid4())},
         }
         for digest, config in configs.items()
     ]
@@ -1135,6 +1167,9 @@ async def test_round_labels_include_off_page_peers(
             live_service, "observed_efforts", AsyncMock(return_value={})
         )
         projected = stored_dataset_rounds.stored_round(chosen)
+        projected["counted"] = next(
+            peer["peer_counted"] for peer in peers if peer["peer_config_digest"] == key
+        )
         projected["contributors"][0]["display_name"] = "Alice"
         prefix = "progress_" if progress else ""
         row = {
@@ -1153,6 +1188,8 @@ async def test_round_labels_include_off_page_peers(
                 side_effect=[
                     _result([(uuid4(), True) for _ in range(4)]),
                     _result([*peers, row], mappings=True),
+                    _result([], mappings=True),
+                    _result([]),
                 ]
             )
         )
@@ -1219,3 +1256,119 @@ async def test_rebuild_writes_changed_workflows_only(
             }
         ]
     )
+
+
+async def test_round_step_scores_follow_the_counted_grade() -> None:
+    """Access dependencies include older attempts that cannot supply a step score."""
+    from selected_reads_support import bound
+
+    dataset, task, root, grade, old = (uuid4() for _ in range(5))
+    source = _stored_row(dataset, covered_tasks=1)
+    fetched = {
+        **stored_dataset_rounds.stored_round(source),
+        "members": 1,
+        "member_ids": [task],
+        "member_ordinals": [1],
+        "complete": True,
+        "missing_ordinals": None,
+        "dependencies": [root, grade, old],
+        "counted": {str(grade): str(root)},
+    }
+    steps = [{"step_name": "review", "verifier_result": {"rewards": {"reward": 0.5}}}]
+
+    async def read(query: Any) -> Any:
+        """Return facts for the supplied grades, including an older version if asked."""
+        if "members" in query.selected_columns:
+            return _result([fetched], mappings=True)
+        ids = {
+            key for param in bound(query) if isinstance(param, list) for key in param
+        }
+        if "seat_name" in query.selected_columns:
+            assert ids == {root}
+            return _result([], mappings=True)
+        return _result(
+            [
+                (key, steps, {"review/reward": score})
+                for key, score in [(grade, 0.5), (root, 0.0), (old, 0.25)]
+                if key in ids
+            ]
+        )
+
+    session = MagicMock(execute=AsyncMock(side_effect=read))
+    built = await stored_dataset_rounds.dataset_rounds_for_store(session, dataset)
+    assert set(built.trial_ids) == {root, grade, old}
+    [stored] = built.rounds
+    assert stored.payload.get("step_scores") == {"review": 0.5}
+    assert "counted" not in stored.payload
+    assert stored.payload.get("workflow_enriched") is True
+    public = stored_dataset_rounds.public_round(stored, task_count=1, observed={})
+    assert public["step_scores"] == {"review": 0.5}
+    assert "counted" not in public and "workflow_enriched" not in public
+
+
+async def test_live_round_steps_stay_with_their_round(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One configuration has distinct results in two rounds and a partial third."""
+    dataset = uuid4()
+    grades = [uuid4() for _ in range(5)]
+    monkeypatch.setattr(
+        live_service, "scores_state", AsyncMock(return_value=(False, False))
+    )
+    monkeypatch.setattr(live_service, "observed_efforts", AsyncMock(return_value={}))
+
+    def projected(index: int) -> dict[str, Any]:
+        """Completed rounds also count a grade without steps."""
+        row = stored_dataset_rounds.stored_round(
+            _stored_row(dataset, covered_tasks=1 if index == 2 else 2)
+        )
+        row["contributors"][0]["display_name"] = "Alice"
+        counted = {str(grades[index]): str(uuid4())}
+        if index < 2:
+            counted[str(grades[index + 3])] = str(uuid4())
+        return dict(row, round_number=index + 1, counted=counted)
+
+    progress = {"progress_" + key: val for key, val in projected(2).items()}
+    window = [
+        dict(
+            projected(i),
+            **progress,
+            members=2,
+            total=2,
+            nearest_position=0,
+            progress_total=1,
+            progress_missing_tasks=[],
+        )
+        for i in range(2)
+    ]
+    steps = [{"step_name": "review", "verifier_result": {"rewards": {"reward": 1}}}]
+    scores = [
+        (grade, steps, {"review/reward": value})
+        for grade, value in zip(grades[:3], (0.75, 0.5, 0.25), strict=True)
+    ]
+    session = MagicMock(
+        execute=AsyncMock(
+            side_effect=[
+                _result([(uuid4(), True), (uuid4(), True)]),
+                _result(window, mappings=True),
+                _result([], mappings=True),
+                _result(scores),
+            ]
+        )
+    )
+    board = await live_service.dataset_leaderboard(
+        session,
+        None,
+        dataset,
+        limit=2,
+        offset=0,
+        incomplete_offset=0,
+        missing_limit=1,
+        missing_offset=0,
+    )
+    assert [row.step_scores for row in board.rows] == [
+        {"review": 0.75},
+        {"review": 0.5},
+    ]
+    assert board.nearest_incomplete_round is not None
+    assert board.nearest_incomplete_round.step_scores == {"review": 0.25}

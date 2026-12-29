@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "codex/sta-1841-enrich-root-consensus"
+  at: "2026-12-29T15:13:28.027394Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and startup passages against the three group scorers, dataset_rounds and its live and stored readers, enriched_metadata, _settled_headers, _keep_page and ordinary reader freshness predicates. Did not recheck unrelated sections or deployed data."
+  details: "Rebuilt pages combine seat facts from counted roots and verifier step scores from counted grades. Startup checks the enrichment marker."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1841-enrich-root-consensus"
+  at: "2026-12-29T15:13:28.027394Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and startup passages against the three group scorers, dataset_rounds and its live and stored readers, enriched_metadata, _settled_headers, _keep_page and ordinary reader freshness predicates. Did not recheck unrelated sections or deployed data."
+  details: "Rebuilt pages combine seat facts from counted roots and verifier step scores from counted grades. Startup checks the enrichment marker."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-enrich-root-consensus"
+  at: "2026-12-29T15:13:28.027394Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and startup passages against the three group scorers, dataset_rounds and its live and stored readers, enriched_metadata, _settled_headers, _keep_page and ordinary reader freshness predicates. Did not recheck unrelated sections or deployed data."
+  details: "Rebuilt pages combine seat facts from counted roots and verifier step scores from counted grades. Startup checks the enrichment marker."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-enrich-root-consensus"
+  at: "2026-12-29T15:13:28.027394Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and startup passages against the three group scorers, dataset_rounds and its live and stored readers, enriched_metadata, _settled_headers, _keep_page and ordinary reader freshness predicates. Did not recheck unrelated sections or deployed data."
+  details: "Rebuilt pages combine seat facts from counted roots and verifier step scores from counted grades. Startup checks the enrichment marker."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-enrich-root-consensus"
+  at: "2026-12-29T15:13:28.027394Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and startup passages against the three group scorers, dataset_rounds and its live and stored readers, enriched_metadata, _settled_headers, _keep_page and ordinary reader freshness predicates. Did not recheck unrelated sections or deployed data."
+  details: "Rebuilt pages combine seat facts from counted roots and verifier step scores from counted grades. Startup checks the enrichment marker."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-enrich-root-consensus"
+  at: "2026-12-29T15:13:28.027394Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited leaderboard and startup passages against the three group scorers, dataset_rounds and its live and stored readers, enriched_metadata, _settled_headers, _keep_page and ordinary reader freshness predicates. Did not recheck unrelated sections or deployed data."
+  details: "Rebuilt pages combine seat facts from counted roots and verifier step scores from counted grades. Startup checks the enrichment marker."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1841-enrich-root-consensus"
+  at: "2026-12-29T15:13:29.818067Z"
+  kind: reread
+  status: pass
+  method: "Read the step namespace, duplicate, finite reward and fatal egress passages against collect_reward_dimensions, is_fatal_egress_trial and step_namespaces. Did not review unrelated importer behavior or live results."
+  details: "Ingest and leaderboard enrichment share the existing ordinal naming rule for duplicate and unnamed verifier steps."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1841-enrich-root-consensus"
+  at: "2026-12-29T15:13:29.818067Z"
+  kind: reread
+  status: pass
+  method: "Read the step namespace, duplicate, finite reward and fatal egress passages against collect_reward_dimensions, is_fatal_egress_trial and step_namespaces. Did not review unrelated importer behavior or live results."
+  details: "Ingest and leaderboard enrichment share the existing ordinal naming rule for duplicate and unnamed verifier steps."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1841-enrich-root-consensus"
+  at: "2026-12-29T15:13:31.665901Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for analyze-board.md, zero-display-sync.md, step_scores, step_namespaces, leaderboard_workflows and workflow_enriched. Checked the campaign references to reader grants and stored effort refresh. Did not read the whole campaign design or historical comparison."
+  details: "The linked board and sync notes describe additional workflow fields and freshness. Campaign grants and the effort refresh path are unchanged."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1841-enrich-root-consensus"
+  at: "2026-12-29T15:13:31.665901Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for analyze-board.md, zero-display-sync.md, step_scores, step_namespaces, leaderboard_workflows and workflow_enriched. Checked the campaign references to reader grants and stored effort refresh. Did not read the whole campaign design or historical comparison."
+  details: "The linked board and sync notes describe additional workflow fields and freshness. Campaign grants and the effort refresh path are unchanged."

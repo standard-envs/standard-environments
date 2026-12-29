@@ -354,7 +354,13 @@ async def test_rebuild_rounds_header_takes_the_mark_before_the_header(
 
     def step(name: str, result: Any = None) -> AsyncMock:
         """A stand-in that records when the store reaches it."""
-        return AsyncMock(side_effect=lambda *a, **kw: took.append(name) or result)
+
+        def record(*args: Any, **kwargs: Any) -> Any:
+            """Record this step before returning its answer."""
+            took.append(name)
+            return result
+
+        return AsyncMock(side_effect=record)
 
     session = MagicMock(
         execute=execute, get=AsyncMock(), scalar=AsyncMock(return_value=7)
@@ -527,6 +533,7 @@ async def test_dataset_rounds_for_store_gap_task_ids_and_complete_count() -> Non
             "contributors": [],
             "missing_ordinals": None,
             "dependencies": [tr1],
+            "counted": {str(tr1): str(tr1)},
         },
         {
             **measured,
@@ -544,12 +551,15 @@ async def test_dataset_rounds_for_store_gap_task_ids_and_complete_count() -> Non
             "contributors": [],
             "missing_ordinals": [2, 3],
             "dependencies": [tr2],
+            "counted": {str(tr2): str(tr2)},
         },
     ]
     res = MagicMock()
     res.mappings.return_value.all.return_value = rows
     session = MagicMock()
-    session.execute = AsyncMock(return_value=res)
+    empty = MagicMock()
+    empty.mappings.return_value.all.return_value = empty.all.return_value = []
+    session.execute = AsyncMock(side_effect=[res, empty, empty])
 
     built = await stored_dataset_rounds.dataset_rounds_for_store(session, dataset_id)
     assert built.complete_round_count == 1

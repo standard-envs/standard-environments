@@ -695,7 +695,10 @@ when three things hold (STA-1537, 2026-12-24): every row of the family is such a
 queued at or after `REREADS_FLAGGED_AT` (07:07Z that day), the projection wrote or deleted no
 row of a table in `ROUND_PROJECTED` (`trial_outcomes`; the rounds read no metric value), and
 `_settled_headers` finds a published, unmarked header with public rows storing every eligible
-trial of those jobs. Since STA-1841 that last check also requires the header's `["workflows"]` part.
+trial of those jobs. The header's `["workflows"]` part must show zero teams, zero
+unresolved competitors and no steps. A previous roster or step keeps the header eligible
+for refresh even if its last member or score disappeared. A member on any of those trials'
+roots or a scored reward containing `/` on any of those trials also forces a refresh.
 An older row was flagged by migration `e7b30c5d92f1` for its time alone, so it may
 be a change of judge or credential source. The rounds read both from `evaluation_config`, no
 projected row shows them, and their digest leaves them out, so only the row their writer
@@ -703,8 +706,9 @@ queues marks the rounds. A marked header is marked again, because a pass still r
 its older reads only over a mark it saw (`_moved`). Any other row in the batch, a moved outcome or a removal marks as
 before, and so do a re-read's group boards, judge pairing, setups and benchmark boards, which
 this rule does not touch. A re-read on a private job is still a removal (`_removes`) and marks
-every holder. `ROUND_FIELDS` lists what the scoring statement reads besides `ROUND_PROJECTED`, and
-`test_reread_rounds.py` checks that statement against both lists. A dataset with no stored totals gets
+every holder. `ROUND_FIELDS` lists the columns the scoring and enrichment
+queries read outside `ROUND_PROJECTED`. The registry test in `test_reread_rounds.py` checks
+those queries against both lists. A dataset with no stored totals gets
 none from such a drain (`store_task_totals` stores a whole dataset only when it is marked); it
 is read live until the start pass stores them.
 A marking pass reads the headers of every pooled dataset in one select
@@ -718,14 +722,30 @@ and no write on `f46c0b6237`, 17 and 19 here). A scored trial marks a
 published dataset's header before any group exists, so a rolled-back campaign publish
 leaves that one mark and none of a group board's.
 
-The rounds writer labels configured lineups across complete rounds and incomplete rounds
-with public gaps. It stores their facets in the header's `["workflows"]` part in the same
-commit as the rows, skipping the part write when its digest matches. The startup
-backfill marks unmarked headers missing that part. For live rounds and published
-rounds that predate the part, REST labels teams together using the distinct configurations
-of the offered rounds in the page query. A stored part or a live window without
-seat maps lets that query skip the roster scan.
-STA-1841-ENRICH covers root-trial seat data and step scores.
+**Team and step data (STA-1841).** Standard and Model Group scorers use included attempts
+from ranked and unfinished rows before pagination. Model groups keep separate identities
+even when they share a configuration. Dataset rounds use the version chosen for each task,
+keeping the other numbered trials in the access check. The round key includes the pool and
+round number because one configuration can have different observations in each round.
+
+The scorers read member facts for the counted roots in one batch. Incompatible plans or
+mixed launchers give an `unresolved` competitor without a roster. Where members are missing,
+a matching frozen roster supplies the plan. A role or label survives when every root agrees
+on its public value. A seat shows mixed effort when its levels differ and drift when any
+counted root reports drift.
+
+A second batch reads scored reward dimensions containing `/` on the counted grades.
+A step needs a matching verifier key in that grade's `step_results`, under the namespace
+ingest assigned with `step_namespaces`. A root dimension such as `quality/score` alone
+adds no step. Each `step_scores` value averages one `pick_reward` result per grade that
+scored that step.
+
+The rounds builder labels complete rounds and incomplete rounds with public gaps together.
+It stores their facets in the header's `["workflows"]` part in the same commit as the rows,
+skipping the part write when its digest matches. Startup marks an unmarked header if the
+part is missing or a row payload lacks `workflow_enriched`. Live windows with seat maps
+include offered team peers in the label calculation. Published rounds predating the part
+use stored configurations for those labels. Stored answers skip both enrichment reads.
 
 `rebuild_dataset` writes the rows first, before the group boards (`_rebuild_rounds_header`,
 the `rounds` lap of the timing line). It scores them (`dataset_rounds_for_store`) with no
@@ -1046,10 +1066,9 @@ read rebuilds it. A migration would let the older release take those marks betwe
 and Deploy; a rebuilt page no longer matches, so each is marked once. The same pass then runs
 `mark_roundless_pages` (2026-11-02): it marks every board whose stored page holds a row with
 attempts, no complete round and usage counting no attempt, as pages were stored before such a
-row summed each covered task's mean. It then runs `mark_pages_missing_row_fields`: a page whose
-stored rows lack a field `analyze_stats.PAGE_ROW_FIELDS` names (now `unfinished`, 2026-11-02,
-written with the change that counts every attempt in pass@k) is marked once; the next field is
-one more entry in that tuple. All three run through one marking helper (`_mark_pages`), which
+row summed each covered task's mean. It then runs `mark_pages_missing_row_fields`.
+The worker marks pages missing a field in `PAGE_ROW_FIELDS` or the `workflow_enriched`
+marker, including empty pages built before enrichment. All three run through one marking helper (`_mark_pages`), which
 reads every stored page: Standard boards (`analyze_group_stats`) and each model setup's stored
 row (every `SETUP_KINDS` table), whose setup it also dirties for its owner's rebuild. The first
 two checks inspect inline evidence; newly split pages were built after those rules and carry
@@ -1683,7 +1702,9 @@ to a covered reader (STA-880, below). The Standard read path is unchanged.
   each benchmark that has a readers' manifest (`audience:ordinary`) and a stored owner setup page
   (`AnalyzeModelStats.page IS NOT NULL`) with no `AnalyzeReaderModelStats` row matching
   `(settings_id, manifest.generation, manifest.base_generation, AnalyzeModelStats.computed_at)`
-  (`unbuilt_reader_pages`).
+  (`unbuilt_reader_pages`). For both kinds of reader page, startup and the writer's
+  freshness check also require `workflow_enriched` on a stored page. A blank partition
+  without a page can keep its stamp.
 
 ### The readers' Standard group pages (STA-879a)
 

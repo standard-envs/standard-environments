@@ -72,6 +72,7 @@ def unbuilt_reader_groups() -> sa.Select[tuple[UUID]]:
             pages.benchmark_id == manifest.benchmark_id,
             pages.reader_generation == manifest.generation,
             pages.base_generation == manifest.base_generation,
+            boards.enriched_reader_page(pages),
         )
         .group_by(pages.group_id)
         .having(sa.func.count() == sa.func.max(pages.partition_count))
@@ -118,14 +119,17 @@ async def _stamp(
 
 
 async def _stored(
-    session: AsyncSession, benchmark_id: UUID
+    session: AsyncSession, benchmark_id: UUID, *, enriched: bool = False
 ) -> list[AnalyzeReaderGroupStats]:
     """Read partitions without their deferred pages or evidence."""
     table = AnalyzeReaderGroupStats
     return list(
         await session.scalars(
             sa.select(table)
-            .where(table.benchmark_id == benchmark_id)
+            .where(
+                table.benchmark_id == benchmark_id,
+                boards.enriched_reader_page(table) if enriched else sa.true(),
+            )
             .options(
                 load_only(
                     table.board_id,
@@ -267,7 +271,9 @@ async def store_reader_group_pages(
             if start is None:
                 return RebuildPass()
             stamp, benchmark, groups = start
-            if _current(await _stored(read, benchmark_id), stamp, groups):
+            if _current(
+                await _stored(read, benchmark_id, enriched=True), stamp, groups
+            ):
                 return RebuildPass()
             folded = await leaderboard_totals.reader_folded_evidence(read, benchmark_id)
             if folded is None:

@@ -738,9 +738,9 @@ which trial a leaderboard counts.
 
 The stored leaderboard API reads the [workflow summary](../architectures/analyze-board.md)
 and current public task flags in the same snapshot as the rounds (STA-1841). Its `workflows`
-counts cover the offered rounds across pages. Team labels come from configured seats.
-A withdrawn header returns Building without the summary. Root-trial seats and step scores
-are planned in STA-1841-ENRICH.
+counts cover the offered rounds across pages. The builder combines seat facts
+from counted roots and step scores from counted grades. A withdrawn header returns Building
+without the summary.
 
 The benchmark's Leaderboard tab walks enough bounded response pages to render the top 1,000
 completed rounds in one table without completed-round navigation, and
@@ -1230,7 +1230,8 @@ they are not a persistent cache. Retry authority, exact task versions, communal
 round numbering, complete-grade eligibility and visibility remain unchanged.
 
 **Stored dataset rounds (2026-11-23).** `build_dataset_rounds`
-(`services/stored_dataset_rounds.py`) scores a dataset's rounds in one statement and writes
+(`services/stored_dataset_rounds.py`) scores a dataset's rounds in one statement,
+reads seat and step facts in two batches when offered rounds have counted trials, then writes
 them to `stored_dataset_rounds`, one header per dataset (its member task ids, a stable
 `board_id` and `trial_ids`, every trial a stored round's numbering depends on, older
 versions and regrade roots included), and `stored_dataset_round_rows`, one row per offered

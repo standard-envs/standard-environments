@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from harbor.environments.base import EgressPolicyFatalError
@@ -75,6 +75,13 @@ def collect_reward_dimensions(
             dimensions[name] = number
 
     add_rewards(trial_result, None)
+    for step, namespace in zip(steps, step_namespaces(steps), strict=True):
+        add_rewards(step, namespace)
+    return dimensions, authoritative
+
+
+def step_namespaces(steps: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Name steps in execution order, escaping repeated and absent names."""
     step_names: list[str | None] = []
     for step in steps:
         if not isinstance(step, Mapping):
@@ -85,7 +92,8 @@ def collect_reward_dimensions(
         step_names.append(name if name and name.strip() else None)
     counts = Counter(name for name in step_names if name is not None)
     occupied = {name for name in step_names if name is not None}
-    for ordinal, (step, name) in enumerate(zip(steps, step_names, strict=True), 1):
+    namespaces = []
+    for ordinal, name in enumerate(step_names, 1):
         if name is not None and counts[name] == 1:
             namespace = name
         else:
@@ -93,5 +101,5 @@ def collect_reward_dimensions(
             while namespace in occupied:
                 namespace = f"@{namespace}"
         occupied.add(namespace)
-        add_rewards(step, namespace)
-    return dimensions, authoritative
+        namespaces.append(namespace)
+    return namespaces
