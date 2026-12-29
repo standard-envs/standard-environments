@@ -171,6 +171,7 @@ export const MARK_CASES: MarkCase[] = [
   ...listRows("tasks-drafts"),
   ...listRows("tasks-forks"),
   ...listRows("tasks-evals"),
+  ...listRows("tasks-eval-library"),
   ...listRows("tasks-workflows"),
   { page: "workflow-run", state: "run pending", marks: 0 },
   { page: "workflow-run", state: "run read failed", marks: 0 },

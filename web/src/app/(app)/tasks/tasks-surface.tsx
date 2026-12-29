@@ -36,6 +36,7 @@ import type { ModuleCapabilities } from "@/modules/types";
 import { MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
 import { sectionVisibleTo } from "../settings/settings-sections";
 import { BenchmarksPane } from "./benchmarks-pane";
+import { EvalLibrary } from "./eval-library";
 import { EvalsList } from "./evals-list";
 import { SelectionRun } from "./selection-run";
 import { type ExtraTasksSection } from "./tasks-extensions";
@@ -322,6 +323,7 @@ function IdentityTasksSurface({
     benchmarks: benchmarks.data?.length,
     tasks: tasksQuery.data?.total,
     evals: undefined,
+    "eval-library": undefined,
     workflows: undefined,
     refinements: undefined,
   };
@@ -361,6 +363,8 @@ function IdentityTasksSurface({
         );
       case "evals":
         return <EvalsList userId={identity.userId} />;
+      case "eval-library":
+        return <EvalLibrary userId={identity.userId} />;
       case "workflows":
         return (
           <section aria-label="Workflows" className="min-h-0">

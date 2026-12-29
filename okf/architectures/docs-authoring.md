@@ -279,6 +279,9 @@ with `All files`/`Tests` filtering and withheld text handling, and adds
 `tasks-evals-library-detail-p` covering `/tasks/eval-library/<taskId>` availability,
 not-found/retry states, owner isolation, provenance, safe PR history, map links, gate
 rounds, original files, and live refresh.
+Its Eval library section (`tasks-eval-library`, STA-1872) describes the owner task list grouped
+by local date, search and project/status/publication/file filters, task links to eval anchors,
+Show more, empty/error/retry states and live refresh.
 Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) documents the visible list and per-card plan counts,
 the `Goal:` label (STA-1726), card fields, plan links and Back to the list (STA-1672), live refresh and Retry, and the list API's batch shape, workflow visibility,
 shared card fields, and empty, unconfigured and failed responses.
