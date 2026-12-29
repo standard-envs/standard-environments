@@ -27,9 +27,9 @@ Accepted on 2026-12-29 for [STA-1573](https://linear.app/standard-environments/i
 
 A catalog change sends a Postgres notice, and a notice sent while no API process listens is lost. So
 every API start asked for a full index build, whether or not anything had changed. In the release logs
-read for STA-1573, all 69 builds held the same 408,922 tasks and changed no Library word set. Each kept
-the new worker at 108 to 129% of a core on the two-vCPU production host in the sampled releases, while
-the first pages after the release were slow.
+read for STA-1573, all 69 builds held the same 408,922 tasks and changed no Library word set. In the
+six releases sampled for CPU, the new worker ran at 108 to 129% of a core on the two-vCPU production
+host during the build, while the first pages after the release were slow.
 
 The stored index cannot say whether the catalog changed: Tantivy names its segment files at random, so
 two builds of the same rows have different digests.
