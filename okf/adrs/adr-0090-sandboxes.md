@@ -8,6 +8,7 @@ status: stable
 timestamp: "2026-12-22"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/harness_package.py"
+  - "cli/src/ge_cli/_sandbox_files.py"
   - "cli/src/ge_cli/_sandbox_mcp.py"
   - "web/src/app/(app)/tasks/tasks-sections.ts"
 related:
@@ -129,6 +130,14 @@ exempt from enrollment. Deleting without saving skips those checks
 and does not start the stopped sandbox. An accepted delete of a stopped sandbox
 whose account is suspended discards its files. At its 59-day expiry, an unenrolled,
 unfunded or suspended sandbox is deleted without starting or saving its files.
+
+Listing or downloading saved files requires current sandbox access; a suspended caller
+or sandbox workspace gets HTTP 403. Listing does not check credit. Each download uses
+the general download admission in [ADR-0046](adr-0046-prepaid-launch-gate.md), rather
+than the sandbox compute enrollment check: an enrolled prepaid payer without available
+credit gets HTTP 402. The response meters transmitted bytes as download transfer usage
+under the organization returned by admission. The CLI exits 2 on a suspension refusal
+and 3 on a download credit refusal.
 
 Whatever `network` says, a sandbox cannot send on TCP port 25: the sandbox network denies
 it on every machine, because a sandbox machine and a container on it both reached a mail
