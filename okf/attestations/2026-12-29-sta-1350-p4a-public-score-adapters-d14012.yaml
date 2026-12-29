@@ -10,3 +10,9 @@
   kind: reread
   status: pass
   method: "Rechecked amended ADR against public_score_adapters.py:96\u2013112 and 161\u2013208 for boolean score parity, read-only per-model scores and derived validation. Re-read local format and runtime handling at 311\u2013381 and 501\u2013574."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/agent7"
+  at: "2026-12-29T08:34:31.361830Z"
+  kind: reread
+  status: pass
+  method: "Read the new Harbor reward validity sentence against public_score_adapters.py:402\u2013414 and the trial dispatch at 478\u2013493. Root and verifier false markers exclude the observation before reward extraction."

@@ -29,7 +29,8 @@ TSV and Parquet. A mapping can select a JSON array, include rows with named
 eligibility values, and identify a measured duration column and unit.
 `harbor_parity` also reads Harbor trial results and job directories. It uses
 explicit model and task mappings for legacy job reward buckets because trial
-aliases can shorten task names.
+aliases can shorten task names. A false `reward_valid` marker on a Harbor
+trial or its verifier excludes the observation.
 
 The shared normalizer rejects nonfinite and out-of-range scores and scales
 the source bounds to [0, 1]. It averages observations within each task and

@@ -403,10 +403,13 @@ def _harbor_trial(row: _Row, reward_name: str) -> _ScoreRow | None:
     """Extract the recorded model, verifier reward and measured agent duration."""
     if row.get("reward_valid") is False:
         return None
-    rewards = row.get("verifier_result")
+    raw_verifier = row.get("verifier_result")
     score = None
-    if rewards is not None:
-        values = _object(rewards, "verifier_result").get("rewards")
+    if raw_verifier is not None:
+        verifier = _object(raw_verifier, "verifier_result")
+        if verifier.get("reward_valid") is False:
+            return None
+        values = verifier.get("rewards")
         if values is not None:
             score = _object(values, "verifier_result.rewards").get(reward_name)
     if not _missing(score) and "reward_valid" not in row:

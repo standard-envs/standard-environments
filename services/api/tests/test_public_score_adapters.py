@@ -209,15 +209,26 @@ def test_harbor_directory_keeps_measured_single_model_trials(tmp_path: Path) -> 
     assert result.summary.multi_model_task_count == 0
 
 
-def test_harbor_embedded_trials_exclude_invalid_rewards(tmp_path: Path) -> None:
-    """Ignore the explicitly invalid reward in a structured Harbor job."""
+@pytest.mark.parametrize("mark_on_verifier", [False, True], ids=["trial", "verifier"])
+def test_harbor_embedded_trials_exclude_invalid_rewards(
+    tmp_path: Path, mark_on_verifier: bool
+) -> None:
+    """Exclude the reward under either Harbor validity marker."""
+    marked_trial = _trial("two", 1.0)
+    if mark_on_verifier:
+        marked_trial["verifier_result"] = {
+            "rewards": {"reward": 1.0},
+            "reward_valid": False,
+        }
+    else:
+        marked_trial["reward_valid"] = False
     path = tmp_path / "result.json"
     path.write_text(
         json.dumps(
             {
                 "trial_results": [
                     _trial("one", 0.0),
-                    {**_trial("two", 1.0), "reward_valid": False},
+                    marked_trial,
                 ]
             }
         ),
