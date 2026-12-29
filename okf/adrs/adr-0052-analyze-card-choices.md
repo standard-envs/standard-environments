@@ -70,7 +70,9 @@ Nothing goes to storage, no read or timer is added, and the board's rows and doc
 not kept. Other controls keep their existing homes: the lineup in the address and the
 remembered selection, its collapse in browser storage, and the pass line, detailed statistics and
 the sector, coverage, pass and reference-judge pickers in component state, which opens on its
-defaults when it mounts again (`analyze-board.md` lists each).
+defaults when it mounts again (`analyze-board.md` lists each). Team and step views keep their
+measure group in the same store, separately for role appearances and for each member
+configuration, seat and step. The workflow panel itself belongs to the drawn board and access scope.
 
 ## Consequences
 

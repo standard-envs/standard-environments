@@ -10,7 +10,7 @@ import { markFirstRows, markToken, useReportFallback, type FallbackReason } from
 import { queries, REPO_IMPORTS_WINDOW } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
 import type { BoardSource } from "@/data/analyze-board";
-import { isStoredWhole, laterDigest, type BoardPart } from "@/data/board-parts";
+import { isStoredWhole, laterDigest, teamLaterDigest, type BoardPart } from "@/data/board-parts";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroPluginServiceCredential, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
 import type { ZeroHarnessCatalogRow } from "@/data/agent-catalog-client";
 import type { CampaignTask } from "@/data/campaigns-client";
@@ -1523,26 +1523,29 @@ export function useZeroBoardView(boardId: string | undefined, enabled: boolean):
 
 /** *answer*'s parts once their digest is *later*, the one the drawn first view names, so a page never draws two builds together;
  *  until then a wait, which past the deadline is REST's turn, reported as a mismatch of *read*. */
-function useMatchedParts(answer: ZeroBoardParts, later: string | undefined, read: string): ZeroBoardParts {
+function useMatchedParts(answer: ZeroBoardParts, later: string | undefined, read: string, teamLater?: string): ZeroBoardParts {
+  const checkTeam = teamLater !== undefined;
   const parts = Array.isArray(answer) ? answer : undefined;
-  const [taken, setTaken] = useState<{ parts: BoardPart[]; digest: string | undefined }>();
+  const [taken, setTaken] = useState<{ parts: BoardPart[]; digest?: string; teamDigest?: string }>();
   useEffect(() => {
     if (!parts) return;
     let current = true;
     /** Keep a digest only while the parts it was taken of are still the answer. */
-    const take = (digest?: string) => { if (current) setTaken({ parts, digest }); };
-    laterDigest(parts).then(take, () => take());
+    const take = (digest?: string, teamDigest?: string) => { if (current) setTaken({ parts, digest, teamDigest }); };
+    if (checkTeam) void Promise.all([laterDigest(parts), teamLaterDigest(parts)])
+      .then(([digest, teamDigest]) => take(digest, teamDigest), () => take());
+    else void laterDigest(parts).then((digest) => take(digest), () => take());
     return () => { current = false; };
-  }, [parts]);
-  const matched = !!parts && taken?.parts === parts && taken.digest === later;
-  const slow = useZeroSlow(!!parts && !matched, `${read}:${later}`);
+  }, [parts, checkTeam]);
+  const matched = !!parts && taken?.parts === parts && taken.digest === later && (!checkTeam || taken.teamDigest === teamLater);
+  const slow = useZeroSlow(!!parts && !matched, checkTeam ? `${read}:${later}:${teamLater}` : `${read}:${later}`);
   useReportFallback(read, slow ? "mismatch" : undefined);
   if (!parts || matched) return answer;
   return slow ? undefined : ZERO_PENDING;
 }
 
 /** The parts of a board loaded after its first view, once *later* vouches for them: own keys, public grant, or authorized grant. */
-export function useZeroLaterParts(source: BoardSource, boardId: string | undefined, granted: boolean | "public" | "authorized", later: string | undefined, enabled: boolean): ZeroBoardParts {
+export function useZeroLaterParts(source: BoardSource, boardId: string | undefined, granted: boolean | "public" | "authorized", later: string | undefined, enabled: boolean, teamLater?: string): ZeroBoardParts {
   // An empty first answer goes to the digest check, which passes it only for a board with nothing to load later.
   const channel = granted === "authorized" ? "authorized" : granted ? "public" : false;
   const own = useZeroRows(boardId, openBoardValues, pickBoardPart, enabled && !channel, { emptyIsAnswer: "initial", read: "analyzeBoards.values" });
@@ -1551,7 +1554,7 @@ export function useZeroLaterParts(source: BoardSource, boardId: string | undefin
   const picked = channel === "authorized" ? authorized : shared;
   const grantedParts = picked && typeof picked === "object" && "parts" in picked ? picked.parts : picked;
   const readName = channel === "authorized" ? "analyzeBoards.grantValues" : channel === "public" ? "analyzeBoards.publicValues" : "analyzeBoards.values";
-  return useMatchedParts(channel ? grantedParts : own, later, readName);
+  return useMatchedParts(channel ? grantedParts : own, later, readName, teamLater);
 }
 
 /** One read of a board's parts: the parts, a withdrawal, still pending, or undefined for REST. */

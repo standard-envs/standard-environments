@@ -46,8 +46,8 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => {
       return id && zero.parts ? zero.parts : real;
     },
     /** Override later parts when a test opens a first-view board. */
-    useZeroLaterParts: (source: Parameters<typeof actual.useZeroLaterParts>[0], id?: string, grant?: Parameters<typeof actual.useZeroLaterParts>[2], digest?: string, enabled?: boolean) => {
-      const real = actual.useZeroLaterParts(source, id, grant ?? false, digest, enabled ?? false);
+    useZeroLaterParts: (source: Parameters<typeof actual.useZeroLaterParts>[0], id?: string, grant?: Parameters<typeof actual.useZeroLaterParts>[2], digest?: string, enabled?: boolean, teamDigest?: string) => {
+      const real = actual.useZeroLaterParts(source, id, grant ?? false, digest, enabled ?? false, teamDigest);
       return id && zero.later !== undefined ? zero.later : real;
     },
     /** Answer a custom selection's public/authorized grant reads as the test sets them, recording enablement. */

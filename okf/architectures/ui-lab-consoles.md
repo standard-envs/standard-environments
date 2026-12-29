@@ -864,7 +864,16 @@ The picker lists run groups only after every planned attempt is graded and no cu
 
 Completed launch groups with matching model, provider, harness/version, reasoning, judge settings, environment, skill overlay and immutable task/draft versions share a selector row; expanding it exposes each round and its baseline control. Attempt count and credential funding source do not split matching rounds. Public leaderboard rounds remain separate because their endpoint does not expose the task-version membership needed to establish a match.
 
-Checkbox selection and a baseline radio persist in the URL and browser storage scoped to user and benchmark. Returning without selection parameters restores the saved selection, including an empty selection; explicit comparison links take precedence. When the page lists none of a saved selection's rows (rows since removed, or picked on another group), it drops the selection instead of saving an empty one and falls back to its first row; only clearing every row saves an empty selection. Excluded rounds are removed before restoring a baseline. Saved reports supply
+Checkbox selection and a baseline radio persist in the URL and browser storage scoped to user and benchmark. Returning without selection parameters restores the saved selection, including an empty selection; explicit comparison links take precedence. When the page lists none of a saved selection's rows (rows since removed, or picked on another group), it drops the selection instead of saving an empty one and falls back to its first row; only clearing every row saves an empty selection. Excluded rounds are removed before restoring a baseline.
+
+Analyze Metrics opens workflow views from the board's stored modes. Teams get Team Comparison,
+By Role / Seat Viability and Member Breakdown. Multi-step boards without teams get Step Breakdown.
+The breakdown's Step changes its recorded workflow and seat-step figures independently of its
+configuration and seat. A configuration's Open trial links lead to the existing trial page, which
+applies the access rules above. The [Analyze board](analyze-board.md#workflow-views) describes the
+stored measures and comparisons.
+
+Saved reports supply
 per-configuration usage, coverage, capabilities, tools, weaknesses and paired task
 deltas; unknown telemetry stays unknown. Comparisons of multiple baseline
 configurations require an explicit selection. Analyze selected launches individual

@@ -2215,3 +2215,21 @@ it("judges a Failure signals rate by the percent its bars print, and lists it as
   expect([card.list!(tiny, null).includes("tool_error_rate"), card.flat!(tiny).filter(([k]) => k === "tool_error_rate")]).toEqual([false, [["tool_error_rate", "0.1%"]]]);
   expect([card.list!(differ, null).includes("tool_error_rate"), card.flat!(differ).filter(([k]) => k === "tool_error_rate")]).toEqual([true, []]);
 });
+
+it.each(["matrix", "forest"])("names changed seats and both runtimes in a team gap %s", (chart) => {
+  const configurations = stored.configurations.map((c, i) => ({
+    ...c, team: { lineup_label: i ? "Second team" : "First team", n_seats: 2, seats: {
+      reviewer: { cli: "codex", model: i ? "anthropic/claude-review" : "openai/gpt-review" },
+      builder: { cli: "codex", model: "openai/gpt-builder" },
+    } },
+  }));
+  const v = patched({ configurations });
+  const { opt } = headToHead({ ...v, lineup: chart === "matrix" ? ["c0", "c1"] : ["c0"] });
+  const series = opt.series as { data: unknown[] }[];
+  const html = (opt.tooltip as { formatter: (params: unknown) => string }).formatter({ dataIndex: 0, data: series[0].data[0] });
+  const body = new DOMParser().parseFromString(html, "text/html").body;
+  expect(body.textContent).toMatch(/Changed seats:?\s*reviewer/);
+  expect(body.textContent).toContain("gpt-review");
+  expect(body.textContent).toContain("claude-review");
+  expect(body.textContent).toContain("gpt-builder");
+});

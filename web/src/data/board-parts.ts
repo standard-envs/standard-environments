@@ -10,12 +10,16 @@ export const isStoredWhole = (parts: readonly BoardPart[]): boolean =>
 
 /** The sections `first_view.later` is a digest of (`analyze_parts.VALUES_NAME` and `LATER`). */
 const LATER = ["task_values", "task_field", "tool_names"];
+/** The sections stored independently under `first_view.team_later`. */
+const TEAM_LATER = ["team_seats", "team_roles", "team_seat_tasks", "workflow_steps"];
 /** The parts a modern first-view board opens from (`analyze_parts.VIEW_PARTS`). */
 const VIEW_PARTS = new Set([BOARD_PART, '["tasks"]']);
 /** Whether *part* is a document part, excluding marks, values and page evidence. */
 const isDocPart = (part: string) => part !== '["stale"]' && !part.startsWith('["task_values"') && !part.startsWith('["pageEvidence"');
 /** The parts of *parts* that digest covers; a section stored one day arrives with them and is not this page's to read. */
 export const laterParts = (parts: readonly BoardPart[]) => parts.filter(({ part }) => LATER.includes((JSON.parse(part) as string[])[0]));
+/** The stored actor sections of a first-view delivery. */
+export const teamLaterParts = (parts: readonly BoardPart[]) => parts.filter(({ part }) => TEAM_LATER.includes((JSON.parse(part) as string[])[0]));
 /** *text* as Python's `json.dumps` writes it: every character outside space to `~` escaped. */
 const pythonJson = (text: string) => JSON.stringify(text).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 /** Sorted `(scopedPart, digest)` pairs matching `analyze_parts.format_parts_digest`. */
@@ -77,9 +81,15 @@ export function wholePartsDigest(board: readonly Pick<BoardPart, "part" | "diges
   const body = scopedEntries(board, judge, false).map(([k, v]) => `${pythonJson(k)}:${pythonJson(v)}`).join(",");
   return `w1:${sha256Hex(`{${body}}`)}`;
 }
-/** The digest of the parts loaded after a first view, as the API's `split` takes it for `first_view.later`. */
-export async function laterDigest(parts: readonly BoardPart[]): Promise<string> {
-  const named = laterParts(parts).sort((a, b) => byCodePoint(a.part, b.part)).map(({ part, digest }) => `${pythonJson(part)}:${pythonJson(digest)}`);
+/** Hash the sorted map of part names to digests as the API's `split` writes it. */
+async function digestParts(parts: BoardPart[]): Promise<string> {
+  const named = parts.sort((a, b) => byCodePoint(a.part, b.part)).map(({ part, digest }) => `${pythonJson(part)}:${pythonJson(digest)}`);
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`{${named.join(",")}}`));
   return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+
+/** The digest over the ordinary deferred parts, as stored in `first_view.later`. */
+export const laterDigest = (parts: readonly BoardPart[]): Promise<string> => digestParts(laterParts(parts));
+
+/** The independent digest over the deferred team and step parts. */
+export const teamLaterDigest = (parts: readonly BoardPart[]): Promise<string> => digestParts(teamLaterParts(parts));

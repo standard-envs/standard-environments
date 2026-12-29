@@ -82,7 +82,7 @@
   {
     "slug": "read-a-trial",
     "title": "Read a Trial: Transcripts, Grades, Teams, and Traces",
-    "description": "Inspect a single trial attempt including its transcript, verifier rewards, team seats, retained trace files, and failure reasons."
+    "description": "Open a trial from Analyze and inspect its available transcripts, verifier rewards, team seats, trace files, and failure reasons."
   },
   {
     "slug": "retry-and-rerun",
@@ -92,7 +92,7 @@
   {
     "slug": "analyze",
     "title": "Analyze: Benchmark Metrics, Sectors, and SE Analyze",
-    "description": "Compare run groups with statistical frontier charts, sector breakdowns, failure classifications, CSV exports, and SE Analyze reports."
+    "description": "Compare run groups and team lineups, inspect time to first token and role, seat, and step metrics, and open SE Analyze reports."
   },
   {
     "slug": "campaigns",

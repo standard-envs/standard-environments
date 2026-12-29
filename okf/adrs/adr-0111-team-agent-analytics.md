@@ -50,7 +50,7 @@ The work ships as several pull requests. Each updates the decisions it implement
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
 | 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | built: the readers in #5052 (PR 04a), the stored rows and their triggers in PR 04b, steps, the hub's call log and session files in PR 04c, the hub's record of its seats in PR 04d |
 | 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | PR 06 built the roster, `team_seats` and `team_seat_tasks`. PR 06b adds substitutions and bounded skill/MCP name maps. PR 06c adds workflow and seat steps. PR 06d adds roles. |
-| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores, automatic dataset groups and filters for REST and Zero are built. Standard and Model groups display rosters and workflow filters. Analyze workflow views follow in PR 09. |
+| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores, automatic dataset groups and filters for REST and Zero are built. Standard and Model groups display rosters and workflow filters. Analyze Metrics shows team comparison, stored role and seat metrics, and step breakdowns when the board records them. |
 
 ## Context
 
@@ -120,6 +120,10 @@ they were.
    Dataset rounds keep a workflow summary under the existing header so a page read need not scan
    the rosters. The automatic public group has a stable stored identity for board and page grants
    (see [Analyze boards](../architectures/analyze-board.md)).
+   Analyze filters the stored appearances at their published grouping and displays paired
+   substitutions separately. Member Breakdown presents the published seat, step and task rollups
+   and links to the configuration's trials. Arbitrary regrouping and attempt-to-seat drilldown
+   require additional producer data.
    The Leaderboard applies seat and score predicates before slicing the page. Grouping runs over the
    rows the page loaded. A named step adds its score to the table and becomes the score-range input.
 

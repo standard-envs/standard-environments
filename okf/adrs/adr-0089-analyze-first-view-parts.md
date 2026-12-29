@@ -17,6 +17,8 @@ sources:
   - "services/api/tests/test_analyze_board_text.py"
   - "services/api/tests/test_analyze_team_parts.py"
   - "services/zero/src/queries.ts"
+  - "web/src/data/board-parts.ts"
+  - "web/src/lib/zero-reads.tsx"
   - "web/src/components/analyze-board/board-model.ts"
   - "web/src/components/analyze-board/board-sector-charts.ts"
 related:
@@ -75,7 +77,9 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
    one build beside the board of another. The page checks `later`, not each values part's own
    digest: a commit can move a field median or a tool name and no values part. It hashes the
    `task_values`, `task_field` and `tool_names` parts it received exactly as Python wrote
-   them, so a part it does not know changes nothing.
+   them, so a part it does not know changes nothing. For boards with `first_view.team_later`
+   ([ADR-0111](adr-0111-team-agent-analytics.md)), the same delivery must also match the digest
+   over its team and step parts. A mismatch follows the existing wait and REST fallback.
 6. **Boards stored before this are rebuilt once,** by the start-up pass that does so for
    every such key (`BOARD_SECTIONS`).
 7. **Each Zero query that returns a board's parts gains two that split it.**
@@ -115,8 +119,8 @@ answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
 10. **Team lazy parts carry their own digest, `first_view.team_later` (STA-1840).**
     `TEAM_APART` stores `["team_seats"]`, `["team_seat_tasks"]`, `["team_roles"]` and
     `["workflow_steps"]` once per board. It leaves no placeholders in `["board"]`, so readers
-    from an earlier release can assemble the sections in any order. The existing `analyzeBoards.values` and
-    `publicValues` queries deliver the parts, and REST assembles them into the document.
+    from an earlier release can assemble the sections in any order. The existing `analyzeBoards.values`,
+    `publicValues` and `grantValues` queries deliver the parts. REST assembles them into the document.
     Their names and digests hash into `first_view.team_later`, omitted when a board has none.
     A role change therefore moves the board digest while preserving the `v1:` part list
     and the definition of `first_view.later`.

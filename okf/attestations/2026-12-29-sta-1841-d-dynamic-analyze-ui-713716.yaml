@@ -1,0 +1,98 @@
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-29T12:46:28.424459Z"
+  kind: reread
+  status: pass
+  method: "Reread the workflow and stored-board passages against the current UI, Zero later-parts and REST paths, viewer reset, chart tooltip and Trial link code. Compared the actor schemas with the producer DTOs at fb1416dcf and eeeef6864. Unrelated architecture sections were outside this reread."
+  details: "Adds lineup charts, stored role and seat measures, sparse task and step views and independent team-part validation."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-29T12:46:28.424459Z"
+  kind: reread
+  status: pass
+  method: "Reread the workflow and stored-board passages against the current UI, Zero later-parts and REST paths, viewer reset, chart tooltip and Trial link code. Compared the actor schemas with the producer DTOs at fb1416dcf and eeeef6864. Unrelated architecture sections were outside this reread."
+  details: "Adds lineup charts, stored role and seat measures, sparse task and step views and independent team-part validation."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-29T12:46:28.424459Z"
+  kind: reread
+  status: pass
+  method: "Reread the workflow and stored-board passages against the current UI, Zero later-parts and REST paths, viewer reset, chart tooltip and Trial link code. Compared the actor schemas with the producer DTOs at fb1416dcf and eeeef6864. Unrelated architecture sections were outside this reread."
+  details: "Adds lineup charts, stored role and seat measures, sparse task and step views and independent team-part validation."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-29T12:46:28.424459Z"
+  kind: reread
+  status: pass
+  method: "Reread the workflow and stored-board passages against the current UI, Zero later-parts and REST paths, viewer reset, chart tooltip and Trial link code. Compared the actor schemas with the producer DTOs at fb1416dcf and eeeef6864. Unrelated architecture sections were outside this reread."
+  details: "Adds lineup charts, stored role and seat measures, sparse task and step views and independent team-part validation."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-29T12:46:28.424459Z"
+  kind: reread
+  status: pass
+  method: "Reread the workflow and stored-board passages against the current UI, Zero later-parts and REST paths, viewer reset, chart tooltip and Trial link code. Compared the actor schemas with the producer DTOs at fb1416dcf and eeeef6864. Unrelated architecture sections were outside this reread."
+  details: "Adds lineup charts, stored role and seat measures, sparse task and step views and independent team-part validation."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-29T12:46:30.107902Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-guide manifest and generated llms.txt decisions and checked their Analyze and Read a trial inputs against the guide diff and new route controls."
+  details: "Updates guide metadata and the existing feature summary of generated llms.txt."
+- note: "okf/adrs/adr-0111-public-guides-from-checked-in-files.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-29T12:46:30.107902Z"
+  kind: reread
+  status: pass
+  method: "Reread the public-guide manifest and generated llms.txt decisions and checked their Analyze and Read a trial inputs against the guide diff and new route controls."
+  details: "Updates guide metadata and the existing feature summary of generated llms.txt."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-29T13:22:37.224227Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Analyze board and read the dependency entry and round-conversion paragraph. The campaign implementation and other campaign sections were outside the reread."
+  details: "The cited round-conversion contract is outside the Analyze workflow UI changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-29T13:22:38.923284Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides overview and the Analyze and Read a trial passages. Compared the added description against analyze.json:15\u201319, read-a-trial.json:13, team-comparison-chrome.tsx:41\u201343 and team-member-breakdown.tsx:100\u2013106. Other sections were outside the reread."
+  details: "Names the workflow views covered by Analyze and the existing Trial navigation described by Read a trial."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-30T04:51:15.013316Z"
+  kind: reread
+  status: pass
+  method: "Reread the merged ADR status row and workflow decision, and the Analyze board passages on unkeyed parts, deferred reads and workflow panels. Checked the merged analyze_parts.py, analyze_stats.py and analyze_team.py against the client digest, assembly, roster and breakdown paths. Checked optional producer formats on the named task branches. Other sections were outside this reread."
+  details: "Records the Analyze views on top of the merged workflow producers and the stored availability rules for role matches and step rollups."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-30T04:51:15.013316Z"
+  kind: reread
+  status: pass
+  method: "Reread the merged ADR status row and workflow decision, and the Analyze board passages on unkeyed parts, deferred reads and workflow panels. Checked the merged analyze_parts.py, analyze_stats.py and analyze_team.py against the client digest, assembly, roster and breakdown paths. Checked optional producer formats on the named task branches. Other sections were outside this reread."
+  details: "Records the Analyze views on top of the merged workflow producers and the stored availability rules for role matches and step rollups."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-30T09:59:40.703543Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR-0089 deferred-parts decision, Analyze board workflow and REST redaction passages, and the docs-authoring Analyze guide entry. Checked zero-reads.tsx:1514\u20131545, analyze_stats.py:6235\u20136273, analyze_team.py:710\u2013726, analyze-team.ts:98\u2013105, and team-member-breakdown.tsx:55\u201396,125\u2013136. Other sections were outside this reread."
+  details: "Preserves the authorized grant reader and documents pooled step labels and the selector when the stored step lists are withheld."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-30T09:59:40.703543Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR-0089 deferred-parts decision, Analyze board workflow and REST redaction passages, and the docs-authoring Analyze guide entry. Checked zero-reads.tsx:1514\u20131545, analyze_stats.py:6235\u20136273, analyze_team.py:710\u2013726, analyze-team.ts:98\u2013105, and team-member-breakdown.tsx:55\u201396,125\u2013136. Other sections were outside this reread."
+  details: "Preserves the authorized grant reader and documents pooled step labels and the selector when the stored step lists are withheld."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1841-d-dynamic-analyze-ui"
+  at: "2026-12-30T09:59:40.703543Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR-0089 deferred-parts decision, Analyze board workflow and REST redaction passages, and the docs-authoring Analyze guide entry. Checked zero-reads.tsx:1514\u20131545, analyze_stats.py:6235\u20136273, analyze_team.py:710\u2013726, analyze-team.ts:98\u2013105, and team-member-breakdown.tsx:55\u201396,125\u2013136. Other sections were outside this reread."
+  details: "Preserves the authorized grant reader and documents pooled step labels and the selector when the stored step lists are withheld."
