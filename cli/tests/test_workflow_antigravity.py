@@ -1766,3 +1766,68 @@ def test_non_idle_stop_does_not_retry_503(
     agy.hook("Stop", fullyIdle=False)
     assert routes == ["batches"]
     assert sleeps == [1]
+
+
+@pytest.mark.parametrize("flushed", [False, True])
+def test_idle_retry_sends_only_a_subagents_unsent_batch(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch, flushed: bool
+) -> None:
+    """An idle retry resends a subagent's failed batch, unless a later hook did."""
+    child = (
+        agy.path.parents[3]
+        / "made-up-child/.system_generated/logs/transcript_full.jsonl"
+    )
+    child.parent.mkdir(parents=True)
+    child.write_text(
+        json.dumps(
+            {
+                "type": "USER_INPUT",
+                "content": "child",
+                "created_at": "1970-01-01T00:00:11Z",
+                "source": "fixture",
+                "status": "DONE",
+                "step_index": 1,
+            }
+        )
+        + "\n"
+    )
+    child_hook = {"conversationId": "made-up-child", "transcriptPath": str(child)}
+    requests: list[tuple[str, int]] = []
+    sleeps: list[float] = []
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Refuse the subagent's first batch and store every other one."""
+        body = json.loads(request.content)
+        refused = body["session"] == "made-up-child" and not any(
+            status == 503 for _, status in requests
+        )
+        requests.append((body["session"], 503 if refused else 200))
+        if refused:
+            return httpx.Response(503, text="busy")
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "session",
+                "stored": True,
+                "last_batch": body["batch"],
+                "last_step_id": body["steps"][-1]["step_id"],
+            },
+        )
+
+    def sleep(seconds: float) -> None:
+        """Let another hook flush the group during the backoff when asked."""
+        sleeps.append(seconds)
+        if flushed and len(sleeps) == 2:
+            agy.hook("PostInvocation")
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleep)
+    agy.write("USER_INPUT", "lead", 10)
+    agy.hook("PostInvocation")
+    sleeps.clear()
+    agy.hook("Stop", fullyIdle=True, **child_hook)
+    assert requests == [(SESSION, 200), ("made-up-child", 503), ("made-up-child", 200)]
+    assert sleeps == ([1, 1, 1] if flushed else [1, 1])

@@ -18,8 +18,9 @@ if TYPE_CHECKING:
 
 # 2026-11-03 release: 84 s API gap, 120 s ge-release.sh fallback recreate.
 _END_RETRY_DELAYS: tuple[float, ...] = (1, 2, 4, 8, 16, 32, 64)
-# Grok SessionEnd --wait has a 10 s timeout (2026-12-23 hooks); stay by 8 s.
-_WAIT_RETRY_BUDGET_SECONDS = 8.0
+# Grok ends its SessionEnd hook at 10 s (2026-12-23). No retry starts after this;
+# a running request is left alone, as its state is saved before it is sent.
+_WAIT_RETRY_BUDGET_SECONDS = 8.5
 
 
 def _run_dict(meta: dict[str, Any]) -> dict[str, str]:
@@ -447,10 +448,8 @@ def _cut_and_flush(
                 meta_path, meta, lead, target, batches, waiting=True
             )
             return waiting_retryable, bool(lead.row.get("ending"))
-    group, final_retryable = _flush(meta_path, meta, lead, target, batches)
-    if group is None:
-        return final_retryable, bool(lead.row.get("ending"))
-    return final_retryable, bool(lead.row.get("ending"))
+    _, retryable = _flush(meta_path, meta, lead, target, batches)
+    return retryable, bool(lead.row.get("ending"))
 
 
 def _take_wakes(
@@ -543,7 +542,6 @@ def _send_locked(
     project_cwd: Path | None,
     take_wakes: bool,
     wake_idle: bool = False,
-    deadline: float | None = None,
 ) -> tuple[bool, bool, bool, bool]:
     """Reload under the send lock; return sent, retryable, idle and ending."""
     from ge_cli import _push
@@ -599,7 +597,7 @@ def _send_locked(
         not take_wakes
         and not lead.row.get("ending")
         and not meta.get("end_pending")
-        and not (had_idle and lead.row.get("pending"))
+        and not had_idle
     ):
         return False, False, had_idle, False
     auth: state.Credentials | None = None
@@ -633,7 +631,6 @@ def _send_locked(
             adapter,
             settings.seat,
             notice_marker(adapter.name, accepted.session_id),
-            deadline=deadline,
         )
         retryable, ending = _cut_and_flush(meta_path, meta, lead, target, batches)
     return True, retryable, had_idle, ending
@@ -678,7 +675,6 @@ def _retry_final_send(
                     project_cwd=project_cwd,
                     take_wakes=False,
                     wake_idle=had_idle,
-                    deadline=deadline if math.isfinite(deadline) else None,
                 )
             if not sent or not retryable:
                 break

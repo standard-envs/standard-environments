@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
@@ -53,8 +52,6 @@ class Destination:
     seat: str | None = None
     #: Where the session's hooks find a refusal to show; None shows none.
     notice: str | None = None
-    #: Retry attempts stop sending when the shared budget is spent.
-    deadline: float | None = None
 
     def check_periods(self) -> None:
         """Discard stale reads even when the project was reconnected during a send."""
@@ -67,18 +64,11 @@ class Destination:
         # any steps in its body were written while tracing was on, and holding the
         # switch lock across the request would make `off` wait for the network.
         self.check_periods()
-        options: dict[str, Any] = {}
-        if self.deadline is not None:
-            remaining = self.deadline - time.monotonic()
-            if remaining <= 0:
-                raise UploadFailed("retry budget elapsed")
-            options["timeout"] = httpx.Timeout(remaining)
         try:
             response = self.client.post(
                 f"{self.url}/{route}",
                 headers=state.workflow_headers(self.key),
                 json=body,
-                **options,
             )
         except httpx.InvalidURL as exc:
             raise UploadFailed(f"network error sending {route}") from exc

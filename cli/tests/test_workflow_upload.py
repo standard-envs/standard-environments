@@ -9,6 +9,7 @@ import runpy
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import httpx
@@ -1005,103 +1006,99 @@ def test_retry_lock_deduplicates_concurrent_retry_workers(transcript, monkeypatc
     assert routes == ["batches"] and sleeps == [1]
 
 
+@pytest.fixture
+def pinned_clock(monkeypatch):
+    """Pin the monotonic clock, advanced by each sleep, and record the sleeps."""
+    clock = SimpleNamespace(now=0.0, sleeps=[])
+
+    def sleep(seconds):
+        """Advance the pinned clock instead of waiting."""
+        clock.sleeps.append(seconds)
+        clock.now += seconds
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(time, "sleep", sleep)
+    return clock
+
+
 @pytest.mark.parametrize(
     ("slow", "expected_sleeps", "expected_batches"),
-    [(0, [1, 1, 2, 4], 3), (4, [1, 1, 2], 2)],
+    [(0, [1, 1, 2, 4], 4), (4, [1, 1, 2], 3), (7, [1, 1], 2)],
 )
 def test_wait_retry_stays_within_grok_budget(
-    transcript, monkeypatch, slow, expected_sleeps, expected_batches
+    transcript, monkeypatch, pinned_clock, slow, expected_sleeps, expected_batches
 ):
-    """wait=True stops retrying before the 8 s budget, sooner on slow failures."""
+    """wait=True starts no retry past its budget, which slow requests use up."""
     from ge_cli._workflow_upload import upload
 
     routes = []
-    sleeps: list[float] = []
-    clock = 0.0
-
-    def monotonic():
-        """Read the pinned retry clock."""
-        return clock
-
-    def sleep(seconds):
-        """Advance the pinned retry clock with each sleep."""
-        nonlocal clock
-        sleeps.append(seconds)
-        clock += seconds
 
     def accept(request):
-        """Refuse the first batch, counting the slow failure before its reply."""
-        nonlocal clock
-        route = request.url.path.split("/")[-1]
-        routes.append(route)
-        if len(routes) == 2:
-            clock += slow
+        """Refuse every batch after 0.05 s, and the second after *slow* more."""
+        routes.append(request.url.path.split("/")[-1])
+        pinned_clock.now += 0.05 + (slow if len(routes) == 2 else 0)
         return httpx.Response(503, text="busy")
 
     monkeypatch.setattr(
         _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
     )
-    monkeypatch.setattr(time, "monotonic", monotonic)
-    monkeypatch.setattr(time, "sleep", sleep)
     transcript.write_text(_answer("done").rstrip())
     upload(_event(transcript, "SessionEnd"), wait=True)
     assert routes == ["batches"] * expected_batches
-    assert sleeps == expected_sleeps
-    assert sum(sleeps) <= 8
+    assert pinned_clock.sleeps == expected_sleeps
 
 
-def test_wait_retry_bounds_request_timeout(transcript, monkeypatch):
-    """wait=True keeps the first timeout and caps retries by the shared deadline."""
+def test_wait_retry_sends_end_after_a_slow_batch(transcript, monkeypatch, pinned_clock):
+    """A retry whose batch lands past the budget still sends the end."""
     from ge_cli._workflow_upload import upload
 
-    observed = []
-    sleeps: list[float] = []
-    clock = 0.0
-    attempts = 0
-
-    def monotonic():
-        """Read the pinned request-timeout clock."""
-        return clock
-
-    def sleep(seconds):
-        """Advance the pinned clock with each sleep."""
-        nonlocal clock
-        sleeps.append(seconds)
-        clock += seconds
+    routes = []
 
     def accept(request):
-        """Record request timeouts; fail once, then consume 2 s before accepting."""
-        nonlocal attempts, clock
-        timeout = request.extensions["timeout"]
-        observed.append((timeout["connect"], timeout["read"], timeout["write"]))
-        route = request.url.path.split("/")[-1]
-        if route == "end":
+        """Refuse the first batch, then store the retry after ten seconds."""
+        routes.append(request.url.path.split("/")[-1])
+        if routes[-1] == "end":
             return httpx.Response(
                 200, json={"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
             )
-        attempts += 1
-        if attempts == 1:
+        if len(routes) == 1:
             return httpx.Response(503, text="busy")
-        clock += 2
+        pinned_clock.now += 10
         body = json.loads(request.content)
         return _receipt(body["batch"], body["steps"][-1]["step_id"])
 
-    def factory():
-        """Make a client with the upload-sized timeout used in production."""
-        return httpx.Client(
-            transport=httpx.MockTransport(accept),
-            timeout=httpx.Timeout(30.0, read=600.0, write=600.0),
-        )
-
-    monkeypatch.setattr(_push, "client", factory)
-    monkeypatch.setattr(time, "monotonic", monotonic)
-    monkeypatch.setattr(time, "sleep", sleep)
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
     transcript.write_text(_answer("done").rstrip())
     upload(_event(transcript, "SessionEnd"), wait=True)
-    assert observed[0][0] == pytest.approx(30.0)
-    assert observed[0][1] == pytest.approx(600.0)
-    assert observed[1] == (pytest.approx(6.0),) * 3
-    assert observed[2] == (pytest.approx(4.0),) * 3
+    assert routes == ["batches", "batches", "end"]
+
+
+def test_spent_wait_budget_keeps_the_platform_error(
+    transcript, monkeypatch, pinned_clock
+):
+    """Status keeps the 503 when the budget runs out before a retry sends."""
+    from ge_cli._workflow_upload import upload
+
+    routes: list[str] = []
+
+    def client():
+        """Take ten seconds to get going on the retry."""
+        pinned_clock.now += 10 if routes else 0
+        return httpx.Client(transport=httpx.MockTransport(accept))
+
+    def accept(request):
+        """Refuse every batch."""
+        routes.append(request.url.path.split("/")[-1])
+        return httpx.Response(503, text="busy")
+
+    monkeypatch.setattr(_push, "client", client)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"), wait=True)
+    [(_, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert row["last_error"]["status"] == 503
+    assert row["last_error"]["message"] == "platform refused batch (503)"
 
 
 def test_read_group_upload_failure_is_retried(transcript, monkeypatch):
