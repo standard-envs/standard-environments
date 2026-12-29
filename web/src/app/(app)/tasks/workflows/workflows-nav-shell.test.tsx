@@ -46,7 +46,7 @@ it.each([
   [`/tasks/workflows/${WF}/rounds/r1/eval`, "from=refinements", "workflows"],
   [`/tasks/workflows/${WF}/settings`, "lane=web", "workflows"],
   [`/tasks/workflows/${WF}/refine`, "", "workflows"],
-])("selects %s?%s as %s in the Hub rail", (pathname, search, expected) => {
+])("selects %s?%s as %s in the Hub rail", /** Check the current link for this route. */ (pathname, search, expected) => {
   expect(activeWorkflowsSection(pathname, new URLSearchParams(search).getAll("from"))).toBe(expected);
   navState.pathname = pathname;
   navState.search = search;
@@ -70,7 +70,7 @@ it.each([
   expect(screen.getByTestId("child")).toHaveTextContent("page");
 });
 
-it("reveals the active Hub link on mobile viewports", () => {
+it("reveals the active Hub link on mobile viewports", /** Check that Refinements scrolls into view. */ () => {
   const scrollIntoView = vi.fn();
   const originalScroll = Element.prototype.scrollIntoView;
   const originalMatchMedia = window.matchMedia;
@@ -96,7 +96,7 @@ it("reveals the active Hub link on mobile viewports", () => {
   }
 });
 
-it("wraps TraceGroupPage in the Hub rail with Workflows active and no counts", async () => {
+it("wraps TraceGroupPage in the Hub rail with Workflows active and no counts", /** Check the rail around a trace group. */ async () => {
   const page = await TraceGroupPage({ params: Promise.resolve({ groupId: "g-1" }) });
   const { Wrapper } = liveWrapper();
   render(page, { wrapper: Wrapper });
@@ -112,7 +112,7 @@ it("keeps isWorkflowRoundPath in sync with workflowRoundHref", () => {
   expect(isWorkflowRoundPath(workflowRoundHref(WF, "r1") + "/eval")).toBe(false);
 });
 
-it("reveals the active Hub link when resized from desktop to mobile", () => {
+it("reveals the active Hub link when resized from desktop to mobile", /** Check scrolling and listener cleanup. */ () => {
   const scrollIntoView = vi.fn();
   const originalScroll = Element.prototype.scrollIntoView;
   const originalMatchMedia = window.matchMedia;

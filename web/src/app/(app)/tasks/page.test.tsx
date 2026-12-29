@@ -64,7 +64,7 @@ const ONE_SET: repoSourcesApi.RepoManifestStatus = {
 const builderAccess = vi.hoisted(() => ({ known: true, shown: true, needsPick: false }));
 vi.mock("@/data/chat-access", () => ({ useChatAccess: () => builderAccess }));
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/tasks",
+  usePathname: /** Return the Hub pathname for guide navigation. */ () => "/tasks",
   useRouter: () => ({ push: routerPush }),
   useSearchParams: () => new URLSearchParams(window.location.search),
 }));
@@ -461,22 +461,24 @@ describe("TasksPage", () => {
     ["tasks-custom-benchmarks", "region", "My benchmarks"],
     ["tasks-create-benchmark", "button", "Create custom benchmark"],
     ["tasks-build-agent", "link", "Build with agent"],
-  ] as const)("reveals %s from Drafts without activating it", async (target, role, name) => {
-    mockTaskLists(() => EMPTY_PAGE);
+  ] as const)("reveals %s from Drafts without activating it", /** Check focus after the guide leaves Drafts. */ async (target, role, name) => {
+    mockTaskLists(/** Start with no authored tasks. */ () => EMPTY_PAGE);
     const { rerender } = renderPage({ section: "tasks", tab: "drafts" });
     Element.prototype.scrollIntoView = vi.fn();
     await revealInApp(target);
     expect(routerPush).toHaveBeenCalledWith("/tasks");
     window.history.replaceState(null, "", "/tasks");
     rerender(<TasksSurface />);
-    await waitFor(() => expect(screen.getByRole(role, { name })).toHaveFocus());
+    await waitFor(/** Check focus on the revealed target. */ () => expect(screen.getByRole(role, { name })).toHaveFocus());
     expect(screen.queryByRole("region", { name: "New custom benchmark" })).toBeNull();
     expect(routerPush).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps both creation actions available while My benchmarks loads", async () => {
-    mockTaskLists(() => EMPTY_PAGE);
-    vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockReturnValue(new Promise(() => undefined));
+  it("keeps both creation actions available while My benchmarks loads", /** Check the header before the list arrives. */ async () => {
+    mockTaskLists(/** Resolve task totals independently of benchmarks. */ () => EMPTY_PAGE);
+    vi.mocked(customBenchmarksApi.fetchCustomBenchmarks).mockReturnValue(
+      new Promise(/** Leave the benchmark list pending. */ () => undefined),
+    );
     renderPage();
     const mine = within(screen.getByRole("region", { name: "My benchmarks" }));
     expect(await mine.findByText("0 tasks")).toBeVisible();
@@ -567,11 +569,11 @@ describe("TasksPage", () => {
     expect(toggle).toBeDisabled();
   });
 
-  it("restores the custom benchmark form on returning to My benchmarks", async () => {
-    mockTaskLists(() => EMPTY_PAGE, {
+  it("restores the custom benchmark form on returning to My benchmarks", /** Check that the name survives a section switch. */ async () => {
+    mockTaskLists(/** Return no authored tasks alongside two forks. */ () => EMPTY_PAGE, {
       ...EMPTY_PAGE,
       total: 2,
-      items: manyTasks(2).map((task) => ({ ...task, provenance: "benchmark_reference" })),
+      items: manyTasks(2).map(/** Mark the task as a fork. */ (task) => ({ ...task, provenance: "benchmark_reference" })),
     });
     vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
     const user = userEvent.setup();
@@ -852,7 +854,9 @@ describe("TasksPage", () => {
     expect(screen.getByRole("button", { name: "Create custom benchmark" })).toBeDisabled();
     rerender(<TasksSurface section="tasks" />);
     expect(screen.queryByRole("region", { name: "New custom benchmark" })).toBeNull();
-    await act(async () => link.reject(new Error("the repository or the benchmark already belongs to another pair")));
+    await act(/** Fail the link while the form is hidden. */ async () =>
+      link.reject(new Error("the repository or the benchmark already belongs to another pair")),
+    );
     rerender(<TasksSurface />);
     const restored = within(screen.getByRole("region", { name: "New custom benchmark" }));
     expect(restored.getByText(

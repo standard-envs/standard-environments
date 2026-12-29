@@ -267,8 +267,8 @@ function IdentityTasksSurface({
     }
   }
 
-  // A pending create must not navigate back after the user leaves the Hub.
-  useEffect(() => () => benchmarkController.current?.abort(), []);
+  useEffect(/** Register cleanup for this Hub identity. */ () =>
+    /** Prevent a late redirect after unmount. */ () => benchmarkController.current?.abort(), []);
 
   const sectionCounts: Record<CoreTasksSection, number | undefined> = {
     benchmarks: benchmarks.data?.length,
@@ -308,9 +308,8 @@ function IdentityTasksSurface({
                     aria-expanded={benchmarkOpen}
                     className="button-secondary"
                     disabled={creatingAny}
-                    onClick={() => {
-                      setBenchmarkOpen((open) => !open);
-                      // Keep typed fields but clear any previous repository and partial result.
+                    onClick={/** Keep typed fields but reset the repository, result and error. */ () => {
+                      setBenchmarkOpen(/** Toggle the benchmark form. */ (open) => !open);
                       setCreatedId(undefined);
                       setBenchmarkRepo("");
                       setBenchmarkError(undefined);
@@ -452,10 +451,10 @@ function IdentityTasksSurface({
         <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
           {picked.size > 0 ? (
             <SelectionRun
-              key={shownPicks.map((task) => task.id).join()}
+              key={shownPicks.map(/** Key the run by selected task IDs. */ (task) => task.id).join()}
               devUserId={identity.userId}
               tasks={shownPicks}
-              onClear={() => setPicked(new Map())}
+              onClear={/** Clear the cross-table selection. */ () => setPicked(new Map())}
               onBusyChange={setSelectionHeld}
               canCreate={capabilities.canWrite}
               locked={benchmarkBusy}

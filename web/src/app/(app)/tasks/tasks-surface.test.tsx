@@ -361,8 +361,8 @@ describe("TasksSurface sidebar and category views", () => {
     expect(window.location.search).toBe("?section=tasks");
   });
 
-  it("keeps creation controls and task totals out of the Tasks section", async () => {
-    mockTaskLists(() => ({ ...EMPTY_PAGE, items: [ownTask()], total: 1 }));
+  it("keeps creation controls and task totals out of the Tasks section", /** Check Tasks after the table loads. */ async () => {
+    mockTaskLists(/** Give the Tasks section a nonzero total. */ () => ({ ...EMPTY_PAGE, items: [ownTask()], total: 1 }));
 
     renderPage({ section: "tasks" });
 
@@ -419,7 +419,7 @@ describe("TasksSurface sidebar and category views", () => {
     );
   });
 
-  it("shows task totals without creation controls for a read-only account", async () => {
+  it("shows task totals without creation controls for a read-only account", /** Check the lab identity on My benchmarks. */ async () => {
     identityStore.setIdentity(identityStore.PRESETS.lab);
     mockTaskLists(() => EMPTY_PAGE);
 
@@ -432,7 +432,7 @@ describe("TasksSurface sidebar and category views", () => {
     expect(screen.queryByRole("button", { name: "New task" })).not.toBeInTheDocument();
   });
 
-  it("explains when Evals is off without fetching its list or exposing creation controls", async () => {
+  it("explains when Evals is off without fetching its list or exposing creation controls", /** Check the disabled Evals panel and its requests. */ async () => {
     const draftsSpy = vi.spyOn(authoringApi, "fetchDraftList");
     const orgsSpy = vi.spyOn(organizationsApi, "fetchBillingOrganizations");
     const tracesSpy = vi.spyOn(tracesApi, "fetchTraceFolders");
