@@ -7,8 +7,9 @@ import { PublicDocsBlockScroll } from "@/components/docs/public-docs-block-scrol
 import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { authConfiguration } from "@/lib/auth-config";
 import { guideHref } from "@/lib/guide-links";
-import { extractGuideHeadings, getPublicGuide, loadPublicDocsCatalog, type PublicDocsGuide, type PublicDocsTreeNode } from "@/lib/public-docs";
+import { extractGuideHeadings, isValidPublicSlug, lookupPublicGuide, type PublicDocsGuide, type PublicDocsTreeNode } from "@/lib/public-docs";
 import { SITE_NAME } from "@/lib/site";
+import { getRequestPublicDocsCatalog, getRequestPublicGuide } from "../request-catalog";
 
 /** Build the identical in-app redirect used for unlisted, private, or unknown guide slugs. */
 function unlistedGuideRedirect(slug: string, rawBlock?: string | string[]): string {
@@ -25,7 +26,7 @@ function flattenTree(nodes: PublicDocsTreeNode[]): PublicDocsGuide[] {
 /** Emit canonical, search, and social metadata for opted-in public guides only. */
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const guide = getPublicGuide(slug);
+  const guide = getRequestPublicGuide(slug);
   if (!guide) return {};
   const canonical = new URL(`/docs/${guide.slug}`, authConfiguration().origin).toString();
   const title = `${guide.seoTitle} — ${SITE_NAME}`;
@@ -60,10 +61,11 @@ export default async function PublicGuidePage({
   const rawBlock = (await searchParams)?.docsBlock;
   const docsBlock = typeof rawBlock === "string" && rawBlock ? rawBlock : undefined;
 
-  const guide = getPublicGuide(slug);
+  if (!isValidPublicSlug(slug)) redirect(unlistedGuideRedirect(slug, rawBlock));
+  const catalog = getRequestPublicDocsCatalog();
+  const guide = lookupPublicGuide(catalog, slug);
   if (!guide) redirect(unlistedGuideRedirect(slug, rawBlock));
 
-  const catalog = loadPublicDocsCatalog();
   const parent = guide.parentSlug ? catalog.bySlug.get(guide.parentSlug) : undefined;
   const ordered = flattenTree(catalog.tree);
   const currentIndex = ordered.findIndex(/** Locate this guide in reading order. */ (item) => item.slug === guide.slug);

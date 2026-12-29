@@ -19,6 +19,7 @@ sources:
   - "web/src/app/docs/layout.tsx"
   - "web/src/app/docs/page.tsx"
   - "web/src/app/docs/[slug]/page.tsx"
+  - "web/src/app/docs/request-catalog.ts"
   - "web/src/lib/docs-editor-return.ts"
   - "web/src/components/docs/docs-feedback.tsx"
   - "images/web/Dockerfile"

@@ -236,9 +236,21 @@ export function loadPublicDocsCatalog(docsDir?: string): PublicDocsCatalog {
   return buildPublicDocsCatalog(entries, seedGuides);
 }
 
+const PUBLIC_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Return whether a slug matches the lowercase hyphenated guide slug grammar. */
+export function isValidPublicSlug(slug: string): boolean {
+  return PUBLIC_SLUG_PATTERN.test(slug);
+}
+
+/** Return one publicly projected guide from a loaded catalog, or `null` when unlisted. */
+export function lookupPublicGuide(catalog: PublicDocsCatalog, slug: string): PublicDocsGuide | null {
+  if (!isValidPublicSlug(slug)) return null;
+  return catalog.bySlug.get(slug) ?? null;
+}
+
 /** Return one publicly projected guide by slug, or `null` when unlisted. */
 export function getPublicGuide(slug: string, docsDir?: string): PublicDocsGuide | null {
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return null;
-  const catalog = loadPublicDocsCatalog(docsDir);
-  return catalog.bySlug.get(slug) ?? null;
+  if (!isValidPublicSlug(slug)) return null;
+  return lookupPublicGuide(loadPublicDocsCatalog(docsDir), slug);
 }

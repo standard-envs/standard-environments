@@ -4,8 +4,9 @@ import type { ReactNode } from "react";
 import { AnalyticsChoicesButton } from "@/components/analytics-consent";
 import surfaceStyles from "@/components/docs/docs-surface.module.css";
 import { DEFAULT_APP_PATH } from "@/lib/app-path";
-import { loadPublicDocsCatalog, PUBLIC_SETUP_SLUG, type PublicDocsTreeNode } from "@/lib/public-docs";
+import { PUBLIC_SETUP_SLUG, type PublicDocsTreeNode } from "@/lib/public-docs";
 import { LANDING_ORIGIN, SITE_NAME, TERMS_URL } from "@/lib/site";
+import { getRequestPublicDocsCatalog } from "./request-catalog";
 
 const APP_DOCS_HREF = `${DEFAULT_APP_PATH}?docs=`;
 
@@ -30,7 +31,7 @@ function GuideNavList({ nodes, depth = 0 }: { nodes: PublicDocsTreeNode[]; depth
 
 /** Public documentation shell outside `(app)`, with plain full-load links back into the app. */
 export default function PublicDocsLayout({ children }: { children: ReactNode }) {
-  const catalog = loadPublicDocsCatalog();
+  const catalog = getRequestPublicDocsCatalog();
   const setupGuide = catalog.bySlug.get(PUBLIC_SETUP_SLUG);
 
   return (

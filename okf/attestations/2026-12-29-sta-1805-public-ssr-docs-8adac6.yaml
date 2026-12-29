@@ -47,3 +47,17 @@
   status: unknown
   method: "Dependency-only: read lines 1-642 of okf/runbooks/isolated-worktree-dev-stack.md for next.config.ts references (lines 4, 83, 183) against our web/next.config.ts diff (outputFileTracingIncludes/Excludes only); local worktree dev stack commands were not re-executed."
   details: "Attestation only (STA-1805): web/next.config.ts added outputFileTracingIncludes and outputFileTracingExcludes for /docs and /docs/[slug]; auth mode embedding, Zero aliases, and /__ge_api rewrites described in this runbook did not change."
+- note: "okf/architectures/docs-rendering.md"
+  by: "agy/sta-1805-public-ssr-docs"
+  at: "2026-12-29T02:19:36.678579Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines of docs-rendering.md (L1-40, L215-238) and adr-0111-public-guides-from-checked-in-files.md (L1-45) against web/src/app/docs/request-catalog.ts, web/src/lib/public-docs.ts, and web/src/app/docs/{layout,page,[slug]/page}.tsx; unedited sections were not re-verified."
+  details: "STA-1805 local review fix: deduplicate per-request public docs catalog loads via React cache() in web/src/app/docs/request-catalog.ts."
+- note: "okf/adrs/adr-0111-public-guides-from-checked-in-files.md"
+  by: "agy/sta-1805-public-ssr-docs"
+  at: "2026-12-29T02:19:36.678579Z"
+  kind: reread
+  status: pass
+  method: "Read edited lines of docs-rendering.md (L1-40, L215-238) and adr-0111-public-guides-from-checked-in-files.md (L1-45) against web/src/app/docs/request-catalog.ts, web/src/lib/public-docs.ts, and web/src/app/docs/{layout,page,[slug]/page}.tsx; unedited sections were not re-verified."
+  details: "STA-1805 local review fix: deduplicate per-request public docs catalog loads via React cache() in web/src/app/docs/request-catalog.ts."

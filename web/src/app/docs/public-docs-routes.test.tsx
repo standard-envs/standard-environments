@@ -4,6 +4,20 @@ import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const readDocsPublicSpy = vi.fn();
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    /** Count reads of `docs_public.json` while delegating to the real filesystem. */
+    readFileSync: (...args: Parameters<typeof actual.readFileSync>) => {
+      if (String(args[0]).endsWith("docs_public.json")) readDocsPublicSpy(String(args[0]));
+      return actual.readFileSync(...args);
+    },
+  };
+});
+
 vi.mock("next/navigation", /** Capture server redirects as thrown sentinel errors. */ () => ({
   redirect: vi.fn(/** Throw the redirect destination for route assertions. */ (url: string) => {
     throw new Error(`redirect:${url}`);
@@ -105,11 +119,33 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     ).rejects.toThrow("redirect:/benchmarks?docs=settings-admin&docsBlock=section+one");
   });
 
+  it("loads the public docs catalog once inside PublicGuidePage, skips disk reads on malformed slugs, and wires routes through React cache()", /** Verify single-page load count, malformed-slug early exit, and route wiring to the React cache() helper. */ async () => {
+    readDocsPublicSpy.mockClear();
+    await PublicGuidePage({ params: Promise.resolve({ slug: "quickstart" }) });
+    expect(readDocsPublicSpy).toHaveBeenCalledTimes(1);
+
+    readDocsPublicSpy.mockClear();
+    await expect(
+      PublicGuidePage({ params: Promise.resolve({ slug: "../settings-admin" }) }),
+    ).rejects.toThrow("redirect:/benchmarks?docs=..%2Fsettings-admin");
+    expect(readDocsPublicSpy).toHaveBeenCalledTimes(0);
+
+    for (const rel of ["src/app/docs/layout.tsx", "src/app/docs/page.tsx", "src/app/docs/[slug]/page.tsx"]) {
+      const source = readFileSync(resolve(process.cwd(), rel), "utf8");
+      expect(source, `${rel} should use request-catalog`).toContain("request-catalog");
+      expect(source, `${rel} should not call loadPublicDocsCatalog directly`).not.toContain("loadPublicDocsCatalog");
+    }
+    const helperSource = readFileSync(resolve(process.cwd(), "src/app/docs/request-catalog.ts"), "utf8");
+    expect(helperSource).toContain('import { cache } from "react"');
+    expect(helperSource).toContain("cache(");
+  });
+
   it("enforces static import boundaries on all public docs modules", /** Prove public docs never import identity, discussion, proposal, or API client modules. */ () => {
     const publicFiles = [
       "src/app/docs/layout.tsx",
       "src/app/docs/page.tsx",
       "src/app/docs/[slug]/page.tsx",
+      "src/app/docs/request-catalog.ts",
       "src/components/docs/public-docs-block-scroll.tsx",
       "src/components/docs/docs-blocks.tsx",
       "src/lib/public-docs.ts",
