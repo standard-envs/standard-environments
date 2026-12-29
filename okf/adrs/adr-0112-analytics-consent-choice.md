@@ -83,9 +83,11 @@ the referrer, the address of the private benchmark the visitor came from.
   begins, and a scrolling pane that ends under the bar gets room at its end. The room is worked out again
   when the bar or window changes size, something scrolls, or elements are added or removed. On a computer
   the card still lies over what is behind it until that is scrolled clear or someone chooses.
+  On landing, the mobile page reserves the card's height below the footer while it is visible.
 - Our agents can answer the app's bar. Tag Manager stays off for them on both sites.
 - Whoever can publish the container can run script on a page that loads it. On the app's
   origin that exposure is limited to public guides ([threat model](../architectures/security-threat-model.md), TM-34).
+  Canonical landing pages with public forms remain eligible so Google can measure visits to them.
 - The container's own settings still matter: it also collects scrolls and form events.
 - Both container settings stay empty in production until those settings are cleaned up
   ([STA-1816](https://linear.app/standard-environments/issue/STA-1816)). The privacy page's "Site

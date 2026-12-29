@@ -69,6 +69,14 @@ test("a configured build renders the consent card on public pages", () => {
   }
 });
 
+/** Check the built mobile stylesheet makes room for the measured card. */
+test("the public footer can scroll above the mobile consent card", () => {
+  const css = readAssets(site.out, ".css") + readBuilt(site.out, "about/index.html");
+  const mobile = [...css.matchAll(/@media\s*\(width<=600px\)\{((?:[^{}]*\{[^{}]*\})*)\}/g)]
+    .map((match) => match[1]).join("");
+  assert.match(mobile, /body\{padding-bottom:var\(--consent-bar-height,0(?:px)?\)/, "the mobile document has no room below its footer");
+});
+
 test("the built page carries no count: the strip ships hidden with empty slots", () => {
   const html = readBuilt(site.out, "index.html");
   assert.doesNotMatch(html, /Counts from the deployment/);

@@ -61,6 +61,7 @@ const hasBlog = await hasPublicBlog();
     <div class="page">
       <slot />
     </div>
+    {/* ADR-0112 keeps canonical public forms eligible for Tag Manager after Allow. */}
     {canonical !== false && LANDING_GTM_ID && <AnalyticsConsent gtmId={LANDING_GTM_ID} />}
   </body>
 </html>

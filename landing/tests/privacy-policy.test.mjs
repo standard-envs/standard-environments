@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { consentCookie } from "../../web/src/lib/analytics-consent.ts";
 
 const privacyPath = new URL("../src/pages/privacy.astro", import.meta.url);
 const privacy = readFileSync(privacyPath, "utf8");
@@ -79,7 +80,16 @@ test("the privacy policy explains the choice and what it controls", () => {
   assert.match(analytics, /Cloudflare Web Analytics counts visits on all pages without cookies/);
   assert.match(analytics, /Server logs still record which pages you open when you are signed in/);
   assert.match(analytics, /Analytics choices.*footer/);
-  assert.match(analytics, /180 days/);
+  const cookie = consentCookie("allow", { hostname: "standardenvs.com", protocol: "https:" });
+  const maxAge = cookie.match(/\bMax-Age=(\d+)\b/);
+  const duration = analytics.match(/we keep it in a cookie for (\d+) days/i);
+  assert.ok(maxAge && duration, "the cookie and policy must state a retention period");
+  assert.equal(Number(duration[1]) * 86400, Number(maxAge[1]), "policy days must match cookie Max-Age");
+});
+
+/** Check the version dates for the benchmark disclaimer update. */
+test("the Terms display the effective and updated dates of the revised text", () => {
+  assert.match(terms, /Effective Date: December 29, 2026<br \/>Last Updated: December 29, 2026/);
 });
 
 /** Checks that the warranty section explains the limits of benchmark results. */

@@ -56,7 +56,12 @@ test("the landing consent choices gate one clean view and stop the active tag on
   assert.equal(choices.hidden, false);
   assert.equal(document.querySelector("script"), null);
 
+  let footerFocused = false;
+  choices.addEventListener("focus", /** Observe focus returning to the visible footer after a choice. */ () => {
+    footerFocused = card.hidden && !choices.hidden;
+  });
   deny.click();
+  assert.equal(footerFocused, true, "the first choice must focus the visible footer control");
   assert.equal(card.hidden, true);
   assert.equal(cookies.get("se_consent"), "1.deny");
   assert.equal(cookies.has("_ga"), false);

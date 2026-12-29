@@ -47,6 +47,12 @@ const { gtmId } = Astro.props;
   import { mountAnalyticsConsent } from "../lib/site-analytics";
 
   mountAnalyticsConsent();
+  const card = document.getElementById("analytics-consent");
+  if (card) {
+    new ResizeObserver(/** Keep room for the footer when the card changes height. */ () => {
+      document.documentElement.style.setProperty("--consent-bar-height", `${card.offsetHeight}px`);
+    }).observe(card);
+  }
 </script>
 
 <style>
@@ -102,6 +108,8 @@ const { gtmId } = Astro.props;
   button:focus-visible, .consentCard:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
 
   @media (max-width: 600px) {
+    :global(body) { padding-bottom: var(--consent-bar-height, 0px); }
+
     .consentCard {
       inset: auto 0 0;
       width: 100%;

@@ -47,3 +47,10 @@
   status: pass
   method: "Read decision 4 against analyticsSettings, AnalyticsConsentProvider and the app layout after resolving the rebase conflict. Other app decisions were outside this read."
   details: "The app-runtime paragraph keeps the signed-in PostHog setting from main, and the landing build setting is described separately."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T02:52:07.237125Z"
+  kind: reread
+  status: pass
+  method: "Read the mobile scroll and public form paragraphs against the Astro card, Base, ContactForm and PostComments and checked the shared loader contract. Other app decisions were outside this read."
+  details: "The mobile card publishes its measured height to CSS. Canonical public forms keep the approved eligibility and publisher trust boundary."

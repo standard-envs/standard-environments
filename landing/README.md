@@ -17,11 +17,13 @@ optional analytics. Drafts, the 404 page, HeadlessChrome and browsers with
 
 Choose **Allow analytics** to send one page view per public document. The URL has
 no query string or fragment, and the five standard campaign fields are sent separately.
-The footer's **Analytics choices** reopens the card. **No thanks** clears recognized
-analytics cookies accessible to the current site. If the document loaded Google Tag
-Manager, it disables the started Analytics properties and reloads. The app and the
-landing site use the same 180-day `se_consent` cookie. Cloudflare Web Analytics
-continues counting visits without cookies through its edge setting.
+The footer's **Analytics choices** reopens the card. Closing it puts focus on that
+button. On phones the page adds space below the footer while the card is visible.
+**No thanks** clears recognized analytics cookies accessible to the current site.
+If the document loaded Google Tag Manager, it disables the started Analytics
+properties and reloads. The app and the landing site use the same 180-day
+`se_consent` cookie. Cloudflare Web Analytics continues counting visits without
+cookies through its edge setting.
 
 ## Counts
 

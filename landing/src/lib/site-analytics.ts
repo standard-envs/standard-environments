@@ -23,10 +23,10 @@ export function mountAnalyticsConsent(): void {
     choices.setAttribute("aria-expanded", String(open));
   };
 
-  /** Close a reopened card and put focus back on the footer control. */
+  /** Close the card and move focus to the footer control. */
   const dismiss = () => {
     showCard(false);
-    if (reopened) choices.focus();
+    choices.focus();
     reopened = false;
   };
 
@@ -40,6 +40,7 @@ export function mountAnalyticsConsent(): void {
       window.location.reload();
       return;
     }
+    // ADR-0112 sends the five standard campaign fields through the shared loader.
     if (trackingAllowed()) loadTagManager(gtmId);
     if (!reopened) showCard(choice === null);
   };
