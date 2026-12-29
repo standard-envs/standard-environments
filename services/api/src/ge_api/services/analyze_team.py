@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
 from ge_api.schemas import WorkflowMode
+from ge_api.services.analyze_queries import MAX_BOARD_SEAT_TASK_SEATS
 from ge_api.services.leaderboard_facets import lineup_labels
 from ge_api.services.leaderboard_workflows import safe_team_labels, safe_team_text
 from ge_api.services.trace_tool_metrics import TOOL_CLASS_NAMES
@@ -68,18 +69,28 @@ def _is_team_config_dict(entry: Mapping[str, Any]) -> bool:
     return False
 
 
-def extract_team_option(row: Any) -> dict[str, Any] | None:
+def extract_team_option(
+    row: Any, included_digests: Collection[str] | None = None
+) -> dict[str, Any] | None:
     """Extract sanitized lineup hints from a leaderboard row, else None."""
     cfg = row.configuration
     options = getattr(cfg, "agent_options", None) or {}
-    originals = getattr(row, "original_configurations", None) or []
+    raw_originals = getattr(row, "original_configurations", None) or []
+    originals = [
+        item
+        for item in raw_originals
+        if isinstance(item, Mapping)
+        and (
+            included_digests is None or item.get("configuration_id") in included_digests
+        )
+    ]
     cfg_dict = {
         "harness": cfg.harness,
         "model_provider": cfg.model_provider,
         "agent_options": options,
     }
     if not _is_team_config_dict(cfg_dict) and not any(
-        isinstance(item, Mapping) and _is_team_config_dict(item) for item in originals
+        _is_team_config_dict(item) for item in originals
     ):
         return None
     raw_seats = options.get("seats")
@@ -111,14 +122,20 @@ def extract_team_option(row: Any) -> dict[str, Any] | None:
 
 
 def _coverage(
-    priced_calls: Any, total_calls: Any, priced_trials: int, scored_trials: int
+    priced_calls: Any,
+    total_calls: Any,
+    known_cost_trials: int,
+    scored_trials: int,
+    unmeasured_call_trials: int = 0,
 ) -> float | None:
     """Fraction of calls (or scored trials when calls are absent) with known cost."""
     tc = _int(total_calls)
     if tc > 0 and priced_calls is not None:
+        if unmeasured_call_trials > 0:
+            return None
         return round(min(_int(priced_calls) / tc, 1.0), 4)
     if scored_trials > 0:
-        return round(min(priced_trials / scored_trials, 1.0), 4)
+        return round(min(known_cost_trials / scored_trials, 1.0), 4)
     return None
 
 
@@ -192,13 +209,20 @@ def _actor_fields(
 ) -> dict[str, Any]:
     """Extract shared numeric, count, cost-coverage, and tool-mix fields."""
     cost_priced_trials = _int(row.get("cost_priced_trials"))
+    known_cost_trials = (
+        _int(row["known_cost_trials"])
+        if "known_cost_trials" in row
+        else max(cost_priced_trials, _int(row.get("estimated_cost_trials")))
+    )
+    unmeasured_call_trials = _int(row.get("unmeasured_call_trials"))
     return {
         "cost_priced_trials": cost_priced_trials,
         "cost_coverage": _coverage(
             row.get("priced_calls"),
             row.get("total_calls"),
-            cost_priced_trials,
+            known_cost_trials,
             trial_count,
+            unmeasured_call_trials,
         ),
         "tool_mix": _tool_mix(row),
         **{key: _int(row.get(key)) for key in (*_ACTOR_INT_KEYS, *extra_ints)},
@@ -288,17 +312,29 @@ def build_config_team_meta(
             cli = (
                 _text(opt_map.get("cli"))
                 or _text(row.get("planned_cli"))
-                or _text(row.get("observed_cli"))
+                or (
+                    None
+                    if row.get("has_planned_cli")
+                    else _text(row.get("observed_cli"))
+                )
             )
             model = (
                 _text(opt_map.get("model"))
                 or _text(row.get("planned_model"))
-                or _text(row.get("observed_model"))
+                or (
+                    None
+                    if row.get("has_planned_model")
+                    else _text(row.get("observed_model"))
+                )
             )
             reasoning = (
                 _text(opt_map.get("reasoning"))
                 or _text(row.get("planned_reasoning"))
-                or _text(row.get("observed_reasoning"))
+                or (
+                    None
+                    if row.get("has_planned_reasoning")
+                    else _text(row.get("observed_reasoning"))
+                )
             )
             role = _text(row.get("role"))
             labels = _clean_labels(row.get("labels"))
@@ -426,10 +462,30 @@ def format_team_seats(
     return formatted
 
 
+def select_seat_task_budget(
+    seat_rows: Sequence[Mapping[str, Any]],
+) -> tuple[list[str], list[str]]:
+    """Select up to `MAX_BOARD_SEAT_TASK_SEATS` `(config, seat)` pairs round-robin."""
+    by_config: dict[str, list[tuple[int, int, str]]] = {}
+    for row in seat_rows:
+        if (seat_name := _text(row.get("seat_name"))) is None:
+            continue
+        by_config.setdefault(str(row["config"]), []).append(
+            (-_int(row.get("scored_trials")), -_int(row.get("seat_trials")), seat_name)
+        )
+    ranked: list[tuple[int, str, str]] = []
+    for cfg, items in by_config.items():
+        for rn, (_, _, seat_name) in enumerate(sorted(items)):
+            ranked.append((rn, cfg, seat_name))
+    ranked.sort()
+    chosen = ranked[:MAX_BOARD_SEAT_TASK_SEATS]
+    return [cfg for _, cfg, _ in chosen], [seat for _, _, seat in chosen]
+
+
 def build_team_seat_tasks(
     task_rows: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Pack per-task × per-seat vectors sparsely (`task_indices`, O(rows) slots)."""
+    """Pack SQL-collapsed per-seat task arrays into sparse `task_indices` vectors."""
     by_config: dict[str, list[tuple[str, Mapping[str, Any]]]] = {}
     for row in task_rows:
         if (seat_name := _text(row.get("seat_name"))) is not None:
@@ -438,21 +494,20 @@ def build_team_seat_tasks(
     parts: list[dict[str, Any]] = []
     for cfg in sorted(by_config):
         rows = by_config[cfg]
-        tasks = sorted({str(r["task"]) for _, r in rows})
+        tasks = sorted(
+            {str(t) for _, r in rows for t in (r.get("tasks") or ()) if t is not None}
+        )
         pos_by_task = {task: idx for idx, task in enumerate(tasks)}
-        by_seat: dict[str, dict[int, Mapping[str, Any]]] = {}
-        for seat, row in rows:
-            by_seat.setdefault(seat, {})[pos_by_task[str(row["task"])]] = row
         seats_out: dict[str, dict[str, Any]] = {}
-        for seat in sorted(by_seat):
-            ordered = sorted(by_seat[seat].items())
-            indices = [pos for pos, _ in ordered]
-            counts = [
-                count if (count := _int(r.get("n"))) > 0 else None for _, r in ordered
-            ]
+        for seat, row in sorted(rows, key=lambda item: item[0]):
+            seat_tasks = [str(t) for t in (row.get("tasks") or ())]
+            indices = [pos_by_task[t] for t in seat_tasks]
+            raw_n = row.get("n_arr") or ()
+            counts = [count if (count := _int(v)) > 0 else None for v in raw_n]
             means: dict[str, list[float | int | None]] = {}
             for measure, digits in SEAT_TASK_MEASURES:
-                vals = [_num(r.get(measure), digits) for _, r in ordered]
+                raw_vals = row.get(f"{measure}_arr") or ()
+                vals = [_num(v, digits) for v in raw_vals]
                 if any(v is not None for v in vals):
                     means[measure] = vals
             seats_out[seat] = {"task_indices": indices, "mean": means, "n": counts}

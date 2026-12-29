@@ -32,6 +32,7 @@ covers:
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/analyze_team.py"
   - "services/api/tests/test_analyze_team_parts.py"
+  - "services/api/tests/test_analyze_team_document.py"
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
@@ -2063,30 +2064,36 @@ reads it yet.
 - Since 2026-12-29 (STA-1840, [ADR-0111](../adrs/adr-0111-team-agent-analytics.md)), team and
   multi-step boards also store sanitized `configurations[*].team` roster metadata and optional
   `workflow_modes` (derived from team detection and declared task steps `has_steps`, with no
-  `trial_rewards` slash scan) in `["board"]`, plus lazy document parts split by `TEAM_SPLIT`
-  (`["team_seats", <config>]`, `["team_seat_tasks", <config>]`). Cross-lineup role rollups
-  (`["team_roles"]`) are tracked in `STA-1840-D`, Matched Substitutions and bounded per-seat
-  skill/MCP name maps in `STA-1840-B`, and workflow-step rollups (`["workflow_steps", <config>]`
-  and `team_seats[*].steps`) in `STA-1840-C`. Each seat inside `["team_seat_tasks", <config>]`
-  stores sparse `task_indices` with aligned `n` and `mean` arrays so allocation stays O(rows)
-  even across task-specific rosters; both `TEAM_SEATS` and `TEAM_SEAT_TASKS` share a `top_seats`
-  CTE keeping at most `MAX_CONFIG_SEATS` (100) seats per config (`count(*) DESC, seat_name
-  COLLATE "C"`) and rejecting TOAST-compressed or `> 256`-byte `seat_name` values in O(1).
-  `TEAM_SEATS` bounds all 8 singular text identity columns (`role`, `planned_*`, `observed_*`)
-  to uncompressed `<= 256` B in O(1) before grouping/drift checks, emits them and bounded
-  `labels` (`<= 1,024` B uncompressed) only when every non-null pooled trial value is within
-  bounds and agrees (suppressing unanimity if any trial exceeds the bound, and flagging
-  bounded-vs-oversized drift in O(1)), reads strict `trial_actor_metric_projections.cost_usd`
-  only (never falling back to `trial_team_members.cost_usd`), and reads O(1) precomputed scalar
-  `commands_total`, `skills_used`, and `mcp_servers_used` counts from `am.document->'metrics'`
-  with zero per-row JSONB key iteration. Their names and digests are hashed into `first_view.team_later` (omitted when none
-  exist), leaving `first_view.later` and `VIEW_PARTS` unchanged. Single-agent, single-step
-  boards run zero team SQL queries and emit none of these parts (`team_analytics` in
-  `BOARD_SECTIONS` rebuilds existing built boards once). REST `_alias_edits` aliases hidden
-  task keys inside `["team_seat_tasks", <config>]`, `analyze_team` sanitizes seat names,
-  identity fields, and labels via shared `leaderboard_workflows.safe_team_text` /
-  `safe_team_labels` (dropping unsafe seat names, private paths, and secret markers), and no
-  part holds `startup_error`, `trajectory_path`, or `trace_digest`.
+  `trial_rewards` slash scan) in `["board"]`, plus unkeyed lazy document parts popped by
+  `TEAM_APART` (`["team_seats"]`, `["team_seat_tasks"]`, with no empty REST placeholders so
+  pre-PR rolling-deploy readers assemble full multi-config lists without racing). Cross-lineup
+  role rollups (`["team_roles"]`) are tracked in `STA-1840-D`, Matched Substitutions and
+  bounded per-seat skill/MCP name maps in `STA-1840-B`, and workflow-step rollups
+  (`["workflow_steps", <config>]` and `team_seats[*].steps`) in `STA-1840-C`. Each seat inside
+  `["team_seat_tasks"]` stores sparse `task_indices` with aligned `n` and `mean` arrays
+  unpacked from SQL-collapsed `array_agg` rows; `TEAM_SEATS` keeps at most `MAX_CONFIG_SEATS`
+  (100) seats per config (`count(*) DESC, seat_name COLLATE "C"`, rejecting TOAST-compressed
+  or `> 256`-byte `seat_name` in O(1)), and `TEAM_SEAT_TASKS` enforces a board-wide round-robin
+  budget (`MAX_BOARD_SEAT_TASK_SEATS = 256`, `MAX_BOARD_SEAT_TASK_CELLS = 32,000`) before
+  joining `trial_team_members` / `trial_actor_metric_projections` on PK. `TEAM_SEATS` bounds
+  all 8 singular text identity columns (`role`, `planned_*`, `observed_*`) to uncompressed
+  `<= 256` B in O(1) before grouping/drift checks, preserves canonical `seat_drifted`
+  equivalence (CLI aliases from `PINNED_HARNESS_PROVIDER_SUPPORT`, provider-qualified vs
+  unqualified models, `LEVEL_SEPARATOR` reasoning subsets, plus O(1) bounded-vs-oversized
+  drift), emits singular identity and bounded `labels` (`<= 1,024` B uncompressed) only when
+  every non-null pooled trial value is within bounds and agrees, tracks `has_planned_*` so
+  conflicting pooled plans never fall back to `observed_*`, reads strict
+  `trial_actor_metric_projections.cost_usd` only, computes `cost_coverage` with
+  `known_cost_trials` and `unmeasured_call_trials`, and reads O(1) registry-derived scalar
+  `commands_total`, `skills_used`, and `mcp_servers_used` counts from `am.document->'metrics'`.
+  Their names and digests are hashed into `first_view.team_later` (omitted when none exist),
+  leaving `first_view.later` and `VIEW_PARTS` unchanged. Single-agent, single-step boards run
+  zero team SQL queries and emit none of these parts (`team_analytics` in `BOARD_SECTIONS`
+  rebuilds existing built boards once). REST `_alias_edits` aliases hidden task keys inside
+  `["team_seat_tasks"]`, `analyze_team` sanitizes seat names, identity fields, and labels via
+  shared `leaderboard_workflows.safe_team_text` / `safe_team_labels` (dropping unsafe seat
+  names, private paths, and secret markers), and no part holds `startup_error`,
+  `trajectory_path`, or `trace_digest`.
 
 Neither is part of the document. `document_parts` leaves the values parts out of every
 document read, and `assemble` and `assemble_text` drop both. `_stored_digests` does list the values

@@ -190,10 +190,10 @@ or fills `score`, until STA-1839-C.
   recorded amount when no call was read.
 - A count of reasoning tokens, truncated turns or tool errors is stored only when every turn or call recorded it,
   since the boards leave a partial value out. `document.metrics` keeps the partial count of the first and the last,
-  with how much it covers. Available seat rows also store O(1) precomputed scalar counts in `document.metrics`:
-  `commands_total` (integer sum of `document.commands`), `skills_used` (`len(document.skills)` when `skill_calls`
-  is non-null, else `None`), and `mcp_servers_used` (`len(document.mcp_servers)` when `mcp_calls` is non-null, else
-  `None`).
+  with how much it covers. Available seat rows also persist registry-derived O(1) scalar counts in
+  `document.metrics` (`commands_total`, `skills_used`, and `mcp_servers_used`, extracted via `extract_metrics` in
+  `_document_figures`; `None` when a CLI omits skills/MCP), bumping `ACTOR_EXTRACTOR_VERSION` so existing stored
+  rows regenerate on preparation/backfill.
 - A seat's session files are not read until STA-1839-C, so until then its first-token times are the gateway's or
   empty. A seat whose calls do not pass GE's gateway has none.
 - A seat's tokens and cost come from its own trace. The cost is the trace's own total. Else its calls are priced,

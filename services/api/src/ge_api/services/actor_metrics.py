@@ -55,7 +55,7 @@ from ge_core.ports.model_gateway import ModelPrice
 from ge_core.run_plugins import SEAT_ROLE_PREFIX
 
 #: Raise the last three digits for a change here; the trace extractor raises the rest.
-ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 1
+ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 2
 #: Rows of one insert: asyncpg binds at most 32,767 values, and a row has 32. Review
 #: finding (limit bytes) shown invalid: 122 MB peaked at 815 MB in 1 row, 822 in 400
 #: (2026-12-29).
@@ -208,6 +208,13 @@ def _own_cost(amount: float, calls: int) -> SeatCostSummary:
     return SeatCostSummary(amount, None, amount, calls, calls, "measured")
 
 
+_SCALAR_DOCUMENT_METRICS: tuple[tuple[str, str], ...] = (
+    ("commands_total", "commands"),
+    ("skills_used", "skills_used"),
+    ("mcp_servers_used", "mcp_servers_used"),
+)
+
+
 def _document_figures(document: dict[str, Any] | None) -> dict[str, Any]:
     """The count columns and working time that one seat's trace states; a count that not
     every part of it recorded is unknown, as on the boards."""
@@ -217,6 +224,16 @@ def _document_figures(document: dict[str, Any] | None) -> dict[str, Any]:
     source = TrialMetricInput(agent_name=harness, trace=document)
     found = extract_metrics(source)
     document["tool_classes"] = dict(source.tool_counts)
+    if document.get("trace_status") == "available":
+        metrics = document.setdefault("metrics", {})
+        for metric_key, registry_key in _SCALAR_DOCUMENT_METRICS:
+            scalar = found.get(registry_key)
+            value = (
+                int(scalar.value) if scalar is not None and scalar.complete else None
+            )
+            metrics[metric_key] = measurement(
+                value, covered=1 if value is not None else 0
+            )
     stamps = [t["at"] for t in document.get("trace_steps", ()) if t["at"] is not None]
     return {
         **{
@@ -367,38 +384,6 @@ class ActorPass:
         for name, largest in _LARGEST.items():
             if (row[name] or 0) > largest:
                 row[name] = None
-        if available:
-            raw_commands = document.get("commands")
-            cmd_total = (
-                sum(
-                    int(v)
-                    for v in raw_commands.values()
-                    if isinstance(v, (int, float)) and not isinstance(v, bool)
-                )
-                if isinstance(raw_commands, Mapping)
-                else None
-            )
-            metrics["commands_total"] = measurement(
-                cmd_total, covered=1 if cmd_total is not None else 0
-            )
-            raw_skills = document.get("skills")
-            skills_used = (
-                len(raw_skills)
-                if row["skill_calls"] is not None and isinstance(raw_skills, Mapping)
-                else None
-            )
-            metrics["skills_used"] = measurement(
-                skills_used, covered=1 if skills_used is not None else 0
-            )
-            raw_mcp = document.get("mcp_servers")
-            mcp_used = (
-                len(raw_mcp)
-                if row["mcp_calls"] is not None and isinstance(raw_mcp, Mapping)
-                else None
-            )
-            metrics["mcp_servers_used"] = measurement(
-                mcp_used, covered=1 if mcp_used is not None else 0
-            )
         return row
 
 

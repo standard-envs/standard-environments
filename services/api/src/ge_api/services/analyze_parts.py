@@ -34,12 +34,8 @@ SPLIT: dict[str, tuple[str, ...]] = {
 }
 #: The board-wide sections stored apart from the rest, which change less often.
 APART = ("tasks",)
-#: Team sections split by config key, hashed in `first_view.team_later`.
-TEAM_SPLIT: dict[str, tuple[str, ...]] = {
-    "team_seats": ("config",),
-    "team_seat_tasks": ("config",),
-}
-_ALL_SPLIT: dict[str, tuple[str, ...]] = {**SPLIT, **TEAM_SPLIT}
+#: Team sections stored as unkeyed lazy parts, hashed in `first_view.team_later`.
+TEAM_APART = ("team_seats", "team_seat_tasks")
 REST = "board"
 
 
@@ -180,12 +176,11 @@ def split(document: dict[str, Any]) -> list[Part]:
         if section in rest:
             parts.append(Part(_name(section), rest.pop(section)))
     team_later: list[Part] = []
-    for section, fields in TEAM_SPLIT.items():
-        if section not in rest:
-            continue
-        made = _split_section(rest, section, fields)
-        parts += made
-        team_later += made
+    for section in TEAM_APART:
+        if section in rest:
+            part = Part(_name(section), rest.pop(section))
+            parts.append(part)
+            team_later.append(part)
     if "cells" in document:
         values = _values(document["cells"])
         parts += values.values()
@@ -229,7 +224,7 @@ def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
         section = json.loads(name)[0]
         if section == REST:
             document.update({k: v for k, v in content.items() if k != FIRST_VIEW})
-        elif section in _ALL_SPLIT:
+        elif section in SPLIT:
             split_rows.setdefault(section, []).append((name, content))
         else:
             document[section] = content
@@ -261,7 +256,7 @@ def assemble_text(
     rest = edit_rest({k: v for k, v in rest.items() if k not in left_out})
     members = [json.dumps(rest, separators=(",", ":"))[1:-1]]
     for section, named in sections.items():
-        if section in _ALL_SPLIT:
+        if section in SPLIT:
             rows = ",".join(text[1:-1] for _, text in sorted(named) if text != "[]")
             members.append(f"{json.dumps(section)}:[{rows}]")
         else:

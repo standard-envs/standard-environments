@@ -512,7 +512,7 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
     monkeypatch: Any,
 ) -> None:
     """REST `_served` splices team lazy parts and aliases hidden task keys inside
-    `["team_seat_tasks", <config>]` without exposing raw hidden names."""
+    `["team_seat_tasks"]` without exposing raw hidden names."""
     document = _document() | {
         "workflow_modes": ["team"],
         "team_seats": [

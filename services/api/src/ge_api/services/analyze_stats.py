@@ -136,7 +136,11 @@ from ge_api.services.analyze_statistics import (
     judge_agreement,
     mean_interval,
 )
-from ge_api.services.analyze_team import build_team_sections, extract_team_option
+from ge_api.services.analyze_team import (
+    build_team_sections,
+    extract_team_option,
+    select_seat_task_budget,
+)
 from ge_api.services.benchmark_access import shared_group
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmark_run_scores import (
@@ -502,13 +506,13 @@ def _selection(
     for row in complete_items:
         key, cfg = keys[_row_id(row)], row.configuration
         row_ids[key] = _row_id(row)
-        if (team_opt := extract_team_option(row)) is not None:
-            team_options[key] = team_opt
         included_digests = {
             evidence.configuration_id or row.configuration_id
             for evidence in row.evidence
             if evidence.included
         }
+        if (team_opt := extract_team_option(row, included_digests)) is not None:
+            team_options[key] = team_opt
         harness, harness_version, effort_label = _included_labels(row, included_digests)
         meta.append(
             {
@@ -1095,10 +1099,19 @@ async def _team_sections(
             for r in await session.execute(sa.text(q.TEAM_SEATS), binds)
         ]
         if seat_rows:
-            task_rows = [
-                dict(r._mapping)
-                for r in await session.execute(sa.text(q.TEAM_SEAT_TASKS), binds)
-            ]
+            seat_configs, seat_names = select_seat_task_budget(seat_rows)
+            if seat_configs:
+                task_rows = [
+                    dict(r._mapping)
+                    for r in await session.execute(
+                        sa.text(q.TEAM_SEAT_TASKS),
+                        {
+                            **binds,
+                            "seat_configs": seat_configs,
+                            "seat_names": seat_names,
+                        },
+                    )
+                ]
     if not seat_rows and not team_options and not has_steps:
         return None
     return await asyncio.to_thread(

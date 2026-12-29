@@ -17,6 +17,7 @@ sources:
   - "services/api/src/ge_api/services/analyze_team.py"
   - "services/api/src/ge_api/services/analyze_stats.py"
   - "services/api/tests/test_analyze_team_parts.py"
+  - "services/api/tests/test_analyze_team_document.py"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/adrs/adr-0061-public-analyze-boards.md"
@@ -83,7 +84,7 @@ they were.
    times from a seat's session files, and all that a team's hub files give: wall time, and the tokens, cost and
    calls that a seat's own trace lacks.
 5. **The figures are parts of the board.** A rebuild reads the seat rows in its read phase, outside any
-   write transaction, and stores `["team_seats", <config>]` and `["team_seat_tasks", <config>]` beside
+   write transaction, and stores unkeyed `["team_seats"]` and `["team_seat_tasks"]` (`TEAM_APART`) beside
    the parts of [ADR-0089](adr-0089-analyze-first-view-parts.md), with sanitized `configurations[*].team`
    and optional `workflow_modes` in `["board"]` (`["team_roles"]` follows in `STA-1840-D`, and
    `["workflow_steps", <config>]` plus `team_seats[*].steps` follow in `STA-1840-C`). Four rules hold:
@@ -146,20 +147,24 @@ A second run of the third row gave 70.8 ms and 99.7 ms, so differences of that s
 No index is needed. Narrow rows left most columns empty, at about 154 bytes, so the whole table was cheap to
 read. The table sizes and row widths were chosen for the test and are not production's.
 - Final PR 06 queries (`TEAM_SEATS` with O(1) `<= 256` B uncompressed bounds on all 9 text
-  columns, bounded-unanimous singular identity and `<= 1,024` B `labels`, O(1) precomputed
-  `commands_total`/`skills_used`/`mcp_servers_used` scalar lookups with zero JSONB key iteration,
-  and `TEAM_SEAT_TASKS` with sparse `task_indices` sharing the `MAX_CONFIG_SEATS` (100) per-config
-  `top_seats` cap with `TEAM_SEATS`, joining `trial_team_members` and
+  columns, canonical `seat_drifted` equivalence, bounded-unanimous singular identity and
+  `<= 1,024` B `labels`, `has_planned_*` conflict guards, `known_cost_trials`/`unmeasured_call_trials`
+  cost coverage, O(1) registry-derived `commands_total`/`skills_used`/`mcp_servers_used` scalar
+  lookups, and `MAX_CONFIG_SEATS` (100) per-config cap; `TEAM_SEAT_TASKS` with round-robin
+  board-wide budget `MAX_BOARD_SEAT_TASK_SEATS` (256) / `MAX_BOARD_SEAT_TASK_CELLS` (32,000) and
+  SQL `array_agg` collapse into sparse `task_indices`, joining `trial_team_members` and
   `trial_actor_metric_projections` on `root_trial_id` with `DISTINCT ON` deduplication, strict
   `am.cost_usd`, and 1/3 Replace regrades) on the same 50 × 20 × 3 × 11 target plus 15,000 team
   and 45,000 single background trials (warm medians of 10 runs, `auto` / `force_generic_plan`,
-  2026-12-29): `TEAM_SEATS` 438.3 / 442.7 ms, `TEAM_SEAT_TASKS` 172.2 / 141.5 ms. Combined lazy
-  payload across all 40 team parts: 862.1 KiB raw (882,788 B; 9.0 KiB gzip;
-  `configurations[*].team` in `["board"]`: 31.5 KiB raw). Adversarial 500-task × 1,000-seat
-  `TEAM_SEATS`/`TEAM_SEAT_TASKS` check: 100/100 rows, 59.3 ms, 0 disk spill (and 256 KiB TOASTed
-  text / >256 B `seat_name` rejected in O(1)). Matched Substitutions and bounded per-seat skill/MCP name
-  maps (`TEAM_SEAT_MAPS`) are tracked in `STA-1840-B`; `workflow_steps` and `team_seats[*].steps`
-  in `STA-1840-C`; `["team_roles"]` in `STA-1840-D`.
+  2026-12-29): `TEAM_SEATS` 466.3 / 422.7 ms (220 rows), `TEAM_SEAT_TASKS` 199.9 / 147.6 ms
+  (220 SQL-collapsed rows). Combined lazy payload across both unkeyed `TEAM_APART` parts:
+  862.1 KiB raw (882,750 B; 8.9 KiB gzip; `configurations[*].team` in `["board"]`: 31.5 KiB raw).
+  Adversarial 500-task × 1,000-seat check: 100/64 rows, 56.5 ms, 0 disk spill (and 256 KiB TOASTed
+  text / >256 B `seat_name` rejected in O(1)). Adversarial 32-config × 500-task × 100-seat
+  `TEAM_SEAT_TASKS` board-wide check: 64 rows (<=256), 32,000 cells (<=32,000), 734.6 KiB raw
+  (752,193 B), 173.8 ms warm median, 0 disk spill. Matched Substitutions and bounded per-seat
+  skill/MCP name maps (`TEAM_SEAT_MAPS`) are tracked in `STA-1840-B`; `workflow_steps` and
+  `team_seats[*].steps` in `STA-1840-C`; `["team_roles"]` in `STA-1840-D`.
 
 ## Consequences
 

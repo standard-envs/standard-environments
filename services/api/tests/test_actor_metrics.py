@@ -1361,9 +1361,11 @@ async def test_backfill_asks_for_seats_that_were_never_measured(
 async def test_actor_metrics_persists_precomputed_scalar_map_counts(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
-    """Available actor rows store O(1) precomputed commands_total, skills_used, and
-    mcp_servers_used scalar counts in document.metrics (None when skill/MCP counts
-    are not reported by the CLI)."""
+    """Available actor rows store registry-derived commands_total, skills_used, and
+    mcp_servers_used scalar counts in document.metrics (None when CLI omits them)."""
+    assert actor_metrics.ACTOR_EXTRACTOR_VERSION == (
+        actor_metrics.EXTRACTOR_VERSION * 1000 + 2
+    )
     shell_lead = _trace(
         "claude-code",
         "claude-haiku-5-5",
