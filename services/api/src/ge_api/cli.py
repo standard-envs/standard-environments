@@ -214,6 +214,7 @@ from ge_api.services.gate import (
     NOP_AGENT,
     GateRunRefused,
     enqueue_gate_run_idempotent,
+    gate_requires_judge,
 )
 from ge_api.services.harbor_dataset_curate import (
     CurationRefused,
@@ -5113,12 +5114,19 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         meter = build_cost_meter(settings)
+        storage = build_object_storage(settings)
         for task, gate in rows:
             try:
                 rung = (
                     GateRung.ORACLE
                     if args.include_oracle and _nop_complete(gate)
                     else GateRung.NOP
+                )
+                requires_judge = await gate_requires_judge(
+                    storage,
+                    task.archive_digest,
+                    env=env,
+                    judge_credential_id=judge_credential_id,
                 )
                 result = await enqueue_gate_run_idempotent(
                     session,
@@ -5132,6 +5140,7 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
                     env=env,
                     oracle_authorized=args.include_oracle,
                     rung=rung,
+                    requires_judge=requires_judge,
                 )
                 if result.created:
                     queued += 1
@@ -5181,6 +5190,16 @@ async def _run_gate(args: argparse.Namespace) -> int:
             print(f"error: no task {args.task_id}", file=sys.stderr)
             return 2
         try:
+            gate_env = _parse_env(args.env)
+            judge_cred = (
+                UUID(args.judge_credential_id) if args.judge_credential_id else None
+            )
+            requires_judge = await gate_requires_judge(
+                build_object_storage(settings),
+                task.archive_digest,
+                env=gate_env,
+                judge_credential_id=judge_cred,
+            )
             enqueue = await enqueue_gate_run_idempotent(
                 session,
                 task,
@@ -5189,11 +5208,10 @@ async def _run_gate(args: argparse.Namespace) -> int:
                 estimated_usd=estimated_usd,
                 environment=settings.runner.environment.value,
                 credential_id=UUID(args.credential_id) if args.credential_id else None,
-                judge_credential_id=(
-                    UUID(args.judge_credential_id) if args.judge_credential_id else None
-                ),
-                env=_parse_env(args.env),
+                judge_credential_id=judge_cred,
+                env=gate_env,
                 oracle_authorized=oracle_authorized,
+                requires_judge=requires_judge,
             )
             job = enqueue.job
         except (ValueError, GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:

@@ -1,0 +1,168 @@
+- note: "okf/architectures/run-submission.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:56.475803Z"
+  kind: reread
+  status: pass
+  method: "Read the added bullet in run-submission.md (lines 806-819) and updated paragraph in run-outcome-classification.md (lines 770-776) against task_judge.py, continuation.py, jobs.py, team_submission.py, routers/run_groups.py, gate.py, routers/tasks.py, routers/authoring.py, and cli.py; test_task_judge.py, test_continuation.py, and test_judge_required_guard.py pass. The rest of both notes was not re-read."
+  details: "STA-459 fail-fast launch judge guard: task_requires_judge, TaskContinuation.requires_judge, missing_launch_judge_refusal, upfront refusal on submit_task_job, _team_judge, run_groups/comparisons, retry_grading_job, and gate enqueue."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:56.475803Z"
+  kind: reread
+  status: pass
+  method: "Read the added bullet in run-submission.md (lines 806-819) and updated paragraph in run-outcome-classification.md (lines 770-776) against task_judge.py, continuation.py, jobs.py, team_submission.py, routers/run_groups.py, gate.py, routers/tasks.py, routers/authoring.py, and cli.py; test_task_judge.py, test_continuation.py, and test_judge_required_guard.py pass. The rest of both notes was not re-read."
+  details: "STA-459 fail-fast launch judge guard: task_requires_judge, TaskContinuation.requires_judge, missing_launch_judge_refusal, upfront refusal on submit_task_job, _team_judge, run_groups/comparisons, retry_grading_job, and gate enqueue."
+- note: "okf/architectures/campaigns.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/architectures/task-qa.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/architectures/docs-authoring.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0097-a-task-names-its-live-log.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0028-task-archive-downloads.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0100-a-start-sheet-says-what-will-start.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/architectures/security-threat-model.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."
+- note: "okf/architectures/team-harness.md"
+  by: "neon/sta-459-guard-judge-required"
+  at: "2026-12-29T09:15:58.173272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 22 notes with rg for REWARDKIT_JUDGE, without a judge, no judge, task_requires_judge, and missing_launch_judge, and verified every matching line (adr-0098 start.sh in-place fallback, adr-0082, security-threat-model #2527, ui-lab-consoles 2026-11-12 Harbor checks ruling) still holds; the rest of each note was not read."
+  details: "Dependency-only (STA-459 launch judge guard): submission/gate/regrade/docs_seed changes add upfront refusal for judge-required tasks lacking REWARDKIT_JUDGE and judge_credential_id; these notes' text did not change."

@@ -79,6 +79,7 @@ from ge_api.services.jobs import (
     ModelAdmission,
     longest_declared_run,
     publish_admitted_images,
+    require_launch_judge,
     require_stored_archive,
     subjects_admit_raw_judge,
     submit_task_job,
@@ -498,6 +499,37 @@ async def _resolve_package_group(
     return packages, resolved
 
 
+def _require_group_launch_judge(
+    launch: RunGroupLaunchRequest,
+    prepared: PreparedRunGroup,
+    continuations: Mapping[str | None, TaskContinuation],
+    *,
+    resolved_sandboxes: Sequence[ResolvedSandbox] | None = None,
+    packages: Mapping[UUID, dict[str, Any]] | None = None,
+) -> None:
+    """Refuse a group up front if any task requires a judge and none is selected."""
+    env = launch.env.as_mapping()
+    sandboxes: Sequence[ResolvedSandbox | None] = (
+        resolved_sandboxes
+        if resolved_sandboxes is not None
+        else (None,) * len(prepared.tasks)
+    )
+    for selected, resolved in zip(prepared.tasks, sandboxes, strict=True):
+        facts = continuations.get(selected.ran.archive_digest)
+        graded_in_place = bool(
+            packages is not None
+            and resolved is not None
+            and _child_sandbox(resolved).environment_kwargs.get(GRADED_IN_PLACE)
+        )
+        require_launch_judge(
+            selected.ran,
+            requires_judge=isinstance(facts, TaskContinuation) and facts.requires_judge,
+            env=env,
+            judge_credential_id=launch.judge_credential_id,
+            graded_in_place=graded_in_place,
+        )
+
+
 async def _fan_out_group(
     *,
     session: AsyncSession,
@@ -520,6 +552,13 @@ async def _fan_out_group(
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
     launch = body.run
+    _require_group_launch_judge(
+        launch,
+        prepared,
+        continuations,
+        resolved_sandboxes=resolved_sandboxes,
+        packages=packages,
+    )
     if packages is None and launch.team_lineup is not None:
         jobs, team_targets = await submit_team_jobs(
             TeamLaunch(
@@ -777,6 +816,8 @@ async def submit_group(
     continuations = await _cover_longest_run(
         services, credential_preflight, [(body.run, prepared)]
     )
+    if body.run.start_sh is None:
+        _require_group_launch_judge(body.run, prepared, continuations)
     await credential_preflight(
         [
             body.run.credential_id,
@@ -1096,6 +1137,11 @@ async def submit_comparison(
             for sibling, entry in zip(siblings, prepared, strict=True)
         ],
     )
+    for index, (sibling, entry) in enumerate(
+        zip(siblings, prepared, strict=True), start=1
+    ):
+        with http_refusals(comparison_run=index):
+            _require_group_launch_judge(sibling.run, entry, continuations)
     await credential_preflight(
         [
             credential_id

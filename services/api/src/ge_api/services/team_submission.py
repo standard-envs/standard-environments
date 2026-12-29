@@ -73,6 +73,7 @@ from ge_api.services.jobs import (
     launch_judge_env,
     launch_option_kwargs,
     require_judge_keys,
+    require_launch_judge,
     sandbox_columns,
     source_build_environment,
     submission_hold,
@@ -1211,6 +1212,8 @@ async def _team_judge(
     context: TeamLaunch,
     launch: RunGroupLaunchRequest | JobSubmitRequest,
     tasks: Sequence[Task | DraftRunSubject],
+    *,
+    continuations: Mapping[str | None, TaskContinuation | None] | None = None,
 ) -> TeamJudge:
     """The judge every one of *tasks* may run with, refused on the platform gateway."""
     user_id = context.principal.user_id
@@ -1219,6 +1222,14 @@ async def _team_judge(
         judge_credential_id=launch.judge_credential_id,
         gateway_on=context.services.settings.cheaperinference_byok_enabled,
     )
+    for task in tasks:
+        facts = (continuations or {}).get(task.archive_digest)
+        require_launch_judge(
+            task,
+            requires_judge=isinstance(facts, TaskContinuation) and facts.requires_judge,
+            env=env,
+            judge_credential_id=launch.judge_credential_id,
+        )
     judge = (env or {}).get("REWARDKIT_JUDGE")
     if _judge_rides_platform_gateway(judge):
         raise JobSubmissionRefused(
@@ -1304,7 +1315,9 @@ async def submit_team_jobs(
         context.services.storage, prepared, launch, context.versions
     )
     # The judge first: an unnamed seat's pick leaves its key out, so must know it holds.
-    judge = await _team_judge(context, launch, [s.ran for s in prepared.tasks])
+    judge = await _team_judge(
+        context, launch, [s.ran for s in prepared.tasks], continuations=continuations
+    )
     admitted = await context.admit(launch, plan.targets)
     # The router checked the named keys; this covers the picks, before any row.
     await credential_preflight(
@@ -1402,7 +1415,9 @@ async def submit_team_job(
         launch,
         context.versions,
     )
-    judge = await _team_judge(context, launch, [task])
+    judge = await _team_judge(
+        context, launch, [task], continuations={task.archive_digest: continuation}
+    )
     admitted = await context.admit(launch, targets)
     [target], [team] = _freeze_seats(admitted, [team], launch.team_lineup)
     job = _team_job(context, task, target, sandbox, continuation, judge)

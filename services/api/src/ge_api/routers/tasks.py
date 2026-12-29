@@ -79,6 +79,7 @@ from ge_api.services.dataset_reads import dataset_membership_filter
 from ge_api.services.gate import (
     GateRunRefused,
     enqueue_gate_run,
+    gate_requires_judge,
     quality_check_credential_id,
 )
 from ge_api.services.gate_read import read_task_validity_gate
@@ -830,7 +831,14 @@ async def create_gate_run(
     lane = services.settings.runner.environment.value
     if refusal := services.settings.runner.lane_refusal(lane):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
+    gate_env = body.env.as_mapping() if body is not None else None
     try:
+        requires_judge = await gate_requires_judge(
+            services.storage,
+            task.archive_digest,
+            env=gate_env,
+            judge_credential_id=judge_credential_id,
+        )
         job = await enqueue_gate_run(
             session,
             task,
@@ -842,7 +850,8 @@ async def create_gate_run(
             environment=services.settings.runner.environment.value,
             credential_id=None,
             judge_credential_id=judge_credential_id,
-            env=body.env.as_mapping() if body is not None else None,
+            env=gate_env,
+            requires_judge=requires_judge,
         )
     except SpendRefused as exc:
         raise HTTPException(
