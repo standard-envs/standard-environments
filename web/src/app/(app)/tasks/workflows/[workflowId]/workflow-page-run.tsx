@@ -121,7 +121,6 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
               lane={run.lane}
               name={run.name}
               variant="report"
-              sent={reportSent}
               onSent={() => setReportSent(true)}
               disabled={disabled}
               onEnded={() => void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, run.workflow_id) })}

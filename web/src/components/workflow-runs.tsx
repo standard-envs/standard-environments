@@ -246,7 +246,6 @@ export function EndRun({
   onEnded,
   disabled = false,
   variant = "end",
-  sent = false,
   onSent,
 }: {
   workflowId: string;
@@ -254,8 +253,7 @@ export function EndRun({
   name: string;
   onEnded?: () => void;
   disabled?: boolean;
-  /** The row keeps this, so a records read does not wipe it. */
-  sent?: boolean;
+  /** The row keeps the sent state, so a records read does not wipe it. */
   onSent?: () => void;
   /** "end" closes an open run; "report" sends the end report for one that already ended. */
   variant?: "end" | "report";
@@ -287,7 +285,7 @@ export function EndRun({
     }
   }
 
-  if (sent || sentHere) return <span className="text-[11px] text-ok">End report sent</span>;
+  if (sentHere) return <span className="text-[11px] text-ok">End report sent</span>;
   if (!confirming) {
     return (
       <button
