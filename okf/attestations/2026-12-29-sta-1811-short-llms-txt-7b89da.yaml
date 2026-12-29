@@ -3,26 +3,12 @@
   at: "2026-12-29T02:53:51.207862Z"
   kind: reread
   status: pass
-  method: "Read all lines of landing/src/lib/llms.ts, landing/src/pages/llms.txt.ts, landing/tests/llms-txt.test.mjs, landing/tests/landing-build.test.mjs, services/api/src/ge_api/docs_public.json, web/src/lib/public-docs.ts, .github/workflows/deploy-landing.yml, and CLAUDE.md:31; verified generated dist/llms.txt (1304 words, live count 418)."
+  method: "Re-read in full after final edits: landing/src/lib/llms.ts (1-125), landing/src/pages/llms.txt.ts (1-27), landing/tests/llms-txt.test.mjs (1-109), .github/workflows/deploy-landing.yml (1-88), okf/adrs/adr-0113-generated-short-llms-txt.md (1-61), services/api/src/ge_api/docs_public.json (1-152), and web/src/lib/public-docs.ts (1-256). Read slices of landing/tests/landing-build.test.mjs (1-100, 628-655, 1000-1068) and CLAUDE.md (1-228 before edit, 28-36 after edit)."
   details: "Added ADR-0113 superseding ADR-0033."
 - note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
   by: "agent4/sta-1811-short-llms-txt"
   at: "2026-12-29T02:53:53.238546Z"
   kind: reread
   status: pass
-  method: "Read full okf/adrs/adr-0033-hand-written-llms-txt.md and confirmed status deprecated with supersedes link from ADR-0113."
+  method: "Re-read edited okf/adrs/adr-0033-hand-written-llms-txt.md in full (1-75) and confirmed status deprecated with supersedes link from ADR-0113."
   details: "Marked ADR-0033 deprecated and pointed to ADR-0113."
-- note: "okf/runbooks/main-vm.md"
-  by: "agent4/sta-1811-short-llms-txt"
-  at: "2026-12-29T02:53:55.961848Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read okf/runbooks/main-vm.md lines 405-440 covering deploy-landing.yml triggers and /llms.txt; updated both sentences to match .github/workflows/deploy-landing.yml and landing/src/pages/llms.txt.ts (ADR-0113). Rest of runbook not re-read."
-  details: "Updated landing deploy paths and /llms.txt description."
-- note: "okf/architectures/platform-gateway.md"
-  by: "agent4/sta-1811-short-llms-txt"
-  at: "2026-12-29T02:53:58.899929Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read okf/architectures/platform-gateway.md lines 165-190; removed stale landing/public/llms.txt reference at line 175. Rest of note not re-read."
-  details: "Removed deleted landing/public/llms.txt reference."
