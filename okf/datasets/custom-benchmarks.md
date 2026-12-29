@@ -1579,11 +1579,11 @@ instead of a foreign key on `custom_benchmarks`. Custom benchmark members are pr
 `custom_benchmark_task_members` (`CustomBenchmarkTaskMember`, keyed by `(benchmark_id, ordinal)`
 with no foreign key to `custom_benchmarks`), kept current by statement triggers on
 `custom_benchmark_tasks`, `tasks`, and `task_taxonomy_assignments` (serialized through `task_keys`,
-with a taxonomy write's `a_` trigger locking `tasks` first and its `z_` trigger refreshing these rows after the canonical member trigger, since 2026-12-05), and published to Zero for `customBenchmarks.members`,
-`customBenchmarks.memberCount`, and `customBenchmarks.memberDocuments` (each gated by both
+with a taxonomy write's `a_` trigger locking `tasks` first and its `z_` trigger refreshing these rows after the canonical member trigger, since 2026-12-05), and published to Zero for `customBenchmarks.members` (`forkFacts` defaulting to `true` for older tabs and omitted when `false`),
+`customBenchmarks.memberCount`, `customBenchmarks.memberForkFacts`, and `customBenchmarks.memberDocuments` (each gated by both
 `custom_benchmark_keys` and `task_keys`). The Tasks tab (`useCustomBenchmarkMembers` and
-`MemberTable`) reads the complete member list and its stored counts, run keys,
-readiness and viewer-specific fork facts from Zero. It uses user-specific count
+`MemberTable`) reads the complete member list with `forkFacts: false` in a 100-row first window followed by 200-row windows (`FOLLOW_ON_MEMBER_PAGE_SIZE`; server maximum stays 500) along with its stored counts, run keys,
+and readiness from Zero, and subscribes to `customBenchmarks.memberForkFacts` only for the shown page's fork task IDs (showing `…` while pending so a pending or absent fact is never displayed as no origin, and falling back to REST on missing/unready/absent-viewer facts or revocation). It uses user-specific count
 overrides before evidence overrides before the signed-in baseline and selects only
 runnable members, including off-page rows. The table shows its first page (100 rows) as soon as
 Zero's first window arrives, before the rest of the list. When that first page lands within the first wait's 3 seconds, the rest
@@ -1607,7 +1607,7 @@ reorder or repin, and `task_run_keys` stores each member's `runnable_to` keys (a
 none, an Edit grant `bench_edit:<benchmark>` while the benchmark is live), which `customBenchmarks.members`
 relates for the viewer ([zero display sync](../architectures/zero-display-sync.md), Custom member
 counts); A2 stores exact source and viewer-specific fork-origin facts for both membership types through
-the same behind-fork drain; the Zero member query only opens ready facts and each viewer’s
+the same behind-fork drain; `canonicalBenchmarks.tasks` keeps inline fork facts (50-row page, no canonical forks), while custom Tasks loads visible-page fork facts via `customBenchmarks.memberForkFacts`, opening only ready facts and each viewer's
 origin/current latest task through their live task keys. An absent viewer origin causes
 an authorized REST fallback; an explicit null is a complete answer. The REST summary route uses
 the same member and origin eligibility rules and returns one SQL existence result, without collecting

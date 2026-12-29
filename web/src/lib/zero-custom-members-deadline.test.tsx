@@ -52,12 +52,12 @@ const member = (benchmarkId: string, ordinal: number) => ({
 const rows = (benchmarkId: string, from: number, to: number) => Array.from({ length: to - from + 1 }, /** The member at this place. */ (_, index) => member(benchmarkId, from + index));
 /** The task ids of a whole *total*-member list in ordinal order. */
 const taskIds = (total: number) => Array.from({ length: total }, /** The id at this ordinal. */ (_, ordinal) => taskIdOf(ordinal));
-/** Where window *index* starts: the first window after nothing, each later one 500 rows on. */
-const afterOf = (index: number) => (index === 0 ? undefined : 99 + 500 * (index - 1));
+/** Where window *index* starts: the first window after nothing, each later one 200 rows on. */
+const afterOf = (index: number) => (index === 0 ? undefined : 99 + 200 * (index - 1));
 /** Window *index* of a *total*-member list, with the server's one-row lookahead. */
 const windowRows = (benchmarkId: string, total: number, index: number) => index === 0
   ? rows(benchmarkId, 0, Math.min(100, total - 1))
-  : rows(benchmarkId, 100 + 500 * (index - 1), Math.min(100 + 500 * index, total - 1));
+  : rows(benchmarkId, 100 + 200 * (index - 1), Math.min(100 + 200 * index, total - 1));
 /** One REST member as `fetchCustomBenchmarkMembers` returns it. */
 const restMember = (ordinal: number) => ({
   ordinal, runCount: 0, gradedTrialCount: 0, canRun: true,
@@ -69,7 +69,7 @@ const finished = (windows: number, aborts: string[] = []) => ({ timers: 0, abort
 /** The newest listener for *benchmarkId*'s window after *after* (undefined: its first window). */
 function newestView(benchmarkId: string, after: number | undefined) {
   expect(sync.listeners, "every opened window has one listener").toHaveLength(sync.queries.length);
-  const wanted = JSON.stringify({ customMembers: after === undefined ? { benchmarkId, limit: 100 } : { benchmarkId, after, limit: 500 } });
+  const wanted = JSON.stringify({ customMembers: after === undefined ? { benchmarkId, limit: 100, forkFacts: false } : { benchmarkId, after, limit: 200, forkFacts: false } });
   for (let index = sync.queries.length - 1; index >= 0; index -= 1) if (JSON.stringify(sync.queries[index]) === wanted) return sync.listeners[index];
   throw new Error(`no window opened for ${wanted}`);
 }
@@ -213,9 +213,10 @@ it("gives the rest of a first page 3 s from the page's arrival (direct open)", /
   await run.to(3840);
   await run.window(A, 601, 1);
   await run.window(A, 601, 2);
+  await run.window(A, 601, 3);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, waiting: false, rest: [], slow: 0 });
   expect(run.ids()).toEqual(taskIds(601));
-  expect(await run.finish()).toEqual(finished(3));
+  expect(await run.finish()).toEqual(finished(4));
 });
 
 it("gives an early first page its own 3 s (in-app open)", /** First page at 989, the rest at 3 644, inside the 3 989 deadline. */ async () => {
@@ -229,13 +230,14 @@ it("gives an early first page its own 3 s (in-app open)", /** First page at 989,
   await run.to(3644);
   await run.window(A, 601, 1);
   await run.window(A, 601, 2);
+  await run.window(A, 601, 3);
   await run.to(3989);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, rest: [], slow: 0 });
   expect(run.ids()).toEqual(taskIds(601));
-  expect(await run.finish()).toEqual(finished(3));
+  expect(await run.finish()).toEqual(finished(4));
 });
 
-it("restarts the wait at the first page only, not at a second partial", /** First page 2 200, 600 rows at 2 700, whole at 5 100, before 5 200. */ async () => {
+it("restarts the wait at the first page only, not at a second partial", /** First page 2 200, 300 rows at 2 700, whole at 5 100, before 5 200. */ async () => {
   const run = await start("t2-two-partials", { benchmarkId: A, enabled: true });
   await run.to(2200);
   await run.window(A, 601, 0);
@@ -243,14 +245,15 @@ it("restarts the wait at the first page only, not at a second partial", /** Firs
   await run.window(A, 601, 1);
   for (const at of [3000, 5099]) {
     await run.to(at);
-    expect(run.state(), `at ${at}`).toMatchObject({ list: "partial:600", rows: 600, rest: [] });
+    expect(run.state(), `at ${at}`).toMatchObject({ list: "partial:300", rows: 300, rest: [] });
   }
   await run.to(5100);
   await run.window(A, 601, 2);
+  await run.window(A, 601, 3);
   await run.to(5200);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, rest: [], slow: 0 });
   expect(run.ids()).toEqual(taskIds(601));
-  expect(await run.finish()).toEqual(finished(3));
+  expect(await run.finish()).toEqual(finished(4));
 });
 
 it("does not move the restarted wait for later, repeated or shrunk windows", /** 1 601 tasks: windows at 200, 1 000 and 2 000, window 0 again and shrunk at 2 500, the last never. */ async () => {
@@ -261,10 +264,10 @@ it("does not move the restarted wait for later, repeated or shrunk windows", /**
   await run.window(A, 1601, 1);
   await run.to(2000);
   await run.window(A, 1601, 2);
-  expect(run.state()).toMatchObject({ list: "partial:1100" });
+  expect(run.state()).toMatchObject({ list: "partial:500" });
   await run.to(2500);
   await run.window(A, 1601, 0);
-  expect(run.state()).toMatchObject({ list: "partial:1100" });
+  expect(run.state()).toMatchObject({ list: "partial:500" });
   await run.window(A, 1601, 0, [...rows(A, 0, 49), ...rows(A, 51, 101)]);
   await run.to(3199);
   expect(run.state()).toMatchObject({ list: "partial:100", rows: 100, rest: [], slow: 0 });
@@ -315,9 +318,10 @@ it("keeps REST's late rows until the whole Zero list replaces them", /** First p
   await run.to(4000);
   await run.window(A, 601, 1);
   await run.window(A, 601, 2);
+  await run.window(A, 601, 3);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, waiting: false, rest: ["offset0@3200", "offset500@3300"] });
   expect(run.ids()).toEqual(taskIds(601));
-  expect(await run.finish()).toEqual(finished(3));
+  expect(await run.finish()).toEqual(finished(4));
 });
 
 it("still falls back at 3 s when no first page comes", /** No window ever answers. */ async () => {
@@ -339,9 +343,10 @@ it("never revives a wait that already went to REST", /** No page by 3 000, a fir
   await run.to(4000);
   await run.window(A, 601, 1);
   await run.window(A, 601, 2);
+  await run.window(A, 601, 3);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, rest: ["offset0@3000"] });
   expect(run.ids()).toEqual(taskIds(601));
-  expect(await run.finish()).toEqual(finished(3, ["offset0@4000"]));
+  expect(await run.finish()).toEqual(finished(4, ["offset0@4000"]));
 });
 
 it("takes REST at once for a first page with incomplete viewer facts", /** One row of the first page at 1 800 has no run keys. */ async () => {
@@ -356,7 +361,7 @@ it("takes REST at once for a first page with incomplete viewer facts", /** One r
 it("keeps today's clock for a same-key reconnect after the whole list", /** Whole at 1 000, offline at 1 500, a new epoch at 1 600, its first page at 1 800, then a stall. */ async () => {
   const run = await start("t10-reconnect", { benchmarkId: A, enabled: true });
   await run.to(1000);
-  for (const index of [0, 1, 2]) await run.window(A, 601, index);
+  for (const index of [0, 1, 2, 3]) await run.window(A, 601, index);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true });
   await run.to(1500);
   await run.disconnect();
@@ -370,7 +375,7 @@ it("keeps today's clock for a same-key reconnect after the whole list", /** Whol
   expect(run.state()).toMatchObject({ list: "partial:100", rows: 601, rest: ["offset0@1500"], slow: 0 });
   await run.to(4800);
   expect(run.state()).toMatchObject({ list: "rest", rows: 601, rest: ["offset0@1500"], slow: 1 });
-  expect(await run.finish()).toEqual(finished(5, ["offset0@4800"]));
+  expect(await run.finish()).toEqual(finished(6, ["offset0@4800"]));
 });
 
 it("gives a newly opened benchmark its own first-page restart", /** A at the mount, B at 500, B's first page at 700 and its rest at 3 600. */ async () => {
@@ -386,9 +391,10 @@ it("gives a newly opened benchmark its own first-page restart", /** A at the mou
   await run.to(3600);
   await run.window(B, 601, 1);
   await run.window(B, 601, 2);
+  await run.window(B, 601, 3);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, rest: [], slow: 0 });
   expect(run.ids()).toEqual(taskIds(601));
-  expect(await run.finish()).toEqual(finished(4));
+  expect(await run.finish()).toEqual(finished(5));
 });
 
 it("falls back 3 s after a newly opened benchmark's first page when its rest stalls", /** A at the mount, B at 500, B's first page at 700 and nothing more. */ async () => {
@@ -417,8 +423,9 @@ it("counts a disabled read's wait from when it is enabled", /** Disabled at the 
   await run.to(4500);
   await run.window(A, 601, 1);
   await run.window(A, 601, 2);
+  await run.window(A, 601, 3);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, rest: [], slow: 0 });
-  expect(await run.finish()).toEqual(finished(3));
+  expect(await run.finish()).toEqual(finished(4));
 });
 
 it("starts a benchmark's return fresh after its deadline and another benchmark's silent wait", /** A times out at 3 000, B waits from 3 500, A waits again from 4 500: first page 6 300, rest 8 340. */ async () => {
@@ -440,9 +447,10 @@ it("starts a benchmark's return fresh after its deadline and another benchmark's
   await run.to(8340);
   await run.window(A, 601, 1);
   await run.window(A, 601, 2);
+  await run.window(A, 601, 3);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, rest: ["offset0@3000"] });
   expect(run.ids()).toEqual(taskIds(601));
-  expect(await run.finish()).toEqual(finished(5, ["offset0@3500"]));
+  expect(await run.finish()).toEqual(finished(6, ["offset0@3500"]));
 });
 
 it("restarts a returning benchmark's wait at its fresh first page, so its remaining pages arrive before REST", /** A's first page at 200, B silent from 1 000, A again at 2 000 waits for its fresh first page at 3 800, which restarts its wait to 6 800; remaining pages at 5 840 finish without REST. */ async () => {
@@ -463,9 +471,10 @@ it("restarts a returning benchmark's wait at its fresh first page, so its remain
   await run.to(5840);
   await run.window(A, 601, 1);
   await run.window(A, 601, 2);
+  await run.window(A, 601, 3);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, rest: [], slow: 0 });
   expect(run.ids()).toEqual(taskIds(601));
-  expect(await run.finish()).toEqual(finished(6));
+  expect(await run.finish()).toEqual(finished(7));
 });
 
 it("starts a benchmark's return fresh after its whole first visit and another benchmark's unknown answer", /** A whole at 200 with 50 tasks, B unknown at 1 500, A waits again from 2 000 with 601: first page 3 800, rest 5 840. */ async () => {
@@ -490,9 +499,10 @@ it("starts a benchmark's return fresh after its whole first visit and another be
   await run.to(5840);
   await run.window(A, 601, 1);
   await run.window(A, 601, 2);
+  await run.window(A, 601, 3);
   expect(run.state()).toMatchObject({ list: "whole:601", rows: 601, fromZero: true, rest: [], slow: 0 });
   expect(run.ids()).toEqual(taskIds(601));
-  expect(await run.finish()).toEqual(finished(5));
+  expect(await run.finish()).toEqual(finished(6));
 });
 
 it("keeps the enable's clock when Tasks reopens after a timed-out first wait", /** Deadline at 3 000, hidden at 3 500, shown at 4 500, first page at 6 500 and no rest: REST at 7 500, not 9 500. */ async () => {

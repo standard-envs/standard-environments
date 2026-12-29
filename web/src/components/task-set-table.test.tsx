@@ -88,17 +88,22 @@ describe("TaskSetTable", () => {
     expect(cells[2]).toHaveTextContent("—");
   });
 
-  it("names a fork's benchmark without its org and leaves anything else with an em dash", () => {
+  it("names a fork's benchmark without its org, shows pending ellipsis while loading, and leaves anything else with an em dash", () => {
     render(
       <TaskSetTable
-        rows={[{ task: { ...task(1), sourceBenchmark: "acme/suite" } }, { task: task(2) }]}
+        rows={[
+          { task: { ...task(1), sourceBenchmark: "acme/suite" } },
+          { task: { ...task(2), isFork: true, sourceBenchmark: undefined }, forkFactsPending: true },
+          { task: task(3) },
+        ]}
         columns={[benchmarkColumn()]}
         actions={() => null}
       />,
     );
     expect(screen.getByRole("columnheader", { name: "Benchmark" })).toBeVisible();
-    const [, forkRow, otherRow] = screen.getAllByRole("row");
+    const [, forkRow, pendingRow, otherRow] = screen.getAllByRole("row");
     expect(within(forkRow).getAllByRole("cell")[1]).toHaveTextContent(/^suite$/);
+    expect(within(pendingRow).getAllByRole("cell")[1]).toHaveTextContent(/^…$/);
     expect(within(otherRow).getAllByRole("cell")[1]).toHaveTextContent("—");
   });
 

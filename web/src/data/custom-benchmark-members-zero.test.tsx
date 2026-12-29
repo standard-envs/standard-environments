@@ -13,11 +13,14 @@ import { useRunGroups } from "@/data/run-groups-hooks";
 import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { observeQueryCacheRefusals } from "@/lib/zero-revocation-gate";
-import type { ZeroCustomMember, ZeroCustomMemberList } from "@/lib/zero-reads";
+import type { ZeroCustomMember, ZeroCustomMemberForkFactRow, ZeroCustomMemberList } from "@/lib/zero-reads";
 
 const zeroMocks = vi.hoisted(/** Create hoisted Zero read mocks for member fallback tests. */ () => ({
   memberList: vi.fn<
     (benchmarkId?: string, enabled?: boolean) => ZeroCustomMemberList | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined
+  >(),
+  memberForkFacts: vi.fn<
+    (benchmarkId?: string, taskIds?: readonly string[], enabled?: boolean) => ZeroCustomMemberForkFactRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined
   >(),
   benchmark: vi.fn(),
   community: vi.fn(),
@@ -25,6 +28,16 @@ const zeroMocks = vi.hoisted(/** Create hoisted Zero read mocks for member fallb
 }));
 
 const navigation = vi.hoisted(/** Hold each test's benchmark query. */ () => ({ search: "view=tasks" }));
+const paging = vi.hoisted(/** Allow paging tests to lower the page size without rendering 100 rows. */ () => ({ size: undefined as number | undefined }));
+
+vi.mock("@/lib/zero-custom-members", /** Allow tests to lower DEFAULT_MEMBER_PAGE_SIZE cleanly. */ async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/zero-custom-members")>();
+  return {
+    ...actual,
+    /** The real default page size unless a paging test lowered it. */
+    get DEFAULT_MEMBER_PAGE_SIZE() { return paging.size ?? actual.DEFAULT_MEMBER_PAGE_SIZE; },
+  };
+});
 
 vi.mock("next/navigation", /** Mock Next.js router hooks for benchmark detail rendering. */ () => ({
   useRouter: /** Return stubbed router methods. */ () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -70,6 +83,7 @@ vi.mock("@/lib/zero-reads", /** Mock Zero custom member hooks for fallback tests
     useZeroCustomBenchmark: /** Return mocked benchmark row. */ () => zeroMocks.benchmark(),
     useZeroCommunityBenchmarks: /** Return mocked community list. */ () => zeroMocks.community(),
     useZeroCustomMemberList: /** Forward member list calls to mock. */ (...args: unknown[]) => zeroMocks.memberList(...(args as [])),
+    useZeroCustomMemberForkFacts: /** Forward visible fork-fact calls to mock. */ (...args: unknown[]) => zeroMocks.memberForkFacts(...(args as [])),
     useZeroPersonNames: /** Return mocked person names. */ () => zeroMocks.personNames(),
   };
 });
@@ -209,8 +223,11 @@ function renderWithQuery(
 
 beforeEach(/** Reset mocks before each custom member fallback test. */ () => {
   navigation.search = "view=tasks";
+  paging.size = undefined;
   vi.restoreAllMocks();
   zeroMocks.memberList.mockReset();
+  zeroMocks.memberForkFacts.mockReset();
+  zeroMocks.memberForkFacts.mockReturnValue([]);
   zeroMocks.benchmark.mockReturnValue(undefined);
   zeroMocks.community.mockReturnValue(undefined);
   zeroMocks.personNames.mockReturnValue({ rows: [{ userId: "acme", displayName: "Acme Corp", role: "contributor" }], held: false });
@@ -250,9 +267,12 @@ it("maps viewer counts and updates them when the replica changes", /** Stored fa
 it("falls back when a fork's viewer-specific origin is missing", /** A missing origin is not a known null. */ async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   zeroMocks.memberList.mockReturnValue({ items: [{
-    ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent",
-    forkFacts: { ready: true, sourceBenchmark: "Original", viewerOrigins: [] },
+    ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent", forkFacts: undefined,
   }], partial: false });
+  zeroMocks.memberForkFacts.mockReturnValue([{
+    taskId: TASK_A, forkedFromDigest: "sha256:parent",
+    forkFacts: { ready: true, sourceBenchmark: "Original", viewerOrigins: [] },
+  }]);
   const rest = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
     items: [restMember(0, TASK_A, "alpha", "Alpha Task")], total: 1, limit: 500, offset: 0,
   });
@@ -264,18 +284,86 @@ it("falls back when a fork's viewer-specific origin is missing", /** A missing o
   expect(rest).toHaveBeenCalledTimes(1);
 });
 
-it("maps the authorized fork origin and accepts an explicit null", /** Each viewer sees only its own stored fork facts. */ () => {
+it("completes the custom member list from Zero while visible fork facts are pending, then merges them cleanly", /** Pending fork facts stay distinct from known null and never trigger REST. */ () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const fork = { ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent",
-    forkFacts: { ready: true, sourceBenchmark: "Original", viewerOrigins: [{ viewerId: "alice", origin: { version: 1, latest_version: 3, can_update: true } }] } };
+  const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers");
+  const fork = { ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent", forkFacts: undefined };
   zeroMocks.memberList.mockReturnValue({ items: [fork], partial: false });
-  const { result, rerender } = renderHook(/** Read the authorized fork fact. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
+  zeroMocks.memberForkFacts.mockReturnValue(ZERO_PENDING);
+  const { result, rerender } = renderHook(/** Read members while fork facts hydrate separately. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
     wrapper: /** Supply a fresh query cache. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   });
-  expect(result.current.data?.[0].task).toMatchObject({ sourceBenchmark: "Original", forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } });
-  zeroMocks.memberList.mockReturnValue({ items: [{ ...fork, forkFacts: { ...fork.forkFacts, viewerOrigins: [{ viewerId: "alice", origin: null }] } }], partial: false });
+  expect(result.current.fromZero).toBe(true);
+  expect(result.current.data?.[0].forkFactsPending).toBe(true);
+  expect(result.current.data?.[0].task.sourceBenchmark).toBeUndefined();
+  expect(result.current.data?.[0].task.forkOrigin).toBeUndefined();
+  expect(membersSpy).not.toHaveBeenCalled();
+  expect(zeroMocks.memberForkFacts).toHaveBeenLastCalledWith(BENCH_ID, [TASK_A], true);
+
+  zeroMocks.memberForkFacts.mockReturnValue([{
+    taskId: TASK_A, forkedFromDigest: "sha256:parent",
+    forkFacts: { ready: true, sourceBenchmark: "acme/Original", viewerOrigins: [{ viewerId: "alice", origin: { version: 1, latest_version: 3, can_update: true } }] },
+  }]);
   rerender();
-  expect(result.current.data?.[0].task).toMatchObject({ sourceBenchmark: "Original", forkOrigin: null });
+  expect(result.current.fromZero).toBe(true);
+  expect(result.current.data?.[0].forkFactsPending).toBeUndefined();
+  expect(result.current.data?.[0].task).toMatchObject({ sourceBenchmark: "acme/Original", forkOrigin: { version: 1, latestVersion: 3, canUpdate: true } });
+
+  zeroMocks.memberForkFacts.mockReturnValue([{
+    taskId: TASK_A, forkedFromDigest: "sha256:parent",
+    forkFacts: { ready: true, sourceBenchmark: "acme/Original", viewerOrigins: [{ viewerId: "alice", origin: null }] },
+  }]);
+  rerender();
+  expect(result.current.data?.[0].forkFactsPending).toBeUndefined();
+  expect(result.current.data?.[0].task).toMatchObject({ sourceBenchmark: "acme/Original", forkOrigin: null });
+  expect(membersSpy).not.toHaveBeenCalled();
+});
+
+it("renders pending fork facts as ellipsis rather than no-origin dash and updates visible fork ids on page switch", /** Paging subscribes to the new page's fork ids only. */ async () => {
+  paging.size = 2;
+  const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers");
+  const rows = Array.from({ length: 4 }, /** Build 4 fork rows spanning two 2-row pages. */ (_, ordinal) => ({
+    ...zeroMember(ordinal, `22222222-2222-4222-8222-${String(ordinal).padStart(12, "0")}`, `task-${ordinal}`, `Task ${ordinal}`),
+    forkedFromDigest: "sha256:parent",
+    forkFacts: undefined,
+  }));
+  zeroMocks.memberList.mockReturnValue({ items: rows, partial: false });
+  zeroMocks.memberForkFacts.mockReturnValue(ZERO_PENDING);
+
+  renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(/** Confirm first page renders immediately while fork facts are pending. */ () => expect(screen.getByText("Task 0")).toBeTruthy());
+  expect(membersSpy).not.toHaveBeenCalled();
+  expect(zeroMocks.memberForkFacts).toHaveBeenLastCalledWith(BENCH_ID, [rows[0].taskId, rows[1].taskId], true);
+  const firstRow = screen.getByText("Task 0").closest("tr")!;
+  expect(within(firstRow).getAllByRole("cell")[2]).toHaveTextContent(/^…$/);
+  expect(within(firstRow).getAllByRole("cell")[2]).not.toHaveTextContent("—");
+
+  // Switching to page 2 subscribes only to page 2's fork task ids.
+  fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+  await waitFor(/** Confirm page 2 renders and fork facts request narrows to page 2's two ids. */ () => {
+    expect(screen.getByText("Task 2")).toBeTruthy();
+    expect(zeroMocks.memberForkFacts).toHaveBeenLastCalledWith(
+      BENCH_ID,
+      [rows[2].taskId, rows[3].taskId],
+      true,
+    );
+  });
+});
+
+it("fails closed on memberForkFacts revocation without retaining stale Zero members", /** Revocation on visible fork facts clears stale rows and triggers fresh REST. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const fork = { ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent", forkFacts: undefined };
+  zeroMocks.memberList.mockReturnValue({ items: [fork], partial: false });
+  zeroMocks.memberForkFacts.mockReturnValue({ zeroReadRevokedAt: Date.now() });
+  const rest = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockResolvedValue({
+    items: [restMember(0, TASK_A, "alpha", "Rest Alpha")], total: 1, limit: 500, offset: 0,
+  });
+  const { result } = renderHook(/** Read members when fork facts are revoked. */ () => useCustomBenchmarkMembers("alice", BENCH_ID), {
+    wrapper: /** Supply a fresh query cache. */ ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await waitFor(/** Wait for authorized REST recovery. */ () => expect(result.current.data?.[0]?.task.title).toBe("Rest Alpha"));
+  expect(result.current.fromZero).toBe(false);
+  expect(rest).toHaveBeenCalledTimes(1);
 });
 
 it("reads custom benchmark member facts from Zero and saves reorders without extra reads", /** Replica facts render the table without counts or document reads. */ async () => {

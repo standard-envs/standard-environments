@@ -1,9 +1,9 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
-import { openCustomMemberList, pickCustomMemberList, type ZeroCustomMember } from "./zero-custom-members";
+import { openCustomMemberList, pickCustomMemberForkFactRow, pickCustomMemberList, type ZeroCustomMember } from "./zero-custom-members";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { ZeroReadProvider, useZeroCustomMemberList, useZeroCustomMemberPage } from "./zero-reads";
+import { ZeroReadProvider, useZeroCustomMemberForkFacts, useZeroCustomMemberList, useZeroCustomMemberPage } from "./zero-reads";
 import { resetSync, sync, syncJwt } from "./zero-reads.test-support";
 
 vi.mock("@/lib/identity", async () => (await import("./zero-reads.test-support")).identityModule);
@@ -45,7 +45,7 @@ it("composes a custom benchmark member page from the count and keyset window", /
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
   expect(sync.queries[0]).toEqual({ customMemberCount: { benchmarkId: BENCH_ID, limit: 2 } });
-  expect(sync.queries[1]).toEqual({ customMembers: { benchmarkId: BENCH_ID, limit: 2 } });
+  expect(sync.queries[1]).toEqual({ customMembers: { benchmarkId: BENCH_ID, limit: 2, forkFacts: false } });
   act(() => sync.listeners[0](3, "complete"));
   act(() => sync.listeners[1]([
     { ordinal: 0, taskId: "a", name: "alpha" },
@@ -197,14 +197,18 @@ it("holds multi-window custom member list emission when windows temporarily carr
   expect(seen.some(/** Ensure no duplicate-id mixed list was ever published. */ (entry) => entry.startsWith("102:101:"))).toBe(false);
 });
 
-it("chains 500-row custom member keyset windows without capping large benchmarks", /** Chain keyset windows after the first page until one comes back short. */ async () => {
+it("chains 200-row custom member keyset windows without capping large benchmarks", /** Chain 200-row follow-on keyset windows after the 100-row first page across a 1,601-member benchmark. */ async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
   // The server query applies limit + 1 as the lookahead for a next window.
   const row = /** Build one member at *ordinal*. */ (ordinal: number) => ({ ordinal, taskId: `t-${ordinal}`, tags: [], appSlugs: [] });
-  const firstWindow = Array.from({ length: 101 }, (_, ordinal) => row(ordinal));
-  const secondWindow = Array.from({ length: 501 }, (_, index) => row(100 + index));
-  const thirdWindow = [row(600), row(601)];
+  const total = 1601;
+  const windowData = /** Build window *index* (100 first, 200 follow-on) with lookahead row. */ (index: number) => {
+    const start = index === 0 ? 0 : 100 + 200 * (index - 1);
+    const size = index === 0 ? 100 : 200;
+    const count = Math.min(size + 1, total - start);
+    return Array.from({ length: count }, (_, offset) => row(start + offset));
+  };
   /** Render whether the list is partial, its length and its last member id. */
   function Probe() {
     const list = useZeroCustomMemberList(BENCH_ID, true);
@@ -213,16 +217,18 @@ it("chains 500-row custom member keyset windows without capping large benchmarks
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  act(() => sync.listeners[0](firstWindow, "complete"));
-  await waitFor(() => expect(sync.listeners).toHaveLength(2));
-  expect(sync.queries[1]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 99, limit: 500 } });
-  act(() => sync.listeners[1](secondWindow, "complete"));
-  await waitFor(() => expect(sync.listeners).toHaveLength(3));
-  expect(sync.queries[2]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 599, limit: 500 } });
-  // The whole list waits for the chained third window; until then the rows so far show as partial.
-  await waitFor(() => expect(screen.getByTestId("custom-list")).toHaveTextContent("partial:600:t-599"));
-  act(() => sync.listeners[2](thirdWindow, "complete"));
-  await waitFor(() => expect(screen.getByTestId("custom-list")).toHaveTextContent("whole:602:t-601"));
+  expect(sync.queries[0]).toEqual({ customMembers: { benchmarkId: BENCH_ID, limit: 100, forkFacts: false } });
+  // 1,601 members = 100 + 7x200 + 101 = 9 windows.
+  for (let index = 0; index < 8; index += 1) {
+    act(() => sync.listeners[index](windowData(index), "complete"));
+    await waitFor(() => expect(sync.listeners).toHaveLength(index + 2));
+    const expectedAfter = index === 0 ? 99 : 99 + 200 * index;
+    expect(sync.queries[index + 1]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: expectedAfter, limit: 200, forkFacts: false } });
+  }
+  // The whole list waits for the final 101-row window; until then the rows so far show as partial.
+  await waitFor(() => expect(screen.getByTestId("custom-list")).toHaveTextContent("partial:1500:t-1499"));
+  act(() => sync.listeners[8](windowData(8), "complete"));
+  await waitFor(() => expect(screen.getByTestId("custom-list")).toHaveTextContent("whole:1601:t-1600"));
 });
 
 it("drops trailing keyset windows when a live membership contraction shrinks below 500 members", /** Destroy and unsubscribe trailing windows when membership shrinks. */ async () => {
@@ -352,10 +358,10 @@ it("reads the member list with no count query and reports its first page before 
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   await waitFor(/** Wait for the first window's listener. */ () => expect(sync.listeners).toHaveLength(1));
-  expect(sync.queries).toEqual([{ customMembers: { benchmarkId: BENCH_ID, limit: 100 } }]);
+  expect(sync.queries).toEqual([{ customMembers: { benchmarkId: BENCH_ID, limit: 100, forkFacts: false } }]);
   act(/** Deliver the first window. */ () => sync.listeners[0](firstWindow, "complete"));
   await waitFor(/** The first page shows before the rest. */ () => expect(screen.getByTestId("first-page")).toHaveTextContent("partial:100:t-99"));
-  expect(sync.queries[1]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 99, limit: 500 } });
+  expect(sync.queries[1]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 99, limit: 200, forkFacts: false } });
   act(/** Deliver the rest. */ () => sync.listeners[1](rest, "complete"));
   await waitFor(/** The whole list replaces the first page. */ () => expect(screen.getByTestId("first-page")).toHaveTextContent("whole:150:t-149"));
   expect(sync.queries.some(/** No count query is ever opened. */ (query) => JSON.stringify(query).includes("customMemberCount"))).toBe(false);
@@ -386,7 +392,7 @@ it("keeps the whole member list shown while a reopened window catches up", /** A
   const gapped = [...firstWindow.slice(0, 50), ...firstWindow.slice(51), { ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] }];
   act(/** Deliver the gapped first window. */ () => sync.listeners[0](gapped, "complete"));
   await waitFor(/** Wait for the reopened second window. */ () => expect(sync.listeners).toHaveLength(3));
-  expect(sync.queries[2]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 100, limit: 500 } });
+  expect(sync.queries[2]).toEqual({ customMembers: { benchmarkId: BENCH_ID, after: 100, limit: 200, forkFacts: false } });
   expect(screen.getByTestId("reopen")).toHaveTextContent("whole:102");
   act(/** Deliver the reopened window. */ () => sync.listeners[2]([{ ordinal: 101, taskId: "t-101", tags: [], appSlugs: [] }], "complete"));
   await waitFor(/** The shrunk list replaces the old one. */ () => expect(screen.getByTestId("reopen")).toHaveTextContent("whole:101"));
@@ -412,4 +418,32 @@ it("falls back to REST when the rest of a partial member list misses the deadlin
   expect(screen.getByTestId("stalled")).toHaveTextContent("rest");
   act(/** The second window lands late. */ () => sync.listeners[1]([{ ordinal: 100, taskId: "t-100", tags: [], appSlugs: [] }], "complete"));
   await waitFor(/** The whole list replaces REST. */ () => expect(screen.getByTestId("stalled")).toHaveTextContent("whole:101"));
+});
+
+it("subscribes to customBenchmarks.memberForkFacts with sorted deduplicated task ids and detaches nested origins", /** Visible fork-fact reads open no query when empty and isolate returned rows from later replica mutation. */ async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(/** Return the replica token. */ async () => Response.json({ token: syncJwt("sync-jwt") })));
+  const raw = {
+    taskId: "t-b", forkedFromDigest: "sha256:parent",
+    forkFacts: { ready: true, sourceBenchmark: "acme/src", viewerOrigins: [{ viewerId: "alice", origin: { version: 1, latest_version: 2, can_update: true } }] },
+  };
+  const detached = pickCustomMemberForkFactRow(raw);
+  raw.forkFacts.viewerOrigins[0].origin.latest_version = 9;
+  expect(detached.forkFacts?.viewerOrigins?.[0]?.origin?.latest_version).toBe(2);
+
+  /** Render the visible fork-facts answer for *taskIds*. */
+  function Probe({ taskIds }: { readonly taskIds: readonly string[] }) {
+    const facts = useZeroCustomMemberForkFacts(BENCH_ID, taskIds, true);
+    const label = facts === ZERO_PENDING ? "pending" : facts === undefined ? "none" : Array.isArray(facts) ? `rows:${facts.length}` : "revoked";
+    return <span data-testid="fork-facts">{label}</span>;
+  }
+  const { rerender } = render(<ZeroReadProvider><Probe taskIds={[]} /></ZeroReadProvider>);
+  expect(screen.getByTestId("fork-facts")).toHaveTextContent("none");
+  expect(sync.queries).toHaveLength(0);
+
+  rerender(<ZeroReadProvider><Probe taskIds={["t-b", "t-a", "t-b"]} /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.queries[0]).toEqual({ customMemberForkFacts: { benchmarkId: BENCH_ID, taskIds: ["t-a", "t-b"] } });
+  act(() => sync.listeners[0]([detached], "complete"));
+  await waitFor(() => expect(screen.getByTestId("fork-facts")).toHaveTextContent("rows:1"));
 });

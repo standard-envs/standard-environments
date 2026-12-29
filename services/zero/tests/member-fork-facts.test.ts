@@ -1,17 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
-import {mustGetQuery, type AST} from '@rocicorp/zero';
+import {mustGetQuery, type AST, type ReadonlyJSONObject} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {queries} from '../src/queries.ts';
 import {schema, type SyncContext} from '../src/schema.ts';
 import {publicationDocument} from '../src/publication.ts';
 
 const ID = '00000000-0000-4000-8000-000000000001';
-const pages = [['canonicalBenchmarks.tasks', {datasetId: ID}], ['customBenchmarks.members', {benchmarkId: ID}]] as const;
+const pages = [
+  ['canonicalBenchmarks.tasks', {datasetId: ID}],
+  ['customBenchmarks.members', {benchmarkId: ID}],
+  ['customBenchmarks.memberForkFacts', {benchmarkId: ID, taskIds: [ID]}],
+] as const;
 
 /** Transform the real named query with a mocked viewer context, without a database. */
-async function queryAST(name: string, args: Record<string, string>, ctx: SyncContext): Promise<AST> {
+async function queryAST(name: string, args: ReadonlyJSONObject, ctx: SyncContext): Promise<AST> {
   const result = await handleQueryRequest({schema, userID: ctx.userId || null, query: new URLSearchParams(),
     body: ['transform', [{id: 'member-page', name, args: [args]}]],
     handler: (query, input) => mustGetQuery(queries, query).fn({args: input, ctx})});
@@ -143,4 +147,14 @@ test('fork facts publish only approved columns, with nullable origin and one sha
     assert.equal(schema.relationships[member].forkFacts[0].cardinality, 'one');
   }
   assert.equal(schema.relationships.benchmarkMemberForkFacts.viewerOrigins[0].cardinality, 'many');
+});
+
+test('customBenchmarks.members omits benchmark_member_fork_facts when forkFacts is false and keeps it by default', async () => {
+  const ctx = {userId: 'alice', keys: ['audience:signed_in', `bench:${ID}`]};
+  const withDefault = await queryAST('customBenchmarks.members', {benchmarkId: ID}, ctx);
+  assert.ok(withDefault.related?.some(rel => rel.subquery.table === 'benchmark_member_fork_facts'));
+  const withTrue = await queryAST('customBenchmarks.members', {benchmarkId: ID, forkFacts: true}, ctx);
+  assert.ok(withTrue.related?.some(rel => rel.subquery.table === 'benchmark_member_fork_facts'));
+  const withoutFacts = await queryAST('customBenchmarks.members', {benchmarkId: ID, forkFacts: false}, ctx);
+  assert.equal(withoutFacts.related?.some(rel => rel.subquery.table === 'benchmark_member_fork_facts'), false);
 });

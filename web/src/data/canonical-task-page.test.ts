@@ -71,6 +71,11 @@ it("uses the ready viewer fork fact, preserving snake-case origin and explicit n
     { ...fact, viewerOrigins: [{ viewerId: "alice" }] }]) {
     expect(zeroPageFacts("alice", [{ ...base, forkFacts }])).toBeUndefined();
   }
+  // Custom members opt out of inline fork facts without turning pending facts into known nulls.
+  const withoutForkFacts = zeroPageFacts("alice", [{ ...base, forkFacts: undefined }], { requireForkFacts: false })?.get("fork");
+  expect(withoutForkFacts).toMatchObject({ runCount: 2, gradedTrialCount: 3, runReadiness: base.runReadiness });
+  expect(withoutForkFacts?.sourceBenchmark).toBeUndefined();
+  expect(withoutForkFacts?.forkOrigin).toBeUndefined();
 });
 
 it("hands Zero the words with only pinned separators trimmed and REST the raw search", /** `split_words` keeps U+FEFF and splits on NUL, U+0085 and U+001C, so REST and Zero filter the same tasks. */ async () => {

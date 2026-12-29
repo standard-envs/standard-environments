@@ -367,6 +367,8 @@ export interface CustomBenchmarkMember {
   readonly gradedTrialCount?: number;
   /** Whether the caller may run this member (`runnable_to`); Fork also needs write access. */
   readonly canRun?: boolean;
+  /** True while this fork row's visible-page fork facts are still loading from Zero. */
+  readonly forkFactsPending?: boolean;
   readonly task: CorpusTask;
 }
 

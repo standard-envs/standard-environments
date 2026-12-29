@@ -635,6 +635,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     {name: 'customBenchmarks.get', args: {benchmarkId}}, {name: 'customBenchmarks.community', args: {}},
     {name: 'customBenchmarks.members', args: {benchmarkId, limit: 50}},
     {name: 'customBenchmarks.memberCount', args: {benchmarkId}},
+    {name: 'customBenchmarks.memberForkFacts', args: {benchmarkId, taskIds: [taskId]}},
     {name: 'customBenchmarks.memberDocuments', args: {benchmarkId, taskIds: [taskId]}},
     {name: 'datasets.list', args: {}}, {name: 'datasets.get', args: {datasetId: taskId}},
     {name: 'datasets.facets', args: {}}, {name: 'datasets.facetSummaries', args: {}},
@@ -657,7 +658,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     'billingOrganizations.usable', 'billingOrganizations.detail',
     'activity.inFlight', 'activity.inFlightDeltas', 'activity.launches',
     'datasetPipelines.definitions', 'datasetPipelines.definitionCount', 'datasetPipelines.runs', 'datasetPipelines.runCount'];
-  const dualKeyQueries = new Set(['customBenchmarks.members', 'customBenchmarks.memberCount', 'customBenchmarks.memberDocuments']);
+  const dualKeyQueries = new Set(['customBenchmarks.members', 'customBenchmarks.memberCount', 'customBenchmarks.memberForkFacts', 'customBenchmarks.memberDocuments']);
   const expected = /** The keys each query opens to while the stored list is *held*. */ (held: string[]) =>
     asked.map(query => {
       if (noKeys.includes(query.name)) return [];
