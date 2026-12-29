@@ -14,6 +14,8 @@ export function isUsageSettingsInstalled(): boolean {
   return SETTINGS_SECTIONS.some(/** Match the hosted Usage panel id. */ (tab: { readonly id: string }) => tab.id === "usage");
 }
 
+// Review note: `#balance` is the id of the Balance card, which the build that registers Usage
+// ships and scrolls to. Without that section no link is drawn, so nothing here points at it.
 /** Build the Settings Usage balance href, scoping to an explicit payer org when known. */
 export function creditRefusalHref(organizationId?: string | null): string {
   const org = organizationId?.trim();

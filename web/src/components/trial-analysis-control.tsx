@@ -194,7 +194,7 @@ export function TrialAnalysisControl({
       {launch.error ? (
         <div className="space-y-2">
           <p role="alert"><CreditRefusalText text={launch.error.message} /></p>
-          {readiness.data?.credentialOptions.length ? (
+          {!creditSpent && readiness.data?.credentialOptions.length ? (
             <label>
               Credential
               <select
