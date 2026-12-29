@@ -2602,6 +2602,8 @@ Legacy wildcard family resolution also uses one bounded JSON parameter.
 Standard and Model Groups expose `workflows` even before a trial scores (STA-1841).
 Task tags and the explicit-step flag supply modes for visible tasks. Live and rebuilt pages
 label teams from `agent_options.seats` after merging configurations and before pagination.
+For a roster without a recorded launcher, the leaderboard shows `team` for the
+`team-harness` harness and `package` for other harnesses.
 Mixed seat maps or launchers give an `unresolved` competitor without a roster.
 Each Model Group counts once, including groups with the same model and effort.
 STA-1841-ENRICH covers observed seat settings, drift and step scores.

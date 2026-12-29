@@ -1050,3 +1050,51 @@ def test_projected_team_with_mixed_options_is_unresolved(field: str) -> None:
     descriptor = live_workflows([first], [row])
     assert (row.competitor_kind, row.team) == ("unresolved", None)
     assert descriptor.counts["unresolved"] == 1
+
+
+@pytest.mark.parametrize("merged", [False, True], ids=["separate", "merged"])
+def test_unstamped_team_launchers_follow_the_scored_harness(merged: bool) -> None:
+    """The same seats on hosted and custom harnesses have distinct launchers."""
+    from test_evaluation_config_team import _codex
+
+    from ge_api.services.evaluation_config import (
+        UnrecordedReason,
+        evaluate_configuration,
+    )
+    from ge_api.services.leaderboard_groups import merge_original_configurations
+    from ge_api.services.leaderboard_scoring import leaderboard_row
+    from ge_api.services.leaderboard_workflows import live_workflows
+    from ge_cli_core.team import TEAM_HARNESS
+    from ge_core.models.market import CredentialSource
+
+    member_task = task("team", tags=["team-harness"])
+    seats = {"lead": {"cli": "codex", "model": "gpt-6.3-astra"}}
+    hosted = {"agent_info": {"name": TEAM_HARNESS, "version": "0.1.0"}}
+    custom = _codex()
+    custom["agent_result"] = {"metadata": {"team": {"seats": seats}}}
+    rows = []
+    originals = []
+    for payload, source in (
+        (hosted, CredentialSource.OWNER_KEYS),
+        (custom, CredentialSource.BYO_API_KEY),
+    ):
+        result = evaluate_configuration(
+            payload, credential_source=source, team_seats=seats
+        )
+        assert not isinstance(result, UnrecordedReason)
+        config, digest = result
+        originals.append((digest, config))
+        entry = scored(digest, str(uuid4()), [member_task], rounds=1)
+        entry.samples[0]["config"] = config
+        rows.append(leaderboard_row(digest, entry, [str(member_task.task_id)]))
+    if merged:
+        row = rows[0]
+        merge_original_configurations(row, originals, {})
+        live_workflows([member_task], [row])
+        assert (row.competitor_kind, row.team) == ("unresolved", None)
+    else:
+        live_workflows([member_task], rows)
+        assert [(row.team.launcher, row.team.label) for row in rows if row.team] == [
+            ("team", "gpt-6.3-astra [team]"),
+            ("package", "gpt-6.3-astra [package]"),
+        ]

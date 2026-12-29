@@ -173,9 +173,10 @@ def live_workflows(
     tasks: Iterable[Any], rows: Sequence[BenchmarkLeaderboardRow]
 ) -> LeaderboardWorkflowsRead:
     """Label the final projected configurations before sorting or storing the page."""
-    metadata = batch_metadata(dict(row.configuration) for row in rows)
-    for row, meta in zip(rows, metadata, strict=True):
+    for row in rows:
+        meta = initial_metadata(dict(row.configuration), row.original_configurations)
         row.competitor_kind, row.team = meta.competitor_kind, meta.team
+    _label([row.team for row in rows if row.team])
     return workflow_descriptor(tasks, rows)
 
 
@@ -196,7 +197,17 @@ def _seat(name: str, plan: Mapping[str, Any]) -> LeaderboardTeamSeatRead:
     )
 
 
-def initial_metadata(config: Mapping[str, Any]) -> LeaderboardCompetitorMeta:
+def _launcher(config: Mapping[str, Any]) -> Literal["team", "package"]:
+    """For unstamped rosters the platform team harness identifies a hosted launch."""
+    launcher = (config.get("agent_options") or {}).get("launcher")
+    if launcher == "package" or launcher == "team":
+        return launcher
+    return "team" if config.get("harness") == TEAM_HARNESS else "package"
+
+
+def initial_metadata(
+    config: Mapping[str, Any], originals: Sequence[Mapping[str, Any]] = ()
+) -> LeaderboardCompetitorMeta:
     """Read the frozen roster after projection, without guessing mixed seat plans."""
     options = config.get("agent_options") or {}
     plans = options.get("seats")
@@ -212,6 +223,9 @@ def initial_metadata(config: Mapping[str, Any]) -> LeaderboardCompetitorMeta:
         return LeaderboardCompetitorMeta(
             competitor_kind="unresolved" if unresolved else "single"
         )
+    launcher = _launcher(config)
+    if any(_launcher(original) != launcher for original in originals):
+        return LeaderboardCompetitorMeta(competitor_kind="unresolved")
     seats = []
     for key, plan in sorted(plans.items()):
         if not isinstance(plan, Mapping) or not (name := _safe_text(key)):
@@ -219,10 +233,7 @@ def initial_metadata(config: Mapping[str, Any]) -> LeaderboardCompetitorMeta:
         seats.append(_seat(name, plan))
     return LeaderboardCompetitorMeta(
         competitor_kind="team",
-        team=LeaderboardTeamRead(
-            launcher="package" if options.get("launcher") == "package" else "team",
-            seats=seats,
-        ),
+        team=LeaderboardTeamRead(launcher=launcher, seats=seats),
     )
 
 

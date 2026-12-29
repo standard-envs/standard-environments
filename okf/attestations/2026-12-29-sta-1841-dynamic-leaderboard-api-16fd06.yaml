@@ -70,3 +70,9 @@
   kind: reread
   status: pass
   method: "Read the stored page and ordinary reader passages against stored_page_window, answer_from_store, reader_stored_page, row_workflows, extract_workflow_facets and the three task mode callers. Other sections and browser behavior were not rechecked."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T10:20:55.109692Z"
+  kind: reread
+  status: pass
+  method: "Read the workflow and launcher paragraph against evaluate_configuration, merge_original_configurations, initial_metadata, _launcher and live_workflows. Other sections and browser behavior were not rechecked."
