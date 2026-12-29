@@ -868,6 +868,20 @@ with distinct `shared` links newest first, then any remaining direct link.
 It accepts HTTPS URLs without embedded credentials through `safeHttpsUrl`.
 `accept` and `take` start a machine, so the app puts no time limit on the service's answer.
 
+`GET /refinement/eval-library` and `GET /refinement/eval-library/{task_id}` (STA-1871)
+forward the service's owner-only Eval library reads with a claim naming the caller as
+owner and no workflow. The list accepts optional `before`, `limit` (1–500), `q`, `project`,
+`workflow`, `status`, `published` and `files`; it forwards only supplied filters so the
+service keeps its own default page size, and returns `library_tasks`, `library_projects`,
+`total` and `next`. `status` allows `gated`, `held`, `not_gated`, `no_gate` and
+`setup_draft`; `published` allows `published`, `with_pr` and `unpublished`; `files` allows
+`available`, `still_running` and `files_lost`. Text filters must be non-empty and contain no
+NUL. The detail returns one `library_tasks` entry with `evals`, `tasks`, `gates` and
+`library_files`; another owner's task reads as missing. A malformed `before` or `task_id`
+answers 404 `Eval not found` before calling the service. Invalid filters answer 422,
+an unconfigured service answers 404, and an unreachable or erroring service answers 503
+with the same sentence as the other refinement reads.
+
 `GET /refinement/workflows/{id}/events` is a workflow's event log (STA-1421,
 [ADR-0093](../adrs/adr-0093-workflow-run-ended-event.md)), for the same people and with the
 same 404s. The app's `workflow_run_events` are the list: newest first by `at` and then by id,

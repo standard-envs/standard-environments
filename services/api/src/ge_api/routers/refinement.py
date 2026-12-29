@@ -1532,6 +1532,89 @@ async def get_refinement_eval(
     )
 
 
+#: The refinement service's list bounds for its Eval library (STA-1860).
+_LIBRARY_PAGE_MAX = 500
+_LIBRARY_UUID = r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+_LIBRARY_STATUS = Literal["gated", "held", "not_gated", "no_gate", "setup_draft"]
+_LIBRARY_PUBLISHED = Literal["published", "with_pr", "unpublished"]
+_LIBRARY_FILES = Literal["available", "still_running", "files_lost"]
+
+
+def _library_task_id(task_id: str) -> str:
+    """A library task's deterministic UUID from a page's address."""
+    if not re.fullmatch(_LIBRARY_UUID, task_id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    return task_id
+
+
+LibraryTaskId = Annotated[str, Depends(_library_task_id)]
+
+
+@router.get(
+    "/eval-library",
+    response_model=dict[str, Any],
+    summary="The caller's Eval library, newest first",
+    responses=_NO_EVAL,
+)
+async def list_refinement_eval_library(
+    principal: CurrentUser,
+    refinement: Refinement,
+    before: str | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=_LIBRARY_PAGE_MAX)] = None,
+    q: Text | None = None,
+    project: Text | None = None,
+    workflow: Text | None = None,
+    task_status: Annotated[_LIBRARY_STATUS | None, Query(alias="status")] = None,
+    published: _LIBRARY_PUBLISHED | None = None,
+    files: _LIBRARY_FILES | None = None,
+) -> dict[str, Any]:
+    """The service's page of the caller's Eval library tasks and project summaries."""
+    if before is not None and not re.fullmatch(_LIBRARY_UUID, before):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    params: dict[str, str | int | list[str]] = {}
+    if before is not None:
+        params["before"] = before
+    if limit is not None:
+        params["limit"] = limit
+    if q is not None:
+        params["q"] = q
+    if project is not None:
+        params["project"] = project
+    if workflow is not None:
+        params["workflow"] = workflow
+    if task_status is not None:
+        params["status"] = task_status
+    if published is not None:
+        params["published"] = published
+    if files is not None:
+        params["files"] = files
+    return await refinement.read(
+        principal.user_id,
+        _own(principal.user_id),
+        "/v1/eval-library",
+        params or None,
+        missing=NO_SUCH_EVAL,
+    )
+
+
+@router.get(
+    "/eval-library/{task_id}",
+    response_model=dict[str, Any],
+    summary="One task of the caller's Eval library by UUID",
+    responses=_NO_EVAL,
+)
+async def get_refinement_eval_library_task(
+    task_id: LibraryTaskId, principal: CurrentUser, refinement: Refinement
+) -> dict[str, Any]:
+    """The service's detail for one owner library task. Another's reads as missing."""
+    return await refinement.read(
+        principal.user_id,
+        _own(principal.user_id),
+        f"/v1/eval-library/{task_id}",
+        missing=NO_SUCH_EVAL,
+    )
+
+
 @router.get(
     "/evals/{eval_id}/reasons",
     response_model=dict[str, Any],

@@ -81,6 +81,11 @@ the ID. Let queued decisions from before ID support finish first. Older clients
 can still send a name alone and cannot distinguish a same-name replacement.
 The map of a map-only eval needs a service with that route (STA-1442). With an older one, the eval's
 page reads "Could not load the map."
+The owner's Eval library reads (`GET /refinement/eval-library` and
+`GET /refinement/eval-library/{task_id}`, STA-1871) also need a service that has the hosted Eval
+library routes (STA-1860). With an older service they fail rather than returning an empty library.
+The app forwards the filters with the same owner-only claim as an eval read; malformed cursors
+and task IDs answer 404 `Eval not found` before the service is called.
 
 1. Check that the VM's runtime account may call the service (`roles/run.invoker`).
 2. Make the key pair in shell variables, so the private key never becomes a file. This
