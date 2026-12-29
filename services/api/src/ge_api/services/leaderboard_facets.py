@@ -2,6 +2,7 @@
 Both suites assert one fixture, so a change here changes that file with it.
 """
 
+import json
 import math
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -52,7 +53,7 @@ def _predicates_hold(
 
 def _score(row: Row, step: str | None) -> float | None:
     """The step's own score when one is selected, else the row's mean."""
-    if step is None:
+    if not step:
         return row.get("mean_score")
     scores = row.get("step_scores") or {}
     return scores.get(step)
@@ -106,13 +107,18 @@ def group_competitors(
 ) -> list[dict[str, Any]]:
     """One bucket per distinct value, each lineup once, buckets in key order."""
     buckets: dict[str, list[Row]] = {}
-    lineups = [_seats(row) for row in rows]
-    for row in sorted(rows, key=lambda row: (row.get("rank") is None, row.get("rank"))):
+    ranked = sorted(rows, key=lambda row: (row.get("rank") is None, row.get("rank")))
+    labels = (
+        _lineup_labels([row.get("team") or {} for row in ranked])
+        if group_by == "lineup"
+        else []
+    )
+    for index, row in enumerate(ranked):
         if group_by == "score_bucket":
             score = _score(row, step)
             keys = ["unscored" if score is None else _bucket(score)]
         elif group_by == "lineup":
-            label = build_team_label(_seats(row), lineups)
+            label = labels[index]
             keys = [label] if label else []
         else:
             keys = _bucket_values(row, group_by)
@@ -130,32 +136,100 @@ def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def _same(
-    left: Sequence[Mapping[str, Any]], right: Sequence[Mapping[str, Any]]
-) -> bool:
-    """Two lineups agree when every seat agrees on name, role, model and cli."""
-    keys = ("name", "role", "model", "cli")
-    return len(left) == len(right) and all(
-        tuple(seat.get(key) for key in keys) == tuple(other.get(key) for key in keys)
-        for seat, other in zip(left, right, strict=True)
+def _bucket(score: float) -> str:
+    """Floor to a tenth even if multiplication rounded up to the next integer."""
+    tenths = math.floor(score * 10)
+    if tenths / 10 > score:
+        tenths -= 1
+    return f"{tenths / 10:.1f}"
+
+
+type Seat = tuple[str, str, str, str, str, str]
+
+
+def _seat_tuple(seat: Row) -> Seat:
+    """Compare planned display fields independently of punctuation in their values."""
+    return (
+        _text(seat.get("name")) or "",
+        _text(seat.get("cli")) or "",
+        _text(seat.get("model")) or "",
+        _text(seat.get("role")) or "",
+        _text(seat.get("reasoning")) or "",
+        _text(seat.get("harness_version")) or "",
     )
 
 
-def _pair(seat: Mapping[str, Any]) -> str:
-    """One seat's model and role, joined so a space inside either stays visible."""
-    model, role = _text(seat.get("model")), _text(seat.get("role"))
-    return "/".join(part for part in (model, role) if part)
+def _pair(seat: Seat) -> str:
+    """Join the model and role for the compact label."""
+    return "/".join(filter(None, seat[2:4]))
 
 
-def _short(seats: Sequence[Mapping[str, Any]]) -> str:
-    """Model and role pairs in seat order."""
-    return " + ".join(pair for seat in seats if (pair := _pair(seat)))
+def _seat_diff(seat: Seat) -> str:
+    """Describe a changed seat with its runtime when its name and CLI are known."""
+    name, cli, model, role, effort, version = seat
+    if not name or not cli:
+        return ""
+    pair = _pair(seat)
+    if "/" in model or "/" in role:
+        pair = f"model={model} role={role}"
+    return " ".join(filter(None, (name, cli, pair, effort, version)))
 
 
-def _bucket(score: float) -> str:
-    """The score floored to one decimal, so both languages bucket .x5 the same way."""
-    floored = math.floor(score * 10 + 1e-12) / 10
-    return f"{floored:.1f}"
+def _lineup_labels(teams: Sequence[Row]) -> list[str]:
+    """Index short labels, then compare each roster to the shortest in its group."""
+    rosters = []
+    by_short: dict[str, list[int]] = {}
+    for index, team in enumerate(teams):
+        seats = [_seat_tuple(seat) for seat in team.get("seats") or []]
+        rosters.append((_text(team.get("launcher")) or "", seats))
+        if not seats:
+            continue
+        short = " + ".join(filter(None, map(_pair, seats))) or " + ".join(
+            name or cli for name, cli, *_ in seats
+        )
+        by_short.setdefault(short, []).append(index)
+
+    labels = [""] * len(teams)
+    by_label: dict[str, list[int]] = {}
+    for short, indices in by_short.items():
+        first = min(indices, key=lambda i: len(rosters[i][1]))
+        launcher, reference = rosters[first]
+        show_launcher = any(rosters[i][0] != launcher for i in indices)
+        varying = {
+            j
+            for i in indices
+            for j, seat in enumerate(rosters[i][1])
+            if j >= len(reference) or seat != reference[j]
+        }
+        for i in indices:
+            launch, seats = rosters[i]
+            diffs = [launch] if show_launcher and launch else []
+            diffs.extend(
+                diff
+                for j, seat in enumerate(seats)
+                if j in varying and (diff := _seat_diff(seat))
+            )
+            label = f"{short} [{', '.join(diffs)}]" if diffs else short
+            labels[i] = label
+            by_label.setdefault(label, []).append(i)
+
+    # A literal label can match another roster's generated suffix.
+    for label, indices in by_label.items():
+        if len(indices) < 2:
+            continue
+        ties: dict[str, list[int]] = {}
+        for i in indices:
+            key = json.dumps(rosters[i], ensure_ascii=False, separators=(",", ":"))
+            ties.setdefault(key, []).append(i)
+        if len(ties) > 1:
+            number = 0
+            for key in sorted(ties):
+                number += 1
+                while f"{label} #{number}" in by_label:
+                    number += 1
+                for i in ties[key]:
+                    labels[i] = f"{label} #{number}"
+    return labels
 
 
 def build_team_label(
@@ -163,29 +237,9 @@ def build_team_label(
     all_lineups: Sequence[Sequence[Mapping[str, Any]]] | None = None,
 ) -> str:
     """The short label, plus the seat diff when another lineup shares it."""
-    label = _short(seats)
-    others = [
-        lineup
-        for lineup in all_lineups or []
-        if not _same(lineup, seats) and _short(lineup) == label
-    ]
-    if not others:
-        return label
-    diffs = [
-        " ".join(
-            part
-            for part in (_text(seat.get("name")), _text(seat.get("cli")), _pair(seat))
-            if part
-        )
-        for seat, index in ((seat, index) for index, seat in enumerate(seats))
-        if any(
-            index >= len(lineup)
-            or _pair(seat) != _pair(lineup[index])
-            or seat.get("cli") != lineup[index].get("cli")
-            for lineup in others
-        )
-    ]
-    return f"{label} [{', '.join(diffs)}]" if diffs else label
+    return _lineup_labels(
+        [{"seats": lineup} for lineup in [seats, *(all_lineups or [])]]
+    )[0]
 
 
 def extract_workflow_facets(rows: Sequence[Row]) -> dict[str, Any]:

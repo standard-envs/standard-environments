@@ -94,3 +94,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by ge-okf impact because services/api/tests/test_canonical_task_counts.py changed by one removed stub field. Not read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "agent5/sta-1841-leaderboard-facets"
+  at: "2026-12-29T04:01:42.363916Z"
+  kind: reread
+  status: pass
+  method: "Checked Team discovery lines 331-337 against repo_manifest.py:195-231, bundles.py:470-485,573-577,1215-1220,1336,1366-1367,1415-1428, task_runtime.py:81 and task_runtime_backfill.py:56-67,86-107,123-131. Did not reread unrelated runbook sections."
+  details: "Distinguish newly indexed tags from the team-harness repair and unchanged digest refresh."

@@ -328,11 +328,13 @@ value (the `task-runtime-index` sweep was retired with the reconcile): a revisio
 
 ### Team discovery (revision 3, 2026-12-18)
 
-The default backfill includes revision 2 rows. It adds the `team-harness` tag
-to versions whose `task_workflow_tags` includes it, a roster whose launcher is
-not `agent`, and keeps the existing labels. `multi-step` and `start-sh` are
-stamped at import only, so a task indexed earlier keeps its tags until
-reimported. Use the same `--limit` and `--after` paging as for declared limits.
+The default backfill includes revision 2 rows. It keeps existing tags and adds
+`team-harness` when a roster uses a launcher other than `agent`.
+Newly indexed versions receive `multi-step` for a nonempty steps list and
+`start-sh` for a package launcher with a `start.sh` file and no team.
+Reimporting the same digest leaves those two tags unchanged. Existing versions
+need a separate retagging pass to add them.
+Use the same `--limit` and `--after` paging as for declared limits.
 
 ### Declared limits (revision 2, 2026-10-30)
 

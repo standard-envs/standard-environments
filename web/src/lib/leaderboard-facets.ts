@@ -1,5 +1,7 @@
 /** Pure filter and grouping for leaderboard rows, the mirror of leaderboard_facets.py. */
 
+import { byCodePoint } from "./by-code-point.ts";
+
 export type Seat = {
   name: string; role?: string; labels?: Record<string, string>; cli?: string;
   model?: string; reasoning?: string; effective_reasoning?: string;
@@ -7,7 +9,7 @@ export type Seat = {
 };
 export type CompetitorRow = {
   id: string; rank: number | null; competitor_kind: "all" | "single" | "team" | "unresolved";
-  mean_score: number | null; step_scores?: Record<string, number>;
+  mean_score: number | null; step_scores?: Record<string, number | null>;
   team?: { label?: string; launcher?: string; seats: Seat[] };
 };
 export type SeatPredicate = {
@@ -28,7 +30,8 @@ function byRank(a: CompetitorRow, b: CompetitorRow): number {
 /** The step's own score when one is selected, else the row's mean. */
 function scoreOf(row: CompetitorRow, step?: string): number | null {
   if (!step) return row.mean_score ?? null;
-  return row.step_scores?.[step] ?? null;
+  const scores = row.step_scores;
+  return scores && Object.hasOwn(scores, step) ? scores[step] ?? null : null;
 }
 
 /** Every field of one predicate holds for this one seat; a field's list is OR. */
@@ -60,7 +63,7 @@ export function filterCompetitors(rows: CompetitorRow[], filters: FacetFilters):
   return rows.filter((row) => {
     if (kind !== "all" && row.competitor_kind !== kind) return false;
     const score = scoreOf(row, filters.step);
-    if (score == null) {
+    if (score === null) {
       if (bounded && !filters.include_unscored) return false;
     } else if ((filters.min_score !== undefined && score < filters.min_score)
       || (filters.max_score !== undefined && score > filters.max_score)) return false;
@@ -74,57 +77,122 @@ function text(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined;
 }
 
-/** Two lineups agree when every seat agrees on name, role, model and cli. */
-function same(left: Seat[], right: Seat[]): boolean {
-  const keys = ["name", "role", "model", "cli"] as const;
-  return left.length === right.length && left.every((seat, index) =>
-    keys.every((key) => seat[key] === right[index][key]));
+type SeatTuple = [string, string, string, string, string, string];
+
+/** Compare planned display fields independently of punctuation in their values. */
+function seatTuple(seat: Seat): SeatTuple {
+  return [text(seat.name) ?? "", text(seat.cli) ?? "", text(seat.model) ?? "",
+    text(seat.role) ?? "", text(seat.reasoning) ?? "", text(seat.harness_version) ?? ""];
 }
 
-/** One seat's model and role, joined so a space inside either stays visible. */
-function pair(seat: Seat): string {
-  return [text(seat.model), text(seat.role)].filter(Boolean).join("/");
+/** Join the model and role for the compact label. */
+function pair(seat: SeatTuple): string {
+  return seat.slice(2, 4).filter(Boolean).join("/");
 }
 
-/** Model and role pairs in seat order. */
-function shortLabel(seats: Seat[]): string {
-  return seats.map(pair).filter(Boolean).join(" + ");
+/** Describe a changed seat with its runtime when its name and CLI are known. */
+function seatDiff(seat: SeatTuple): string {
+  const [name, cli, model, role, effort, version] = seat;
+  if (!name || !cli) return "";
+  const detail = model.includes("/") || role.includes("/") ? `model=${model} role=${role}` : pair(seat);
+  return [name, cli, detail, effort, version].filter(Boolean).join(" ");
+}
+
+/** Append in input order without copying earlier entries. */
+function append<T>(groups: Map<string, T[]>, key: string, value: T) {
+  const group = groups.get(key);
+  if (group) group.push(value);
+  else groups.set(key, [value]);
+}
+
+/** Index short labels, then compare each roster to the shortest in its group. */
+function lineupLabels(teams: CompetitorRow["team"][]): string[] {
+  const byShort = new Map<string, number[]>();
+  const rosters = teams.map((team, index) => {
+    const seats = (team?.seats ?? []).map(seatTuple);
+    if (seats.length) {
+      const short = seats.map(pair).filter(Boolean).join(" + ") || seats.map(([name, cli]) => name || cli).join(" + ");
+      append(byShort, short, index);
+    }
+    return { launcher: text(team?.launcher) ?? "", seats };
+  });
+  const labels: string[] = Array(teams.length).fill("");
+  const byLabel = new Map<string, number[]>();
+  for (const [short, indices] of byShort) {
+    const first = indices.reduce((a, b) => rosters[a].seats.length <= rosters[b].seats.length ? a : b);
+    const reference = rosters[first];
+    const showLauncher = indices.some((i) => rosters[i].launcher !== reference.launcher);
+    const varying = new Set<number>();
+    for (const i of indices) {
+      rosters[i].seats.forEach((seat, j) => {
+        const other = reference.seats[j];
+        if (!other || seat.some((value, k) => value !== other[k])) varying.add(j);
+      });
+    }
+    for (const i of indices) {
+      const { launcher, seats } = rosters[i];
+      const diffs = showLauncher && launcher ? [launcher] : [];
+      seats.forEach((seat, j) => {
+        const diff = varying.has(j) && seatDiff(seat);
+        if (diff) diffs.push(diff);
+      });
+      const label = diffs.length ? `${short} [${diffs.join(", ")}]` : short;
+      labels[i] = label;
+      append(byLabel, label, i);
+    }
+  }
+
+  // A literal label can match another roster's generated suffix.
+  for (const [label, indices] of byLabel) {
+    if (indices.length < 2) continue;
+    const ties = new Map<string, number[]>();
+    for (const i of indices) {
+      const { launcher, seats } = rosters[i];
+      append(ties, JSON.stringify([launcher, seats]), i);
+    }
+    if (ties.size > 1) {
+      let number = 0;
+      for (const key of [...ties.keys()].sort(byCodePoint)) {
+        number++;
+        while (byLabel.has(`${label} #${number}`)) number++;
+        for (const i of ties.get(key)!) labels[i] = `${label} #${number}`;
+      }
+    }
+  }
+  return labels;
 }
 
 /** The short label, plus the seat diff when another lineup shares it. */
-export function buildTeamLabel(seats: Seat[], allLineups?: Seat[][]): string {
-  const label = shortLabel(seats);
-  const others = (allLineups ?? []).filter((lineup) => !same(lineup, seats) && shortLabel(lineup) === label);
-  if (!others.length) return label;
-  const diffs = seats.filter((seat, index) => others.some((lineup) =>
-    index >= lineup.length || pair(seat) !== pair(lineup[index]) || seat.cli !== lineup[index].cli))
-    .map((seat) => [text(seat.name), text(seat.cli), pair(seat)].filter(Boolean).join(" "));
-  return diffs.length ? `${label} [${diffs.join(", ")}]` : label;
+export function buildTeamLabel(seats: Seat[], allLineups: Seat[][] = []): string {
+  return lineupLabels([seats, ...allLineups].map((seats) => ({ seats })))[0];
 }
 
 /** The row's score bucket: unscored, or the score floored to one decimal. */
 function scoreKey(row: CompetitorRow, step?: string): string {
   const score = scoreOf(row, step);
-  return score == null ? "unscored" : bucket(score);
+  return score === null ? "unscored" : bucket(score);
 }
 
-/** The score floored to one decimal, so both languages bucket .x5 the same way. */
+/** Floor to a tenth even if multiplication rounded up to the next integer. */
 function bucket(score: number): string {
-  return (Math.floor(score * 10 + 1e-12) / 10).toFixed(1);
+  let tenths = Math.floor(score * 10);
+  if (tenths / 10 > score) tenths--;
+  return (tenths / 10).toFixed(1);
 }
 
 /** One bucket per distinct value, each lineup once, buckets in key order. */
 export function groupCompetitors(rows: CompetitorRow[], groupBy: string, step?: string): Group[] {
   const buckets = new Map<string, CompetitorRow[]>();
-  const lineups = rows.map((row) => row.team?.seats ?? []);
-  for (const row of [...rows].sort(byRank)) {
+  const ranked = [...rows].sort(byRank);
+  const labels = groupBy === "lineup" ? lineupLabels(ranked.map((row) => row.team)) : [];
+  for (const [index, row] of ranked.entries()) {
     const keys = groupBy === "score_bucket" ? [scoreKey(row, step)]
       : groupBy === "lineup"
-        ? [buildTeamLabel(row.team?.seats ?? [], lineups)].filter(Boolean)
+        ? [labels[index]].filter(Boolean)
         : bucketValues(row, groupBy);
-    for (const key of keys) buckets.set(key, [...(buckets.get(key) ?? []), row]);
+    for (const key of keys) append(buckets, key, row);
   }
-  return [...buckets.keys()].sort((a, b) => (a === "unscored" ? 1 : b === "unscored" ? -1 : a < b ? -1 : 1))
+  return [...buckets.keys()].sort((a, b) => (a === "unscored" ? 1 : b === "unscored" ? -1 : byCodePoint(a, b)))
     .map((key) => ({ key, rows: buckets.get(key) ?? [], lineups: buckets.get(key)?.length ?? 0 }));
 }
 
@@ -164,12 +232,12 @@ export function extractWorkflowFacets(rows: CompetitorRow[]) {
       }
     }
   }
-  const sorted = (values: Set<string>) => [...values].sort();
+  const sorted = (values: Set<string>) => [...values].sort(byCodePoint);
   return {
     roles: sorted(roles),
-    labels: Object.fromEntries([...labels.keys()].sort().map((key) => [key, sorted(labels.get(key) ?? new Set())])),
+    labels: Object.fromEntries([...labels.keys()].sort(byCodePoint).map((key) => [key, sorted(labels.get(key) ?? new Set())])),
     models: sorted(models), reasoning: sorted(reasoning), harnesses: sorted(harnesses),
     steps: sorted(steps),
-    kinds: Object.fromEntries(Object.entries(kinds).sort()),
+    kinds: Object.fromEntries(Object.entries(kinds).sort(([a], [b]) => byCodePoint(a, b))),
   };
 }

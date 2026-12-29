@@ -11,7 +11,7 @@ const rows = fixture.rows;
 describe("filterCompetitors", () => {
   for (const case_ of fixture.cases) {
     it(case_.name, () => {
-      expect(filterCompetitors(rows, case_.filters).map((row) => row.id)).toEqual(case_.ids);
+      expect(filterCompetitors(fixture[case_.source ?? "rows"], case_.filters).map((row) => row.id)).toEqual(case_.ids);
     });
   }
 
@@ -23,7 +23,9 @@ describe("filterCompetitors", () => {
 describe("groupCompetitors", () => {
   for (const case_ of fixture.groups) {
     it(case_.name, () => {
-      const groups = groupCompetitors(rows, case_.group_by, case_.step);
+      const source = case_.rows ?? fixture[case_.source ?? "rows"];
+      const groups = groupCompetitors(source, case_.group_by, case_.step);
+      expect(groups.map((g) => g.lineups)).toEqual(case_.buckets.map(([, ids]: [string, string[]]) => ids.length));
       expect(groups.map((group) => [group.key, group.rows.map((row) => row.id)])).toEqual(case_.buckets);
     });
   }
@@ -46,5 +48,8 @@ describe("groupCompetitors", () => {
 describe("extractWorkflowFacets", () => {
   it("matches the fixture", () => {
     expect(extractWorkflowFacets(rows)).toEqual(fixture.facets);
+    const { labels } = extractWorkflowFacets(fixture.unicode);
+    expect(Object.keys(labels)).toEqual(["rank", "Ａ", "😀"]);
+    expect(labels.rank).toEqual(["Ａ", "😀"]);
   });
 });
