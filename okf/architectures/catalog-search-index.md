@@ -38,6 +38,8 @@ covers:
   - "services/api/tests/test_search_v2_projection.py"
   - "services/api/src/ge_api/services/search_v2_build.py"
   - "services/api/tests/test_search_v2_build.py"
+  - "services/api/src/ge_api/services/search_v2_reader.py"
+  - "services/api/tests/test_search_v2_reader.py"
 ---
 
 # Catalog search index
@@ -102,6 +104,33 @@ version or taxonomy registry digest, then checks for a higher content
 generation. A label edit changes the digest even under the same taxonomy
 version. An access revision alone leaves the pair usable under live
 permission checks.
+
+## Loading a Search v2 pair
+
+`SearchV2Holder.load` loads one manifest at a time. It skips the
+active digest and ignores a lower content generation. The reader checks
+the manifest size against `SMALL_OBJECT_BYTES`, verifies the CAS stream
+and rejects an incompatible schema, normalizer or taxonomy before extraction.
+
+The staged archive and incoming files must fit in the free space on the
+reader filesystem. Together with the active and leased retired copies they
+must also fit within `budget_bytes`. The 256 MiB default leaves half the
+[shared 512 MiB tmpfs](../runbooks/main-vm.md) for v1 and other scratch.
+The reader checks unpacked bytes, both schemas and both document counts
+before swapping the pair. A failed extraction or validation leaves the
+active pair in place.
+
+Use `async with holder.acquire()` to keep both directories until the
+search finishes. A swap or shutdown releases the holder's reference.
+The last release removes the files. Without an active pair, acquisition
+raises `SearchV2Unavailable` (503).
+
+Call `read_revision(session)` on the leased pair for each page. Its
+`accepts` check compares the manifest digest, indexed content generation
+and live access generation with the cursor. A higher live content
+generation appears separately as a rebuild reason. Callers still need to check
+viewer scope, query, order and live permissions as
+[ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md) requires.
 
 ## Current v1 index
 
