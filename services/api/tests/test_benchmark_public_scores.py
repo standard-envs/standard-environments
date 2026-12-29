@@ -438,6 +438,55 @@ def test_invalid_inputs_rejected_cleanly(tmp_path: Path) -> None:
         )
 
 
+def test_duplicate_keys_and_headers_rejected_across_formats(tmp_path: Path) -> None:
+    """Reject duplicate JSON/JSONL/YAML mapping keys and duplicate CSV headers."""
+    dup_csv = tmp_path / "dup.csv"
+    dup_csv.write_text("Model,Overall,Overall\nAlpha,40.0,90.0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate header"):
+        extract_benchmark_public_scores(
+            get_benchmark_public_score_source("agentvqa"), dup_csv
+        )
+
+    dup_yaml = tmp_path / "dup.yaml"
+    dup_yaml.write_text(
+        "rows:\n"
+        "  - status: display\n"
+        "    metadata:\n"
+        "      model_display_name: ModelA\n"
+        "    metrics:\n"
+        "      accuracy: 40.0\n"
+        "      accuracy: 90.0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="duplicate key"):
+        extract_benchmark_public_scores(
+            get_benchmark_public_score_source("enterprise-bench-l1-l2-v2"), dup_yaml
+        )
+
+    revision = "b" * 40
+    json_spec = BenchmarkPublicScoreSourceSpec(
+        benchmark="dup-json",
+        adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+        source_url=f"https://example.org/repo/{revision}/scores.json",
+        source_revision=revision,
+        score_unit=ScoreUnit.NORMALIZED_0_1,
+        artifact_path_hint="scores.json",
+        notes="Duplicate key check.",
+        field_map=BenchmarkPublicScoreFieldMap(model_col="Model", score_col="Overall"),
+    )
+    dup_json = tmp_path / "dup.json"
+    dup_json.write_text('[{"Model":"A","Overall":0.4,"Overall":0.9}]', encoding="utf-8")
+    with pytest.raises(ValueError, match="duplicate key"):
+        extract_benchmark_public_scores(json_spec, dup_json)
+
+    dup_jsonl = tmp_path / "dup.jsonl"
+    dup_jsonl.write_text(
+        '{"Model":"A","Overall":0.4,"Overall":0.9}\n', encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="duplicate key"):
+        extract_benchmark_public_scores(json_spec, dup_jsonl)
+
+
 def test_cli_unwritable_report_keeps_existing_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

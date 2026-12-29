@@ -6,7 +6,7 @@ import csv
 import json
 import re
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Hashable, Iterable, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, fields
 from decimal import Decimal
 from math import isfinite
@@ -333,8 +333,46 @@ def _parquet_rows(path: Path) -> Iterator[_Row]:
 
     with path.open("rb") as file, duckdb.connect(":memory:") as connection:
         relation = connection.read_parquet(f"/dev/fd/{file.fileno()}")
+        columns = relation.columns
+        if len(set(columns)) != len(columns):
+            raise ValueError("duplicate column in Parquet leaderboard file")
         while (values := relation.fetchone()) is not None:
-            yield dict(zip(relation.columns, values, strict=True))
+            yield dict(zip(columns, values, strict=True))
+
+
+def _unique_object_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject duplicate keys while decoding JSON objects."""
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate key in leaderboard object: {key!r}")
+        result[key] = value
+    return result
+
+
+class _UniqueKeySafeLoader(yaml.SafeLoader):
+    """Safe YAML loader that rejects duplicate mapping keys."""
+
+
+def _construct_unique_mapping(
+    loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False
+) -> dict[object, object]:
+    """Build a YAML mapping while rejecting repeated or unhashable keys."""
+    loader.flatten_mapping(node)
+    mapping: dict[object, object] = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        if not isinstance(key, Hashable):
+            raise ValueError(f"unhashable key in YAML leaderboard file: {key!r}")
+        if key in mapping:
+            raise ValueError(f"duplicate key in YAML leaderboard file: {key!r}")
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_UniqueKeySafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
+)
 
 
 def _unpack_document(
@@ -361,9 +399,18 @@ def _single_file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
     if suffix in (".csv", ".tsv"):
         with path.open(encoding="utf-8-sig", newline="") as file:
             try:
-                yield from csv.DictReader(
+                reader = csv.DictReader(
                     file, delimiter="\t" if suffix == ".tsv" else ","
                 )
+                seen_headers: set[str] = set()
+                for header in reader.fieldnames or ():
+                    if header in seen_headers:
+                        raise ValueError(
+                            "duplicate header in delimited leaderboard file: "
+                            f"{header!r}"
+                        )
+                    seen_headers.add(header)
+                yield from reader
             except csv.Error as exc:
                 raise ValueError(f"invalid delimited leaderboard file: {exc}") from exc
         return
@@ -372,7 +419,9 @@ def _single_file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
             for line in file:
                 if line.strip():
                     try:
-                        parsed = json.loads(line)
+                        parsed = json.loads(
+                            line, object_pairs_hook=_unique_object_pairs
+                        )
                     except json.JSONDecodeError as exc:
                         raise ValueError(
                             f"invalid JSONL leaderboard file: {exc}"
@@ -382,7 +431,7 @@ def _single_file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
     if suffix == ".json":
         with path.open(encoding="utf-8-sig") as file:
             try:
-                payload = json.load(file)
+                payload = json.load(file, object_pairs_hook=_unique_object_pairs)
             except json.JSONDecodeError as exc:
                 raise ValueError(f"invalid JSON leaderboard file: {exc}") from exc
         yield from _unpack_document(payload, records_key, "JSON document")
@@ -390,7 +439,7 @@ def _single_file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
     if suffix in (".yaml", ".yml"):
         with path.open(encoding="utf-8-sig") as file:
             try:
-                payload = yaml.safe_load(file)
+                payload = yaml.load(file, Loader=_UniqueKeySafeLoader)
             except yaml.YAMLError as exc:
                 raise ValueError(f"invalid YAML leaderboard file: {exc}") from exc
         yield from _unpack_document(payload, records_key, "YAML document")
