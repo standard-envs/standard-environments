@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+import httpx
+
 if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
     from ge_cli._workflow_cli import AcceptedHook, WorkflowCli
@@ -542,17 +544,15 @@ def _send_locked(
     project_cwd: Path | None,
     take_wakes: bool,
     wake_idle: bool = False,
+    deadline: float = math.inf,
 ) -> tuple[bool, bool, bool, bool]:
-    """Reload settings and state under the send lock and flush once.
-
-    Return (sent, retryable, had_idle, ending).
-    """
+    """Reload under the send lock; return sent, retryable, idle and ending."""
     from ge_cli import _push
     from ge_cli import _workflow_state as state
     from ge_cli._entry import notice_marker
     from ge_cli._workflow_batches import Destination, UploadFailed
 
-    project = Path.cwd() if project_cwd is None else project_cwd
+    project = project if project_cwd is None else project_cwd
     settings = state.Settings.read(adapter)
     connection = state.connection(project, settings)
     resolved, current_workflow = connection.project, connection.workflow
@@ -622,6 +622,12 @@ def _send_locked(
             )
         )
         return False, False, had_idle, False
+    if math.isfinite(deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            client.close()
+            return False, False, had_idle, False
+        client.timeout = httpx.Timeout(remaining)
     with client:
         target = Destination(
             client,
@@ -680,6 +686,7 @@ def _retry_final_send(
                     project_cwd=project_cwd,
                     take_wakes=False,
                     wake_idle=had_idle,
+                    deadline=deadline,
                 )
             if not sent or not retryable:
                 break
@@ -737,6 +744,7 @@ def _enqueue(
             folder=folder,
             project_cwd=project_cwd,
             take_wakes=True,
+            deadline=deadline,
         )
     if sent and retryable and (ending or had_idle):
         _retry_final_send(

@@ -1007,7 +1007,7 @@ def test_retry_lock_deduplicates_concurrent_retry_workers(transcript, monkeypatc
 
 @pytest.mark.parametrize(
     ("slow", "expected_sleeps", "expected_batches"),
-    [(0, [1, 1, 2, 4], 4), (4, [1, 1, 2], 3)],
+    [(0, [1, 1, 2, 4], 3), (4, [1, 1, 2], 2)],
 )
 def test_wait_retry_stays_within_grok_budget(
     transcript, monkeypatch, slow, expected_sleeps, expected_batches
@@ -1048,6 +1048,58 @@ def test_wait_retry_stays_within_grok_budget(
     assert routes == ["batches"] * expected_batches
     assert sleeps == expected_sleeps
     assert sum(sleeps) <= 8
+
+
+def test_wait_retry_bounds_request_timeout(transcript, monkeypatch):
+    """wait=True bounds each request timeout by the remaining 8 s budget."""
+    from ge_cli._workflow_upload import upload
+
+    clients = []
+    observed = []
+    sleeps = []
+    clock = 0.0
+    attempts = 0
+
+    def monotonic():
+        """Read the pinned request-timeout clock."""
+        return clock
+
+    def sleep(seconds):
+        """Advance the pinned clock with each sleep."""
+        nonlocal clock
+        sleeps.append(seconds)
+        clock += seconds
+
+    def accept(request):
+        """Record the client timeout, refuse the first batch, then accept."""
+        nonlocal attempts
+        observed.append(clients[-1].timeout.connect)
+        route = request.url.path.split("/")[-1]
+        if route == "end":
+            return httpx.Response(
+                200, json={"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
+            )
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(503, text="busy")
+        body = json.loads(request.content)
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    def factory():
+        """Make a mock-transport client and keep it for timeout inspection."""
+        client = httpx.Client(transport=httpx.MockTransport(accept))
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(_push, "client", factory)
+    monkeypatch.setattr(time, "monotonic", monotonic)
+    monkeypatch.setattr(time, "sleep", sleep)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"), wait=True)
+    assert observed[0] == pytest.approx(7.0)
+    assert observed[1] == pytest.approx(6.0)
+    assert observed[2] == pytest.approx(6.0)
+    assert all(0 < value <= 8 for value in observed)
 
 
 def test_read_group_upload_failure_is_retried(transcript, monkeypatch):
