@@ -1,9 +1,8 @@
-"""Pure filter and grouping for leaderboard rows, shared with the TypeScript mirror.
-
-`web/src/lib/leaderboard-facets.ts` implements this contract and both suites assert
-the same fixture, so a change here changes that file and the fixture together.
+"""Pure filter and grouping for leaderboard rows, mirrored by leaderboard-facets.ts.
+Both suites assert one fixture, so a change here changes that file with it.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -12,12 +11,14 @@ SEAT_FIELDS = ("seat", "role", "model", "reasoning", "harness")
 
 
 def _seats(row: Row) -> list[Mapping[str, Any]]:
+    """The row's seats, or none when it carries no team."""
     team = row.get("team")
     seats = team.get("seats") if isinstance(team, Mapping) else None
     return [seat for seat in seats if isinstance(seat, Mapping)] if seats else []
 
 
 def _seat_value(seat: Mapping[str, Any], field: str) -> Any:
+    """The seat field a predicate names; harness is the cli."""
     if field == "seat":
         return seat.get("name")
     if field == "reasoning":
@@ -40,22 +41,13 @@ def _matches(seat: Mapping[str, Any], predicate: Mapping[str, Any]) -> bool:
     )
 
 
-def _assignable(seats: Sequence[Mapping[str, Any]], predicates: Sequence[Any]) -> bool:
-    """Each predicate takes a different seat; predicates are AND across seats."""
-
-    def search(index: int, used: set[int]) -> bool:
-        if index == len(predicates):
-            return True
-        for number, seat in enumerate(seats):
-            if number in used or not _matches(seat, predicates[index]):
-                continue
-            used.add(number)
-            if search(index + 1, used):
-                return True
-            used.remove(number)
-        return False
-
-    return search(0, set())
+def _predicates_hold(
+    seats: Sequence[Mapping[str, Any]], predicates: Sequence[Any]
+) -> bool:
+    """Every predicate matches some seat; a seat may satisfy more than one."""
+    return all(
+        any(_matches(seat, predicate) for seat in seats) for predicate in predicates
+    )
 
 
 def _score(row: Row, step: str | None) -> float | None:
@@ -78,7 +70,7 @@ def filter_competitors(rows: Sequence[Row], filters: Mapping[str, Any]) -> list[
         if kind != "all" and row.get("competitor_kind") != kind:
             continue
         scored = step is None or step in (row.get("step_scores") or {})
-        if not scored and bounds and not filters.get("include_unscored"):
+        if not scored and (bounds or not filters.get("include_unscored")):
             continue
         score = _score(row, step) if scored else None
         if score is None:
@@ -87,7 +79,7 @@ def filter_competitors(rows: Sequence[Row], filters: Mapping[str, Any]) -> list[
         else:
             if (low is not None and score < low) or (high is not None and score > high):
                 continue
-        if predicates and not _assignable(_seats(row), predicates):
+        if predicates and not _predicates_hold(_seats(row), predicates):
             continue
         kept.append(row)
     return sorted(kept, key=lambda row: (row.get("rank") is None, row.get("rank")))
@@ -95,11 +87,6 @@ def filter_competitors(rows: Sequence[Row], filters: Mapping[str, Any]) -> list[
 
 def _bucket_values(row: Row, group_by: str) -> list[str]:
     """The distinct bucket keys one row lands in for this grouping."""
-    if group_by == "score_bucket":
-        return []
-    if group_by == "lineup":
-        label = build_team_label(_seats(row))
-        return [label] if label else []
     field = group_by.removeprefix("label:")
     seen: dict[str, None] = {}
     for seat in _seats(row):
@@ -118,10 +105,14 @@ def group_competitors(
 ) -> list[dict[str, Any]]:
     """One bucket per distinct value, each lineup once, buckets in key order."""
     buckets: dict[str, list[Row]] = {}
+    lineups = [_seats(row) for row in rows]
     for row in sorted(rows, key=lambda row: (row.get("rank") is None, row.get("rank"))):
         if group_by == "score_bucket":
             score = _score(row, step)
-            keys = ["unscored" if score is None else f"{score:.1f}"]
+            keys = ["unscored" if score is None else _bucket(score)]
+        elif group_by == "lineup":
+            label = build_team_label(_seats(row), lineups)
+            keys = [label] if label else []
         else:
             keys = _bucket_values(row, group_by)
         for key in keys:
@@ -133,13 +124,45 @@ def group_competitors(
     ]
 
 
-def build_team_label(seats: Sequence[Mapping[str, Any]]) -> str:
-    """Role and model pairs in seat order, the lineup's short name."""
+def _short(seats: Sequence[Mapping[str, Any]]) -> str:
+    """Model and role pairs in seat order."""
     parts = [
         " ".join(part for part in (seat.get("model"), seat.get("role")) if part)
         for seat in seats
     ]
     return " + ".join(part for part in parts if part)
+
+
+def _bucket(score: float) -> str:
+    """The score floored to one decimal, so both languages bucket .x5 the same way."""
+    floored = math.floor(score * 10 + 1e-12) / 10
+    return f"{floored:.1f}"
+
+
+def build_team_label(
+    seats: Sequence[Mapping[str, Any]],
+    all_lineups: Sequence[Sequence[Mapping[str, Any]]] | None = None,
+) -> str:
+    """The short label, plus the seat diff when another lineup shares it."""
+    label = _short(seats)
+    others = [
+        lineup
+        for lineup in all_lineups or []
+        if list(lineup) != list(seats) and _short(lineup) == label
+    ]
+    if not others:
+        return label
+    diffs = [
+        f"{seat.get('name')} {seat.get('cli')}"
+        for seat in seats
+        if not any(
+            seat.get("name") == other.get("name")
+            and seat.get("cli") == other.get("cli")
+            for lineup in others
+            for other in lineup
+        )
+    ]
+    return f"{label} [{', '.join(diffs)}]" if diffs else label
 
 
 def extract_workflow_facets(rows: Sequence[Row]) -> dict[str, Any]:

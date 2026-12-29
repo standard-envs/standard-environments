@@ -19,7 +19,7 @@
         {"name": "dev", "role": "builder", "labels": {"rung": "HIGH"}, "cli": "codex",
           "model": "M1", "reasoning": "high", "effective_reasoning": "high",
           "harness_version": "3.0", "drifted": false}]}},
-    {"id": "open", "rank": 3, "competitor_kind": "unresolved", "mean_score": 0.1}
+    {"id": "open", "rank": 3, "competitor_kind": "unresolved", "mean_score": 0.25}
   ],
   "cases": [
     {"name": "same_seat_conjunction_rejects_cross_seat_partial_match",
@@ -42,9 +42,9 @@
         {"role": ["orchestrator"], "model": ["Opus"]},
         {"labels": {"rung": ["HIGH"]}, "model": ["Astra"]}]},
       "ids": ["team-a"]},
-    {"name": "one_seat_cannot_satisfy_both_predicates",
-      "filters": {"seat_filters": [{"role": ["orchestrator"]}, {"role": ["orchestrator"]}]},
-      "ids": []},
+    {"name": "predicates_may_share_a_seat",
+      "filters": {"seat_filters": [{"role": ["orchestrator"]}, {"model": ["Opus"]}]},
+      "ids": ["team-a", "team-b"]},
     {"name": "label_and_kind",
       "filters": {"seat_filters": [{"labels": {"rung": ["LOW", "HIGH"]}}],
         "competitor_kind": "team"},
@@ -80,7 +80,7 @@
     {"name": "by_harness", "group_by": "harness", "buckets": [
       ["claude", ["team-a", "team-b"]], ["codex", ["team-b"]], ["cursor", ["team-a"]]]},
     {"name": "by_score", "group_by": "score_bucket", "buckets": [
-      ["0.1", ["open"]], ["0.5", ["team-a"]], ["0.9", ["solo"]],
+      ["0.2", ["open"]], ["0.5", ["team-a"]], ["0.9", ["solo"]],
       ["unscored", ["team-b"]]]},
     {"name": "by_step_score", "group_by": "score_bucket", "step": "plan", "buckets": [
       ["0.2", ["team-a"]], ["0.6", ["team-b"]],

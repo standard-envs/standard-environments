@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from ge_api.services.leaderboard_facets import (
+    build_team_label,
     extract_workflow_facets,
     filter_competitors,
     group_competitors,
@@ -53,6 +54,16 @@ def test_multi_seat_and_predicate_and_custom_label_rung() -> None:
     }
     kept = filter_competitors(ROWS, filters)
     assert [(row["id"], row["rank"]) for row in kept] == [("team-a", 2)]
+
+
+def test_colliding_lineup_labels_gain_a_seat_diff() -> None:
+    """Two lineups with one short label are told apart by the seat that differs."""
+    lead = {"name": "lead", "role": "orchestrator", "model": "Opus", "cli": "claude"}
+    codex = {"name": "dev", "role": "builder", "model": "M1", "cli": "codex"}
+    cursor = {"name": "dev", "role": "builder", "model": "M1", "cli": "cursor"}
+    first, second = [lead, codex], [lead, cursor]
+    assert build_team_label(first, [first, second]).endswith("[dev codex]")
+    assert build_team_label(second, [first, second]).endswith("[dev cursor]")
 
 
 def test_group_by_label_rung_and_role_deduplicates_lineups() -> None:

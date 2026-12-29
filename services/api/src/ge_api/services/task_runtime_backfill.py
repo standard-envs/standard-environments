@@ -18,7 +18,7 @@ from ge_api.services.task_runtime import (
     TaskRuntimeRequirements,
     inspect_task_runtime,
 )
-from ge_cli_core.repo_manifest import task_workflow_tags
+from ge_cli_core.repo_manifest import LAUNCHER, task_workflow_tags
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.bundle import admission_view
 from ge_core.ports.storage import ObjectStorage
@@ -60,7 +60,7 @@ def _view_facts(root: ManifestPath) -> tuple[TaskRuntimeRequirements, str | None
         inspect_task_runtime(root),
         workflow_tags=tuple(
             task_workflow_tags(
-                raw, has_start_sh=(root / "team/launcher/start.sh").is_file()
+                raw, has_start_sh=(root / LAUNCHER / "start.sh").is_file()
             )
         ),
     )

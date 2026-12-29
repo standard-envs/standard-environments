@@ -469,7 +469,9 @@ def parse_bundle(
         raise BundleError(str(exc)) from exc
     tags = _string_list(metadata.get("tags"), task_table.get("keywords"))
     holds_start_sh = (root / LAUNCHER / "start.sh").is_file()
-    tags = [*tags, *task_workflow_tags(raw, has_start_sh=holds_start_sh)]
+    tags = list(
+        dict.fromkeys([*tags, *task_workflow_tags(raw, has_start_sh=holds_start_sh)])
+    )
     return BundleMetadata(
         org=org,
         name=name,

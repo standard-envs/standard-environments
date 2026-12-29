@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { extractWorkflowFacets, filterCompetitors, groupCompetitors } from "./leaderboard-facets";
+import { buildTeamLabel, extractWorkflowFacets, filterCompetitors, groupCompetitors } from "./leaderboard-facets";
 
 const fixture = JSON.parse(readFileSync(
   "../services/api/tests/fixtures/team_leaderboard_facets.json", "utf8"));
@@ -27,6 +27,14 @@ describe("groupCompetitors", () => {
       expect(groups.map((group) => [group.key, group.rows.map((row) => row.id)])).toEqual(case_.buckets);
     });
   }
+
+  it("tells colliding lineups apart by the seat that differs", () => {
+    const shared = [{ name: "lead", role: "orchestrator", model: "Opus", cli: "claude" }];
+    const first = [...shared, { name: "dev", role: "builder", model: "M1", cli: "codex" }];
+    const second = [...shared, { name: "dev", role: "builder", model: "M1", cli: "cursor" }];
+    expect(buildTeamLabel(first, [first, second])).toMatch(/\[dev codex\]$/);
+    expect(buildTeamLabel(second, [first, second])).toMatch(/\[dev cursor\]$/);
+  });
 
   it("counts a two-seat lineup once in its rung bucket", () => {
     const high = groupCompetitors(rows, "label:rung").find((group) => group.key === "HIGH");

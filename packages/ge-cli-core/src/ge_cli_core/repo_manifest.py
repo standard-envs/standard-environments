@@ -201,9 +201,11 @@ def task_workflow_tags(raw: Mapping[str, Any], *, has_start_sh: bool) -> list[st
     """The workflow tags a task.toml earns: a team whose launcher is not `agent`,
     a `package` launcher that holds its `start.sh`, and a task with `[[steps]]`."""
     tags: list[str] = []
-    if has_team(raw) and task_launcher(raw, holds_start_sh=has_start_sh) != "agent":
+    launcher = task_launcher(raw, holds_start_sh=has_start_sh)
+    # A team that holds start.sh is the team, so start-sh never joins team-harness.
+    if has_team(raw) and launcher != "agent":
         tags.append("team-harness")
-    if has_start_sh and task_launcher(raw, holds_start_sh=True) == "package":
+    elif has_start_sh and launcher == "package":
         tags.append("start-sh")
     steps = raw.get("steps")
     if isinstance(steps, list) and steps:
