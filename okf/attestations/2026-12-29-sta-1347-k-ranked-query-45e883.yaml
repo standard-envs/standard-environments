@@ -1,0 +1,6 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-k-ranked-query"
+  at: "2026-12-29T11:11:55.100501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the builder note for the catalog search link and Search v2, and the checkout for query_search_v2, search_v2_query and SearchV2Query. Read the linked search and timing passages and checked builder imports and task_run_times calls. Did not reread the rest of the note or run builder queries."

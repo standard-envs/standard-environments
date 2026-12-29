@@ -42,6 +42,8 @@ covers:
   - "services/api/tests/test_search_v2_build.py"
   - "services/api/src/ge_api/services/search_v2_reader.py"
   - "services/api/tests/test_search_v2_reader.py"
+  - "services/api/src/ge_api/services/search_v2_query.py"
+  - "services/api/tests/test_search_v2_query.py"
 ---
 
 # Catalog search index
@@ -143,6 +145,34 @@ and live access generation with the cursor. A higher live content
 generation appears separately as a rebuild reason. Callers still need to check
 viewer scope, query, order and live permissions as
 [ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md) requires.
+
+## Ranking a Search v2 page
+
+`query_search_v2` leases the pair and reads permissions and revisions in
+one read-only repeatable-read transaction per page. Tantivy returns
+candidates ordered by ID. A filter on IDs would still leave hidden
+documents in Tantivy's BM25 statistics, so the service computes BM25
+over qualifying records after authorization. It uses the registry's
+field weights and adds 12 for a multiword title phrase.
+
+The service reads task evidence through `task_snapshot_query`, including
+visible versions outside the shared catalog for signed-in viewers.
+Global Task Search skips superseded versions. A current publication
+keeps its visible pins, including superseded versions. A Community
+grant alone supplies no canonical membership.
+
+The [ranking and filter rules](../adrs/adr-0119-ranked-dual-tantivy-search.md#text-and-order)
+apply before paging. A direct benchmark hit needs a qualifying member
+when a task filter is selected. Each facet counts distinct results
+per value across the qualifying members or tasks. Select a runtime
+bucket by setting both inclusive bounds to its median in seconds.
+The service reads public timings for visitors and account timings for
+signed-in viewers. A missing median contributes no runtime bucket.
+
+Pass a positive page size and a signing key. The cursor binds the
+normalized search, viewer, revision, relevance order, ordered result IDs
+and next position with HMAC-SHA256. On `InvalidSearchCursor`, restart
+from the first page.
 
 ## Current v1 index
 
