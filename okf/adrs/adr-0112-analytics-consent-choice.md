@@ -12,9 +12,11 @@ sources:
   - "web/src/lib/tag-manager.ts"
   - "web/src/components/analytics-consent.tsx"
   - "landing/src/components/AnalyticsConsent.astro"
+  - "landing/src/components/SiteFooter.astro"
   - "landing/src/layouts/Base.astro"
   - "landing/src/lib/site-analytics.ts"
   - "landing/src/lib/site-config.ts"
+  - "landing/worker/drafts.ts"
   - ".github/workflows/deploy-landing.yml"
 related:
   - "okf/architectures/security-threat-model.md"
@@ -69,8 +71,8 @@ the referrer, the address of the private benchmark the visitor came from.
    the origin alone as its referrer. The five `utm_` tags go in Google's `campaign_*` fields, so the
    ad source survives a clean address. Google's click ID (`gclid`) does not.
 7. **Landing uses the same cookie and loader.** The Astro build takes `PUBLIC_GTM_ID` from the
-   GitHub `landing` environment. An empty setting builds without the card or optional analytics.
-   A configured build asks on pages with a canonical URL, excluding drafts and the 404 page.
+   GitHub `landing` environment. An empty setting builds without the card or its footer control.
+   A configured build renders both on pages with a canonical URL, excluding drafts and the 404 page.
    HeadlessChrome and browsers with `navigator.webdriver` set to true skip the prompt and the tag.
    Deploy landing rebuilds the site when either shared browser helper changes.
 
@@ -85,9 +87,13 @@ the referrer, the address of the private benchmark the visitor came from.
   the card still lies over what is behind it until that is scrolled clear or someone chooses.
   On landing, the mobile page reserves the card's height below the footer while it is visible.
 - Our agents can answer the app's bar. Tag Manager stays off for them on both sites.
-- Whoever can publish the container can run script on a page that loads it. On the app's
-  origin that exposure is limited to public guides ([threat model](../architectures/security-threat-model.md), TM-34).
+- Whoever can publish the container can run script on a page that loads it. The app loads it
+  on public guides ([threat model](../architectures/security-threat-model.md), TM-34).
   Canonical landing pages with public forms remain eligible so Google can measure visits to them.
+- On `standardenvs.com`, landing pages that load Tag Manager share an origin with sessions
+  authenticated by the `ge_drafts` cookie. The container publisher is trusted with draft-session
+  access. Keep `PUBLIC_GTM_ID` unset until STA-1816 restricts publishing to the owner, who already
+  administers drafts.
 - The container's own settings still matter: it also collects scrolls and form events.
 - Both container settings stay empty in production until those settings are cleaned up
   ([STA-1816](https://linear.app/standard-environments/issue/STA-1816)). The privacy page's "Site

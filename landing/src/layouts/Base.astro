@@ -1,5 +1,6 @@
 ---
 import AnalyticsConsent from "../components/AnalyticsConsent.astro";
+import SiteFooter from "../components/SiteFooter.astro";
 import { SITE_NAME, SITE_ORIGIN } from "../lib/brand";
 /** Document shell shared by every page: metadata, stylesheet, skip link and page frame. */
 import { hasPublicBlog } from "../lib/posts";
@@ -31,6 +32,8 @@ const {
 } = Astro.props;
 const image = new URL(ogImage, site).href;
 const canonicalUrl = canonical === false ? undefined : new URL(canonical, site).href;
+const gtmId = LANDING_GTM_ID ?? "";
+const showAnalyticsChoices = canonical !== false && gtmId !== "";
 const hasBlog = await hasPublicBlog();
 ---
 <!doctype html>
@@ -60,8 +63,10 @@ const hasBlog = await hasPublicBlog();
     <a class="skipLink" href="#main">Skip to content</a>
     <div class="page">
       <slot />
+      <SiteFooter showAnalyticsChoices={showAnalyticsChoices} />
     </div>
-    {/* ADR-0112 keeps canonical public forms eligible for Tag Manager after Allow. */}
-    {canonical !== false && LANDING_GTM_ID && <AnalyticsConsent gtmId={LANDING_GTM_ID} />}
+    {/* ADR-0112 keeps public forms eligible after Allow. Landing GTM shares the draft-session
+        trust boundary. STA-1816 restricts publisher access to the owner before activation. */}
+    {showAnalyticsChoices && <AnalyticsConsent gtmId={gtmId} />}
   </body>
 </html>

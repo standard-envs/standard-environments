@@ -87,11 +87,6 @@ test("the privacy policy explains the choice and what it controls", () => {
   assert.equal(Number(duration[1]) * 86400, Number(maxAge[1]), "policy days must match cookie Max-Age");
 });
 
-/** Check the version dates for the benchmark disclaimer update. */
-test("the Terms display the effective and updated dates of the revised text", () => {
-  assert.match(terms, /Effective Date: December 29, 2026<br \/>Last Updated: December 29, 2026/);
-});
-
 /** Checks that the warranty section explains the limits of benchmark results. */
 test("the terms explain what benchmark scores can tell you", () => {
   const disclaimers = terms.match(/<h2 id="disclaimers">Disclaimers<\/h2>([\s\S]*?)<h2/)?.[1];

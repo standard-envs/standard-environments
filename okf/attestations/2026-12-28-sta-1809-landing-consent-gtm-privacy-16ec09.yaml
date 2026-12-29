@@ -68,3 +68,45 @@
   status: pass
   method: "Read the landing deploy input and recovery paragraphs in main-vm (412-413, 1085-1091) and ADR-0028 (135-138, 303-304) against deploy-landing.yml (4-12, 24, 33-65) and release_healer.py (168-200, 286-307, 334-338). Other note sections were outside this read."
   details: "The trigger and stale-run comparison preserve both public-docs inputs from STA-1811 and the two browser consent helpers. The healer reads the same push paths from the compared commit."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T06:19:45.723264Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0112 decision 7 and the publisher consequences (71-75, 88-99) and the changed TM-34 sentence (481) against Base.astro (30-36, 64-69), SiteFooter.astro (27-34), drafts.ts (10-12, 64-76), reviews.ts (323-328), and the Round 3 rollout ruling. Other note sections and live publisher settings were outside this read."
+  details: "One canonical-page decision gates the landing card and footer control. On the apex, container publishing shares the draft session trust boundary and the rollout waits for owner-only publishing."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T06:19:45.723264Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0112 decision 7 and the publisher consequences (71-75, 88-99) and the changed TM-34 sentence (481) against Base.astro (30-36, 64-69), SiteFooter.astro (27-34), drafts.ts (10-12, 64-76), reviews.ts (323-328), and the Round 3 rollout ruling. Other note sections and live publisher settings were outside this read."
+  details: "One canonical-page decision gates the landing card and footer control. On the apex, container publishing shares the draft session trust boundary and the rollout waits for owner-only publishing."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T06:19:47.873703Z"
+  kind: reread
+  status: pass
+  method: "Read the modified main-vm landing setting sentences (423-427) against deploy-landing.yml (86-90), site-config.ts (5-6), Base.astro (30-36, 64-69), SiteFooter.astro (27-34), analytics-consent.ts (54-61), and the Round 3 rollout ruling. Other sections and live publisher settings were outside this read."
+  details: "The landing setting stays empty pending the approved publisher restriction. Canonical eligibility gates the card and footer control together."
+- note: "okf/adrs/adr-0112-analytics-consent-choice.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T06:40:19.473768Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0112 lines 54-60 and 90-99 and the merged TM-34 sentences against Base.astro lines 34-36 and 65-70, drafts.ts lines 64-76, analytics-consent.ts lines 20-21, 57-73 and 85-114, and tag-manager.ts lines 34-39. Compared the account-events sentence against origin/main. Server delivery and live settings were outside this read."
+  details: "The rebase preserves the account-events note and source-cookie cleanup from STA-1815 alongside the landing draft-session trust boundary and rollout condition."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T06:40:19.473768Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0112 lines 54-60 and 90-99 and the merged TM-34 sentences against Base.astro lines 34-36 and 65-70, drafts.ts lines 64-76, analytics-consent.ts lines 20-21, 57-73 and 85-114, and tag-manager.ts lines 34-39. Compared the account-events sentence against origin/main. Server delivery and live settings were outside this read."
+  details: "The rebase preserves the account-events note and source-cookie cleanup from STA-1815 alongside the landing draft-session trust boundary and rollout condition."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1809"
+  at: "2026-12-29T06:46:06.828664Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Analytics choices sentences in docs-authoring.md line 478 against the guide block at getting-started.json line 25, ADR-0112 decisions 5-7, Base.astro lines 35-36 and 66-70, SiteFooter.astro line 33, settings-surface.tsx line 157, and the shared consent cookie in analytics-consent.ts lines 18-21, 43-49 and 57-61. Other guide sections were outside this read."
+  details: "Getting started names landing and public guide coverage and both controls for changing the shared choice."

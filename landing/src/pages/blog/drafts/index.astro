@@ -1,7 +1,6 @@
 ---
 import { SITE_NAME } from "../../../lib/brand";
 /** Every draft, newest first; the Worker serves this list only to admins and devs. */
-import SiteFooter from "../../../components/SiteFooter.astro";
 import Header from "../../../components/Header.astro";
 import PostCard from "../../../components/PostCard.astro";
 import ReviewsIndex from "../../../components/ReviewsIndex.astro";
@@ -30,5 +29,4 @@ const built = Object.fromEntries([
       : <p>No drafts right now.</p>}
     <ReviewsIndex built={built} />
   </main>
-  <SiteFooter />
 </Base>

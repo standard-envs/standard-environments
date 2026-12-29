@@ -2,7 +2,6 @@
 import { CONTACT_EMAIL, SITE_NAME, SITE_ORIGIN } from "../lib/brand";
 /** Page frame for one article or lab note: header, body, end matter (R5–R10, R19, R20). */
 import { blogPostingJsonLd, serializeJsonLd } from "../lib/json-ld";
-import SiteFooter from "../components/SiteFooter.astro";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { MarkdownHeading } from "astro";
@@ -113,7 +112,6 @@ const structuredData = isDraft
       <EndBlock />
     </div>
   </main>
-  <SiteFooter />
   <CopyCode />
   <SortTables />
 </Base>

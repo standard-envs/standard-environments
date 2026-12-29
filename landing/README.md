@@ -10,10 +10,10 @@ the Worker script itself answers `POST /api/contact` and `/api/blog-comments`, g
 ## Site analytics
 
 `PUBLIC_GTM_ID` is a build-time setting. Deploy landing passes it from the GitHub
-`landing` environment to Astro. Set it after Google Tag Manager and Analytics are
-configured for manual page views. Leave it empty to build without the consent card or
-optional analytics. Drafts, the 404 page, HeadlessChrome and browsers with
-`navigator.webdriver` set to true are excluded from the landing consent card and Tag Manager.
+`landing` environment to Astro. Set it after STA-1816 configures manual page views and
+restricts Tag Manager publishing to the owner. An empty setting, draft pages, and the
+404 page render neither the consent card nor its footer control. HeadlessChrome and
+browsers with `navigator.webdriver` set to true see neither control and load no tag.
 
 Choose **Allow analytics** to send one page view per public document. The URL has
 no query string or fragment, and the five standard campaign fields are sent separately.

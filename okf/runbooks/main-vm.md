@@ -420,10 +420,11 @@ re-mints every client.
   features the agent illustration and keeps its RSS feed available without displaying RSS links.
   The CLI reference at `/docs/cli/` is a static public page. Its header omits Developer sign in.
   The landing header and footer link to the app's public `/docs` index, and the CLI reference
-  links to `/docs/quickstart`. Once the Google container is configured for manual page views,
-  set `PUBLIC_GTM_ID` in the GitHub `landing` environment for the Astro build. An empty value
-  builds without the card or Tag Manager. Canonical pages offer the shared 180-day analytics
-  choice, excluding HeadlessChrome and browsers with `navigator.webdriver` set to true. On Allow,
+  links to `/docs/quickstart`. Set `PUBLIC_GTM_ID` in the GitHub `landing` environment after
+  STA-1816 configures manual page views and restricts Tag Manager publishing to the owner.
+  An empty value builds without the card, its footer control, or Tag Manager. Canonical pages
+  offer the shared 180-day analytics choice, excluding HeadlessChrome and browsers with
+  `navigator.webdriver` set to true. On Allow,
   each document sends one query-free page view. The consent card links to the site's
   analytics explanation at `/privacy/#site-analytics`; the footer control changes the choice.
   See [Site analytics](../../landing/README.md#site-analytics) for the behavior after No thanks.

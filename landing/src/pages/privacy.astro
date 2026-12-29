@@ -2,7 +2,7 @@
 import { CONTACT_EMAIL, MAILING_ADDRESS, SITE_NAME } from "../lib/brand";
 /** Privacy policy for information sent through the service and the contact form. */
 import Header from "../components/Header.astro";
-import SiteFooter from "../components/SiteFooter.astro";
+import LegalDates from "../components/LegalDates.astro";
 import Base from "../layouts/Base.astro";
 import "../styles/blog.css";
 // Review note (PR 3170, finding shown invalid): this page names what is recorded and promises no
@@ -17,7 +17,7 @@ import "../styles/blog.css";
       <p class="dek">How we handle information you send through Standard Environments.</p>
     </div>
     <div class="prose">
-      <p>Effective date: December 3, 2026</p>
+      <LegalDates policy="privacy" />
       <p>Standard Environments LLC is a Florida limited liability company. The service records evaluation runs and their outputs so it can analyze your evaluations and show you their results. For calls routed through the hosted gateway, when account recording is enabled we also record requests and prompts sent through the gateway and the model responses it returns; when disabled, we write no new gateway call records from the first call after the gateway has the change. By using Standard Environments, you agree to this data handling. If you are not comfortable with this data handling, please do not use the service.</p>
 
       <p>When you sign in, the service receives an account identifier from your identity provider and stores it to recognize your account. It also stores your email address when provided for account display. Your profile can store your name, GitHub username, LinkedIn URL and website address when you provide them.</p>
@@ -56,5 +56,4 @@ import "../styles/blog.css";
       <p>Questions about this policy can go to <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or to {MAILING_ADDRESS}.</p>
     </div>
   </main>
-  <SiteFooter />
 </Base>

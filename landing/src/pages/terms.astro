@@ -2,7 +2,7 @@
 import { APP_ORIGIN, CONTACT_EMAIL, MAILING_ADDRESS, SITE_NAME, SITE_ORIGIN } from "../lib/brand";
 /** Terms of service page. */
 import Header from "../components/Header.astro";
-import SiteFooter from "../components/SiteFooter.astro";
+import LegalDates from "../components/LegalDates.astro";
 import Base from "../layouts/Base.astro";
 import "../styles/blog.css";
 ---
@@ -14,7 +14,7 @@ import "../styles/blog.css";
       <p class="dek">These Terms govern your use of Standard Environments, including its command-line tool and hosted application, the optional hosted gateway and evaluation runs, and the standardenvs.com website.</p>
     </div>
     <div class="prose terms">
-      <p>Effective Date: December 29, 2026<br />Last Updated: December 29, 2026</p>
+      <LegalDates policy="terms" />
 
       <h2 class="contents">On this page</h2>
       <ol>
@@ -139,7 +139,6 @@ import "../styles/blog.css";
       <p>Standard Environments LLC<br />{MAILING_ADDRESS}<br />United States<br /><a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a></p>
     </div>
   </main>
-  <SiteFooter />
 </Base>
 
 <style is:global>
