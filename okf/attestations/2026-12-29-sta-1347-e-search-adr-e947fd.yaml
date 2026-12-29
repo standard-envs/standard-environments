@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
+  by: "codex/sta-1347-e-search-adr"
+  at: "2026-12-29T06:58:39.250732Z"
+  kind: reread
+  status: pass
+  method: "Read the Library decision and catalog architecture against the Zero word reader, publication filters, task routes and visibility rules, catalog writer and loader. Checked the proposed contract against the Phase 0 baseline, replay and capacity estimates. Did not rerun experiments or verify a deployment."
+  details: "Record the Phase 1 dual-index decision and link the planned change from both v1 notes."
+- note: "okf/adrs/adr-0026-library-search-over-zero-word-sets.md"
+  by: "codex/sta-1347-e-search-adr"
+  at: "2026-12-29T06:58:39.250732Z"
+  kind: reread
+  status: pass
+  method: "Read the Library decision and catalog architecture against the Zero word reader, publication filters, task routes and visibility rules, catalog writer and loader. Checked the proposed contract against the Phase 0 baseline, replay and capacity estimates. Did not rerun experiments or verify a deployment."
+  details: "Record the Phase 1 dual-index decision and link the planned change from both v1 notes."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-e-search-adr"
+  at: "2026-12-29T06:58:39.250732Z"
+  kind: reread
+  status: pass
+  method: "Read the Library decision and catalog architecture against the Zero word reader, publication filters, task routes and visibility rules, catalog writer and loader. Checked the proposed contract against the Phase 0 baseline, replay and capacity estimates. Did not rerun experiments or verify a deployment."
+  details: "Record the Phase 1 dual-index decision and link the planned change from both v1 notes."

@@ -34,6 +34,12 @@ covers:
 
 # Catalog search index
 
+**Planned v2.** [ADR-0119](../adrs/adr-0119-ranked-dual-tantivy-search.md)
+calls for separate positional Benchmark and Task indexes published as one
+generation. The ranked API will return results and exact facets together for
+keywords, advanced filters and Task Search. Live Library browsing stays on
+Zero. The rest of this note describes v1.
+
 Every catalog text search answers from one lookup in a Tantivy index, and Postgres reads only the
 rows a page shows. Before this, one word made Postgres read the text of every task: a builder search
 for "biology" took 620.9 s on 2026-11-09. `okf/research/catalog-search-bakeoff-2026-11-09.md` has the
