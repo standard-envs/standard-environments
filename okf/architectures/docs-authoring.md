@@ -201,6 +201,8 @@ It describes the session-start instruction and the line Grok users can add to `A
 It lists the credentials the uploader masks, the symlink rules and how
 to sign back in. It covers resumed sessions, forks that send only their own turns, retries and which session pauses
 when a batch is malformed or a step is too large.
+Its `cli-workflow-upload` paragraph (STA-1531) says when a failed send at session end or an Antigravity idle Stop is
+retried, for which failures and how long, and what stops the retries; `cli-workflow-grok` gives Grok's shorter limit.
 It says what a tracing switch in the middle of a Claude Code or Codex turn keeps back, that a Claude Code prompt queued while tracing is off is not sent, and that a later reply can still mention private work.
 It says which reply the run page labels cancelled in Claude Code, Codex, Antigravity, Pi and Grok, and that no reply up to it shows as Final answer (STA-1462); Read a trial's Transcript row says the same of a finished Pi trial's cut-off reply.
 It says that in Claude Code, Codex, Antigravity, Pi and Grok, live and saved, a tool call whose result never arrived reads no result (STA-1462).

@@ -994,7 +994,9 @@ def test_restart_from_zero_via_reset_position_and_deleted_state(
     assert session.row["offset"] == 0
     assert session.row["carried"] is None
     assert "privacy" not in session.row["saved"]
-    piece = registry.ANTIGRAVITY.project_stateful(
+    project_stateful = registry.ANTIGRAVITY.project_stateful
+    assert project_stateful is not None
+    piece = project_stateful(
         session,
         session.read(),
         {"periods": target.periods, "next_step_id": 1},
@@ -1692,3 +1694,140 @@ def test_live_hooks_hold_call_on_post_tool_use_and_attach_on_post_invocation(
     assert all_steps[2]["observation"]["results"][0]["extra"] == {
         MISSING_RESULT_KEY: True
     }
+
+
+def test_idle_stop_retries_transient_503_without_ending(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transient 503 on an idle Stop retries the last turn without ending the run."""
+    routes: list[str] = []
+    sleeps: list[float] = []
+    attempts = 0
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Refuse the first batch with 503, then accept the retry."""
+        nonlocal attempts
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        body = json.loads(request.content)
+        if route == "end":
+            return httpx.Response(200, json={"run_id": "run", "ended_at": "now"})
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(503, text="busy")
+        agy.batches.append(body)
+        count = sum(
+            len(batch["steps"])
+            for batch in agy.batches
+            if batch["session"] == body["session"]
+        )
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "session",
+                "stored": True,
+                "last_batch": body["batch"],
+                "last_step_id": count,
+            },
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    agy.write("USER_INPUT", "hello", 10)
+    agy.hook("Stop", fullyIdle=True)
+    assert routes == ["batches", "batches"]
+    assert sleeps == [1, 1]
+    assert agy.messages() == ["hello"]
+
+
+def test_non_idle_stop_does_not_retry_503(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-idle Antigravity Stop makes one attempt and no retry sleep."""
+    routes: list[str] = []
+    sleeps: list[float] = []
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Refuse the batch with 503."""
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if route == "end":
+            return httpx.Response(404)
+        return httpx.Response(503, text="busy")
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    agy.write("USER_INPUT", "hello", 10)
+    agy.hook("Stop", fullyIdle=False)
+    assert routes == ["batches"]
+    assert sleeps == [1]
+
+
+@pytest.mark.parametrize("flushed", [False, True])
+def test_idle_retry_sends_only_a_subagents_unsent_batch(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch, flushed: bool
+) -> None:
+    """An idle retry resends a subagent's failed batch, unless a later hook did."""
+    child = (
+        agy.path.parents[3]
+        / "made-up-child/.system_generated/logs/transcript_full.jsonl"
+    )
+    child.parent.mkdir(parents=True)
+    child.write_text(
+        json.dumps(
+            {
+                "type": "USER_INPUT",
+                "content": "child",
+                "created_at": "1970-01-01T00:00:11Z",
+                "source": "fixture",
+                "status": "DONE",
+                "step_index": 1,
+            }
+        )
+        + "\n"
+    )
+    child_hook = {"conversationId": "made-up-child", "transcriptPath": str(child)}
+    requests: list[tuple[str, int]] = []
+    sleeps: list[float] = []
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Refuse the subagent's first batch and store every other one."""
+        body = json.loads(request.content)
+        refused = body["session"] == "made-up-child" and not any(
+            status == 503 for _, status in requests
+        )
+        requests.append((body["session"], 503 if refused else 200))
+        if refused:
+            return httpx.Response(503, text="busy")
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "session",
+                "stored": True,
+                "last_batch": body["batch"],
+                "last_step_id": body["steps"][-1]["step_id"],
+            },
+        )
+
+    def sleep(seconds: float) -> None:
+        """Let another hook flush the group during the backoff when asked."""
+        sleeps.append(seconds)
+        if flushed and len(sleeps) == 2:
+            agy.hook("PostInvocation")
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleep)
+    agy.write("USER_INPUT", "lead", 10)
+    agy.hook("PostInvocation")
+    sleeps.clear()
+    agy.hook("Stop", fullyIdle=True, **child_hook)
+    assert requests == [(SESSION, 200), ("made-up-child", 503), ("made-up-child", 200)]
+    assert sleeps == ([1, 1, 1] if flushed else [1, 1])

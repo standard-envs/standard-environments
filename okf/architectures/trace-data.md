@@ -620,8 +620,18 @@ sets the counters from the receipt. A 413 splits a batch between steps.
 If a single step is too large, status shows its ID and byte size and the
 cursor stays behind that step. A 413 that cannot split or a 422 leaves
 the error on that session and lets other sessions and end requests proceed.
-A transport failure, 401, 403 or server error stops the group and preserves
-the stop and end events for the next hook.
+A failed request stops the group and preserves the stop and end events. At
+session end, or on Antigravity's idle Stop, a transport failure (other than a
+malformed URL), 408, 429 or 5xx retries up to seven times after 1, 2, 4, 8,
+16, 32 and 64 seconds (127 seconds total), releasing the send lock between
+attempts and allowing one retry worker per lead. With `wait=True` (Grok), a
+retry whose delay would end more than 8.5 seconds after the worker began
+queueing the event is not started. That limit never cuts a request: Grok's
+10-second hook timeout can, and the saved batch and end then wait for the
+next hook.
+Each retry reloads settings and stops when the workflow changes, tracing is
+off, or a non-idle lead is no longer ending and has no saved end; permanent
+4xx refusals and mid-session hooks make one attempt.
 
 `Stop` and `SubagentStop` record the end of the file as read after the wait.
 An incomplete turn keeps its stop until the cursor reaches that position.
