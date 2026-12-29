@@ -10,3 +10,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both notes for seat_filters, leaderboard filters, pageForRead, selectZeroRounds, round_matches_facets, _stored_snapshot_query and useDatasetLeaderboard. Checked the campaign conversion refresh and historical comparison GET observations. Did not reread the full notes."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1841-b2-leaderboard-filters"
+  at: "2026-12-29T09:01:19.005806Z"
+  kind: reread
+  status: pass
+  method: "Checked ADR-0049 on cold and unsupported reads against pageForRead, usePage, useOwnedZeroLeaderboardPage, useLeaderboardRestEnabled and the Standard and Model group eligibility checks at ac29b2b2b. Did not repeat historical browser timings."
+  details: "A stored group page missing required facets uses the existing uncut fallback for filtered reads. The cold wait still requires coldNoRow."
