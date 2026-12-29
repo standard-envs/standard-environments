@@ -1512,6 +1512,14 @@ out or null. The page never sends `team_smoke`. Start waits for a team time limi
 only when the round learned from one run and that run has `needs_time_limit`. Where the form has
 a `team.reason`, the page shows that sentence and nothing else of a team.
 
+With MAC team selected and a nonempty `form.state_packs` (STA-1890), Starting state
+offers the service's sanitized packs. The draft keeps the chosen ID. The page looks up
+that ID in the current offers for both the preview and the optional `state_pack` and
+`base` on the start request. The refinement's `commit` still comes from `form.source`.
+No state pack, a missing offer or a skill eval leaves both fields out. The app passes
+the selection to `POST /v1/evals` and returns the service's 422 sentence for an
+unoffered pack or a mismatched base.
+
 Creation and rename trim surrounding whitespace and reject an empty name.
 
 Group and folder responses omit all CAS digests. Group reads build and encode the

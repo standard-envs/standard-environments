@@ -11852,6 +11852,18 @@
         "additionalProperties": false,
         "description": "The eval form as it is sent. `id` is the page's own, the same however often this\nform is sent; `values` holds the form's other fields by name.",
         "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base"
+          },
           "commit": {
             "pattern": "^[^\\x00]+$",
             "title": "Commit",
@@ -11886,6 +11898,18 @@
             },
             "title": "Roles",
             "type": "object"
+          },
+          "state_pack": {
+            "anyOf": [
+              {
+                "pattern": "^[^\\x00]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State Pack"
           },
           "use_refinement_rubric": {
             "title": "Use Refinement Rubric",

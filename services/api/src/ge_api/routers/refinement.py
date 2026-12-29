@@ -2098,6 +2098,8 @@ class EvalStart(BaseModel):
     #: A team's eval: true only maps its workflow, with the builder alone; false builds
     #: from a fresh map. Left out or null, the service is sent no choice.
     map_only: StrictBool | None = None
+    state_pack: Text | None = None
+    base: Text | None = None
     values: dict[str, StrictBool | StrictInt | StrictStr | None] = {}
 
 
@@ -2165,6 +2167,7 @@ async def start_refinement_eval(
         },
         "use_refinement_rubric": sent.use_refinement_rubric,
         **({} if sent.map_only is None else {"map_only": sent.map_only}),
+        **sent.model_dump(include={"state_pack", "base"}, exclude_none=True),
     }
     return await _eval_press(
         principal.user_id,

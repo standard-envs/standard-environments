@@ -1,0 +1,58 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1890-hosted-state-pack"
+  at: "2026-12-29T09:58:41.593171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for EvalStart, state_pack, eval-form, the round eval start route, map_only and STA-1399. No hits. OpenAPI adds two optional EvalStart properties. Other sections were not read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1890-hosted-state-pack"
+  at: "2026-12-29T09:58:41.593171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for EvalStart, state_pack, eval-form, the round eval start route, map_only and STA-1399. No hits. OpenAPI adds two optional EvalStart properties. Other sections were not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1890-hosted-state-pack"
+  at: "2026-12-29T09:58:41.593171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for EvalStart, state_pack, eval-form, the round eval start route, map_only and STA-1399. No hits. OpenAPI adds two optional EvalStart properties. Other sections were not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1890-hosted-state-pack"
+  at: "2026-12-29T09:58:41.593171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for EvalStart, state_pack, eval-form, the round eval start route, map_only and STA-1399. No hits. OpenAPI adds two optional EvalStart properties. Other sections were not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1890-hosted-state-pack"
+  at: "2026-12-29T09:58:41.593171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for EvalStart, state_pack, eval-form, the round eval start route, map_only and STA-1399. No hits. OpenAPI adds two optional EvalStart properties. Other sections were not read."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1890-hosted-state-pack"
+  at: "2026-12-29T09:59:23.104848Z"
+  kind: reread
+  status: pass
+  method: "Checked the round eval paragraphs and REST operation pair against tasks.json (tasks-agent-traces-plan-page-eval-p), eval-form.tsx draft, offer lookup, preview and sent(), refinement-client.ts form schema and start, routers/refinement.py owner read and start, refinement_service.py refusals, OpenAPI and regenerated REST inventory. Checked service offer and pin_of at trace-to-skill 1b9a153e. Other sections were not reread."
+  details: "Optional team starting state from a service offer. The route pair and inventory classification stay the same."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1890-hosted-state-pack"
+  at: "2026-12-29T09:59:23.104848Z"
+  kind: reread
+  status: pass
+  method: "Checked the round eval paragraphs and REST operation pair against tasks.json (tasks-agent-traces-plan-page-eval-p), eval-form.tsx draft, offer lookup, preview and sent(), refinement-client.ts form schema and start, routers/refinement.py owner read and start, refinement_service.py refusals, OpenAPI and regenerated REST inventory. Checked service offer and pin_of at trace-to-skill 1b9a153e. Other sections were not reread."
+  details: "Optional team starting state from a service offer. The route pair and inventory classification stay the same."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1890-hosted-state-pack"
+  at: "2026-12-29T09:59:23.104848Z"
+  kind: reread
+  status: pass
+  method: "Checked the round eval paragraphs and REST operation pair against tasks.json (tasks-agent-traces-plan-page-eval-p), eval-form.tsx draft, offer lookup, preview and sent(), refinement-client.ts form schema and start, routers/refinement.py owner read and start, refinement_service.py refusals, OpenAPI and regenerated REST inventory. Checked service offer and pin_of at trace-to-skill 1b9a153e. Other sections were not reread."
+  details: "Optional team starting state from a service offer. The route pair and inventory classification stay the same."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "codex/sta-1890-hosted-state-pack"
+  at: "2026-12-29T09:59:23.104848Z"
+  kind: reread
+  status: pass
+  method: "Checked the round eval paragraphs and REST operation pair against tasks.json (tasks-agent-traces-plan-page-eval-p), eval-form.tsx draft, offer lookup, preview and sent(), refinement-client.ts form schema and start, routers/refinement.py owner read and start, refinement_service.py refusals, OpenAPI and regenerated REST inventory. Checked service offer and pin_of at trace-to-skill 1b9a153e. Other sections were not reread."
+  details: "Optional team starting state from a service offer. The route pair and inventory classification stay the same."

@@ -243,11 +243,88 @@ it("maps a team's workflow with the builder alone, once the time limit the run n
   expect(screen.queryAllByRole("group", { name: /^(Solver|Judge|Review)$/ })).toEqual([]);
   expect(map).toBeDisabled();
   expect(screen.getByText("Choose a team time limit.")).toBeVisible();
+  expect(screen.queryByLabelText("Starting state")).toBeNull();
   await userEvent.type(screen.getByLabelText("Team time limit"), "240");
   await userEvent.click(map);
   await waitFor(() => expect(made.sent).toHaveLength(1));
   expect(made.sent[0]).toMatchObject({ folder: "plugins/shop", map_only: true, values: { type: "mac", team_timeout_minutes: 240 } });
   expect(Object.keys(made.sent[0].roles as object)).toEqual(["builder"]);
+});
+
+const opening = {
+  id: "opening", name: "Shop opening", base: "rex-agent-teams", work_repo: "acme/shop",
+  initial_checkout: "1234abc".padEnd(40, "0"), captured_at: AT, lane: "web", run: "run-1",
+};
+
+it("restores the chosen starting state and maps it with its base and the original refinement", async () => {
+  const doc = formDoc({ folders: [], team: teamDoc() });
+  Object.assign(doc.form, { state_packs: [{ ...opening, id: "other", name: "Other" }, opening] });
+  const made = app(doc);
+  const first = renderForm();
+  const choice = await screen.findByLabelText("Starting state");
+  expect(choice).toHaveDisplayValue("No state pack");
+  fireEvent.change(choice, { target: { value: "opening" } });
+  first.unmount();
+  renderForm();
+  expect(await screen.findByLabelText("Starting state")).toHaveValue("opening");
+  for (const text of ["Sanitized state pack Shop opening", "Base environment rex-agent-teams", "acme/shop · 1234abc", AT, "web / run-1"]) {
+    expect(document.body).toHaveTextContent(text);
+  }
+  fireEvent.change(screen.getByLabelText("Team time limit"), { target: { value: "240" } });
+  fireEvent.click(screen.getByText("Map the workflow"));
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).toMatchObject({
+    state_pack: "opening", base: "rex-agent-teams", commit: "abc1234def", folder: "plugins/shop", map_only: true,
+    values: { type: "mac", team_timeout_minutes: 240 },
+  });
+});
+
+it("builds a team variation with the starting state chosen for this draft", async () => {
+  const doc = buildDoc();
+  doc.form.runs = [{ lane: "web", run: "run-1", seconds: 90_000, needs_time_limit: true }];
+  Object.assign(doc.form, { state_packs: [opening] });
+  const made = app(doc);
+  made.seed = { type: "mac", folder: "plugins/shop", team_timeout_minutes: 240 };
+  renderForm(USER, await variationPage(PARENT));
+  fireEvent.change(await screen.findByLabelText("Starting state"), { target: { value: "opening" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Build eval" }));
+  fireEvent.change(part("Builder").getByLabelText("Harness"), { target: { value: "codex" } });
+  fireEvent.click(screen.getByLabelText("Solver: same as builder"));
+  fireEvent.change(part("Judge").getByLabelText("Harness"), { target: { value: "claude-code" } });
+  fireEvent.click(screen.getByRole("button", { name: "Build eval" }));
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).toMatchObject({
+    map_only: false, variation_of: PARENT, state_pack: "opening", base: "rex-agent-teams",
+    values: { type: "mac", team_timeout_minutes: 240 },
+  });
+});
+
+it.each(["cleared", "withdrawn", "skill"])("omits the starting state and base after a %s choice", async (change) => {
+  const doc = formDoc({ team: teamDoc() });
+  const offers = [opening];
+  Object.assign(doc.form, { state_packs: offers });
+  const made = app(doc);
+  const first = renderForm();
+  fireEvent.change(await screen.findByLabelText("Task type"), { target: { value: "mac" } });
+  fireEvent.change(screen.getByLabelText("Starting state"), { target: { value: "opening" } });
+  if (change === "cleared") {
+    fireEvent.change(screen.getByLabelText("Starting state"), { target: { value: "" } });
+    expect(screen.queryByText("acme/shop", { exact: false })).toBeNull();
+  } else if (change === "withdrawn") {
+    first.unmount();
+    offers.pop();
+    renderForm();
+    await screen.findByLabelText("Task type");
+  } else {
+    fireEvent.change(screen.getByLabelText("Task type"), { target: { value: "single" } });
+    await chooseJudge();
+  }
+  if (change !== "cleared") expect(screen.queryByLabelText("Starting state")).toBeNull();
+  if (change !== "skill") fireEvent.change(screen.getByLabelText("Team time limit"), { target: { value: "240" } });
+  fireEvent.click(screen.getByText(change === "skill" ? "Start eval" : "Map the workflow"));
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).not.toHaveProperty("state_pack");
+  expect(made.sent[0]).not.toHaveProperty("base");
 });
 
 it("shows only the service's reason when the refinement has no team", async () => {

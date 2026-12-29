@@ -94,6 +94,12 @@ a round: its read and its start name that round's workflow, for the workflow's o
 owner claim to read editable settings from an eval or task. The round start keeps its
 workflow claim and adds an optional `variation_of`. The service checks the source
 against the owner and round on first submission and records the immediate parent.
+
+[STA-1890](https://linear.app/standard-environments/issue/STA-1890) keeps the choice of
+sanitized starting states with the service. For a MAC team, the owner can choose a pack
+from the round's form. The page sends its ID and base environment together. The service
+checks the offer and base when the eval starts.
+
 STA-1442 adds the owner's read of the map an eval made of its workflow. The page draws a saved
 map for an ended map-only eval or a failed eval, with setup and trial outlook when supplied
 (STA-1866). The app keeps no copy of the record format's definition
