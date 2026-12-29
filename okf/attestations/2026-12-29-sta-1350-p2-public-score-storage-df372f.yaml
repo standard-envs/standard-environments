@@ -10,3 +10,33 @@
   kind: reread
   status: pass
   method: "Read both notes and checked snapshot identity, score and runtime rules, audience keys and v2 triggers against the adapter, ORM, migrations, revision reader and v1 builder."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1350-p2-public-score-storage"
+  at: "2026-12-29T09:37:12.964496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for catalog-search-index, table exports, migration HEAD, leaderboard, public score, Search v2 and search metrics. Compared hits with the new exports and v2 input triggers. Did not reread the remaining sections."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/sta-1350-p2-public-score-storage"
+  at: "2026-12-29T09:37:12.964496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for catalog-search-index, table exports, migration HEAD, leaderboard, public score, Search v2 and search metrics. Compared hits with the new exports and v2 input triggers. Did not reread the remaining sections."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1350-p2-public-score-storage"
+  at: "2026-12-29T09:37:12.964496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for catalog-search-index, table exports, migration HEAD, leaderboard, public score, Search v2 and search metrics. Compared hits with the new exports and v2 input triggers. Did not reread the remaining sections."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1350-p2-public-score-storage"
+  at: "2026-12-29T09:37:12.964496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for catalog-search-index, table exports, migration HEAD, leaderboard, public score, Search v2 and search metrics. Compared hits with the new exports and v2 input triggers. Did not reread the remaining sections."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1350-p2-public-score-storage"
+  at: "2026-12-29T09:37:12.964496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for catalog-search-index, table exports, migration HEAD, leaderboard, public score, Search v2 and search metrics. Compared hits with the new exports and v2 input triggers. Did not reread the remaining sections."
