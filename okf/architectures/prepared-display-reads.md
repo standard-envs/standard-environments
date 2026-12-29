@@ -188,8 +188,8 @@ also allows a `step_seat` row, one seat in one step, which nothing writes yet (S
   that priced every call. Else its hub's calls are priced, or else its trace's, and last comes the estimate that
   its CLI sealed. With no call to price and no such estimate, the call counts and the partial sum come from the
   hub's `usage.json`, less the calls its log shows were not billed. A CLI's estimate stays in
-  `estimated_cost_usd`, also when Harbor copied it as a step's cost (`harness_estimate_total`). A call whose
-  cached or written count is unknown has no price, unless those tokens cost what other input does.
+  `estimated_cost_usd`, also when Harbor copied it as a step's cost (`harness_estimate_total`). A trace's turn is
+  priced at its own time. A call whose cached or written count is unknown has no price if those have a rate of their own.
 - `score` is the trial's own `<step>/reward`. A regrade's counted score is on another trial
   ([ADR-0067](../adrs/adr-0067-run-facts-and-grade-facts.md)).
 - Each kept document is masked with the run's own scrubber first. A trial's documents may add up to

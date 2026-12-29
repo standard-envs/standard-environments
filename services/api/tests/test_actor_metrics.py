@@ -471,11 +471,13 @@ async def test_actor_metrics_extracts_all_seat_and_step_metrics_in_one_pass_off_
     assert max(read.values()) == 1, read
 
 
+@pytest.mark.parametrize("damaged", [False, True])
 async def test_seats_that_ran_in_steps_get_no_figures_from_a_part_of_them(
-    prepare: Callable[..., Any], tmp_path: Path
+    prepare: Callable[..., Any], tmp_path: Path, damaged: bool
 ) -> None:
     """Seats' files in steps are not read yet (STA-1839-C): a hub cannot ask for a row
-    of each seat in each step, and no figure is shown that covers a part only."""
+    of each seat in each step, and no figure is shown that covers a part only, also
+    when no reader takes the seats' files."""
     files = {
         "agent/dev/trajectory.json": DEV_CHECK,
         "steps/build/agent/trajectory.json": LEAD,
@@ -483,6 +485,9 @@ async def test_seats_that_ran_in_steps_get_no_figures_from_a_part_of_them(
         **{f"steps/build/{name}": body for name, body in _team_files().items()},
         **_hub_usage(),
     }
+    if damaged:
+        for seat in ("dev", "lead"):
+            files[f"steps/build/agent/{seat}/trajectory.json"] = b"{"
     _write(tmp_path / "trial", files)
     run = SavedRun(_payload(), seats=("dev", "lead"))
     run.trial.agent_name = "codex"

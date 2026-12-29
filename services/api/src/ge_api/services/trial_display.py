@@ -553,7 +553,7 @@ async def save_trial_display(
         for path in paths:
             if not valid_artifact_path(path):
                 continue
-            observe = actors.observe if actors and actors.scope(path) else None
+            observe = actors.observe if actors and actors.expect(path) else None
             cached = await session.get(TrialDisplayProjection, (trial_id, path))
             revision = display_revision(source, path, fingerprint)
             if (

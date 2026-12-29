@@ -54,13 +54,6 @@
   status: unknown
   method: "Dependency-only: Searched each note for _parse_usage, _seat_tokens, _seat_cost, trial_metric_projections, actor_metric, display_prep, trial_team_members, first-token and TTFT. Only adr-0063 matched, at its two trial_team_members passages (lines 160 and 168), which this change does not alter. The rest was not read."
   details: "STA-1839: a new table and its triggers, and two helpers in team_evidence.py made public; nothing these notes state changed."
-- note: "okf/architectures/prepared-display-reads.md"
-  by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T08:06:43.596937Z"
-  kind: reread
-  status: pass
-  method: "Read the section 'Seat and step metrics' and the backfill paragraph against actor_metrics.py (observe, rows, _seated, _seats, _seat, _phase, _row, actor_pass, current_actor_trials, trials_with_actor_rows, lock_actor_rows, save_actor_rows), save_trial_display and backfill_display_jobs. The rest of the note was not re-read."
-  details: "STA-1839: one row for each seat and each step, saved 500 to a statement; seats that ran in steps keep empty rows until STA-1839-C; the backfill also queues a trial that lost its seats and steps but still has rows."
 - note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
   by: "claude/sta-1839-actor-metrics-projection"
   at: "2026-12-29T08:06:45.102547Z"
@@ -82,3 +75,10 @@
   status: pass
   method: "Read the paragraph on seat_cost against _price, seat_cost and seat_prices in seat_cost.py and StoredPlatformCatalog.read, and earlier the paragraph on a seat's tokens and cost against team_evidence.py. The rest of the note was not re-read."
   details: "STA-1839: seat prices read the stored OpenRouter list at any age; seat_tokens and seat_recorded_cost are public names now."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T09:30:26.132050Z"
+  kind: reread
+  status: pass
+  method: "Read the section 'Seat and step metrics' against actor_metrics.py (expect, observe, rows, _seated, _seat, _phase, _trace_calls, save_actor_rows), _bundled in seat_cost.py and save_trial_display, and earlier the backfill paragraph against backfill_display_jobs. The rest of the note was not re-read."
+  details: "STA-1839: one row for each seat and each step, saved 500 to a statement; seats that ran in steps keep empty rows until STA-1839-C; the backfill also queues a trial that lost its seats and steps but still has rows; a trace's turn is priced at its own time."

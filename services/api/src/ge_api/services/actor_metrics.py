@@ -25,7 +25,7 @@ from ge_api.db.tables import (
     TrialReward,
     TrialTeamMember,
 )
-from ge_api.services.gateway_ttft import TTFT_METRIC_KEYS, seat_ttft
+from ge_api.services.gateway_ttft import TTFT_METRIC_KEYS, _instant, seat_ttft
 from ge_api.services.metric_registry import TrialMetricInput, _seconds, extract_metrics
 from ge_api.services.seat_cost import (
     SeatCall,
@@ -97,13 +97,7 @@ _TOKENS = {
     "n_output_tokens": "total_completion_tokens",
 }
 #: Every column of figures but cost and first-token times.
-_FIGURES = (
-    *_COUNTS,
-    *_TOKENS,
-    "n_cache_write_tokens",
-    "wall_seconds",
-    "agent_seconds",
-)
+_FIGURES = (*_COUNTS, *_TOKENS, "n_cache_write_tokens", "wall_seconds", "agent_seconds")
 _HUB_BUCKETS = ("input", "output", "cache_read", "cache_write", "cache_write_1h")
 #: The names a response gives the ordinary service tier (Anthropic, OpenAI).
 _STANDARD_TIERS = frozenset({"", "standard", "default"})
@@ -210,6 +204,7 @@ def _trace_calls(
                 hour,
                 None if estimated else usd,
                 usd if estimated else None,
+                timestamp=_instant(step.get("timestamp")),
                 tier="standard" if tier in _STANDARD_TIERS else tier,
                 requests=int(
                     metric_number(step.get("llm_call_count"), count=True) or 1
@@ -255,8 +250,7 @@ def _read_hub(
     resolved: ResolvedTrialArtifacts,
     routes: Mapping[str, PluginRunGatewayRoute],
 ) -> _Hub:
-    """Read a team hub's logs. A call's `provider` is the protocol its CLI spoke, so the
-    vendor comes from `_identity`."""
+    """Read a team hub's logs. A call's `provider` is its CLI's protocol, no vendor."""
     hub = _Hub()
     for target, name, key in (
         (hub.seats, "lifecycle.json", "seats"),
@@ -377,6 +371,12 @@ class ActorPass:
             return None
         *_, seat, _file = parts = path.split("/")
         return (parts[1] if parts[0] == "steps" else ""), seat
+
+    def expect(self, path: str) -> bool:
+        """Note a seat's or step's listed trajectory, unread until it is observed."""
+        if scope := self.scope(path):
+            self.traces.setdefault(scope[0], {}).setdefault(scope[1], None)
+        return scope is not None
 
     def observe(
         self,

@@ -28,8 +28,7 @@ from ge_core.ports.model_gateway import ModelPrice
 
 @dataclass(frozen=True, slots=True)
 class SeatCall:
-    """One request, or a turn of several, with disjoint input buckets and its own
-    billing identity; a cache count nobody recorded is None."""
+    """One request or a turn of several; a cache count nobody recorded is None."""
 
     provider: str
     model: str
@@ -143,13 +142,14 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> float | None:
             call, prompt, (*rates, row.cache_read_price_for_model(slug), None)
         )
 
-    # As `_token_cost`: a count nobody recorded matters where it has its own rate.
+    # As `_token_cost`: a count nobody recorded matters where it has its own rate. A
+    # write rate of 0 is none: it marks a vendor that bills no writes, as DeepSeek.
     for count, rate in (
-        (call.cache_read, "cache_read_input_token_cost"),
-        (call.cache_write, "cache_creation_input_token_cost"),
+        (call.cache_read, entry.get("cache_read_input_token_cost")),
+        (call.cache_write, entry.get("cache_creation_input_token_cost") or None),
     ):
         fresh = entry.get("input_cost_per_token")
-        if count is None and (fresh is None or entry.get(rate) not in (None, fresh)):
+        if count is None and (fresh is None or rate not in (None, fresh)):
             return None
 
     from litellm._internal_context import pinned_billing_time

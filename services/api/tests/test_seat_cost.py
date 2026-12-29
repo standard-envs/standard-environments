@@ -164,7 +164,9 @@ def test_recorded_calls_supersede_estimates_only_for_the_same_request() -> None:
 
 
 def test_request_time_and_missing_hub_row_affect_only_their_own_estimates() -> None:
-    """The recorded UTC instant selects DeepSeek's tier even on a later replay."""
+    """The recorded UTC instant selects DeepSeek's tier even on a later replay, for a
+    trace's own turn too."""
+    from ge_api.services.actor_metrics import _trace_calls
     from ge_api.services.seat_cost import SeatCall, seat_cost
 
     peak, off_peak = [
@@ -180,6 +182,15 @@ def test_request_time_and_missing_hub_row_affect_only_their_own_estimates() -> N
     ]
     assert seat_cost([peak]).estimated_usd == pytest.approx(0.000595248)
     assert seat_cost([off_peak]).estimated_usd == pytest.approx(0.000297624)
+    metrics = {"prompt_tokens": 14996, "completion_tokens": 228, "cached_tokens": 14208}
+    turn = {
+        "source": "agent",
+        "model_name": "deepseek/deepseek-flash",
+        "metrics": metrics,
+        "timestamp": "2026-12-29T04:00:00Z",
+    }
+    traced = _trace_calls({"steps": [turn]}, {}, None)
+    assert seat_cost(traced).estimated_usd == pytest.approx(0.000297624)
     missing = seat_cost([peak, off_peak], total_requests=3)
     assert missing.measured_usd is missing.estimated_usd is None
     assert missing.known_subtotal_usd == pytest.approx(0.000892872)
