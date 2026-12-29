@@ -217,11 +217,14 @@ it("switches between Original, Current (Git), and Compare views with Tests filte
   expect(within(files).getAllByText("Added in Git")).toHaveLength(2);
   expect(within(files).getByText("Only in original")).toBeInTheDocument();
 
+  const gitFetchesBeforeSingleSide = state.gitFileRequests.length;
   await userEvent.click(within(files).getByRole("button", { name: /README\.md/ }));
   expect(await within(files).findByText("Added in Git. Switch to Current (Git) to inspect the full file.")).toBeInTheDocument();
+  expect(state.gitFileRequests).toHaveLength(gitFetchesBeforeSingleSide);
 
   await userEvent.click(within(files).getByRole("button", { name: /task\/removed\.txt/ }));
   expect(await within(files).findByText("Only in original. Switch to Original to inspect the full file.")).toBeInTheDocument();
+  expect(state.gitFileRequests).toHaveLength(gitFetchesBeforeSingleSide);
 
   await userEvent.click(within(files).getByRole("button", { name: /task\/tests\/test_outputs\.py/ }));
   expect(await within(files).findByText("Unchanged")).toBeInTheDocument();

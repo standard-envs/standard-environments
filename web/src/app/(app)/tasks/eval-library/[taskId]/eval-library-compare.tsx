@@ -149,8 +149,12 @@ export function EvalLibraryFilesSection({
   const effectiveMode: FilesMode = target === null ? "original" : mode;
   const treeQuery = useQuery({
     queryKey: target ? repoSourcesKeys.evalTree(userId, target) : ["repo-sources-eval-tree-disabled"],
-    queryFn: ({ signal }) => fetchCommittedEvalTree(target!, undefined, signal),
+    queryFn: ({ signal }) => {
+      if (target === null) throw new Error("No committed target.");
+      return fetchCommittedEvalTree(target, undefined, signal);
+    },
     enabled: target !== null && effectiveMode !== "original",
+    staleTime: Infinity,
     retry: shouldRetryCommittedEval,
   });
   /** Reload the committed tree and retry any errored committed-file reads for this target. */
@@ -158,9 +162,9 @@ export function EvalLibraryFilesSection({
     void treeQuery.refetch();
     if (target) {
       const filesKey = repoSourcesKeys.evalFiles(userId, target);
+      /** Match cached committed-file queries currently in an error state. */
       const isErrored = (query: { state: { status: string } }) => query.state.status === "error";
       void queryClient.invalidateQueries({ queryKey: filesKey, predicate: isErrored });
-      void queryClient.refetchQueries({ queryKey: filesKey, type: "active", predicate: isErrored });
     }
   };
 
@@ -206,7 +210,7 @@ export function EvalLibraryFilesSection({
         ) : null}
       </div>
 
-      {effectiveMode === "original" ? (
+      {effectiveMode === "original" || target === null ? (
         <TaskFilesBrowser
           userId={userId}
           evalId={evalId}
@@ -219,7 +223,7 @@ export function EvalLibraryFilesSection({
           userId={userId}
           evalId={evalId}
           taskId={taskId}
-          target={target!}
+          target={target}
           mode={effectiveMode}
           originalFiles={originalFiles}
           originalStatus={task.files.status}
@@ -464,30 +468,39 @@ function CompareFilePane({
   readonly revision: string;
   readonly entry: CompareFileEntry;
 }) {
-  const origKnownBinary = entry.original?.binary === true;
-  const origKnownWithheld = entry.original?.withheld === true;
+  const bothPresent = entry.presence === "both" && entry.original !== null && entry.current !== null;
+  const origEntry = bothPresent ? entry.original : null;
+  const currentEntry = bothPresent ? entry.current : null;
+  const origKnownBinary = origEntry?.binary === true;
+  const origKnownWithheld = origEntry?.withheld === true;
   const origQuery = useQuery({
-    queryKey: entry.original
-      ? refinementKeys.taskFile(userId, evalId, taskId, entry.original.path)
+    queryKey: origEntry
+      ? refinementKeys.taskFile(userId, evalId, taskId, origEntry.path)
       : ["compare-orig-absent"],
-    queryFn: ({ signal }) => fetchTaskFile(evalId, taskId, entry.original!.path, signal),
+    queryFn: ({ signal }) => {
+      if (origEntry === null) throw new Error("No original file.");
+      return fetchTaskFile(evalId, taskId, origEntry.path, signal);
+    },
     staleTime: Infinity,
-    enabled: entry.original !== null && !origKnownBinary && !origKnownWithheld,
+    enabled: origEntry !== null && !origKnownBinary && !origKnownWithheld,
   });
   const gitQuery = useQuery({
-    queryKey: entry.current
-      ? repoSourcesKeys.evalFile(userId, target, revision, entry.current.path)
+    queryKey: currentEntry
+      ? repoSourcesKeys.evalFile(userId, target, revision, currentEntry.path)
       : ["compare-git-absent"],
-    queryFn: ({ signal }) => fetchCommittedEvalFile(target, revision, entry.current!.path, signal),
+    queryFn: ({ signal }) => {
+      if (currentEntry === null) throw new Error("No committed file.");
+      return fetchCommittedEvalFile(target, revision, currentEntry.path, signal);
+    },
     staleTime: Infinity,
-    enabled: entry.current !== null,
+    enabled: currentEntry !== null,
     retry: shouldRetryCommittedEval,
   });
 
   const gitConflict = gitQuery.error instanceof ApiRequestError && gitQuery.error.status === 409 ? gitQuery.error : null;
   const loading =
-    (entry.original !== null && !origKnownBinary && !origKnownWithheld && origQuery.isPending) ||
-    (entry.current !== null && gitQuery.isPending);
+    (origEntry !== null && !origKnownBinary && !origKnownWithheld && origQuery.isPending) ||
+    (currentEntry !== null && gitQuery.isPending);
 
   const origBinary = origKnownBinary || origQuery.data?.binary === true;
   const gitBinary = gitQuery.data?.binary === true;
@@ -497,7 +510,7 @@ function CompareFilePane({
       origQuery.data?.withheld === true ||
       (origQuery.data !== undefined && origQuery.data.text === null));
   const gitWithheld = !gitBinary && gitQuery.data !== undefined && gitQuery.data.text === null;
-  const origTruncated = !origBinary && !origWithheld && (entry.original?.truncated === true || origQuery.data?.truncated === true);
+  const origTruncated = !origBinary && !origWithheld && (origEntry?.truncated === true || origQuery.data?.truncated === true);
   const gitTruncated = !gitBinary && !gitWithheld && gitQuery.data?.truncated === true;
 
   const origText = origQuery.data?.text ?? "";
@@ -506,7 +519,11 @@ function CompareFilePane({
   let body: React.ReactNode;
   let statusChip: React.ReactNode = <PresenceChip presence={entry.presence} />;
 
-  if (gitConflict !== null) {
+  if (entry.presence === "added") {
+    body = <p className="p-4 text-muted">Added in Git. Switch to Current (Git) to inspect the full file.</p>;
+  } else if (entry.presence === "removed") {
+    body = <p className="p-4 text-muted">Only in original. Switch to Original to inspect the full file.</p>;
+  } else if (gitConflict !== null) {
     body = (
       <p role="alert" className="break-words p-4 font-mono text-[11.5px] text-err">
         {gitConflict.message}
@@ -514,6 +531,7 @@ function CompareFilePane({
     );
   } else if (origQuery.isError || gitQuery.isError) {
     const err = gitQuery.error ?? origQuery.error;
+    /** Refetch whichever side of the comparison failed to load. */
     const retryFailed = () => {
       if (origQuery.isError) void origQuery.refetch();
       if (gitQuery.isError) void gitQuery.refetch();
@@ -534,10 +552,6 @@ function CompareFilePane({
     body = <p className="p-4 text-warn">Withheld file text — text comparison unavailable.</p>;
   } else if (origTruncated || gitTruncated) {
     body = <p className="p-4 text-warn">Truncated at 256 KB — text comparison unavailable.</p>;
-  } else if (entry.presence === "added") {
-    body = <p className="p-4 text-muted">Added in Git. Switch to Current (Git) to inspect the full file.</p>;
-  } else if (entry.presence === "removed") {
-    body = <p className="p-4 text-muted">Only in original. Switch to Original to inspect the full file.</p>;
   } else if (origText === gitText) {
     statusChip = <Chip tone="ok">Unchanged</Chip>;
     body = <p className="p-4 text-muted">Identical text (no differences).</p>;
