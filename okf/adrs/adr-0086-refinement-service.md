@@ -24,6 +24,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1709"
   - "https://linear.app/standard-environments/issue/STA-1713"
   - "https://linear.app/standard-environments/issue/STA-1774"
+  - "https://linear.app/standard-environments/issue/STA-1871"
 ---
 
 # ADR-0086: One separate private service refines workflows
@@ -71,6 +72,15 @@ browser offers `Start again` to mint a fresh draft ID explicitly without sending
 request, changing the old row or parsing error text. This separates starting a fresh
 request from continuing an unanswered reservation, which the service keeps governing
 through `plan_at_work` (a 200 result with saved waiting state, distinct from HTTP 409).
+[STA-1871](https://linear.app/standard-environments/issue/STA-1871) adds the owner-only
+`GET /refinement/eval-library` and `GET /refinement/eval-library/{task_id}` reads. Their
+claim names the caller as owner and no workflow, as for an eval. The list forwards the
+service's cursor, limit, search, project, workflow, task status, publication and
+file-availability filters, and the detail returns one library task with its eval, tasks,
+gate rounds and sanitized files. Malformed cursors and task IDs answer 404 `Eval not
+found`, and invalid filters answer 422, before the service is called (decisions 2–3, 5).
+The Evaluations list that reads these routes is a later stacked change.
+
 STA-1399 adds the form that starts an eval from
 a round: its read and its start name that round's workflow, for the workflow's owner alone.
 STA-1442 adds the owner's read of the map an eval made of its workflow, which the page of a

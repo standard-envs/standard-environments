@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { DatasetRequestError } from "./dataset-client";
 import {
+  fetchEvalLibrary,
+  fetchEvalLibraryTask,
   fetchRefinementList,
   fetchRoundPlan,
   fetchWorkflowRefinement,
@@ -1288,4 +1290,258 @@ it("parses workflow counts, active phases, and review lists across index, detail
     mockFetch(200, [{ format: 1, workflows: [workflow(over)], lanes: [] }]);
     await expect(fetchRefinementList()).rejects.toThrow();
   }
+});
+
+const LIBRARY_TASK = "cd14d2fa-f954-5a59-9c54-2d8aba279e27";
+const LIBRARY_EVAL = "eval-library-1";
+
+/** One library task in the service's record format. */
+function libraryTask(over: Record<string, unknown> = {}) {
+  return {
+    id: LIBRARY_TASK,
+    eval: LIBRARY_EVAL,
+    name: "close_duplicates",
+    org: "acme",
+    type: "mac",
+    status: "held",
+    reason: { code: "gate_held", summary: "Waits for your decision." },
+    setup: { missing: 2, next: 1 },
+    created_at: at(23),
+    updated_at: at(24),
+    project: {
+      key: "example/notes",
+      label: "Notes",
+      repository: "example/notes",
+      workflow: "shop",
+      workflow_name: "Shop",
+      lane: "web",
+      skill: "notes",
+      folder: "skills/notes",
+    },
+    round: "run-1",
+    refinements: ["run-2"],
+    retry_of: "eval-0",
+    from_map: "eval-map",
+    previous: "task-0",
+    variation_of: null,
+    has_map: true,
+    map_eval: "eval-map",
+    published: true,
+    publications: [
+      {
+        repository: "example/notes",
+        repository_id: 47,
+        branch: "task-close",
+        commit: "abc1234",
+        path: "evals/close",
+        pull_request: PR,
+        action: "accept",
+        at: at(24),
+        unconfirmed: false,
+      },
+    ],
+    files: { status: "available", count: 3, binary_count: 1, truncated_count: 0, archive: "available" },
+    ...over,
+  };
+}
+
+/** One collapsed project summary in the service's record format. */
+function libraryProject(over: Record<string, unknown> = {}) {
+  return {
+    key: "example/notes",
+    label: "Notes",
+    repository: "example/notes",
+    workflow: "shop",
+    workflow_name: "Shop",
+    task_count: 2,
+    latest_at: at(24),
+    ...over,
+  };
+}
+
+/** One Eval library detail document in the service's record format. */
+function libraryDetail() {
+  return {
+    format: 1,
+    library_tasks: [libraryTask()],
+    evals: [{
+      id: LIBRARY_EVAL,
+      status: "held",
+      map_only: false,
+      type: "mac",
+      label: "Ticket triage",
+      builder: { cli: "codex", model: "model-a", effort: "high" },
+      created_at: at(23),
+      ended_at: at(24),
+      cancel_requested_at: null,
+      stages: [{ code: "gates", state: "done", task: "close_duplicates", round: 1, of: 1 }],
+      round: null,
+      retry_of: "eval-0",
+      from_map: null,
+      failure: null,
+      attempts: [],
+      actions: [],
+    }],
+    tasks: [{
+      id: "3f1c2a9e-0000-5000-8000-000000000001",
+      eval: LIBRARY_EVAL,
+      name: "close_duplicates",
+      org: "acme",
+      previous: null,
+      push_blocked: null,
+      status: "held",
+      reason: null,
+      setup: { missing: 0, next: 0 },
+      decision: null,
+      actions: [],
+    }],
+    gates: [{
+      eval: LIBRARY_EVAL,
+      task: "close_duplicates",
+      task_id: "3f1c2a9e-0000-5000-8000-000000000001",
+      number: 1,
+      status: "held",
+      reason: { code: "gate_held", summary: "Waits for your decision." },
+      trials: [],
+      checks: {
+        lint: { status: "not_run", count: 0, rules: [] },
+        check: [],
+        analyze: [],
+        report: [],
+      },
+      advisories: [],
+      refinement: null,
+    }],
+    library_files: [{ path: "instruction.md", size: 12, binary: false, truncated: false }],
+  };
+}
+
+it("reads the Eval library page, projects and every forwarded filter", async () => {
+  const calls = mockFetch(200, {
+    format: 1,
+    library_tasks: [libraryTask()],
+    library_projects: [libraryProject()],
+    total: 5,
+    next: LIBRARY_TASK,
+  });
+
+  const page = await fetchEvalLibrary(
+    {
+      q: "ticket triage",
+      project: "example/notes",
+      workflow: "shop",
+      status: "held",
+      published: "with_pr",
+      files: "available",
+      limit: 25,
+    },
+    LIBRARY_TASK,
+  );
+
+  const url = new URL(calls[0] ?? "", "http://localhost");
+  expect(url.pathname).toBe("/api/ge/refinement/eval-library");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    before: LIBRARY_TASK,
+    q: "ticket triage",
+    project: "example/notes",
+    workflow: "shop",
+    status: "held",
+    published: "with_pr",
+    files: "available",
+    limit: "25",
+  });
+  expect(page.total).toBe(5);
+  expect(page.next).toBe(LIBRARY_TASK);
+  expect(page.projects).toEqual([{
+    key: "example/notes",
+    label: "Notes",
+    repository: "example/notes",
+    workflow: "shop",
+    workflowName: "Shop",
+    taskCount: 2,
+    latestAt: at(24),
+  }]);
+  expect(page.tasks[0]).toMatchObject({
+    id: LIBRARY_TASK,
+    evalId: LIBRARY_EVAL,
+    name: "close_duplicates",
+    org: "acme",
+    type: "mac",
+    status: "held",
+    reason: { code: "gate_held", summary: "Waits for your decision." },
+    setup: { missing: 2, next: 1 },
+    createdAt: at(23),
+    updatedAt: at(24),
+    project: {
+      key: "example/notes",
+      label: "Notes",
+      repository: "example/notes",
+      workflow: "shop",
+      workflowName: "Shop",
+      lane: "web",
+      skill: "notes",
+      folder: "skills/notes",
+    },
+    round: "run-1",
+    refinements: ["run-2"],
+    retryOf: "eval-0",
+    fromMap: "eval-map",
+    previous: "task-0",
+    variationOf: null,
+    hasMap: true,
+    mapEval: "eval-map",
+    published: true,
+    publications: [{
+      repository: "example/notes",
+      repositoryId: 47,
+      branch: "task-close",
+      commit: "abc1234",
+      path: "evals/close",
+      pullRequest: PR,
+      action: "accept",
+      at: at(24),
+      unconfirmed: false,
+    }],
+    files: { status: "available", count: 3, binaryCount: 1, truncatedCount: 0, archive: "available" },
+  });
+});
+
+it("omits empty filters and encodes special characters in the Eval library list", async () => {
+  const calls = mockFetch(200, {
+    format: 1,
+    library_tasks: [],
+    library_projects: [],
+    total: 0,
+    next: null,
+  });
+
+  await fetchEvalLibrary({ q: "", project: "", workflow: "" });
+  expect(calls[0]).toBe("/api/ge/refinement/eval-library");
+
+  await fetchEvalLibrary({ q: "a & b #1" });
+  const url = new URL(calls[1] ?? "", "http://localhost");
+  expect(Object.fromEntries(url.searchParams)).toEqual({ q: "a & b #1" });
+});
+
+it("reads one Eval library task detail with its eval, task, gates and files", async () => {
+  const calls = mockFetch(200, libraryDetail());
+
+  const detail = await fetchEvalLibraryTask(LIBRARY_TASK);
+
+  expect(calls[0]).toBe(`/api/ge/refinement/eval-library/${LIBRARY_TASK}`);
+  expect(detail.task.id).toBe(LIBRARY_TASK);
+  expect(detail.eval).toMatchObject({ id: LIBRARY_EVAL, label: "Ticket triage", status: "held", model: "model-a" });
+  expect(detail.tasks).toEqual([expect.objectContaining({
+    id: "3f1c2a9e-0000-5000-8000-000000000001",
+    name: "close_duplicates",
+    status: "held",
+  })]);
+  expect(detail.rounds).toEqual([expect.objectContaining({
+    taskId: "3f1c2a9e-0000-5000-8000-000000000001",
+    number: 1,
+    status: "held",
+    reason: "Waits for your decision.",
+    code: "gate_held",
+  })]);
+  expect(detail.files).toEqual([{ path: "instruction.md", size: 12, binary: false, truncated: false }]);
 });

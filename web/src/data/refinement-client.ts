@@ -1036,6 +1036,8 @@ export const refinementKeys = {
   /** What the form that starts an eval of one round shows. */
   evalForm: (userId: string, workflowId: string, roundId: string) => ["refinement-eval-form", userId, workflowId, roundId] as const,
   evals: (userId: string) => ["refinement-evals", userId] as const,
+  /** One filtered Eval library list; a filter change asks again from the top. */
+  evalLibrary: (userId: string, filters: EvalLibraryFilters = {}) => ["refinement-eval-library", userId, filters] as const,
   eval: (userId: string, evalId: string) => ["refinement-eval", userId, evalId] as const,
   /** A saved file never changes, so no notice about the eval reads it again. */
   taskFile: (userId: string, evalId: string, taskId: string, path: string) =>
@@ -1702,35 +1704,45 @@ function evalOf(record: z.infer<typeof evalSchema>): RefinementEval {
   };
 }
 
+/** One task record as its pages keep it. */
+function taskOf(task: z.infer<typeof evalTaskSchema>): EvalTask {
+  return {
+    id: task.id,
+    name: task.name,
+    status: task.status,
+    reason: task.reason?.summary ?? null,
+    missing: task.setup?.missing ?? null,
+    decision: task.decision,
+    buttons: DECISIONS.flatMap((id) => {
+      const action = actionOf(task.actions, id);
+      return action ? [{ ...action, id }] : [];
+    }),
+  };
+}
+
+/** One gate record as its pages keep it. */
+function roundOf(gate: z.infer<typeof gateSchema>): EvalRound {
+  return {
+    task: gate.task,
+    taskId: gate.task_id,
+    number: gate.number,
+    status: gate.status,
+    reason: gate.reason?.summary ?? null,
+    code: gate.reason?.code ?? null,
+    trials: gate.trials,
+    checks: gate.checks,
+    notes: gate.advisories.map((each) => each.summary),
+    coverage: gate.refinement,
+  };
+}
+
 /** One eval's document as its page keeps it. */
 function evalDetailOf(payload: unknown): EvalDetail {
   const document = oneEvalSchema.parse(payload);
   return {
     eval: evalOf(document.evals[0]),
-    tasks: document.tasks.map((task) => ({
-      id: task.id,
-      name: task.name,
-      status: task.status,
-      reason: task.reason?.summary ?? null,
-      missing: task.setup?.missing ?? null,
-      decision: task.decision,
-      buttons: DECISIONS.flatMap((id) => {
-        const action = actionOf(task.actions, id);
-        return action ? [{ ...action, id }] : [];
-      }),
-    })),
-    rounds: document.gates.map((gate) => ({
-      task: gate.task,
-      taskId: gate.task_id,
-      number: gate.number,
-      status: gate.status,
-      reason: gate.reason?.summary ?? null,
-      code: gate.reason?.code ?? null,
-      trials: gate.trials,
-      checks: gate.checks,
-      notes: gate.advisories.map((each) => each.summary),
-      coverage: gate.refinement,
-    })),
+    tasks: document.tasks.map(taskOf),
+    rounds: document.gates.map(roundOf),
   };
 }
 
@@ -1752,6 +1764,317 @@ export async function fetchEvals(before?: string, signal?: AbortSignal): Promise
 export async function fetchEval(evalId: string, signal?: AbortSignal): Promise<EvalDetail> {
   const path = `/refinement/evals/${encodeURIComponent(evalId)}`;
   return evalDetailOf(await datasetJson(path, signal));
+}
+
+const libraryProjectMetaSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  repository: z.string().nullable(),
+  workflow: z.string().nullable(),
+  workflow_name: z.string().nullable(),
+  lane: z.string().nullable(),
+  skill: z.string().nullable(),
+  folder: z.string().nullable(),
+});
+const libraryPublicationSchema = z.object({
+  repository: z.string().nullable(),
+  repository_id: z.number().int().positive().nullable(),
+  branch: z.string().nullable(),
+  commit: z.string().nullable(),
+  path: z.string().nullable(),
+  pull_request: z.string().nullable(),
+  action: z.string().nullable(),
+  at: z.string().nullable(),
+  unconfirmed: z.boolean(),
+});
+const libraryFileAvailabilitySchema = z.object({
+  status: z.string(),
+  count: countSchema,
+  binary_count: countSchema,
+  truncated_count: countSchema,
+  archive: z.string(),
+});
+const libraryTaskSchema = z.object({
+  id: z.string(),
+  eval: z.string(),
+  name: z.string(),
+  org: z.string().nullable(),
+  type: z.string().nullable(),
+  status: z.string(),
+  reason: noteSchema,
+  setup: z.object({ missing: countSchema, next: countSchema }).nullable(),
+  created_at: z.string().nullable(),
+  updated_at: z.string().nullable(),
+  project: libraryProjectMetaSchema,
+  round: z.string().nullable(),
+  refinements: z.array(z.string()),
+  retry_of: z.string().nullable(),
+  from_map: z.string().nullable(),
+  previous: z.string().nullable(),
+  variation_of: z.string().nullable(),
+  has_map: z.boolean(),
+  map_eval: z.string().nullable(),
+  published: z.boolean(),
+  publications: z.array(libraryPublicationSchema),
+  files: libraryFileAvailabilitySchema,
+});
+const libraryProjectSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  repository: z.string().nullable(),
+  workflow: z.string().nullable(),
+  workflow_name: z.string().nullable(),
+  task_count: countSchema,
+  latest_at: z.string().nullable(),
+});
+const libraryFileSchema = z.object({
+  path: z.string(),
+  size: countSchema,
+  binary: z.boolean(),
+  truncated: z.boolean(),
+});
+const evalLibrarySchema = z.object({
+  format: z.literal(1),
+  library_tasks: z.array(libraryTaskSchema),
+  library_projects: z.array(libraryProjectSchema),
+  total: countSchema,
+  next: z.string().nullable(),
+});
+const evalLibraryTaskSchema = z.object({
+  format: z.literal(1),
+  library_tasks: z.array(libraryTaskSchema).length(1),
+  evals: z.array(evalSchema).length(1),
+  tasks: z.array(evalTaskSchema),
+  gates: z.array(gateSchema),
+  library_files: z.array(libraryFileSchema),
+});
+
+/** A task's project and workflow grouping metadata, never a local checkout path. */
+export interface EvalLibraryProjectMeta {
+  readonly key: string;
+  readonly label: string;
+  readonly repository: string | null;
+  readonly workflow: string | null;
+  readonly workflowName: string | null;
+  readonly lane: string | null;
+  readonly skill: string | null;
+  readonly folder: string | null;
+}
+
+/** One deduplicated publication receipt of a library task. */
+export interface EvalLibraryPublication {
+  readonly repository: string | null;
+  readonly repositoryId: number | null;
+  readonly branch: string | null;
+  readonly commit: string | null;
+  readonly path: string | null;
+  readonly pullRequest: string | null;
+  readonly action: string | null;
+  readonly at: string | null;
+  readonly unconfirmed: boolean;
+}
+
+/** Explicit saved-files and publication-archive availability of a library task. */
+export interface EvalLibraryFileAvailability {
+  readonly status: string;
+  readonly count: number;
+  readonly binaryCount: number;
+  readonly truncatedCount: number;
+  readonly archive: string;
+}
+
+/** One owner-scoped task in the Eval library. */
+export interface EvalLibraryTask {
+  readonly id: string;
+  readonly evalId: string;
+  readonly name: string;
+  readonly org: string | null;
+  readonly type: string | null;
+  readonly status: string;
+  readonly reason: Reason | null;
+  readonly setup: { readonly missing: number; readonly next: number } | null;
+  readonly createdAt: string | null;
+  readonly updatedAt: string | null;
+  readonly project: EvalLibraryProjectMeta;
+  readonly round: string | null;
+  readonly refinements: readonly string[];
+  readonly retryOf: string | null;
+  readonly fromMap: string | null;
+  readonly previous: string | null;
+  readonly variationOf: string | null;
+  readonly hasMap: boolean;
+  readonly mapEval: string | null;
+  readonly published: boolean;
+  readonly publications: readonly EvalLibraryPublication[];
+  readonly files: EvalLibraryFileAvailability;
+}
+
+/** One collapsed project summary over the matching library tasks. */
+export interface EvalLibraryProject {
+  readonly key: string;
+  readonly label: string;
+  readonly repository: string | null;
+  readonly workflow: string | null;
+  readonly workflowName: string | null;
+  readonly taskCount: number;
+  readonly latestAt: string | null;
+}
+
+/** One sanitized file entry of a library task detail response. */
+export interface EvalLibraryFile {
+  readonly path: string;
+  readonly size: number;
+  readonly binary: boolean;
+  readonly truncated: boolean;
+}
+
+/** One page of the caller's Eval library, newest first. */
+export interface EvalLibraryPage {
+  readonly tasks: readonly EvalLibraryTask[];
+  readonly projects: readonly EvalLibraryProject[];
+  readonly total: number;
+  readonly next: string | null;
+}
+
+/** Optional filters of the Eval library list. */
+export interface EvalLibraryFilters {
+  readonly q?: string;
+  readonly project?: string;
+  readonly workflow?: string;
+  readonly status?: "gated" | "held" | "not_gated" | "no_gate" | "setup_draft";
+  readonly published?: "published" | "with_pr" | "unpublished";
+  readonly files?: "available" | "still_running" | "files_lost";
+  readonly limit?: number;
+}
+
+/** One library task with its eval, task, gate rounds and sanitized files. */
+export interface EvalLibraryTaskDetail {
+  readonly task: EvalLibraryTask;
+  readonly eval: RefinementEval;
+  readonly tasks: readonly EvalTask[];
+  readonly rounds: readonly EvalRound[];
+  readonly files: readonly EvalLibraryFile[];
+}
+
+/** Project one project meta record as the pages keep it. */
+function projectMetaOf(project: z.infer<typeof libraryProjectMetaSchema>): EvalLibraryProjectMeta {
+  return {
+    key: project.key,
+    label: project.label,
+    repository: project.repository,
+    workflow: project.workflow,
+    workflowName: project.workflow_name,
+    lane: project.lane,
+    skill: project.skill,
+    folder: project.folder,
+  };
+}
+
+/** Project one publication receipt as the pages keep it. */
+function publicationOf(pub: z.infer<typeof libraryPublicationSchema>): EvalLibraryPublication {
+  return {
+    repository: pub.repository,
+    repositoryId: pub.repository_id,
+    branch: pub.branch,
+    commit: pub.commit,
+    path: pub.path,
+    pullRequest: pub.pull_request,
+    action: pub.action,
+    at: pub.at,
+    unconfirmed: pub.unconfirmed,
+  };
+}
+
+/** Project one library task record as the pages keep it. */
+function libraryTaskOf(task: z.infer<typeof libraryTaskSchema>): EvalLibraryTask {
+  return {
+    id: task.id,
+    evalId: task.eval,
+    name: task.name,
+    org: task.org,
+    type: task.type,
+    status: task.status,
+    reason: reasonOf(task.reason),
+    setup: task.setup ? { missing: task.setup.missing, next: task.setup.next } : null,
+    createdAt: task.created_at,
+    updatedAt: task.updated_at,
+    project: projectMetaOf(task.project),
+    round: task.round,
+    refinements: task.refinements,
+    retryOf: task.retry_of,
+    fromMap: task.from_map,
+    previous: task.previous,
+    variationOf: task.variation_of,
+    hasMap: task.has_map,
+    mapEval: task.map_eval,
+    published: task.published,
+    publications: task.publications.map(publicationOf),
+    files: {
+      status: task.files.status,
+      count: task.files.count,
+      binaryCount: task.files.binary_count,
+      truncatedCount: task.files.truncated_count,
+      archive: task.files.archive,
+    },
+  };
+}
+
+/** Project one collapsed project summary as the pages keep it. */
+function projectSummaryOf(project: z.infer<typeof libraryProjectSchema>): EvalLibraryProject {
+  return {
+    key: project.key,
+    label: project.label,
+    repository: project.repository,
+    workflow: project.workflow,
+    workflowName: project.workflow_name,
+    taskCount: project.task_count,
+    latestAt: project.latest_at,
+  };
+}
+
+/** Map one Eval library detail document as the pages keep it. */
+function evalLibraryTaskDetailOf(payload: unknown): EvalLibraryTaskDetail {
+  const document = evalLibraryTaskSchema.parse(payload);
+  return {
+    task: libraryTaskOf(document.library_tasks[0]),
+    eval: evalOf(document.evals[0]),
+    tasks: document.tasks.map(taskOf),
+    rounds: document.gates.map(roundOf),
+    files: document.library_files,
+  };
+}
+
+/** A page of the caller's Eval library, newest first; `next` asks for older tasks. */
+export async function fetchEvalLibrary(
+  filters: EvalLibraryFilters = {},
+  before?: string,
+  signal?: AbortSignal,
+): Promise<EvalLibraryPage> {
+  const query = new URLSearchParams();
+  if (before) query.set("before", before);
+  if (filters.q !== undefined && filters.q !== "") query.set("q", filters.q);
+  if (filters.project !== undefined && filters.project !== "") query.set("project", filters.project);
+  if (filters.workflow !== undefined && filters.workflow !== "") query.set("workflow", filters.workflow);
+  if (filters.status !== undefined) query.set("status", filters.status);
+  if (filters.published !== undefined) query.set("published", filters.published);
+  if (filters.files !== undefined) query.set("files", filters.files);
+  if (filters.limit !== undefined) query.set("limit", String(filters.limit));
+  const asked = query.toString();
+  const document = evalLibrarySchema.parse(
+    await datasetJson(asked ? `/refinement/eval-library?${asked}` : "/refinement/eval-library", signal),
+  );
+  return {
+    tasks: document.library_tasks.map(libraryTaskOf),
+    projects: document.library_projects.map(projectSummaryOf),
+    total: document.total,
+    next: document.next,
+  };
+}
+
+/** One task of the caller's Eval library by deterministic UUID. */
+export async function fetchEvalLibraryTask(taskId: string, signal?: AbortSignal): Promise<EvalLibraryTaskDetail> {
+  const path = `/refinement/eval-library/${encodeURIComponent(taskId)}`;
+  return evalLibraryTaskDetailOf(await datasetJson(path, signal));
 }
 
 /** Ask an eval to stop. The page reads it again however this is answered, so the answer is not kept. */

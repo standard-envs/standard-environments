@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:21:55.750914Z"
+  kind: reread
+  status: pass
+  method: "Compared the new STA-1871 Eval library paragraph and link with the two route handlers, owner-only claims, filter validation and client fetchers. Other ADR sections were not re-read this round."
+  details: "STA-1871 adds owner-only GET /refinement/eval-library and /refinement/eval-library/{task_id} forwarding and typed client reads."
+- note: "okf/architectures/trace-data.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:00.898742Z"
+  kind: reread
+  status: pass
+  method: "Compared the new Eval library API paragraph with the route handlers, query bounds and enums, client schemas and focused tests. Other trace-data sections were not re-read this round."
+  details: "STA-1871 forwards the library list filters and detail document with strict validation before calling the service."
+- note: "okf/runbooks/refinement-service.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:07.119772Z"
+  kind: reread
+  status: pass
+  method: "Compared the new Eval library deployment paragraph with the route behavior, owner-only claim and older-service failure handling. Other runbook sections were not re-read this round."
+  details: "STA-1871 Eval library reads need the hosted service routes and answer 404 for malformed cursors or task IDs before calling it."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:12.071124Z"
+  kind: reread
+  status: pass
+  method: "Compared the two new refinement rows with services/api/openapi.json, web/rest-inventory.json and the client call sites. Other inventory rows were not re-read this round."
+  details: "STA-1871 adds GET /refinement/eval-library and GET /refinement/eval-library/{task_id} as page-read rows called from refinement-client.ts."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:21.618807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement.py and openapi.json changes for Eval library, evals, filters and route ownership. Only the two new Eval library routes and their schema parameters changed; these notes were not re-read."
+  details: "STA-1871 adds owner-only Eval library read routes in the refinement router and OpenAPI document."
+- note: "okf/architectures/run-submission.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:21.618807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement.py and openapi.json changes for Eval library, evals, filters and route ownership. Only the two new Eval library routes and their schema parameters changed; these notes were not re-read."
+  details: "STA-1871 adds owner-only Eval library read routes in the refinement router and OpenAPI document."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:21.618807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement.py and openapi.json changes for Eval library, evals, filters and route ownership. Only the two new Eval library routes and their schema parameters changed; these notes were not re-read."
+  details: "STA-1871 adds owner-only Eval library read routes in the refinement router and OpenAPI document."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:21.618807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement.py and openapi.json changes for Eval library, evals, filters and route ownership. Only the two new Eval library routes and their schema parameters changed; these notes were not re-read."
+  details: "STA-1871 adds owner-only Eval library read routes in the refinement router and OpenAPI document."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:21.618807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement.py and openapi.json changes for Eval library, evals, filters and route ownership. Only the two new Eval library routes and their schema parameters changed; these notes were not re-read."
+  details: "STA-1871 adds owner-only Eval library read routes in the refinement router and OpenAPI document."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:21.618807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement.py and openapi.json changes for Eval library, evals, filters and route ownership. Only the two new Eval library routes and their schema parameters changed; these notes were not re-read."
+  details: "STA-1871 adds owner-only Eval library read routes in the refinement router and OpenAPI document."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:21.618807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement.py and openapi.json changes for Eval library, evals, filters and route ownership. Only the two new Eval library routes and their schema parameters changed; these notes were not re-read."
+  details: "STA-1871 adds owner-only Eval library read routes in the refinement router and OpenAPI document."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "agent10/sta-1871-eval-library-list"
+  at: "2026-12-29T06:22:21.618807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for refinement.py and openapi.json changes for Eval library, evals, filters and route ownership. Only the two new Eval library routes and their schema parameters changed; these notes were not re-read."
+  details: "STA-1871 adds owner-only Eval library read routes in the refinement router and OpenAPI document."
