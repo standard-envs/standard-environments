@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agent4/sta-1350-p4c-public-score-import"
+  at: "2026-12-29T10:38:05.320408Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0120:105-130 and settings-admin.json:20-23 against public_score_import.py:285-842 and cli.py:813-839,4552-4593,6099-6103,6174-6175. Verified schema_version 1 validation (incl. OverflowError and unpaired surrogate handling), exact-then-unique-basename benchmark resolution, source_task_id/harbor_name task matching, single-transaction deferred commit with IS DISTINCT FROM upsert guard, plain dict per_model_scores copy, staged --report handling (stdout emitted before report write), and exit codes 0/1/2."
+  details: "Added ge-ingest public-scores import CLI and idempotent snapshot upsert service."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agent7/sta-1350-p4c-public-score-import"
+  at: "2026-12-29T12:06:36.429749Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0120:107-120 and settings-admin.json:23 against public_score_import.py:288-330,382-388,459-461,488-507,666-668. The JSON decoder checks repeated keys in each object before building its dict. The parser passes the line number and reason to the invalid-record report."
+  details: "Documented duplicate JSON key rejection for task and benchmark snapshots."

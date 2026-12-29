@@ -817,7 +817,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     public_scores = sub.add_parser(
-        "public-scores", help="List or extract public task scores from local artifacts."
+        "public-scores",
+        help="List, extract, or import public task scores from local artifacts.",
     ).add_subparsers(dest="public_scores_command", required=True)
     public_scores.add_parser("sources", help="List the registered general sources.")
     public_extract = public_scores.add_parser(
@@ -827,6 +828,20 @@ def build_parser() -> argparse.ArgumentParser:
     public_extract.add_argument("--input", type=Path, required=True)
     public_extract.add_argument("--output", type=Path, required=True)
     public_extract.add_argument("--report-json", type=Path)
+    public_import = public_scores.add_parser(
+        "import", help="Import versioned public score JSONL into Postgres snapshots."
+    )
+    public_import.add_argument("input", type=Path, help="Versioned JSONL to import.")
+    import_mode = public_import.add_mutually_exclusive_group()
+    import_mode.add_argument(
+        "--apply", action="store_true", help="Write changes; defaults to dry-run."
+    )
+    import_mode.add_argument(
+        "--dry-run", action="store_true", help="Validate and report without writing."
+    )
+    public_import.add_argument(
+        "--report", type=Path, default=None, help="Optional JSON report output path."
+    )
 
     search_metrics = sub.add_parser(
         "search-metrics",
@@ -4565,6 +4580,50 @@ def _run_public_scores(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_public_scores_import(args: argparse.Namespace) -> int:
+    """Validate and import public score JSONL snapshots with optional JSON report."""
+    from ge_api.services.public_score_import import import_public_scores
+
+    if args.report is not None:
+        if args.input.resolve() == args.report.resolve():
+            print("error: input and report paths must be distinct", file=sys.stderr)
+            return 2
+        if args.report.exists() and args.report.is_dir():
+            print(
+                f"error: public score destination is a directory: {args.report}",
+                file=sys.stderr,
+            )
+            return 2
+        if not args.report.parent.is_dir():
+            print(
+                f"error: report parent directory does not exist: {args.report.parent}",
+                file=sys.stderr,
+            )
+            return 2
+    try:
+        async with session_scope() as session:
+            report = await import_public_scores(
+                session, args.input, apply=bool(args.apply)
+            )
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    rendered = json.dumps(report.as_json(), indent=2, sort_keys=True) + "\n"
+    print(rendered, end="")
+    if args.report is not None:
+        try:
+            with ExitStack() as cleanup:
+                temporary = _stage_public_score_output(args.report, rendered, cleanup)
+                temporary.replace(args.report)
+        except OSError as exc:
+            print(
+                f"error: failed to write report after import completed: {exc}",
+                file=sys.stderr,
+            )
+            return 2
+    return 1 if report.failed else 0
+
+
 async def _run_search_metrics(args: argparse.Namespace) -> int:
     """Roll up audience-separated task and benchmark search metrics."""
     apply = bool(args.apply)
@@ -6124,7 +6183,10 @@ async def _run_asked_passes() -> None:
 
 async def _main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.command == "public-scores":
+    if args.command == "public-scores" and args.public_scores_command in (
+        "sources",
+        "extract",
+    ):
         return _run_public_scores(args)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
@@ -6196,6 +6258,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_analysis_findings_backfill()
         if args.command == "task-runtime-backfill":
             return await _run_task_runtime_backfill(args)
+        if args.command == "public-scores":
+            return await _run_public_scores_import(args)
         if args.command == "task-metadata-import":
             return await _run_task_metadata_import(args)
         if args.command == "search-metrics":
