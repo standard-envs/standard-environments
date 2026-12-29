@@ -269,9 +269,21 @@ The [ranking and filter rules](../adrs/adr-0119-ranked-dual-tantivy-search.md#te
 apply before paging. A direct benchmark hit needs a qualifying member
 when a task filter is selected. Each facet counts distinct results
 per value across the qualifying members or tasks. Select a runtime
-bucket by setting both inclusive bounds to its median in seconds.
-The service reads public timings for visitors and account timings for
-signed-in viewers. A missing median contributes no runtime bucket.
+bucket by setting both inclusive bounds to its value in seconds.
+
+The candidate search skips empirical difficulty because the shared index
+contains public metrics from build time. Each page reads current
+`public` metrics for visitors or `signed_in` metrics for account holders
+in the authorization transaction. Task metrics require both ID and digest.
+The `empirical_difficulty` filter and buckets use each qualifying task's
+`difficulty_band`. An unknown band contributes no bucket and cannot match
+a selected band. The `difficulty` axis uses the author's value independently.
+
+Both runtime bounds and buckets use the task's `typical_runtime_sec`.
+When the row or duration is missing, they use the same audience's live
+`task_run_times` median. Without either measurement the task contributes
+no runtime bucket and cannot match a bound. The task hit's `runtime`
+retains the live timing and lineage.
 
 ## Ranked HTTP search
 
@@ -280,8 +292,20 @@ can search without credentials. An invalid credential returns 401. The API
 passes the viewer to `query_search_v2` on each page and marks responses
 `private, no-store`.
 
-Both routes accept `q`, repeatable `app_slug`, `mcp`, `domain`, `capability`
-and `difficulty`, and inclusive `min_runtime_sec` and `max_runtime_sec` bounds.
+Both routes accept `q`, repeatable `app_slug`, `mcp`, `domain`, `capability`,
+`difficulty` and `empirical_difficulty`, and inclusive `min_runtime_sec` and
+`max_runtime_sec` bounds. A hit's `empirical_metrics` contains its
+[stored summary](../adrs/adr-0120-public-task-score-adapters.md#snapshot-identity-and-search-metrics)
+or null. A publication summary describes that publication, even when the
+filters select a subset of its members.
+
+Task hits include `name`, `title`, `apps`, `mcps` and `declared_difficulty`
+from the visible task version. One lookup per nonempty task page resolves
+`benchmark_id` and `benchmark_name` from current visible pins. Scoped
+search uses the requested publication. Global search uses the lowest
+dataset ID when several publications qualify. Both fields are null
+without a current pin.
+
 Use a benchmark hit's `dataset_id` with the same filters on Task Search to
 inspect its matching versions. The page includes `items`, `total`, `facets`,
 `revision` and `next_cursor`. The positive `limit` defaults to 50 and is

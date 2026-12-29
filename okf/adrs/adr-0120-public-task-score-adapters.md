@@ -341,6 +341,12 @@ viewer reads select `public` or `signed_in` via
 `load_benchmark_search_metrics_for_audience`
 ([catalog-search-index.md](../architectures/catalog-search-index.md#search-v2-index-pair)).
 
+For [ranked search](../architectures/catalog-search-index.md#ranking-a-search-v2-page),
+use the audience's stored task band for empirical difficulty and its
+`typical_runtime_sec` for runtime bounds and facets. Fall back to the
+same audience's live GE median if the task version lacks a stored duration.
+Keep publication metrics separate from the task evidence used for matching.
+
 ## Idempotent snapshot import
 
 `ge-ingest public-scores import <jsonl_path> [--apply | --dry-run] [--report <path>]`

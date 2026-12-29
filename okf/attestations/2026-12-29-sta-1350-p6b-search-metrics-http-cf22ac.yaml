@@ -1,0 +1,42 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1350-p6b-search-metrics-http"
+  at: "2026-12-29T13:07:57.372934Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for the catalog search note, search_v2 and both ranked paths. Read the builder catalog section and checked task_catalog_search imports the v1 catalog service. Did not read the rest of the note or exercise builder tools."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1350-p6b-search-metrics-http"
+  at: "2026-12-29T13:07:58.960190Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for openapi.json, ranked paths, search_v2, empirical_difficulty, empirical_metrics, hit types and OptionalUser. Compared the generated document with the parent. Changes cover the two ranked paths, their hits and metric schemas. Read the inventory operation and call-site rules. Did not reread the full notes or run unrelated endpoints."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1350-p6b-search-metrics-http"
+  at: "2026-12-29T13:07:58.960190Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for openapi.json, ranked paths, search_v2, empirical_difficulty, empirical_metrics, hit types and OptionalUser. Compared the generated document with the parent. Changes cover the two ranked paths, their hits and metric schemas. Read the inventory operation and call-site rules. Did not reread the full notes or run unrelated endpoints."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1350-p6b-search-metrics-http"
+  at: "2026-12-29T13:07:58.960190Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for openapi.json, ranked paths, search_v2, empirical_difficulty, empirical_metrics, hit types and OptionalUser. Compared the generated document with the parent. Changes cover the two ranked paths, their hits and metric schemas. Read the inventory operation and call-site rules. Did not reread the full notes or run unrelated endpoints."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1350-p6b-search-metrics-http"
+  at: "2026-12-29T13:07:58.960190Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for openapi.json, ranked paths, search_v2, empirical_difficulty, empirical_metrics, hit types and OptionalUser. Compared the generated document with the parent. Changes cover the two ranked paths, their hits and metric schemas. Read the inventory operation and call-site rules. Did not reread the full notes or run unrelated endpoints."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1350-p6b-search-metrics-http"
+  at: "2026-12-29T13:07:58.960190Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for openapi.json, ranked paths, search_v2, empirical_difficulty, empirical_metrics, hit types and OptionalUser. Compared the generated document with the parent. Changes cover the two ranked paths, their hits and metric schemas. Read the inventory operation and call-site rules. Did not reread the full notes or run unrelated endpoints."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1350-p6b-search-metrics-http"
+  at: "2026-12-29T13:07:58.960190Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for openapi.json, ranked paths, search_v2, empirical_difficulty, empirical_metrics, hit types and OptionalUser. Compared the generated document with the parent. Changes cover the two ranked paths, their hits and metric schemas. Read the inventory operation and call-site rules. Did not reread the full notes or run unrelated endpoints."

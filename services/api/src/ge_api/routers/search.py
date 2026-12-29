@@ -36,6 +36,7 @@ class SearchParams(BaseModel):
     domain: tuple[str, ...] = ()
     capability: tuple[str, ...] = ()
     difficulty: tuple[str, ...] = ()
+    empirical_difficulty: tuple[str, ...] = ()
     min_runtime_sec: FiniteFloat | None = Field(None, ge=0)
     max_runtime_sec: FiniteFloat | None = Field(None, ge=0)
     limit: int = Field(50, ge=1)
@@ -113,6 +114,7 @@ async def _search(
         domains=params.domain,
         capabilities=params.capability,
         difficulty=params.difficulty,
+        empirical_difficulty=params.empirical_difficulty,
         min_runtime_sec=params.min_runtime_sec,
         max_runtime_sec=params.max_runtime_sec,
     )

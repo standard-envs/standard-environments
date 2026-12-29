@@ -9,7 +9,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
-from test_search_v2_query import _pair, _parent, _row, _sessions
+from test_search_v2_query import _metric, _pair, _parent, _row, _sessions
 
 from ge_api.main import create_app
 from ge_api.services.search_v2_reader import SearchV2Holder
@@ -206,6 +206,16 @@ async def test_filtered_drill_down(
     assert tasks["total"] == 1
     assert tasks["items"][0]["task_id"] == str(UUID(int=11))
     assert tasks["items"][0]["runtime"]["median_seconds"] == 10
+    expected = {
+        "name": "sample-11",
+        "title": "mail",
+        "apps": ["post"],
+        "mcps": ["inbox"],
+        "declared_difficulty": "easy",
+        "benchmark_id": str(UUID(int=2)),
+        "benchmark_name": "studio/tools",
+    }
+    assert {key: tasks["items"][0].get(key) for key in expected} == expected
     assert (
         tasks["facets"]
         == page["facets"]
@@ -215,6 +225,7 @@ async def test_filtered_drill_down(
             "domains": {"finance_accounting": 1},
             "capabilities": {"tool_api_use": 1},
             "difficulty": {"easy": 1},
+            "empirical_difficulty": {},
             "runtime": {"10.0": 1},
         }
     )
@@ -230,6 +241,59 @@ async def test_validate_search_page(client: httpx.AsyncClient, path: str) -> Non
 
 
 @pytest.mark.parametrize("path", _PATHS)
+async def test_empirical_audience_and_cursor(
+    app: FastAPI, client: httpx.AsyncClient, pair: SearchV2Holder, path: str
+) -> None:
+    """A shared pair must serve separate task bands, summaries and continuations."""
+    app.state.search_v2_holder = pair
+    app.state.sessionmaker = _sessions(
+        _PARENTS,
+        _ROWS,
+        _EDGES,
+        metrics={
+            "public": [_metric(_ROWS[0], "easy", 3), _metric(_PARENTS[0], "easy", 3)],
+            "signed_in": [
+                _metric(_ROWS[0], "hard", 7),
+                _metric(_ROWS[1], "medium", 8),
+                _metric(_PARENTS[0], "medium", 9),
+            ],
+        },
+    )
+    public = (await client.get(f"{path}?q=mail")).json()
+    assert public["facets"].get("empirical_difficulty") == {"easy": 1}
+    assert public["facets"]["runtime"] == {"3.0": 1}
+    assert public["items"][0]["empirical_metrics"]["mean_score"] == 0.8
+    assert public["items"][1]["empirical_metrics"] is None
+    params = f"{path}?q=mail&limit=1&empirical_difficulty=hard"
+    assert (await client.get(params)).json()["total"] == 0
+    first = await client.get(f"{params}&empirical_difficulty=medium", headers=_VIEWER)
+    page = first.json()
+    assert page["total"] == 2
+    assert page["facets"]["empirical_difficulty"] == {"hard": 1, "medium": 1}
+    assert page["facets"]["runtime"] == {"7.0": 1, "8.0": 1}
+    summary = page["items"][0]["empirical_metrics"]
+    assert summary["source"] == "internal_ge" and summary["model_count"] == 2
+    if path == "/search/benchmarks":
+        assert summary["difficulty_band"] == "medium"
+        assert summary["typical_runtime_sec"] == 9
+        assert summary["scored_task_count"] == summary["total_task_count"] == 1
+    else:
+        assert summary["difficulty_band"] == "hard"
+        assert summary["strongest_score"] == summary["weakest_score"] == 0.2
+    cursor = page["next_cursor"]
+    resume = f"{path}?q=mail&cursor={cursor}&empirical_difficulty=medium"
+    same = await client.get(
+        f"{resume}&empirical_difficulty=hard&empirical_difficulty=medium",
+        headers=_VIEWER,
+    )
+    assert same.status_code == 200
+    assert same.json()["next_cursor"] is None
+    changed = await client.get(f"{path}?q=mail&cursor={cursor}", headers=_VIEWER)
+    assert changed.status_code == 409
+    assert changed.json()["detail"]["code"] == "stale_cursor"
+
+
+@pytest.mark.parametrize("path", _PATHS)
 async def test_each_filter_limits_results(
     app: FastAPI, client: httpx.AsyncClient, pair: SearchV2Holder, path: str
 ) -> None:
@@ -241,9 +305,32 @@ async def test_each_filter_limits_results(
         "domain=other",
         "capability=other",
         "difficulty=hard",
+        "empirical_difficulty=hard",
         "min_runtime_sec=11",
         "max_runtime_sec=9",
     ):
         response = await client.get(f"{path}?q=mail&{query}")
         assert response.status_code == 200
         assert response.json()["total"] == 0
+
+
+async def test_task_display_across_publications(
+    app: FastAPI, client: httpx.AsyncClient, pair: SearchV2Holder
+) -> None:
+    """Honor a scoped parent and return one stable global label or no label."""
+    app.state.search_v2_holder = pair
+    app.state.sessionmaker = _sessions(_PARENTS, _ROWS, [(2, 0), (1, 0), (2, 1)])
+    first = (await client.get("/search/tasks?q=mail&limit=1")).json()
+    assert first["total"] == 2
+    hit = first["items"][0]
+    assert hit["task_id"] == str(UUID(int=10))
+    assert hit.get("benchmark_id") == str(UUID(int=1))
+    assert hit["benchmark_name"] == "studio/mail"
+    scoped = await client.get(f"/search/tasks?dataset_id={UUID(int=2)}")
+    assert [
+        (item["name"], item["benchmark_id"], item["benchmark_name"])
+        for item in scoped.json()["items"]
+    ] == [(f"sample-{i}", str(UUID(int=2)), "studio/tools") for i in (10, 11)]
+    other = (await client.get("/search/tasks?q=calendar")).json()["items"][0]
+    assert other["benchmark_id"] is None and other["benchmark_name"] is None
+    assert other["apps"] == ["events"] and other["declared_difficulty"] is None
