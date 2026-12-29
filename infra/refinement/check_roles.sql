@@ -44,7 +44,10 @@ BEGIN
   ),
   acl(object, items) AS (
     SELECT 'the database', coalesce(datacl, acldefault('d', datdba)) FROM pg_database WHERE datname = current_database()
-    UNION ALL SELECT 'schema ' || nspname, coalesce(nspacl, acldefault('n', nspowner)) FROM pg_namespace
+    -- In a new database Cloud SQL gives cloudsqlsuperuser by name what it has on public as the owner: this one entry.
+    UNION ALL SELECT 'schema ' || nspname, CASE WHEN google AND nspname = 'public'
+        THEN array_remove(nspacl, 'cloudsqlsuperuser=UC/pg_database_owner'::aclitem)
+        ELSE coalesce(nspacl, acldefault('n', nspowner)) END FROM pg_namespace
       WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'
     UNION ALL SELECT 'function ' || proname, coalesce(proacl, acldefault('f', proowner)) FROM pg_proc p
       WHERE pronamespace = to_regnamespace('t2s_shared')
@@ -69,8 +72,6 @@ BEGIN
     UNION ALL SELECT format('%s: %s to %s, by %s%s', object, privilege_type, e.name, g.name,
         CASE WHEN is_grantable THEN ', who may pass it on' END)
       FROM acl, aclexplode(items) x JOIN who e ON e.oid = x.grantee JOIN who g ON g.oid = x.grantor
-     -- In a new database Cloud SQL gives cloudsqlsuperuser by name what it has on public as the owner.
-     WHERE NOT (google AND object = 'schema public' AND x.grantee = to_regrole('cloudsqlsuperuser') AND NOT is_grantable)
     -- Everything of a person's, whatever its kind, belongs to that person, and only its owner has a right to it.
     -- Left out: everyone's right to a function or type (README.md), and the owner of parts Postgres itself makes.
     UNION ALL SELECT format('%s %s does not belong to %s', i.type, i.identity, person)
