@@ -343,7 +343,8 @@ the v1 index and word-set builder untouched.
   consults legacy columns only on unassigned axes, and `observed_runtime_seconds` from
   `task_run_times` keeps unknown runtimes as `None` separate from
   `declared_agent_timeout_sec`.
-- **Read-only snapshot loaders:** `current_benchmark_snapshot_query`,
+- **Read-only snapshot loaders:** `current_benchmark_snapshot_query` (omitting
+  `signed_in_scored_run_count` as `NULL` when `principal is None`),
   `current_membership_snapshot_query`, `task_snapshot_query`,
   `read_search_v2_snapshot` (pure caller-session read that pins membership reads to the
   loaded benchmark IDs and scopes `task_run_times` via `run_visibility.audience_keys(None)`

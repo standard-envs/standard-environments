@@ -366,25 +366,30 @@ def test_membership_edge_and_sql_retain_pinned_superseded_versions() -> None:
 
 def test_snapshot_sql_reuses_access_and_exact_metadata_digest_join() -> None:
     """Snapshot SQL binds exact metadata digest and respects viewer visibility."""
-    bench_sql = _compile_pg(current_benchmark_snapshot_query())
-    assert "source_published_at_kind" in bench_sql
-    assert "source_published_at_source" in bench_sql
-    assert "signed_in_scored_run_count" in bench_sql
-    assert "DISTINCT ON (canonical_dataset_publications.name)" in bench_sql
+    anon_bench_sql = _compile_pg(current_benchmark_snapshot_query(principal=None))
+    assert "source_published_at_kind" in anon_bench_sql
+    assert "source_published_at_source" in anon_bench_sql
+    assert "canonical_dataset_publications.public_scored_run_count" in anon_bench_sql
+    assert (
+        "canonical_dataset_publications.signed_in_scored_run_count"
+        not in anon_bench_sql
+    )
+    assert "DISTINCT ON (canonical_dataset_publications.name)" in anon_bench_sql
 
-    anon_sql = _compile_pg(task_snapshot_query(principal=None, include_community=False))
+    viewer = Principal(user_id="user-1", role=Role.CONTRIBUTOR)
+    signed_bench_sql = _compile_pg(current_benchmark_snapshot_query(principal=viewer))
+    assert (
+        "canonical_dataset_publications.signed_in_scored_run_count" in signed_bench_sql
+    )
+
+    anon_sql = _compile_pg(task_snapshot_query(principal=None))
     assert "tasks.visibility = 'benchmark'" in anon_sql
     assert "task_metadata_documents.digest = tasks.digest" in anon_sql
     assert "custom_benchmark_tasks" not in anon_sql
 
-    community_sql = _compile_pg(
-        task_snapshot_query(principal=None, include_community=True)
-    )
-    assert "custom_benchmark_tasks" in community_sql
-
-    viewer = Principal(user_id="user-1", role=Role.CONTRIBUTOR)
     viewer_sql = _compile_pg(task_snapshot_query(principal=viewer))
     assert "tasks.contributor_id = 'user-1'" in viewer_sql
+    assert "custom_benchmark_tasks" in viewer_sql
 
 
 def test_search_field_registry_enforces_invariants() -> None:
@@ -757,3 +762,21 @@ async def test_task_run_times_honors_explicit_run_keys() -> None:
     assert "'audience:signed_in'" not in compiled[0]
     assert "'bench:open'" not in compiled[0]
     assert "'audience:signed_in'" in compiled[1]
+
+
+def test_project_benchmark_doc_keeps_signed_in_count_none_for_anonymous_row() -> None:
+    """Anonymous benchmark rows preserve `signed_in_scored_run_count=None`."""
+    row = SimpleNamespace(
+        dataset_id=uuid4(),
+        name="acme/public-only",
+        org="acme",
+        description="Public suite.",
+        source_published_at=None,
+        source_published_at_kind=None,
+        source_published_at_source=None,
+        signed_in_scored_run_count=None,
+        public_scored_run_count=7,
+    )
+    doc = project_benchmark_doc(row)
+    assert doc.signed_in_scored_run_count is None
+    assert doc.public_scored_run_count == 7

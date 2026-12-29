@@ -540,7 +540,7 @@ class BenchmarkSearchDoc:
     source_published_at: datetime | None
     source_published_at_kind: SourcePublishedAtKind | None
     source_published_at_source: str | None
-    signed_in_scored_run_count: int
+    signed_in_scored_run_count: int | None
     visibility_scope: VisibilityScope
     public_scored_run_count: int = 0
 
@@ -796,6 +796,7 @@ def project_benchmark_doc(
         if published_at is not None
         else None
     )
+    raw_signed_in = getattr(publication, "signed_in_scored_run_count", None)
     return BenchmarkSearchDoc(
         dataset_id=publication.dataset_id,
         name=name,
@@ -806,8 +807,8 @@ def project_benchmark_doc(
         source_published_at=published_at,
         source_published_at_kind=published_kind,
         source_published_at_source=published_source,
-        signed_in_scored_run_count=int(
-            getattr(publication, "signed_in_scored_run_count", 0)
+        signed_in_scored_run_count=(
+            int(raw_signed_in) if raw_signed_in is not None else None
         ),
         public_scored_run_count=int(getattr(publication, "public_scored_run_count", 0)),
         visibility_scope=visibility_scope,
@@ -926,8 +927,15 @@ def _active_task_assignments() -> sa.Subquery:
     )
 
 
-def current_benchmark_snapshot_query() -> sa.Select[Any]:
+def current_benchmark_snapshot_query(
+    *, principal: Principal | None = None
+) -> sa.Select[Any]:
     """Read-only SQL query for current canonical benchmark projection rows."""
+    signed_in_count: Any = (
+        sa.cast(sa.null(), sa.BigInteger).label("signed_in_scored_run_count")
+        if principal is None
+        else Publication.signed_in_scored_run_count
+    )
     return (
         sa.select(
             Publication.dataset_id,
@@ -937,7 +945,7 @@ def current_benchmark_snapshot_query() -> sa.Select[Any]:
             Publication.source_published_at,
             Publication.source_published_at_kind,
             Publication.source_published_at_source,
-            Publication.signed_in_scored_run_count,
+            signed_in_count,
             Publication.public_scored_run_count,
         )
         .join(Dataset, Dataset.dataset_id == Publication.dataset_id)
@@ -973,19 +981,12 @@ def current_membership_snapshot_query(
     )
 
 
-def task_snapshot_query(
-    *, principal: Principal | None = None, include_community: bool = False
-) -> sa.Select[Any]:
+def task_snapshot_query(*, principal: Principal | None = None) -> sa.Select[Any]:
     """Read-only SQL query for visible task versions and matching metadata."""
     assignments = _active_task_assignments()
-    visibility_clause = (
-        sa.or_(visible_to(None), public_member())
-        if principal is None and include_community
-        else visible_to(principal)
-    )
     community_flag = (
         public_member().label("is_community_member")
-        if include_community or principal is not None
+        if principal is not None
         else sa.literal(False).label("is_community_member")
     )
     returned_fork_flag = (
@@ -1024,7 +1025,7 @@ def task_snapshot_query(
             ),
         )
         .outerjoin(assignments, assignments.c.task_id == Task.task_id)
-        .where(visibility_clause)
+        .where(visible_to(principal))
         .order_by(Task.task_id.asc())
     )
 
@@ -1052,18 +1053,13 @@ async def read_search_v2_snapshot(
     session: AsyncSession,
     *,
     principal: Principal | None = None,
-    include_community: bool = False,
     include_run_times: bool = True,
 ) -> SearchV2Snapshot:
     """Read benchmarks, tasks, memberships, and run times on a caller session."""
-    benchmark_rows = (await session.execute(current_benchmark_snapshot_query())).all()
-    task_rows = (
-        await session.execute(
-            task_snapshot_query(
-                principal=principal, include_community=include_community
-            )
-        )
+    benchmark_rows = (
+        await session.execute(current_benchmark_snapshot_query(principal=principal))
     ).all()
+    task_rows = (await session.execute(task_snapshot_query(principal=principal))).all()
     dataset_ids = [row.dataset_id for row in benchmark_rows]
     membership_rows = (
         (
@@ -1108,7 +1104,6 @@ async def load_search_v2_snapshot(
     sessionmaker: async_sessionmaker[AsyncSession],
     *,
     principal: Principal | None = None,
-    include_community: bool = False,
     include_run_times: bool = True,
 ) -> SearchV2Snapshot:
     """Open one fresh `REPEATABLE READ READ ONLY` transaction and read a snapshot."""
@@ -1119,6 +1114,5 @@ async def load_search_v2_snapshot(
         return await read_search_v2_snapshot(
             session,
             principal=principal,
-            include_community=include_community,
             include_run_times=include_run_times,
         )
