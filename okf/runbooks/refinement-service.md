@@ -81,6 +81,10 @@ the ID. Let queued decisions from before ID support finish first. Older clients
 can still send a name alone and cannot distinguish a same-name replacement.
 The map of a map-only eval needs a service with that route (STA-1442). With an older one, the eval's
 page reads "Could not load the map."
+Build eval on a MAC team's form needs a service that offers `map_workflow` and `build_eval`
+(STA-1889) and an app API that forwards `map_only: false` (STA-1896). Deploy the API no later than
+the web page: an API from before it drops the false, and the service refuses that start with
+`no_team_evals`. With an older service the form only maps.
 The owner's Eval library reads (`GET /refinement/eval-library` and
 `GET /refinement/eval-library/{task_id}`, STA-1871) also need a service that has the hosted Eval
 library routes (STA-1860). With an older service they fail rather than returning an empty library.

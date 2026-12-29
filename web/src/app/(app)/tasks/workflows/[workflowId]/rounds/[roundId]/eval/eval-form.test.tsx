@@ -586,6 +586,142 @@ it("shows and sends a team's map only what a map uses", async () => {
   expect(made.sent[0].use_refinement_rubric).toBe(true);
 });
 
+/** The form of a team as a service that also builds offers it: the build's builder is held to Codex. */
+function buildDoc() {
+  const doc = formDoc({ team: teamDoc() });
+  /** One role an action takes, as the service lists it. */
+  const takes = (name: string, choices: string[] | null = null, required = true) => ({ name, type: "agent", choices, required });
+  /** One action the service offers. */
+  const action = (id: string, label: string, input: object[]) => ({ id, label, enabled: true, why_not: null, input });
+  /** One number field with nothing typed. */
+  const number = (name: string, label: string) => ({ name, type: "number", label, help: "", choices: null, default: null });
+  doc.form.runs = [];
+  doc.form.fields.push(number("plan_timeout_minutes", "Plan limit"), number("solver_timeout_minutes", "Solver limit"));
+  (doc.form.actions as object[]).push(
+    action("map_workflow", "Map workflow", [takes("builder")]),
+    action("build_eval", "Build eval", [takes("builder", ["codex"]), takes("solver"), takes("judge"), takes("review", null, false)]),
+  );
+  return doc;
+}
+
+/** Open a team's form and pick the team, with the choice between a map and a build shown. */
+async function openTeam(doc = buildDoc()) {
+  const made = app(doc);
+  renderForm();
+  fireEvent.change(await screen.findByLabelText("Task type"), { target: { value: "mac" } });
+  return made;
+}
+
+/** The names of the roles the form shows. */
+const rolesShown = () => screen.getAllByRole("group", { name: /^(Builder|Solver|Judge|Review)$/ }).map((each) => each.getAttribute("aria-label"));
+
+it("maps a team unless Build eval is picked, and sends a build with every role and its gates", async () => {
+  const made = await openTeam();
+  expect(screen.getByRole("radio", { name: "Map the workflow" })).toBeChecked();
+  expect(rolesShown()).toEqual(["Builder"]);
+  expect(screen.queryByLabelText("Plan limit")).toBeNull();
+
+  fireEvent.click(screen.getByRole("radio", { name: "Build eval" }));
+  expect(screen.getByRole("radio", { name: "Build eval" })).toHaveAccessibleDescription(/no live team trial/);
+  // The engine drops a team's solver limit, so the form asks for none.
+  expect(screen.queryByLabelText("Solver limit")).toBeNull();
+  expect(screen.getByText(/^This map and build runs on a new machine/)).toBeVisible();
+  expect(within(part("Builder").getByLabelText("Harness")).getAllByRole("option").map((each) => each.textContent)).toEqual(["Codex"]);
+  fireEvent.change(part("Judge").getByLabelText("Harness"), { target: { value: "claude-code" } });
+  fireEvent.click(screen.getByLabelText("Solver: same as builder"));
+  expect(rolesShown()).toEqual(["Builder", "Solver", "Judge", "Review"]);
+  fireEvent.change(screen.getByLabelText("Plan limit"), { target: { value: "15" } });
+  fireEvent.click(screen.getByLabelText("Check"));
+  fireEvent.click(screen.getByRole("button", { name: "Build eval" }));
+
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  const [sent] = made.sent as { map_only: boolean; roles: Record<string, { cli: string }>; values: object }[];
+  expect(sent).toMatchObject({ map_only: false, folder: "plugins/shop" });
+  expect(sent.values).toEqual({ type: "mac", plan_timeout_minutes: 15, check: false });
+  expect(Object.entries(sent.roles).map(([name, agent]) => [name, agent.cli])).toEqual([
+    ["builder", "codex"], ["solver", "codex"], ["judge", "claude-code"], ["review", "claude-code"],
+  ]);
+});
+
+it("leaves the review out of a build whose check and analyze are off", async () => {
+  await openTeam();
+  fireEvent.click(screen.getByRole("radio", { name: "Build eval" }));
+  fireEvent.click(screen.getByLabelText("Check"));
+  fireEvent.click(screen.getByLabelText("Analyze"));
+  expect(rolesShown()).toEqual(["Builder", "Judge"]);
+});
+
+it.each([["only start", ["start"]], ["no map", ["start", "build_eval"]]])("only maps when the service offers %s, whatever was picked before", async (_, ids) => {
+  const doc = buildDoc();
+  doc.form.actions = doc.form.actions.filter((action) => ids.includes(action.id));
+  window.sessionStorage.setItem(`ge.eval-form.v1:${USER}:${WF}:${ROUND}`, JSON.stringify({ id: "fad00000-0000-4000-8000-000000000001", builds: true }));
+  const made = await openTeam(doc);
+  expect(screen.queryByRole("radio", { name: "Build eval" })).toBeNull();
+  expect(rolesShown()).toEqual(["Builder"]);
+  fireEvent.click(screen.getByRole("button", { name: "Map the workflow" }));
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0].map_only).toBe(true);
+});
+
+it("sends a build under its own id, which a map without an answer does not take", async () => {
+  const made = await openTeam();
+  made.answers = [{ status: 503, body: {} }];
+  const press = async (name: string, count: number) => {
+    fireEvent.click(screen.getByRole("button", { name }));
+    await waitFor(() => expect(made.sent).toHaveLength(count));
+  };
+  await press("Map the workflow", 1);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Press Map the workflow again");
+  fireEvent.click(screen.getByRole("radio", { name: "Build eval" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.change(part("Judge").getByLabelText("Harness"), { target: { value: "claude-code" } });
+  await press("Build eval", 2);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Press Build eval again");
+  // The tab opened again presses the same build.
+  cleanup();
+  renderForm();
+  await press((await screen.findByRole("button", { name: "Build eval" })).textContent!, 3);
+  fireEvent.click(await screen.findByRole("radio", { name: "Map the workflow" }));
+  await press("Map the workflow", 4);
+  const [map, build, buildAgain, mapAgain] = made.sent.map((each) => each.id);
+  expect(build).not.toBe(map);
+  expect([buildAgain, mapAgain]).toEqual([build, map]);
+});
+
+it("renews only the build's id once a build is accepted", async () => {
+  const slot = `ge.eval-form.v1:${USER}:${WF}:${ROUND}`;
+  const made = await openTeam();
+  fireEvent.click(screen.getByRole("radio", { name: "Build eval" }));
+  fireEvent.change(part("Judge").getByLabelText("Harness"), { target: { value: "claude-code" } });
+  const before = JSON.parse(window.sessionStorage.getItem(slot)!) as { id: string; buildId: string };
+  fireEvent.click(screen.getByRole("button", { name: "Build eval" }));
+  await waitFor(() => expect(push).toHaveBeenCalled());
+  const after = JSON.parse(window.sessionStorage.getItem(slot)!) as { id: string; buildId: string };
+  expect(made.sent[0].id).toBe(before.buildId);
+  expect(after.id).toBe(before.id);
+  expect(after.buildId).not.toBe(before.buildId);
+});
+
+it("gives a map its Claude builder back after a build held to Codex, until Start over", async () => {
+  await openTeam();
+  /** The builder's CLI as the form shows it. */
+  const harness = () => part("Builder").getByLabelText("Harness");
+  fireEvent.change(harness(), { target: { value: "claude-code" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Build eval" }));
+  expect(harness()).toHaveValue("codex");
+  // The build's own pick is kept apart from the map's.
+  fireEvent.change(part("Builder").getByLabelText("Effort"), { target: { value: "low" } });
+  fireEvent.click(screen.getByRole("radio", { name: "Map the workflow" }));
+  expect(harness()).toHaveValue("claude-code");
+  fireEvent.click(screen.getByRole("radio", { name: "Build eval" }));
+  expect(part("Builder").getByLabelText("Effort")).toHaveValue("low");
+
+  fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+  fireEvent.change(screen.getByLabelText("Task type"), { target: { value: "mac" } });
+  expect(screen.getByRole("radio", { name: "Map the workflow" })).toBeChecked();
+  expect(harness()).toHaveValue("codex");
+});
+
 it("asks before a link takes a person away from typed text", async () => {
   app();
   const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);

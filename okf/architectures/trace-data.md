@@ -1476,8 +1476,16 @@ so pressing again after a lost answer starts no second eval. A role's `credentia
 the app, kept under that id (ADR-0092); the service gets the rest. The page reads the form again
 on `refinement:<id>:<round>` and the person's `refinement_evals`, and keeps what was changed on
 it in the tab's storage until Start over or the tab closes. Where the service's form has a team,
-the type "MAC team" shows its members and asks for the builder alone, and the start sends
-`map_only` with the team's folder: the eval maps the workflow. Start waits for a team time limit
+the type "MAC team" shows its members, and every start of a team sends the team's folder and an
+explicit `map_only` (STA-1896). While the form's `actions` hold both `map_workflow` and `build_eval`,
+the page asks which one, on Map the workflow at first. A map sends `map_only: true` and the builder
+alone. Build eval sends `map_only: false` and the roles in that action's `input`, review only
+while check or analyze is on, and lists for a role only the CLIs in its `choices` when they are not
+null. It shows every field a MAC team has but `solver_timeout_minutes`, which the engine ignores for
+a team. Without both actions the page only maps, whatever `team.map_only` says, and never sends a build. The two
+choices have separate form ids in the tab, since the service answers a second start of one id with
+the first eval. The app forwards `map_only` when it is true or false and sends none when it is left
+out or null. The page never sends `team_smoke`. Start waits for a team time limit
 only when the round learned from one run and that run has `needs_time_limit`. Where the form has
 a `team.reason`, the page shows that sentence and nothing else of a team.
 

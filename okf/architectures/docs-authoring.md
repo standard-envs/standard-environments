@@ -411,7 +411,9 @@ find best-effort hosted recovery branches (`trace-to-skill/recover-<Plan ID>-`) 
 round's Plan ID from `Round details & index`, noting they stay in the linked repository without auto-merging and are
 separate from the final pull request. Its eval paragraph
 (`tasks-agent-traces-plan-page-eval-p`, STA-1399) covers the card's Make an eval, what the eval form
-asks, what each role starts on, when Start eval stays off and what an eval costs.
+asks, what each role starts on, when Start eval stays off and what an eval costs. STA-1896 adds a MAC
+team's choice between Map the workflow and Build eval: what each asks for and shows, and that the form
+only maps where Build eval is not offered.
 Its subsection "The master plan" (`tasks-agent-traces-master`, STA-1402, updated in STA-1725 and STA-1753) shows only
 where the refinement service is turned on. It covers Group, Group after review and
 Separate, the unified Master & rounds card's one-line group summary (including missing lanes when a master
