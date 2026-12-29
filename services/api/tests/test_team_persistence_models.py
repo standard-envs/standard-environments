@@ -715,6 +715,26 @@ def test_the_labels_migration_matches_the_orm_and_validates_without_locking(
                 ("check", table, ck),
             ]
         )
+    expected_upgrade.extend(
+        [
+            (
+                "sql",
+                "DROP TRIGGER IF EXISTS score_refresh_update ON trial_team_members",
+            ),
+            (
+                "sql",
+                module._CREATE_SCORE_TRIGGER(
+                    "trial_team_members",
+                    "UPDATE",
+                    module._UPDATE_ROWS,
+                    module._TRIAL_JOB,
+                    module._NEW_SCORE_COLUMNS,
+                ),
+            ),
+            ("sql", "DROP TRIGGER IF EXISTS live_change_update ON trial_team_members"),
+            ("sql", module._live_update_trigger(module._NEW_LIVE_COLUMNS)),
+        ]
+    )
     expected_upgrade.append(("commit", None))
     for table in models:
         ck = f"ck_{table}_labels_is_object"
@@ -726,7 +746,20 @@ def test_the_labels_migration_matches_the_orm_and_validates_without_locking(
     steps.clear()
     module.downgrade()
     expected_downgrade: list[tuple[Any, ...]] = [
-        ("sql", "SET LOCAL lock_timeout = '2s'")
+        ("sql", "SET LOCAL lock_timeout = '2s'"),
+        ("sql", "DROP TRIGGER IF EXISTS live_change_update ON trial_team_members"),
+        ("sql", module._live_update_trigger(module._OLD_LIVE_COLUMNS)),
+        ("sql", "DROP TRIGGER IF EXISTS score_refresh_update ON trial_team_members"),
+        (
+            "sql",
+            module._CREATE_SCORE_TRIGGER(
+                "trial_team_members",
+                "UPDATE",
+                module._UPDATE_ROWS,
+                module._TRIAL_JOB,
+                module._OLD_SCORE_COLUMNS,
+            ),
+        ),
     ]
     for table in reversed(tuple(models)):
         expected_downgrade.extend(

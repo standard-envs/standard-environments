@@ -15,6 +15,7 @@ from test_private_family_trigger_registry import (
 from ge_api.db.tables import TrialTeamMember
 
 _MIGRATION = VERSIONS_DIR / "20261229_trial_team_member_triggers.py"
+_LABELS_MIGRATION = VERSIONS_DIR / "20261229_team_member_labels.py"
 _KEY = {"trial_id", "seat_name"}
 #: A read of the trial returns them; no board may hold them.
 _PAGE_ONLY = {"startup_error", "trajectory_path", "trace_digest"}
@@ -25,9 +26,9 @@ def _columns() -> set[str]:
     return set(TrialTeamMember.__table__.columns.keys())
 
 
-def _statements(step: str) -> list[str]:
+def _statements(step: str, path: object = _MIGRATION) -> list[str]:
     """The SQL the migration's *step* sends, one space between words."""
-    module = _load_module(_MIGRATION)
+    module = _load_module(path)
     op = MagicMock()
     with patch.object(module, "op", op):
         getattr(module, step)()
@@ -47,7 +48,9 @@ def test_trial_team_member_triggers_cover_all_analytics_columns() -> None:
     assert triggers[("trial_team_members", "UPDATE")]["columns"] == (
         _columns() - _PAGE_ONLY
     )
-    update = _one(_statements("upgrade"), "CREATE TRIGGER live_change_update ")
+    update = _one(
+        _statements("upgrade", _LABELS_MIGRATION), "CREATE TRIGGER live_change_update "
+    )
     guard = re.search(r"WHEN \(\((.+)\) IS DISTINCT FROM \((.+)\)\) EXECUTE", update)
     assert guard is not None, update
     old, new = (side.split(", ") for side in guard.groups())

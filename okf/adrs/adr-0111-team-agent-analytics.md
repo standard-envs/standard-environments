@@ -8,6 +8,7 @@ status: stable
 timestamp: "2026-12-29"
 sources:
   - "services/api/migrations/versions/20261229_trial_team_member_triggers.py"
+  - "services/api/migrations/versions/20261229_team_member_labels.py"
   - "services/api/tests/test_trial_team_member_triggers.py"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
@@ -35,9 +36,9 @@ built yet; each pull request that builds one updates this list.
 
 | Decision | Issue | State on 2026-12-29 |
 |---|---|---|
-| 1. Seat writes mark boards | [STA-1838](https://linear.app/standard-environments/issue/STA-1838) | built here |
+| 1. Seat writes mark boards | [STA-1838](https://linear.app/standard-environments/issue/STA-1838) | built |
 | 2. Lineup identity | [STA-1837](https://linear.app/standard-environments/issue/STA-1837) | agreed |
-| 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | agreed |
+| 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
 | 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | agreed |
 | 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | agreed |
 | 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | agreed |
