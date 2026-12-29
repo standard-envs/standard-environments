@@ -40,3 +40,10 @@
   status: pass
   method: "Read all six edited OKF sections against docs_public.json, web/src/lib/public-docs.ts, web/src/lib/docs-block-types.ts, web/src/app/docs/{layout,page,[slug]/page}.tsx, web/src/lib/docs-editor-return.ts, web/src/components/docs/docs-feedback.tsx, images/web/Dockerfile, scripts/build_hosted_image.py, and web/next.config.ts; unedited sections of existing notes were not re-verified."
   details: "STA-1805: Serve 30 opt-in guides publicly at /docs and /docs/<slug> from checked-in files via docs_public.json and public-docs.ts, keeping (app)/docs/[slug]/edit and /api/ge authenticated."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "agy/sta-1805-public-ssr-docs"
+  at: "2026-12-29T00:35:15.828005Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read lines 1-642 of okf/runbooks/isolated-worktree-dev-stack.md for next.config.ts references (lines 4, 83, 183) against our web/next.config.ts diff (outputFileTracingIncludes/Excludes only); local worktree dev stack commands were not re-executed."
+  details: "Attestation only (STA-1805): web/next.config.ts added outputFileTracingIncludes and outputFileTracingExcludes for /docs and /docs/[slug]; auth mode embedding, Zero aliases, and /__ge_api rewrites described in this runbook did not change."
