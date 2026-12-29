@@ -32,6 +32,7 @@ def test_bundles_and_backfill_agree_on_team_and_multistep_tags() -> None:
 
 
 def _bundle(tmp_path, name: str, toml: str):
+    """A task folder holding the given task.toml."""
     root = tmp_path / name
     (root / "team/launcher").mkdir(parents=True)
     (root / "task.toml").write_text(toml)
