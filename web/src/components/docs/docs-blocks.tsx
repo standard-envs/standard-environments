@@ -252,7 +252,7 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
 }
 
 /** Read-only rendering shared by published pages, previews, and revision history. */
-export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "", revealBlockId }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string; revealBlockId?: string }) {
+export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "", revealBlockId, renderAfterTable }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string; revealBlockId?: string; renderAfterTable?: (blockId: string) => ReactNode }) {
   const context: BlockContext = { onBlockClick, selectedBlockId, idPrefix, revealBlockId };
   const rendered: ReactNode[] = [];
   let index = 0;
@@ -275,6 +275,15 @@ export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "
       const group: DocsBlock[] = [];
       for (; index < blocks.length && isCodeWindow(blocks[index]!); index++) group.push(blocks[index]!);
       rendered.push(<DocsCodeTabs key={`tabs-${block.id}`} items={group.map(/** Label each sample for its tab. */ (item) => ({ id: item.id, label: docsCodeLabel(codeSource(item), item.props?.language) }))} revealBlockId={revealBlockId} renderPanel={/** Draw one sample with the shared tab strip when it is showing. */ (id, tabs) => <Block block={group.find(/** Find this panel's block. */ (item) => item.id === id)!} context={context} placement={{ codeHeader: tabs }} />} />);
+    } else if (block.type === "table" && block.content && !Array.isArray(block.content) && renderAfterTable) {
+      const after = renderAfterTable(block.id);
+      rendered.push(
+        <Fragment key={block.id}>
+          <Block block={block} context={context} />
+          {after !== null && after !== undefined && after !== false ? after : null}
+        </Fragment>,
+      );
+      index++;
     } else {
       rendered.push(<Block key={block.id} block={block} context={context} />);
       index++;

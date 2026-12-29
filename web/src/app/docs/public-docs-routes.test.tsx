@@ -157,6 +157,7 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
       "src/app/docs/[slug]/page.tsx",
       "src/components/docs/public-docs-block-scroll.tsx",
       "src/components/docs/docs-blocks.tsx",
+      "src/components/docs/docs-table-extension.tsx",
       "src/lib/public-docs.ts",
       "src/lib/docs-block-types.ts",
     ];
@@ -178,6 +179,24 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
       for (const specifier of forbidden) {
         expect(source, `${rel} must not import ${specifier}`).not.toContain(specifier);
       }
+      if (rel !== "src/components/docs/docs-table-extension.tsx") {
+        expect(source, `${rel} must not import docs-table-extension`).not.toContain("docs-table-extension");
+      }
     }
+  });
+
+  it("renders public Billing link and static Sandboxes Sizes table without fetching", /** Verify public SSR cross-link and zero runtime requests. */ async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(/** Fail if public SSR issues any fetch. */ () => {
+      throw new Error("unexpected fetch during public docs SSR");
+    });
+    const billingHtml = renderToStaticMarkup(await PublicGuidePage({ params: Promise.resolve({ slug: "billing" }) }));
+    expect(billingHtml).toContain('href="/docs/sandboxes?docsBlock=sandboxes-sizes-table"');
+    const sandboxesHtml = renderToStaticMarkup(await PublicGuidePage({ params: Promise.resolve({ slug: "sandboxes" }) }));
+    expect(sandboxesHtml).toContain('id="sandboxes-sizes-table"');
+    for (const size of ["micro", "small", "medium", "large", "xl"]) {
+      expect(sandboxesHtml).toContain(size);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 });

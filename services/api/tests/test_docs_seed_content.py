@@ -2423,6 +2423,23 @@ def test_billing_guide_is_a_customer_faq_without_internal_rates():
     )
 
 
+def test_billing_links_to_sandboxes_sizes_table():
+    """Billing links its sandboxes section to the stable Sizes table anchor."""
+    guides = {g["slug"]: g for g in load_seed_guides()}
+    billing = guides["billing"]
+    sandboxes = guides["sandboxes"]
+    billing_p = next(b for b in billing["blocks"] if b["id"] == "billing-sandboxes-p")
+    hrefs = [
+        item["href"] for item in billing_p["content"] if item.get("type") == "link"
+    ]
+    assert "/docs/sandboxes?docsBlock=sandboxes-sizes-table" in hrefs
+    assert "okf/adrs/adr-0122-in-app-docs-table-extensions.md" in billing["source_refs"]
+    sizes_table = next(
+        b for b in sandboxes["blocks"] if b["id"] == "sandboxes-sizes-table"
+    )
+    assert sizes_table["type"] == "table"
+
+
 def test_billing_guide_is_registered_as_the_thirtieth_non_admin_core_guide():
     """The core manifest registers billing as the thirtieth non-admin guide."""
     paths = json.loads(

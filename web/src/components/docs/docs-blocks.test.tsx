@@ -434,3 +434,74 @@ it("queues a link-only image behind active previews before revealing it", /** Ke
   fireEvent.load(screen.getByAltText("Image a"));
   await waitFor(/** Reveal only after a slot is released. */ () => expect(screen.getByAltText("Image c")).toBeInTheDocument());
 });
+
+describe("renderAfterTable extension slot", /** Verify optional sibling rendering after top-level tables only. */ () => {
+  const tableContent = { type: "tableContent" as const, headerRows: 1, rows: [{ cells: [[{ type: "text", text: "Size" }]] }] };
+
+  it("renders a sibling after top-level tables only, keeping anchor, order, and discussion intact", /** Confirm nested and non-table blocks do not invoke the slot. */ () => {
+    const renderAfterTable = vi.fn(/** Render a marker node for each top-level table. */ (blockId: string) => <div data-testid={`ext-${blockId}`}>{blockId}</div>);
+    const onBlockClick = vi.fn();
+    const { container } = render(
+      <DocsBlocks
+        blocks={[
+          { id: "intro", type: "paragraph", content: [{ type: "text", text: "Intro" }] },
+          { id: "top-table", type: "table", content: tableContent },
+          { id: "after", type: "paragraph", content: [{ type: "text", text: "After" }] },
+          { id: "parent", type: "paragraph", content: [{ type: "text", text: "Parent" }], children: [{ id: "nested-table", type: "table", content: tableContent }] },
+        ]}
+        onBlockClick={onBlockClick}
+        renderAfterTable={renderAfterTable}
+      />,
+    );
+    expect(renderAfterTable.mock.calls).toEqual([["top-table"]]);
+    const tableBlock = container.querySelector<HTMLElement>('[data-doc-block-id="top-table"]')!;
+    const ext = screen.getByTestId("ext-top-table");
+    const afterBlock = container.querySelector<HTMLElement>('[data-doc-block-id="after"]')!;
+    expect(tableBlock.nextElementSibling).toBe(ext);
+    expect(ext.nextElementSibling).toBe(afterBlock);
+    expect(within(tableBlock).getByRole("columnheader", { name: "Size" })).toBeInTheDocument();
+    expect(screen.queryByTestId("ext-nested-table")).not.toBeInTheDocument();
+    fireEvent.click(within(tableBlock).getByRole("button", { name: "Discuss this table block" }));
+    expect(onBlockClick).toHaveBeenCalledWith("top-table");
+  });
+
+  it("adds no extra sibling when omitted or returning empty values", /** Keep ordinary table DOM unchanged without an extension. */ () => {
+    const blocks: DocsBlock[] = [
+      { id: "top-table", type: "table", content: tableContent },
+      { id: "after", type: "paragraph", content: [{ type: "text", text: "After" }] },
+    ];
+    const base = render(<DocsBlocks blocks={blocks} />);
+    const tableBlock = base.container.querySelector<HTMLElement>('[data-doc-block-id="top-table"]')!;
+    const afterBlock = base.container.querySelector<HTMLElement>('[data-doc-block-id="after"]')!;
+    expect(tableBlock.nextElementSibling).toBe(afterBlock);
+    base.unmount();
+
+    for (const empty of [null, undefined, false]) {
+      const view = render(<DocsBlocks blocks={blocks} renderAfterTable={/** Return an empty extension value. */ () => empty} />);
+      expect(view.container.querySelector<HTMLElement>('[data-doc-block-id="top-table"]')!.nextElementSibling).toBe(
+        view.container.querySelector<HTMLElement>('[data-doc-block-id="after"]'),
+      );
+      view.unmount();
+    }
+  });
+
+  it("avoids React sibling key collisions when a block ID uses the after- prefix", /** Confirm table and extension stay keyed by the raw table ID. */ () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(/** Capture React duplicate-key warnings. */ () => {});
+    const { container } = render(
+      <DocsBlocks
+        blocks={[
+          { id: "foo", type: "table", content: tableContent },
+          { id: "after-foo", type: "paragraph", content: [{ type: "text", text: "Later block" }] },
+        ]}
+        renderAfterTable={/** Render a marker node beneath table foo. */ (blockId: string) => <div data-testid={`ext-${blockId}`}>{blockId}</div>}
+      />,
+    );
+    const keyErrors = errorSpy.mock.calls.filter(/** Detect React duplicate sibling key errors. */ (args) => args.some((arg) => String(arg).includes("same key")));
+    expect(keyErrors).toEqual([]);
+    const tableBlock = container.querySelector<HTMLElement>('[data-doc-block-id="foo"]')!;
+    const ext = screen.getByTestId("ext-foo");
+    const later = container.querySelector<HTMLElement>('[data-doc-block-id="after-foo"]')!;
+    expect(tableBlock.nextElementSibling).toBe(ext);
+    expect(ext.nextElementSibling).toBe(later);
+  });
+});

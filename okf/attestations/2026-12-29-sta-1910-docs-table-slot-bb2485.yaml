@@ -1,0 +1,21 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/sta-1910-docs-table-slot"
+  at: "2026-12-29T19:04:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read docs-rendering.md lines 1-25 and 65-95 (and updated lines 78-95) against docs-table-extension.tsx (1-11), docs-blocks.tsx (235-293), docs-reader.tsx (15-28, 395-416), public-docs-routes.test.tsx (150-202), and rg check of DocsBlocks callers in web/src/app/docs/, docs-editor-visual.tsx, and docs-feedback.tsx. The rest of docs-rendering.md was not re-read."
+  details: "Document Fragment key={block.id} wrapping for top-level table extensions, renderAfterTable callback scope, and covers entry for docs-table-extension.tsx."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1910-docs-table-slot"
+  at: "2026-12-29T18:06:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read docs-authoring.md lines 90-105 against billing.json (lines 1-32) and test_docs_seed_content.py (lines 2395-2430). The rest of docs-authoring.md was not re-read."
+  details: "Document the Billing guide link to /docs/sandboxes?docsBlock=sandboxes-sizes-table."
+- note: "okf/adrs/adr-0122-in-app-docs-table-extensions.md"
+  by: "antigravity/sta-1910-docs-table-slot"
+  at: "2026-12-29T19:04:00Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0122 lines 1-74 before edit and re-read updated lines 40-56 after edit against docs-table-extension.tsx (1-11), docs-blocks.tsx (235-293), docs-reader.tsx (15-28, 395-416), billing.json (1-32), public-docs-routes.test.tsx (150-202), test_docs_seed_content.py (2395-2430), and rg check of DocsBlocks callers in web/src/app/docs/, docs-editor-visual.tsx, and docs-feedback.tsx."
+  details: "Add verification record for ADR-0122 including Fragment key={block.id} update."

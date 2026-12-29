@@ -10,6 +10,9 @@ vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIde
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: state.currentSlug, blockId: state.blockId, select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: state.showInApp }) }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), updateDocsFromRepo: state.updateFromRepo, fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
+vi.mock("./docs-table-extension", /** Expose extension props passed by the signed-in reader. */ () => ({
+  DocsTableExtension: /** Render the received guide slug and block ID as a marker. */ ({ slug, blockId }: { slug: string; blockId: string }) => <div data-testid="table-ext" data-slug={slug} data-block-id={blockId} />,
+}));
 const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision", published_revision_id: "revision", targets: [], updated_at: "2026-11-05T12:00:00Z" };
 /** Mount the reader with retry-free cached queries. */
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
@@ -520,4 +523,28 @@ it("cancels a deferred cross-guide reveal when history leaves the destination be
   }));
   await screen.findByRole("heading", { name: "Connect with the se relay" });
   expect(state.showInApp).not.toHaveBeenCalled();
+});
+
+it("mounts DocsTableExtension beneath top-level tables in the signed-in reader", /** Confirm reader passes slug and blockId while keeping table anchor and discussion. */ async () => {
+  const sandboxesSummary = { ...summary, id: "sb", slug: "sandboxes", title: "Agent Control Plane" };
+  state.currentSlug = "sandboxes";
+  state.pages.mockResolvedValue({ items: [sandboxesSummary], total: 1 });
+  state.page.mockResolvedValue({
+    ...sandboxesSummary,
+    blocks: [
+      { id: "sandboxes-sizes", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Sizes" }] },
+      { id: "sandboxes-sizes-table", type: "table", content: { type: "tableContent", headerRows: 1, rows: [{ cells: [[{ type: "text", text: "Size" }]] }] } },
+      { id: "sandboxes-disk-p", type: "paragraph", content: [{ type: "text", text: "Disk note" }] },
+    ],
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = render(<QueryClientProvider client={client}><DocsReader slug="sandboxes" /></QueryClientProvider>);
+  const ext = await screen.findByTestId("table-ext");
+  expect(ext).toHaveAttribute("data-slug", "sandboxes");
+  expect(ext).toHaveAttribute("data-block-id", "sandboxes-sizes-table");
+  const tableBlock = container.querySelector<HTMLElement>('[data-doc-block-id="sandboxes-sizes-table"]')!;
+  const diskNote = container.querySelector<HTMLElement>('[data-doc-block-id="sandboxes-disk-p"]')!;
+  expect(tableBlock.nextElementSibling).toBe(ext);
+  expect(ext.nextElementSibling).toBe(diskNote);
+  expect(tableBlock.querySelector('button[aria-label="Discuss this table block"]')).not.toBeNull();
 });
