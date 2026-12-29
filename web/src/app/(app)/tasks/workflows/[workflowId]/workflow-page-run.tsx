@@ -106,13 +106,14 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
       </details>
       {unsent ? (
         <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
-          End report missing
+          {owned ? null : "End report missing"}
           {owned ? (
             <EndRun
               workflowId={run.workflow_id}
               lane={run.lane}
               name={run.name}
               variant="report"
+              unsent={unsent}
               disabled={disabled}
               onEnded={() => void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, run.workflow_id) })}
             />

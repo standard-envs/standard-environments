@@ -246,12 +246,15 @@ export function EndRun({
   onEnded,
   disabled = false,
   variant = "end",
+  unsent = false,
 }: {
   workflowId: string;
   lane: string;
   name: string;
   onEnded?: () => void;
   disabled?: boolean;
+  /** The records still have no end report for this run. */
+  unsent?: boolean;
   /** "end" closes an open run; "report" sends the end report for one that already ended. */
   variant?: "end" | "report";
 }) {
@@ -259,6 +262,12 @@ export function EndRun({
   const label = report ? "Send end report" : "End run";
   const [confirming, setConfirming] = useState(false);
   const [sent, setSent] = useState(false);
+  // The records are read again after a send. One that still has no report brings the button back.
+  const [seen, setSeen] = useState(unsent);
+  if (unsent !== seen) {
+    setSeen(unsent);
+    setSent(false);
+  }
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -279,7 +288,7 @@ export function EndRun({
     }
   }
 
-  if (sent) return <span className="ml-auto text-[11px] text-ok">End report sent</span>;
+  if (sent) return <span className="text-[11px] text-ok">End report sent</span>;
   if (!confirming) {
     return (
       <button
