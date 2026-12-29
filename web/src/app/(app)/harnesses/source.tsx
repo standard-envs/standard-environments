@@ -20,6 +20,7 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadStarting } from "@/lib/zero-connection";
 import { queryView, useMarkContent } from "@/lib/page-reads";
+import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { safeHttpsUrl, selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import { SourceIntegration } from "./source-integration";
 
@@ -173,6 +174,9 @@ export function HarnessSource({
   // A pending catalog leaves the default undecided even if the query already has a cached tree.
   const displayedView = privateVersion || !catalog.isPending ? view : chosen;
   const displayedTree = displayedView && tree.data;
+  const [downloadError, setDownloadError] = useScopedDownloadError(
+    `${privateVersion}:${name}:${view}:${displayedTree?.revision ?? ""}`,
+  );
   const installedSource = displayedTree?.kind === "harbor" || displayedTree?.kind === "ge";
   const repository = displayedTree?.repository.startsWith("https://github.com/")
     ? displayedTree.repository
@@ -216,24 +220,28 @@ export function HarnessSource({
           </div>
           <div className="flex flex-wrap gap-3 text-sm">
             {privateVersion && (
-              <a
+              <PaidDownloadLink
                 className="text-accent"
                 href={privateHarnessUrl(name, "archive")}
+                fallbackFilename={`harness-${name}.tar.gz`}
+                onError={setDownloadError}
               >
                 Download version
-              </a>
+              </PaidDownloadLink>
             )}
             {!privateVersion && displayedTree && (
-              <a
+              <PaidDownloadLink
                 className="rounded border border-border px-3 py-1 text-accent"
                 href={harnessArchiveUrl(name, view, displayedTree)}
+                fallbackFilename={`${name}-${view}.tar.gz`}
+                onError={setDownloadError}
               >
                 {view === "adapter"
                   ? "Download adapter source"
                   : installedSource
                     ? "Download installed source"
                     : "Download harness source"}
-              </a>
+              </PaidDownloadLink>
             )}
             {repository && (
               <>
@@ -314,6 +322,7 @@ export function HarnessSource({
             )}
           </p>
         )}
+        {downloadError && <p role="alert" className="text-sm text-err">{downloadError}</p>}
         {copyError && <p role="alert" className="text-sm text-warn">{copyError}</p>}
         {version.error && <p role="alert">{version.error.message}</p>}
         {displayedView && tree.error && (

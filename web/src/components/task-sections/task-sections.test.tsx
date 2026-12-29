@@ -261,6 +261,37 @@ describe("TaskEnvironment", () => {
     expect(screen.getByText("Not stored")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Download task bundle" })).toBeNull();
   });
+
+  it("shows the HTTP 402 remedy below the bundle strip instead of navigating away", async () => {
+    const remedy =
+      "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: remedy }), {
+            status: 402,
+            headers: { "content-type": "application/json" },
+          }),
+      ),
+    );
+    show(<TaskEnvironment task={task()} />);
+
+    await userEvent.click(screen.getByRole("link", { name: "Download task bundle" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(remedy);
+    vi.unstubAllGlobals();
+  });
+
+  it("clears a bundle refusal when the page shows another task", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail: "Ask an owner to add credit" }, { status: 402 })));
+    const view = render(<TaskEnvironment task={task()} />);
+    await userEvent.click(screen.getByRole("link", { name: "Download task bundle" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Ask an owner to add credit");
+
+    view.rerender(<TaskEnvironment task={task({ id: "another-task" })} />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("TaskFiles", () => {

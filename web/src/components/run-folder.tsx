@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { ApiRequestError } from "@/data/client";
 import type { Transcript } from "@/contracts";
 import {
   fetchRunFolderDownload,
@@ -146,6 +147,7 @@ export function Download({
   fetchFile: () => Promise<{ readonly filename: string; readonly blob: Blob }>;
 }) {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
+  const [error, setError] = useState<string | null>(null);
   return (
     <>
       <Button
@@ -154,13 +156,19 @@ export function Download({
         disabled={state === "busy"}
         onClick={async () => {
           setState("busy");
+          setError(null);
           try {
             const file = await fetchFile();
             saveBlob(file.filename, file.blob);
             setState("idle");
-          } catch {
+          } catch (cause) {
             // Review (2026-11-18), shown invalid: CLAUDE.md has no "log errors" rule, and
             // the alert beside the button reports the failure.
+            setError(
+              cause instanceof ApiRequestError && cause.status === 402
+                ? cause.message
+                : null,
+            );
             setState("failed");
           }
         }}
@@ -169,7 +177,7 @@ export function Download({
       </Button>
       {state === "failed" ? (
         <span role="alert" className="text-xs text-err">
-          Download failed
+          {error ?? "Download failed"}
         </span>
       ) : null}
     </>

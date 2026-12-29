@@ -879,7 +879,7 @@ asked once, for the records of the page's events. An event it has no record of h
 Two routes press a button (STA-1393): `POST /refinement/workflows/{id}/switch` with a lane
 and `on`, and `POST /refinement/workflows/{id}/settings/{name}` with a value and, for a
 lane's own, the lane. Only a signed-in owner may: an API key, a workflow's own included,
-answers 403, and anyone else 404. A 409 or 422 of the service answers with its sentence, or
+answers 403, and anyone else 404. A 402, 409 or 422 of the service answers with its sentence, or
 one of the app's own where that holds a path, a stack trace or nothing; anything else but
 a 200 answers 503; where no claim could be made to call with, a press's 503 says that nothing
 was sent. After the call the app tells the open pages: `refinement:<id>` and one

@@ -8,6 +8,7 @@ export interface SourceTree {
 }
 import type { ManifestEntry } from "@/data/dataset-client";
 import { FileTree } from "@/components/file-tree";
+import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { SourceCode } from "@/components/source-code";
 
 const PAGE_SIZE = 500;
@@ -175,6 +176,8 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
   copied: boolean;
   onCopy: (value: string) => Promise<void>;
 }) {
+  const [downloadError, setDownloadError] = useScopedDownloadError(rawUrl);
+  const fallbackFilename = path?.split("/").at(-1) || "source";
   return (
     <div className="grid overflow-hidden rounded-lg border border-border lg:grid-cols-[300px_minmax(0,1fr)]">
       <SourcePaths tree={tree} path={path} onSelect={onSelect} />
@@ -183,8 +186,18 @@ export function SourceBrowser({ tree, path, details, onSelect, content, loading,
           <span className="mr-auto break-all font-mono">{path}</span>
           {details}
           {content !== undefined && <button type="button" onClick={/** Copy the full source text. */ () => void onCopy(content)} className={actionButtonClass}>{copied ? "Copied" : "Copy"}</button>}
-          {rawUrl ? <a href={rawUrl} className={actionButtonClass}>Raw / download</a> : onDownload ? <button type="button" onClick={onDownload} className={actionButtonClass}>Raw / download</button> : null}
+          {rawUrl ? (
+            <PaidDownloadLink
+              href={rawUrl}
+              fallbackFilename={fallbackFilename}
+              className={actionButtonClass}
+              onError={setDownloadError}
+            >
+              Raw / download
+            </PaidDownloadLink>
+          ) : onDownload ? <button type="button" onClick={onDownload} className={actionButtonClass}>Raw / download</button> : null}
         </div>
+        {downloadError ? <p role="alert" className="border-b border-border px-4 py-2 text-xs text-err">{downloadError}</p> : null}
         {loading ? <p className="p-5 text-muted">Loading file…</p>
           : error ? <p role="alert" className="p-5 text-warn">{error.message}</p>
             : <SourceCode content={content ?? ""} path={path ?? ""} download={Boolean(rawUrl || onDownload)} />}

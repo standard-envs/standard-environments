@@ -580,3 +580,27 @@ it("keeps Task QA context for the default saved plugin", /** Preserve the target
   await screen.findByText("0 files allow prompt proposals");
   await waitFor(/** Keep the registered target after the response. */ () => expect(view.container.querySelector("[data-task-qa-layout]")).toHaveAttribute("data-docs-target", "task-qa"));
 });
+
+it("shows the HTTP 402 remedy outside the closed export menu for a paid conversation artifact", async () => {
+  const remedy =
+    "The organization paying for this download has no prepaid credit left. Ask an owner to add credit in Settings → Usage, then retry.";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ detail: remedy }), {
+          status: 402,
+          headers: { "content-type": "application/json" },
+        }),
+    ),
+  );
+  row = { ...row, artifacts: [{ path: "native.jsonl", format: "native", atif_status: "converted" }] };
+  const user = userEvent.setup();
+  mount();
+  await user.click(await screen.findByText("Export", { selector: "summary" }));
+  await user.click(await screen.findByRole("link", { name: /^NATIVE trace 1/ }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(remedy);
+  expect(alert.closest("details")).toBeNull();
+  vi.unstubAllGlobals();
+});

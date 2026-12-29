@@ -444,7 +444,7 @@ async def test_a_name_that_is_no_setting_builds_no_address(
 
 
 @pytest.mark.parametrize("press", [SWITCH, MODELS], ids=["switch", "models"])
-@pytest.mark.parametrize("status", [409, 422])
+@pytest.mark.parametrize("status", [402, 409, 422])
 async def test_a_refusal_carries_the_services_sentence(
     world: Presses, press: tuple[str, Any], status: int
 ) -> None:

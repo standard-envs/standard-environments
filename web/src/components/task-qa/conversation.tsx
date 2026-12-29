@@ -26,6 +26,7 @@ import { useIdentity } from "@/lib/identity";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { promptWorkspaceKeys } from "@/data/prompt-workspaces-hooks";
 import { API_BASE_URL } from "@/lib/api-base";
+import { PaidDownloadLink, useScopedDownloadError } from "@/components/paid-download-link";
 import { BenchmarkPicksCard } from "./benchmark-picks-card";
 import { BUILDER } from "./builder";
 import { EvidencePicker } from "./evidence-picker";
@@ -103,6 +104,7 @@ function ConversationExports({ sessionId, artifacts, evidence }: {
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
+  const [downloadError, setDownloadError] = useScopedDownloadError(sessionId);
   const sessionUrl = `${API_BASE_URL}/task-qa/sessions/${encodeURIComponent(sessionId)}`;
   /** Close the menu on a press outside it. */
   useEffect(() => {
@@ -115,19 +117,28 @@ function ConversationExports({ sessionId, artifacts, evidence }: {
     return () => document.removeEventListener("pointerdown", pressed);
   }, [open]);
   return (
-    <details ref={menu} className={styles.exports} onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary className="button-secondary">Export</summary>
-      <div className={styles.exportMenu} onClick={() => menu.current?.removeAttribute("open")}>
-        <a href={`${sessionUrl}/export`} download>{evidence ? "Export conversation and evidence" : "Export conversation"}</a>
-        {artifacts?.map((artifact, index) => (
-          <a key={artifact.path} download href={`${sessionUrl}/artifacts/${index}`}>
-            {artifact.format.toUpperCase()} trace {index + 1}
-            {artifact.atif_status === "failed" && " (ATIF conversion failed)"}
-            {artifact.atif_status === "unavailable" && " (ATIF unavailable)"}
-          </a>
-        ))}
-      </div>
-    </details>
+    <>
+      <details ref={menu} className={styles.exports} onToggle={(event) => setOpen(event.currentTarget.open)}>
+        <summary className="button-secondary">Export</summary>
+        <div className={styles.exportMenu} onClick={() => menu.current?.removeAttribute("open")}>
+          <a href={`${sessionUrl}/export`} download>{evidence ? "Export conversation and evidence" : "Export conversation"}</a>
+          {artifacts?.map((artifact, index) => (
+            <PaidDownloadLink
+              key={artifact.path}
+              href={`${sessionUrl}/artifacts/${index}`}
+              fallbackFilename={`conversation-${sessionId}-artifact-${index}`}
+              download
+              onError={setDownloadError}
+            >
+              {artifact.format.toUpperCase()} trace {index + 1}
+              {artifact.atif_status === "failed" && " (ATIF conversion failed)"}
+              {artifact.atif_status === "unavailable" && " (ATIF unavailable)"}
+            </PaidDownloadLink>
+          ))}
+        </div>
+      </details>
+      {downloadError ? <p role="alert" className="text-xs text-err">{downloadError}</p> : null}
+    </>
   );
 }
 
