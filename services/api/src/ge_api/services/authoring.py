@@ -39,7 +39,6 @@ from ge_api.services.benchmark_access import lock_task_benchmark_grants
 from ge_api.services.bundle_stream import UploadRefused
 from ge_api.services.bundles import (
     BundleError,
-    harbor_content_digest,
     harbor_content_digest_from_entries,
     is_harbor_ignored_path,
     lock_task_identities,
@@ -53,11 +52,6 @@ from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.task_access import forkable_to
 from ge_api.services.upload_secrets import check_written_files
 from ge_api.services.visibility import may_edit
-from ge_cli_core.harbor.scaffold import (
-    TaskScaffold,
-    build_task_scaffold,
-    scaffold_directories,
-)
 from ge_cli_core.secret_scan import task_toml_refusal
 from ge_core.bundle import (
     DIGEST_FILES,
@@ -78,7 +72,6 @@ from ge_core.harbor.authoring_paths import AuthoringPathError, editable_authorin
 from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
-    EXECUTABLE_MODE,
     REGULAR_MODE,
     LayerEntry,
     LayerManifestError,
@@ -91,7 +84,6 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import CorruptObject, TooLarge, read_entry
-from ge_core.task_tree import ManifestTree
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -713,88 +705,6 @@ async def create_or_resume_draft(
     return _snapshot(draft, revision)
 
 
-async def create_or_resume_new_draft(
-    session: AsyncSession,
-    storage: ObjectStorage,
-    principal: Principal,
-    *,
-    org: str,
-    name: str,
-    description: str = "",
-) -> AuthoringDraft:
-    """Create one private, unminted draft from the shared Harbor scaffold."""
-    storage = _require_layered_storage(storage)
-    try:
-        scaffold = build_task_scaffold(
-            org=org,
-            name=name,
-            description=description,
-        )
-    except ValueError as exc:
-        raise AuthoringValidationError(str(exc)) from exc
-
-    await lock_task_identity(session, scaffold.org, scaffold.name)
-    task_exists = await session.scalar(
-        sa.select(sa.literal(True)).where(
-            sa.exists().where(
-                Task.org == scaffold.org,
-                Task.name == scaffold.name,
-            )
-        )
-    )
-    if task_exists:
-        raise AuthoringConflict("task identity is unavailable for new-task authoring")
-    # Review note (PR 811): the org lock is held through the scaffold write below. Draft
-    # creation is rare and the lock covers one org, so other orgs never wait on it.
-    refusal = await org_refusal(session, principal.user_id, scaffold.org, scaffold.name)
-    if refusal is not None:
-        raise AuthoringConflict(refusal)
-
-    existing = await session.scalar(
-        sa.select(TaskDraft).where(
-            TaskDraft.contributor_id == principal.user_id,
-            TaskDraft.org == scaffold.org,
-            TaskDraft.name == scaffold.name,
-            TaskDraft.base_task_id.is_(None),
-        )
-    )
-    if existing is not None:
-        if existing.forked_from_digest is not None:
-            raise AuthoringConflict(
-                "task identity is unavailable for new-task authoring"
-            )
-        return _snapshot(existing, await _current_revision(session, existing))
-
-    try:
-        stored, harbor_digest = await _store_scaffold(storage, scaffold)
-    except OSError as exc:
-        raise AuthoringStorageUnavailable(
-            "layered authoring storage could not persist the new task scaffold"
-        ) from exc
-
-    draft_id, revision_id = uuid4(), uuid4()
-    draft = TaskDraft(
-        draft_id=draft_id,
-        contributor_id=principal.user_id,
-        org=scaffold.org,
-        name=scaffold.name,
-        base_task_id=None,
-        current_revision_id=revision_id,
-    )
-    revision = DraftRevision(
-        revision_id=revision_id,
-        draft_id=draft_id,
-        parent_revision_id=None,
-        sequence=1,
-        manifest_digest=stored.digest,
-        harbor_digest=harbor_digest,
-        created_by=principal.user_id,
-    )
-    session.add_all([draft, revision])
-    await session.flush()
-    return _snapshot(draft, revision)
-
-
 async def _fork_parent(
     session: AsyncSession,
     principal: Principal,
@@ -825,24 +735,6 @@ async def _fork_parent(
     ):
         raise AuthoringNotFound(f"no task {parent_task_id}")
     return parent
-
-
-async def _store_scaffold(
-    storage: ObjectStorage, scaffold: TaskScaffold
-) -> tuple[StoredObject, str]:
-    """Store a new task's scaffold file by file from memory; return its manifest
-    and Harbor digest, as `put_dir_layered` of the written tree would."""
-    directories = tuple(
-        LayerEntry(path, directory=True) for path in scaffold_directories(scaffold)
-    )
-    files = {file.path: file.data for file in scaffold.files}
-    modes = {
-        file.path: EXECUTABLE_MODE if file.mode & 0o111 else REGULAR_MODE
-        for file in scaffold.files
-    }
-    stored, entries = await derive_bundle(storage, directories, files, modes=modes)
-    tree = ManifestTree(entries, files)
-    return stored, harbor_content_digest(tree.root)
 
 
 async def _stored_harbor_digest(storage: ObjectStorage, archive_digest: str) -> str:

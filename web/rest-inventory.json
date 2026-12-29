@@ -169,7 +169,6 @@
     {"method":"POST","path":"/docs/videos","tag":"docs","summary":"Upload Video","kind":"write","files":["src/data/docs-client.ts"]},
     {"method":"GET","path":"/docs/videos/{sha256}","tag":"docs","summary":"Get Video","kind":"file-or-stream","files":["src/data/docs-client.ts"]},
     {"method":"GET","path":"/drafts","tag":"authoring","summary":"List the caller's own authoring drafts, newest first","kind":"page-read","files":["src/data/authoring-client.ts"]},
-    {"method":"POST","path":"/drafts","tag":"authoring","summary":"Create or resume a new task authoring draft","kind":"write","files":["src/data/authoring-client.ts"]},
     {"method":"GET","path":"/drafts/{draft_id}","tag":"authoring","summary":"Read the current private authoring draft","kind":"api-read","files":[]},
     {"method":"POST","path":"/drafts/{draft_id}/compile","tag":"authoring","summary":"Compile one Harbor-shaped authoring revision","kind":"write","files":["src/data/authoring-client.ts"]},
     {"method":"PATCH","path":"/drafts/{draft_id}/config","tag":"authoring","summary":"Apply one structured edit to the draft's task.toml","kind":"write","files":[]},

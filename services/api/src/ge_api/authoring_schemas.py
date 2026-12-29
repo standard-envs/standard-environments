@@ -326,14 +326,6 @@ class DraftCriterionUpdate(BaseModel):
         return self
 
 
-class NewAuthoringDraftCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    org: str = Field(min_length=1, max_length=255)
-    name: str = Field(min_length=1, max_length=255)
-    description: str = Field(default="", max_length=10_000)
-
-
 class ForkAuthoringDraftCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

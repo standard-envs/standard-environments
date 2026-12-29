@@ -1,8 +1,7 @@
 """Deterministic ge authoring scaffold over Harbor's pinned task contract.
 
-The CLI and API both consume this byte model.  Keeping one renderer matters:
-the first API revision must be the same bundle a contributor gets from
-``se task init``, including modes, canary, task identity, and RewardKit layout.
+``se task init`` uses this renderer for file modes, the canary, task identity,
+and the RewardKit layout.
 
 This is a deliberately small supported subset of Harbor 0.25.0's single-step
 template.  It omits Harbor's default pytest stub because ge tasks use RewardKit
