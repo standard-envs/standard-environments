@@ -1109,6 +1109,11 @@ environment or password file. The vault holds the submitted password or an empty
 Pages receive neither. Replacing or removing a connection, or deleting its workflow, hands the old
 password to the cleanup that deletes it. Refinement jobs are given it as TM-40 describes.
 
+Copying a saved connection (STA-1909) requires a browser session and ownership of
+both workflows. The request cannot override the server, CA, key or login. The app
+checks the stored connection as it does a manual save and compares the source,
+including its vault reference, again before writing a fresh password entry.
+
 ## Grader credential boundary (2026-12-18, ADR-0066)
 
 Raw non-proxied judge credentials (`OAUTH_SUBSCRIPTION`, non-gateway `API_KEY`,

@@ -23,6 +23,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SecretStr,
+    ValidationError,
     model_validator,
 )
 from sqlalchemy.dialects.postgresql import insert
@@ -198,6 +199,16 @@ class WorkflowDatabaseWrite(_Address):
         return self
 
 
+class WorkflowDatabaseCopy(BaseModel):
+    """The exact connection selected from the owner's saved databases."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_workflow_id: UUID
+    source_lane: SavedLane
+    source_saved_at: datetime
+
+
 class WorkflowDatabaseRead(BaseModel):
     """A saved connection as its owner sees it; the password never comes back."""
 
@@ -310,21 +321,83 @@ async def read_workflow_databases(
     )
 
 
+class _SourceDatabase(WorkflowDatabaseRead):
+    """An independent snapshot for comparison after vault and server access."""
+
+    secret_ref: str = Field(repr=False)
+
+    async def connection(self, store: SecretStore) -> WorkflowDatabaseWrite:
+        """Combine the stored password with exactly the address it was saved for."""
+        try:
+            password = SecretStr(await store.get(self.secret_ref))
+            return WorkflowDatabaseWrite(
+                password=password,
+                **self.model_dump(exclude={"lane", "saved_at", "secret_ref"}),
+            )
+        except (SecretNotFound, ValidationError):
+            raise _source_changed() from None
+
+
+def _source_changed() -> RefinementRefused:
+    """A stale selection must be made again from the current list."""
+    return RefinementRefused(
+        "database_changed", "The saved database changed. Choose it again."
+    )
+
+
+async def _lock_databases(
+    session: AsyncSession,
+    principal: Principal,
+    workflow_id: UUID,
+    lane: str,
+    body: WorkflowDatabaseWrite | WorkflowDatabaseCopy,
+) -> WorkflowDatabaseWrite | _SourceDatabase | None:
+    """Lock folders in UUID order before reading the selected connection."""
+    scopes = [(workflow_id, lane)]
+    if isinstance(body, WorkflowDatabaseCopy):
+        scopes.append((body.source_workflow_id, body.source_lane))
+    for folder in sorted({folder for folder, _ in scopes}):
+        await require_owned_folder(session, principal, folder)
+    for folder, name in scopes:
+        if name and await has_open_lane_removal(session, folder, name):
+            raise RefinementRefused("lane_deleting", LANE_DELETING)
+    if isinstance(body, WorkflowDatabaseWrite):
+        return body
+    if scopes[0] == scopes[1]:
+        raise DatabaseRefused("Choose a different workflow or lane to copy from.")
+    row = await session.scalar(
+        sa.select(WorkflowDatabase).where(
+            WorkflowDatabase.workflow_id == body.source_workflow_id,
+            WorkflowDatabase.lane == body.source_lane,
+        )
+    )
+    if row is None:
+        return None
+    if row.saved_at != body.source_saved_at:
+        raise _source_changed()
+    return _SourceDatabase.model_validate(row)
+
+
 async def save_workflow_database(
     session: AsyncSession,
     store: SecretStore,
     principal: Principal,
     workflow_id: UUID,
     lane: str,
-    body: WorkflowDatabaseWrite,
+    request: WorkflowDatabaseWrite | WorkflowDatabaseCopy,
 ) -> WorkflowDatabaseRead:
     """Connect once, then keep the connection in the place of an earlier one."""
-    await require_owned_folder(session, principal, workflow_id)
-    if lane and await has_open_lane_removal(session, workflow_id, lane):
-        raise RefinementRefused("lane_deleting", LANE_DELETING)
+    address = await _lock_databases(session, principal, workflow_id, lane, request)
+    if address is None:
+        raise TraceNotFound
+    destination = sa.select(
+        WorkflowDatabase.secret_ref, WorkflowDatabase.saved_at
+    ).where(WorkflowDatabase.workflow_id == workflow_id, WorkflowDatabase.lane == lane)
+    copying = isinstance(request, WorkflowDatabaseCopy)
+    before = (await session.execute(destination)).one_or_none() if copying else None
     ref = None
-    if body.tailnet_id is not None:
-        ref = await tailnet_ref(session, principal.user_id, body.tailnet_id)
+    if address.tailnet_id is not None:
+        ref = await tailnet_ref(session, principal.user_id, address.tailnet_id)
         if ref is None:
             raise DatabaseRefused(KEY_MISSING)
     # Neither the workflow's lock nor a connection of the app's is held while the vault
@@ -334,19 +407,25 @@ async def save_workflow_database(
         key = None if ref is None else SecretStr(await store.get(ref))
     except SecretNotFound:
         raise DatabaseRefused(KEY_MISSING) from None
+    body = (
+        address
+        if isinstance(address, WorkflowDatabaseWrite)
+        else await address.connection(store)
+    )
     await _try(body, key)
 
     await lock_secret_registry(session)
-    await require_owned_folder(session, principal, workflow_id)
-    if lane and await has_open_lane_removal(session, workflow_id, lane):
-        raise RefinementRefused("lane_deleting", LANE_DELETING)
+    current = await _lock_databases(session, principal, workflow_id, lane, request)
+    if current != address:
+        raise _source_changed()
     if body.tailnet_id is not None:
         await check_tailnet(session, principal.user_id, body.tailnet_id, ref)
-    earlier = await session.scalar(
-        sa.select(WorkflowDatabase.secret_ref).where(
-            WorkflowDatabase.workflow_id == workflow_id, WorkflowDatabase.lane == lane
+    earlier = (await session.execute(destination)).one_or_none()
+    if copying and earlier != before:
+        raise RefinementRefused(
+            "database_changed",
+            "The destination changed. Check Settings → Databases before copying again.",
         )
-    )
     values = {
         **body.model_dump(exclude={"password"}),
         "secret_ref": await store.put(body.password.get_secret_value()),
@@ -362,7 +441,7 @@ async def save_workflow_database(
     )
     assert saved_at is not None  # the upsert always returns its row
     if earlier is not None:
-        discard_secret(session, earlier)
+        discard_secret(session, earlier[0])
     await notify_trace_folder(session, workflow_id)
     return WorkflowDatabaseRead(
         lane=lane, saved_at=saved_at, **body.model_dump(exclude={"password"})

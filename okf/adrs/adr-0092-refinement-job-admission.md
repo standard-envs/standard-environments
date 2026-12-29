@@ -492,9 +492,22 @@ another: every job's machine runs as the same Google account.
     `.ts.net` name with a saved Tailscale key, an omitted or empty password asks
     Postgres to accept the login without a password. The app sets `require_auth=none`
     for that check so libpq cannot use a password from its environment or a file.
-    The vault and the job receive an empty string in this case. A save never reuses
-    a previous password, and no password comes back to a page. Anyone the workflow
+    The vault and the job receive an empty string in this case. A manual save never
+    reuses a previous password. No password comes back to a page. Anyone the workflow
     is shared with sees only that there is a database.
+
+    [STA-1909](https://linear.app/standard-environments/issue/STA-1909) adds an explicit
+    **Copy a saved database** action on both forms. A signed-in browser sends POST to
+    the destination's database route with the source workflow, exact lane (empty for
+    the default) and listed save time. The caller must own both workflows. The source
+    and destination must differ, and neither lane can be undergoing deletion.
+    The app verifies the stored connection intact, then rechecks ownership, lanes,
+    the source snapshot and any Tailscale key before saving. A different saved
+    connection or a change in its presence at the destination returns 409.
+    A fresh vault entry lets either connection change or disappear independently.
+    The Tailscale key stays shared by ID. A failed fetch or HTTP 502, 503 or 504
+    leaves the outcome uncertain, so both forms direct the owner to check
+    Settings → Databases.
 
 18. **The first plan fixes the round’s Linear references** ([STA-1667](https://linear.app/standard-environments/issue/STA-1667)).
     On `POST /jobs` the service can supply `linear_targets` to identify an initial

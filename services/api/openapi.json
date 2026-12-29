@@ -39790,6 +39790,33 @@
         "title": "WorkflowCredentialsRead",
         "type": "object"
       },
+      "WorkflowDatabaseCopy": {
+        "additionalProperties": false,
+        "description": "The exact connection selected from the owner's saved databases.",
+        "properties": {
+          "source_lane": {
+            "title": "Source Lane",
+            "type": "string"
+          },
+          "source_saved_at": {
+            "format": "date-time",
+            "title": "Source Saved At",
+            "type": "string"
+          },
+          "source_workflow_id": {
+            "format": "uuid",
+            "title": "Source Workflow Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_workflow_id",
+          "source_lane",
+          "source_saved_at"
+        ],
+        "title": "WorkflowDatabaseCopy",
+        "type": "object"
+      },
       "WorkflowDatabaseRead": {
         "description": "A saved connection as its owner sees it; the password never comes back.",
         "properties": {
@@ -57606,6 +57633,70 @@
           }
         },
         "summary": "The team database saved for a workflow and its lanes",
+        "tags": [
+          "refinement"
+        ]
+      },
+      "post": {
+        "description": "Verify the selected connection and save an independent copy of its password.",
+        "operationId": "copyWorkflowDatabase",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Lane",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowDatabaseCopy"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowDatabaseRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "A signed-in browser session is required"
+          },
+          "404": {
+            "description": "Workflow not found"
+          },
+          "409": {
+            "description": "The connection changed or a lane is being deleted"
+          },
+          "422": {
+            "description": "The selection or connection was refused"
+          }
+        },
+        "summary": "Copy an owned database connection to another workflow or lane",
         "tags": [
           "refinement"
         ]

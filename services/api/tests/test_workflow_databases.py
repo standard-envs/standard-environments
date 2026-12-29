@@ -8,6 +8,8 @@ import json
 import os
 import traceback
 from collections.abc import Callable, Iterator
+from contextlib import AsyncExitStack
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -317,12 +319,25 @@ class World:
         return ref
 
     async def page(
-        self, method: str, path: str = "", *, who: str = OWNER, **body: Any
+        self,
+        method: str,
+        path: str = "",
+        *,
+        who: str = OWNER,
+        role: Role = Role.CONTRIBUTOR,
+        api_key: bool = False,
+        workflow_id: UUID = WORKFLOW,
+        **body: Any,
     ) -> httpx.Response:
-        """One request from a person's page about the first workflow."""
+        """One request to the app's settings or workflow database routes."""
         self.store.expire_all()
         self.store.connected = False
         served = FastAPI()
+        served.state.services = SimpleNamespace(
+            settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="test_")),
+            runner=None,
+            runners={},
+        )
         served.add_exception_handler(
             RequestValidationError, _validation_error_without_echo
         )
@@ -330,19 +345,20 @@ class World:
         served.include_router(refinement.app_owned_router)
         served.include_router(settings.router)
         served.dependency_overrides |= {
-            deps.get_current_user: lambda: Principal(
-                user_id=who, role=Role.CONTRIBUTOR
-            ),
+            deps.get_current_user: lambda: Principal(user_id=who, role=role),
             deps.get_session: lambda: self.store,
             deps.get_services: lambda: SimpleNamespace(secrets=self.vault),
             deps.require_refinement: lambda: None,
         }
         if not path.startswith("/settings"):
-            path = f"/refinement/workflows/{WORKFLOW}/database{path}"
+            path = f"/refinement/workflows/{workflow_id}/database{path}"
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=served), base_url="http://test"
         ) as client:
-            return await client.request(method, path, json=body or None)
+            headers = {"Authorization": "Bearer test_key"} if api_key else {}
+            return await client.request(
+                method, path, json=body or None, headers=headers
+            )
 
     async def save(self, lane: str = "", **changed: Any) -> httpx.Response:
         """Save a public database, *changed*, for the workflow or one of its lanes."""
@@ -622,6 +638,280 @@ async def test_no_connection_is_held_while_the_vault_answers_a_job(world):
 
 
 # --- The owner's side -------------------------------------------------------------
+
+
+def _source(row: WorkflowDatabase) -> dict[str, str]:
+    """The exact selection a page submits from its list."""
+    return {
+        "source_workflow_id": str(row.workflow_id),
+        "source_lane": row.lane,
+        "source_saved_at": row.saved_at.isoformat(),
+    }
+
+
+async def test_copy_in_opposite_directions_can_acquire_both_folders(world):
+    """Two requests for the same pair must not each wait for the other's lock."""
+    left = await world.keep(WORKFLOW)
+    right = await world.keep(SECOND_WORKFLOW)
+    locks = {row.workflow_id: asyncio.Lock() for row in (left, right)}
+    started = {key: asyncio.Event() for key in locks}
+
+    async def acquire(source, target):
+        """Keep each transaction's locks until it has checked both workflows."""
+        async with AsyncExitStack() as transaction:
+
+            class Contender(Rows):
+                """Make the first lock attempts overlap, as in two open tabs."""
+
+                async def scalar(self, statement):
+                    """Hold each locked folder while the other request competes."""
+                    row = await super().scalar(statement)
+                    if (
+                        isinstance(row, TraceFolder)
+                        and statement._for_update_arg is not None
+                    ):
+                        started[target.workflow_id].set()
+                        await transaction.enter_async_context(locks[row.folder_id])
+                        await started[source.workflow_id].wait()
+                    return row
+
+            selected = await workflow_databases._lock_databases(
+                Contender(*world.store.rows),
+                Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+                target.workflow_id,
+                "",
+                workflow_databases.WorkflowDatabaseCopy.model_validate(_source(source)),
+            )
+
+            assert all(lock.locked() for lock in locks.values())
+            return selected
+
+    copies = [
+        asyncio.create_task(acquire(a, b)) for a, b in ((left, right), (right, left))
+    ]
+    try:
+        done, pending = await asyncio.wait(copies, timeout=0.5)
+        assert not pending, "opposite copies deadlocked"
+        assert all(task.result() is not None for task in done)
+    finally:
+        for task in copies:
+            task.cancel()
+        await asyncio.gather(*copies, return_exceptions=True)
+
+
+@pytest.mark.parametrize("change", ["added", "replaced", "removed"])
+async def test_copy_preserves_a_concurrent_destination_change(world, change):
+    """A save or removal during verification wins over the earlier copy."""
+    source = await world.keep(SECOND_WORKFLOW)
+    before = None if change == "added" else await world.keep(lane="mac")
+    newer = None
+    if change != "removed":
+        newer = await world.keep(lane="mac", database="newer")
+        newer.saved_at += timedelta(seconds=1)
+        world.store.rows.remove(newer)
+
+    def edit_destination():
+        """Another tab finishes its edit while the copy checks the login."""
+        if before is not None:
+            world.store.rows.remove(before)
+        if newer is not None:
+            world.store.rows.append(newer)
+
+    world.meanwhile = edit_destination
+    answer = await asyncio.wait_for(
+        world.page("POST", "?lane=mac", **_source(source)), 1
+    )
+    assert answer.status_code == 409
+    assert "destination changed" in answer.json()["detail"]
+    assert world.saved() == ([source] if newer is None else [source, newer])
+    if newer is not None:
+        assert newer.database == "newer"
+    assert not world.discarded() and not world.told
+
+
+async def test_copy_keeps_an_independent_verified_connection(world):
+    """Removing the original leaves the destination and its job a working password."""
+    bundle = Path(certifi.where()).read_text()
+    ca = bundle[bundle.index("-----BEGIN") :].split("-----END CERTIFICATE-----")[0]
+    ca += "-----END CERTIFICATE-----\n"
+    source = await world.keep(SECOND_WORKFLOW, "nightly", ca_certificate=ca, port=6432)
+    old = (await world.keep(database="old")).secret_ref
+    answer = await world.page("POST", **_source(source))
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["lane"] == ""
+    assert "password" not in answer.json() and "secret_ref" not in answer.json()
+    assert world.told == [WORKFLOW] and world.discarded() == [old]
+    assert world.vault.held == world.held == [False]
+    (way,) = world.tries
+    assert (way["sslmode"], way["authorities"], way["port"]) == (
+        "verify-full",
+        ca,
+        "6432",
+    )
+    password = f"{PASSWORD} {SECOND_WORKFLOW.int} nightly"
+    assert way["password"] == password
+    target = next(row for row in world.saved() if row.workflow_id == WORKFLOW)
+    assert target.secret_ref not in (old, source.secret_ref)
+    assert (
+        await world.page("DELETE", "?lane=nightly", workflow_id=SECOND_WORKFLOW)
+    ).status_code == 204
+    assert world.discarded() == [old, source.secret_ref]
+    await world.vault.delete(source.secret_ref)
+    await world.admit()
+    job = (await world.ask()).json()
+    assert (job["database"], job["password"], job["ca_certificate"]) == (
+        "evals",
+        password,
+        ca,
+    )
+
+
+@pytest.mark.parametrize("password", ["", PASSWORD])
+async def test_copy_to_a_lane_keeps_the_tailnet_and_auth_mode(world, helper, password):
+    """The workflow default can be copied to its lane with or without a password."""
+    await world.network()
+    helper("ready")
+    assert (await world.page("PUT", **PRIVATE, password=password)).status_code == 200
+    (source,) = world.saved()
+    answer = await world.page("POST", "?lane=nightly", **_source(source))
+    await _left()
+    assert answer.status_code == 200, answer.text
+    assert NETWORK_KEY not in answer.text and PASSWORD not in answer.text
+    (target,) = [db for db in world.saved() if db.lane == "nightly"]
+    assert target.tailnet_id == NETWORK and source.secret_ref != target.secret_ref
+    assert await world.vault.get(target.secret_ref) == password
+    assert len(world.tries) == 2
+    assert world.tries[-1]["password"] == (password or None)
+    assert world.tries[-1].get("require_auth") == (None if password else "none")
+
+
+@pytest.mark.parametrize("side", [WORKFLOW, SECOND_WORKFLOW])
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+async def test_copy_requires_ownership_on_both_sides(world, side, role):
+    """Neither a share nor administrator rights allow copying in either direction."""
+    row = await world.keep(SECOND_WORKFLOW)
+    folder = next(f for f in world.store.of(TraceFolder) if f.folder_id == side)
+    folder.owner_id = STRANGER
+    world.store.rows.append(TraceFolderShare(folder_id=side, user_id=OWNER))
+    answer = await world.page("POST", role=role, **_source(row))
+    assert (answer.status_code, answer.json()) == (
+        404,
+        {"detail": "Workflow not found"},
+    )
+    assert not world.vault.read and not world.tries and world.saved() == [row]
+
+
+@pytest.mark.parametrize(
+    ("change", "status"),
+    [
+        ("api key", 403),
+        ("host", 422),
+        ("password", 422),
+        ("missing lane", 422),
+        ("self", 422),
+        ("inherited", 404),
+        ("stale", 409),
+        ("lost password", 409),
+    ],
+)
+async def test_copy_refuses_before_login(world, change, status):
+    """Only an intact, current selection in a browser session reaches the server."""
+    row = await world.keep(WORKFLOW if change == "self" else SECOND_WORKFLOW)
+    body = _source(row)
+    if change == "inherited":
+        body["source_lane"] = "nightly"
+    elif change == "stale":
+        body["source_saved_at"] = "2020-01-01T00:00:00Z"
+    elif change == "missing lane":
+        del body["source_lane"]
+    elif change == "lost password":
+        await world.vault.delete(row.secret_ref)
+    elif change in {"host", "password"}:
+        body[change] = PASSWORD
+    answer = await world.page("POST", api_key=change == "api key", **body)
+    assert answer.status_code == status, answer.text
+    assert PASSWORD not in answer.text and row.secret_ref not in answer.text
+    assert not world.tries and world.saved() == [row]
+    if change != "lost password":
+        assert not world.vault.read
+
+
+@pytest.mark.parametrize("source", [True, False])
+@pytest.mark.parametrize("during", [True, False])
+async def test_copy_checks_both_lane_removals_before_and_after_login(
+    world, source, during
+):
+    """An open removal blocks the read or the write, even after a successful probe."""
+    from ge_api.db.tables import DataRemoval
+
+    row = await world.keep(SECOND_WORKFLOW, "from")
+    removal = DataRemoval(
+        removal_id=UUID(int=98),
+        scope="lane",
+        owner_id=OWNER,
+        workflow_id=SECOND_WORKFLOW if source else WORKFLOW,
+        lane="from" if source else "to",
+        remove_at=NOW,
+        attempts=0,
+        created_at=NOW,
+    )
+    if during:
+        world.meanwhile = lambda: world.store.rows.append(removal)
+    else:
+        world.store.rows.append(removal)
+    answer = await asyncio.wait_for(world.page("POST", "?lane=to", **_source(row)), 1)
+    assert answer.status_code == 409 and "lane is being deleted" in answer.text
+    assert bool(world.tries) is during and world.saved() == [row]
+
+
+@pytest.mark.parametrize(
+    ("change", "status"),
+    [
+        ("password", 409),
+        ("host", 409),
+        ("removed", 409),
+        ("source owner", 404),
+        ("target owner", 404),
+        ("login", 422),
+    ],
+)
+async def test_copy_rechecks_after_external_access(world, change, status):
+    """A stale connection or failed probe leaves the current target untouched."""
+    row = await world.keep(SECOND_WORKFLOW)
+    target = await world.keep(database="before")
+    old = target.secret_ref
+    if change == "password":
+        new = await world.vault.put("replacement")
+        world.vault.meanwhile = lambda: setattr(row, "secret_ref", new)
+    elif change == "host":
+        world.meanwhile = lambda: setattr(row, "host", "other.example.com")
+    elif change == "removed":
+        world.meanwhile = lambda: world.store.rows.remove(row)
+    elif change == "login":
+        world.fails = WRONG_LOGIN
+    else:
+        side = SECOND_WORKFLOW if change == "source owner" else WORKFLOW
+        folder = next(f for f in world.store.of(TraceFolder) if f.folder_id == side)
+        world.meanwhile = lambda: setattr(folder, "owner_id", STRANGER)
+    answer = await asyncio.wait_for(world.page("POST", **_source(row)), 1)
+    assert answer.status_code == status, answer.text
+    assert PASSWORD not in answer.text and "FATAL" not in answer.text
+    assert target.secret_ref == old and target.database == "before"
+    assert not world.discarded() and not world.told
+
+
+async def test_copy_rechecks_the_network_key(world, helper):
+    """A rotated key cannot authorize a save verified with its predecessor."""
+    await world.network()
+    helper("ready")
+    row = await world.keep(SECOND_WORKFLOW, host=PRIVATE["host"], tailnet_id=NETWORK)
+    (network,) = world.store.of(UserTailnet)
+    new = await world.vault.put("rotated")
+    world.meanwhile = lambda: setattr(network, "secret_ref", new)
+    answer = await asyncio.wait_for(world.page("POST", **_source(row)), 1)
+    await _left()
+    assert answer.status_code == 422 and "Tailscale key was changed" in answer.text
+    assert world.saved() == [row] and not world.told
 
 
 async def test_a_saved_connection_reads_back_without_its_password(world):

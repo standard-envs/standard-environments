@@ -21,6 +21,7 @@ import {
   resolvedTrackerOf,
   savePlanComment,
   saveRefinementSetting,
+  saveWorkflowDatabase,
   switchLane,
   withoutStarts,
   type AgentPick,
@@ -1822,4 +1823,42 @@ it("reads editable variation settings without carrying launch inputs", async () 
   const calls = mockFetch(200, { format: 1, seed: { ...seed, roles: {}, state_pack: "prior", team_overrides: {}, live: true } });
   expect(await fetchEvalVariation(LIBRARY_TASK)).toEqual(seed);
   expect(calls).toEqual([`/api/ge/refinement/eval-library/${LIBRARY_TASK}/variation`]);
+});
+
+const manual = {
+  host: "db.example.com", port: 5432, database: "board", login: "reader",
+  password: "made-up", ca_certificate: null, tailnet_id: null,
+};
+const copy = { source_workflow_id: OTHER, source_lane: "", source_saved_at: at(5) };
+
+it.each([manual, copy])("explains database save transport and gateway failures for %o", async (body) => {
+  const send = vi.fn();
+  vi.stubGlobal("fetch", send);
+  for (const error of [new TypeError("private"), new DOMException("private", "AbortError"), new DOMException("private", "TimeoutError")]) {
+    send.mockRejectedValueOnce(error);
+    await expect(saveWorkflowDatabase(WF, body, "")).rejects.toMatchObject({
+      name: "DatasetRequestError", message: "We couldn't reach the site. Check Settings → Databases before trying again.",
+    });
+  }
+  for (const [status, text] of [[502, "<html>private"], [503, '{"detail":"private"}'], [504, ""]] as const) {
+    send.mockResolvedValueOnce(new Response(text, { status }));
+    await expect(saveWorkflowDatabase(WF, body, "mac")).rejects.toMatchObject({
+      status, message: "The site didn't answer or is temporarily unavailable. Check Settings → Databases before trying again.",
+    });
+  }
+});
+
+it.each([
+  [401, "private", "Sign in"], [403, "private", "permission"], [404, "private", "not found"],
+  [409, "This lane is being deleted. Try again once cleanup finishes.", "lane is being deleted"],
+  [409, "The saved database changed. Choose it again.", "Choose it again"],
+  [409, "The destination changed. Check Settings → Databases before copying again.", "destination changed"],
+  [422, "The server refused this login.", "refused this login"],
+  [422, [{ msg: "Value error, choose the Tailscale key" }], "choose the Tailscale key"],
+  [500, "private", "HTTP 500"], [409, "<html>private", "HTTP 409"], [422, "<html>private", "HTTP 422"],
+] as const)("keeps database refusals distinct from an unreachable site (%i, %o)", async (status, detail, words) => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ detail }, { status })));
+  await expect(saveWorkflowDatabase(WF, copy, "")).rejects.toMatchObject({
+    status, message: expect.stringContaining(words),
+  });
 });

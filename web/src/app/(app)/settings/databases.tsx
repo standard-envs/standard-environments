@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
 
 import { trimLane } from "@/app/(app)/tasks/workflows/workflow-lane-name";
 import { SettingFailure } from "@/components/loop-settings-alert";
@@ -11,15 +11,13 @@ import {
   DatabaseForm,
   keyName,
   useTailnetKeys,
-  type DatabaseSavePayload,
+  useDatabaseSave,
+  useOwnedDatabases,
 } from "@/components/workflow-database";
 import type { SavedTailnet } from "@/contracts";
 import {
-  fetchOwnedWorkflowDatabases,
   refinementKeys,
   removeWorkflowDatabase,
-  saveWorkflowDatabase,
-  type DatabaseWrite,
   type OwnedDatabase,
 } from "@/data/refinement-client";
 import { fetchTraceFolders, traceKeys, type TraceFolder } from "@/data/traces-client";
@@ -59,7 +57,6 @@ function DatabaseRow({
 }) {
   const client = useQueryClient();
   const [step, setStep] = useState<"view" | "form" | "removal">("view");
-  const unsent = useRef("");
   const { workflow_id: workflowId, lane } = connection;
 
   /** Invalidate both the Settings list and this workflow's Loop settings query. */
@@ -69,20 +66,7 @@ function DatabaseRow({
       client.invalidateQueries({ queryKey: refinementKeys.database(userId, workflowId) }),
     ]);
 
-  const save = useMutation({
-    /** Release the password ref as soon as the save request starts. */
-    mutationFn: (payload: DatabaseSavePayload) => {
-      const password = unsent.current;
-      unsent.current = "";
-      return saveWorkflowDatabase(workflowId, { ...payload, password }, lane);
-    },
-    /** Keep the form pending until both Settings and Loop settings queries refresh. */
-    onSuccess: async () => {
-      await reread();
-      setStep("view");
-    },
-  });
-
+  const save = useDatabaseSave(userId, workflowId, lane, () => setStep("view"));
   const remove = useMutation({
     /** Delete this workflow or lane database connection on the server. */
     mutationFn: () => removeWorkflowDatabase(workflowId, lane),
@@ -98,12 +82,6 @@ function DatabaseRow({
     save.reset();
     remove.reset();
     setStep(next);
-  };
-
-  /** Submit edited connection details while keeping the password out of query cache. */
-  const send = ({ password, ...payload }: DatabaseWrite, refused: () => void) => {
-    unsent.current = password;
-    save.mutate(payload, { onError: refused });
   };
 
   const rows = [
@@ -128,7 +106,8 @@ function DatabaseRow({
       </div>
 
       {step === "form" ? (
-        <DatabaseForm saved={connection} userId={userId} save={save} onSave={send} onCancel={() => go("view")} />
+        <DatabaseForm saved={connection} userId={userId} target={{ workflowId, workflowName: connection.workflow_name, lane }}
+          save={save} onSave={save.send} onCancel={() => go("view")} />
       ) : (
         <>
           <dl className="grid gap-x-3 sm:grid-cols-[11rem_minmax(0,1fr)]">
@@ -170,15 +149,12 @@ function ConnectDatabaseCard({
   readonly connections: readonly OwnedDatabase[];
   readonly onDone: () => void;
 }) {
-  const client = useQueryClient();
   const [workflowId, setWorkflowId] = useState(ownedWorkflows[0]?.folder_id ?? "");
-  const activeWorkflowId = ownedWorkflows.some((folder) => folder.folder_id === workflowId)
-    ? workflowId
-    : (ownedWorkflows[0]?.folder_id ?? "");
+  const active = ownedWorkflows.find((folder) => folder.folder_id === workflowId) ?? ownedWorkflows[0];
+  const activeWorkflowId = active?.folder_id ?? "";
   const [laneChoice, setLaneChoice] = useState("");
   const [customLane, setCustomLane] = useState("");
   const [laneError, setLaneError] = useState<string | null>(null);
-  const unsent = useRef("");
 
   const lanesQuery = useQuery({
     queryKey: workflowKeys.lanes(userId, activeWorkflowId),
@@ -200,42 +176,20 @@ function ConnectDatabaseCard({
     (each) => each.workflow_id === activeWorkflowId && each.lane === resolvedLane,
   );
 
-  type ConnectSaveArgs = {
-    readonly workflowId: string;
-    readonly lane: string;
-    readonly payload: DatabaseSavePayload;
-  };
+  const save = useDatabaseSave(userId, activeWorkflowId, resolvedLane, onDone);
 
-  const save = useMutation({
-    /** Send the snapshotted workflow and lane connection, releasing the password ref immediately. */
-    mutationFn: ({ workflowId: targetWorkflowId, lane: targetLane, payload }: ConnectSaveArgs) => {
-      const password = unsent.current;
-      unsent.current = "";
-      return saveWorkflowDatabase(targetWorkflowId, { ...payload, password }, targetLane);
-    },
-    /** Refresh both Settings -> Databases and the saved workflow's Loop settings query. */
-    onSuccess: async (_data, variables) => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: refinementKeys.databases(userId) }),
-        client.invalidateQueries({ queryKey: refinementKeys.database(userId, variables.workflowId) }),
-      ]);
-      onDone();
-    },
-  });
-
-  /** Save the form, or show an inline error when a custom lane name is blank. */
-  const send = ({ password, ...payload }: DatabaseWrite, refused: () => void) => {
+  /** Refuse a blank custom lane before sending either kind of save. */
+  const send: typeof save.send = (connection, refused) => {
     if (!activeWorkflowId) return;
     if (laneChoice === CUSTOM_LANE && !resolvedLane) {
       setLaneError("Enter a lane name, or choose Whole workflow.");
       return;
     }
     setLaneError(null);
-    unsent.current = password;
-    save.mutate({ workflowId: activeWorkflowId, lane: resolvedLane, payload }, { onError: refused });
+    save.send(connection, refused);
   };
 
-  if (ownedWorkflows.length === 0) {
+  if (!active) {
     return (
       <section aria-label="Connect a database" className="surface-card space-y-2 p-4 text-[12px]">
         <p className="text-muted">
@@ -256,6 +210,7 @@ function ConnectDatabaseCard({
           <span className="font-mono text-[10.5px] text-faint">Workflow</span>
           <select
             className="input w-full text-[12px]"
+            disabled={save.isPending}
             value={activeWorkflowId}
             onChange={(event) => {
               setWorkflowId(event.target.value);
@@ -274,6 +229,7 @@ function ConnectDatabaseCard({
           <span className="font-mono text-[10.5px] text-faint">Lane (optional)</span>
           <select
             className="input w-full text-[12px]"
+            disabled={save.isPending}
             value={laneChoice}
             onChange={(event) => {
               setLaneChoice(event.target.value);
@@ -298,9 +254,11 @@ function ConnectDatabaseCard({
             required
             autoComplete="off"
             placeholder="mac"
+            disabled={save.isPending}
             value={customLane}
             onChange={(event) => {
               setCustomLane(event.target.value);
+              save.reset();
               setLaneError(null);
             }}
           />
@@ -312,6 +270,11 @@ function ConnectDatabaseCard({
       ) : null}
       <DatabaseForm
         key={`${activeWorkflowId}:${laneChoice}`}
+        target={{
+          workflowId: activeWorkflowId,
+          workflowName: active.name,
+          lane: resolvedLane,
+        }}
         saved={laneChoice === CUSTOM_LANE ? undefined : existing}
         userId={userId}
         save={save}
@@ -328,15 +291,11 @@ export function Databases() {
   const userId = identity.userId;
   const [connecting, setConnecting] = useState(false);
 
-  const databases = useQuery({
-    queryKey: refinementKeys.databases(userId),
-    queryFn: ({ signal }) => fetchOwnedWorkflowDatabases(signal),
-  });
+  const databases = useOwnedDatabases(userId);
   const folders = useQuery({
     queryKey: traceKeys.folders(userId),
     queryFn: ({ signal }) => fetchTraceFolders(signal),
   });
-  useLiveSubjects([liveSubject.traceFolders(userId)], refinementKeys.databases(userId));
   useLiveSubjects([liveSubject.traceFolders(userId)], traceKeys.folders(userId));
   useMarkContent(queryView(databases, { keepsData: true }) === "content");
 

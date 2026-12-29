@@ -1200,6 +1200,7 @@ const databaseRefusalSchema = z.object({ detail: z.union([z.string(), z.array(z.
 
 export type SavedDatabase = z.infer<typeof databaseSchema>;
 export type OwnedDatabase = z.infer<typeof ownedDatabaseSchema>;
+export type DatabaseCopy = { source_workflow_id: string; source_lane: string; source_saved_at: string };
 export type DatabaseWrite = Omit<SavedDatabase, "lane"> & { password: string };
 
 /** All team database connections saved across workflows the caller owns, without passwords. */
@@ -1213,22 +1214,45 @@ export async function fetchWorkflowDatabases(workflowId: string, signal?: AbortS
   return databasesSchema.parse(await datasetJson(path, signal));
 }
 
-/** Save the connection of the workflow, or of *lane*; the app logs in once first. */
-export async function saveWorkflowDatabase(workflowId: string, connection: DatabaseWrite, lane: string): Promise<void> {
-  const query = lane ? `?lane=${encodeURIComponent(lane)}` : "";
-  const response = await fetch(`${API_BASE_URL}/refinement/workflows/${encodeURIComponent(workflowId)}/database${query}`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(connection),
-  });
-  if (response.ok) return;
-  const refusal = databaseRefusalSchema.safeParse(await response.json().catch(() => null));
-  let said = "Could not save the database.";
-  if (response.status === 422 && refusal.success) {
-    const { detail } = refusal.data;
-    said = typeof detail === "string" ? detail : detail.map((each) => each.msg.replace(/^Value error, /, "")).join(" ");
+/** Keep gateway failures separate from the app's login and validation refusals. */
+async function databaseSaveFailure(response: Response): Promise<string> {
+  const { status } = response;
+  if (status === 502 || status === 503 || status === 504) {
+    return "The site didn't answer or is temporarily unavailable. Check Settings → Databases before trying again.";
   }
-  throw new DatasetRequestError(said, response.status);
+  if (status === 401) return "Sign in again to save the database.";
+  if (status === 403) return "You don't have permission to save this database.";
+  if (status === 404) return "The workflow or saved database was not found.";
+  const fallback = `Could not save the database (HTTP ${status}).`;
+  if (status !== 409 && status !== 422) return fallback;
+  const refusal = databaseRefusalSchema.safeParse(await response.json().catch(() => null));
+  if (!refusal.success) return fallback;
+  const { detail } = refusal.data;
+  if (status === 409) {
+    return detail === "This lane is being deleted. Try again once cleanup finishes." ||
+      detail === "The saved database changed. Choose it again." ||
+      detail === "The destination changed. Check Settings → Databases before copying again." ? detail : fallback;
+  }
+  const message = typeof detail === "string" ? detail : detail.map((each) => each.msg.replace(/^Value error, /, "")).join(" ");
+  return message.trim() && !/[<>]/.test(message) ? message : fallback;
+}
+
+/** Save a manual connection or copy a selection intact. Both verify the login first. */
+export async function saveWorkflowDatabase(workflowId: string, connection: DatabaseWrite | DatabaseCopy, lane: string): Promise<void> {
+  const query = lane ? `?lane=${encodeURIComponent(lane)}` : "";
+  const url = `${API_BASE_URL}/refinement/workflows/${encodeURIComponent(workflowId)}/database${query}`;
+  const body = JSON.stringify(connection);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "source_workflow_id" in connection ? "POST" : "PUT",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+  } catch {
+    throw new DatasetRequestError("We couldn't reach the site. Check Settings → Databases before trying again.", 0);
+  }
+  if (!response.ok) throw new DatasetRequestError(await databaseSaveFailure(response), response.status);
 }
 
 /** Forget the connection of the workflow, or of *lane*, which then uses the workflow's. */

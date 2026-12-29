@@ -2346,6 +2346,24 @@ def test_settings_guide_documents_databases_section():
         assert phrase in body, phrase
 
 
+def test_both_database_guides_explain_copy_and_unanswered_saves() -> None:
+    """Owners can check what a copy shares and where to verify an uncertain save."""
+    for guide, block in (
+        ("credentials", "credentials-databases-copy"),
+        ("tasks", "tasks-agent-traces-loop-settings-database-copy"),
+    ):
+        text = _inline(_block(guide, block)["content"])
+        for phrase in (
+            "Copy a saved database",
+            "destination changes",
+            "independent",
+            "Tailscale key",
+            "Settings → Databases",
+            "before trying again",
+        ):
+            assert phrase in text
+
+
 def test_loop_settings_explains_when_a_database_password_is_optional() -> None:
     """Loop settings distinguishes a passwordless Tailscale login from public access."""
     prefix = "tasks-agent-traces-loop-settings-database"
