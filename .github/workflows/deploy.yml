@@ -24,13 +24,6 @@ permissions:
   id-token: write
   pull-requests: read
 
-env:
-  SANDBOX_BAKE_SETTINGS: >-
-    [.metadata.items[]? | select(.key | IN(
-    "ge-sandbox-project", "ge-sandbox-outputs-bucket", "ge-sandbox-ssh-ca-key",
-    "ge-sandbox-bake-events-subscription", "ge-sandbox-subnetwork", "ge-sandbox-environment"
-    ))] | from_entries
-
 jobs:
   pending:
     # A Migrate dispatched while paused is the owner migrating, so Deploy stays paused; a release's
@@ -51,12 +44,6 @@ jobs:
       noop: ${{ steps.check.outputs.noop }}
       selected: ${{ steps.check.outputs.selected }}
       rollback: ${{ steps.check.outputs.rollback }}
-      sandbox_base: ${{ steps.sandbox_base.outputs.sandbox_base == 'true' || steps.sandbox_base.outcome == 'failure' }}
-      sandbox_base_planned: ${{ steps.sandbox_base.outputs.sandbox_base }}
-      sandbox_base_release: ${{ steps.sandbox_base.outputs.release }}
-      sandbox_base_config: ${{ steps.sandbox_base.outputs.config }}
-      sandbox_base_selection: ${{ steps.sandbox_base.outputs.selection }}
-      sandbox_base_waiting: ${{ steps.sandbox_base.outputs.waiting }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -148,31 +135,6 @@ jobs:
               echo "noop=true" >> "$GITHUB_OUTPUT"
             fi
           fi
-
-      - name: Authorize reading hosted CI markers for an infra-only bake selection
-        if: >-
-          github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
-          && steps.check.outputs.selected != '' && steps.check.outputs.app_commit != steps.check.outputs.commit
-        id: bake_ci_reader
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ vars.HOSTED_READER_APP_ID }}
-          private-key: ${{ secrets.HOSTED_READER_PRIVATE_KEY }}
-          owner: standard-envs
-          repositories: standard-environments-cloud
-          permission-actions: read
-        continue-on-error: true
-      - name: Record the selected sandbox host release
-        id: sandbox_base
-        if: github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true' && steps.check.outputs.selected != ''
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HOSTED_REPOSITORY: standard-envs/standard-environments-cloud
-          HOSTED_READER_TOKEN: ${{ steps.bake_ci_reader.outputs.token }}
-          BAKE_RELEASE: ${{ steps.check.outputs.selected }}
-          INFRA_COMMIT: ${{ steps.check.outputs.commit }}
-        run: bash scripts/deploy_sandbox_base.sh plan
 
   build:
     needs: pending
@@ -961,8 +923,6 @@ jobs:
       cancel-in-progress: false
     environment: production
     runs-on: [self-hosted, beast]
-    outputs:
-      sandbox_config: ${{ steps.sandbox_config.outputs.config }}
     # Beast's own gcloud login applies, as in the gateway job; only Deployment steps hold GH_TOKEN.
     permissions:
       contents: read
@@ -1095,22 +1055,6 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" "${description[@]}" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
-
-      - name: Read the applied sandbox bake configuration
-        id: sandbox_config
-        if: env.SUPERSEDED != 'true' && needs.pending.outputs.sandbox_base_release != '' && needs.pending.outputs.sandbox_base != 'true'
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          project="$(awk -F'"' '/^project_id *=/ {print $2}' infra/control-plane/dev/*.auto.tfvars)"
-          settings="$(gcloud compute instances describe "$MAIN_VM_INSTANCE" --zone "$MAIN_VM_ZONE" --project "$project" --format=json \
-            | jq -cS "$SANDBOX_BAKE_SETTINGS" \
-            | jq -cS 'select(."ge-sandbox-bake-events-subscription" // "" | length > 0)
-                | select(."ge-sandbox-ssh-ca-key" // "" | length > 0)')"
-          if [[ -n "$settings" ]]; then
-            config="$(printf '%s' "$settings" | sha256sum | cut -d' ' -f1)"
-            printf 'config=%s\n' "$config" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Remove the saved plans
         if: always()
@@ -1278,86 +1222,3 @@ jobs:
           scripts/retry_network.sh gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
-
-  sandbox-base:
-    needs: [pending, build, terraform]
-    # An app no-op can still carry a host image change or recover a failed bake.
-    if: >-
-      !cancelled() && needs.pending.result == 'success'
-      && (needs.pending.outputs.sandbox_base == 'true'
-        || (needs.terraform.outputs.sandbox_config != ''
-          && (needs.pending.outputs.sandbox_base_waiting == 'true'
-            || needs.terraform.outputs.sandbox_config != needs.pending.outputs.sandbox_base_config)))
-      && (needs.build.result == 'success' || needs.build.result == 'skipped')
-      && (needs.terraform.result == 'success' || needs.terraform.result == 'skipped')
-      && github.event_name == 'workflow_run' && vars.DEPLOY_PAUSED != 'true'
-    concurrency:
-      group: sandbox-base-bake
-      cancel-in-progress: false
-      queue: max
-    environment: production
-    runs-on: [self-hosted, beast]
-    permissions:
-      actions: read
-      contents: read
-      deployments: write
-      id-token: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      BAKE_RELEASE: ${{ needs.pending.outputs.sandbox_base_release || needs.pending.outputs.selected }}
-      BAKE_PLANNED: ${{ needs.pending.outputs.sandbox_base_planned == 'true' || needs.terraform.outputs.sandbox_config != '' }}
-      BAKE_SELECTION: ${{ needs.pending.outputs.sandbox_base_selection }}
-      BAKE_WAITING: ${{ needs.pending.outputs.sandbox_base_waiting }}
-      INFRA_COMMIT: ${{ needs.pending.outputs.infra_commit }}
-      GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
-      GCP_DEPLOYER_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOYER_SERVICE_ACCOUNT }}
-      MAIN_VM_INSTANCE: ${{ vars.MAIN_VM_INSTANCE }}
-      MAIN_VM_ZONE: ${{ vars.MAIN_VM_ZONE }}
-    steps:
-      - *history-checkout
-      - *deployer-auth
-      - name: Authorize reading and checking out the hosted bake revision
-        if: env.BAKE_PLANNED == 'true'
-        id: bake_reader
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ vars.HOSTED_READER_APP_ID }}
-          private-key: ${{ secrets.HOSTED_READER_PRIVATE_KEY }}
-          owner: standard-envs
-          repositories: standard-environments-cloud
-          permission-contents: read
-          permission-actions: read
-      - name: Check the selected sandbox host release and event subscription
-        id: bake_preflight
-        env:
-          HOSTED_REPOSITORY: standard-envs/standard-environments-cloud
-          HOSTED_READER_TOKEN: ${{ steps.bake_reader.outputs.token }}
-        run: bash scripts/deploy_sandbox_base.sh preflight
-      - name: Check out the public bake inputs
-        if: steps.bake_preflight.outputs.hosted_sha != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: .bake-public
-          ref: ${{ steps.bake_preflight.outputs.public_sha }}
-          persist-credentials: false
-      - name: Check out the hosted bake revision
-        if: steps.bake_preflight.outputs.hosted_sha != ''
-        id: bake_checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: standard-envs/standard-environments-cloud
-          ref: ${{ steps.bake_preflight.outputs.hosted_sha }}
-          token: ${{ steps.bake_reader.outputs.token }}
-          path: .hosted
-          persist-credentials: false
-      - name: Reconcile, stage and promote the sandbox host image
-        if: steps.bake_preflight.outputs.hosted_sha != ''
-        run: bash scripts/deploy_sandbox_base.sh bake
-      - name: Record the sandbox host bake outcome
-        if: always() && env.BAKE_DEPLOYMENT != ''
-        env:
-          BAKE_OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
-        run: bash scripts/deploy_sandbox_base.sh outcome
-      - name: Remove the hosted checkout and bake state
-        if: always() && steps.bake_preflight.outputs.hosted_sha != ''
-        run: rm -rf -- "${GITHUB_WORKSPACE:?}/.hosted" "${GITHUB_WORKSPACE:?}/.bake-public" "${RUNNER_TEMP:?}/sandbox-base"

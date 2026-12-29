@@ -803,6 +803,130 @@ def _upload(artifact, filename, value):
     return blob
 
 
+def _verified_build_responses() -> dict[str, bytes]:
+    """Provide the exact paired Build ZIP and the CI markers recorded inside it."""
+    run, artifact, _, _ = _record()
+    record = {**_paired_record(), "sandbox_recipe_tree": "d" * 40}
+    blob = _upload(artifact, "hosted-image-build.json", record)
+    responses = {
+        "repos/owner/ge/actions/runs/14": {**run, "run_number": 3},
+        "repos/owner/ge/actions/runs/14/artifacts?name=hosted-image-build": [
+            {"artifacts": [artifact]}
+        ],
+        "repos/owner/cloud/actions/runs/12/attempts/2/jobs": [
+            {
+                "jobs": [
+                    {
+                        "name": "merged",
+                        "run_id": 12,
+                        "run_attempt": 2,
+                        "head_sha": "b" * 40,
+                        "status": "completed",
+                        "conclusion": "success",
+                    }
+                ]
+            }
+        ],
+    }
+    for source in record["pair"]["public"], record["pair"]["private"]:
+        repository, check = source["repository"], source["check_run_id"]
+        responses[f"repos/{repository}/actions/runs/{check}"] = {
+            "path": ".github/workflows/ci.yml",
+            "name": "CI",
+            "id": check,
+            "run_attempt": 2,
+            "event": "push",
+            "head_branch": "main",
+            "head_repository": {"full_name": repository},
+            "head_sha": source["sha"],
+            "conclusion": "success" if repository == "owner/ge" else None,
+        }
+    return {
+        **{path: json.dumps(response).encode() for path, response in responses.items()},
+        "repos/owner/ge/actions/artifacts/38/zip": blob,
+    }
+
+
+@pytest.mark.parametrize(
+    ("changed_path", "changed_field", "value", "error"),
+    [
+        (None, None, None, None),
+        (None, None, "14-3", "Build release producer or attempt does not match"),
+        (
+            "owner/ge/actions/runs/14/artifacts?name=hosted-image-build",
+            None,
+            [{"artifacts": []}],
+            "missing or expired Build artifact",
+        ),
+        (
+            "owner/ge/actions/artifacts/38/zip",
+            None,
+            b"changed archive",
+            "Build artifact digest mismatch",
+        ),
+        (
+            "owner/ge/actions/runs/11",
+            "conclusion",
+            "failure",
+            "public CI marker does not match",
+        ),
+        (
+            "owner/cloud/actions/runs/12/attempts/2/jobs",
+            None,
+            [{"jobs": []}],
+            "hosted CI marker does not match",
+        ),
+    ],
+)
+def test_verified_build_cli_checks_exact_artifact_and_markers(
+    tmp_path, monkeypatch, changed_path, changed_field, value, error
+):
+    """The command returns the original pair and recipe only with exact proof."""
+    import subprocess
+
+    module = _load()
+    responses = _verified_build_responses()
+    if changed_path:
+        key = f"repos/{changed_path}"
+        if changed_field:
+            value = {**json.loads(responses[key]), changed_field: value}
+        responses[key] = (
+            value if isinstance(value, bytes) else json.dumps(value).encode()
+        )
+
+    def api(argv, **kwargs):
+        """Provide the archived ZIP and its independent Actions endpoints."""
+        path = argv[argv.index("api") + 1]
+        token = (
+            "private-fixture"
+            if path.startswith("repos/owner/cloud/")
+            else "public-fixture"
+        )
+        assert kwargs["env"]["GH_TOKEN"] == token
+        return subprocess.CompletedProcess(argv, 0, responses[path])
+
+    target = tmp_path / "verified.json"
+    release = value if not changed_path and value else "14-2"
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/ge")
+    monkeypatch.setenv("HOSTED_REPOSITORY", "owner/cloud")
+    monkeypatch.setenv("GH_TOKEN", "public-fixture")
+    monkeypatch.setenv("HOSTED_READER_TOKEN", "private-fixture")
+    monkeypatch.setattr(module.subprocess, "run", api)
+    monkeypatch.setattr(
+        module.sys, "argv", [str(SCRIPT), str(target), "--verified", release]
+    )
+    if error:
+        with pytest.raises(ValueError, match=error):
+            module.main()
+        assert not target.exists()
+        return
+    module.main()
+    result = json.loads(target.read_text())
+    assert result["pair"] == _checked_pair()
+    assert result["run_number"] == 3
+    assert result["sandbox_recipe_tree"] == "d" * 40
+
+
 @pytest.mark.parametrize(
     "bad",
     ["attempt", "digest", "commit", "image", "duplicate", "private", "head", "missing"],

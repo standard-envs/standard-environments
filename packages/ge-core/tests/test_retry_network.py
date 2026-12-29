@@ -216,7 +216,6 @@ CHAIN = [
     ".github/workflows/migrate-database.yml",
     "infra/main-vm/last-release.sh",
     "infra/main-vm/require-migration-head.sh",
-    "scripts/deploy_sandbox_base.sh",
 ]
 GH = re.compile(r"(?<![\w./-])gh (?:api|run|release|pr|workflow)\b")
 WRAPPED = re.compile(r'(?:scripts/retry_network\.sh|"\$retry_network") $')
@@ -275,7 +274,7 @@ def test_every_gh_call_follows_the_read_or_repeat_safe_classification() -> None:
     wrong = [(f, j, k) for f, j, k, w in calls if w != _expected(k, j)]
     assert wrong == []
     kinds = [kind for _, _, kind, _ in calls]
-    assert kinds.count("create") == 6
+    assert kinds.count("create") == 5
     assert kinds.count("status") >= 8
     assert (
         kinds.count("read") >= 19

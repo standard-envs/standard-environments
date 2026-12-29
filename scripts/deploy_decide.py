@@ -16,12 +16,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 # Reruns a gh call a network blip failed (STA-198); it sits beside this script.
 RETRY_NETWORK = Path(__file__).with_name("retry_network.sh")
 RETRY_NOTICE = "::warning title=Network retry::"
-SANDBOX_SHELL_PIN = "sandbox_image/shell.digest"
-SANDBOX_CA_INPUTS = (
-    "infra/sandboxes/kms.tf",
-    "infra/sandboxes/outputs.tf",
-    "infra/control-plane/dev/main_vm.tf",
-)
 #: Paths whose change ships in the images or beast's worktree. infra/main-vm is
 #: not here: the VM reads it at boot, so it rolls out through Terraform.
 DEPLOYABLE = (
@@ -47,7 +41,7 @@ DEPLOYABLE = (
     "infra/beast/",
     "scripts/release_healer.py",
     "okf/research/gateway-smokes.json",
-    SANDBOX_SHELL_PIN,
+    "sandbox_image/shell.digest",
 )
 #: Paths Deploy's gateway job applies with Terraform (infra/litellm/gcp mounts them).
 GATEWAY_TREES = ("infra/litellm/",)
@@ -167,50 +161,6 @@ def older_build(candidate: dict[str, Any], previous: dict[str, Any]) -> bool:
         return payload["run_number"], int(attempt)
 
     return order(candidate) < order(previous)
-
-
-def sandbox_base_inputs(
-    candidate: dict[str, Any], infra: str, *, cwd: Path = REPO_ROOT
-) -> dict[str, Any]:
-    """Identify the released recipe, shell pin and Terraform CA inputs."""
-    if not candidate.get("pair") or not candidate.get("sandbox_recipe_tree"):
-        return {}
-    refs = [
-        f"{candidate['commit']}:{SANDBOX_SHELL_PIN}",
-        *(f"{infra}:{path}" for path in SANDBOX_CA_INPUTS),
-    ]
-    shell, *ca = subprocess.check_output(
-        ["git", "rev-parse", *refs], cwd=cwd, text=True
-    ).splitlines()
-    return {"recipe": candidate["sandbox_recipe_tree"], "shell": shell, "ca": ca}
-
-
-def sandbox_base_pending(inputs: dict[str, Any], previous: dict[str, Any]) -> bool:
-    """Arm the bake for a changed input or an unfinished attempt."""
-    return bool(inputs) and (
-        previous.get("outcome") != "ready" or inputs != previous.get("inputs")
-    )
-
-
-def sandbox_base_fresh(
-    candidate: dict[str, Any],
-    selections: list[dict[str, Any]],
-    *,
-    main_ref: str,
-    cwd: Path = REPO_ROOT,
-) -> bool:
-    """Reject released descendants and newer Builds of the same public commit."""
-    newer_commits = set(
-        subprocess.check_output(
-            ["git", "rev-list", f"{candidate['commit']}..{main_ref}"],
-            cwd=cwd,
-            text=True,
-        ).splitlines()
-    )
-    return not any(
-        selection["commit"] in newer_commits or older_build(candidate, selection)
-        for selection in selections
-    )
 
 
 def superseded(
@@ -438,15 +388,6 @@ def main(argv: list[str] | None = None) -> int:
         "--tick", action="store_true", help="an hourly tick may skip a commit"
     )
     stale.add_argument("--failed", default="", help="the newest attempt that failed")
-    bake = commands.add_parser("sandbox-base", help="decide the sandbox host release")
-    bake.add_argument("--candidate", type=json.loads, required=True)
-    bake.add_argument("--infra", required=True)
-    bake.add_argument("--previous", type=json.loads, required=True)
-    bake_fresh = commands.add_parser(
-        "sandbox-base-fresh", help="compare bake selections"
-    )
-    bake_fresh.add_argument("--candidate", type=json.loads, required=True)
-    bake_fresh.add_argument("--main-ref", required=True)
     build = commands.add_parser("build-admission", help="admit main or stop this run")
     build.add_argument("--head", required=True)
     build.add_argument("--repository", required=True)
@@ -500,16 +441,6 @@ def main(argv: list[str] | None = None) -> int:
         decision, reason = gateway_decision(args.since, args.head, failed=args.failed)
         print(f"gateway: {reason}", file=sys.stderr)
         print(f"gateway={'true' if decision else 'false'}")
-        return 0
-    if args.command == "sandbox-base":
-        inputs = sandbox_base_inputs(args.candidate, args.infra)
-        pending_bake = sandbox_base_pending(inputs, args.previous)
-        print(json.dumps({"inputs": inputs, "pending": pending_bake}))
-        return 0
-    if args.command == "sandbox-base-fresh":
-        selections = [json.loads(line) for line in sys.stdin if line.strip()]
-        fresh = sandbox_base_fresh(args.candidate, selections, main_ref=args.main_ref)
-        print("true" if fresh else "false")
         return 0
     if args.command == "superseded":
         # The newest success and the newest attempt: a failed one may have moved the VM.

@@ -692,6 +692,13 @@ A paired Build adds the immutable sidecar digest to this record and fails
 if it cannot upload it. Without a pair, a failed upload does not fail Build.
 The production `main-vm-release` Deployment records which pair shipped.
 
+When the paired hosted revision contains a `sandbox_image` Git tree,
+Build records its SHA as `sandbox_recipe_tree` in `hosted-image-build`.
+The `--verified` mode of `scripts/hosted_build_record.py` resolves a Build release
+ID against its successful producer and exact attempt. It verifies the archive
+digest and the recorded public CI result and hosted `merged` marker before
+returning the pair.
+
 Build's cache and fallback lookups read unexpired `hosted-image-build` artifacts
 in order of creation, newest first. A no-op Build has no artifact and does not
 hide the preceding record. The reader checks the successful main Build producer,
@@ -1237,10 +1244,6 @@ while it waits (the job shows `cancelled` with no steps), leaving production wit
 newer commit's change there. `apply` is never replaced; in an older release it skips its
 steps when a newer release or migration already covers it. The healer repairs eligible CI and Build runs and may dispatch landing, but
 does not repair cancelled release jobs; cut a new release of the newest built commit.
-
-For the shared sandbox host image, read the same Deploy run's `sandbox-base` job
-separately. It reports the sandbox image and fingerprint after publishing or an
-unchanged-family check. Use its selected release ID to find the paired Build.
 
 A release of a commit that lacks a migration already on `main` is refused by
 `require-migration-head.sh` before Migrate opens its production Deployment, so it records
@@ -1990,7 +1993,6 @@ The switch is `sandbox_settings_enabled = true` in `infra/control-plane/dev/dev.
 2. The next Deploy run after step 1 applies the metadata, because Deploy applies `infra/control-plane/dev` before `infra/sandboxes`. Check with `gcloud compute instances describe ge-dev-main --zone us-east1-b --format=json | jq '.metadata.items[] | select(.key | startswith("ge-sandbox-"))'` that the non-empty `ge-sandbox-*` keys appear and empty outputs (such as unset gateway outputs) are absent.
 3. Rerun the main VM startup script over IAP SSH so `/etc/ge/release.conf` picks up the new metadata: `gcloud compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap --command 'sudo google_metadata_script_runner startup'`. Check with `sudo grep '^GE_SANDBOX_' /etc/ge/release.conf` that only the non-empty keys are listed, both subscriptions among them.
 4. Trigger a release (or wait for the next release) so `ge-release.sh` refreshes `/opt/ge/deploy.env` and recreates `api` and `worker`. Check with `sudo grep '^GE_SANDBOX_' /opt/ge/deploy.env` and `docker inspect` (or `docker exec <api|worker> env | grep '^GE_SANDBOX_'`) that only the configured keys are present and `score-worker`, `finish-worker`, and `web` have none. No code in this repository reads the two subscriptions yet.
-
 ### Sandbox gateway rollouts
 
 Deploy replaces a gateway when its image or startup hash differs from the last
@@ -2053,40 +2055,3 @@ With `gateway_enabled = true`, the deployer can read and change IAM policies on 
 The deployer's `roles/iap.tunnelResourceAccessor` grant covers `TunnelInstance` port 22 only. On the sandbox network, `admin-ssh-to-gateway` admits IAP SSH only to VMs tagged `sandbox-gateway`. The `gateway-to-sandbox-ssh` rule allows SSH from the gateway subnet to VMs tagged `sandbox`.
 
 For manual recovery, run `scripts/deploy_sandbox_gateway.py` with `--deployer-account` set to the deployer service account email and the image digest from the last successful `sandbox-gateway-release` Deployment. Every `gcloud compute ssh` call passes `--account=<deployer_account>`, so manual recovery needs credentials for that account (or `CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE`, `CLOUDSDK_AUTH_ACCESS_TOKEN`, or `CLOUDSDK_AUTH_ACCESS_TOKEN_FILE`). The `sandbox-gateway-apply` concurrency group serializes workflow runs only; it does not lock out a local operator. Before running the script by hand, pause releases (`DEPLOY_PAUSED=true`) and confirm no `Deploy` run's `sandbox-gateway` job is queued or in progress.
-
-## Sandbox host image releases
-
-The production `sandbox-base` job follows release selection, Build and Terraform.
-Pausing releases and rolling back app images exclude this job. A private guest
-recipe change, a public shell pin change, a CA configuration change or an
-unfinished attempt can arm it independently of the app jobs. Deploy records
-newer paired Builds even when their inputs match the ready image, so a delayed
-release cannot supersede them. An infra-only release can carry a newer host
-selection after Deploy revalidates the referenced Build's artifact digest,
-producing run attempt and recorded public and hosted CI markers. The job checks
-the same evidence before emitting checkout pins. Missing or mismatched proof
-fails the sandbox host release path.
-
-Deploy can arm the job after Terraform when the digest of the applied project,
-outputs bucket, SSH CA version, bake event subscription, subnetwork and
-environment differs from the digest recorded with the last bake attempt. The job
-reads the settings from main VM metadata. If the subscription is absent, it
-marks the selection as waiting.
-A later Terraform apply that sees the subscription and SSH CA can resume it.
-
-The job uses the production deployer's WIF identity and a read-only checkout of
-the paired hosted SHA. It checks the family against the selected recipe, shell
-digest and applied SSH CA before creating resources. A matching fingerprint
-records an unchanged-family result. A change stages a READY image before updating
-the family. The final eligibility check and promotion hold the same Beast lock as
-selection writes. The job also rechecks the sandbox metadata read for that attempt.
-Both steps use the release user's lock directory under `GE_RELEASE_STATE` or
-`~/.local/state/ge`. The lock relies on Beast being the sole host with its runner label.
-
-The GitHub `sandbox-base-release` environment has selection records and
-`sandbox-base-release` attempt Deployments. The job records the planned VM, image,
-recipe object and request IDs before uploading. A later eligible release
-reconciles the unfinished attempt first. Recovery leaves published images in the
-family and retains the temporary disk and recipe while an image copy is pending.
-Read the attempt status and job log for the selected release. If the job reports a
-provider error, use that attempt's identifiers to find its private Cloud logs.

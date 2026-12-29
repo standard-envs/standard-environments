@@ -116,125 +116,6 @@ def test_with_no_production_deployment_on_record_it_deploys(repo: Path) -> None:
     assert mod.pending_decision("", head, cwd=repo)[0] is True
 
 
-def _sandbox_pair(commit: str, tree: str = "a" * 40) -> dict:
-    """Make a paired payload whose app and sidecar images are unchanged."""
-    return {
-        "commit": commit,
-        "pair": {"private": {"sha": tree}, "release_id": "12-1"},
-        "run_number": 5,
-        "sandbox_recipe_tree": tree,
-        **dict.fromkeys(
-            (
-                "web",
-                "control_plane",
-                "zero",
-                "plugin_run",
-                "runtime",
-                "sidecar",
-                "alembic_head",
-            ),
-            "unchanged",
-        ),
-    }
-
-
-@pytest.mark.parametrize("change", ["recipe", "shell", "ca", "unfinished", "none"])
-def test_sandbox_base_decides_independently_of_app(repo: Path, change: str) -> None:
-    """The recipe, shell, configured CA or unfinished attempt can arm the bake."""
-    mod = _load()
-    base = _commit(
-        repo,
-        "sandbox_image/shell.digest",
-        "infra/sandboxes/outputs.tf",
-        "infra/sandboxes/kms.tf",
-        "infra/control-plane/dev/main_vm.tf",
-    )
-    released = _sandbox_pair(base)
-    inputs = mod.sandbox_base_inputs(released, base, cwd=repo)
-    prior = {"inputs": inputs, "outcome": "ready"}
-    candidate = released
-    infra = base
-    if change == "recipe":
-        candidate = _sandbox_pair(base, "b" * 40)
-        assert not mod.pending_decision(
-            base, base, candidate=candidate, released=released, cwd=repo
-        )[0]
-    elif change == "shell":
-        (repo / "sandbox_image/shell.digest").write_text("another digest\n")
-        _git(repo, "commit", "-qam", "new shell")
-        candidate = _sandbox_pair(_git(repo, "rev-parse", "HEAD"))
-    elif change == "ca":
-        (repo / "infra/sandboxes/outputs.tf").write_text("a different CA version\n")
-        _git(repo, "commit", "-qam", "new CA output")
-        infra = _git(repo, "rev-parse", "HEAD")
-    elif change == "unfinished":
-        prior["outcome"] = "in_progress"
-    else:
-        infra = _commit(repo, "okf/runbooks/note.md")
-
-    inputs = mod.sandbox_base_inputs(candidate, infra, cwd=repo)
-    assert mod.sandbox_base_pending(inputs, prior) == (change != "none")
-    assert not mod.sandbox_base_pending(
-        mod.sandbox_base_inputs({"commit": base}, infra, cwd=repo), prior
-    )
-
-
-def test_sandbox_base_job_pins_hosted_and_runs_independently() -> None:
-    """Only a forward unpaused release starts the serial bake after Terraform."""
-    job = _workflow()["jobs"]["sandbox-base"]
-    assert job["needs"] == ["pending", "build", "terraform"]
-    assert job["environment"] == "production"
-    assert job["permissions"]["id-token"] == "write"
-    assert job["concurrency"] == {
-        "group": "sandbox-base-bake",
-        "cancel-in-progress": False,
-        "queue": "max",
-    }
-    assert "github.event_name == 'workflow_run'" in job["if"]
-    assert "vars.DEPLOY_PAUSED != 'true'" in job["if"]
-    assert "needs.pending.outputs.sandbox_base == 'true'" in job["if"]
-    reader = next(s for s in job["steps"] if s.get("id") == "bake_reader")
-    assert reader["with"]["permission-contents"] == "read"
-    checkout = next(s for s in job["steps"] if s.get("id") == "bake_checkout")
-    assert checkout["with"]["ref"] == "${{ steps.bake_preflight.outputs.hosted_sha }}"
-    assert checkout["with"]["persist-credentials"] is False
-    assert checkout["with"]["path"] == ".hosted"
-    cleanup = next(
-        s for s in job["steps"] if "Remove the hosted checkout" in s.get("name", "")
-    )
-    assert "always()" in cleanup["if"]
-    assert "needs.pending.outputs.sandbox_base_waiting == 'true'" in job["if"]
-
-
-def test_sandbox_gateway_runbook_stays_under_terraform_settings() -> None:
-    """Keep the gateway procedure with the metadata and Terraform steps it uses."""
-    note = (ROOT / "okf/runbooks/main-vm.md").read_text()
-    gateway = note.index("\n### Sandbox gateway rollouts\n")
-    assert (
-        note[:gateway]
-        .rsplit("\n## ", 1)[-1]
-        .startswith("Sandbox settings from Terraform\n")
-    )
-
-
-def test_sandbox_base_fresh_compares_a_newer_commit_and_same_commit_build(
-    repo: Path,
-) -> None:
-    """A delayed job cannot replace the selection of either newer release."""
-    mod = _load()
-    base = _git(repo, "rev-parse", "HEAD")
-    later = _commit(repo, "example")
-    build = _sandbox_pair(base)
-    newer_attempt = {**build, "pair": {**build["pair"], "release_id": "12-2"}}
-    newer_build = {**build, "run_number": 6}
-    assert mod.sandbox_base_fresh(build, [build], main_ref=later, cwd=repo)
-    for selection in (_sandbox_pair(later), newer_build, newer_attempt):
-        assert not mod.sandbox_base_fresh(build, [selection], main_ref=later, cwd=repo)
-    assert mod.sandbox_base_fresh(
-        newer_build, [newer_attempt], main_ref=later, cwd=repo
-    )
-
-
 def test_a_rollback_to_another_database_head_is_refused_with_the_runbook(
     tmp_path: Path,
 ) -> None:
@@ -318,7 +199,6 @@ def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> Non
         "gateway",
         "terraform",
         "sandbox-gateway",
-        "sandbox-base",
     }
     for name, job in jobs.items():
         assert job["runs-on"] == ["self-hosted", "beast"], name
@@ -927,8 +807,8 @@ def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -
         '"$gateway" == *gateway=false* && "$terraform" == *SUPERSEDED=true*'
         in (check["run"])
     )
-    # Build and apply gate on deploy. The Terraform and gateway jobs gate on noop.
-    # Sandbox-base and billing have separate guards.
+    # Every job that names an environment: build and apply gate on deploy, gateway,
+    # terraform and sandbox-gateway also on noop, billing rides build.
     assert {name for name, job in jobs.items() if "environment" in job} == {
         "build",
         "apply",
@@ -936,11 +816,9 @@ def test_a_tick_with_nothing_to_ship_skips_every_job_that_opens_a_deployment() -
         "gateway",
         "terraform",
         "sandbox-gateway",
-        "sandbox-base",
     }
     for name in ("gateway", "terraform", "sandbox-gateway"):
         assert "needs.pending.outputs.noop != 'true'" in jobs[name]["if"], name
-    assert "needs.pending.outputs.sandbox_base == 'true'" in jobs["sandbox-base"]["if"]
     assert "vars.SANDBOX_GATEWAY_PROJECT != ''" in jobs["sandbox-gateway"]["if"]
     assert "needs.apply.outputs.superseded" not in jobs["sandbox-gateway"]["if"]
     assert "github.event_name == 'workflow_dispatch'" in jobs["sandbox-gateway"]["if"]
