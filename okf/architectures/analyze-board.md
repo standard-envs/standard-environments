@@ -30,6 +30,8 @@ covers:
   - "services/api/tests/test_reader_group_pages.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
+  - "services/api/src/ge_api/services/analyze_team.py"
+  - "services/api/tests/test_analyze_team_parts.py"
   - "services/api/src/ge_api/services/leaderboard_evidence_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
   - "services/api/src/ge_api/services/leaderboard_model_groups.py"
@@ -433,12 +435,15 @@ the commit (see "Marks and the rebuild"). The writers:
   `queued_by_insert` on all three events, so a commit that writes only seats waits for the drain where the
   process can start one, a private run's too, and one that also writes its trial projects as before and takes
   the seat row with it. The row names the job, so it is a metric re-read ("Run ends" below) and ends no run; a
-  trial with no job queues its whole family, as an access change does. No board reads a seat row yet
-  ([ADR-0111](../adrs/adr-0111-team-agent-analytics.md)).
+  trial with no job queues its whole family, as an access change does. Since STA-1840 (2026-12-29), team
+  boards read `trial_team_members` on `trial_outcomes.root_trial_id` during `_document()` in autocommit
+  `reading()` ([ADR-0111](../adrs/adr-0111-team-agent-analytics.md)).
 - **A seat's metrics are written, or a seat's gateway call arrives.** Since STA-1839 (2026-12-29) a
   write to `trial_actor_metric_projections` queues the same kind of row, except an update of its first-token
   columns alone. A successful call on a `seat/<name>` route that is timed or names a session queues the job that
-  owns the route, and the drain then refreshes that seat's first-token times. No board reads these rows yet.
+  owns the route, and the drain then refreshes that seat's first-token times. Since STA-1840 (2026-12-29),
+  team boards read `trial_actor_metric_projections` on `trial_outcomes.root_trial_id` during
+  `_document()` in autocommit `reading()`.
 - **A dataset is published; a dataset group is saved or removed.** `mark_dataset_boards`
   marks the dataset's boards and asks for the rebuild after the commit. A publish
   (`_publish_locked`) and a version removal (`mark_removed`) mark through
@@ -2055,6 +2060,29 @@ reads it yet.
   a cost and a wall time, `cost` and `wall`, from `FRONTIER_MEASURES`), `task_values` (each
   values part's digest by run group) and `later` (one digest over the names and digests of the
   values, `task_field` and `tool_names` parts, so `["board"]` changes when one of them does).
+- Since 2026-12-29 (STA-1840, [ADR-0111](../adrs/adr-0111-team-agent-analytics.md)), team and
+  multi-step boards also store sanitized `configurations[*].team` roster metadata and optional
+  `workflow_modes` (derived from team detection and declared task steps `has_steps`, with no
+  `trial_rewards` slash scan) in `["board"]`, plus lazy document parts split by `TEAM_SPLIT`
+  (`["team_seats", <config>]`, `["team_seat_tasks", <config>]`). Cross-lineup role rollups
+  (`["team_roles"]`) are tracked in `STA-1840-D`, Matched Substitutions and bounded per-seat
+  skill/MCP name maps in `STA-1840-B`, and workflow-step rollups (`["workflow_steps", <config>]`
+  and `team_seats[*].steps`) in `STA-1840-C`. Each seat inside `["team_seat_tasks", <config>]`
+  stores sparse `task_indices` with aligned `n` and `mean` arrays so allocation stays O(rows)
+  even across task-specific rosters; both `TEAM_SEATS` and `TEAM_SEAT_TASKS` share a `top_seats`
+  CTE keeping at most `MAX_CONFIG_SEATS` (100) seats per config (`count(*) DESC, seat_name
+  COLLATE "C"`) and rejecting TOAST-compressed or `> 256`-byte `seat_name` values in O(1).
+  `TEAM_SEATS` bounds all 8 singular text identity columns (`role`, `planned_*`, `observed_*`)
+  to uncompressed `<= 256` B in O(1) before grouping/drift comparison, emits them and bounded
+  `labels` (`<= 1,024` B uncompressed) only when all pooled trials agree (omitting ambiguous
+  values while preserving `drifted`), reads strict `trial_actor_metric_projections.cost_usd`
+  only (never falling back to `trial_team_members.cost_usd`), and carries scalar skill/MCP
+  counts. Their names and digests are hashed into `first_view.team_later` (omitted when none
+  exist), leaving `first_view.later` and `VIEW_PARTS` unchanged. Single-agent, single-step
+  boards run zero team SQL queries and emit none of these parts (`team_analytics` in
+  `BOARD_SECTIONS` rebuilds existing built boards once). REST `_alias_edits` aliases hidden
+  task keys inside `["team_seat_tasks", <config>]`, and no part holds `startup_error`,
+  `trajectory_path`, or `trace_digest`.
 
 Neither is part of the document. `document_parts` leaves the values parts out of every
 document read, and `assemble` and `assemble_text` drop both. `_stored_digests` does list the values

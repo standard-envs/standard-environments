@@ -34,6 +34,12 @@ SPLIT: dict[str, tuple[str, ...]] = {
 }
 #: The board-wide sections stored apart from the rest, which change less often.
 APART = ("tasks",)
+#: Team sections split by config key, hashed in `first_view.team_later`.
+TEAM_SPLIT: dict[str, tuple[str, ...]] = {
+    "team_seats": ("config",),
+    "team_seat_tasks": ("config",),
+}
+_ALL_SPLIT: dict[str, tuple[str, ...]] = {**SPLIT, **TEAM_SPLIT}
 REST = "board"
 
 
@@ -145,6 +151,18 @@ def _frontier_tasks(mean: Mapping[str, Sequence[float | None]]) -> dict[str, int
     return {"reward": sum(r is not None for r in rewards), **both}
 
 
+def _split_section(
+    rest: dict[str, Any], section: str, fields: tuple[str, ...]
+) -> list[Part]:
+    """Group a list section by *fields*, leave `[]` in *rest*, and return its parts."""
+    runs: dict[tuple[Any, ...], list[Any]] = {}
+    for row in rest[section]:
+        runs.setdefault(tuple(row[f] for f in fields), []).append(row)
+    # Left empty in the rest, so a section with no rows assembles as one.
+    rest[section] = []
+    return [Part(_name(section, *key), rows) for key, rows in runs.items()]
+
+
 def split(document: dict[str, Any]) -> list[Part]:
     """*document* as parts, which `assemble` turns back into an equal document, and
     beside them its cells' values parts and first-view figures (ADR-0089)."""
@@ -154,23 +172,25 @@ def split(document: dict[str, Any]) -> list[Part]:
     for section, fields in SPLIT.items():
         if section not in rest:
             continue
-        runs: dict[tuple[Any, ...], list[Any]] = {}
-        for row in rest[section]:
-            runs.setdefault(tuple(row[f] for f in fields), []).append(row)
-        # Left empty in the rest, so a section with no rows assembles as one.
-        rest[section] = []
-        made = [Part(_name(section, *key), rows) for key, rows in runs.items()]
+        made = _split_section(rest, section, fields)
         parts += made
         if section in LATER:
             later += made
     for section in APART:
         if section in rest:
             parts.append(Part(_name(section), rest.pop(section)))
+    team_later: list[Part] = []
+    for section, fields in TEAM_SPLIT.items():
+        if section not in rest:
+            continue
+        made = _split_section(rest, section, fields)
+        parts += made
+        team_later += made
     if "cells" in document:
         values = _values(document["cells"])
         parts += values.values()
         later += values.values()
-        rest[FIRST_VIEW] = {
+        first_view: dict[str, Any] = {
             "cell_range": _cell_range(document["cells"]),
             "frontier_tasks": {
                 config: _frontier_tasks(part.content["mean"])
@@ -181,6 +201,13 @@ def split(document: dict[str, Any]) -> list[Part]:
             # whenever one of them does.
             "later": Part("", {part.part: part.digest for part in later}).digest,
         }
+        if team_later:
+            # Kept separate from `first_view.later` so older clients' `laterDigest`
+            # stays valid during rolling deploys (ADR-0111); PR 09 hydrates it.
+            first_view["team_later"] = Part(
+                "", {part.part: part.digest for part in team_later}
+            ).digest
+        rest[FIRST_VIEW] = first_view
     parts.append(Part(_name(REST), rest))
     return parts
 
@@ -202,7 +229,7 @@ def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
         section = json.loads(name)[0]
         if section == REST:
             document.update({k: v for k, v in content.items() if k != FIRST_VIEW})
-        elif section in SPLIT:
+        elif section in _ALL_SPLIT:
             split_rows.setdefault(section, []).append((name, content))
         else:
             document[section] = content
@@ -234,7 +261,7 @@ def assemble_text(
     rest = edit_rest({k: v for k, v in rest.items() if k not in left_out})
     members = [json.dumps(rest, separators=(",", ":"))[1:-1]]
     for section, named in sections.items():
-        if section in SPLIT:
+        if section in _ALL_SPLIT:
             rows = ",".join(text[1:-1] for _, text in sorted(named) if text != "[]")
             members.append(f"{json.dumps(section)}:[{rows}]")
         else:

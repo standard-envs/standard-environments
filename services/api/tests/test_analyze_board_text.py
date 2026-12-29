@@ -506,3 +506,54 @@ def test_the_web_fixture_is_the_parts_split_writes() -> None:
     }
     names = "".join(c["key"] for c in document["configurations"])
     assert set('"\\é\x7f\U0001f642') <= set(names)
+
+
+async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
+    monkeypatch: Any,
+) -> None:
+    """REST `_served` splices team lazy parts and aliases hidden task keys inside
+    `["team_seat_tasks", <config>]` without exposing raw hidden names."""
+    document = _document() | {
+        "workflow_modes": ["team"],
+        "team_seats": [
+            {
+                "config": "c1",
+                "seat_name": "lead",
+                "role": "orchestrator",
+                "seat_trials": 2,
+            }
+        ],
+        "team_seat_tasks": [
+            {
+                "config": "c1",
+                "tasks": [SEEN, HIDDEN],
+                "seats": {
+                    "lead": {
+                        "task_indices": [0, 1],
+                        "mean": {"cost_usd": [0.4, 0.8]},
+                        "n": [2, 2],
+                    }
+                },
+            }
+        ],
+    }
+    names, cases = {HIDDEN: "hidden task 1"}, {CASE: "hidden case 1"}
+    body, _ = await _serve(monkeypatch, names, cases, _texts(document))
+    served = _loads(body)
+    assert not {HIDDEN, CASE} & _strings(served)
+    board = served["board"]
+    assert board["workflow_modes"] == ["team"]
+    assert board["team_seats"] == document["team_seats"]
+    assert board["team_seat_tasks"] == [
+        {
+            "config": "c1",
+            "tasks": [SEEN, "hidden task 1"],
+            "seats": {
+                "lead": {
+                    "task_indices": [0, 1],
+                    "mean": {"cost_usd": [0.4, 0.8]},
+                    "n": [2, 2],
+                }
+            },
+        }
+    ]

@@ -3,6 +3,7 @@ counts; the `BASE` queries share one set of binds, the others bind trial ids alo
 
 from ge_api.services.agent_receipts import EARLIER_RECEIPT_TEXT
 from ge_api.services.metric_registry import REWARD_PREFIX, STORED_METRICS
+from ge_api.services.trace_tool_metrics import TOOL_CLASS_NAMES
 
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
 #: values from scored trials, `agent_failure` from agent failures too; void, grading and
@@ -271,13 +272,17 @@ SELECT task, array_agg(DISTINCT substr(key, length(:reward) + 1)) AS dimensions
 """
 )
 
-#: Each counted task's family and promoted case key, for pairing graders; a family
-#: whose scored versions name different cases (or some none) has no case.
+#: Each counted task's family, promoted case key, and workflow-capability flags;
+#: a family whose scored versions name different cases (or some none) has no case.
 TASKS = """
 SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
        CASE WHEN count(DISTINCT t.case_key) FILTER (WHERE o.scored) = 1
              AND bool_and(t.case_key IS NOT NULL) FILTER (WHERE o.scored)
-            THEN min(t.case_key) FILTER (WHERE o.scored) END AS case_key
+            THEN min(t.case_key) FILTER (WHERE o.scored) END AS case_key,
+       bool_or(COALESCE(t.runtime_has_explicit_steps, false)
+               OR 'multi-step' = ANY(t.tags)) AS has_steps,
+       bool_or('team-harness' = ANY(t.tags)
+               OR 'start-sh' = ANY(t.tags)) AS has_team_tag
   FROM (SELECT *, outcome_class = 'scored' AND eligible AS scored FROM trial_outcomes
          WHERE trial_id = ANY(CAST(:trials AS uuid[]))) o
   JOIN tasks t ON t.task_id = o.task_id
@@ -361,3 +366,315 @@ DESCRIPTIVE = (
     ("task_field", TASK_FIELD),
     ("metric_field", METRIC_FIELD),
 )
+
+#: Counted team/multi-step outcomes deduplicated per `(config, root_trial_id)`;
+#: joins run facts on `root_trial_id` (ADR-0067) and drops voids and failed regrades.
+_TEAM_OUTCOMES = """
+m(config, trial_id) AS MATERIALIZED (
+  SELECT * FROM unnest(CAST(:configs AS text[]), CAST(:trials AS uuid[]))
+),
+o AS MATERIALIZED (
+  SELECT DISTINCT ON (m.config, t.root_trial_id)
+         m.config, t.trial_id, t.root_trial_id,
+         t.task_org || '/' || t.task_name AS task,
+         t.task_version,
+         t.outcome_class,
+         t.eligible,
+         t.score_reward
+    FROM m
+    JOIN trial_outcomes t ON t.trial_id = m.trial_id
+   WHERE t.outcome_class IN ('scored', 'failed')
+     AND (t.outcome_class <> 'failed' OR COALESCE(t.failure_class, 'agent') = 'agent')
+     AND (t.outcome_class = 'failed' OR t.eligible)
+     AND (t.trial_id = t.root_trial_id OR t.outcome_class <> 'failed')
+   ORDER BY m.config, t.root_trial_id,
+            (t.outcome_class = 'scored') DESC,
+            (t.trial_id <> t.root_trial_id) DESC,
+            t.finished_at DESC NULLS LAST,
+            t.trial_id DESC
+)
+"""
+
+#: Max label-map bytes kept in `TEAM_SEATS` (2026-12-29: PR #5080 security review).
+MAX_ROLE_LABEL_BYTES = 1024
+#: Max bytes for any `trial_team_members` text column before grouping/storage
+#: (2026-12-29: PR #5080 security review `PRRT_kwDOT8sw5c7KESsM`, 500 tasks × 256 KiB).
+MAX_TEAM_TEXT_BYTES = 256
+#: Max distinct seats kept per config in `TEAM_SEATS` and `TEAM_SEAT_TASKS`
+#: (2026-12-29: PR #5080 security review, 500 tasks × 8 × 1,024 seats = 4M rows).
+MAX_CONFIG_SEATS = 100
+_SMALL_LABEL = (
+    "pg_column_compression(tm.labels) IS NULL "
+    f"AND pg_column_size(tm.labels) <= {MAX_ROLE_LABEL_BYTES}"
+)
+_BOUNDED_LABELS = f"CASE WHEN {_SMALL_LABEL} THEN tm.labels ELSE '{{}}'::jsonb END"
+
+
+def _bounded_text(col: str) -> str:
+    """Reject TOAST-compressed or >MAX_TEAM_TEXT_BYTES text in O(1) before grouping."""
+    return (
+        f"CASE WHEN pg_column_compression({col}) IS NULL "
+        f"AND pg_column_size({col}) <= {MAX_TEAM_TEXT_BYTES} "
+        f"THEN {col} END"
+    )
+
+
+def _drifted_pair(planned: str, observed: str) -> str:
+    """Detect drift between two bounded text columns without detoasting."""
+    p, obs = _bounded_text(planned), _bounded_text(observed)
+    return f"({p} IS NOT NULL AND {obs} IS NOT NULL AND {p} <> {obs})"
+
+
+_TOP_CONFIG_SEATS = f"""
+top_seats AS MATERIALIZED (
+  SELECT config, seat_name
+    FROM (
+      SELECT o.config, tm.seat_name,
+             row_number() OVER (
+               PARTITION BY o.config
+               ORDER BY count(*) DESC, tm.seat_name COLLATE "C"
+             ) AS rn
+        FROM o
+        JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
+       WHERE pg_column_compression(tm.seat_name) IS NULL
+         AND pg_column_size(tm.seat_name) <= {MAX_TEAM_TEXT_BYTES}
+       GROUP BY o.config, tm.seat_name
+    ) ranked
+   WHERE rn <= {MAX_CONFIG_SEATS}
+)"""
+
+
+def _single_val(col: str) -> str:
+    """Return a bounded seat text column only when all non-null values agree."""
+    out = col.split(".", 1)[-1]
+    val = _bounded_text(col)
+    return f"CASE WHEN count(DISTINCT {val}) = 1 THEN min({val}) END AS {out}"
+
+
+_TC_TOTAL = " + ".join(
+    f"COALESCE((am.document->'tool_classes'->>'{name}')::double precision, 0)"
+    for name in TOOL_CLASS_NAMES
+)
+_TC_SHARES = ",\n       ".join(
+    f"avg(COALESCE((am.document->'tool_classes'->>'{name}')::double precision, 0)"
+    f" / NULLIF({_TC_TOTAL}, 0))"
+    f" FILTER (WHERE o.outcome_class = 'scored' AND {_TC_TOTAL} > 0) AS share_{name}"
+    for name in TOOL_CLASS_NAMES
+)
+
+
+#: Shared seat-metric aggregates over `trial_team_members` (`tm`) and
+#: `trial_actor_metric_projections` (`am`); never selects startup_error or trace paths.
+_SEAT_METRIC_SELECT = f"""
+       count(*) AS seat_trials,
+       count(*) FILTER (WHERE o.outcome_class = 'scored') AS scored_trials,
+       count(*) FILTER (WHERE tm.lifecycle_status = 'completed') AS completed,
+       count(*) FILTER (WHERE tm.lifecycle_status = 'unassigned') AS unassigned,
+       count(*) FILTER (WHERE tm.lifecycle_status = 'startup_failed') AS startup_failed,
+       count(*) FILTER (WHERE tm.lifecycle_status = 'errored') AS errored,
+       count(*) FILTER (WHERE tm.lifecycle_status = 'timed_out') AS timed_out,
+       count(*) FILTER (WHERE tm.lifecycle_status = 'unknown') AS unknown,
+       count(*) FILTER (WHERE tm.assigned IS TRUE) AS assigned_trials,
+       avg(tm.assignment_count) FILTER (WHERE o.outcome_class = 'scored')
+         AS assignment_count_mean,
+       avg(tm.n_steps) FILTER (WHERE o.outcome_class = 'scored') AS n_steps_mean,
+       avg(am.turns) FILTER (WHERE o.outcome_class = 'scored') AS turns_mean,
+       avg(am.llm_calls) FILTER (WHERE o.outcome_class = 'scored') AS llm_calls_mean,
+       avg(am.truncated_turns) FILTER (WHERE o.outcome_class = 'scored')
+         AS truncated_turns_mean,
+       avg(COALESCE(am.n_input_tokens, tm.n_input_tokens))
+         FILTER (WHERE o.outcome_class = 'scored') AS input_tokens_mean,
+       avg(COALESCE(am.n_cache_tokens, tm.n_cache_tokens))
+         FILTER (WHERE o.outcome_class = 'scored') AS cached_tokens_mean,
+       avg(am.n_cache_write_tokens) FILTER (WHERE o.outcome_class = 'scored')
+         AS cache_write_tokens_mean,
+       avg(COALESCE(am.n_output_tokens, tm.n_output_tokens))
+         FILTER (WHERE o.outcome_class = 'scored') AS output_tokens_mean,
+       avg(am.n_reasoning_tokens) FILTER (WHERE o.outcome_class = 'scored')
+         AS reasoning_tokens_mean,
+       avg(GREATEST(COALESCE(am.n_input_tokens, tm.n_input_tokens)
+                    - COALESCE(am.n_cache_tokens, tm.n_cache_tokens), 0))
+         FILTER (WHERE o.outcome_class = 'scored'
+                   AND COALESCE(am.n_input_tokens, tm.n_input_tokens) IS NOT NULL
+                   AND COALESCE(am.n_cache_tokens, tm.n_cache_tokens) IS NOT NULL)
+         AS uncached_input_tokens_mean,
+       avg(COALESCE(am.n_cache_tokens, tm.n_cache_tokens)::double precision
+           / COALESCE(am.n_input_tokens, tm.n_input_tokens))
+         FILTER (WHERE o.outcome_class = 'scored'
+                   AND COALESCE(am.n_input_tokens, tm.n_input_tokens) > 0
+                   AND COALESCE(am.n_cache_tokens, tm.n_cache_tokens) IS NOT NULL)
+         AS cache_hit_rate,
+       avg(am.n_reasoning_tokens::double precision
+           / COALESCE(am.n_output_tokens, tm.n_output_tokens))
+         FILTER (WHERE o.outcome_class = 'scored'
+                   AND COALESCE(am.n_output_tokens, tm.n_output_tokens) > 0
+                   AND am.n_reasoning_tokens IS NOT NULL)
+         AS thinking_share,
+       avg(am.cost_usd) FILTER (WHERE o.outcome_class = 'scored')
+         AS cost_usd_mean,
+       sum(am.cost_usd) FILTER (WHERE o.outcome_class = 'scored')
+         AS cost_usd_total,
+       count(am.cost_usd)
+         FILTER (WHERE o.outcome_class = 'scored') AS cost_priced_trials,
+       avg(am.estimated_cost_usd) FILTER (WHERE o.outcome_class = 'scored')
+         AS estimated_cost_usd_mean,
+       sum(am.estimated_cost_usd) FILTER (WHERE o.outcome_class = 'scored')
+         AS estimated_cost_usd_total,
+       count(am.estimated_cost_usd) FILTER (WHERE o.outcome_class = 'scored')
+         AS estimated_cost_trials,
+       avg(COALESCE(am.cost_usd, am.estimated_cost_usd))
+         FILTER (WHERE o.outcome_class = 'scored') AS effective_cost_usd_mean,
+       sum(COALESCE(am.cost_usd, am.estimated_cost_usd))
+         FILTER (WHERE o.outcome_class = 'scored') AS effective_cost_usd_total,
+       sum(COALESCE(
+         am.cost_usd, am.estimated_cost_usd,
+         NULLIF(
+           am.document->'metrics'->'known_cost_usd'->>'value', ''
+         )::double precision
+       )) FILTER (WHERE o.outcome_class = 'scored') AS known_cost_usd_total,
+       sum(am.priced_calls) FILTER (WHERE o.outcome_class = 'scored') AS priced_calls,
+       sum(am.total_calls) FILTER (WHERE o.outcome_class = 'scored') AS total_calls,
+       sum(tm.unpriced_requests) FILTER (WHERE o.outcome_class = 'scored')
+         AS unpriced_requests_total,
+       avg(am.wall_seconds) FILTER (WHERE o.outcome_class = 'scored')
+         AS wall_seconds_mean,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY am.wall_seconds)
+         FILTER (WHERE o.outcome_class = 'scored' AND am.wall_seconds IS NOT NULL)
+         AS wall_seconds_median,
+       avg(am.agent_seconds) FILTER (WHERE o.outcome_class = 'scored')
+         AS agent_seconds_mean,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY am.agent_seconds)
+         FILTER (WHERE o.outcome_class = 'scored' AND am.agent_seconds IS NOT NULL)
+         AS agent_seconds_median,
+       avg(COALESCE(am.n_output_tokens, tm.n_output_tokens)::double precision
+           / am.agent_seconds)
+         FILTER (WHERE o.outcome_class = 'scored' AND am.agent_seconds > 0
+                   AND COALESCE(am.n_output_tokens, tm.n_output_tokens) IS NOT NULL)
+         AS output_tokens_per_second_mean,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY am.ttft_p50_ms)
+         FILTER (WHERE o.outcome_class = 'scored' AND am.ttft_p50_ms IS NOT NULL)
+         AS ttft_p50_ms_median,
+       avg(am.ttft_p50_ms) FILTER (WHERE o.outcome_class = 'scored')
+         AS ttft_p50_ms_mean,
+       percentile_cont(0.5) WITHIN GROUP (ORDER BY am.ttft_p90_ms)
+         FILTER (WHERE o.outcome_class = 'scored' AND am.ttft_p90_ms IS NOT NULL)
+         AS ttft_p90_ms_median,
+       avg(am.ttft_p90_ms) FILTER (WHERE o.outcome_class = 'scored')
+         AS ttft_p90_ms_mean,
+       count(am.ttft_p50_ms) FILTER (WHERE o.outcome_class = 'scored') AS ttft_trials,
+       avg(am.tool_calls) FILTER (WHERE o.outcome_class = 'scored') AS tool_calls_mean,
+       avg(am.tool_errors) FILTER (WHERE o.outcome_class = 'scored')
+         AS tool_errors_mean,
+       sum(am.tool_errors) FILTER (WHERE o.outcome_class = 'scored')
+         AS tool_errors_total,
+       avg(am.tool_errors::double precision
+           / NULLIF(
+               am.document->'metrics'->'tool_errors'->>'covered', ''
+             )::double precision)
+         FILTER (
+           WHERE o.outcome_class = 'scored' AND am.tool_errors IS NOT NULL
+             AND NULLIF(
+               am.document->'metrics'->'tool_errors'->>'covered', ''
+             )::double precision > 0
+         ) AS tool_error_rate,
+       {_TC_SHARES},
+       avg((COALESCE((am.document->'tool_classes'->>'read')::double precision, 0)
+            + COALESCE((am.document->'tool_classes'->>'search')::double precision, 0))
+           / NULLIF((am.document->'tool_classes'->>'edit')::double precision, 0))
+         FILTER (WHERE o.outcome_class = 'scored'
+                   AND (am.document->'tool_classes'->>'edit')::double precision > 0)
+         AS read_edit_ratio,
+       avg(COALESCE((SELECT sum(e.v::double precision)
+                       FROM jsonb_each_text(am.document->'commands') e(k, v)), 0))
+         FILTER (WHERE o.outcome_class = 'scored' AND am.status = 'available'
+                   AND jsonb_typeof(am.document->'commands') = 'object')
+         AS commands_mean,
+       avg(am.skill_calls) FILTER (WHERE o.outcome_class = 'scored')
+         AS skill_calls_mean,
+       avg(CASE WHEN am.skill_calls = 0 THEN 0.0
+                ELSE (SELECT count(*)::double precision
+                        FROM jsonb_object_keys(am.document->'skills')) END)
+         FILTER (WHERE o.outcome_class = 'scored' AND am.status = 'available'
+                   AND am.skill_calls IS NOT NULL
+                   AND jsonb_typeof(am.document->'skills') = 'object')
+         AS skills_used_mean,
+       avg(am.mcp_calls) FILTER (WHERE o.outcome_class = 'scored') AS mcp_calls_mean,
+       avg(CASE WHEN am.mcp_calls = 0 THEN 0.0
+                ELSE (SELECT count(*)::double precision
+                        FROM jsonb_object_keys(am.document->'mcp_servers')) END)
+         FILTER (WHERE o.outcome_class = 'scored' AND am.status = 'available'
+                   AND am.mcp_calls IS NOT NULL
+                   AND jsonb_typeof(am.document->'mcp_servers') = 'object')
+         AS mcp_servers_used_mean,
+       avg(o.score_reward) FILTER (WHERE o.outcome_class = 'scored') AS team_reward_mean
+"""
+
+#: Per-config × per-seat rollup joining run facts on `root_trial_id` (ADR-0067).
+TEAM_SEATS = f"""
+WITH {_TEAM_OUTCOMES},
+{_TOP_CONFIG_SEATS}
+SELECT o.config,
+       tm.seat_name,
+       {_single_val("tm.role")},
+       CASE WHEN count(DISTINCT {_BOUNDED_LABELS}) = 1
+            THEN min(({_BOUNDED_LABELS})::text)::jsonb END AS labels,
+       {_single_val("tm.planned_cli")},
+       {_single_val("tm.planned_model")},
+       {_single_val("tm.planned_reasoning")},
+       {_single_val("tm.observed_cli")},
+       {_single_val("tm.observed_model")},
+       {_single_val("tm.observed_version")},
+       {_single_val("tm.observed_reasoning")},
+       bool_or(
+         {_drifted_pair("tm.planned_cli", "tm.observed_cli")}
+         OR {_drifted_pair("tm.planned_model", "tm.observed_model")}
+         OR {_drifted_pair("tm.planned_reasoning", "tm.observed_reasoning")}
+       ) AS drifted,
+       {_SEAT_METRIC_SELECT},
+       avg(o.score_reward)
+         FILTER (WHERE o.outcome_class = 'scored' AND tm.assigned IS TRUE)
+         AS team_reward_when_assigned,
+       count(o.score_reward)
+         FILTER (WHERE o.outcome_class = 'scored' AND tm.assigned IS TRUE)
+         AS assigned_scored_trials,
+       avg(o.score_reward)
+         FILTER (WHERE o.outcome_class = 'scored' AND tm.assigned IS FALSE)
+         AS team_reward_when_unassigned,
+       count(o.score_reward)
+         FILTER (WHERE o.outcome_class = 'scored' AND tm.assigned IS FALSE)
+         AS unassigned_scored_trials
+  FROM o
+  JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
+  JOIN top_seats ts ON ts.config = o.config AND ts.seat_name = tm.seat_name
+  LEFT JOIN trial_actor_metric_projections am
+    ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
+ GROUP BY o.config, tm.seat_name
+ ORDER BY o.config, tm.seat_name
+"""
+
+#: Per-config × per-task × per-seat core By-Task measures.
+TEAM_SEAT_TASKS = f"""
+WITH {_TEAM_OUTCOMES},
+{_TOP_CONFIG_SEATS}
+SELECT o.config,
+       o.task,
+       tm.seat_name,
+       count(*) AS n,
+       avg(am.cost_usd) AS cost_usd,
+       avg(am.estimated_cost_usd) AS estimated_cost_usd,
+       avg(COALESCE(am.n_input_tokens, tm.n_input_tokens)) AS input_tokens,
+       avg(COALESCE(am.n_output_tokens, tm.n_output_tokens)) AS output_tokens,
+       avg(am.agent_seconds) AS agent_seconds,
+       avg(am.ttft_p50_ms) AS ttft_p50_ms,
+       avg(am.tool_calls) AS tool_calls,
+       avg(CASE WHEN tm.assigned IS TRUE THEN 1.0
+                WHEN tm.assigned IS FALSE THEN 0.0 END) AS assigned_rate
+  FROM o
+  JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
+  JOIN top_seats ts ON ts.config = o.config AND ts.seat_name = tm.seat_name
+  LEFT JOIN trial_actor_metric_projections am
+    ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
+ WHERE o.outcome_class = 'scored'
+ GROUP BY o.config, o.task, tm.seat_name
+ ORDER BY o.config, o.task, tm.seat_name
+"""
