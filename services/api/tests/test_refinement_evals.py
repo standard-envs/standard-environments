@@ -43,6 +43,8 @@ __all__ = ["world"]
 
 NOW = datetime.now(UTC)
 EVAL = "eval-0123456789ab"
+SOURCE_EVAL = "eval-0123456789abcdef"
+SOURCE_TASK = "cd14d2fa-f954-5a59-9c54-2d8aba279e27"
 LIST = "/refinement/evals"
 ONE = f"{LIST}/{EVAL}"
 CANCEL = f"{ONE}/cancel"
@@ -87,6 +89,63 @@ async def test_a_read_claims_the_caller_as_owner_and_no_workflow(
         [],
     )
     assert (answer.status_code, answer.json()) == (200, DOCUMENT)
+
+
+@pytest.mark.parametrize("source", [SOURCE_TASK, SOURCE_EVAL])
+async def test_variation_reads_the_callers_saved_settings(
+    world: Presses, source: str
+) -> None:
+    """Both kinds of source use the caller's own library without a workflow claim."""
+    document = {
+        "format": 1,
+        "seed": {
+            "variation_of": source,
+            "eval": SOURCE_EVAL,
+            "workflow": str(WORKFLOW),
+            "round": ROUND,
+            "commit": "abc1234",
+            "folder": "skills/deploy",
+            "use_refinement_rubric": False,
+            "repair_rounds": 0,
+            "mcps": ["notes"],
+        },
+    }
+    world.answer = lambda _request: httpx.Response(200, json=document)
+    path = f"/refinement/eval-library/{source}/variation"
+    answer = await world.get(OWNER, path, params={"owner": STRANGER.user_id})
+    assert (answer.status_code, answer.json()) == (200, document)
+    (call,) = world.calls
+    assert (call.method, str(call.url)) == (
+        "GET",
+        f"{SERVICE_URL}/v1/eval-library/{source}/variation",
+    )
+    claim = _claim(call)
+    assert (claim["sub"], claim["owner"], claim["workflows"]) == (
+        OWNER.user_id,
+        OWNER.user_id,
+        [],
+    )
+
+    world.answer = _owners_service
+    other = await world.get(SHAREE, path, params={"owner": OWNER.user_id})
+    assert (other.status_code, other.content) == NOT_FOUND
+    assert _claim(world.calls[-1])["owner"] == SHAREE.user_id
+
+    world.answer = lambda _request: httpx.Response(404, json={"detail": "Not Found"})
+    older = await world.get(OWNER, path)
+    assert (older.status_code, older.json()) == (503, {"detail": UNAVAILABLE})
+
+
+@pytest.mark.parametrize(
+    "source", [EVAL, SOURCE_EVAL.upper(), SOURCE_TASK.upper(), "eval-0123456789abcdeg"]
+)
+async def test_malformed_variation_stays_in_the_app(
+    world: Presses, source: str
+) -> None:
+    """An invalid eval or library ID reads as missing without a service call."""
+    answer = await world.get(OWNER, f"/refinement/eval-library/{source}/variation")
+    assert (answer.status_code, answer.content) == NOT_FOUND
+    assert world.calls == []
 
 
 async def test_the_next_page_is_asked_for_by_the_last_eval(world: Presses) -> None:
@@ -504,6 +563,34 @@ async def test_a_start_keeps_each_pick_under_the_form_and_sends_none_of_them(
         f"notify refinement_evals:{OWNER.user_id}",
         "commit",
     ]
+
+
+async def test_plain_start_ignores_a_nested_variation_parent(form: Presses) -> None:
+    """A named field inside values cannot turn a plain start into a variation."""
+    sent = _sent(builder=_role("codex"))
+    sent["values"]["variation_of"] = SOURCE_EVAL
+    answer = await form.press(OWNER, START, sent)
+    assert answer.status_code == 200, answer.text
+    (call,) = form.calls
+    assert "variation_of" not in json.loads(call.content)
+
+
+@pytest.mark.parametrize("source", [SOURCE_TASK, SOURCE_EVAL])
+async def test_variation_starts_with_the_chosen_parent(
+    form: Presses, source: str
+) -> None:
+    """The start sends the parent, form ID and round under the workflow claim."""
+    sent = _sent(builder=_role("codex")) | {"variation_of": source}
+    answer = await form.press(OWNER, START, sent)
+    assert answer.status_code == 200, answer.text
+    (call,) = form.calls
+    body = json.loads(call.content)
+    assert (body["variation_of"], body["id"], body["round"]) == (
+        source,
+        str(FORM_ID),
+        ROUND,
+    )
+    assert _claim(call)["workflows"] == [str(WORKFLOW)]
 
 
 async def test_a_team_s_start_asks_to_map_it_with_the_builder_alone(

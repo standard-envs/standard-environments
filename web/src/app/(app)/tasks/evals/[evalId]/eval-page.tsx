@@ -26,6 +26,7 @@ import { cn, formatRelative } from "@/lib/utils";
 
 import { builderWords, EvalChip, evalHref, isGoing, plain } from "../../evals-list";
 import { EVAL_TASK_WORDS } from "../../eval-words";
+import { MakeVariationLink, useEvalVariation, VariationSource } from "../../eval-variation";
 import { tasksSectionHref } from "../../tasks-sections";
 import { pressFailure } from "../../workflows/[workflowId]/workflow-run-actions";
 import { DANGER, TaskDecision } from "./eval-decision";
@@ -209,6 +210,10 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
   });
   const blocks = taskBlocks(data);
   const taskAnchors = blocks.flatMap((block) => block.task ? [taskAnchor(block.task.id)] : []).join(" ");
+  const seed = useEvalVariation(userId, record.round ? record.id : undefined);
+  const variation = record.round && seed.isSuccess && seed.data.round === record.round && seed.data.workflow
+    ? { workflow: seed.data.workflow, round: record.round }
+    : undefined;
   const scrolledRef = useRef<string | null>(null);
   // The browser tries the URL's hash before this eval's task sections render; retry as tasks appear.
   useEffect(() => {
@@ -236,8 +241,10 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
     <>
       <p className="text-[12px] text-muted">{about.join(" · ")}</p>
       {record.round ? <p className="break-all font-mono text-[11.5px] text-muted">{`Round ${record.round}`}</p> : null}
-      {record.fromMap !== null || record.retryOf !== null ? (
+      {variation && !data.tasks.length ? <MakeVariationLink {...variation} source={record.id} /> : null}
+      {record.fromMap !== null || record.retryOf !== null || record.variationOf ? (
         <p className="flex flex-wrap gap-3 text-[12px]">
+          {record.variationOf ? <VariationSource source={record.variationOf} /> : null}
           {record.fromMap !== null ? <Link className="text-accent" href={evalHref(record.fromMap)}>From an earlier map</Link> : null}
           {record.retryOf !== null ? <Link className="text-accent" href={evalHref(record.retryOf)}>Retry of an earlier eval</Link> : null}
         </p>
@@ -259,6 +266,7 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
           userId={userId}
           evalId={record.id}
           block={block}
+          variation={variation}
           retryOf={record.retryOf}
           team={record.type === "mac"}
           why={why.data}
@@ -288,7 +296,8 @@ function Stages({ stages }: { stages: readonly EvalStage[] }) {
 }
 
 /** One task, how it stands, its gate rounds, its files and what is decided on it. */
-function Task({ userId, evalId, block, retryOf, team, why }: {
+function Task({ userId, evalId, block, variation, retryOf, team, why }: {
+  variation?: { workflow: string; round: string };
   userId: string;
   evalId: string;
   block: TaskBlock;
@@ -326,6 +335,7 @@ function Task({ userId, evalId, block, retryOf, team, why }: {
         {words !== null ? (
           <Chip tone={tone}>{missing === null ? words : `${words}: ${counted(missing, "thing")} missing`}</Chip>
         ) : null}
+        {task && variation ? <MakeVariationLink {...variation} source={task.id} /> : null}
         {task?.previous && retryOf ? (
           <Link className="text-[12px] text-accent underline" href={`${evalHref(retryOf)}#${taskAnchor(task.previous)}`}>
             Earlier attempt

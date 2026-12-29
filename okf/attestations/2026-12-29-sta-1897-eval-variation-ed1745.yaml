@@ -1,0 +1,91 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:01:54.098169Z"
+  kind: reread
+  status: pass
+  method: "Compared the STA-1897 paragraphs with tasks-evals-variation-p, the variation GET and EvalStart in refinement.py, OpenAPI and REST inventory, the client schema, eval page, variation links, round query parsing, form draft, reset and submission. Checked the parent and seed contract against trace-to-skill 47dba5aa. Other sections were not reread."
+  details: "Make variation reads the owner\u2019s saved settings and starts a separate eval under the round\u2019s workflow claim."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:01:54.098169Z"
+  kind: reread
+  status: pass
+  method: "Compared the STA-1897 paragraphs with tasks-evals-variation-p, the variation GET and EvalStart in refinement.py, OpenAPI and REST inventory, the client schema, eval page, variation links, round query parsing, form draft, reset and submission. Checked the parent and seed contract against trace-to-skill 47dba5aa. Other sections were not reread."
+  details: "Make variation reads the owner\u2019s saved settings and starts a separate eval under the round\u2019s workflow claim."
+- note: "okf/architectures/trace-data.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:01:54.098169Z"
+  kind: reread
+  status: pass
+  method: "Compared the STA-1897 paragraphs with tasks-evals-variation-p, the variation GET and EvalStart in refinement.py, OpenAPI and REST inventory, the client schema, eval page, variation links, round query parsing, form draft, reset and submission. Checked the parent and seed contract against trace-to-skill 47dba5aa. Other sections were not reread."
+  details: "Make variation reads the owner\u2019s saved settings and starts a separate eval under the round\u2019s workflow claim."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:01:54.098169Z"
+  kind: reread
+  status: pass
+  method: "Compared the STA-1897 paragraphs with tasks-evals-variation-p, the variation GET and EvalStart in refinement.py, OpenAPI and REST inventory, the client schema, eval page, variation links, round query parsing, form draft, reset and submission. Checked the parent and seed contract against trace-to-skill 47dba5aa. Other sections were not reread."
+  details: "Make variation reads the owner\u2019s saved settings and starts a separate eval under the round\u2019s workflow claim."
+- note: "okf/runbooks/refinement-service.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:01:54.098169Z"
+  kind: reread
+  status: pass
+  method: "Compared the STA-1897 paragraphs with tasks-evals-variation-p, the variation GET and EvalStart in refinement.py, OpenAPI and REST inventory, the client schema, eval page, variation links, round query parsing, form draft, reset and submission. Checked the parent and seed contract against trace-to-skill 47dba5aa. Other sections were not reread."
+  details: "Make variation reads the owner\u2019s saved settings and starts a separate eval under the round\u2019s workflow claim."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:02:00.246927Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for refinement.py, openapi.json, eval-library, eval-form and variation_of. The lane deletion note mentions the existing eval-form read. These notes were not reread in full."
+  details: "The owner library gains a variation read and the existing round start accepts a parent. The lane deletion checks are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:02:00.246927Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for refinement.py, openapi.json, eval-library, eval-form and variation_of. The lane deletion note mentions the existing eval-form read. These notes were not reread in full."
+  details: "The owner library gains a variation read and the existing round start accepts a parent. The lane deletion checks are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:02:00.246927Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for refinement.py, openapi.json, eval-library, eval-form and variation_of. The lane deletion note mentions the existing eval-form read. These notes were not reread in full."
+  details: "The owner library gains a variation read and the existing round start accepts a parent. The lane deletion checks are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:02:00.246927Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for refinement.py, openapi.json, eval-library, eval-form and variation_of. The lane deletion note mentions the existing eval-form read. These notes were not reread in full."
+  details: "The owner library gains a variation read and the existing round start accepts a parent. The lane deletion checks are unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:02:00.246927Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for refinement.py, openapi.json, eval-library, eval-form and variation_of. The lane deletion note mentions the existing eval-form read. These notes were not reread in full."
+  details: "The owner library gains a variation read and the existing round start accepts a parent. The lane deletion checks are unchanged."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:02:00.246927Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for refinement.py, openapi.json, eval-library, eval-form and variation_of. The lane deletion note mentions the existing eval-form read. These notes were not reread in full."
+  details: "The owner library gains a variation read and the existing round start accepts a parent. The lane deletion checks are unchanged."
+- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:02:00.246927Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for refinement.py, openapi.json, eval-library, eval-form and variation_of. The lane deletion note mentions the existing eval-form read. These notes were not reread in full."
+  details: "The owner library gains a variation read and the existing round start accepts a parent. The lane deletion checks are unchanged."
+- note: "okf/adrs/adr-0110-staged-loop-settings.md"
+  by: "agent6/sta-1897-eval-variation"
+  at: "2026-12-29T12:02:00.246927Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for refinement.py, openapi.json, eval-library, eval-form and variation_of. The lane deletion note mentions the existing eval-form read. These notes were not reread in full."
+  details: "The owner library gains a variation read and the existing round start accepts a parent. The lane deletion checks are unchanged."

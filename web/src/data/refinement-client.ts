@@ -1551,6 +1551,7 @@ const evalSchema = z.object({
   cancel_requested_at: z.string().nullable().optional(),
   stages: z.array(evalStageSchema).optional(),
   round: z.string().nullable().optional(),
+  variation_of: z.string().optional(),
   retry_of: z.string().nullable(),
   from_map: z.string().nullable(),
   failure: noteSchema,
@@ -1645,6 +1646,7 @@ export interface RefinementEval {
   readonly cancelAsked: boolean;
   readonly stages: readonly EvalStage[];
   readonly round: string | null;
+  readonly variationOf: string | null;
   readonly retryOf: string | null;
   readonly fromMap: string | null;
   readonly failure: string | null;
@@ -1720,6 +1722,7 @@ function evalOf(record: z.infer<typeof evalSchema>): RefinementEval {
     cancelAsked: Boolean(record.cancel_requested_at),
     stages: record.stages ?? [],
     round: record.round || null,
+    variationOf: record.variation_of ?? null,
     retryOf: record.retry_of,
     fromMap: record.from_map,
     failure: record.failure?.summary ?? null,
@@ -2257,6 +2260,63 @@ export async function decideEvalTask(evalId: string, taskId: string, choice: Eva
   await datasetJson(path, undefined, false, "POST", body);
 }
 
+const evalIdSchema = z.string().regex(/^eval-[0-9a-f]{16}$/);
+const taskIdSchema = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+const variationSource = z.union([evalIdSchema, taskIdSchema]);
+const positiveMinutes = z.number().int().positive();
+const variationSchema = z.object({
+  format: z.literal(1),
+  seed: z.object({
+    variation_of: variationSource,
+    eval: evalIdSchema,
+    workflow: detailId.nullable(),
+    round: detailId.nullable(),
+    commit: detailId.nullable(),
+    folder: z.string().nullable(),
+    use_refinement_rubric: z.boolean(),
+    must_do: z.string().optional(),
+    scenarios: z.string().optional(),
+    success_criteria: z.string().optional(),
+    author: z.string().optional(),
+    mcps: z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/)).optional(),
+    type: z.enum(["single", "multi-step", "mac"]).optional(),
+    network: z.enum(["open", "allowlist"]).optional(),
+    reward_strategy: z.enum(["mean", "final"]).optional(),
+    lint: z.boolean().optional(),
+    check: z.boolean().optional(),
+    analyze: z.boolean().optional(),
+    repair_rounds: countSchema.optional(),
+    max_tasks: z.number().int().positive().optional(),
+    builder_timeout_minutes: positiveMinutes.optional(),
+    map_timeout_minutes: countSchema.optional(),
+    plan_timeout_minutes: countSchema.optional(),
+    create_timeout_minutes: countSchema.optional(),
+    repair_timeout_minutes: countSchema.optional(),
+    review_timeout_minutes: countSchema.optional(),
+    image_timeout_minutes: positiveMinutes.optional(),
+    solver_timeout_minutes: positiveMinutes.optional(),
+    verifier_timeout_minutes: positiveMinutes.optional(),
+    team_timeout_minutes: positiveMinutes.max(1440).optional(),
+  }),
+});
+
+export type EvalVariation = z.infer<typeof variationSchema>["seed"];
+
+/** The source can be an eval ID or the UUID of a library task. */
+export function isVariationSource(source: string): boolean {
+  return variationSource.safeParse(source).success;
+}
+
+/** Load the owner's saved settings and check that the answer names the requested source. */
+export async function fetchEvalVariation(source: string, signal?: AbortSignal): Promise<EvalVariation> {
+  const path = `/refinement/eval-library/${encodeURIComponent(source)}/variation`;
+  const { seed } = variationSchema.parse(await datasetJson(path, signal));
+  if (seed.variation_of !== source || (evalIdSchema.safeParse(source).success && seed.eval !== source)) {
+    throw new Error("This variation is unavailable.");
+  }
+  return seed;
+}
+
 const formNoteSchema = z.object({ summary: z.string() }).nullable();
 // Version 1's record `form`. `team` is for a team's eval, and a service from before teams sends none.
 const evalFormSchema = z.object({
@@ -2340,6 +2400,7 @@ export interface EvalStartRequest {
   /** A role's `credential_id` is the sign-in or key picked for this eval alone. */
   readonly roles: Readonly<Record<string, { cli: string; model: string; effort: string; credential_id?: string }>>;
   readonly use_refinement_rubric: boolean;
+  readonly variation_of?: string;
   /** Sent for every team's eval: true only maps its workflow, false builds it as well. */
   readonly map_only?: boolean;
   /** The form's other fields that were changed, by name. */

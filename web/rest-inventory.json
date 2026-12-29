@@ -244,6 +244,7 @@
     {"method":"GET","path":"/refinement-sessions/runs/{run_id}/archive","tag":"refinement-sessions","summary":"Download one collected run, as one .zip","kind":"file-or-stream","files":["src/data/refinement-sessions-client.ts"]},
     {"method":"GET","path":"/refinement/databases","tag":"refinement","summary":"List all team database connections saved for workflows the caller owns","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/eval-library","tag":"refinement","summary":"The caller's Eval library, newest first","kind":"page-read","files":["src/data/refinement-client.ts"]},
+    {"method":"GET","path":"/refinement/eval-library/{source}/variation","tag":"refinement","summary":"Editable settings for a variation of the caller's eval or library task","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/eval-library/{task_id}","tag":"refinement","summary":"One task of the caller's Eval library by UUID","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/evals","tag":"refinement","summary":"The caller's evals, newest first","kind":"page-read","files":["src/data/refinement-client.ts"]},
     {"method":"GET","path":"/refinement/evals/{eval_id}","tag":"refinement","summary":"One of the caller's evals with its tasks and gate rounds","kind":"page-read","files":["src/data/refinement-client.ts"]},

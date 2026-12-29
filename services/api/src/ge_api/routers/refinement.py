@@ -1616,6 +1616,28 @@ async def get_refinement_eval_library_task(
 
 
 @router.get(
+    "/eval-library/{source}/variation",
+    response_model=dict[str, Any],
+    summary="Editable settings for a variation of the caller's eval or library task",
+    responses=_NO_EVAL,
+)
+async def get_refinement_eval_variation(
+    source: str, principal: CurrentUser, refinement: Refinement
+) -> dict[str, Any]:
+    """Read the saved settings by library task UUID or eval ID for the owner alone."""
+    if not re.fullmatch(_LIBRARY_UUID, source) and not re.fullmatch(
+        r"eval-[0-9a-f]{16}", source
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    return await refinement.read(
+        principal.user_id,
+        _own(principal.user_id),
+        f"/v1/eval-library/{source}/variation",
+        missing=NO_SUCH_EVAL,
+    )
+
+
+@router.get(
     "/evals/{eval_id}/reasons",
     response_model=dict[str, Any],
     summary="Why the rounds of one of the caller's evals ended as they did",
@@ -2037,6 +2059,7 @@ class EvalStart(BaseModel):
     folder: Text
     roles: dict[RoleName, EvalRole]
     use_refinement_rubric: StrictBool
+    variation_of: Text | None = None
     #: A team's eval: true only maps its workflow, with the builder alone; false builds
     #: from a fresh map. Left out or null, the service is sent no choice.
     map_only: StrictBool | None = None
@@ -2093,7 +2116,10 @@ async def start_refinement_eval(
     # Review note: `values` is the owner's own, who may set `map_only` outright as well;
     # the service checks what it is sent.
     form = {
-        **sent.values,
+        **{key: value for key, value in sent.values.items() if key != "variation_of"},
+        **(
+            {"variation_of": sent.variation_of} if sent.variation_of is not None else {}
+        ),
         "id": str(sent.id),
         "round": round_id,
         "commit": sent.commit,

@@ -17,6 +17,7 @@ import {
   fetchEvalForm,
   fetchRefinementSettings,
   fetchRoundPlan,
+  isVariationSource,
   picksFor,
   refinementKeys,
   startEval,
@@ -26,6 +27,7 @@ import {
   type EvalFormRole,
   type EvalStartRequest,
   type EvalTeam,
+  type EvalVariation,
   type PluginPick,
   type RefinementCredentials,
   type RefinementSetting,
@@ -35,6 +37,7 @@ import { useLeaveGuard } from "@/lib/use-leave-guard";
 import { isKeyAccessRefused, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
 import { evalHref } from "../../../../../evals-list";
+import { useEvalVariation, VariationSource } from "../../../../../eval-variation";
 import { tasksSectionHref } from "../../../../../tasks-sections";
 import { workflowHref, workflowRoundHref } from "../../../../workflow-addresses";
 import { WorkflowFolder } from "../../../workflow-page";
@@ -108,8 +111,11 @@ interface Kept {
 }
 
 /** A form nobody has touched. */
-function untouched(): Kept {
-  return { id: crypto.randomUUID(), buildId: crypto.randomUUID(), builds: false, folder: "", extra: "", values: {}, agents: {}, picks: {}, rubric: null, sameSolver: true };
+function untouched(form: EvalForm, seed?: EvalVariation): Kept {
+  const skill = seed?.type === "mac" ? "" : seed?.folder ?? "";
+  const folder = form.folders.includes(skill) ? skill : "";
+  const extra = !folder && form.cut ? skill : "";
+  return { id: crypto.randomUUID(), buildId: crypto.randomUUID(), builds: false, folder, extra, values: {}, agents: {}, picks: {}, rubric: null, sameSolver: !seed };
 }
 
 /** Keep *kept* in the tab; with storage off the form holds it only while it is open. */
@@ -125,18 +131,19 @@ function store(slot: string, kept: Kept): Kept {
 // Review note: a form kept before builds had their own id gets one here, which `change` stores when Build eval
 // is picked. A build can't be pressed before that, so a second press sends the same id.
 /** What the tab kept of this form, or a form nobody has touched. */
-function restore(slot: string): Kept {
+function restore(slot: string, form: EvalForm, seed?: EvalVariation): Kept {
   try {
     const saved = JSON.parse(window.sessionStorage.getItem(slot) ?? "null") as Partial<Kept> | null;
-    if (saved && typeof saved.id === "string") return { ...untouched(), ...saved };
+    if (saved && typeof saved.id === "string") return { ...untouched(form, seed), ...saved };
   } catch {
-    return untouched();
+    return untouched(form, seed);
   }
-  return store(slot, untouched());
+  return store(slot, untouched(form, seed));
 }
 
 /** The page that starts an eval of one round, for its workflow's owner. */
-export function EvalFormView({ workflowId, draftWorkflowId, roundId }: {
+export function EvalFormView({ workflowId, draftWorkflowId, roundId, variation }: {
+  variation?: string;
   workflowId: string;
   /** The workflow ID as written in the link that opened the draft. */
   draftWorkflowId: string;
@@ -150,7 +157,8 @@ export function EvalFormView({ workflowId, draftWorkflowId, roundId }: {
           {folder.owner_id === userId ? (
             <SwitchedOn plugin="eval-creator">
               <EvalLoad
-                key={`${userId} ${draftWorkflowId} ${roundId}`}
+                key={JSON.stringify([userId, draftWorkflowId, roundId, variation])}
+                variation={variation}
                 userId={userId}
                 workflowId={workflowId}
                 draftWorkflowId={draftWorkflowId}
@@ -173,6 +181,7 @@ interface Place {
   readonly userId: string;
   readonly workflowId: string;
   readonly draftWorkflowId: string;
+  readonly variation?: string;
   readonly roundId: string;
   readonly workflowName: string;
 }
@@ -180,6 +189,7 @@ interface Place {
 /** The form once what it starts from is read, or why it can't be shown. */
 function EvalLoad(place: Place) {
   const { userId, workflowId, draftWorkflowId, roundId, workflowName } = place;
+  const variation = useEvalVariation(userId, place.variation);
   const formKey = refinementKeys.evalForm(userId, workflowId, roundId);
   const form = useQuery({ queryKey: formKey, queryFn: ({ signal }) => fetchEvalForm(workflowId, roundId, signal) });
   // The round says which lane it is of, whose settings and saved sign-ins the form starts from.
@@ -203,6 +213,16 @@ function EvalLoad(place: Place) {
   useLiveSubjects([liveSubject.refinementRound(workflowId, roundId), liveSubject.refinementEvals(userId)], formKey);
   useLiveSubjects([liveSubject.refinement(workflowId), liveSubject.refinementModels(userId)], refinementKeys.settings(userId, workflowId));
 
+  const seed = place.variation === undefined ? undefined : variation.data;
+  if (place.variation !== undefined) {
+    if (!isVariationSource(place.variation) || variation.isError ||
+      (seed && (seed.workflow !== workflowId || seed.round !== roundId))) {
+      return <div className="p-4"><Failure text="This variation is unavailable." /></div>;
+    }
+    if (!seed || !variation.isFetchedAfterMount) {
+      return <p role="status" className="p-4 font-mono text-[11px] text-faint">Loading variation…</p>;
+    }
+  }
   const status = form.error instanceof DatasetRequestError ? form.error.status : undefined;
   if (status === 404) return <div className="p-4"><Failure text="This refinement was not found." /></div>;
   // Without any one of these the form would start from other defaults than the person's.
@@ -230,6 +250,7 @@ function EvalLoad(place: Place) {
       lane={lane}
       planLabel={planTitle(round.data)}
       form={form.data}
+      seed={seed}
       agentSetting={agentSettingOf(level)}
       credentials={credentials.data}
     />
@@ -289,8 +310,20 @@ function listed(items: readonly string[]): string {
   return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
+/** Offer saved settings through the current field controls, leaving unavailable choices at their defaults. */
+function variationValues(form: EvalForm, seed: EvalVariation): Record<string, string | boolean> {
+  const values: Record<string, string | boolean> = {};
+  for (const field of form.fields) {
+    const value = seed[field.name as keyof EvalVariation];
+    if (value == null || (field.choices && !field.choices.some((choice) => choice.value === value))) continue;
+    values[field.name] = typeof value === "boolean" ? value : Array.isArray(value) ? value.join(", ") : String(value);
+  }
+  return values;
+}
+
 /** The form: what is picked and typed, what is still missing, and the start. */
-function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane, planLabel, form, agentSetting, credentials }: Place & {
+function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane, planLabel, form, seed, agentSetting, credentials }: Place & {
+  seed?: EvalVariation;
   lane: string;
   planLabel: string;
   form: EvalForm;
@@ -298,11 +331,11 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   agentSetting: RefinementSetting | undefined;
   credentials: RefinementCredentials;
 }) {
-  const slot = `ge.eval-form.v1:${userId}:${draftWorkflowId}:${roundId}`;
+  const slot = `ge.eval-form.v1:${userId}:${draftWorkflowId}:${roundId}` + (seed ? `:variation:${seed.variation_of}` : "");
   const briefId = useId();
   const agentsId = useId();
   const shapeId = useId();
-  const [kept, setKept] = useState(() => restore(slot));
+  const [kept, setKept] = useState(() => restore(slot, form, seed));
   // Review note: React may run this updater twice, and `restore` as an initializer. The updater writes the
   // same text to the same key again, and a second `restore` reads what the first one stored.
   /** Change what is kept. */
@@ -321,7 +354,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         return was.id === sent.id ? { ...was, id } : was;
       };
       setKept(renewed);
-      store(slot, renewed(restore(slot)));
+      store(slot, renewed(restore(slot, form, seed)));
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
       router.push(evalHref(evalId));
     },
@@ -330,12 +363,13 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   // A start is under way until the eval's page has opened, which takes this form down; Back mounts a new one.
   const starting = start.isPending || start.isSuccess;
 
+  const values = seed ? { ...variationValues(form, seed), ...kept.values } : kept.values;
   const hasTeam = Boolean(form.team && !form.team.reason);
   // With no skill folder to test, only a team's eval can be started, so the form starts on it.
   const teamOnly = hasTeam && !form.folders.length && !form.cut;
   /** What a field holds: what was typed or picked, else what the form offers. */
   const valueOf = (name: string) =>
-    kept.values[name] ?? (name === "type" && teamOnly ? "mac" : (form.fields.find((field) => field.name === name)?.default ?? ""));
+    values[name] ?? (name === "type" && teamOnly ? "mac" : (form.fields.find((field) => field.name === name)?.default ?? ""));
   // Review note: the service sends both gate fields with every form, so a missing one can't hold the review on.
   const reviewed = REVIEWED.some((name) => valueOf(name) !== false);
   const only = form.folders.length === 1 && !form.cut ? form.folders[0] : "";
@@ -359,7 +393,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   );
   const needsLimit = Boolean(team) && form.runs.length === 1 && form.runs[0].needs_time_limit;
   const folder = team ? (team.folder ?? "") : (form.cut && kept.extra.trim()) || picked;
-  const rubric = form.rubric.available && (kept.rubric ?? form.rubric.default);
+  const rubric = form.rubric.available && (kept.rubric ?? seed?.use_refinement_rubric ?? form.rubric.default);
 
   /** What a build takes for a role, or undefined when no build is picked. */
   const taken = (name: string) => (building ? build?.input.find((each) => each.name === name) : undefined);
@@ -381,6 +415,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         if (chosen) return chosen;
         const mapped = kept.agents[each.role];
         if (mapped && each.clis.some((cli) => cli.value === mapped.cli)) return mapped;
+        if (seed) return onCli(each, "");
         return firstAgent(each, agentSetting, picksFor(credentials, "eval-creator", each.role));
       };
       const builds = builder ? own(builder) : null;
@@ -415,19 +450,19 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
     }),
     ...(needsLimit && !valueOf("team_timeout_minutes") ? ["a team time limit"] : []),
   ];
-  const typed = Boolean(kept.extra.trim()) || form.fields.some((field) => (field.type === "long_text" || field.type === "number") && Boolean(kept.values[field.name]));
+  const typed = Boolean(kept.extra.trim() && kept.extra !== seed?.folder) || form.fields.some((field) => (field.type === "long_text" || field.type === "number") && Boolean(kept.values[field.name]));
   useLeaveGuard(typed, LEAVE);
 
   /** The form as the service takes it: only what was changed, and nothing of a field that is not shown. */
   function sent(): EvalStartRequest {
-    const values: Record<string, string | number | boolean> = {};
+    const submitted: Record<string, string | number | boolean> = {};
     for (const field of visible) {
-      const value = kept.values[field.name];
+      const value = values[field.name];
       if (value === undefined || value === "") continue;
-      values[field.name] = field.type === "number" ? Number(value) : value;
+      submitted[field.name] = field.type === "number" ? Number(value) : value;
     }
     // The form may stand on the team without anyone having picked it.
-    if (team) values.type = "mac";
+    if (team) submitted.type = "mac";
     return {
       id: building ? kept.buildId : kept.id,
       // An empty commit is never sent: the service refuses an unpublished build, so its form has no Start.
@@ -441,7 +476,8 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       ),
       use_refinement_rubric: rubric,
       ...(team ? { map_only: maps } : {}),
-      values,
+      ...(seed ? { variation_of: seed.variation_of } : {}),
+      values: submitted,
     };
   }
 
@@ -495,14 +531,14 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
           ]}
         />
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="min-w-0 flex-1 break-words text-[15px] font-medium">Make an eval</h1>
+          <h1 className="min-w-0 flex-1 break-words text-[15px] font-medium">{seed ? "Make variation" : "Make an eval"}</h1>
           <button
             type="button"
             className="button-secondary"
             disabled={starting}
             onClick={() => {
               start.reset();
-              setKept(store(slot, untouched()));
+              setKept(store(slot, untouched(form, seed)));
             }}
           >
             Start over
@@ -510,6 +546,13 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
         </div>
       </header>
       <div className="space-y-4 p-4">
+        {seed ? (
+          <div className="flex flex-wrap items-center gap-3 text-[12.5px]">
+            <VariationSource source={seed.eval} preview />
+            {seed.variation_of !== seed.eval ? <VariationSource source={seed.variation_of} preview /> : null}
+            {seed.commit ? <span className="text-muted">Original commit {seed.commit.slice(0, 7)}</span> : null}
+          </div>
+        ) : null}
         {hasSource || countsText ? (
           <p className="break-words text-[12.5px]">
             {hasSource ? (

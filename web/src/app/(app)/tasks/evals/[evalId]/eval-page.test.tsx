@@ -13,16 +13,19 @@ import {
 import { EvalPageView } from "./eval-page";
 
 const USER = identityStore.PRESETS.contributor.userId;
+const PARENT = "eval-0123456789abcdef";
+const WORKFLOW = "f0000000-0000-4000-8000-000000000001";
 const NOTICE = `refinement_evals:${USER}`;
 const NO_ANSWER = "No answer came back, so this may already be under way.";
 
 type Answer = { status?: number; body: unknown };
 
 /** Stand in for the app's eval read and cancel route. */
-function app(first: Answer = { body: evalDocument() }) {
+function app(first: Answer = { body: evalDocument() }, evalId = EVAL) {
   const made = {
     read: first,
     reads: 0,
+    variation: { status: 503, body: {} } as Answer,
     presses: 0,
     reasons: { drafts: [], rounds: [] } as unknown,
     map: { format: 1, map: null } as unknown,
@@ -34,11 +37,13 @@ function app(first: Answer = { body: evalDocument() }) {
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), "http://localhost");
-    const base = `/refinement/evals/${EVAL}`;
+    const base = `/refinement/evals/${evalId}`;
     let answer: Answer;
     if (pathname.endsWith(base) && (init?.method ?? "GET") === "GET") {
       made.reads += 1;
       answer = made.read;
+    } else if (pathname.endsWith(`/refinement/eval-library/${PARENT}/variation`)) {
+      answer = made.variation;
     } else if (pathname.endsWith(`${base}/reasons`)) {
       answer = { body: made.reasons };
     } else if (pathname.endsWith(`${base}/map`)) {
@@ -55,9 +60,9 @@ function app(first: Answer = { body: evalDocument() }) {
 }
 
 /** Mount the page inside the tab's live stream. */
-function renderEval() {
+function renderEval(evalId = EVAL) {
   const { Wrapper } = liveWrapper();
-  return render(<EvalPageView evalId={EVAL} />, { wrapper: Wrapper });
+  return render(<EvalPageView evalId={evalId} />, { wrapper: Wrapper });
 }
 
 /** The page once its eval is read. */
@@ -699,4 +704,20 @@ it("keeps round details clean when optional trial fields are omitted", async () 
   expect(screen.queryByRole("table", { name: "Step scores" })).not.toBeInTheDocument();
   expect(screen.queryByText("Criteria")).not.toBeInTheDocument();
   expect(screen.getByText("lead: ran, saved its run")).toBeInTheDocument();
+});
+
+it.each([true, false])("links to the variation form with a saved task present: %s", async (hasTask) => {
+  const record = taskRecord({ eval: PARENT });
+  const ancestor = hasTask ? "eval-00000000000000a1" : record.id;
+  const body = evalDocument({ id: PARENT, round: "round-1", variation_of: ancestor }, hasTask ? [record] : []);
+  const made = app({ body }, PARENT);
+  made.variation = { body: { format: 1, seed: {
+    variation_of: PARENT, eval: PARENT, workflow: WORKFLOW, round: "round-1", folder: null, commit: null, use_refinement_rubric: false,
+  } } };
+  renderEval(PARENT);
+  const link = await screen.findByRole("link", { name: "Make variation" });
+  expect(link).toHaveAttribute("href", `/tasks/workflows/${WORKFLOW}/rounds/round-1/eval?variation=${hasTask ? record.id : PARENT}`);
+  expect(screen.getByRole("link", { name: /Variation of/ })).toHaveAttribute(
+    "href", hasTask ? `/tasks/evals/${ancestor}` : `/tasks/eval-library/${ancestor}`,
+  );
 });

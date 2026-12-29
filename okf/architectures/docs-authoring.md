@@ -282,6 +282,8 @@ rounds, original files, and live refresh.
 Its Eval library section (`tasks-eval-library`, STA-1872) describes the owner task list grouped
 by local date, search and project/status/publication/file filters, task links to eval anchors,
 Show more, empty/error/retry states and live refresh.
+The Make variation paragraph (`tasks-evals-variation-p`, STA-1897) covers source links,
+owner access, saved settings, fresh role choices and separate drafts.
 Its Refinements section (`tasks-refinements`, STA-1641 and STA-1651) documents the visible list and per-card plan counts,
 the `Goal:` label (STA-1726), card fields, plan links and Back to the list (STA-1672), live refresh and Retry, and the list API's batch shape, workflow visibility,
 shared card fields, and empty, unconfigured and failed responses.
