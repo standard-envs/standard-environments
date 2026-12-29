@@ -124,7 +124,7 @@ async def backfill_task_runtime(
         task
         for task, result in zip(tasks, results, strict=True)
         if not isinstance(result, str)
-        and TEAM_HARNESS in result[0].workflow_tags
+        and TEAM_HARNESS in getattr(result[0], "workflow_tags", ())
         and TEAM_HARNESS not in task.tags
     ]
     if repairs:
