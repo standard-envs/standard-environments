@@ -1948,8 +1948,9 @@ The drain chooses a family again after each commit (`_next_family`, 2026-12-24):
 the oldest waiting row that is not a metric re-read, whenever it was queued, else the family of
 the oldest re-read queued before the pass began. It takes all of that family's rows. A re-read
 (`METRIC_REREAD`) is a `drain_only` row that names a job: a trace re-read, which
-`project_pending` marks as its commit leaves it to the drain, or first-token times, which the
-gateway's call records and `queue_missing_ttft` queue. Since 2026-12-24 a re-read ends no run by
+`project_pending` marks as its commit leaves it to the drain, first-token times, which the
+gateway's call records and `queue_missing_ttft` queue, or a team's stored seats, which the triggers on
+`trial_team_members` queue (STA-1838, 2026-12-29). Since 2026-12-24 a re-read ends no run by
 itself ([analyze-board](../architectures/analyze-board.md#run-ends)). An access trigger's `drain_only` rows
 name no job, so they count as people's changes. A row still queued after its family's turn
 (it failed, or a writer held it) is not taken again in that pass, and nothing of that outlives the

@@ -1,0 +1,137 @@
+---
+type: adr
+title: "ADR-0111: Team analytics are built from stored seat rows into Analyze board parts"
+description: "A team's lineup is compared as one competitor. Its seats' figures are read from stored rows while a board is rebuilt, kept as lazy parts of that board, and refreshed because every write to a seat row marks the board."
+resource: "services/api/src/ge_api/services/analyze_stats.py"
+tags: [adr, analyze, teams, leaderboard, database, triggers]
+status: stable
+timestamp: "2026-12-29"
+sources:
+  - "services/api/migrations/versions/20261229_trial_team_member_triggers.py"
+  - "services/api/tests/test_trial_team_member_triggers.py"
+related:
+  - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  - "okf/adrs/adr-0061-public-analyze-boards.md"
+  - "okf/adrs/adr-0063-team-evaluations.md"
+  - "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  - "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  - "okf/architectures/analyze-board.md"
+  - "okf/architectures/live-events.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1782"
+  - "https://linear.app/standard-environments/document/sta-1782-team-agent-analytics-epic-plan-and-round-1-decisions-703bc64598f0"
+  - "https://linear.app/standard-environments/issue/STA-1838"
+---
+
+# ADR-0111: Team analytics are built from stored seat rows into Analyze board parts
+
+## Status
+
+Accepted on 2026-12-29 for [STA-1782](https://linear.app/standard-environments/issue/STA-1782). The
+principal's decisions are in the
+[epic plan](https://linear.app/standard-environments/document/sta-1782-team-agent-analytics-epic-plan-and-round-1-decisions-703bc64598f0).
+The work ships as several pull requests. This one ships decision 1. The others are agreed and not
+built yet; each pull request that builds one updates this list.
+
+| Decision | Issue | State on 2026-12-29 |
+|---|---|---|
+| 1. Seat writes mark boards | [STA-1838](https://linear.app/standard-environments/issue/STA-1838) | built here |
+| 2. Lineup identity | [STA-1837](https://linear.app/standard-environments/issue/STA-1837) | agreed |
+| 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | agreed |
+| 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | agreed |
+| 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | agreed |
+| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | agreed |
+
+## Context
+
+A team trial has one reward and several agents, each with its own row in `trial_team_members`
+([ADR-0063](adr-0063-team-evaluations.md)). The principal asked for every figure Analyze shows for a
+single agent, per seat and per role, first-token times included, and put correct live updates and
+efficient queries first.
+
+Until this change only three effort columns of a seat row were watched, for the runs list. Any later
+write to a seat, such as a cost found after the run, left the Analyze boards and the open trial page as
+they were.
+
+## Decision
+
+1. **Every write to a seat row marks the boards that count its run.** Statement triggers on
+   `trial_team_members` add a `score_refresh_queue` row that names the trial's job and is `drain_only`.
+   Row triggers send `trial:<id>`, `job:<id>` and `run_group:<id>` to open pages. No timer re-reads a
+   seat.
+2. **A lineup is one competitor.** Any trial with a seat roster is scored as a team, whichever harness
+   started it. A seat counts as planned, or as observed where it has no plan. A seat that ran something
+   else keeps its planned identity and is shown as drifted. Teams started by a task's own `start.sh`
+   carry `launcher: "package"`, so they never mix with platform teams. Digests already stored do not
+   change.
+3. **Labels are open.** A member may declare any flat map of text labels, such as `rung = "HIGH"`. Labels
+   group and filter; they are no part of a lineup's identity, as `role` is not.
+4. **Seat and step metrics are extracted off the ingest path.** The event-driven `display_preparation`
+   queue reads the files once and stores the figures. First-token times come from the seat's own gateway
+   route, or from its session files. A cost estimated from the catalog is stored apart from the measured
+   `cost_usd`, with how many calls each covers.
+5. **The figures are parts of the board.** A rebuild reads the seat rows in its read phase, outside any
+   write transaction, and stores `["team_seats", <config>]` and `["team_roles"]` beside the parts of
+   [ADR-0089](adr-0089-analyze-first-view-parts.md). Four rules hold:
+   - The join is on `trial_outcomes.root_trial_id`, because a Replace regrade keeps its seats on the run it
+     regrades ([ADR-0067](adr-0067-run-facts-and-grade-facts.md)).
+   - Their digest is `first_view.team_later`. `first_view.later` keeps its meaning, so a page from an older
+     release still matches it.
+   - `["team_roles"]` goes in a tuple of its own, `LATER_APART`, not in `APART`, which decides the first
+     view.
+   - No part holds `startup_error`, `trajectory_path` or `trace_digest`, which only readers of the run
+     folder may see.
+6. **Pages turn the views on by themselves.** A board that holds teams, steps or both says so, and the page
+   shows the matching views with nothing to set up. A team's reward is never shown as a seat's score. Two
+   lineups that differ in one seat are compared on the tasks they share, apart from the plain averages.
+
+## Why the queue row looks as it does
+
+- **It names the job.** A `drain_only` row with a job is a metric re-read: it ends no run, and while the run
+  is going it only holds the board's mark. A row with no job marks every board of the task family.
+- **It says `queued_by_insert` on update and delete too.** Without that, a write to a private run's seat
+  counts as a removal and scores inside the writer's commit. No seat write takes a trial or a score away.
+- **It adds no lock.** A row that names a job is inserted without locking a queue row. A trial with no job
+  uses the `SKIP LOCKED` path every drain-only row uses, so
+  [ADR-0054](adr-0054-deferred-settlement-lock-order.md)'s passes stay as they are.
+
+## Alternatives considered
+
+- **A stored total per seat, written when a family is scored.** It multiplies the rows written under the
+  family and owner locks by the size of the team, and needs its own Zero tables, keys and public-board rules.
+  Board parts already have all three.
+- **Reading seat rows when a page asks.** Every open page would run the join again. A board's parts are read
+  whole and change only with a rebuild.
+- **A fixed `rung` column.** It would serve one workflow's vocabulary.
+
+## Measurements
+
+Scratch PostgreSQL 18.7, synthetic rows, JIT off as the app sets it, 2026-12-29.
+
+- An 11-seat insert, commit included, took a median of 6.38 ms with the new triggers and 3.97 ms without
+  (100 of each, in turn). It queued one row.
+- 40 commits from two writers, crossing over the same trials while a third session held the family's queue
+  rows, ended with no lock timeout and no deadlock.
+- A draft of the two seat queries over 3,000 trials and 33,000 seat rows (50 tasks, 20 lineups, 3 rounds,
+  11 seats). Warm medians of 15 runs:
+
+| `trial_outcomes` rows | Seat rows | By seat | By role | Read of `trial_outcomes` | Read of `trial_team_members` |
+|---|---|---:|---:|---|---|
+| 3,000, narrow | 33,000 | 16.4 ms | 50.4 ms | whole table | whole table |
+| 53,000, narrow | 143,000 | 31.3 ms | 62.7 ms | whole table | primary key |
+| 203,000, narrow | 693,000 | 44.4 ms | 108.4 ms | whole table | primary key |
+| 203,000, 558 bytes each | 693,000 | 53.2 ms | 92.8 ms | primary key | primary key |
+| 203,000, 1,166 bytes each | 693,000 | 37.3 ms | 101.6 ms | primary key | primary key |
+
+No index is needed. Narrow rows left most columns empty, at about 154 bytes, so the whole table was cheap to
+read. The table sizes and row widths were chosen for the test and are not production's. The final queries
+are timed again when they are built.
+
+## Consequences
+
+- A result ingested again deletes and re-inserts its seats, so it marks the run's boards even when nothing
+  changed. Rewards already work this way.
+- A column added to `trial_team_members` must join the triggers, or be named as shown only on the trial page.
+  `test_trial_team_member_triggers.py` fails until it is.
+- When a trial is deleted its seats go after it, so their trigger finds no trial and queues nothing. The
+  trigger on `trials` queues the family.
