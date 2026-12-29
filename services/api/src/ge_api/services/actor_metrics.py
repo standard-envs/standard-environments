@@ -326,18 +326,9 @@ class ActorPass:
         self.traces.setdefault(path.split("/")[-2], None)
         return True
 
-    def observe(
-        self,
-        path: str,
-        document: dict[str, Any],
-        sealed: Sequence[dict[str, Any] | None] = (),
-    ) -> None:
-        """Count and price a seat's trajectory its reader holds, under the totals its
-        file *sealed*; past the projection limits or the `room` only those stay."""
-        # Review finding (other sources' totals are lost) shown invalid: a seat's path
-        # is one file. Only the trial's own path joins several.
-        if sealed:
-            document = {**document, "final_metrics": sealed[0]}
+    def observe(self, path: str, document: dict[str, Any]) -> None:
+        """Count and price a seat's trajectory its reader holds; past the projection
+        limits or the `room` only its totals and cost stay."""
         usage, seat = trajectory_metrics(document), path.split("/")[-2]
         route, whole = self.routes.get(seat), usage.get("total_cost_usd")
         calls = _trace_calls(document, usage, route)

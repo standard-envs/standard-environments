@@ -73,8 +73,8 @@ MAX_PLAYBACK_CHUNKS = 4096
 MAX_TRIAL_BYTES = 128 * 1024 * 1024
 INSERT_BATCH_CHUNKS = 32
 MAX_PREPARATION_ATTEMPTS = 5
-#: Shown a seat's path, the document read from it and the totals its file sealed.
-Observer = Callable[[str, dict[str, Any], tuple[dict[str, Any] | None, ...]], None]
+#: Shown a seat's path and the document read from it.
+Observer = Callable[[str, dict[str, Any]], None]
 TERMINAL_RUN_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
@@ -176,7 +176,7 @@ def extract_playback(
         if observe is not None:
             # Review finding (an error here stops the transcript) shown invalid: none
             # of 19,699 damaged documents that it takes raised one (2026-12-29).
-            observe(path, member.document, member.source_final_metrics)
+            observe(path, member.document)
         return playback_chunks(member.document, scrubber)
     step_name = artifact_step_name(path)
     step_names = [step_name] if step_name else None
@@ -224,7 +224,7 @@ def measure_playback(
     except TooLarge:
         return
     if member is not None and member.document is not None:
-        observe(path, member.document, member.source_final_metrics)
+        observe(path, member.document)
 
 
 async def enqueue_display(
