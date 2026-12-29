@@ -857,6 +857,19 @@ describe("team facet pages", () => {
     expect(read([{ role: ["🛠"] }])?.total).toBe(0);
   });
 
+  it("filters seats on browsers without String.isWellFormed", () => {
+    const method = Object.getOwnPropertyDescriptor(String.prototype, "isWellFormed");
+    Reflect.deleteProperty(String.prototype, "isWellFormed");
+    try {
+      const roles = [{ role: ["builder", "🛠"] }];
+      expect(() => read(roles)).not.toThrow();
+      expect(read(roles)?.total).toBe(3);
+      expect(read([{ role: ["x\ud800y"] }])).toBeUndefined();
+    } finally {
+      if (method) Object.defineProperty(String.prototype, "isWellFormed", method);
+    }
+  });
+
   it("defers oversized UTF-8 filters to REST at the byte boundary", () => {
     const value = "é".repeat(2035) + "x";
     const atLimit = [{ role: ["builder", value] }];

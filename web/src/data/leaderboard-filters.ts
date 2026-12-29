@@ -67,7 +67,7 @@ function choices(fields: Record<string, string[] | undefined>) {
 
 /** Match the text PostgreSQL accepts in arrays, label objects and step names. */
 function invalidText(value: string) {
-  return value.includes("\0") || !value.isWellFormed();
+  return value.includes("\0") || /[\uD800-\uDFFF]/u.test(value);
 }
 
 /** Keep the stored sort and tie order. Defer invalid filters to REST. */
