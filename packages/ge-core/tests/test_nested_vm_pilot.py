@@ -91,11 +91,14 @@ def test_isolated_batch_jobs() -> None:
         "e2-medium",
         "t2a-standard-4",
         "n2d-standard-4",
+        "n2-standard-1",
+        "n2-highcpu-3",
+        "n2-highmem-1000",
         "n2-standard-4+nvidia-tesla-t4:1",
     ],
 )
 def test_refuse_non_pilot_shapes(shape: str) -> None:
-    """Never submit another architecture or accelerator as the Intel CPU probe."""
+    """Reject unsupported shapes before preview or submission."""
     with pytest.raises(ValueError, match="N2"):
         pilot.request(pilot.parse([*ARGS, "--machine", shape]), TRIAL, False)
 
@@ -122,8 +125,9 @@ async def test_license_and_predecessor() -> None:
         await pilot.submit(args, TRIAL, True, client, images)
 
 
+@pytest.mark.parametrize("device_gid", [0, 108])
 def test_unprivileged_kvm_overlay(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, device_gid: int
 ) -> None:
     """QEMU opens only the disposable overlay with KVM and no emulated NIC."""
     base = tmp_path / "root.raw"
@@ -133,7 +137,10 @@ def test_unprivileged_kvm_overlay(
     monkeypatch.setattr(pilot, "KVM", tmp_path / "absent")
     with pytest.raises(RuntimeError, match="/dev/kvm"):
         pilot.boot(TRIAL, BASE)
-    monkeypatch.setattr(pilot, "KVM", Path("/dev/null"))
+    device = Mock(spec=Path)
+    device.is_char_device.return_value = True
+    device.stat.return_value.st_gid = device_gid
+    monkeypatch.setattr(pilot, "KVM", device)
     with pytest.raises(ValueError, match="base"):
         pilot.boot(TRIAL, "0" * 64)
     monkeypatch.setattr(pilot.os, "chown", Mock())
@@ -143,6 +150,7 @@ def test_unprivileged_kvm_overlay(
     create, launch = run.call_args_list
     for command in (create, launch):
         assert command.kwargs["user"] != 0
+        assert command.kwargs["group"] == device_gid
         assert command.kwargs["extra_groups"] == []
         assert command.kwargs["env"] == {}
         assert command.kwargs["check"]

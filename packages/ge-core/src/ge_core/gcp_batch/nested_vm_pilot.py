@@ -27,9 +27,15 @@ from ge_core.gcp_batch.client import (
     BatchJobView,
     GoogleBatchClient,
 )
+from ge_core.gcp_batch.shape import _FAMILIES
 from ge_core.harbor.source_approval import image_digest
 from ge_core.layer_manifest import digest_bytes
 
+N2_MACHINES = {
+    f"n2-{kind}-{cpus}"
+    for kind in ("standard", "highcpu", "highmem")
+    for cpus in _FAMILIES["n2"][0]
+}
 VMX = "projects/vm-options/global/licenses/enable-vmx"
 KVM = Path("/dev/kvm")
 BASE = Path("/opt/pilot/root.raw")
@@ -61,7 +67,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 def request(args: argparse.Namespace, trial: UUID, grade: bool) -> BatchJobRequest:
     """Select one fresh VM and give the trusted probe alone the KVM device."""
-    if not re.fullmatch(r"n2-(standard|highcpu|highmem)-[1-9][0-9]*", args.machine):
+    if args.machine not in N2_MACHINES:
         raise ValueError("use a predefined Intel N2 CPU shape")
     if not re.fullmatch("[a-z][a-z0-9-]*", args.boot_image):
         raise ValueError("supply a custom boot image name in the job project")
@@ -148,7 +154,7 @@ def boot(trial: UUID, pin: str) -> bytes:
     if BASE.stat().st_mode & 0o222 or sha256_file(BASE)[0] != pin:
         raise ValueError("expected the pinned read-only raw base disk")
     uid = 65534
-    group = KVM.stat().st_gid or uid
+    group = KVM.stat().st_gid
     with TemporaryDirectory() as directory:
         os.chown(directory, uid, group)
         overlay = f"{directory}/trial.qcow2"

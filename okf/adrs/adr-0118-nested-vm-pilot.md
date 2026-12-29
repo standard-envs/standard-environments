@@ -28,7 +28,8 @@ scheduler and leave task Compose permissions unchanged.
 
 Use two Batch jobs with a private subnet, no external IP and no host volumes.
 The trusted runner uses host networking for Google APIs. Give the probe
-container the KVM device. Run QEMU as UID 65534 with no guest NIC, a fresh
+container the KVM device. Run QEMU as UID 65534 with the device’s group,
+including GID 0, and no supplementary groups. Use no guest NIC, a fresh
 qcow2 overlay and a pinned, read-only raw backing file. Use a synthetic guest
 under operator control. Treat its serial output as a compatibility check.
 Keep untrusted code out of this experiment.
@@ -50,7 +51,8 @@ Supply `--project`, `--region`, `--service-account`, `--network`, `--subnetwork`
 `--cas` (shared CAS bucket), `--boot-image` (image name), `--runner` (registry
 reference by digest), `--base-sha256` (lowercase raw disk hash) and
 `--deadline` (positive task seconds). The default `--machine` is
-`n2-standard-4`. The offline preview prints the Batch job without checking
+`n2-standard-4`. Choose a standard, highcpu or highmem N2 shape with a vCPU
+count from the Batch sizing registry. The offline preview prints the job without checking
 the license or the probe state.
 
 For an authorized live test, use an account that can inspect the image,
