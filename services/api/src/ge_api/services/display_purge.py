@@ -15,7 +15,7 @@ from ge_api.services.actor_metrics import lock_actor_rows
 
 
 async def delete_job_displays(session: AsyncSession, job_id: UUID) -> None:
-    """Remove prepared display scopes, the seat and step metrics read with them, and
+    """Remove prepared display scopes, the seat metrics read with them, and
     queued work for every trial in one job."""
     trial_ids = sa.select(Trial.trial_id).where(Trial.job_id == job_id)
     await session.execute(

@@ -461,7 +461,7 @@ class TrialActorMetricProjection(Base):
     tool_errors: Mapped[int | None] = mapped_column(sa.Integer)
     skill_calls: Mapped[int | None] = mapped_column(sa.Integer)
     mcp_calls: Mapped[int | None] = mapped_column(sa.Integer)
-    #: This trial's own `{phase}/reward`; the counted grade can be another trial's.
+    #: A step's own reward; no step is stored until STA-1839-C.
     score: Mapped[float | None] = mapped_column(sa.Float)
     document: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
 

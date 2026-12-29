@@ -1840,7 +1840,7 @@ can explicitly re-enqueue a failed projection.
 `ge-ingest display-backfill --kind task|trial --limit 100` enqueues one UUID-ordered
 page and prints its next cursor; pass that UUID with `--after` for the next page.
 `--drain` prepares queued work serially, and `--dry-run` rolls back the enqueue writes.
-Since 2026-12-29 (STA-1839) a page also queues finished trials with team seats or steps whose rows in
+Since 2026-12-29 (STA-1839) a page also queues finished trials with team seats whose rows in
 `trial_actor_metric_projections` are missing or old. The migration that adds the table fills nothing, so run
 `--kind trial` page by page once after that release to measure earlier trials.
 Use the release's worker restart after deploying this code; an old worker process has
@@ -1959,7 +1959,7 @@ the oldest re-read queued before the pass began. It takes all of that family's r
 (`METRIC_REREAD`) is a `drain_only` row that names a job: a trace re-read, which
 `project_pending` marks as its commit leaves it to the drain, first-token times, which the
 gateway's call records and `queue_missing_ttft` queue, a team's stored seats, which the triggers on
-`trial_team_members` queue (STA-1838, 2026-12-29), or seat and step metrics, which the triggers on
+`trial_team_members` queue (STA-1838, 2026-12-29), or seat metrics, which the triggers on
 `trial_actor_metric_projections` queue (STA-1839, 2026-12-29). Since 2026-12-24 a re-read ends no run by
 itself ([analyze-board](../architectures/analyze-board.md#run-ends)). An access trigger's `drain_only` rows
 name no job, so they count as people's changes. A row still queued after its family's turn

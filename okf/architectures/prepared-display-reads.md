@@ -157,12 +157,12 @@ failure state until re-enqueued, without deleting an already `ready` projection.
 Uploaded lane playback shares the transcript projection slots. Its read and
 cancellation sequence is documented in [Uploaded trace data](trace-data.md).
 
-### Seat and step metrics (2026-12-29, STA-1839)
+### Seat metrics (2026-12-29, STA-1839)
 
-The same preparation stores each seat's and step's metrics in `trial_actor_metric_projections`, for a trial
-with rows in `trial_team_members` or records in its result's `step_results`. Any other trial has none, and
-one that no longer has either loses its rows when it is next prepared from a new source.
-`extract_playback` shows each document it decodes to `ActorPass.observe`, so a trajectory is decoded once
+The same preparation stores each seat's metrics in `trial_actor_metric_projections`, for a trial with rows in
+`trial_team_members`. Any other trial has none, and one that no longer has seats loses its rows when it is next
+prepared from a new source.
+`extract_playback` shows each seat's document to `ActorPass.observe`, so a trajectory is decoded once
 for both. One whose saved playback is already current is read for its metrics alone, and its display row is not
 written. After the last trajectory, `ActorPass.rows` reads the trial's own `agent/hub/` folder and the session
 files in one more projection slot, with no database connection held. The rows are saved in one transaction, 500 to
@@ -171,20 +171,16 @@ a statement, if the trial's source and queue generation have not moved.
 | `kind` | `phase` | `actor` | Holds |
 | -- | -- | -- | -- |
 | `seat` | empty | seat | the seat over the whole trial |
-| `phase` | step | empty | one step |
 
-A trial has one row for each step and one for each seat. A trial whose result names more than 1,024 steps, or that
-has more than 1,024 seats, gets none on any lane, as its retained metadata is unknown too (`_MAX_RETAINED_STEP_ENTRIES`).
-The rows that an earlier import of it left are deleted.
-The table also allows a `step_seat` row, one seat in one step, which nothing writes yet (STA-1839-C).
+A trial has one row for each seat. A trial with more than 1,024 seats gets none on any lane, the limit that
+the retained metadata has for steps (`_MAX_RETAINED_STEP_ENTRIES`). The rows that an earlier import of it left are deleted.
+The table also allows a `phase` row, one step, and a `step_seat` row, one seat in one step. Nothing writes them,
+or fills `score`, until STA-1839-C.
 
 - Seats are read from the trial's own `agent/` folder. When a seat left a trajectory in a step, or a step's result
   names seats, that folder does not hold the whole of their work, so each seat of the trial keeps a row with
   status `unavailable` and no figures until STA-1839-C reads the steps. The score drain still gives those rows the
   gateway's first-token times.
-- A step of one agent takes its counts from that agent's trajectory. A team's step has only what Harbor recorded
-  for it: tokens, cost, times and score. A step is a team's when the trial has rows in `trial_team_members`, the
-  step's result names seats, or a seat left a trajectory in it.
 - `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
   has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
   `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls. A count too
@@ -194,12 +190,8 @@ The table also allows a `step_seat` row, one seat in one step, which nothing wri
   `total_calls` is then the trace's count, because the hub's also has refused calls. With no call to price and no
   such estimate, the call counts and the partial sum come from the hub's `usage.json`. The hub's log of each call,
   `model_calls.json`, is not read until STA-1839-C, which is to stream it. A CLI's estimate stays in
-  `estimated_cost_usd`, also when Harbor copied it as a step's cost (`harness_estimate_total`). A trace's turn is
-  priced at its own time. In a single agent's step, a call to the job's model has the price frozen with the job:
-  its own-key route's, else its admitted target's (`_frozen_route`). A regrade uses its source job's. A call whose
+  `estimated_cost_usd`. A trace's turn is priced at its own time. A call whose
   cached or written count is unknown has no price if those have a rate of their own.
-- `score` is the trial's own `<step>/reward`. A regrade's counted score is on another trial
-  ([ADR-0067](../adrs/adr-0067-run-facts-and-grade-facts.md)).
 - Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
   `MAX_TRIAL_BYTES` (128 MiB). Each trajectory is priced as it is read, so none of its calls stay in memory.
 - `status` is `unavailable` for a row with no kept document. A trajectory past that limit, or past the limits of
@@ -214,15 +206,15 @@ A row's `source_revision` covers the trial's source and its seats' names and CLI
 seat or its CLI writes the trial's row, whose trigger queues the preparation (`task_history._project`).
 Its `scrub_fingerprint` names the masking rules and secrets, as a transcript's does: a preparation that finds
 another one reads the trial again. As with transcripts, a new secret alone queues nothing.
-A saved page whose file is gone does not count as a seat or step, so a part that an import dropped loses its row.
+A saved page whose file is gone does not count as a seat, so a seat that an import dropped loses its row.
 
-Historical backfill (`backfill_display_jobs`) also queues a trial with seats or steps whose rows are missing or
-from an older source or extractor, even when its display is current, and one that lost its seats and steps but
+Historical backfill (`backfill_display_jobs`) also queues a trial with seats whose rows are missing or
+from an older source or extractor, even when its display is current, and one that lost its seats but
 still has rows, which are then cleared. A trial past the 1,024 limit is queued only while it has rows. It scans bounded UUID-ordered pages across
 all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses, and
 retry attempts). Only a genuine vault or database outage blocks preparation; missing,
 revoked, or expired credentials fall back to live vault keys and shape patterns.
-Only admin per-run purge (`purged_at IS NOT NULL`) and owned-run deletion delete derived playback, seat and step
+Only admin per-run purge (`purged_at IS NOT NULL`) and owned-run deletion delete derived playback, seat
 metrics and pending preparation work (`delete_job_displays`); non-purge source updates mark existing `ready` rows
 `pending`
 without deleting their metadata or chunks while enqueuing replacement preparation (so Zero

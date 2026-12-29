@@ -435,7 +435,7 @@ the commit (see "Marks and the rebuild"). The writers:
   the seat row with it. The row names the job, so it is a metric re-read ("Run ends" below) and ends no run; a
   trial with no job queues its whole family, as an access change does. No board reads a seat row yet
   ([ADR-0111](../adrs/adr-0111-team-agent-analytics.md)).
-- **A seat's or step's metrics are written, or a seat's gateway call arrives.** Since STA-1839 (2026-12-29) a
+- **A seat's metrics are written, or a seat's gateway call arrives.** Since STA-1839 (2026-12-29) a
   write to `trial_actor_metric_projections` queues the same kind of row, except an update of its first-token
   columns alone. A successful call on a `seat/<name>` route that is timed or names a session queues the job that
   owns the route, and the drain then refreshes that seat's first-token times. No board reads these rows yet.
