@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agy/sta-1350-p3-search-metrics-rollup"
+  at: "2026-12-29T11:29:41.318074Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0120 lines 1-148 against search_metrics_rollup.py, cli.py, settings-admin.json, public_scores.py, and test_search_metrics_rollup.py; verified offline unit tests (156 passed) and isolated PG 18.7 scratch cluster rollup proof (dry-run, scoped apply, full apply, idempotent second apply, IS DISTINCT FROM guard, stale prune); live Cloud SQL writes not run."
+  details: "Added audience-separated task_search_metrics and benchmark_search_metrics rollup service, ge-ingest search-metrics rollup CLI, and admin docs section."

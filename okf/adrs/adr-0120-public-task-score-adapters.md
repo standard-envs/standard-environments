@@ -17,6 +17,8 @@ covers:
   - "services/api/migrations/versions/20261229_public_score_storage.py"
   - "services/api/src/ge_api/db/tables/public_scores.py"
   - "services/api/tests/test_public_score_storage.py"
+  - "services/api/src/ge_api/services/search_metrics_rollup.py"
+  - "services/api/tests/test_search_metrics_rollup.py"
 related:
   - "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
   - "okf/architectures/task-metadata-documents.md"
@@ -99,3 +101,48 @@ positive finite seconds, a source field and its original unit.
 and `signed_in` rows per task version or publication. A runtime-only row
 has zero models, null scores and no empirical difficulty band. Benchmark
 metrics also record the scored and total task counts.
+
+## Audience-separated search metrics rollup
+
+`services/api/src/ge_api/services/search_metrics_rollup.py` materializes
+`task_search_metrics` and `benchmark_search_metrics` separately for `public`
+(`run_visibility.audience_keys(None)`) and `signed_in`
+(`run_visibility.account_run_keys()`). Public leaderboard snapshots feed both
+audiences, while internal GE scored trials and `task_run_times` stay strictly
+scoped to each audience's run keys, excluding purged grading or root jobs,
+owner-only trials, retried attempts, control harnesses (`nop`, `oracle`),
+blank model keys and out-of-`[0, 1]` raw rewards. Internal GE scored trials
+match pinned task versions through `run_visibility.run_family` and
+`pinned_version_of`, and multiple trials for one model average within each
+model before cross-model statistics.
+
+Multiple public snapshot revisions for the same source key
+(`(benchmark, source_adapter, source_url)` for tasks, `(source_adapter,
+source_url)` for total `split_name = ''` benchmark snapshots) resolve to the
+newest `(imported_at, source_revision)` row. Distinct active public sources
+merge by casefolded model key (averaging shared models) and take the median
+positive runtime via `task_run_times.spread`. When blending internal GE and
+public evidence on a task, internal GE takes precedence for any model it
+scored and for runtime, while public snapshots supply additional models and
+fallback runtime without reading `tasks.declared_agent_timeout_sec`. `source`
+is `blended` only when both sides contributed to the emitted scores or
+runtime.
+
+Empirical `difficulty_band` never touches `tasks.difficulty`. Tasks require
+at least two distinct scored models (`model_count >= 2`) and classify
+`mean_score >= 0.70` as `easy`, `>= 0.35` as `medium`, and `< 0.35` as
+`hard`. Benchmark rollups aggregate member tasks' per-model scores over exact
+`canonical_dataset_tasks` versions alongside total (`split_name = ''`)
+benchmark snapshots, using the total snapshot when no member is scored or
+when member coverage is below `0.5`, and blending member scores with the
+total snapshot at coverage `>= 0.5`. Member-derived benchmark rows set
+`difficulty_band` only when `model_count >= 2` and `scored_task_count /
+total_task_count >= 0.5`; full-benchmark total snapshots require only
+`model_count >= 2`.
+
+Run `ge-ingest search-metrics rollup [--apply | --dry-run] [--benchmark
+NAME]` (default `--dry-run`) to inspect or write changes. Upserts guard
+no-op writes with `ON CONFLICT (...) DO UPDATE ... WHERE (...) IS DISTINCT
+FROM (...)` so unchanged rollups leave `updated_at` and
+`search_v2_revisions.content_generation` unchanged. Stale rows whose evidence
+disappeared are pruned strictly within the full or `--benchmark` scope.

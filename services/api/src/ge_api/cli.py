@@ -285,6 +285,10 @@ from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.services.score_projection import drain_queued
 from ge_api.services.se_key_access import grant_se_key
+from ge_api.services.search_metrics_rollup import (
+    RollupBenchmarkNotFoundError,
+    rollup_search_metrics,
+)
 from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
@@ -823,6 +827,31 @@ def build_parser() -> argparse.ArgumentParser:
     public_extract.add_argument("--input", type=Path, required=True)
     public_extract.add_argument("--output", type=Path, required=True)
     public_extract.add_argument("--report-json", type=Path)
+
+    search_metrics = sub.add_parser(
+        "search-metrics",
+        help="Roll up audience-separated task and benchmark search metrics.",
+    ).add_subparsers(dest="search_metrics_command", required=True)
+    search_metrics_rollup = search_metrics.add_parser(
+        "rollup",
+        help="Recompute task_search_metrics and benchmark_search_metrics.",
+    )
+    rollup_mode = search_metrics_rollup.add_mutually_exclusive_group()
+    rollup_mode.add_argument(
+        "--apply",
+        action="store_true",
+        help="Write metric updates and prunes; without it, report only.",
+    )
+    rollup_mode.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Compute and report changes without writing rows (default).",
+    )
+    search_metrics_rollup.add_argument(
+        "--benchmark",
+        default=None,
+        help="Restrict the rollup to one current canonical publication name.",
+    )
 
     metadata_import = sub.add_parser(
         "task-metadata-import",
@@ -4536,6 +4565,25 @@ def _run_public_scores(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_search_metrics(args: argparse.Namespace) -> int:
+    """Roll up audience-separated task and benchmark search metrics."""
+    apply = bool(args.apply)
+    try:
+        async with session_scope() as session:
+            report = await rollup_search_metrics(
+                session,
+                apply=apply,
+                benchmark=args.benchmark,
+            )
+            if not apply:
+                await session.rollback()
+    except RollupBenchmarkNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(report.as_json(), indent=2, sort_keys=True))
+    return 0
+
+
 async def _run_task_metadata_import(args: argparse.Namespace) -> int:
     """Import the JSONL at --input and print the report."""
     if args.concurrency <= 0:
@@ -6150,6 +6198,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_task_runtime_backfill(args)
         if args.command == "task-metadata-import":
             return await _run_task_metadata_import(args)
+        if args.command == "search-metrics":
+            return await _run_search_metrics(args)
         if args.command == "restore-layered":
             return await _run_restore_layered(args)
         if args.command == "attempt-outcome-backfill":
