@@ -8,7 +8,9 @@ import json
 import re
 from array import array
 from collections.abc import Callable, Iterable, Mapping
+from functools import lru_cache
 from importlib.resources import files
+from re import _constants, _parser  # type: ignore[attr-defined]
 from typing import Any, NamedTuple
 
 from ge_cli_core.linear_shapes import LinearShape, linear_shape
@@ -87,6 +89,146 @@ SHAPES: tuple[tuple[str, re.Pattern[str] | LinearShape], ...] = tuple(
     (shape["name"], linear_shape(shape["name"], re.compile(shape["pattern"], re.ASCII)))
     for shape in _KEY_POLICY["shapes"]
 )
+
+_ANALYZED_FLAGS = re.ASCII | re.UNICODE | re.DOTALL | re.MULTILINE
+
+
+class _Unprovable(Exception):
+    """A regex AST construct the shape analyzer does not prove."""
+
+
+def _analyze_node(op: Any, av: Any) -> tuple[int, int, frozenset[str] | None]:
+    """Consumed length, text needed and literals of one regex AST node."""
+    if op in (_constants.AT, _constants.ASSERT_NOT):
+        return 0, 0, None
+    if op == _constants.ASSERT and isinstance(av, tuple) and len(av) == 2:
+        direction, body = av
+        if direction == 1:
+            _consumed, needed, _literals = _analyze_seq(body)
+            return 0, needed, None
+        return 0, 0, None
+    if op in (_constants.ANY, _constants.IN, _constants.NOT_LITERAL):
+        return 1, 1, None
+    if op == _constants.BRANCH and isinstance(av, tuple) and len(av) == 2 and av[1]:
+        plans = [_analyze_seq(branch) for branch in av[1]]
+        consumed = min(plan[0] for plan in plans)
+        needed = min(plan[1] for plan in plans)
+        branch_literals: frozenset[str] = frozenset()
+        for plan in plans:
+            if plan[2] is None:
+                return consumed, needed, None
+            branch_literals |= plan[2]
+        return consumed, needed, branch_literals
+    if op in (
+        _constants.MAX_REPEAT,
+        _constants.MIN_REPEAT,
+        _constants.POSSESSIVE_REPEAT,
+    ):
+        low, _high, body = av
+        sub_consumed, sub_needed, sub_literals = _analyze_seq(body)
+        if not low:
+            return 0, 0, None
+        return (
+            low * sub_consumed,
+            (low - 1) * sub_consumed + sub_needed,
+            sub_literals,
+        )
+    if op == _constants.SUBPATTERN and isinstance(av, tuple) and len(av) == 4:
+        _group, add_flags, _del_flags, body = av
+        sub_consumed, sub_needed, sub_literals = _analyze_seq(body)
+        blocked = add_flags & ~_ANALYZED_FLAGS
+        return sub_consumed, sub_needed, None if blocked else sub_literals
+    raise _Unprovable
+
+
+def _analyze_seq(data: Any) -> tuple[int, int, frozenset[str] | None]:
+    """Consumed length, text needed and required literals of one AST sequence."""
+    consumed = 0
+    needed = 0
+    literals: frozenset[str] | None = None
+    run: list[str] = []
+
+    def add(length: int, span: int, candidates: frozenset[str] | None) -> None:
+        """Add one planned part, keeping the longest required literal set."""
+        nonlocal consumed, needed, literals
+        needed = max(needed, consumed + span)
+        consumed += length
+        if candidates is not None and (
+            literals is None or min(map(len, candidates)) > min(map(len, literals))
+        ):
+            literals = candidates
+
+    for op, av in data:
+        if op == _constants.LITERAL:
+            run.append(chr(av))
+            continue
+        if run:
+            literal = "".join(run)
+            add(len(literal), len(literal), frozenset((literal,)))
+            run.clear()
+        add(*_analyze_node(op, av))
+    if run:
+        literal = "".join(run)
+        add(len(literal), len(literal), frozenset((literal,)))
+    return consumed, needed, literals
+
+
+def _shape_plan(pattern: Any) -> tuple[int, tuple[str, ...] | None]:
+    """Minimum text length a match needs and proved required literals for *pattern*."""
+    flags = pattern.flags
+    try:
+        if flags & ~_ANALYZED_FLAGS:
+            return 0, None
+        parsed = _parser.parse(pattern.pattern, flags)
+        _consumed, needed, literals = _analyze_seq(parsed)
+    except (_Unprovable, re.error, ValueError, TypeError):
+        return 0, None
+    return needed, None if literals is None else tuple(sorted(literals))
+
+
+_SHAPE_RULES: tuple[
+    tuple[str, re.Pattern[str] | LinearShape, str, int, tuple[str, ...] | None], ...
+] = tuple(
+    (label, pattern, f"[redacted:{label}]", *_shape_plan(pattern))
+    for label, pattern in SHAPES
+)
+#: The shortest text span that can hold a policy shape (20 ASCII characters now).
+_SHAPE_MIN_LENGTH = min(rule[3] for rule in _SHAPE_RULES)
+
+
+def _has_any_literal(text: str, literals: tuple[str, ...]) -> bool:
+    """Whether any of *literals* occurs in *text*, without a generator for one."""
+    if len(literals) == 1:
+        return literals[0] in text
+    return any(literal in text for literal in literals)
+
+
+def _matching_shape(text: str, *, full: bool) -> tuple[str, Any] | None:
+    """The first policy shape and match in *text*, skipping unreachable shapes."""
+    if len(text) < _SHAPE_MIN_LENGTH:
+        return None
+    for label, pattern, _replacement, min_len, literals in _SHAPE_RULES:
+        if len(text) < min_len:
+            continue
+        if literals is not None and not _has_any_literal(text, literals):
+            continue
+        match = pattern.fullmatch(text) if full else pattern.search(text)
+        if match:
+            return label, match
+    return None
+
+
+def _scrub_shapes(text: str) -> str:
+    """Mask every policy shape in *text*, skipping shapes that cannot match it."""
+    if len(text) < _SHAPE_MIN_LENGTH:
+        return text
+    for _label, pattern, replacement, min_len, literals in _SHAPE_RULES:
+        if len(text) < min_len:
+            continue
+        if literals is not None and not _has_any_literal(text, literals):
+            continue
+        text = pattern.sub(replacement, text)
+    return text
 
 
 class CredentialTooShort(ValueError):
@@ -174,11 +316,10 @@ def hint(secret: str) -> str:
     """
     if secret.lstrip().startswith("{"):
         return "auth.json"
-    for _label, pattern in SHAPES:
-        match = pattern.search(secret)
-        if match:
-            token = match.group(0)
-            return f"{token[:7]}…{token[-4:]}"
+    found = _matching_shape(secret, full=False)
+    if found is not None:
+        token = found[1].group(0)
+        return f"{token[:7]}…{token[-4:]}"
     if len(secret) <= 8:
         return "…"
     return f"{secret[:3]}…{secret[-4:]}"
@@ -197,10 +338,8 @@ def shape_label(value: str) -> str:
     have not catalogued is still a credential, and refusing to name it must not
     mean refusing to mask it.
     """
-    for label, pattern in SHAPES:
-        if pattern.fullmatch(value):
-            return label
-    return "credential"
+    found = _matching_shape(value, full=True)
+    return found[0] if found is not None else "credential"
 
 
 def credential_shape_in(value: str) -> str | None:
@@ -219,10 +358,8 @@ def credential_shape_in(value: str) -> str | None:
     unrecognised vendor format is better than a vague one that blocks ordinary
     use, because the vague one gets switched off.
     """
-    for label, pattern in SHAPES:
-        if pattern.search(value):
-            return label
-    return None
+    found = _matching_shape(value, full=False)
+    return found[0] if found is not None else None
 
 
 #: A value that is already one whole mask, so it is left as it is.
@@ -279,6 +416,12 @@ def _normalized_key(key: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", ascii_lowered).strip("_")
 
 
+#: Cache bound (Code rule 12), 2026-12-29: benchmark ATIF batches held 21 distinct
+#: keys; maxsize 256 leaves headroom while bounding request-derived memory.
+_SENSITIVE_KEY_CACHE_SIZE = 256
+
+
+@lru_cache(maxsize=_SENSITIVE_KEY_CACHE_SIZE)
 def is_sensitive_key(key: str) -> bool:
     """Whether a structured value is credential material by field name."""
     normalized = _normalized_key(key)
@@ -430,6 +573,8 @@ def _scrub_keyed_json_strings(text: str) -> str:
     preceding backslashes. Pairing on that depth avoids the ambiguous nested
     regex that became quadratic on backslash-heavy logs.
     """
+    if '"' not in text or ":" not in text:
+        return text
     out: list[str] = []
     copied = 0
     cursor = 0
@@ -789,8 +934,7 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
             )
         )
     masked = _mask_exact_forms(masked, exact_forms)
-    for label, pattern in SHAPES:
-        masked = pattern.sub(f"[redacted:{label}]", masked)
+    masked = _scrub_shapes(masked)
     # Keyed values last: they are the fallback for what neither an exact value
     # nor a shape could catch. Running after the shape pass is deliberate -- a
     # JWT under `"access_token"` is better labelled `oauth-jwt` than
@@ -874,13 +1018,21 @@ class Scrubber:
     moves to whichever one was missed.
     """
 
-    __slots__ = ("_composites", "_form_bounds", "_forms", "_json_texts", "_secrets")
+    __slots__ = (
+        "_composites",
+        "_form_bounds",
+        "_forms",
+        "_json_texts",
+        "_markers",
+        "_secrets",
+    )
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
         self._secrets: dict[str, None] = {}
         self._composites: list[tuple[str, str]] = []
         self._json_texts: set[str] = set()
         self._forms: dict[str, tuple[str, ...]] = {}
+        self._markers: dict[str, str] = {}
         self._form_bounds: dict[str, list[tuple[int, int]]] = {}
         for secret in secrets:
             self.register(secret)
@@ -895,6 +1047,8 @@ class Scrubber:
         require_credential_shape(secret)
         if secret not in self._secrets:
             self._secrets[secret] = None
+            marker = f"[redacted:{shape_label(secret)}]"
+            self._markers[secret] = marker
             self._forms.pop(secret, None)
             self._form_bounds.pop(secret, None)
             if _json_container_text(secret):
@@ -912,7 +1066,7 @@ class Scrubber:
                 # canonical form. Registration still masks the secret by its
                 # exact text; only the parsed-object match is unavailable.
                 return
-            self._composites.append((canonical, f"[redacted:{shape_label(secret)}]"))
+            self._composites.append((canonical, marker))
 
     def _known_forms(self, secret: str, limit: int, depth: int) -> tuple[str, ...]:
         """*secret*'s encoded forms, at least those up to *limit* long and encoded
@@ -943,7 +1097,7 @@ class Scrubber:
         # second 20 M character build on a megabyte backslash run.
         depth = self._depth(text)
         for secret in self._secrets:
-            marker = f"[redacted:{shape_label(secret)}]"
+            marker = self._markers[secret]
             json_text = secret in self._json_texts
             exact_forms.extend(
                 (form, marker, json_text and form == secret)
@@ -951,8 +1105,7 @@ class Scrubber:
                 if len(form) <= len(text)
             )
         masked = _mask_exact_forms(masked, exact_forms)
-        for label, pattern in SHAPES:
-            masked = pattern.sub(f"[redacted:{label}]", masked)
+        masked = _scrub_shapes(masked)
         return _scrub_keyed_json_strings(masked)
 
     def straddle(self, text: str, cut: int) -> int | None:

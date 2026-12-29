@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "agent10/sta-1273-p6-scrubber-speedup"
+  at: "2026-12-29T05:06:57.038790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Scoped to performance: searched both notes for scrubber.py, scrub, masking, secret and SHAPES; adr-0030 lists the path in its packaging closure and two-vm-gcp-batch states regex-based credential scrubbing. Read those passages only; outputs and secret rules are byte-identical. Did not re-read either note in full."
+  details: "Scrubber P6b fast paths are internal byte-identical changes; no documented rule or behavior changed."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent10/sta-1273-p6-scrubber-speedup"
+  at: "2026-12-29T05:06:57.038790Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Scoped to performance: searched both notes for scrubber.py, scrub, masking, secret and SHAPES; adr-0030 lists the path in its packaging closure and two-vm-gcp-batch states regex-based credential scrubbing. Read those passages only; outputs and secret rules are byte-identical. Did not re-read either note in full."
+  details: "Scrubber P6b fast paths are internal byte-identical changes; no documented rule or behavior changed."

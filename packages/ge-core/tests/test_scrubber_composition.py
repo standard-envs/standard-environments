@@ -1,6 +1,7 @@
 """Public scrubber composition preserves the canonical union's credential policy."""
 
 import json
+import re
 import time
 import tracemalloc
 
@@ -356,6 +357,249 @@ def test_a_scrubber_used_on_plain_text_masks_a_deeper_form_in_a_shorter_one() ->
 
     assert "opaque" not in masked
     assert json.loads(json.loads(json.loads(masked))).startswith("[redacted:")
+
+
+#: One synthetic match for each policy shape.
+SHAPE_FIXTURES = {
+    "anthropic-oauth": "sk-ant-oat01-" + "A" * 16,
+    "anthropic-api-key": "sk-ant-api03-" + "A" * 16,
+    "se-api-key": "ge-sk-0123456789ab." + "aB3_-" * 6,
+    "openai-api-key": "sk-proj-" + "A1b2" * 6,
+    "gradiated-api-key": "grad_" + "A" * 16,
+    "github-token": "ghp_" + "a1B2c3D4e5F6g7H8",
+    "github-fine-grained-token": "github_pat_" + "a1B2c3D4e5" * 3,
+    "google-oauth": "ya29." + "A" * 20,
+    "huggingface-token": "hf_" + "a1B2c3D4e5" * 3,
+    "aws-access-key": "AKIA" + "IOSFODNN7EXAMPLE",
+    "google-api-key": "AIza" + "D5e6F7g8" * 4,
+    "slack-token": "xoxb-" + "1234abcd" * 3,
+    "oauth-jwt": "eyJ" + "abcdefgh" + "." + "abcdefgh" + "." + "abcdefgh",
+    "bearer": "Bearer " + "A" * 20,
+    "private-key": "-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----",
+}
+
+EXPECTED_SHAPE_LITERALS = {
+    "anthropic-oauth": ("sk-ant-o",),
+    "anthropic-api-key": ("sk-ant-",),
+    "se-api-key": ("ge-sk-",),
+    "openai-api-key": ("sk-",),
+    "gradiated-api-key": ("grad_",),
+    "github-token": ("gh",),
+    "github-fine-grained-token": ("github_pat_",),
+    "google-oauth": ("ya29.",),
+    "huggingface-token": ("hf_",),
+    "aws-access-key": ("KIA", "SIA"),
+    "google-api-key": ("AIza",),
+    "slack-token": ("xox",),
+    "oauth-jwt": ("eyJ",),
+    "bearer": None,
+    "private-key": ("PRIVATE KEY-----",),
+}
+
+
+def test_every_policy_shape_has_a_proved_literal_and_shared_minimum():
+    """The shape plan proves each policy shape's required literal and a 20-char floor,
+    leaving shapes with only case classes unfiltered."""
+    plan = getattr(scrubber, "_shape_plan", None)
+    assert plan is not None
+    plans = {label: plan(pattern) for label, pattern in scrubber.SHAPES}
+    assert plans["github-token"][0] == 20
+    assert min(min_len for min_len, _lits in plans.values()) == 20
+    assert {label: lits for label, (_min, lits) in plans.items()} == (
+        EXPECTED_SHAPE_LITERALS
+    )
+
+
+def test_shape_helpers_keep_finding_every_policy_shape():
+    """shape_label, hint and credential_shape_in agree with the policy shapes after
+    the literal and length prefilter, and short text finds none of them."""
+    for label, token in SHAPE_FIXTURES.items():
+        assert scrubber.shape_label(token) == label
+        assert scrubber.credential_shape_in(f"pre {token} post") == label
+        assert scrubber.hint(token) == f"{token[:7]}…{token[-4:]}"
+    assert scrubber.shape_label("short") == "credential"
+    assert scrubber.credential_shape_in("ghp_" + "a1B2c3D4e5F6g7H") is None
+    assert scrubber.hint("short") == "…"
+
+
+def test_shape_plan_respects_flags_alternation_escapes_and_unknown_ops():
+    """The analyzer proves literals from Python's regex AST only, and falls through
+    to no prefilter for case-insensitive or unhandled constructs."""
+    plan = getattr(scrubber, "_shape_plan", None)
+    assert plan is not None
+    assert plan(re.compile(r"(?:AKIA|ASIA)[0-9A-Z]{16}", re.ASCII)) == (
+        20,
+        ("KIA", "SIA"),
+    )
+    assert plan(re.compile(r"\.v1", re.ASCII)) == (3, (".v1",))
+    assert plan(re.compile(r"abc", re.IGNORECASE))[1] is None
+    assert plan(re.compile(r"(a)\1", re.ASCII)) == (0, None)
+    assert plan(re.compile(r"(?=abc)a", re.ASCII)) == (3, ("a",))
+
+
+def test_shape_fast_paths_skip_short_text_and_absent_literals(monkeypatch):
+    """Short strings skip every shape, and a shape whose proved literal is absent
+    never calls its regex; a shape without a proof always runs."""
+    assert hasattr(scrubber, "_scrub_shapes")
+
+    class Pattern:
+        """A shape whose sub counts calls."""
+
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def sub(self, repl: str, text: str) -> str:
+            """Record the call and replace HIT."""
+            self.calls += 1
+            return text.replace("HIT", repl)
+
+    short, absent, present, unproved = Pattern(), Pattern(), Pattern(), Pattern()
+    monkeypatch.setattr(
+        scrubber,
+        "_SHAPE_RULES",
+        (
+            ("short", short, "[redacted:short]", 30, ("HIT",)),
+            ("absent", absent, "[redacted:absent]", 1, ("needle",)),
+            ("present", present, "[redacted:present]", 1, ("HIT",)),
+            ("unproved", unproved, "[redacted:unproved]", 1, None),
+        ),
+    )
+    monkeypatch.setattr(scrubber, "_SHAPE_MIN_LENGTH", 20)
+
+    assert scrubber._scrub_shapes("x" * 19) == "x" * 19
+    assert [p.calls for p in (short, absent, present, unproved)] == [0, 0, 0, 0]
+
+    assert scrubber._scrub_shapes("this text has HIT in it") == (
+        "this text has [redacted:present] in it"
+    )
+    assert [p.calls for p in (short, absent, present, unproved)] == [0, 0, 1, 1]
+
+
+def test_keyed_json_gate_skips_text_without_quote_and_colon(monkeypatch):
+    """A string missing either delimiter cannot hold a keyed JSON pair, so the
+    scanner does not pair quotes in it."""
+    calls = []
+
+    def spy(text: str, key_open: int):
+        """Record a pairing attempt the gate should have skipped."""
+        calls.append(key_open)
+        raise AssertionError("json_pair was called")
+
+    monkeypatch.setattr(scrubber, "json_pair", spy)
+    for text in ("plain text", 'has "quote" only', "has : colon only"):
+        assert scrubber._scrub_keyed_json_strings(text) == text
+    assert calls == []
+
+
+def test_is_sensitive_key_uses_a_bounded_cache():
+    """Key classification is memoized with a documented bound and unchanged results."""
+    cached = getattr(scrubber.is_sensitive_key, "cache_info", None)
+    assert cached is not None
+    assert scrubber.is_sensitive_key.cache_parameters()["maxsize"] == (
+        scrubber._SENSITIVE_KEY_CACHE_SIZE
+    )
+    scrubber.is_sensitive_key.cache_clear()
+    assert scrubber.is_sensitive_key("access_token")
+    assert scrubber.is_sensitive_key("access_token")
+    info = cached()
+    assert info.misses == 1 and info.hits == 1
+
+
+def _reference_label(value: str) -> str:
+    """The slow shape label: every policy shape's fullmatch in order."""
+    for label, pattern in scrubber.SHAPES:
+        if pattern.fullmatch(value):
+            return label
+    return "credential"
+
+
+def _reference_scrub(text: str, secrets=()) -> str:
+    """The slow pipeline: exact forms, every policy shape, then the keyed scan."""
+    masked = text
+    exact_forms: list[tuple[str, str, bool]] = []
+    depth: int | None = None
+    for secret in set(secrets):
+        if not scrubber.has_credential_shape(secret):
+            continue
+        if depth is None:
+            depth = scrubber._holdable_depth(text)
+        json_text = scrubber._json_container_text(secret)
+        exact_forms.extend(
+            (
+                form,
+                f"[redacted:{_reference_label(secret)}]",
+                json_text and form == secret,
+            )
+            for form in scrubber._encoded_secret_forms(
+                secret, max_length=len(text), max_depth=depth
+            )
+        )
+    masked = scrubber._mask_exact_forms(masked, exact_forms)
+    for label, pattern in scrubber.SHAPES:
+        masked = pattern.sub(f"[redacted:{label}]", masked)
+    return scrubber._scrub_keyed_json_strings(masked)
+
+
+def test_fast_paths_are_byte_identical_on_policy_and_edge_corpora():
+    """The optimized shape and keyed gates match the unconditional pipeline on every
+    policy shape, boundary, Unicode, mixed case and escaped JSON corpus."""
+    opaque = "opaque-provider-key-0123456789abcdef"
+    auth = json.dumps({"access_token": opaque, "account_id": "acct-1"})
+    nested = json.dumps({"log": json.dumps({"refresh_token": "opaque-refresh-123456"})})
+    corpus = [
+        *SHAPE_FIXTURES.values(),
+        *(f"before {token} after" for token in SHAPE_FIXTURES.values()),
+        *(f"é{token}é" for token in SHAPE_FIXTURES.values()),
+        "ghp_" + "a1B2c3D4e5F6g7H",
+        "ghp_" + "a1B2c3D4e5F6g7H8",
+        "bEaReR " + "A" * 20,
+        "GHP_" + "a1B2c3D4e5F6g7H8",
+        "ordinary text with no credential",
+        f"registered {opaque} and {auth}",
+        auth,
+        nested,
+        '{"access\\u005ftoken": "opaque-secret-value"}',
+        '{"api_key": "opaque-secret-value"}',
+        '{"api_key" : "opaque-secret-value"}',
+        '{"step_id": "step-1", "source": "llm"}',
+        'has "quote" only',
+        "has : colon only",
+        opaque,
+    ]
+    for text in corpus:
+        for secrets in ((), (opaque,), (opaque, auth)):
+            reference = _reference_scrub(text, secrets)
+            assert scrub(text, secrets) == reference, (text, secrets)
+            assert Scrubber(secrets)(text) == reference, (text, secrets)
+
+
+def test_scrub_structure_stays_byte_identical_under_the_fast_paths():
+    """Structured scrubbing keeps its output for nested sensitive keys, Unicode keys,
+    shape values and collision handling while the fast paths run."""
+    opaque = "opaque-provider-key-0123456789abcdef"
+    value = {
+        "step_id": "step-1",
+        "message": f"token {SHAPE_FIXTURES['github-token']} inside",
+        "access_token": "opaque-secret-value",
+        "nested": [
+            {"refresh_token": {"part": "opaque-nested-value"}},
+            {"access\\u005ftoken": "opaque-escaped-key"},
+        ],
+        "é": SHAPE_FIXTURES["github-token"],
+        '"quote"': "plain",
+    }
+    for scrubber_callable in (scrub, Scrubber([opaque])):
+        assert scrub_structure(value, scrubber_callable) == {
+            "step_id": "step-1",
+            "message": "token [redacted:github-token] inside",
+            "access_token": "[redacted:keyed-secret]",
+            "nested": [
+                {"refresh_token": {"part": "[redacted:keyed-secret]"}},
+                {"access\\u005ftoken": "[redacted:keyed-secret]"},
+            ],
+            "é": "[redacted:github-token]",
+            '"quote"': "plain",
+        }
 
 
 def test_a_long_text_and_a_deep_one_build_no_form_for_both_at_once(monkeypatch) -> None:
