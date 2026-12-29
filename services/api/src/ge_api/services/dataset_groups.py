@@ -84,13 +84,11 @@ def automatic_group_row(
     if not any(mode in modes for mode in ("team", "multi_step")):
         return None
     group_id = automatic_group_id(dataset_id)
-    versions = [task.version for task in members]
     group = LeaderboardComparisonGroup(
         group_id=group_id,
         name=AUTOMATIC_GROUP_NAME,
         task_ids=[task.task_id for task in members],
-        task_version_from=min(versions),
-        task_version_to=max(versions),
+        task_version_to=max(task.version for task in members),
     )
     return LeaderboardGroup(
         system_key=AUTOMATIC_GROUP_KEY,

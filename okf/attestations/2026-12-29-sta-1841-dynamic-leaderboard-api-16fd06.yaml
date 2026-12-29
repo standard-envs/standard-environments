@@ -34,3 +34,33 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for leaderboard, workflow, automatic, Analyze, roster and team references after the Zero and Analyze edits. Did not reread the campaign note."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T08:59:42.361968Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 6 and the edited leaderboard passages against automatic_group_row, the pool pin predicate, group locking, live_workflows after projection, the stored rounds writer, settlement and snapshot. This covers configuration-derived metadata. Other sections and browser behavior were not rechecked."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T08:59:42.361968Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 6 and the edited leaderboard passages against automatic_group_row, the pool pin predicate, group locking, live_workflows after projection, the stored rounds writer, settlement and snapshot. This covers configuration-derived metadata. Other sections and browser behavior were not rechecked."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T08:59:42.361968Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 6 and the edited leaderboard passages against automatic_group_row, the pool pin predicate, group locking, live_workflows after projection, the stored rounds writer, settlement and snapshot. This covers configuration-derived metadata. Other sections and browser behavior were not rechecked."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T08:59:42.361968Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 6 and the edited leaderboard passages against automatic_group_row, the pool pin predicate, group locking, live_workflows after projection, the stored rounds writer, settlement and snapshot. This covers configuration-derived metadata. Other sections and browser behavior were not rechecked."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T08:59:42.361968Z"
+  kind: reread
+  status: pass
+  method: "Reread decision 6 and the edited leaderboard passages against automatic_group_row, the pool pin predicate, group locking, live_workflows after projection, the stored rounds writer, settlement and snapshot. This covers configuration-derived metadata. Other sections and browser behavior were not rechecked."

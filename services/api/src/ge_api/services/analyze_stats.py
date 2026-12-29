@@ -60,8 +60,6 @@ from ge_api.db.tables import (
     TaskRunReturn,
     Trial,
     TrialOutcome,
-    TrialReward,
-    TrialTeamMember,
 )
 from ge_api.db.tables.analyze_stats import ReaderPage, StoredBoard, StoredPage
 from ge_api.schemas import (
@@ -189,7 +187,6 @@ from ge_api.services.leaderboard_model_refresh import (
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
 )
-from ge_api.services.leaderboard_workflows import enrich_page
 from ge_api.services.lock_order import lock_owners
 from ge_api.services.metric_registry import (
     MEDIAN_KEYS,
@@ -1633,7 +1630,7 @@ async def _group_pages(
     async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
         """The whole group's leaderboard for one partition, as the page shows it."""
         with pass_lap("leaderboard"):
-            built = await benchmark_leaderboard(
+            return await benchmark_leaderboard(
                 session,
                 benchmark,
                 principal,
@@ -1644,9 +1641,6 @@ async def _group_pages(
                 offset=0,
                 evidence=folded,
             )
-
-            await enrich_page(session, built)
-            return built
 
     try:
         first = await page(None)
@@ -2209,7 +2203,6 @@ async def _refresh_dataset_group(
                 await writer.delete(row)
 
         return Computed(lock, drop)
-    await enrich_page(session, page)
     scope = (
         community_scope(dataset_id)
         if viewer is None
@@ -2314,7 +2307,6 @@ async def build_model_setup(
         table, settings.id, options=undeferred_page(table)
     )
     if page is not None:
-        await enrich_page(session, page)
         benchmark: CustomBenchmark | None = None
         if kind == "benchmark":
             assert viewer is not None
@@ -4060,8 +4052,6 @@ async def store_reader_model_pages(
             if built is None:
                 # Not fresh: the change still waiting asks for the next pass.
                 return RebuildPass()
-            if built.page is not None:
-                await enrich_page(read, built.page)
             covered, runs = _carried((), built.page.items if built.page else [])
             tasks = sorted({*await _trial_tasks(read, covered), *built.compared})
         async with sessions() as session, session.begin():
@@ -4571,32 +4561,17 @@ async def _settled_headers(
     marked = sa.exists().where(
         AnalyzeBoardPart.board_id == header.board_id, AnalyzeBoardPart.part == MARK
     )
-    # A re-read can add the first seat or step without changing an outcome.
-    # The previous facets also catch removal of the last seat or step.
-    ids = uuid_array(trials)
-    seats = sa.exists().where(
-        TrialOutcome.trial_id == sa.any_(ids),
-        TrialTeamMember.trial_id == TrialOutcome.root_trial_id,
-    )
-    steps = sa.exists().where(
-        TrialReward.trial_id == sa.any_(ids), TrialReward.dimension.like("%/%")
-    )
-    plain = sa.exists().where(
-        AnalyzeBoardPart.board_id == header.board_id,
-        AnalyzeBoardPart.part == WORKFLOWS,
-        AnalyzeBoardPart.content["counts"]["team"].as_integer() == 0,
-        AnalyzeBoardPart.content["steps"] == [],
+    workflows = sa.exists().where(
+        AnalyzeBoardPart.board_id == header.board_id, AnalyzeBoardPart.part == WORKFLOWS
     )
     found = await session.scalars(
         sa.select(header.board_id).where(
             header.dataset_id == sa.any_(uuid_array(dataset_ids)),
             header.published,
             header.public_rows,
-            header.trial_ids.contains(ids),
+            header.trial_ids.contains(uuid_array(trials)),
             ~marked,
-            plain,
-            ~seats,
-            ~steps,
+            workflows,
         )
     )
     return set(found)

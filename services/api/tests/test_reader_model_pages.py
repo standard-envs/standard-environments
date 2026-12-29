@@ -70,6 +70,8 @@ def _sql(clause: Any) -> str:
 
 def _model_page() -> LeaderboardModelPage:
     """A one-group model page carrying five samples, as the setup build scores it."""
+    from ge_api.services.leaderboard_workflows import live_workflows
+
     samples = [
         _sample(T1, 1, sample_round=1, reward=0.0, included=True),
         _sample(T2, 2, sample_round=1, reward=1.0, included=True),
@@ -86,6 +88,7 @@ def _model_page() -> LeaderboardModelPage:
     )
     return LeaderboardModelPage(
         items=cast(list[LeaderboardModelRow], rows),
+        workflows=live_workflows([], rows),
         total=1,
         limit=1,
         offset=0,
@@ -280,9 +283,7 @@ class _Session:
         self.scalar = AsyncMock(return_value=SETTINGS_ID)
 
     async def execute(self, _statement: Any) -> Any:
-        """Return empty roster and reward batches, or the next stamp."""
-        if "trial_id" in _statement.selected_columns:
-            return Mock(all=Mock(return_value=[]))
+        """The next read's first row."""
         return Mock(first=Mock(return_value=self.firsts.pop(0)))
 
     async def get(self, table: type, _key: Any) -> Any:
@@ -629,11 +630,6 @@ async def test_build_model_setup_external_reader_rebuild_ask(
             if model is CustomBenchmark:
                 return BENCHMARK
             return kept
-
-        async def execute(self, statement: Any) -> Any:
-            """The setup has neither seats nor step scores."""
-            assert "trial_id" in statement.selected_columns
-            return Mock(all=Mock(return_value=[]))
 
         async def delete(self, row: Any) -> None:
             """Record a deleted setup row."""

@@ -634,15 +634,16 @@ two kinds:
 
 A dataset with no saved public group gets a read-only **All runs** group if a member visible
 to `visible_to(None)` has the `team-harness` or `multi-step` tag or explicit runtime steps (STA-1841).
-It compares those public members across the dataset's member version range and admits every harness and model.
+It admits every harness and model. The version range starts at v1 so the pool can include
+older indexed runs up to each task's pinned version.
 Reads derive the group from current members. Group saves, publication and the rebuild before group
 scoring synchronize its `automatic` row under the `dataset-groups` lock followed by `analyze-dataset`.
 Saving a public group removes the default. Personal groups can coexist with it.
 
-When a campaign on a Library
-dataset completes under one digest, `publish_campaign_group` adds its (harness, version,
-provider, model) to that group, found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
-already named community is adopted. A new one spans the dataset's current tasks and versions
+When a campaign on a Library dataset completes under one digest, `publish_campaign_group`
+adds its (harness, version, provider, model) to the **Community** group. It finds the group by
+`leaderboard_groups.system_key` so a rename keeps it, or adopts an admin's public group
+already named community. A new one spans the dataset's current tasks and versions
 and starts from the setups that already have a complete round. Since STA-930 (2026-12-13),
 `dataset_groups.read_dataset_groups` looks up member task versions by joining
 `selected_family_rows` (one JSONB parameter, matching `leaderboard_model_groups.read_model_settings`),
@@ -694,8 +695,7 @@ when three things hold (STA-1537, 2026-12-24): every row of the family is such a
 queued at or after `REREADS_FLAGGED_AT` (07:07Z that day), the projection wrote or deleted no
 row of a table in `ROUND_PROJECTED` (`trial_outcomes`; the rounds read no metric value), and
 `_settled_headers` finds a published, unmarked header with public rows storing every eligible
-trial of those jobs. Since STA-1841 that last check also requires a stored workflow part with zero
-teams and no steps, no seats on the trials' roots and no reward dimension containing `/` on the trials.
+trial of those jobs. Since STA-1841 that last check also requires the header's `["workflows"]` part.
 An older row was flagged by migration `e7b30c5d92f1` for its time alone, so it may
 be a change of judge or credential source. The rounds read both from `evaluation_config`, no
 projected row shows them, and their digest leaves them out, so only the row their writer
@@ -718,10 +718,10 @@ and no write on `f46c0b6237`, 17 and 19 here). A scored trial marks a
 published dataset's header before any group exists, so a rolled-back campaign publish
 leaves that one mark and none of a group board's.
 
-The rounds rebuild reads seats from each counted trial's root and scored step rewards from the
-counted trial itself. It stores the facets of complete rounds and incomplete rounds with public
-gaps in the header's `["workflows"]` part in the same commit as the rows. The startup backfill
-marks unmarked headers missing that part.
+The rounds writer labels configured lineups across complete rounds and incomplete rounds
+with public gaps. It stores their facets in the header's `["workflows"]` part in the same
+commit as the rows. The startup backfill marks unmarked headers missing that part.
+STA-1841-ENRICH covers root-trial seat data and step scores.
 
 `rebuild_dataset` writes the rows first, before the group boards (`_rebuild_rounds_header`,
 the `rounds` lap of the timing line). It scores them (`dataset_rounds_for_store`) with no

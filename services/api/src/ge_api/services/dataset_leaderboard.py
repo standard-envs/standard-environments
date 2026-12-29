@@ -1071,7 +1071,6 @@ def dataset_rounds(
     *,
     include_run_metrics: bool = True,
     numbered: sa.CTE | None = None,
-    include_counted: bool = False,
 ) -> DatasetRounds:
     """Every round of a dataset, unpaged: complete when it covers every pinned member,
     hidden ones too, else offered unless a gap task is not public or not *readable*."""
@@ -1109,11 +1108,6 @@ def dataset_rounds(
             sa.func.sum(eligible.c.is_outdated).label("older_version_task_count"),
             sa.func.array_agg(sa.distinct(eligible.c.credential_source)).label(
                 "credential_sources"
-            ),
-            *(
-                [sa.func.array_agg(eligible.c.trial_id).label("counted")]
-                if include_counted
-                else []
             ),
             member_count.label("member_count"),
         )
@@ -1530,6 +1524,19 @@ def _levels(row: Mapping[Any, Any], observed: Mapping[str, Iterable[str]]) -> se
     )
 
 
+def _round_metadata(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Use the stored batch label or label a live or older round from its config."""
+    from ge_api.services.leaderboard_workflows import batch_metadata
+
+    if row.get("competitor_kind"):
+        return {
+            key: row[key]
+            for key in ("competitor_kind", "team", "step_scores")
+            if key in row
+        }
+    return batch_metadata([row["config"]])[0].model_dump()
+
+
 def round_row(
     row: Mapping[Any, Any],
     *,
@@ -1537,16 +1544,11 @@ def round_row(
     observed: Mapping[str, Iterable[str]],
 ) -> DatasetLeaderboardRow:
     """One ranked round from its relation row, as a read or a stored row gives it."""
-    from ge_api.services.leaderboard_workflows import initial_metadata
-
-    kind, team, _steps = initial_metadata(row["config"])
     return DatasetLeaderboardRow(
         configuration=public_configuration(
             row["config"], row["judges"], levels=_levels(row, observed)
         ),
-        competitor_kind=row.get("competitor_kind") or kind,
-        team=row.get("team") if isinstance(row.get("team"), dict) else team,
-        step_scores=row.get("step_scores"),
+        **_round_metadata(row),
         contributors=_contributors(row["contributors"]),
         round_number=row["round_number"],
         score=float(row["score"]),
@@ -1668,8 +1670,6 @@ def progress_read(
 ) -> DatasetLeaderboardProgressRead:
     """The nearest incomplete round from its relation row, as a read or a stored row
     gives it; `missing_tasks` is already the window the caller asked for."""
-    from ge_api.services.leaderboard_workflows import initial_metadata
-
     configuration = progress_configuration(
         row["config"],
         row["config_digest"],
@@ -1677,11 +1677,8 @@ def progress_read(
         row["credential_sources"],
         levels=_levels(row, observed),
     )
-    kind, team, _steps = initial_metadata(row["config"])
     return DatasetLeaderboardProgressRead(
-        competitor_kind=row.get("competitor_kind") or kind,
-        team=row.get("team") if isinstance(row.get("team"), dict) else team,
-        step_scores=row.get("step_scores"),
+        **_round_metadata(row),
         configuration=configuration,
         contributors=_contributors(row["contributors"]),
         round_number=row["round_number"],

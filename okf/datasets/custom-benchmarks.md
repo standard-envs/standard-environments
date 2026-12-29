@@ -2600,10 +2600,11 @@ membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL 
 Legacy wildcard family resolution also uses one bounded JSON parameter.
 
 Standard and Model Groups expose `workflows` even before a trial scores (STA-1841).
-Task tags and the explicit-step flag supply modes for visible tasks. Rebuilt pages also report
-roles, label keys, steps and counts by competitor kind across the page before pagination.
-A live read can label a team from its configuration. Rebuilds read the root trial's seats
-and add observed effort and drift. The roster omits startup errors, prompts and trace paths.
+Task tags and the explicit-step flag supply modes for visible tasks. Live and rebuilt pages
+label teams from `agent_options.seats` after merging configurations and before pagination.
+Mixed seat maps or launchers give an `unresolved` competitor without a roster.
+Each Model Group counts once, including groups with the same model and effort.
+STA-1841-ENRICH covers observed seat settings, drift and step scores.
 
 <!-- Review finding declined (PR 3304): dated notes are this note's convention on main;
 the "timeless language" line is a plugin checklist, not a repo rule. -->

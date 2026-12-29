@@ -59,9 +59,8 @@ from ge_api.services.dataset_leaderboard import (
 )
 from ge_api.services.effective_effort import observed_efforts
 from ge_api.services.leaderboard_workflows import (
-    RowSpec,
     TaskWorkflowFlag,
-    enrich_row_metadata,
+    batch_metadata,
     workflow_descriptor,
 )
 from ge_api.services.score_state import scores_state
@@ -89,7 +88,6 @@ _NOT_PAYLOAD = frozenset(
         "complete",
         "missing_ordinals",
         "dependencies",
-        "counted",
     )
 )
 
@@ -109,8 +107,8 @@ class StoredRound:
     missing_ordinals: list[int] | None
 
 
-#: The projected tables the rounds scoring statement reads. _settled_headers also
-#: checks the seat and step inputs used to enrich those rounds (STA-1537, STA-1841).
+#: The projected tables `dataset_rounds_for_store` reads: a metric re-read that moved a
+#: row of none leaves the stored rounds unmarked (`mark_family_boards`, STA-1537).
 ROUND_PROJECTED = frozenset({TrialOutcome.__tablename__})
 #: The fields it reads elsewhere. A change to one that moves a round must move a
 #: `ROUND_PROJECTED` row, mark the dataset, or queue a row that is no re-read.
@@ -225,9 +223,7 @@ async def dataset_rounds_for_store(
         .scalar_subquery()
     )
     numbered = numbered_stored_trials(community_scope(dataset_id))
-    relation = dataset_rounds(
-        dataset_id, sa.true(), numbered=numbered, include_counted=True
-    )
+    relation = dataset_rounds(dataset_id, sa.true(), numbered=numbered)
     stored = sa.union_all(
         sa.select(*relation.complete.c, sa.true().label("complete")),
         sa.select(*relation.incomplete.c, sa.false().label("complete")),
@@ -313,34 +309,25 @@ async def dataset_rounds_for_store(
         }
     )
     complete_round_count = sum(1 for row in rows if row["complete"])
-    stored_rounds = [
-        StoredRound(
-            config_digest=row["config_digest"],
-            round_pool=row["round_pool"],
-            round_number=row["round_number"],
-            complete=row["complete"],
-            score=float(row["score"]),
-            completed_at=row["completed_at"],
-            covered_tasks=row["covered_tasks"],
-            payload=round_payload(row),
-            missing_ordinals=row["missing_ordinals"],
-        )
-        for row in rows
-    ]
-    specs = [RowSpec(row["config"], tuple(row["counted"])) for row in rows]
-    metadata = await enrich_row_metadata(session, specs)
-    for stored_round, (kind, team, steps) in zip(stored_rounds, metadata, strict=True):
-        stored_round.payload["competitor_kind"] = kind
-        if team is not None:
-            stored_round.payload["team"] = team.model_dump(mode="json")
-        if steps:
-            stored_round.payload["step_scores"] = steps
     return StoredDatasetBuild(
         task_ids=task_ids,
         trial_ids=sorted(trial_ids),
         gap_task_ids=gap_task_ids,
         complete_round_count=complete_round_count,
-        rounds=stored_rounds,
+        rounds=[
+            StoredRound(
+                config_digest=row["config_digest"],
+                round_pool=row["round_pool"],
+                round_number=row["round_number"],
+                complete=row["complete"],
+                score=float(row["score"]),
+                completed_at=row["completed_at"],
+                covered_tasks=row["covered_tasks"],
+                payload=round_payload(row),
+                missing_ordinals=row["missing_ordinals"],
+            )
+            for row in rows
+        ],
     )
 
 
@@ -426,6 +413,10 @@ async def _replace_rows(
         )
     )
     rounds = built.rounds
+    offered = [r.payload for r in rounds if r.complete or r.missing_ordinals]
+    metadata = batch_metadata(payload["config"] for payload in offered)
+    for payload, meta in zip(offered, metadata, strict=True):
+        payload.update(meta.model_dump(mode="json"))
     observed = await observed_efforts(session, {s.config_digest for s in rounds})
     table = StoredDatasetRoundRow
     await session.execute(
@@ -474,9 +465,7 @@ async def _replace_rows(
             ],
         )
     assert board_id is not None
-    workflows = workflow_descriptor(
-        rows=(r.payload for r in rounds if r.complete or r.missing_ordinals)
-    )
+    workflows = workflow_descriptor(rows=offered)
     await _write_parts(
         session, board_id, {}, [Part(WORKFLOWS, workflows.model_dump())], ()
     )

@@ -1023,3 +1023,30 @@ async def test_live_lineup_labels_distinguish_off_page_seats(
         assert row.team is not None
         labels.append(row.team.label)
     assert labels == ["m [lead codex m high 1]", f"m [{suffix}]"]
+
+
+@pytest.mark.parametrize("field", ["seats", "launcher"])
+def test_projected_team_with_mixed_options_is_unresolved(field: str) -> None:
+    """A merged comparison cannot borrow the first execution's roster or launcher."""
+    from ge_api.services.leaderboard_groups import merge_original_configurations
+    from ge_api.services.leaderboard_scoring import leaderboard_row
+    from ge_api.services.leaderboard_workflows import live_workflows
+
+    first = task("team", tags=["team-harness"])
+    entry = scored("a", str(uuid4()), [first], rounds=1)
+    config = entry.samples[0]["config"]
+    seats = {"lead": {"cli": "codex", "model": "m"}}
+    options = {"seats": seats, "launcher": "team"}
+    config.update(
+        harness="team-harness", model_provider="team-harness", agent_options=options
+    )
+    other = config | {
+        "agent_options": options
+        | {field: "package" if field == "launcher" else {"other": seats["lead"]}}
+    }
+    row = leaderboard_row("projected", entry, [str(first.task_id)])
+    merge_original_configurations(row, [("a", config), ("b", other)], {})
+    assert row.configuration.agent_options[field] == "Mixed"
+    descriptor = live_workflows([first], [row])
+    assert (row.competitor_kind, row.team) == ("unresolved", None)
+    assert descriptor.counts["unresolved"] == 1

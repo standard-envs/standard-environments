@@ -73,7 +73,6 @@ from ge_api.services.leaderboard_scoring import (
 from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.leaderboard_workflows import (
     attach_workflows,
-    initial_metadata,
     live_workflows,
     workflow_descriptor,
 )
@@ -729,12 +728,9 @@ def _model_rows(
             # Review (a no-attempt group is not `unfinished`): rule 5 lightens the
             # figures so far, and this row has none, only dashes; the principal's rule
             # names rows with at least one finished attempt (plan 2026-11-02, Q2).
-            kind, team, _steps = initial_metadata(placeholder_config)
             row = LeaderboardModelRow(
                 configuration_id=identity,
                 configuration=public_configuration(placeholder_config, [], levels=()),
-                competitor_kind=kind,
-                team=team,
                 mean_score=None,
                 completed_rounds=0,
                 task_count=len(task_keys),

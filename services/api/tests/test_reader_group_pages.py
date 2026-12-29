@@ -71,6 +71,8 @@ def _definition() -> dict[str, Any]:
 
 def _page(number: int) -> BenchmarkLeaderboardPage:
     """Score one sample in each of two version partitions."""
+    from ge_api.services.leaderboard_workflows import live_workflows
+
     pools = [POOL_R1, POOL_R2]
     sample = _sample(T1, number, pool=pools[number - 1], task_version=number)
     row = leaderboard_row(
@@ -83,6 +85,7 @@ def _page(number: int) -> BenchmarkLeaderboardPage:
         revisions=[],
         unresolved_group_ids=[],
         items=[row],
+        workflows=live_workflows([], [row]),
         incomplete=[],
         offset=0,
         limit=analyze_stats.ALL_ROWS,
@@ -120,7 +123,7 @@ async def test_rebuild_replaces_reader_partitions_without_owner_marks(
         partition_count=1,
         is_default=True,
     )
-    stamp = Mock(first=Mock(return_value=(2, 1)), all=Mock(return_value=[]))
+    stamp = Mock(first=Mock(return_value=(2, 1)))
     read = Mock(
         get=AsyncMock(return_value=benchmark),
         execute=AsyncMock(return_value=stamp),

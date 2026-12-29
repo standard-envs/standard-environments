@@ -238,6 +238,5 @@ async def test_a_header_is_settled_only_published_unmarked_and_storing_every_tri
         assert condition in sql, condition
     assert compiled.params["part_1"] == analyze_stats.MARK
     assert '["workflows"]' in compiled.params.values()
-    assert "trial_team_members.trial_id" in sql
-    assert "trial_outcomes.root_trial_id" in sql
-    assert "trial_rewards.dimension LIKE" in sql
+    assert "trial_team_members" not in sql
+    assert "trial_rewards" not in sql

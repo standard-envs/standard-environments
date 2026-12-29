@@ -960,8 +960,8 @@ async def test_header_backfill_finds_rows_that_predate_the_facet_part(
     assert requested.call_args.args[1] == [("dataset", legacy.dataset_id)]
 
 
-async def test_regrade_reads_steps_from_the_counted_grade_and_seats_from_root() -> None:
-    """Access depends on both trials, but only the selected grade contributes steps."""
+async def test_regrade_preserves_both_access_dependencies() -> None:
+    """A replacement grade keeps both trials as access dependencies."""
     dataset, task, root, grade = uuid4(), uuid4(), uuid4(), uuid4()
     source = _stored_row(dataset, covered_tasks=1)
     fetched = {
@@ -972,62 +972,92 @@ async def test_regrade_reads_steps_from_the_counted_grade_and_seats_from_root() 
         "complete": True,
         "missing_ordinals": None,
         "dependencies": [root, grade],
-        "counted": [grade],
     }
-
-    async def query(stmt: Any) -> Any:
-        """Filter two trials by the bound IDs of the grouped reads."""
-        result = MagicMock()
-        if "members" in stmt.selected_columns:
-            result.mappings.return_value.all.return_value = [fetched]
-        else:
-            ids = next(
-                value
-                for value in stmt.compile().params.values()
-                if isinstance(value, list)
-            )
-            if "root_trial_id" in stmt.selected_columns:
-                result.all.return_value = [(tid, root) for tid in ids]
-            elif "seat_name" in stmt.selected_columns:
-                result.all.return_value = (
-                    [
-                        MagicMock(
-                            _mapping={
-                                "trial_id": root,
-                                "seat_name": "lead",
-                                "role": "dev",
-                                "labels": {},
-                                "planned_cli": "codex",
-                                "planned_model": "m",
-                                "planned_reasoning": None,
-                                "observed_cli": None,
-                                "observed_model": None,
-                                "observed_reasoning": None,
-                                "observed_version": None,
-                            }
-                        )
-                    ]
-                    if root in ids
-                    else []
-                )
-            else:
-                result.all.return_value = [
-                    MagicMock(
-                        _mapping={
-                            "trial_id": tid,
-                            "dimension": "check/reward",
-                            "value": float(tid == grade),
-                        }
-                    )
-                    for tid in ids
-                ]
-        return result
-
-    session = MagicMock()
-    session.execute = AsyncMock(side_effect=query)
+    session = MagicMock(
+        execute=AsyncMock(return_value=_result([fetched], mappings=True))
+    )
     built = await stored_dataset_rounds.dataset_rounds_for_store(session, dataset)
     assert set(built.trial_ids) == {root, grade}
     [stored] = built.rounds
-    assert stored.payload.get("step_scores") == {"check": 1.0}
-    assert stored.payload["team"]["seats"][0]["name"] == "lead"
+    assert "step_scores" not in stored.payload
     assert "counted" not in stored.payload
+
+
+async def test_round_writer_labels_configured_lineups_before_publication(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Complete and partial rounds share batch labels on REST and Zero."""
+    from ge_api.services.evaluation_config import team_lineup
+
+    dataset = uuid4()
+    rounds = []
+    for i, version in enumerate(("1", "2")):
+        lineup = team_lineup(
+            {
+                "lead": {
+                    "cli": "codex",
+                    "model": "m",
+                    "reasoning": "high",
+                    "harness_version": version,
+                }
+            }
+        )
+        assert lineup is not None
+        seats, digest = lineup
+        config = _config() | {
+            "harness": "team-harness",
+            "model_provider": "team-harness",
+            "model_name": digest,
+            "agent_options": {"seats": seats, "lineup_digest": digest},
+        }
+        source = _stored_row(
+            dataset,
+            digest=digest,
+            config=config,
+            complete=not i,
+            covered_tasks=2 - i,
+            missing_ordinals=[1] if i else None,
+        )
+        rounds.append(
+            stored_dataset_rounds.StoredRound(
+                config_digest=digest,
+                round_pool=source.round_pool,
+                round_number=source.round_number,
+                complete=source.complete,
+                score=source.score,
+                completed_at=source.completed_at,
+                covered_tasks=source.covered_tasks,
+                payload=source.payload,
+                missing_ordinals=source.missing_ordinals,
+            )
+        )
+    writer = MagicMock(
+        execute=AsyncMock(),
+        scalar=AsyncMock(return_value=uuid4()),
+        scalars=AsyncMock(return_value=[]),
+        flush=AsyncMock(),
+    )
+    monkeypatch.setattr(stored_dataset_rounds, "marks_of", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        stored_dataset_rounds, "observed_efforts", AsyncMock(return_value={})
+    )
+    parts = AsyncMock()
+    monkeypatch.setattr(stored_dataset_rounds, "_write_parts", parts)
+    built = stored_dataset_rounds.StoredDatasetBuild(
+        [uuid4(), uuid4()], [], rounds, complete_round_count=1
+    )
+    await stored_dataset_rounds._replace_rows(writer, dataset, built)
+    [written] = [
+        call.args[1] for call in writer.execute.await_args_list if len(call.args) == 2
+    ]
+    for key in ("payload", "public_row"):
+        assert [r[key].get("competitor_kind") for r in written] == ["team", "team"]
+        assert [r[key]["team"]["label"] for r in written] == [
+            "m [lead codex m high 1]",
+            "m [lead codex m high 2]",
+        ]
+        assert all("step_scores" not in r[key] for r in written)
+    [write] = parts.await_args_list
+    [part] = write.args[3]
+    assert part.part == stored_dataset_rounds.WORKFLOWS
+    assert part.content["counts"]["team"] == 2

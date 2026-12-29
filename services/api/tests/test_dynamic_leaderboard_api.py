@@ -22,10 +22,9 @@ from ge_api.schemas import (
 )
 from ge_api.services import dataset_groups
 from ge_api.services.leaderboard_workflows import (
-    RowSpec,
     TaskWorkflowFlag,
     attach_workflows,
-    enrich_row_metadata,
+    batch_metadata,
     initial_metadata,
     load_task_workflow_flags,
     workflow_descriptor,
@@ -63,12 +62,6 @@ class _Session:
         """Record *statement* and return the next queued rows."""
         self.statements.append(statement)
         rows = self.answers.pop(0) if self.answers else []
-        columns = statement.selected_columns.keys()
-        if "seat_name" in columns or "dimension" in columns:
-            rows = [
-                SimpleNamespace(_mapping=dict(zip(columns, r, strict=True)))
-                for r in rows
-            ]
         return _Result(rows)
 
 
@@ -133,64 +126,34 @@ def test_workflow_discovery_reads_only_indexed_task_columns() -> None:
     assert "tasks.digest" not in sql
 
 
-@pytest.mark.asyncio
-async def test_enrich_row_metadata_builds_sanitized_team_with_steps_and_drift() -> None:
-    """Stored rows get sanitized team metadata, labels, effort, drift and steps."""
-    trial = uuid4()
-    member_rows = [
-        (
-            trial,
-            "builder",
-            {"rung": "HIGH", "api_key": "secret"},
-            "dev",
-            "cursor",
-            "Astra",
-            "low",
-            "cursor",
-            "Astra",
-            "medium",
-            "2.0",
-        ),
-        (
-            trial,
-            "orchestrator",
-            {"rung": "HIGH"},
-            "lead",
-            "claude",
-            "Opus",
-            "high",
-            "claude",
-            "Opus",
-            "high",
-            "1.0",
-        ),
-    ]
-    reward_rows = [
-        (trial, "plan/score", 0.2),
-        (trial, "plan/reward", 0.5),
-        (trial, "build/reward", 0.8),
-    ]
-    session = _Session([(trial, trial)], member_rows, reward_rows)
+def test_configured_seats_expose_public_fields() -> None:
+    """Labels and planned effort survive, private and runtime fields stay out."""
     config = _team_config(
         {
             "lead": {"cli": "claude", "model": "Opus", "role": "orchestrator"},
-            "dev": {"cli": "cursor", "model": "Astra", "role": "builder"},
+            "dev": {
+                "cli": "cursor",
+                "model": "Astra",
+                "role": "builder",
+                "reasoning": "medium",
+                "labels": {"rung": "HIGH", "api_key": "secret"},
+                "startup_error": "secret",
+                "trajectory_path": "/tmp/secret",
+                "prompt": "secret",
+            },
         }
     )
-    [(kind, team, steps)] = await enrich_row_metadata(
-        cast(Any, session), [RowSpec(config, (trial,))]
-    )
-    assert kind == "team"
-    assert team is not None
-    assert team.label
+    [meta] = batch_metadata([config])
+    assert meta.competitor_kind == "team"
+    team = meta.team
+    assert team is not None and team.label
     assert [seat.name for seat in team.seats] == ["dev", "lead"]
     dev, lead = team.seats
     assert dev.role == "builder"
     assert dev.labels == {"rung": "HIGH"}
     assert dev.effective_reasoning == "medium"
-    assert dev.drifted is True
     assert lead.drifted is False
-    assert steps == {"build": 0.8, "plan": 0.5}
+    assert meta.step_scores is None
     dumped = team.model_dump_json()
     for forbidden in (
         "startup_error",
@@ -203,8 +166,7 @@ async def test_enrich_row_metadata_builds_sanitized_team_with_steps_and_drift() 
         assert forbidden not in dumped
 
 
-@pytest.mark.asyncio
-async def test_twenty_lineup_eleven_seat_team_row_stays_under_three_kib() -> None:
+def test_twenty_lineup_eleven_seat_team_row_stays_under_three_kib() -> None:
     """A 20-lineup × 11-seat team row adds less than 3 KiB of public metadata."""
     lineup = {
         f"seat-{index:02d}": {
@@ -215,14 +177,14 @@ async def test_twenty_lineup_eleven_seat_team_row_stays_under_three_kib() -> Non
         }
         for index in range(11)
     }
-    specs = [RowSpec(_team_config(lineup), ()) for _ in range(20)]
-    results = await enrich_row_metadata(cast(Any, _Session()), specs)
+    results = batch_metadata(_team_config(lineup) for _ in range(20))
     from datetime import UTC, datetime
 
     from ge_api.leaderboard_serialization import public_configuration
     from ge_api.schemas import DatasetLeaderboardRow
 
-    for kind, team, _steps in results:
+    for meta in results:
+        kind, team = meta.competitor_kind, meta.team
         assert kind == "team"
         assert team is not None
         assert len(team.seats) == 11
@@ -252,8 +214,8 @@ async def test_twenty_lineup_eleven_seat_team_row_stays_under_three_kib() -> Non
 
 def test_single_agent_rows_omit_team_metadata_bytes() -> None:
     """Single-agent rows add no `team` key and recover `single` kind."""
-    kind, team, steps = initial_metadata(_single_config())
-    assert (kind, team, steps) == ("single", None, None)
+    meta = initial_metadata(_single_config())
+    assert (meta.competitor_kind, meta.team, meta.step_scores) == ("single", None, None)
 
 
 def test_single_agent_row_serialization_omits_team_and_step_scores() -> None:
@@ -550,14 +512,16 @@ async def test_automatic_group_is_persisted_and_reused_by_the_rebuild(
 
 def test_live_initial_metadata_labels_team_from_config_seats() -> None:
     """Live rows without trial scans still carry a deterministic team label."""
-    kind, team, steps = initial_metadata(
-        _team_config(
-            {"lead": {"cli": "claude", "model": "Opus", "role": "orchestrator"}}
-        )
+    [meta] = batch_metadata(
+        [
+            _team_config(
+                {"lead": {"cli": "claude", "model": "Opus", "role": "orchestrator"}}
+            )
+        ]
     )
-    assert kind == "team"
-    assert team is not None and team.label == "Opus/orchestrator"
-    assert steps is None
+    assert meta.competitor_kind == "team"
+    assert meta.team is not None and meta.team.label == "Opus/orchestrator"
+    assert meta.step_scores is None
 
 
 def test_workflow_flags_keep_team_and_multi_step_tags() -> None:
@@ -633,49 +597,26 @@ def test_read_dataset_groups_replaces_a_stale_persisted_automatic_row(
 
 
 @pytest.mark.asyncio
-async def test_keep_page_recomputes_workflows_after_row_enrichment(
+async def test_keep_page_preserves_configured_workflows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Enriched stored rows replace the pre-enrichment descriptor with real facets."""
+    """Stored pages retain the batch label and descriptor computed before slicing."""
 
     from ge_api.db.tables import AnalyzeGroupStats
     from ge_api.leaderboard_serialization import public_configuration
     from ge_api.schemas import (
         BenchmarkLeaderboardPage,
         BenchmarkLeaderboardRow,
-        LeaderboardTeamRead,
-        LeaderboardTeamSeatRead,
-        LeaderboardWorkflowsRead,
     )
     from ge_api.services import analyze_stats, leaderboard_workflows
 
-    async def fake_enrich(_session: Any, specs: list[Any]) -> list[Any]:
-        """Supply one team and one step per row."""
-        return [
-            (
-                "team",
-                LeaderboardTeamRead(
-                    label="Opus/orchestrator",
-                    seats=[
-                        LeaderboardTeamSeatRead(
-                            name="lead",
-                            role="orchestrator",
-                            cli="claude",
-                            model="Opus",
-                        )
-                    ],
-                ),
-                {"plan": 0.5},
-            )
-            for _ in specs
-        ]
-
-    session = MagicMock(
-        execute=AsyncMock(return_value=_Result([(["team-harness"], False)]))
-    )
-
+    session = MagicMock()
     config = public_configuration(
-        {**_single_config(), "harness": "team-harness"}, [], levels=()
+        _team_config(
+            {"lead": {"role": "orchestrator", "cli": "claude", "model": "Opus"}}
+        ),
+        [],
+        levels=(),
     )
     row = BenchmarkLeaderboardRow(
         configuration_id="c1",
@@ -699,7 +640,9 @@ async def test_keep_page_recomputes_workflows_after_row_enrichment(
         revisions=[],
         incomplete=[],
         unresolved_group_ids=[],
-        workflows=LeaderboardWorkflowsRead(),
+        workflows=leaderboard_workflows.live_workflows(
+            [TaskWorkflowFlag(("team-harness", "multi-step"))], [row]
+        ),
     )
     stored = AnalyzeGroupStats(
         benchmark_id=page.benchmark_id,
@@ -707,13 +650,11 @@ async def test_keep_page_recomputes_workflows_after_row_enrichment(
         partition_id="",
         board_id=uuid4(),
     )
-    monkeypatch.setattr(leaderboard_workflows, "enrich_row_metadata", fake_enrich)
     monkeypatch.setattr(analyze_stats, "store_evidence", AsyncMock())
     monkeypatch.setattr(
         analyze_stats, "scores_state", AsyncMock(return_value=(False, False))
     )
     monkeypatch.setattr(analyze_stats, "marks_of", AsyncMock(return_value={}))
-    await leaderboard_workflows.enrich_page(session, page)
     await analyze_stats._keep_page(
         session,
         stored,
@@ -728,7 +669,8 @@ async def test_keep_page_recomputes_workflows_after_row_enrichment(
     assert stored.page["workflows"]["modes"] == ["team", "multi_step"]
     assert stored.page["workflows"]["counts"]["team"] == 1
     assert stored.page["workflows"]["roles"] == ["orchestrator"]
-    assert stored.page["workflows"]["steps"] == ["plan"]
+    assert stored.page["workflows"]["steps"] == []
+    assert stored.page["items"][0]["team"]["label"] == "Opus/orchestrator"
 
 
 @pytest.mark.asyncio
@@ -803,52 +745,27 @@ async def test_public_default_excludes_a_personal_team_task(
     assert default is None
 
 
-async def test_batch_labels_distinguish_launcher() -> None:
+def test_batch_labels_distinguish_launcher() -> None:
     """Two launchers with identical seats are different competitors."""
     seat = {"cli": "codex", "model": "m", "role": "dev"}
     platform = _team_config({"lead": seat})
     package = _team_config({"lead": seat})
     package["agent_options"]["launcher"] = "package"
-    enriched = await enrich_row_metadata(
-        cast(Any, _Session()), [RowSpec(c, ()) for c in (platform, package)]
-    )
-    assert [t.label for _, t, _ in enriched if t] == ["m/dev [team]", "m/dev [package]"]
+    results = batch_metadata([platform, package])
+    assert [m.team.label for m in results if m.team] == [
+        "m/dev [team]",
+        "m/dev [package]",
+    ]
 
 
 def test_long_public_role_and_label_survive_serialization() -> None:
     """Metadata length alone does not indicate a secret."""
     role = "researcher " * 24 + "lead"
     seat = {"cli": "codex", "model": "m", "role": role, "labels": {"discipline": role}}
-    _, team, _ = initial_metadata(_team_config({"lead": seat}))
+    team = initial_metadata(_team_config({"lead": seat})).team
     assert team is not None
     assert team.seats[0].role == role
     assert team.seats[0].labels == {"discipline": role}
-
-
-async def test_a_drifted_seat_keeps_the_planned_lineup() -> None:
-    """Observed runtime differences mark drift without renaming the competitor."""
-    trial = uuid4()
-    received: tuple[Any, ...] = (
-        trial,
-        "dev",
-        {},
-        "lead",
-        "codex",
-        "planned",
-        "high",
-        "codex",
-        "observed",
-        "high",
-        "1",
-    )
-    session = _Session([(trial, trial)], [received], [])
-    config = _team_config({"lead": {"cli": "codex", "model": "planned"}})
-    [(_, team, _)] = await enrich_row_metadata(
-        cast(Any, session), [RowSpec(config, (trial,))]
-    )
-    assert team is not None
-    assert team.seats[0].drifted
-    assert team.seats[0].model == "planned"
 
 
 async def test_custom_group_cannot_claim_automatic_id(
@@ -926,3 +843,71 @@ async def test_dataset_group_without_stored_keys_uses_selected_members(
     )
     assert page.workflows is not None
     assert page.workflows.modes == ["team"]
+
+
+def test_automatic_group_includes_indexed_versions_below_the_pin() -> None:
+    """A task pinned to v4 can contribute earlier runs to All runs."""
+    from ge_api.db.tables import Task
+    from ge_api.services.leaderboard_groups import saved_groups
+
+    pinned = Task(
+        task_id=uuid4(), org="lab", name="review", version=4, tags=["team-harness"]
+    )
+    row = dataset_groups.automatic_group_row(uuid4(), [pinned])
+    assert row is not None
+    [group] = saved_groups([row.definition])
+    assert (group.task_version_from, group.task_version_to) == (1, 4)
+
+
+def test_model_workflows_count_each_configured_group_once() -> None:
+    """Two version comparisons can share a projected identity, even before any run."""
+    from ge_api.db.tables import Task
+    from ge_api.leaderboard_model_schemas import (
+        LeaderboardModelGroupDefinition,
+        LeaderboardModelPage,
+        LeaderboardModelSettingsWrite,
+    )
+    from ge_api.services import leaderboard_model_groups as models
+    from ge_api.services import leaderboard_workflows
+
+    task = Task(task_id=uuid4(), org="lab", name="review", version=1)
+    owner = models.ModelGroupOwner(uuid4(), None, kind="public")
+    groups = [
+        LeaderboardModelGroupDefinition(
+            group_id=uuid4(),
+            name=f"Codex {version}",
+            model_provider="openai",
+            model_name="gpt-5",
+            reasoning_effort="high",
+            task_version_from=1,
+            task_version_to=1,
+            harness_versions={"codex": [version]},
+        )
+        for version in ("1", "2")
+    ]
+    context = models.ModelGroupContext(owner, MagicMock(), [task], None, groups)
+    settings = LeaderboardModelSettingsWrite(
+        version="1", task_ids=[task.task_id], groups=groups
+    )
+    models.validate_model_settings(context, settings)
+    rows = models._model_rows(
+        groups, [str(task.task_id)], {}, {}, round_group=owner.owner_id
+    )
+    assert rows[0].configuration_id == rows[1].configuration_id
+    assert leaderboard_workflows.live_workflows([task], rows).counts["single"] == 2
+    page = LeaderboardModelPage.model_validate(
+        dict(
+            items=rows,
+            incomplete=rows,
+            total=2,
+            limit=2,
+            offset=0,
+            benchmark_id=owner.owner_id,
+            revision="v1",
+            revisions=[],
+            unresolved_group_ids=[],
+        )
+    )
+    leaderboard_workflows.attach_workflows(page, [task])
+    assert page.workflows is not None
+    assert page.workflows.counts["single"] == 2
