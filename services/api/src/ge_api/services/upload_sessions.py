@@ -45,11 +45,13 @@ from ge_api.services.bundle_stream import (
 from ge_api.services.bundles import (
     BundleError,
     IngestResult,
+    TaskOrgRefused,
     index_prepared_bundle,
     prepare_stored_bundle,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.local_transfer import LocalTransfer, record_upload
+from ge_api.services.orgs import org_refusal
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.trace_upload_finalize import (
     NoOpScan as _NoOpScan,  # noqa: F401
@@ -63,7 +65,7 @@ from ge_api.services.trace_upload_finalize import (
     iter_bounded_utf8_lines as _iter_bounded_utf8_lines,  # noqa: F401
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
-from ge_cli_core.harbor.task_identity import upload_task_name
+from ge_cli_core.harbor.task_identity import upload_task_name, validate_task_identity
 from ge_cli_core.scrubber import scrub
 from ge_cli_core.secret_scan import name_matters, task_toml_refusal
 from ge_cli_core.trace_layout import (
@@ -190,11 +192,20 @@ async def open_session(
         jobs = {scrub(ref.path.split("/")[1]) for ref in body.files}
         historical = await _history_files(session, storage, principal, target, jobs)
     task = body.task
-    if task and body.history_task_id is None:
+    if not is_trace and task and body.history_task_id is None:
         try:
             task = upload_task_name(task, principal.user_id)
+            validate_task_identity(task)
         except ValueError:
             task = None
+        else:
+            org, _, name = task.partition("/")
+            if (
+                refusal := await org_refusal(
+                    session, principal.user_id, org, name, claim=False
+                )
+            ) is not None:
+                raise TaskOrgRefused(refusal)
     now = datetime.now(UTC)
     owned = (
         set() if is_trace else await _owned_digests(session, storage, principal, task)

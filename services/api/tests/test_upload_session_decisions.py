@@ -442,7 +442,9 @@ async def test_open_at_cap(monkeypatch, frozen, idle):
     store.staged.update({name: ("v1", DATA) for name in names})
     first_ref, second_ref = ref(), ref("notes.txt", b"new notes")
     owned = AsyncMock(return_value={first_ref.digest})
+    org_check = AsyncMock(return_value=None)
     monkeypatch.setattr(uploads, "_owned_digests", owned)
+    monkeypatch.setattr(uploads, "org_refusal", org_check)
     request = UploadSessionCreate(task="acme/demo", files=[first_ref, second_ref])
     if not idle:
         with pytest.raises(uploads.UploadSessionLimit, match="at most 2") as exc:
@@ -469,12 +471,130 @@ async def test_open_at_cap(monkeypatch, frozen, idle):
         assert store.log == [("clear", first.session_id.hex + "-")]
         assert db.log[-2:] == ["commit", ("clear", first.session_id.hex + "-")]
     owned.assert_awaited_once_with(db, store, OWNER, "acme/demo")
+    org_check.assert_awaited_once_with(db, OWNER.user_id, "acme", "demo", claim=False)
     assert expired not in db.rows
     first_lock = db.statements[0]._for_update_arg
     assert first_lock.key_share and not first_lock.read
     idle_lock = db.statements[3]._for_update_arg
     assert idle_lock.skip_locked
     assert db.log[0] == ("select", "user_id")
+
+
+@pytest.mark.parametrize("role", ["contributor", "admin"])
+async def test_open_session_refuses_unknown_org_before_creating_session(
+    monkeypatch, frozen, role
+):
+    """An unknown org is refused at POST /uploads before any file or session row."""
+    from ge_api.services.bundles import TaskOrgRefused
+    from ge_core.ports.identity import Principal, Role
+
+    actor = Principal(user_id="u-actor", role=Role(role))
+    db = UploadRows(User(user_id=actor.user_id, role=role))
+    store = MemoryUploads(db.log)
+    owned = AsyncMock(return_value=set())
+    monkeypatch.setattr(uploads, "_owned_digests", owned)
+    org_check = AsyncMock(
+        return_value=(
+            "Org 'missing' does not exist. Create it under Settings, Task orgs, "
+            "or leave the org out to publish under your own."
+        )
+    )
+    monkeypatch.setattr(uploads, "org_refusal", org_check)
+
+    request = UploadSessionCreate(task="missing/demo", files=[ref()])
+    with pytest.raises(TaskOrgRefused, match="Org 'missing' does not exist"):
+        await uploads.open_session(db, store, actor, request)
+
+    org_check.assert_awaited_once_with(
+        db, actor.user_id, "missing", "demo", claim=False
+    )
+    owned.assert_not_awaited()
+    assert not db.added and not store.log
+
+
+async def test_open_session_qualifies_bare_name_and_checks_own_org_read_only(
+    monkeypatch, frozen
+):
+    """A bare task name checks the user's own org with claim=False and opens."""
+    db = UploadRows(User(user_id=OWNER.user_id))
+    store = MemoryUploads(db.log)
+    owned = AsyncMock(return_value=set())
+    org_check = AsyncMock(return_value=None)
+    monkeypatch.setattr(uploads, "_owned_digests", owned)
+    monkeypatch.setattr(uploads, "org_refusal", org_check)
+
+    opened = await uploads.open_session(
+        db, store, OWNER, UploadSessionCreate(task="demo", files=[ref()])
+    )
+
+    org_check.assert_awaited_once_with(
+        db, OWNER.user_id, OWNER.user_id, "demo", claim=False
+    )
+    owned.assert_awaited_once_with(db, store, OWNER, f"{OWNER.user_id}/demo")
+    assert opened.needed_count == 1
+    assert [type(row).__name__ for row in db.added] == [
+        "UploadSession",
+        "UploadSessionFile",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("role", "has_org", "allowed"),
+    [
+        ("admin", True, True),
+        ("admin", False, False),
+        ("contributor", False, False),
+    ],
+)
+async def test_open_session_uses_real_org_refusal_for_admin_and_missing_orgs(
+    monkeypatch, frozen, role, has_org, allowed
+):
+    """Real `orgs.org_refusal(..., claim=False)` lets admins into existing orgs
+    while refusing missing orgs for admins and contributors alike."""
+    from ge_api.db.tables import Org
+    from ge_api.services.bundles import TaskOrgRefused
+    from ge_core.ports.identity import Principal, Role
+
+    actor = Principal(user_id="u-actor", role=Role(role))
+    store = MemoryUploads()
+    owned = AsyncMock(return_value=set())
+    monkeypatch.setattr(uploads, "_owned_digests", owned)
+
+    class OrgCheckRows(UploadRows):
+        """Extend UploadRows to answer `orgs.org_refusals`'s task/org/member reads."""
+
+        async def scalars(self, statement):
+            """Answer org existence and membership queries beside upload rows."""
+            sql = str(statement)
+            if "orgs.name" in sql and "UNION" not in sql:
+                return Scalars(["acme"] if has_org else [])
+            if "UNION" in sql:
+                return Scalars([])
+            return await super().scalars(statement)
+
+        async def execute(self, statement):
+            """Answer task-version queries empty and delegate session writes."""
+            if isinstance(statement, sa.Select) and "tasks.org" in str(statement):
+                return SimpleNamespace(tuples=lambda: iter(()))
+            return await super().execute(statement)
+
+    db = OrgCheckRows(
+        User(user_id=actor.user_id, role=role),
+        *([Org(name="acme", created_by="someone")] if has_org else []),
+    )
+    request = UploadSessionCreate(task="acme/demo", files=[ref()])
+    if allowed:
+        opened = await uploads.open_session(db, store, actor, request)
+        assert opened.needed_count == 1
+        assert [type(row).__name__ for row in db.added] == [
+            "UploadSession",
+            "UploadSessionFile",
+        ]
+    else:
+        with pytest.raises(TaskOrgRefused, match="Org 'acme' does not exist"):
+            await uploads.open_session(db, store, actor, request)
+        assert not db.added
+        owned.assert_not_awaited()
 
 
 @pytest.mark.parametrize("failure", [False, True], ids=["clear-all", "partial-failure"])

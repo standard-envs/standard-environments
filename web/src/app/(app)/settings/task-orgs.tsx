@@ -49,8 +49,9 @@ export function TaskOrgs() {
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
         A task published as <code>org/name</code> belongs to its org, and only the org&apos;s members
-        may publish under it. The first person to publish under an unused org name owns it. Owners add
-        members here, or link a GitHub organization so everyone in it is a member.
+        may publish under it. Create an org here before publishing under its name, or leave the org
+        out to publish under your own user ID. Owners add members here, or link a GitHub
+        organization so everyone in it is a member.
       </p>
 
       {canWrite ? (
@@ -113,7 +114,8 @@ export function TaskOrgs() {
         {orgs.isLoading ? <p className="text-[11.5px] text-faint">Loading…</p> : null}
         {orgs.data && orgs.data.orgs.length === 0 ? (
           <p className="text-[11.5px] text-faint">
-            You belong to no orgs yet. Publishing your first task under an unused org name creates one.
+            You belong to no orgs yet. Create one above to publish under an explicit org name, or
+            leave the org out to publish under your own user ID.
           </p>
         ) : null}
         {orgs.data?.orgs.map((org) => (

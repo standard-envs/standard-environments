@@ -64,6 +64,8 @@ describe("TaskOrgs", () => {
     mount();
 
     expect(await screen.findByText(/You belong to no orgs yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/Publishing your first task under an unused org/)).toBeNull();
+    expect(screen.queryByText(/first person to publish under an unused org/i)).toBeNull();
     expect(fetchMock.mock.calls[0][0]).toBe(apiUrl("/orgs"));
     await user.type(screen.getByPlaceholderText("standard-environments"), "general-environments");
     await user.type(screen.getByPlaceholderText("Standard Environments"), "Standard Environments");

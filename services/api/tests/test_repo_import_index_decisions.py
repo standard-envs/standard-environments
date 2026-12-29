@@ -330,6 +330,23 @@ async def test_index_refusal(index_setup):
     setup.follow.assert_not_awaited()
 
 
+async def test_index_missing_org_refusal_keeps_exact_message(index_setup):
+    """A missing-org TaskOrgRefused fails that folder with its message."""
+    from ge_api.services.bundles import TaskOrgRefused
+
+    setup = index_setup
+    message = (
+        "Org 'missing' does not exist. Create it under Settings, Task orgs, "
+        "or leave the org out to publish under your own."
+    )
+    setup.index.side_effect = TaskOrgRefused(message)
+    with pytest.raises(imports.TaskImportRefused) as exc:
+        await index_one(setup)
+    assert str(exc.value) == message
+    assert "commit" not in setup.db.log
+    setup.follow.assert_not_awaited()
+
+
 async def test_index_other_contributor(index_setup):
     """A version belonging to another contributor is not followed."""
     setup = index_setup

@@ -43,6 +43,7 @@ test("renderLlmsTxt lists setup once and renders public guide entries dynamicall
   assert.ok(text.includes("[CLI reference](https://standardenvs.com/docs/cli/)"));
   assert.ok(text.includes("[Blog](https://standardenvs.com/blog/)"));
   assert.ok(text.includes("[Blog RSS feed](https://standardenvs.com/blog/rss.xml)"));
+  assert.ok(text.includes("create an explicit task org under Settings → Task orgs before uploading under `org/name`, or omit the org to publish under your own user ID"));
   assert.doesNotMatch(text, /settings-admin|settings-billing-organizations|settings-people-usage|se push.*private history|llms-full\.txt/i);
 });
 

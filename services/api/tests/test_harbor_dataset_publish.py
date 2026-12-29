@@ -1529,3 +1529,53 @@ async def test_reconnect_recovers_active_stall(monkeypatch) -> None:
     assert {"running", "publish"} <= set(query.compile().params.values())
     assert "finished_at IS NULL" in str(query)
     assert "upload_stall IS NOT NULL" in str(query)
+
+
+async def test_publish_locked_keeps_missing_org_detail_on_task_org_refusal(
+    monkeypatch,
+) -> None:
+    """An admin publishing a dataset into a missing task org gets the org reason."""
+    from ge_api.services.bundles import TaskOrgRefused
+
+    validated = _validated_import(with_task=False)
+    session = AsyncMock(spec=AsyncSession)
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.publication_families_for_name",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.publication_ranking.returned_fork_families",
+        AsyncMock(return_value=set()),
+    )
+    monkeypatch.setattr(
+        "ge_api.services.canonical_task_counts.publication_trial_families",
+        AsyncMock(return_value=(set(), set())),
+    )
+    detail = (
+        "Org 'acme' does not exist. Create it under Settings, Task orgs, "
+        "or leave the org out to publish under your own."
+    )
+    monkeypatch.setattr(
+        publish_service,
+        "index_prepared_bundles",
+        AsyncMock(side_effect=TaskOrgRefused(detail)),
+    )
+    publisher = PostgresDatasetPublisher(
+        principal=_principal(),
+        storage=AsyncMock(),
+        session_scope=_no_session,
+        allow_legacy_unclassified=True,
+    )
+    uploaded = publish_service.UploadedDataset(components=(), tasks=(), objects=())
+
+    with pytest.raises(PublicationRefused) as refused:
+        await publisher._publish_locked(
+            session,
+            validated,
+            uploaded,
+            PublicationPrecheck(duplicate=False, components=()),
+        )
+
+    assert refused.value.code == "task_identity_conflict"
+    assert refused.value.kind == "task"
+    assert refused.value.detail == detail
