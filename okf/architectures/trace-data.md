@@ -790,8 +790,10 @@ when the workflow is deleted, 30 days before its other rows, and hands their pas
 POST on the database route copies an exact owned source row to another scope
 (STA-1909). Both phases lock the distinct folders in UUID order. The session
 closes for vault reads and the login check. Under the secret registry lock the app
-checks the source again, writes a new password reference and queues any previous
-destination reference for cleanup. The destination folder announces the change.
+checks the source again and compares the destination's save time and vault
+reference (or absence) with the first read. On a match it writes a new password
+reference and queues any previous destination reference for cleanup.
+The destination folder announces the change.
 
 `workflow_staged_settings` keeps the Loop settings an owner saves while the refinement service
 has no address (STA-1775, [ADR-0110](../adrs/adr-0110-staged-loop-settings.md)): one row for each

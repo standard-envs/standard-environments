@@ -390,6 +390,11 @@ async def save_workflow_database(
     address = await _lock_databases(session, principal, workflow_id, lane, request)
     if address is None:
         raise TraceNotFound
+    destination = sa.select(
+        WorkflowDatabase.secret_ref, WorkflowDatabase.saved_at
+    ).where(WorkflowDatabase.workflow_id == workflow_id, WorkflowDatabase.lane == lane)
+    copying = isinstance(request, WorkflowDatabaseCopy)
+    before = (await session.execute(destination)).one_or_none() if copying else None
     ref = None
     if address.tailnet_id is not None:
         ref = await tailnet_ref(session, principal.user_id, address.tailnet_id)
@@ -415,11 +420,12 @@ async def save_workflow_database(
         raise _source_changed()
     if body.tailnet_id is not None:
         await check_tailnet(session, principal.user_id, body.tailnet_id, ref)
-    earlier = await session.scalar(
-        sa.select(WorkflowDatabase.secret_ref).where(
-            WorkflowDatabase.workflow_id == workflow_id, WorkflowDatabase.lane == lane
+    earlier = (await session.execute(destination)).one_or_none()
+    if copying and earlier != before:
+        raise RefinementRefused(
+            "database_changed",
+            "The destination changed. Check Settings → Databases before copying again.",
         )
-    )
     values = {
         **body.model_dump(exclude={"password"}),
         "secret_ref": await store.put(body.password.get_secret_value()),
@@ -435,7 +441,7 @@ async def save_workflow_database(
     )
     assert saved_at is not None  # the upsert always returns its row
     if earlier is not None:
-        discard_secret(session, earlier)
+        discard_secret(session, earlier[0])
     await notify_trace_folder(session, workflow_id)
     return WorkflowDatabaseRead(
         lane=lane, saved_at=saved_at, **body.model_dump(exclude={"password"})

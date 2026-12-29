@@ -502,10 +502,12 @@ another: every job's machine runs as the same Google account.
     the default) and listed save time. The caller must own both workflows. The source
     and destination must differ, and neither lane can be undergoing deletion.
     The app verifies the stored connection intact, then rechecks ownership, lanes,
-    the source snapshot and any Tailscale key before saving. A fresh vault entry
-    lets either connection change or disappear independently. The Tailscale key
-    stays shared by ID. A failed fetch or HTTP 502, 503 or 504 leaves the outcome
-    uncertain, so both forms direct the owner to check Settings → Databases.
+    the source snapshot and any Tailscale key before saving. A different saved
+    connection or a change in its presence at the destination returns 409.
+    A fresh vault entry lets either connection change or disappear independently.
+    The Tailscale key stays shared by ID. A failed fetch or HTTP 502, 503 or 504
+    leaves the outcome uncertain, so both forms direct the owner to check
+    Settings → Databases.
 
 18. **The first plan fixes the round’s Linear references** ([STA-1667](https://linear.app/standard-environments/issue/STA-1667)).
     On `POST /jobs` the service can supply `linear_targets` to identify an initial

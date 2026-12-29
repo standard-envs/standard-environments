@@ -1852,6 +1852,7 @@ it.each([
   [401, "private", "Sign in"], [403, "private", "permission"], [404, "private", "not found"],
   [409, "This lane is being deleted. Try again once cleanup finishes.", "lane is being deleted"],
   [409, "The saved database changed. Choose it again.", "Choose it again"],
+  [409, "The destination changed. Check Settings → Databases before copying again.", "destination changed"],
   [422, "The server refused this login.", "refused this login"],
   [422, [{ msg: "Value error, choose the Tailscale key" }], "choose the Tailscale key"],
   [500, "private", "HTTP 500"], [409, "<html>private", "HTTP 409"], [422, "<html>private", "HTTP 422"],

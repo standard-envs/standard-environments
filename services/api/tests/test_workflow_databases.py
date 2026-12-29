@@ -8,6 +8,8 @@ import json
 import os
 import traceback
 from collections.abc import Callable, Iterator
+from contextlib import AsyncExitStack
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -645,6 +647,86 @@ def _source(row: WorkflowDatabase) -> dict[str, str]:
         "source_lane": row.lane,
         "source_saved_at": row.saved_at.isoformat(),
     }
+
+
+async def test_copy_in_opposite_directions_can_acquire_both_folders(world):
+    """Two requests for the same pair must not each wait for the other's lock."""
+    left = await world.keep(WORKFLOW)
+    right = await world.keep(SECOND_WORKFLOW)
+    locks = {row.workflow_id: asyncio.Lock() for row in (left, right)}
+    started = {key: asyncio.Event() for key in locks}
+
+    async def acquire(source, target):
+        """Keep each transaction's locks until it has checked both workflows."""
+        async with AsyncExitStack() as transaction:
+
+            class Contender(Rows):
+                """Make the first lock attempts overlap, as in two open tabs."""
+
+                async def scalar(self, statement):
+                    """Hold each locked folder while the other request competes."""
+                    row = await super().scalar(statement)
+                    if (
+                        isinstance(row, TraceFolder)
+                        and statement._for_update_arg is not None
+                    ):
+                        started[target.workflow_id].set()
+                        await transaction.enter_async_context(locks[row.folder_id])
+                        await started[source.workflow_id].wait()
+                    return row
+
+            selected = await workflow_databases._lock_databases(
+                Contender(*world.store.rows),
+                Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
+                target.workflow_id,
+                "",
+                workflow_databases.WorkflowDatabaseCopy.model_validate(_source(source)),
+            )
+
+            assert all(lock.locked() for lock in locks.values())
+            return selected
+
+    copies = [
+        asyncio.create_task(acquire(a, b)) for a, b in ((left, right), (right, left))
+    ]
+    try:
+        done, pending = await asyncio.wait(copies, timeout=0.5)
+        assert not pending, "opposite copies deadlocked"
+        assert all(task.result() is not None for task in done)
+    finally:
+        for task in copies:
+            task.cancel()
+        await asyncio.gather(*copies, return_exceptions=True)
+
+
+@pytest.mark.parametrize("change", ["added", "replaced", "removed"])
+async def test_copy_preserves_a_concurrent_destination_change(world, change):
+    """A save or removal during verification wins over the earlier copy."""
+    source = await world.keep(SECOND_WORKFLOW)
+    before = None if change == "added" else await world.keep(lane="mac")
+    newer = None
+    if change != "removed":
+        newer = await world.keep(lane="mac", database="newer")
+        newer.saved_at += timedelta(seconds=1)
+        world.store.rows.remove(newer)
+
+    def edit_destination():
+        """Another tab finishes its edit while the copy checks the login."""
+        if before is not None:
+            world.store.rows.remove(before)
+        if newer is not None:
+            world.store.rows.append(newer)
+
+    world.meanwhile = edit_destination
+    answer = await asyncio.wait_for(
+        world.page("POST", "?lane=mac", **_source(source)), 1
+    )
+    assert answer.status_code == 409
+    assert "destination changed" in answer.json()["detail"]
+    assert world.saved() == ([source] if newer is None else [source, newer])
+    if newer is not None:
+        assert newer.database == "newer"
+    assert not world.discarded() and not world.told
 
 
 async def test_copy_keeps_an_independent_verified_connection(world):

@@ -1230,7 +1230,8 @@ async function databaseSaveFailure(response: Response): Promise<string> {
   const { detail } = refusal.data;
   if (status === 409) {
     return detail === "This lane is being deleted. Try again once cleanup finishes." ||
-      detail === "The saved database changed. Choose it again." ? detail : fallback;
+      detail === "The saved database changed. Choose it again." ||
+      detail === "The destination changed. Check Settings → Databases before copying again." ? detail : fallback;
   }
   const message = typeof detail === "string" ? detail : detail.map((each) => each.msg.replace(/^Value error, /, "")).join(" ");
   return message.trim() && !/[<>]/.test(message) ? message : fallback;

@@ -2327,6 +2327,7 @@ def test_both_database_guides_explain_copy_and_unanswered_saves() -> None:
         text = _inline(_block(guide, block)["content"])
         for phrase in (
             "Copy a saved database",
+            "destination changes",
             "independent",
             "Tailscale key",
             "Settings → Databases",
