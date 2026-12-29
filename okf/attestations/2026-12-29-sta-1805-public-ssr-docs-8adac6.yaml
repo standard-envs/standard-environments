@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0111-public-guides-from-checked-in-files.md"
+  by: "agy/sta-1805-public-ssr-docs"
+  at: "2026-12-29T00:16:53.605608Z"
+  kind: reread
+  status: pass
+  method: "Read all six edited OKF sections against docs_public.json, web/src/lib/public-docs.ts, web/src/lib/docs-block-types.ts, web/src/app/docs/{layout,page,[slug]/page}.tsx, web/src/lib/docs-editor-return.ts, web/src/components/docs/docs-feedback.tsx, images/web/Dockerfile, scripts/build_hosted_image.py, and web/next.config.ts; unedited sections of existing notes were not re-verified."
+  details: "STA-1805: Serve 30 opt-in guides publicly at /docs and /docs/<slug> from checked-in files via docs_public.json and public-docs.ts, keeping (app)/docs/[slug]/edit and /api/ge authenticated."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "agy/sta-1805-public-ssr-docs"
+  at: "2026-12-29T00:16:53.605608Z"
+  kind: reread
+  status: pass
+  method: "Read all six edited OKF sections against docs_public.json, web/src/lib/public-docs.ts, web/src/lib/docs-block-types.ts, web/src/app/docs/{layout,page,[slug]/page}.tsx, web/src/lib/docs-editor-return.ts, web/src/components/docs/docs-feedback.tsx, images/web/Dockerfile, scripts/build_hosted_image.py, and web/next.config.ts; unedited sections of existing notes were not re-verified."
+  details: "STA-1805: Serve 30 opt-in guides publicly at /docs and /docs/<slug> from checked-in files via docs_public.json and public-docs.ts, keeping (app)/docs/[slug]/edit and /api/ge authenticated."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-1805-public-ssr-docs"
+  at: "2026-12-29T00:16:53.605608Z"
+  kind: reread
+  status: pass
+  method: "Read all six edited OKF sections against docs_public.json, web/src/lib/public-docs.ts, web/src/lib/docs-block-types.ts, web/src/app/docs/{layout,page,[slug]/page}.tsx, web/src/lib/docs-editor-return.ts, web/src/components/docs/docs-feedback.tsx, images/web/Dockerfile, scripts/build_hosted_image.py, and web/next.config.ts; unedited sections of existing notes were not re-verified."
+  details: "STA-1805: Serve 30 opt-in guides publicly at /docs and /docs/<slug> from checked-in files via docs_public.json and public-docs.ts, keeping (app)/docs/[slug]/edit and /api/ge authenticated."
+- note: "okf/architectures/docs-rendering.md"
+  by: "agy/sta-1805-public-ssr-docs"
+  at: "2026-12-29T00:16:53.605608Z"
+  kind: reread
+  status: pass
+  method: "Read all six edited OKF sections against docs_public.json, web/src/lib/public-docs.ts, web/src/lib/docs-block-types.ts, web/src/app/docs/{layout,page,[slug]/page}.tsx, web/src/lib/docs-editor-return.ts, web/src/components/docs/docs-feedback.tsx, images/web/Dockerfile, scripts/build_hosted_image.py, and web/next.config.ts; unedited sections of existing notes were not re-verified."
+  details: "STA-1805: Serve 30 opt-in guides publicly at /docs and /docs/<slug> from checked-in files via docs_public.json and public-docs.ts, keeping (app)/docs/[slug]/edit and /api/ge authenticated."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1805-public-ssr-docs"
+  at: "2026-12-29T00:16:53.605608Z"
+  kind: reread
+  status: pass
+  method: "Read all six edited OKF sections against docs_public.json, web/src/lib/public-docs.ts, web/src/lib/docs-block-types.ts, web/src/app/docs/{layout,page,[slug]/page}.tsx, web/src/lib/docs-editor-return.ts, web/src/components/docs/docs-feedback.tsx, images/web/Dockerfile, scripts/build_hosted_image.py, and web/next.config.ts; unedited sections of existing notes were not re-verified."
+  details: "STA-1805: Serve 30 opt-in guides publicly at /docs and /docs/<slug> from checked-in files via docs_public.json and public-docs.ts, keeping (app)/docs/[slug]/edit and /api/ge authenticated."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agy/sta-1805-public-ssr-docs"
+  at: "2026-12-29T00:16:53.605608Z"
+  kind: reread
+  status: pass
+  method: "Read all six edited OKF sections against docs_public.json, web/src/lib/public-docs.ts, web/src/lib/docs-block-types.ts, web/src/app/docs/{layout,page,[slug]/page}.tsx, web/src/lib/docs-editor-return.ts, web/src/components/docs/docs-feedback.tsx, images/web/Dockerfile, scripts/build_hosted_image.py, and web/next.config.ts; unedited sections of existing notes were not re-verified."
+  details: "STA-1805: Serve 30 opt-in guides publicly at /docs and /docs/<slug> from checked-in files via docs_public.json and public-docs.ts, keeping (app)/docs/[slug]/edit and /api/ge authenticated."

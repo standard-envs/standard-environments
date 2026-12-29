@@ -1,6 +1,7 @@
 /* eslint-disable @next/next/no-html-link-for-pages -- Public docs use plain anchors for full page loads so GTM stays isolated from (app). */
 import type { ReactNode } from "react";
 
+import { AnalyticsChoicesButton } from "@/components/analytics-consent";
 import surfaceStyles from "@/components/docs/docs-surface.module.css";
 import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { loadPublicDocsCatalog, PUBLIC_SETUP_SLUG, type PublicDocsTreeNode } from "@/lib/public-docs";
@@ -97,6 +98,7 @@ export default function PublicDocsLayout({ children }: { children: ReactNode }) 
           <div className="flex flex-wrap items-center gap-4">
             <a href={LANDING_ORIGIN} className="hover:text-[var(--accent)] hover:underline">Home</a>
             <a href={TERMS_URL} className="hover:text-[var(--accent)] hover:underline">Terms</a>
+            <AnalyticsChoicesButton className="text-[var(--muted)] hover:text-[var(--accent)]" />
             <a href={APP_DOCS_HREF} className="hover:text-[var(--accent)] hover:underline">Open in the app</a>
           </div>
         </div>

@@ -8,8 +8,10 @@ vi.mock("next/navigation", /** Capture server redirects as thrown sentinel error
   redirect: vi.fn(/** Throw the redirect destination for route assertions. */ (url: string) => {
     throw new Error(`redirect:${url}`);
   }),
+  usePathname: vi.fn(/** Report a public docs path for consent provider tests. */ () => "/docs"),
 }));
 
+import { AnalyticsConsentProvider } from "@/components/analytics-consent";
 import PublicDocsLayout from "./layout";
 import PublicDocsIndexPage, { generateMetadata as indexMetadata } from "./page";
 import PublicGuidePage, { generateMetadata as guideMetadata } from "./[slug]/page";
@@ -39,7 +41,7 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     expect(html.indexOf("Start here")).toBeLessThan(html.indexOf("All guides (30)"));
   });
 
-  it("renders public layout navigation for all 30 guides without settings-admin", /** Check layout sidebar, data-public-guide marker, and full-load app link. */ () => {
+  it("renders public layout navigation for all 30 guides, data-public-guide, and AnalyticsChoicesButton when analytics are configured", /** Check layout sidebar, data-public-guide marker, consent button, and full-load app link. */ () => {
     const html = renderToStaticMarkup(PublicDocsLayout({ children: "Body" }));
     expect(html).toContain('data-public-guide=""');
     expect(html).toContain("Browse all 30 guides");
@@ -47,6 +49,14 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     expect(html).toContain('href="/docs/billing"');
     expect(html).toContain('href="/benchmarks?docs="');
     expect(html).not.toContain("settings-admin");
+    expect(html).not.toContain("Analytics choices");
+
+    const enabledHtml = renderToStaticMarkup(
+      <AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST123" }}>
+        {PublicDocsLayout({ children: "Body" })}
+      </AnalyticsConsentProvider>,
+    );
+    expect(enabledHtml).toContain("Analytics choices");
   });
 
   it("renders public guides with canonical OG tags, ?docsBlock= preservation, plain unlisted links, and no video blocks", /** Check SSR output across quickstart, credentials, and benchmarks. */ async () => {
