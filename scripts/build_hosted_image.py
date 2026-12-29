@@ -640,6 +640,9 @@ def _run_assemble_web_zero(
     )
 
 
+_WEB_DOCS_JSON_DIR = "services/api/src/ge_api/docs_seed"
+
+
 def _web_docs_inputs() -> tuple[str, ...]:
     """Direct guide JSON files under docs_seed/, excluding docs_seed/media/."""
     listed = subprocess.run(
@@ -650,7 +653,7 @@ def _web_docs_inputs() -> tuple[str, ...]:
             "ls-tree",
             "--name-only",
             "HEAD",
-            "services/api/src/ge_api/docs_seed/",
+            f"{_WEB_DOCS_JSON_DIR}/",
         ],
         check=True,
         capture_output=True,
