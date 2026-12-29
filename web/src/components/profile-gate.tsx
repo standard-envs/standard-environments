@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState, type ReactNode } from "react";
 
+import { useAnalyticsConsent } from "@/components/analytics-consent";
 import { Button } from "@/components/ui/button";
 import { ONBOARDING_FIELDS, ProfileRequestError, type OnboardingDraft, type Profile } from "@/data/profile-client";
 import { useProfile, useWriteProfile } from "@/data/profile-hooks";
@@ -12,6 +13,7 @@ import { settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 
 /** New accounts can save names and skip either question without leaving the requested page. */
 function WelcomeForm({ userId, profile }: { userId: string; profile: Profile }) {
+  const { posthogKey } = useAnalyticsConsent();
   const [edits, setEdits] = useState<Partial<OnboardingDraft>>({});
   const write = useWriteProfile(userId);
   const draft = {
@@ -33,6 +35,7 @@ function WelcomeForm({ userId, profile }: { userId: string; profile: Profile }) 
       <p className="mb-2 text-muted">
         <strong className="text-accent">Welcome!</strong> Your name appears on your runs and contributions.
         Leave either question blank to skip it.
+        {posthogKey && " If you allow analytics, PostHog adds these answers to your profile."}
       </p>
       <div className="flex flex-wrap items-end gap-3">
         {ONBOARDING_FIELDS.map(/** Show the saved name until the user edits it. */ ({ key, label, required }) => (

@@ -25,7 +25,7 @@ const QUESTIONS = [
   { key: "heardAbout", wire: "heard_about", label: "Where did you hear about us?", required: false },
 ] as const;
 
-const NAMES = PROFILE_FIELDS.filter(/** Reuse the required name fields. */ (field) => field.required);
+const NAMES = PROFILE_FIELDS.filter(/** The literal required flag narrows the type to the two names. */ (field) => field.required);
 export const ONBOARDING_FIELDS = [...NAMES, ...QUESTIONS] as const;
 type AnswerKey = (typeof QUESTIONS)[number]["key"];
 type InputKey = ProfileFieldKey | AnswerKey;

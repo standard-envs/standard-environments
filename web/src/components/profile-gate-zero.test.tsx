@@ -17,6 +17,7 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => ({
 
 import { IdentityProvider } from "@/lib/identity";
 
+import { AnalyticsConsentProvider } from "./analytics-consent";
 import { ProfileGate } from "./profile-gate";
 
 const IDENTITY = { userId: "friend", role: "contributor" as const, displayName: "", canReview: false };
@@ -81,6 +82,21 @@ it("lets a new account with prefilled names skip both questions once", /** A bla
   gate.rerender(<ProfileGate><div>Page</div></ProfileGate>);
   expect(pendingWrites(profileWriteKey("friend"))).toHaveLength(0);
   expect(screen.queryByLabelText(/Where did you hear/)).not.toBeInTheDocument();
+});
+
+it("explains where answers go when PostHog is configured", /** A Google-only site does not send answers. */ () => {
+  replica.row = { ...PROFILE, onboardingPending: true };
+  /** Show the welcome form under the deployment's analytics settings. */
+  const welcome = (posthogKey: string | null) => (
+    <AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST", posthogKey }}>
+      <ProfileGate><div>Page</div></ProfileGate>
+    </AnalyticsConsentProvider>
+  );
+  const gate = render(welcome("example"), { wrapper });
+  const disclosure = "If you allow analytics, PostHog adds these answers to your profile.";
+  expect(screen.getByRole("form", { name: "Welcome" })).toHaveTextContent(disclosure);
+  gate.rerender(welcome(null));
+  expect(screen.getByRole("form", { name: "Welcome" })).not.toHaveTextContent("PostHog");
 });
 
 it("discards unsaved answers on account change", /** Pending accounts must have separate drafts. */ () => {

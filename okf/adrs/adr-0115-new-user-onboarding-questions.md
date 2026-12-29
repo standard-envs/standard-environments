@@ -51,6 +51,8 @@ that request and preserves omitted links. An explicit null clears a link.
 A second submission reads the stored result. Ordinary Profile edits omit that
 object and preserve the answers.
 
+When a PostHog key is configured, the welcome form tells users before they save
+that allowing analytics adds their answers to their PostHog profile.
 On pages permitted by [ADR-0114](adr-0114-signed-in-analytics.md), after Allow,
 send nonempty saved answers to PostHog as `building` and `heard_about` on the
 person profile. A save can update the profile without a page view. The form
