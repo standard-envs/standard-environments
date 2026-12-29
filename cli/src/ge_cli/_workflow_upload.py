@@ -358,8 +358,8 @@ def _cut_and_flush(
     lead: Session,
     target: Destination,
     batches: list[list[str]],
-) -> tuple[bool, bool]:
-    """Cut at the next prompt after `done`; return retryable and final ending."""
+) -> bool:
+    """Cut at the next prompt after `done`; report a retryable failure."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_cli import find_next_prompt
     from ge_cli_core.harbor.safe_read import ConfinedReadRefusedError
@@ -398,7 +398,7 @@ def _cut_and_flush(
             lead.cutting = True
             group, cut_retryable = _flush(meta_path, meta, lead, target, batches)
             if group is None or lead.row.get("pending"):
-                return cut_retryable, bool(lead.row.get("ending"))
+                return cut_retryable
             meta.setdefault("closed", []).append((meta["run"], found))
             lead_sid = meta["session"]
             meta.update(
@@ -447,9 +447,9 @@ def _cut_and_flush(
             _, waiting_retryable = _flush(
                 meta_path, meta, lead, target, batches, waiting=True
             )
-            return waiting_retryable, bool(lead.row.get("ending"))
+            return waiting_retryable
     _, retryable = _flush(meta_path, meta, lead, target, batches)
-    return retryable, bool(lead.row.get("ending"))
+    return retryable
 
 
 def _take_wakes(
@@ -632,7 +632,9 @@ def _send_locked(
             settings.seat,
             notice_marker(adapter.name, accepted.session_id),
         )
-        retryable, ending = _cut_and_flush(meta_path, meta, lead, target, batches)
+        # Read first: ending this run clears it even if an earlier run's end failed.
+        ending = bool(lead.row.get("ending"))
+        retryable = _cut_and_flush(meta_path, meta, lead, target, batches)
     return True, retryable, had_idle, ending
 
 

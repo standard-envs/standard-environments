@@ -3579,3 +3579,40 @@ def test_ended_codex_parent_still_vouches_for_a_later_grandchild(
     ] == ["grand ask", "grand answer"]
     assert [b for b in platform.batches if b["session"] == "parent"] == before
     assert [e.get("session") for e in platform.ends] == ["parent"]
+
+
+def test_session_end_retries_an_earlier_runs_saved_end(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 503 on run 1's saved end is retried though run 2 ended in the same send."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    path.write_text(
+        _line("user", "one") + _assistant("m1", [{"type": "text", "text": "a"}])
+    )
+    upload(_event(path, "UserPromptSubmit", prompt="one"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "two") + _assistant("m2", [{"type": "text", "text": "b"}])
+        )
+    upload(_event(path, "UserPromptSubmit", prompt="two"))
+
+    # The record `done` leaves when run 1 has no batch until after the cut.
+    [(meta_path, meta)] = state.leads(root, WORKFLOW)
+    state.write_state(meta_path, {**meta, "end_pending": [path.stem]})
+    platform.ends.clear()
+    platform.next_end_status = [503]
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    upload(_event(path, "SessionEnd"))
+    assert [end["run"] for end in platform.ends] == [
+        path.stem,
+        f"{path.stem}-2",
+        path.stem,
+    ]
+    assert sleeps == [1, 1]
+    assert state.leads(root, WORKFLOW)[0][1]["end_pending"] == []
