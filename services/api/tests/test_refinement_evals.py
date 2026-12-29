@@ -593,6 +593,29 @@ async def test_variation_starts_with_the_chosen_parent(
     assert _claim(call)["workflows"] == [str(WORKFLOW)]
 
 
+async def test_team_map_keeps_the_round_commit_and_selected_starting_state(
+    form: Presses,
+) -> None:
+    """Forward the saved state alongside the refinement that the owner chose."""
+    sent = _sent(builder=_role("codex")) | {
+        "folder": "plugins/shop",
+        "map_only": True,
+        "values": {"type": "mac"},
+        "state_pack": "opening",
+        "base": "rex-agent-teams",
+    }
+    answer = await form.press(OWNER, START, sent)
+    assert answer.status_code == 200, answer.text
+    (call,) = form.calls
+    body = json.loads(call.content)
+    assert (body["round"], body["commit"], body["folder"]) == (
+        ROUND,
+        "abc1234",
+        "plugins/shop",
+    )
+    assert (body["state_pack"], body["base"]) == ("opening", "rex-agent-teams")
+
+
 async def test_a_team_s_start_asks_to_map_it_with_the_builder_alone(
     form: Presses,
 ) -> None:

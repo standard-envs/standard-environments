@@ -417,6 +417,8 @@ separate from the final pull request. Its eval paragraph
 asks, what each role starts on, when Start eval stays off and what an eval costs. STA-1896 adds a MAC
 team's choice between Map the workflow and Build eval: what each asks for and shows, and that the form
 only maps where Build eval is not offered.
+It also explains how to choose or clear a MAC team's sanitized starting state and
+check its base environment and recorded run (STA-1890).
 Its subsection "The master plan" (`tasks-agent-traces-master`, STA-1402, updated in STA-1725 and STA-1753) shows only
 where the refinement service is turned on. It covers Group, Group after review and
 Separate, the unified Master & rounds card's one-line group summary (including missing lanes when a master

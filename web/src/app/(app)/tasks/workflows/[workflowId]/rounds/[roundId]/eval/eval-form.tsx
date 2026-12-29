@@ -108,6 +108,7 @@ interface Kept {
   readonly picks: Readonly<Record<string, string>>;
   readonly rubric: boolean | null;
   readonly sameSolver: boolean;
+  readonly statePack?: string;
 }
 
 /** A form nobody has touched. */
@@ -376,6 +377,8 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const picked = form.folders.includes(kept.folder) ? kept.folder : only;
   /** The team, when the type picked is a team's eval, which is started with the team's folder. */
   const team = hasTeam && valueOf("type") === "mac" ? form.team : undefined;
+  const packs = team ? form.state_packs : undefined;
+  const pack = packs?.find((item) => item.id === kept.statePack);
   /** The action the service offers under *id*. */
   const offer = (id: string) => form.actions.find((action) => action.id === id);
   /** The build a team can have instead of a map, when the service offers both. */
@@ -453,7 +456,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const typed = Boolean(kept.extra.trim() && kept.extra !== seed?.folder) || form.fields.some((field) => (field.type === "long_text" || field.type === "number") && Boolean(kept.values[field.name]));
   useLeaveGuard(typed, LEAVE);
 
-  /** The form as the service takes it: only what was changed, and nothing of a field that is not shown. */
+  /** Build the request from visible edits and seeded variation values, skipping empty strings and unset fields. */
   function sent(): EvalStartRequest {
     const submitted: Record<string, string | number | boolean> = {};
     for (const field of visible) {
@@ -477,6 +480,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       use_refinement_rubric: rubric,
       ...(team ? { map_only: maps } : {}),
       ...(seed ? { variation_of: seed.variation_of } : {}),
+      ...(pack ? { state_pack: pack.id, base: pack.base } : {}),
       values: submitted,
     };
   }
@@ -651,6 +655,34 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
                 change({ builds: next });
               }}
             />
+          ) : null}
+          {packs?.length ? (
+            <div className="space-y-1.5">
+              <label className="grid min-w-0 gap-1 text-[12px] text-muted">
+                Starting state
+                <select
+                  className="input w-full min-w-0 text-[12px]"
+                  value={pack?.id ?? ""}
+                  onChange={(event) => change({ statePack: event.target.value })}
+                >
+                  <option value="">No state pack</option>
+                  {packs.map((offer) => (
+                    <option key={offer.id} value={offer.id}>
+                      {offer.name}{offer.name === offer.id ? "" : ` (${offer.id})`} · {offer.base}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {pack ? (
+                <div className="grid gap-1 text-[12px] [overflow-wrap:anywhere] sm:grid-cols-2">
+                  <p><span className="text-muted">Sanitized state pack</span> {pack.name}</p>
+                  <p><span className="text-muted">Base environment</span> {pack.base}</p>
+                  <p><span className="text-muted">Work repository</span> {pack.work_repo} · <code>{pack.initial_checkout.slice(0, 7)}</code></p>
+                  <p><span className="text-muted">Captured</span> <time dateTime={pack.captured_at}>{pack.captured_at}</time></p>
+                  <p><span className="text-muted">Lane / run</span> {pack.lane} / {pack.run}</p>
+                </div>
+              ) : null}
+            </div>
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2">
             {rest.map((field) => control(field))}

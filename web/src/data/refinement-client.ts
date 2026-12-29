@@ -2391,6 +2391,16 @@ const evalFormSchema = z.object({
         reason: formNoteSchema,
       })
       .optional(),
+    state_packs: z.array(z.object({
+      id: z.string(),
+      name: z.string(),
+      base: z.string(),
+      work_repo: z.string(),
+      initial_checkout: z.string(),
+      captured_at: z.string(),
+      lane: z.string(),
+      run: z.string(),
+    })).optional(),
     /** The runs the round learned from; one that took over a day needs a team time limit. */
     runs: z.array(z.object({ needs_time_limit: z.boolean() })),
     running: z.array(z.string()),
@@ -2429,7 +2439,9 @@ export interface EvalStartRequest {
   readonly variation_of?: string;
   /** Sent for every team's eval: true only maps its workflow, false builds it as well. */
   readonly map_only?: boolean;
-  /** The form's other fields that were changed, by name. */
+  readonly state_pack?: string;
+  readonly base?: string;
+  /** Visible variation settings and edits, keyed by field name. */
   readonly values: Readonly<Record<string, string | number | boolean>>;
 }
 
