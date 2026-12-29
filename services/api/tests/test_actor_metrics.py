@@ -499,7 +499,7 @@ async def test_seats_that_ran_in_steps_get_no_figures_from_a_part_of_them(
     assert _picked(rows[("", "dev")], *shown) == empty
     # Harbor's own usage and times of the step, and nothing of its one lead's trace.
     build = rows[("build", "")]
-    assert _picked(build, *shown) == (None, 3400, 0.78, None, 1, 1, None)
+    assert _picked(build, *shown) == (None, 3400, 0.78, None, None, None, None)
     assert build["agent_seconds"] == 80
 
 
@@ -1089,6 +1089,42 @@ def test_a_count_wider_than_its_column_is_unknown(
     assert _picked(row, "turns", "n_input_tokens") == (1, 2**40)
 
 
+def _guessed_step(tmp_path: Path, trace: Any) -> dict[str, Any]:
+    """The result of a step whose *trace* is saved and whose cost Harbor copied."""
+    _write(tmp_path, {"steps/one/agent/trajectory.json": trace})
+    return {"one": {"step_name": "one", "agent_result": {"cost_usd": 0.25}}}
+
+
+def test_a_trace_too_large_to_keep_still_gives_its_tokens_and_cost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Harbor copies a CLI's estimate as the step's cost, and only the trace says that
+    it is one."""
+    monkeypatch.setattr(trial_display, "MAX_TRIAL_BYTES", 1)
+    trace = _sealed(
+        _trace("codex", "m-1", _turn(0, metrics=_usage(10, 1, cost_usd=0.25))),
+        total_prompt_tokens=10,
+        total_cost_usd=0.25,
+        extra={"cost_source": "litellm_estimate"},
+    )
+    row = _extract(tmp_path, _guessed_step(tmp_path, trace), seats=())[("one", "")]
+    assert _picked(row, "status", "turns", "n_input_tokens") == (
+        "unavailable",
+        None,
+        10,
+    )
+    assert _picked(row, *COST) == (None, 0.25, 1, 1)
+
+
+def test_the_calls_of_a_recorded_cost_are_unknown_where_none_was_read(
+    tmp_path: Path,
+) -> None:
+    """Harbor's result says what a step cost, not how many calls it took."""
+    row = _extract(tmp_path, _guessed_step(tmp_path, b"{"), seats=())[("one", "")]
+    assert _picked(row, *COST) == (0.25, None, None, None)
+    assert row["document"]["metrics"]["known_cost_usd"]["value"] == 0.25
+
+
 async def test_a_run_with_no_seat_or_step_stores_no_row(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
@@ -1210,8 +1246,8 @@ def _seat_row(trial: UUID, actor: str, shown: Any, saved: Any) -> SimpleNamespac
     return SimpleNamespace(
         trial_id=trial,
         actor=actor,
-        session_ttft_p50_ms=saved[0],
-        session_ttft_p90_ms=saved[1],
+        session_p50=saved[0],
+        session_p90=saved[1],
         **columns,
     )
 
@@ -1220,7 +1256,9 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A late call replaces a session's times, its expiry restores them, and a seat
-    whose figures stand is not written (ADR-0035), nor one saved since it was read."""
+    whose figures stand is not written (ADR-0035), nor one saved since it was read. A
+    seat that shows its session's times and has no call is not read."""
+    monkeypatch.setattr(actor_metrics, "SAVE_BATCH_ROWS", 2)
     trial, job = uuid4(), uuid4()
     rows = [
         _seat_row(trial, "late", (200, 280, "session"), (200, 280)),
@@ -1228,7 +1266,9 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
         _seat_row(trial, "gone", (90, 95, "gateway"), (None, None)),
         _seat_row(trial, "same", (50, 60, "gateway"), (70, 80)),
         _seat_row(trial, "none", (None, None, None), (None, None)),
+        *(_seat_row(trial, f"s{n}", (1, 2, "session"), (1, 2)) for n in range(5)),
     ]
+    read: list[str] = []
     timed = AsyncMock(
         return_value={(trial, "late"): (40, 45), (trial, "same"): (50, 60)}
     )
@@ -1237,15 +1277,24 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
     held: dict[str, tuple[Any, ...]] = {}
 
     async def execute(statement: Any) -> Any:
-        """Return the rows, or keep one update and what it requires, by seat."""
-        if statement.is_select:
-            return Rows(rows)
+        """Return one page, or keep one update and what it requires, by seat."""
         bound = statement.compile().params
-        written[bound["actor_1"]] = tuple(
+        sql = str(statement.compile(dialect=postgresql.dialect()))
+        if statement.is_select:
+            assert f"{TABLE}.ttft_source = " in sql
+            named, last, size = (bound[f"param_{n}"] for n in (7, 10, 11))
+            page = [
+                row
+                for row in sorted(rows, key=lambda row: row.actor)
+                if (row.ttft_source == "gateway" or row.actor in named)
+                and row.actor > last
+            ][:size]
+            read.extend(row.actor for row in page)
+            return Rows(page)
+        written[bound["param_3"]] = tuple(
             bound[name] for name in actor_metrics.TTFT_COLUMNS
         )
-        sql = str(statement.compile(dialect=postgresql.dialect()))
-        held[bound["actor_1"]] = tuple(
+        held[bound["param_3"]] = tuple(
             bound.get(f"{name}_1")
             for name in actor_metrics.TTFT_COLUMNS
             if f"{TABLE}.{name} IS NOT DISTINCT FROM" in sql
@@ -1265,6 +1314,7 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
         "gone": (90, 95, "gateway"),
     }
     timed.assert_awaited_once_with(session, {job})
+    assert read == ["expired", "gone", "late", "same"]
 
     rows[:] = rows[3:]
     assert await actor_metrics.refresh_seat_ttft(session, {trial: job}) is False

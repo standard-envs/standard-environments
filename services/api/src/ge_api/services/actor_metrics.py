@@ -115,7 +115,8 @@ class _Trace:
     """What is kept of one trajectory once its text is let go: no call, whose model and
     tier are text that nothing counted (6 traces held 48 MiB of it, 2026-12-29)."""
 
-    document: dict[str, Any]
+    #: None past the projection limits or the `room`.
+    document: dict[str, Any] | None
     usage: dict[str, Any]
     cost: SeatCostSummary
 
@@ -271,12 +272,12 @@ def _or_harness(cost: SeatCostSummary, usage: Mapping[str, Any]) -> SeatCostSumm
     guess = usage.get("estimated_cost_usd")
     if guess is None or (cost.measured_usd, cost.estimated_usd) != (None, None):
         return cost
-    calls = max(cost.total_calls, 1)
+    calls = cost.total_calls
     return SeatCostSummary(None, float(guess), float(guess), calls, calls, "harness")
 
 
 def _own_cost(amount: float, calls: int) -> SeatCostSummary:
-    """A complete recorded cost over *calls*."""
+    """A complete recorded cost over *calls*, 0 where none was read."""
     return SeatCostSummary(amount, None, amount, calls, calls, "measured")
 
 
@@ -341,33 +342,33 @@ class ActorPass:
         sealed: Sequence[dict[str, Any] | None] = (),
     ) -> None:
         """Count and price a trajectory its reader holds, under the totals its file
-        *sealed*; one past the projection limits or the `room` is unread. Blocking."""
+        *sealed*; one past the projection limits or the `room` keeps only those.
+        Blocking."""
         if (scope := self.scope(path)) is None:
             return
         step, actor = scope
-        found = self.traces.setdefault(step, {})
-        found[actor] = None
         # Review finding (other sources' totals are lost) shown invalid: a seat's or a
         # step's path is one file. Only the trial's own path joins several.
         if sealed:
             document = {**document, "final_metrics": sealed[0]}
-        try:
-            compact = scrub_structure(compact_trajectory(document), self.mask)
-        except TraceProjectionLimitExceeded:
-            return
-        size = len(json.dumps(compact))
-        if size > self.room:
-            return
-        self.room -= size
         usage = trajectory_metrics(document)
         route, whole = self.routes.get(actor), usage.get("total_cost_usd")
         calls = _trace_calls(document, usage, route)
         cost = (
             seat_cost(calls, prices=self.prices, route=route)
             if whole is None
-            else _own_cost(whole, max(sum(c.requests for c in calls), 1))
+            else _own_cost(whole, sum(c.requests for c in calls))
         )
-        found[actor] = _Trace(compact, usage, cost)
+        trace = _Trace(None, usage, cost)
+        self.traces.setdefault(step, {})[actor] = trace
+        try:
+            compact = scrub_structure(compact_trajectory(document), self.mask)
+        except TraceProjectionLimitExceeded:
+            return
+        size = len(json.dumps(compact))
+        if size <= self.room:
+            self.room -= size
+            trace.document = compact
 
     def rows(self, resolved: ResolvedTrialArtifacts) -> list[dict[str, Any]]:
         """A row for each step and each seat, never for each seat of each step: a hub
@@ -451,7 +452,7 @@ class ActorPass:
                     )
             cost = _or_harness(cost, usage)
         elif sealed["usd"] is None:
-            cost = _own_cost(amount, max(asked, 1))
+            cost = _own_cost(amount, asked)
         launched = {
             "started_at": life.get("launch_utc"),
             "finished_at": life.get("exit_utc"),
@@ -503,12 +504,13 @@ class ActorPass:
                 "total_trajectories": len(traces),
             }
         )
-        # As `copied_harness_estimate_cost`: Harbor copies a CLI's own estimate too.
+        # As `copied_harness_estimate_cost`: Harbor copies a CLI's own estimate too, and
+        # an amount stays measured where no readable trace says that it is one.
         if (amount := metric_number(result.get("cost_usd"))) is not None:
             if guess is not None and math.isclose(amount, guess, rel_tol=1e-12):
                 part.cost = _or_harness(part.cost, {"estimated_cost_usd": guess})
             else:
-                part.cost = _own_cost(float(amount), max(part.cost.total_calls, 1))
+                part.cost = _own_cost(float(amount), part.cost.total_calls)
         ran, graded = mapping(record.get("agent_execution")), record.get("verifier")
         part.figures["agent_seconds"] = _seconds(ran)
         part.figures["wall_seconds"] = _seconds(
@@ -537,9 +539,11 @@ class ActorPass:
             metrics["known_cost_usd"] = measurement(
                 cost.known_subtotal_usd,
                 cost.cost_source,
-                cost.priced_calls,
-                cost.total_calls,
+                max(cost.priced_calls, 1),
+                max(cost.total_calls, 1),
             )
+        # An amount with no call read says nothing of how many there were.
+        counted = cost.total_calls or cost.known_subtotal_usd is None
         row = {
             "trial_id": self.trial_id,
             "phase": step,
@@ -553,8 +557,8 @@ class ActorPass:
             "cost_usd": cost.measured_usd,
             "estimated_cost_usd": cost.estimated_usd,
             "cost_source": cost.cost_source,
-            "priced_calls": cost.priced_calls,
-            "total_calls": cost.total_calls,
+            "priced_calls": cost.priced_calls if counted else None,
+            "total_calls": cost.total_calls if counted else None,
             "score": None,
             "document": document,
         }
@@ -747,48 +751,59 @@ async def save_actor_rows(
 async def refresh_seat_ttft(session: AsyncSession, trials: Mapping[UUID, UUID]) -> bool:
     """Give seats the gateway's first-token pair, else their own; True on a change."""
     table = TrialActorMetricProjection
-    saved = [table.document["metrics"][key]["value"] for key in TTFT_METRIC_KEYS]
-    rows = (
-        await session.execute(
-            sa.select(
-                table.trial_id,
-                table.actor,
-                *(getattr(table, name) for name in TTFT_COLUMNS),
-                *(
-                    value.as_float().label(f"session_{key}")
-                    for key, value in zip(TTFT_METRIC_KEYS, saved, strict=True)
-                ),
-            )
-            .where(table.trial_id == sa.any_(uuid_array(trials)), table.kind == "seat")
-            .order_by(table.trial_id, table.actor)
+    key = (table.trial_id, table.phase, table.actor)
+    p50, p90 = (
+        table.document["metrics"][name]["value"].as_float() for name in TTFT_METRIC_KEYS
+    )
+    timed = await seat_ttft(session, set(trials.values()))
+    # A save shows the session's pair, so no other seat can change: reading 204,800
+    # imported ones took 1.8 s and 140 MiB (2026-12-29).
+    query = (
+        sa.select(
+            table.trial_id,
+            table.actor,
+            *(getattr(table, name) for name in TTFT_COLUMNS),
+            p50.label("session_p50"),
+            p90.label("session_p90"),
         )
-    ).all()
-    if not rows:
-        return False
-    jobs: Collection[UUID] = {trials[row.trial_id] for row in rows}
-    timed = await seat_ttft(session, jobs)
-    changed = False
-    for row in rows:
-        session_pair = tuple(getattr(row, f"session_{key}") for key in TTFT_METRIC_KEYS)
-        pair, source = timed.get((row.trial_id, row.actor)), "gateway"
-        if pair is None:
-            pair, source = session_pair, "session"
-        wanted = (*pair, None if None in pair else source)
-        if wanted == tuple(getattr(row, name) for name in TTFT_COLUMNS):
-            continue
-        changed = True
-        # A save since the read stored a newer pair, and its trigger queues this again.
-        await session.execute(
-            sa.update(table)
-            .where(
-                table.trial_id == row.trial_id,
-                table.phase == "",
-                table.actor == row.actor,
-                *(
-                    getattr(table, name).is_not_distinct_from(getattr(row, name))
-                    for name in TTFT_COLUMNS
+        .where(
+            table.trial_id == sa.any_(uuid_array(trials)),
+            table.kind == "seat",
+            sa.or_(
+                table.ttft_source == "gateway",
+                in_arrays(
+                    (table.trial_id, table.actor),
+                    uuid_array(trial for trial, _ in timed),
+                    text_array(actor for _, actor in timed),
                 ),
-            )
-            .values(dict(zip(TTFT_COLUMNS, wanted, strict=True)))
+            ),
         )
+        .order_by(*key)
+        .limit(SAVE_BATCH_ROWS)
+    )
+    changed, last = False, (UUID(int=0), "", "")
+    while rows := (await session.execute(query.where(sa.tuple_(*key) > last))).all():
+        last = (rows[-1].trial_id, "", rows[-1].actor)
+        for row in rows:
+            shown = {name: getattr(row, name) for name in TTFT_COLUMNS}
+            pair, source = timed.get((row.trial_id, row.actor)), "gateway"
+            if pair is None:
+                pair, source = (row.session_p50, row.session_p90), "session"
+            wanted = (*pair, None if None in pair else source)
+            if wanted == tuple(shown.values()):
+                continue
+            changed = True
+            # A save since the read stored a newer pair, and its trigger queues this
+            # again.
+            await session.execute(
+                sa.update(table)
+                .where(
+                    sa.tuple_(*key) == (row.trial_id, "", row.actor),
+                    *(
+                        getattr(table, name).is_not_distinct_from(value)
+                        for name, value in shown.items()
+                    ),
+                )
+                .values(dict(zip(TTFT_COLUMNS, wanted, strict=True)))
+            )
     return changed

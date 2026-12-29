@@ -188,7 +188,7 @@ The table also allows a `step_seat` row, one seat in one step, which nothing wri
 - `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
   has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
   `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls. A count too
-  large for its column is stored as unknown.
+  large for its column is stored as unknown, and so are both counts of a recorded amount when no call was read.
 - A seat's cost is the amount of `team_evidence.seat_recorded_cost`: its trace's own total, else its hub's when
   that priced every call. Else its trace's calls are priced, and last comes the estimate that its CLI sealed.
   `total_calls` is then the trace's count, because the hub's also has refused calls. With no call to price and no
@@ -199,13 +199,14 @@ The table also allows a `step_seat` row, one seat in one step, which nothing wri
 - `score` is the trial's own `<step>/reward`. A regrade's counted score is on another trial
   ([ADR-0067](../adrs/adr-0067-run-facts-and-grade-facts.md)).
 - Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
-  `MAX_TRIAL_BYTES` (128 MiB). A trajectory past that counts as unreadable. Each trajectory is priced as it is
-  read, so none of its calls stay in memory.
-- `status` is `unavailable` for a row with no readable trajectory. Such a row never replaces an `available` one.
+  `MAX_TRIAL_BYTES` (128 MiB). Each trajectory is priced as it is read, so none of its calls stay in memory.
+- `status` is `unavailable` for a row with no kept document. A trajectory past that limit, or past the limits of
+  `trace_metrics.check_projection_limits`, still gives its tokens and cost. Such a row never replaces an `available` one.
 - The score drain owns the three first-token columns
   ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)). It updates seats in the order
   of the table's key, so a save and a purge first lock the trial's rows in that order (`lock_actor_rows`). It does
   not overwrite first-token columns that a save changed after it read them; that save queues another drain.
+  It reads only seats that show the gateway's times or have a timed call, 500 at a time.
 
 A row's `source_revision` covers the trial's source and its seats' names and CLIs. A repeated import that adds a
 seat or its CLI writes the trial's row, whose trigger queues the preparation (`task_history._project`).

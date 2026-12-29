@@ -77,8 +77,8 @@
   details: "STA-1839: the table holds one row for each seat and each step; a seat in one step, figures of seats that ran in steps, and prices from the hub's log of each call follow in STA-1839-C."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T12:34:01.645451Z"
+  at: "2026-12-29T13:45:51.314042Z"
   kind: reread
   status: pass
   method: "Read the section on seat and step metrics and the backfill paragraph against actor_metrics.py, display_preparation.py, seat_cost.py and trial_display.py. The rest of the note was not re-read."
-  details: "STA-1839: one row for each seat and each step, saved 500 to a statement; a step is a team's by the roster, its result's seats or a seat's trajectory; the hub's log of each call and the seats that ran in steps follow in STA-1839-C; a run past 1,024 steps or seats has its older rows deleted and is queued only while it has rows; a count too large for its column is unknown; a trajectory is priced as it is read and no call is kept; the score drain does not overwrite first-token columns changed since its read."
+  details: "STA-1839: one row for each seat and each step, saved 500 to a statement; a step is a team's by the roster, its result's seats or a seat's trajectory; the hub's log of each call and the seats that ran in steps follow in STA-1839-C; a run past 1,024 steps or seats has its older rows deleted and is queued only while it has rows; a count too large for its column, or of a recorded amount with no call read, is unknown; a trajectory is priced as it is read, and one too large to keep still gives its tokens and cost; the score drain reads only seats that show or have gateway times, and does not overwrite columns changed since its read."
