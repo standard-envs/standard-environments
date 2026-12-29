@@ -3,11 +3,13 @@ session (STA-1839)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from array import array
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path, PurePosixPath
@@ -25,7 +27,7 @@ from test_private_family_trigger_registry import (
     _load_module,
     _replay_trigger_chain,
 )
-from test_session_ttft import CODEX, _codex
+from test_session_ttft import CODEX, _codex, _stored
 
 from ge_api.db.tables import TrialActorMetricProjection, TrialDisplayProjection
 from ge_api.services import (
@@ -333,6 +335,12 @@ class SavedRun:
         )
 
 
+@pytest.fixture(autouse=True)
+def no_bundled_prices(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Price calls by `PRICES` alone; loading the bundled list takes 2 s."""
+    monkeypatch.setattr(seat_cost, "litellm_module", lambda: None)
+
+
 @pytest.fixture
 def read(monkeypatch: pytest.MonkeyPatch) -> Counter[str]:
     """How often each artifact's content was read; a look at its size is no read."""
@@ -406,7 +414,6 @@ def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., An
         return PRICES
 
     monkeypatch.setattr(actor_metrics, "seat_prices", listed)
-    monkeypatch.setattr(seat_cost, "litellm_module", lambda: None)
     return run
 
 
@@ -647,9 +654,11 @@ def _extract(
     steps: dict[str, Any] | None = None,
     route: Any = None,
     seats: tuple[str, ...] = ("dev",),
+    stored: ResolvedTrialArtifacts | None = None,
 ) -> dict[tuple[str, str], dict[str, Any]]:
-    """The rows of the files under *root*, read as a display pass reads them."""
-    artifacts = ResolvedTrialArtifacts(
+    """The rows of the files under *root*, or of their *stored* tree, read as a display
+    pass reads them."""
+    artifacts = stored or ResolvedTrialArtifacts(
         uuid4(), root, root, "team-harness" if seats else "codex", tree=None
     )
     routes = {"dev": route} if route else {}
@@ -755,6 +764,32 @@ def test_a_trials_files_are_listed_once_for_all_its_parts(
     rows = {(row["phase"], row["actor"]) for row in actors.rows(artifacts)}
     assert rows >= set(filter(None, map(actors.scope, paths)))
     assert entries.passes == passes
+
+
+@pytest.mark.parametrize("home", ["", "steps/build/"], ids=["trial", "step"])
+async def test_a_stored_trial_gives_the_rows_of_its_local_files(
+    tmp_path: Path, home: str
+) -> None:
+    """A shipped run is read from its bucket's tree, its hub and sessions included."""
+    root = tmp_path / "trial"
+    launched = {"launch_utc": _clock(0), "exit_utc": _clock(70)}
+    files = {
+        "agent/dev/trajectory.json": DEV_CHECK,
+        f"agent/dev/{CODEX}": _codex(500, model=LISTED),
+        "agent/hub/lifecycle.json": {"seats": {"dev": launched}},
+        **_hub_usage(unpriced=1),
+    }
+    _write(root, {f"{home}{name}": body for name, body in files.items()})
+    steps = {"build": {"step_name": "build"}} if home else {}
+    local = _extract(root, steps)
+    stored = await _stored(root, "team-harness")
+    stored = replace(stored, trial_id=UUID(int=0), team_members_enabled=True)
+    found = await asyncio.to_thread(_extract, root, steps, stored=stored)
+    seat = found[("build" if home else "", "dev")]
+    assert _picked(seat, "wall_seconds", "ttft_p50_ms") == (70.0, 500.0)
+    assert found == {
+        key: {**row, "trial_id": stored.trial_id} for key, row in local.items()
+    }
 
 
 async def test_seat_files_beside_a_steps_folder_keep_their_hub_and_session(
