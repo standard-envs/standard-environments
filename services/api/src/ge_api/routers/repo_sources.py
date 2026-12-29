@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Annotated, Any
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, Body, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 
 from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask, RepoSource
 from ge_api.deps import (
@@ -19,6 +21,9 @@ from ge_api.deps import (
     ImportStarter,
 )
 from ge_api.schemas import (
+    EvalFileRead,
+    EvalTreeFileRead,
+    EvalTreeRead,
     GithubConnectRead,
     GithubConnectRequest,
     GithubInstallationRead,
@@ -39,6 +44,14 @@ from ge_api.schemas import (
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
+)
+from ge_api.services.eval_tree import (
+    EvalFolder,
+    EvalTreeMissing,
+    EvalTreeMoved,
+    Published,
+    read_eval_file,
+    read_eval_tree,
 )
 from ge_api.services.repo_imports import (
     RepoImportNotFound,
@@ -69,6 +82,7 @@ from ge_api.services.repo_sources import (
 )
 from ge_cli_core.repo_manifest import RepoManifest, canonical_manifest_path
 from ge_core.github_app import (
+    FULL_NAME_PATTERN,
     GithubAuthorizationFailed,
     GithubFileMissing,
     GithubInstallationGone,
@@ -247,6 +261,88 @@ async def list_sources(
     rows = await list_repo_sources(session, principal, full_name=full_name)
     links = await benchmark_links(session, [row.source_id for row in rows])
     return [_source_read(row, links.get(row.source_id, [])) for row in rows]
+
+
+def _published(
+    path: Annotated[EvalFolder, Query()],
+    repository_id: Annotated[int | None, Query(gt=0)] = None,
+    repository: Annotated[str | None, Query(pattern=FULL_NAME_PATTERN)] = None,
+) -> Published:
+    """The receipt's folder and repository, by its id or, without one, its name."""
+    if repository_id is None and repository is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="give the receipt's repository_id, or its repository",
+        )
+    return Published(path, repository_id, repository)
+
+
+PublishedEval = Annotated[Published, Depends(_published)]
+#: A full commit id, never a branch or a short id, which can come to name another.
+Revision = Annotated[str, Query(pattern=r"^[0-9a-f]{40}$")]
+
+
+@contextmanager
+def _eval_read() -> Iterator[None]:
+    """The answers both committed-eval reads give for what stops them."""
+    try:
+        yield
+    except (RepoSourceNotFound, EvalTreeMissing) as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (SourceUnavailable, EvalTreeMoved, GithubFileMissing) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise _github_failed(exc) from exc
+
+
+# Both are named before `/{source_id}`, which would take `eval-tree` for an id.
+@router.get(
+    "/eval-tree",
+    response_model=EvalTreeRead,
+    summary="A committed eval's files, by its publication receipt",
+)
+async def read_committed_eval(
+    principal: CurrentUser,
+    session: DbSession,
+    github: Github,
+    published: PublishedEval,
+    revision: Revision | None = None,
+) -> EvalTreeRead:
+    """The repository's owner only; 409 when the default branch is not at *revision*
+    or GitHub no longer lets the owner read it."""
+    with _eval_read():
+        tree = await read_eval_tree(session, principal, github, published, revision)
+    return EvalTreeRead(
+        source_id=tree.source_id,
+        full_name=tree.full_name,
+        path=tree.path,
+        revision=tree.revision,
+        files=[
+            EvalTreeFileRead(path=path, size=entry.size)
+            for path, entry in tree.files.items()
+        ],
+    )
+
+
+@router.get(
+    "/eval-tree/file",
+    response_model=EvalFileRead,
+    summary="One file of a committed eval, at the revision its list gave",
+)
+async def read_committed_eval_file(
+    principal: CurrentUser,
+    session: DbSession,
+    github: Github,
+    published: PublishedEval,
+    revision: Revision,
+    file: Annotated[str, Query(min_length=1)],
+) -> EvalFileRead:
+    """A listed file's text, credentials masked and cut at 256 KiB; 409 as the list."""
+    with _eval_read():
+        found = await read_eval_file(
+            session, principal, github, published, revision, file
+        )
+    return EvalFileRead.model_validate(found)
 
 
 @router.get(

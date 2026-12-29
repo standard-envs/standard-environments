@@ -24,6 +24,7 @@ stale_after: "2027-01-01"
 related:
   - "okf/runbooks/workos-auth-foundation.md"
   - "okf/adrs/adr-0085-app-write-token.md"
+  - "okf/adrs/adr-0121-committed-eval-reads.md"
 depends_on: []
 covers:
   - "packages/ge-core/src/ge_core/github_app.py"
@@ -49,6 +50,7 @@ covers:
   - "services/api/migrations/versions/20261021_repo_prompt_cache.py"
   - "services/api/migrations/versions/20261104_se_toml_manifest_paths.py"
   - "services/api/src/ge_api/services/repo_sources.py"
+  - "services/api/src/ge_api/services/eval_tree.py"
   - "services/api/src/ge_api/routers/github_repo_webhook.py"
   - "services/api/src/ge_api/services/github_webhooks.py"
   - "web/src/app/api/github/repo-sources/route.ts"
@@ -120,6 +122,38 @@ The callback page posts `code` and `state` to `POST /repo-sources/github/connect
 ## Sources
 
 `POST /repo-sources` takes an installation, a GitHub repository id and an optional manifest path (relative on POSIX and Windows, with no drive prefix, `..` or NUL). A new source without one gets `se.toml`; a re-add without one keeps the stored path. A path naming a manifest under the older `ge` prefix (`ge.toml`, `ge.<name>.toml`) is stored under its `se` name (`manifest_path` in `repo_manifest.py`), as is the `manifest_path` an import or benchmark link request names, so either name reaches the same set. It refuses (403) unless the caller holds a grant for that installation, verified within the last hour, that lists the repository, so access GitHub has since revoked cannot add one; a repository the installation no longer reaches (GitHub 422) also reads as 403, and a removed App as 409. GitHub is asked for the repository by its id and, as on every read, whether the caller can still read it (403 if not, before anything is stored or returned). The row stores the owner, the owner's GitHub id, installation, id, full name, default branch and manifest path. One source per owner and repository: adding it again upserts the installation, name, branch and GitHub id, and the manifest path when one is given, so a reinstall, rename or new path refreshes it; a new path takes along the benchmark the old path kept, unless one already keeps the new path. The picker counts a repository as connected only under the same installation, so after a reinstall its Connect button stays open to make that refresh. Refs and paths are percent-encoded into GitHub's URLs, so a branch named with `/`, `#` or `?` reads whole. `GET /repo-sources` lists all the caller's sources, newest first, with no cap (2026-12-01: the 200 came with #797, which named no incident; Code rule 12); the page reads the same list over Zero (`okf/architectures/zero-display-sync.md`), and REST answers only its fallback and the CLI. A connect shows from the write's answer until the replica lists the source. A remove that follows a connect this tab made keeps the row out until the replica lists the source and then drops it; if the connect was already confirmed, its absence confirms the remove at once, as it does for an existing source. Past the 10-second one shot the page reads REST until the replica confirms the commit. Its `full_name` query (2026-11-13) keeps only the caller's sources of that `owner/name`, compared in lower case on both sides, so a repository behind many newer sources is still found; another user's source of that name never shows, and a blank name is refused with 422. The stored name moves only when the platform next reads the repository from GitHub (a re-add, a manifest read or a prompts read), so a renamed repository reads as not connected until then. A source read carries `benchmarks`, one entry per eval set a live benchmark keeps (its `manifest_path`, `benchmark_id` and `current_import_id`), and, for older clients, `benchmark_id` and `current_import_id` when it keeps exactly one. Reads, deletes and manifest reads are for the owner or an admin; anyone else gets 404. An admin can therefore read another user's private-repository manifest through the App. Every `/repo-sources` response, reads and writes alike, is `private, no-store` with `Vary: X-Dev-User`, since connect and add return the caller's repositories too. `GET /repo-sources/{id}/tree` (2026-12-22, STA-1419) is for the owner alone, admins included in the 404: it lists the files and their sizes at the default branch's newest commit, for picking a folder in a workflow's row (`web/src/components/workflow-repository.tsx`). It checks the owner's access first, as every read does, and answers 409 with the reason when the App or the owner can no longer read the repository or it has no commit. When GitHub cuts the tree short it answers `truncated: true` and no files, since part of a list would hide folders. It reads only the caller's own connection, so it answers whether or not the refinement service is set up. Deleting a source leaves the App installed; removing it on GitHub is the user's choice. The delete also removes the workflow and lane links to that source ([ADR-0088](../adrs/adr-0088-workflow-repository-link.md)): it locks the source, sends `trace_folder:<id>` once per affected workflow across `workflow_repositories` and `workflow_lane_repositories`, then deletes, so an open workflow page drops the name. A removal that fails shows its reason beside the row, and a failed refresh of the sources list, a repository's manifest or its imports keeps the cached view on screen beside an error alert.
+
+### A committed eval's files
+
+`GET /repo-sources/eval-tree` lists one eval's files at the default branch's newest commit, and
+`GET /repo-sources/eval-tree/file` reads one of them (STA-1875,
+[ADR-0121](../adrs/adr-0121-committed-eval-reads.md)). Both take the publication receipt's
+`path` (`evals/<name>`) and its `repository_id`, or its `repository` name when it has no id. The
+list also takes an optional `revision`; the file read needs it, with `file`.
+
+- **404:** the repository is not one the caller connected (admins included), two of their
+  connections share the receipt's name, that name is no longer the repository's on GitHub, the
+  folder has no `task/task.toml` on the branch, or the file is not in the list.
+- **409:** the branch is not at `revision`, it has no commit, GitHub cuts the repository's file
+  list short, the App is uninstalled or no longer holds the repository, or the owner can no longer
+  read it. Listing again without a `revision` gives the new one, or the reason.
+- **422:** another form of `path`, a `revision` that is not a full commit id, or no repository.
+- **502:** GitHub does not answer, or answers another error, as it does for a suspended App.
+
+The list leaves out links, submodules, paths with a backslash or another unsafe form, files whose
+name means a credential (`secret_name`, so `.env.example` stays) and what a folder named like a
+dotenv file holds. Both name checks read the whole repository path in lower case, so
+`CREDENTIALS.json` is left out and an eval folder named `evals/.env` answers 404.
+
+A file's text has credentials masked, then is cut at 256 KiB with `truncated: true`, as the
+refinement service cuts the build's own files. Only the first 512 KiB are read. When a file is
+longer, a credential or keyed value still open where the read stops is left out
+(`before_open_match`), unless it has been open for half the text read. A character across either
+cut is dropped whole. A NUL in the first 8 KiB makes the file `binary`, with no text.
+
+Neither read holds a database connection while GitHub answers or a file is masked: `_open` commits
+once the source is found, and again once the owner's access is confirmed. A repository's new name is
+therefore stored even when the read then fails.
 
 ## Tokens and the manifest
 
