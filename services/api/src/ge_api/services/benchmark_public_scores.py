@@ -470,21 +470,27 @@ def extract_benchmark_public_scores(
             excluded += 1
             continue
         raw_score = _value(row, mapping.score_col)
+        split_values = [
+            (split_name, raw_split_score)
+            for split_name, column in mapping.split_score_cols.items()
+            if not _missing(raw_split_score := _value(row, column))
+        ]
         if _missing(raw_score):
             unscored += 1
-            continue
-        model = _model_label(raw_model)
-        total_score = mapping.score_scale.normalize(raw_score, source.score_unit)
-        split_scores[""][model].append(total_score)
-        all_models.add(model)
-        if mapping.runtime_col is not None and mapping.runtime_unit is not None:
-            runtime = _seconds(_value(row, mapping.runtime_col), mapping.runtime_unit)
-            if runtime is not None:
-                total_runtimes.append(runtime)
-        for split_name, column in mapping.split_score_cols.items():
-            raw_split_score = _value(row, column)
-            if _missing(raw_split_score):
+            if not split_values:
                 continue
+        model = _model_label(raw_model)
+        all_models.add(model)
+        if not _missing(raw_score):
+            total_score = mapping.score_scale.normalize(raw_score, source.score_unit)
+            split_scores[""][model].append(total_score)
+            if mapping.runtime_col is not None and mapping.runtime_unit is not None:
+                runtime = _seconds(
+                    _value(row, mapping.runtime_col), mapping.runtime_unit
+                )
+                if runtime is not None:
+                    total_runtimes.append(runtime)
+        for split_name, raw_split_score in split_values:
             split_scores[split_name][model].append(
                 mapping.score_scale.normalize(raw_split_score, source.score_unit)
             )

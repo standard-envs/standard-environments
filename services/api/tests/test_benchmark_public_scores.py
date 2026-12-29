@@ -271,6 +271,37 @@ def test_agentvqa_csv_scales_percent_overall_and_category_splits(
     assert parsed[-1].per_model_scores == pytest.approx({"Alpha": 0.4, "Beta": 0.8})
 
 
+def test_missing_total_score_still_extracts_present_split_scores(
+    tmp_path: Path,
+) -> None:
+    """Keep populated split scores when total is blank while counting unscored."""
+    csv_path = tmp_path / "partial.csv"
+    csv_path.write_text(
+        "Model,Web Agents,Egocentric Videos,Games,Spatial Planning,Robotics,Overall\n"
+        "Alpha,40.0,60.0,50.0,30.0,20.0,40.0\n"
+        "Partial,,70.0,80.0,,,\n"
+        "Empty,,,,,,\n",
+        encoding="utf-8",
+    )
+    export = extract_benchmark_public_scores(
+        get_benchmark_public_score_source("agentvqa"), csv_path
+    )
+    parsed = _assert_all_lines_importable(export.jsonl)
+    by_split = {record.split_name: record for record in parsed}
+    assert by_split[""].per_model_scores == pytest.approx({"Alpha": 0.4})
+    assert by_split["egocentric_videos"].per_model_scores == pytest.approx(
+        {"Alpha": 0.6, "Partial": 0.7}
+    )
+    assert by_split["games"].per_model_scores == pytest.approx(
+        {"Alpha": 0.5, "Partial": 0.8}
+    )
+    assert by_split["web_agents"].per_model_scores == pytest.approx({"Alpha": 0.4})
+    report = json.loads(export.report_json)
+    assert report["model_count"] == 2
+    assert report["total_model_count"] == 1
+    assert report["unscored_rows"] == 2
+
+
 def test_generic_json_reader_supports_records_key_and_ms_runtime(
     tmp_path: Path,
 ) -> None:
