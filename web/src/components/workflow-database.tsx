@@ -295,7 +295,12 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
       ca_certificate: !tailscale && certificate.trim() ? certificate : null,
     };
     if (asString) {
-      const parsed = parsePostgresConnectionString(connectionString);
+      // A password the fields hold stands in for one the string omits.
+      const parsed = parsePostgresConnectionString(
+        !password || /:[^:@/]*@/.test(connectionString)
+          ? connectionString
+          : connectionString.replace("@", `:${encodeURIComponent(password)}@`),
+      );
       if ("error" in parsed) {
         setStringError(parsed.error);
         return;
@@ -313,7 +318,8 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
         port: parsed.port,
         database: parsed.database,
         login: parsed.login,
-        password: parsed.password,
+        // The string carries no password after a switch from the fields, which kept it.
+        password: parsed.password || password,
         tailnet_id: parsed.tailscale ? tailnet : null,
         ca_certificate:
           !parsed.tailscale && certificate.trim() ? certificate : null,
@@ -340,8 +346,8 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
         setPort(String(parsed.port));
         setDatabase(parsed.database);
         setLogin(parsed.login);
-        // A string with no password keeps whatever was typed in the fields.
-        if (parsed.password) setPassword(parsed.password);
+        // The string's own password wins, and an empty one clears the one typed before.
+        setPassword(parsed.password);
         setTailscale(parsed.tailscale);
       }
     } else if (host && database && login) {
@@ -377,6 +383,9 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
               connectionStringNow.current = event.target.value;
               setConnectionString(event.target.value);
               setStringError("");
+              // Reachability follows the string, so a stale Tailscale choice cannot block the next save.
+              const parsed = parsePostgresConnectionString(event.target.value);
+              if (!("error" in parsed)) setTailscale(parsed.tailscale);
             }}
           />
         </Field>

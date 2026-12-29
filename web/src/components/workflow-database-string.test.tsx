@@ -74,14 +74,14 @@ describe("DatabaseForm connection string", () => {
     const saves = mount();
     fireEvent.change(screen.getByLabelText("Connection string"), {
       target: {
-        value:
-          "postgresql://lanes_reader@box.tail123.ts.net:5432/lanes",
+        value: "postgresql://lanes_reader@box.tail123.ts.net:5432/lanes",
       },
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
     // The first click only reveals the key picker; nothing is saved before a key is chosen.
+    // Typing the URI already selects Tailscale, so Save is held by the key picker.
     expect(saves).toHaveLength(0);
-    expect(screen.getByRole("alert")).toHaveTextContent("Choose the Tailscale key");
+    expect(screen.getByLabelText("Tailscale key")).toBeInTheDocument();
     const picker = await screen.findByLabelText("Tailscale key");
     expect(picker).toBeInTheDocument();
     await user.selectOptions(picker, KEY.tailnet_id);
@@ -150,7 +150,9 @@ describe("DatabaseForm connection string", () => {
       "postgresql://reader@db.example.com:5433/lanes",
     );
     // The password stays in the field and comes back, never in the shown string.
-    await user.click(screen.getByRole("button", { name: "Enter fields separately" }));
+    await user.click(
+      screen.getByRole("button", { name: "Enter fields separately" }),
+    );
     expect(screen.getByLabelText("Password")).toHaveValue("pw");
   });
 
@@ -172,6 +174,80 @@ describe("DatabaseForm connection string", () => {
     expect(screen.getByLabelText("Login")).toHaveValue("lanes_reader");
     expect(screen.getByLabelText("Reached by")).toHaveValue("tailscale");
     expect(screen.getByLabelText("Password (optional)")).toHaveValue("");
+  });
+
+  it("drops the old password when a replacement URI names another host", async () => {
+    const user = userEvent.setup();
+    mount();
+    await user.click(
+      screen.getByRole("button", { name: "Enter fields separately" }),
+    );
+    fireEvent.change(screen.getByLabelText("Server name"), {
+      target: { value: "db.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "old-secret" },
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Use a connection string" }),
+    );
+    fireEvent.change(screen.getByLabelText("Connection string"), {
+      target: { value: "postgresql://lanes_reader@box.tail123.ts.net/lanes" },
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Enter fields separately" }),
+    );
+    expect(screen.getByLabelText("Server name")).toHaveValue(
+      "box.tail123.ts.net",
+    );
+    expect(screen.getByLabelText("Password (optional)")).toHaveValue("");
+  });
+
+  it("sends the typed password after switching a public connection to the string", async () => {
+    const user = userEvent.setup();
+    const saves = mount();
+    await user.click(
+      screen.getByRole("button", { name: "Enter fields separately" }),
+    );
+    fireEvent.change(screen.getByLabelText("Server name"), {
+      target: { value: "db.example.com" },
+    });
+    fireEvent.change(screen.getByLabelText("Database name"), {
+      target: { value: "lanes" },
+    });
+    fireEvent.change(screen.getByLabelText("Login"), {
+      target: { value: "reader" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "kept" },
+    });
+    await user.click(
+      screen.getByRole("button", { name: "Use a connection string" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(saves.at(-1)?.body).toMatchObject({
+      host: "db.example.com",
+      password: "kept",
+    });
+  });
+
+  it("lets a public URI replace a Tailscale one without picking a key", async () => {
+    const user = userEvent.setup();
+    const saves = mount();
+    fireEvent.change(screen.getByLabelText("Connection string"), {
+      target: { value: "postgresql://lanes_reader@box.tail123.ts.net/lanes" },
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByLabelText("Tailscale key")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Connection string"), {
+      target: { value: "postgresql://reader:kept@db.example.com/lanes" },
+    });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(saves.at(-1)?.body).toMatchObject({
+      host: "db.example.com",
+      password: "kept",
+      tailnet_id: null,
+    });
   });
 
   it("opens a saved connection on its fields and saves it again with no password over Tailscale", async () => {
