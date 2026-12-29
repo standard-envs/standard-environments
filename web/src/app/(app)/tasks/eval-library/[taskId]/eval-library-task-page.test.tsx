@@ -201,7 +201,7 @@ it("renders task metadata, provenance, safe PR history, map link, gate rounds, a
   renderTask();
 
   expect(await screen.findByRole("heading", { name: "close_duplicates" })).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Eval library" })).toHaveAttribute("href", "/tasks?section=eval-library");
+  expect(screen.getByRole("link", { name: "Evals" })).toHaveAttribute("href", "/tasks?section=evals");
   expect(screen.getByRole("link", { name: "Open eval" })).toHaveAttribute("href", `/tasks/evals/${EVAL_ID}`);
   expect(screen.getByText(/acme · team · model-a · high/)).toBeInTheDocument();
 
@@ -375,15 +375,20 @@ it("refreshes live on refinement_evals and isolates state when switching viewers
   expect(screen.queryByRole("heading", { name: "close_duplicates" })).toBeNull();
 });
 
-it("renders setup_draft missing lines and keeps loaded task on refresh error until 404 clears it", async () => {
+it("renders setup_draft missing lines even when rounds omit task_id and keeps loaded task on refresh error until 404 clears it", async () => {
   const state = app({
     detail: {
-      body: libraryDetail({
-        status: "setup_draft",
-        setup: { missing: 2, next: 1 },
-        type: "single",
-        publications: [],
-      }),
+      body: libraryDetail(
+        {
+          status: "setup_draft",
+          setup: { missing: 2, next: 1 },
+          type: "single",
+          publications: [],
+        },
+        {},
+        [],
+        [gateRecord(1, "rejected", "Setup incomplete.", { eval: EVAL_ID, task: "other_name", task_id: null })],
+      ),
     },
     reasons: {
       body: {

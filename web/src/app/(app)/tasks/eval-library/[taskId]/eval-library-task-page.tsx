@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 
 import { RefinementAvailability } from "@/components/refinement-availability";
 import { safeHttpsUrl } from "@/components/source-browser";
-import { Chip, type ChipProps } from "@/components/ui/chip";
+import { Chip } from "@/components/ui/chip";
 import { counted, Failure, UNAVAILABLE } from "@/components/workflow-refinement";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
@@ -25,18 +25,10 @@ import { formatRelative } from "@/lib/utils";
 
 import { builderWords, EvalChip, evalHref, isGoing, plain } from "../../evals-list";
 import { TaskFilesBrowser } from "../../evals/[evalId]/eval-files";
+import { TASK_WORDS } from "../../evals/[evalId]/eval-page";
 import { RoundLine } from "../../evals/[evalId]/eval-round";
-import { canonicalUuid, workflowHref, workflowLaneHref, workflowRoundHref } from "../../workflows/workflow-addresses";
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const TASK_WORDS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
-  gated: ["Gated", "ok"],
-  held: ["Held for you", "warn"],
-  not_gated: ["Not gated", "err"],
-  no_gate: ["No gate yet", "neutral"],
-  setup_draft: ["Needs setup", "warn"],
-};
+import { tasksSectionHref } from "../../tasks-sections";
+import { canonicalUuid, isUuid, workflowHref, workflowLaneHref, workflowRoundHref } from "../../workflows/workflow-addresses";
 
 const ACTION_WORDS: Readonly<Record<string, string>> = {
   accept: "Accepted (PR)",
@@ -45,19 +37,9 @@ const ACTION_WORDS: Readonly<Record<string, string>> = {
   drop: "Dropped",
 };
 
-/** Where the Eval library list lives under Evaluations. */
-export function evalLibraryHref(): string {
-  return "/tasks?section=eval-library";
-}
-
 /** Where one Eval library task's UUID detail page lives. */
 export function evalLibraryTaskHref(taskId: string): string {
   return `/tasks/eval-library/${encodeURIComponent(canonicalUuid(taskId))}`;
-}
-
-/** Return whether *value* matches a canonical 8-4-4-4-12 UUID. */
-function isUuid(value: string): boolean {
-  return UUID_PATTERN.test(value);
 }
 
 /** Label one safe pull-request URL with its PR number when present. */
@@ -99,6 +81,7 @@ function EvalLibraryTaskView({ userId, taskId }: { readonly userId: string; read
       !(error instanceof DatasetRequestError && [401, 403, 404].includes(error.status)) && count < 1,
   });
   useLiveSubjects([liveSubject.refinementEvals(userId)], key);
+  /** Re-read this library task from the API after a transient error. */
   const retry = () => void read.refetch();
   const status = read.error instanceof DatasetRequestError ? read.error.status : undefined;
   const terminal = status === 404 || status === 401 || status === 403;
@@ -123,8 +106,8 @@ function EvalLibraryTaskView({ userId, taskId }: { readonly userId: string; read
   return (
     <>
       <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Link className="button-secondary" href={evalLibraryHref()}>
-          Eval library
+        <Link className="button-secondary" href={tasksSectionHref("evals")}>
+          Evals
         </Link>
         <h1 className="min-w-0 break-all font-mono text-[15px] font-medium">
           {data?.task.name ?? "Eval library task"}
@@ -163,7 +146,8 @@ function TaskDetail({ userId, data }: { readonly userId: string; readonly data: 
   const why = useQuery({
     queryKey: [...refinementKeys.evalLibraryTask(userId, task.id), "reasons"],
     queryFn: ({ signal }) => fetchEvalReasons(record.id, signal),
-    enabled: ownRounds.length > 0,
+    // Draft setup lines come out of the eval's rounds list, matching eval-page.tsx.
+    enabled: data.rounds.length > 0,
   });
   let running: number | null = null;
   let totalRounds: number | null = null;
@@ -179,6 +163,7 @@ function TaskDetail({ userId, data }: { readonly userId: string; readonly data: 
       running = stage.round;
     }
   }
+  /** Match a reason record to this task by UUID first, else by task name. */
   const ownReason = (each: { task: string | null; task_id: string | null }) =>
     each.task_id !== null ? each.task_id === task.id : each.task === task.name;
   const draft = task.status === "setup_draft" ? why.data?.drafts.filter(ownReason).at(-1) : undefined;
@@ -216,9 +201,6 @@ function TaskDetail({ userId, data }: { readonly userId: string; readonly data: 
         {summaryBits.length > 0 ? <span className="break-words">{summaryBits.join(" · ")}</span> : null}
       </div>
       {task.reason !== null ? <p className="break-words text-[12.5px] text-muted">{task.reason.summary}</p> : null}
-      {task.status === "held" && team ? (
-        <p className="text-[12.5px] text-muted">A team eval never passes by itself: it waits for your decision.</p>
-      ) : null}
 
       <ProvenanceSection task={task} evalLabel={record.label} />
       <PublicationsSection publications={task.publications} />

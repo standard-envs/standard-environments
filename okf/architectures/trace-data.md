@@ -896,8 +896,9 @@ with the same sentence as the other refinement reads.
 `/tasks/eval-library/[taskId]` (STA-1893) reopens one owner library task by canonicalized
 UUID via `fetchEvalLibraryTask` behind `RefinementAvailability`, keyed by viewer and task
 UUID for owner-only isolation, and refreshes live on `refinement_evals:<user_id>`. Missing
-or foreign UUIDs render `Task not found.`, 401/403 refusals clear cached state, and 503
-reads offer Retry while preserving loaded data under a refresh banner on stale failures.
+or foreign UUIDs render `Task not found.`, 401/403 refusals hide loaded task data and render
+an access refusal, and 503 reads offer Retry while preserving loaded data under a refresh
+banner on stale failures.
 The page renders task status, org/type/builder metadata, provenance (project, workflow/lane,
 source round, refinements, `retry_of`, `from_map`, `variation_of`, `previous`, and map link
 when `has_map`/`map_eval` is present), confirmed/unconfirmed publication history with

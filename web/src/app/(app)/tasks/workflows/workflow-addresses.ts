@@ -1,8 +1,13 @@
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Return whether *value* matches a canonical 8-4-4-4-12 UUID. */
+export function isUuid(value: string): boolean {
+  return UUID_PATTERN.test(value);
+}
+
 /** Lowercase a canonical 8-4-4-4-12 hex UUID while keeping non-UUID identifiers exact. */
 export function canonicalUuid(value: string): string {
-  return UUID_PATTERN.test(value) ? value.toLowerCase() : value;
+  return isUuid(value) ? value.toLowerCase() : value;
 }
 
 /** Where a workflow's page is. */

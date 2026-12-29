@@ -39,7 +39,8 @@ const STAGE_WORDS: Readonly<Record<string, string>> = {
 /** The colors of the stage states that stand out; any other is muted. */
 const STATE_COLORS: Readonly<Record<string, string>> = { running: "text-accent", done: "text-ok", failed: "text-err" };
 
-const TASK_WORDS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
+/** Task status words and chip tones shared across eval detail pages. */
+export const TASK_WORDS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>> = {
   gated: ["Gated", "ok"],
   held: ["Held for you", "warn"],
   not_gated: ["Not gated", "err"],
