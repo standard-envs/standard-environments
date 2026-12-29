@@ -1052,3 +1052,20 @@ it.each(["offline", 500] as const)("keeps cached evidence after an ordinary %s r
   screen.getAllByRole("link", { name: "Trial" }).forEach(/** Retain each original evidence destination. */ (link) => expect(link).toHaveAttribute("href", `/trials/${ID}`));
   expect(screen.getAllByText("0.4200")).toHaveLength(4);
 });
+
+it.each(["dataset", "custom"] as const)("uses the settled %s model page to omit a stale step and retain the score bound", async (kind) => {
+  window.history.replaceState(null, "", "/?view=leaderboard&step=retired&min_score=0.25");
+  const workflows = { modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 1 } };
+  const { fetch } = mount((url) => {
+    if (url.includes("/settings")) return settings({ workflows: { ...workflows, steps: [] } });
+    const filters = new URL(url, "http://localhost").searchParams;
+    if (filters.get("step") === "retired") return page({ workflows, items: [], total: 0 });
+    return page({ workflows, items: [row({ competitor_kind: "single", step_scores: { review: 0.7 } })] });
+  }, kind);
+
+  expect(await screen.findByRole("cell", { name: "0.4200" })).toBeVisible();
+  const reads = setupReads(fetch).filter(([url]) => String(url).includes("/model-groups?"));
+  const filters = new URL(reads.at(-1)![0], "http://localhost").searchParams;
+  expect(filters.get("min_score")).toBe("0.25");
+  expect(filters.has("step")).toBe(false);
+});

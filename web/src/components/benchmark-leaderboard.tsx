@@ -12,7 +12,7 @@ import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { GROUP_OWNERS, groupScopes } from "@/data/leaderboard-group-owners";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { useClearWorkflowScope, useWorkflowScope } from "@/lib/workflow-scope-url";
+import { useClearWorkflowScope, useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "@/lib/workflow-scope-url";
 import { useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
 import { configurationModelLabel, displayModelName } from "@/lib/self-hosted";
@@ -86,7 +86,8 @@ function JudgeLabel({ judges }: { judges: readonly RoundJudge[] }) {
 function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const { identity } = useIdentity();
   const scope = useWorkflowScope();
-  const { filters, groupBy } = scope;
+  const { groupBy } = scope;
+  const [filters, rememberSteps] = useLeaderboardStepFilters(scope.filters, JSON.stringify([identity.userId, datasetId]));
   const { hidden, toggle } = useLeaderboardColumns<(typeof COLUMNS)[number]>();
   const canAnalyze = capabilitiesFor(identity).canWrite;
   const [incompleteOffset, setIncompleteOffset] = useState(0);
@@ -127,9 +128,10 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   const removedAt = "withdrawnAt" in leaderboard ? leaderboard.withdrawnAt : undefined;
   const withdrawn = refused || removedAt !== undefined;
   useClearWorkflowScope(identity.userId, refused, removedAt, !!page);
+  useRememberLeaderboardSteps(rememberSteps, leaderboard, withdrawn);
   const workflows = mergeWorkflows(page?.workflows, fromZero && !summaryRefused ? summary.data?.workflows : undefined);
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
-  const toolbar = !withdrawn && <TeamFacetBar scope={scope} workflows={workflows} rows={page?.items.map(roundCompetitor) ?? []} />;
+  const toolbar = !withdrawn && <TeamFacetBar scope={{ ...scope, filters }} workflows={workflows} rows={page?.items.map(roundCompetitor) ?? []} />;
   // The board is on screen once its read answered, not while it loads, builds or shows an access failure.
   useMarkContent(queryView(leaderboard, { keepsData: (error) => !accessFailure(error) }) === "content" && !!page && !page.building);
   const live: ShownRound[] = page?.nearestIncompleteRound

@@ -116,6 +116,7 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
   const steps = workflows?.steps ?? [];
   const counts = workflows?.counts ?? {};
   const unresolved = counts.unresolved ?? 0;
+  const showSingle = mixed || (unresolved > 0 && (counts.single ?? 0) > 0);
   const { filters, groupBy, setScope } = scope;
   const clear = filters && <Button size="sm" type="button" onClick={() => setScope(undefined, groupBy)}>Clear filters</Button>;
   if (!team && !multiStep && !unresolved) return filters ? <section aria-label="Workflow leaderboard"
@@ -124,7 +125,7 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
   </section> : null;
   const fields = team ? [...GROUP_FIELDS, ...(workflows?.label_keys ?? []).map((key) => [`label:${key}`, `Label: ${key}`])] : GROUP_FIELDS.slice(-1);
   const kinds = KINDS.filter(/** Offer each competitor kind when the benchmark supports it. */ ([kind]) =>
-    kind === "all" || (kind === "unresolved" && unresolved > 0) || (kind === "single" && mixed) || (kind === "team" && team));
+    kind === "all" || (kind === "unresolved" && unresolved > 0) || (kind === "single" && showSingle) || (kind === "team" && team));
 
   return <section aria-label="Workflow leaderboard" className="space-y-3 rounded border border-border-soft bg-panel p-3 text-sm">
     <div className="flex flex-wrap items-center gap-2">

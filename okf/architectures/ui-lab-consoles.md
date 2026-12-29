@@ -530,8 +530,12 @@ The first commit starts the reads for that view.
 Standard and Model groups on custom benchmarks and datasets use the same workflow controls. A team
 row uses its stored lineup label and opens a roster beside the model cell. The roster lists the
 seats' roles, labels, models, reasoning and harness versions. A mixed board exposes counts for All,
-Single, Teams and any Unresolved evidence. Declared multi-step workflows are shown as a capability.
-A Step selector appears when the descriptor names steps. Selecting one adds its score column. Group by
+Single, Teams and any Unresolved evidence. When unresolved rows coexist with known single-agent
+rows, the controls also offer Single. Declared multi-step workflows are shown as a capability.
+A Step selector appears when the descriptor names steps. Selecting one adds its score column.
+When a complete results page identifies its steps, Standard and Model groups omit an unknown URL
+step from subsequent Zero and REST reads for that comparison. The score range then uses the overall
+score. A filtered Custom Standard page with no matches shows a filter-specific empty state. Group by
 operates on the loaded rows and keeps their original ranks. If the rest of the board is on another page, group headers
 identify the count as the current page's. Saved Standard and Model groups remain selectable.
 

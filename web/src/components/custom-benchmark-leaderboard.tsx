@@ -35,16 +35,17 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
 }) {
   const { sort, setSort } = useLeaderboardSort();
   const scope = useWorkflowScope();
-  const { filters, groupBy } = scope;
-  const { settings, query, groupsQuery, retry, refreshList, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored, live, pageRefused, summaryRefused } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, filters, keepComparisonFocus, onCreateModelGroup });
+  const { groupBy } = scope;
+  const { settings, query, filters, groupsQuery, retry, refreshList, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored, live, pageRefused, summaryRefused } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, filters: scope.filters, keepComparisonFocus, onCreateModelGroup });
   const refused = pageRefused || summaryRefused || accessFailure(query.error);
   const withdrawn = refused || (!query.data && live.freshAfter > 0 && Number.isFinite(live.freshAfter));
   useClearWorkflowScope(devUserId, refused, live.freshAfter, !!query.data);
   const data = query.data;
   const workflows = mergeWorkflows(data?.workflows, groupsQuery.data?.workflows);
   const groupingField = showsWorkflows(workflows) ? groupBy : undefined;
+  const emptyMessage = filters ? "No rows match these filters." : "No configuration has completed every task for this revision yet.";
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
-  const toolbar = !withdrawn && <TeamFacetBar scope={scope} workflows={workflows} rows={data ? [...data.items, ...data.incomplete].map(comparisonCompetitor) : []} />;
+  const toolbar = !withdrawn && <TeamFacetBar scope={{ ...scope, filters }} workflows={workflows} rows={data ? [...data.items, ...data.incomplete].map(comparisonCompetitor) : []} />;
   const view = queryView(query, { keepsData: (error) => !accessFailure(error) });
   // A `source_unavailable` answer is the page's view, its notice and revision picker, so it marks;
   // leaving it unmarked would time the viewer's later revision pick, not the page.
@@ -109,7 +110,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
       {data.source_unavailable ? (
         <p role="alert">The saved task source is unavailable. Choose a historical revision to view retained results, or select another source in Leaderboard settings if this benchmark is not archived.</p>
       ) : data.total === 0 ? (
-        <p>No configuration has completed every task for this revision yet.</p>
+        <p>{emptyMessage}</p>
       ) : (
         <LeaderboardTable key={devUserId} rows={data.items} benchmarkId={benchmarkId} offset={offset} sort={sort} setSort={setSort}
           filters={filters} groupBy={groupingField} step={step} total={data.total} />

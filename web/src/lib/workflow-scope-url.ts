@@ -1,8 +1,8 @@
 "use client";
 
-import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { z } from "zod";
-import { appendFacetFilters, hasFacetFilters } from "@/data/leaderboard-filters";
+import { appendFacetFilters, hasFacetFilters, type Workflows } from "@/data/leaderboard-filters";
 import type { FacetFilters } from "@/lib/leaderboard-facets";
 import { replaceUrl } from "@/lib/url-view";
 
@@ -83,6 +83,43 @@ export function useWorkflowScope() {
   const url = useSyncExternalStore(subscribe, read, serverSnapshot);
   const scope = useMemo(() => parseScope(url), [url]);
   return { ...scope, setScope: writeScope };
+}
+
+/** Keep a shared step until the results identify the available steps. */
+export function useLeaderboardStepFilters(requested: FacetFilters | undefined, scope: string) {
+  const [seen, setSeen] = useState<{ scope: string; steps?: readonly string[]; updatedAt: number }>();
+  const known = seen?.scope === scope ? seen : undefined;
+  const filters = useMemo(() => {
+    if (!requested?.step || !known?.steps || known.steps.includes(requested.step)) return requested;
+    const overall = { ...requested, step: undefined };
+    return hasFacetFilters(overall) ? overall : undefined;
+  }, [requested, known?.steps]);
+
+  const remember = useCallback(/** Accept a settled descriptor for this comparison. */ (steps?: readonly string[], updatedAt?: number) => {
+    setSeen(/** Reset a refused scope and ignore older cached answers. */ (previous) => {
+      const current = previous?.scope === scope ? previous : undefined;
+      if (updatedAt === undefined) return current ? undefined : previous;
+      if (current && updatedAt <= current.updatedAt) return previous;
+      return { scope, steps, updatedAt };
+    });
+  }, [scope]);
+
+  return [filters, remember] as const;
+}
+
+/** Observe only committed, authorized results after their read settles. */
+export function useRememberLeaderboardSteps(
+  remember: ReturnType<typeof useLeaderboardStepFilters>[1],
+  read: { data?: { building?: boolean; workflows?: Workflows } | null; isPlaceholderData: boolean; dataUpdatedAt: number },
+  refused: boolean,
+) {
+  const settled = !!read.data && !read.data.building && !read.isPlaceholderData;
+  const steps = read.data?.workflows?.steps;
+  const updatedAt = read.dataUpdatedAt;
+  useLayoutEffect(/** Apply the descriptor before another user action starts a read. */ () => {
+    if (refused) remember();
+    else if (settled && steps) remember(steps, updatedAt);
+  }, [refused, remember, settled, steps, updatedAt]);
 }
 
 /** Clear a previous viewer's filters, a refused scope or a newly withdrawn page without a replacement. */

@@ -820,8 +820,9 @@ a nonempty seat filter or a score bound on a named step, Zero also requires that
 on every completed and incomplete public row. Older replicas use REST until refreshed.
 REST returns Building if the header lacks its workflows part or any stored round for
 that dataset lacks the marker. The browser selects matching rounds before looking up
-contributors and missing tasks. Snapshot and progress cache keys include the requested
-filters under the same viewer and dataset.
+contributors and missing tasks. Snapshot and progress cache keys include the applied filters
+under the same viewer and dataset. A settled snapshot's step list determines whether subsequent
+reads use the URL's named step or the overall score.
 On a Zero snapshot, Dataset Standard combines the groups response's declared modes with the
 snapshot's observed modes and row counts. The groups read follows the comparison-definition subjects.
 When a served header or comparison page is withdrawn and no authorized replacement is visible, the

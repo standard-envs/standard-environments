@@ -1356,3 +1356,52 @@ it("hides a previous filter's rows while applying or narrowing a workflow filter
   expect(screen.queryByText("Astra builders")).not.toBeInTheDocument();
   await act(async () => narrowed.resolve(page({ workflows, items: [], total: 0 })));
 });
+
+it.each(["retired", "review"])("uses the completed comparison descriptor for a shared %s step with a score bound", async (requested) => {
+  const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 1 } };
+  window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&step=${requested}&min_score=0.1`);
+  const fetch = mount((url) => {
+    if (/\/groups(?:\/summary)?$/.test(url)) return { ...groupSettings(), workflows: { ...workflows, steps: [] } };
+    const filters = new URL(url, "http://localhost").searchParams;
+    if (filters.get("step") === "retired") return page({ workflows, items: [], total: 0 });
+    return page({ workflows, items: [row({ competitor_kind: "single", step_scores: { review: 0.625 } })] });
+  });
+
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(table).toHaveTextContent("0.1400");
+  const filters = new URL(lastPageRead(fetch)!, "http://localhost").searchParams;
+  expect(filters.get("min_score")).toBe("0.1");
+  expect(filters.get("step")).toBe(requested === "review" ? "review" : null);
+  if (requested === "review") expect(table).toHaveTextContent("0.6250");
+});
+
+it("explains when workflow filters exclude every custom comparison row", async () => {
+  const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 1 } };
+  mount((url) => {
+    if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
+    if (new URL(url, "http://localhost").searchParams.has("min_score")) return page({ workflows, items: [], total: 0 });
+    return page({ workflows, items: [row({ competitor_kind: "single" })] });
+  });
+  expect(await screen.findByText("0.1400")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Minimum score"), { target: { value: "0.9" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+
+  expect(await screen.findByText("No rows match these filters.")).toBeVisible();
+  expect(screen.queryByText("No configuration has completed every task for this revision yet.")).not.toBeInTheDocument();
+});
+
+it("offers known single-agent competitors alongside unresolved rows without teams", async () => {
+  const workflows = { ...TEAM_WORKFLOWS, modes: ["single"], counts: { single: 1, unresolved: 1 } };
+  const known = row({ competitor_kind: "single" });
+  const unresolved = row({ competitor_kind: "unresolved", configuration_id: OLD, mean_score: 0.275 });
+  const fetch = mount((url) => {
+    if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
+    const kind = new URL(url, "http://localhost").searchParams.get("competitor_kind");
+    return page({ workflows, items: kind === "single" ? [known] : [known, unresolved] });
+  });
+  expect(await screen.findByText("0.2750")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Single (1)" }));
+  await waitFor(() => expect(lastPageRead(fetch)).toContain("competitor_kind=single"));
+  expect(await screen.findByText("0.1400")).toBeVisible();
+  expect(screen.queryByText("0.2750")).not.toBeInTheDocument();
+});

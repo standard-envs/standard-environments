@@ -2081,6 +2081,25 @@ describe("BenchmarkLeaderboard Zero reads", () => {
     expect(within(workflow).queryByLabelText("Step")).not.toBeInTheDocument();
   });
 
+  it("uses the overall score for an unsupported step on a stored Library leaderboard", async () => {
+    window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&step=retired&min_score=0.5`);
+    onTestFinished(() => window.history.replaceState(null, "", "/"));
+    const rest = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard");
+    vi.spyOn(GROUP_OWNERS.dataset, "summary").mockResolvedValue({ archived: false, groups: [] });
+    renderWithZero();
+    await waitFor(() => expect(sync.views.some((view) => JSON.stringify(view.query) === JSON.stringify({ rounds: { datasetId: APEX_AGENTS.id } }))).toBe(true));
+    const row = zeroCompleted("gpt-5");
+    act(() => boardListener()({
+      datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000,
+      taskCount: 4, completeRoundCount: 1, scoresUpdating: false, scoresStale: false, incompleteRows: [],
+      completedRows: [{ ...row, publicRow: { ...row.publicRow, competitor_kind: "single", step_scores: { review: 0.8 } } }],
+    }, "complete"));
+
+    expect(await screen.findByRole("cell", { name: "0.800" })).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Step" })).toHaveValue("");
+    expect(rest).not.toHaveBeenCalled();
+  });
+
   it("clears a dataset workflow scope when the served Zero header is withdrawn", async () => {
     window.history.replaceState(null, "", "/?view=leaderboard");
     vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(undefined);
@@ -2228,5 +2247,27 @@ describe("BenchmarkLeaderboard Zero reads", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("No completed benchmark rounds yet.")).toBeInTheDocument();
     expect(snapshotSpy).toHaveBeenCalledTimes(3);
+  });
+});
+
+it.each(["retired", "review"])("normalizes the shared Library %s step after its snapshot declares step names", async (requested) => {
+  window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&step=${requested}&min_score=0.25`);
+  onTestFinished(() => window.history.replaceState(null, "", "/"));
+  const workflows: datasetApi.DatasetLeaderboardPage["workflows"] = {
+    modes: ["single", "multi_step"], roles: [], label_keys: [], steps: ["review"], counts: { single: 1 },
+  };
+  const snapshot = vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(settledBoard({ workflows }));
+  const progress = vi.spyOn(datasetApi, "fetchDatasetLeaderboard").mockResolvedValue(settledBoard({ workflows }));
+  renderLeaderboard();
+
+  await screen.findByRole("combobox", { name: "Step" });
+  const expectedStep = requested === "review" ? "review" : undefined;
+  await waitFor(() => {
+    const completedFilters = snapshot.mock.lastCall?.[2];
+    const progressFilters = progress.mock.lastCall?.[2]?.filters;
+    expect(completedFilters?.step).toBe(expectedStep);
+    expect(completedFilters?.min_score).toBe(0.25);
+    expect(progressFilters?.step).toBe(expectedStep);
+    expect(progressFilters?.min_score).toBe(0.25);
   });
 });

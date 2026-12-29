@@ -4,7 +4,7 @@ import { hashKey, partialMatchKey, useQueryClient } from "@tanstack/react-query"
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
-import { useBenchmarkQuery } from "@/lib/benchmark-query";
+import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
@@ -12,6 +12,7 @@ import { leaderboardPageKey } from "@/lib/comparison-query-keys";
 import type { FacetFilters } from "@/lib/leaderboard-facets";
 import { groupChangedAt, hiddenResult, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
+import { useLeaderboardStepFilters, useRememberLeaderboardSteps } from "@/lib/workflow-scope-url";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { DANGER, SECONDARY } from "@/components/leaderboard-model-group-editor";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
@@ -23,7 +24,7 @@ import { pageGroupId, type BenchmarkLeaderboardPage, type ComparisonGroup, type 
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
 // Review: only Analyze requests complete evidence; that read shares the selection,
 // viewer and reconnect lifecycle with Standard, so extracting it splits those invariants.
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], filters, completeEvidence = false, keepComparisonFocus = false, openOnResults = false, onCreateModelGroup }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], filters: requestedFilters, completeEvidence = false, keepComparisonFocus = false, openOnResults = false, onCreateModelGroup }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
@@ -62,11 +63,12 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const openedGroupId = navigation.groupId === null ? openedLater : null;
   const groupId = navigation.groupId ?? openedGroupId;
   const selectionKey = JSON.stringify([groupId, partitionId]);
-  const sortKey = sort.join(","), orderKey = JSON.stringify([sortKey, filters]);
+  const sortKey = sort.join(","), orderKey = JSON.stringify([sortKey, requestedFilters]);
   const [position, setPosition] = useState<{ key: string; order: string; revision: string | null; offset: number }>({ key: selectionKey, order: orderKey, revision: null, offset: 0 });
   if (position.key !== selectionKey) setPosition({ key: selectionKey, order: orderKey, revision: null, offset: 0 });
   else if (position.order !== orderKey) setPosition({ ...position, order: orderKey, offset: 0 });
   const revision = position.key === selectionKey ? position.revision : null;
+  const [filters, rememberSteps] = useLeaderboardStepFilters(requestedFilters, JSON.stringify([ownerScope, selectionKey, revision]));
   const offset = position.key === selectionKey && position.order === orderKey ? position.offset : 0;
   /** Keep historical revision and pagination inside their active comparison. */
   function setRevision(value: string | null) {
@@ -354,6 +356,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const unnamedSplit = needsFullPage && effectiveGroupId === null;
   const query = summaryRefused || unnamedSplit ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
     : pageReadResult(maskRefusedQueryResult(queryClient, restKey, restQuery), needsFullPage ? undefined : live.page, freshAfter, live.updatedAt, pageRefused);
+  useRememberLeaderboardSteps(rememberSteps, query, summaryRefused || pageRefused || accessFailure(query.error));
   const metricsPage = query.isPending && !summaryRefused && !pageRefused ? split : undefined;
   // A stored Analyze page takes over the change signal, even when REST supplies its evidence.
   // The next fallback's first answer then brings the page itself. Later answers refresh the list.
@@ -415,7 +418,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, metricsPage, metricsGroupId: metricsPage ? splitGroupId : null, groupsQuery, groupNamed: navigation.groupId !== null, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, filters, metricsPage, metricsGroupId: metricsPage ? splitGroupId : null, groupsQuery, groupNamed: navigation.groupId !== null, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */
