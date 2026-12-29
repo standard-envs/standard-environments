@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "codex/sta-1827-sandbox-guide"
+  at: "2026-12-29T00:56:10.485696Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the dependent note for stopped deletion, grants, billing, suspension, and ADR-0090 references; read the note but did not verify its registry implementation."
