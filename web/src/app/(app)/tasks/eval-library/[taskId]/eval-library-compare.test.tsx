@@ -444,6 +444,7 @@ it("compares large multi-thousand-line files in O(N) without mounting diff rows"
 });
 
 it("ranks confirmed publication receipts strictly by accept first, then newest timestamp", () => {
+  /** Build one publication receipt fixture with optional field overrides. */
   const makePub = (over: Record<string, unknown>) => ({
     repository: "example-org/notes",
     repositoryId: 47,
@@ -519,4 +520,85 @@ it("refetches the committed tree when re-entering Current (Git) from Original", 
   await user.click(within(files).getByRole("button", { name: "Current (Git)" }));
   await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Updated on REV_2"));
   expect(state.treeRequests).toHaveLength(2);
+});
+
+it("handles 409 revision drift in Compare mode without a file Retry button and compares at the reloaded revision", async () => {
+  const user = userEvent.setup();
+  const state = app({
+    gitFiles: {
+      [`${REV_1}:task/instruction.md`]: { status: 409, body: { detail: `main has moved to ${REV_2}` } },
+      [`${REV_2}:task/instruction.md`]: {
+        body: { path: "task/instruction.md", size: 30, binary: false, truncated: false, text: "# Close duplicates\nOld line" },
+      },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await user.click(within(files).getByRole("button", { name: "Compare" }));
+  const instrPane = await within(files).findByRole("region", { name: "Compare task/instruction.md" });
+  expect(await within(instrPane).findByText(`main has moved to ${REV_2}`)).toBeInTheDocument();
+  expect(within(instrPane).queryByRole("button", { name: "Retry" })).toBeNull();
+
+  state.tree = { body: committedTree(REV_2) };
+  await user.click(within(files).getByRole("button", { name: "Reload current files" }));
+  expect(await within(files).findByText(/example-org\/notes · evals\/close_duplicates @ 22222222/)).toBeInTheDocument();
+  const reloadedPane = within(files).getByRole("region", { name: "Compare task/instruction.md" });
+  expect(await within(reloadedPane).findByText("Unchanged")).toBeInTheDocument();
+  expect(within(reloadedPane).getByText("Identical text (no differences).")).toBeInTheDocument();
+});
+
+it("keeps unprefixed default entrypoints for original files while preferring task/ prefixes for committed Git files", async () => {
+  const user = userEvent.setup();
+  app({
+    detail: {
+      body: libraryDetail(undefined, [
+        { path: "task/instruction.md", size: 24, binary: false, truncated: false },
+        { path: "instruction.md", size: 24, binary: false, truncated: false },
+        { path: "task/tests/test_outputs.py", size: 20, binary: false, truncated: false },
+        { path: "tests/test_outputs.py", size: 20, binary: false, truncated: false },
+      ]),
+    },
+    origFiles: {
+      "task/instruction.md": { body: { binary: false, truncated: false, text: "# Nested task instruction" } },
+      "instruction.md": { body: { binary: false, truncated: false, text: "# Root original instruction" } },
+      "task/tests/test_outputs.py": { body: { binary: false, truncated: false, text: "# nested test\n" } },
+      "tests/test_outputs.py": { body: { binary: false, truncated: false, text: "# root test\n" } },
+    },
+    tree: {
+      body: committedTree(REV_1, [
+        { path: "instruction.md", size: 24 },
+        { path: "task/instruction.md", size: 24 },
+        { path: "tests/test_outputs.py", size: 20 },
+        { path: "task/tests/test_outputs.py", size: 20 },
+      ]),
+    },
+    gitFiles: {
+      [`${REV_1}:instruction.md`]: {
+        body: { path: "instruction.md", size: 24, binary: false, truncated: false, text: "# Unprefixed git file" },
+      },
+      [`${REV_1}:task/instruction.md`]: {
+        body: { path: "task/instruction.md", size: 24, binary: false, truncated: false, text: "# Prefixed git instruction" },
+      },
+      [`${REV_1}:tests/test_outputs.py`]: {
+        body: { path: "tests/test_outputs.py", size: 20, binary: false, truncated: false, text: "# unprefixed git test\n" },
+      },
+      [`${REV_1}:task/tests/test_outputs.py`]: {
+        body: { path: "task/tests/test_outputs.py", size: 20, binary: false, truncated: false, text: "# prefixed git test\n" },
+      },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Root original instruction"));
+
+  await user.click(within(files).getByRole("button", { name: "Tests (2)" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# root test\n"));
+
+  await user.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Prefixed git instruction"));
+
+  await user.click(within(files).getByRole("button", { name: "Tests (2)" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# prefixed git test\n"));
 });

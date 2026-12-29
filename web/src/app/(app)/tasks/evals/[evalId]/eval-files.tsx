@@ -18,15 +18,10 @@ export const NO_FILES: Readonly<Record<string, string>> = {
 };
 
 const TEST_FILE_PATTERN = /(^|\/)(tests?\/|test_[^/]+$|[^/]+_test\.[^/]+$|[^/]+\.test\.[^/]+$)/i;
-/** Preferred test entrypoints across original (`tests/`) and published (`task/tests/`) layouts. */
-export const TEST_ENTRYPOINTS = [
-  "task/tests/test.sh",
-  "task/tests/test_outputs.py",
-  "tests/test.sh",
-  "tests/test_outputs.py",
-] as const;
-/** Preferred instruction entrypoints across original and published (`task/`) layouts. */
-export const DEFAULT_ENTRYPOINTS = ["task/instruction.md", "instruction.md"] as const;
+/** Preferred test entrypoints for original task files. */
+export const TEST_ENTRYPOINTS = ["tests/test.sh", "tests/test_outputs.py"] as const;
+/** Preferred instruction entrypoints for original task files. */
+export const DEFAULT_ENTRYPOINTS = ["instruction.md"] as const;
 
 /** Return whether *path* is a task test file. */
 export function isTestFile(path: string): boolean {
@@ -85,11 +80,13 @@ function FileList(of: Of) {
   return <TaskFilesBrowser {...of} files={list.data.files} missing={list.data.missing} />;
 }
 
-/** Custom file query key, reader, and optional retry policy bundled as one source contract. */
+/** Custom file query key, reader, retry policy, and entrypoint priority bundled as one source contract. */
 export interface TaskFileSource {
   readonly fileQueryKey: (path: string) => readonly unknown[];
   readonly readFile: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
   readonly retry?: (count: number, error: Error) => boolean;
+  readonly defaultEntrypoints?: readonly string[];
+  readonly testEntrypoints?: readonly string[];
 }
 
 /** Browse a task's listed files with an All files / Tests filter and safe text preview. */
@@ -148,9 +145,15 @@ export function TaskFilesBrowser({
   );
 }
 
-/** Choose default preview entrypoints for the active file filter. */
-function entrypointsFor(paths: readonly string[], testsOnly: boolean): string[] {
-  const candidates = testsOnly ? TEST_ENTRYPOINTS : DEFAULT_ENTRYPOINTS;
+/** Choose default preview entrypoints for the active file filter and source. */
+function entrypointsFor(
+  paths: readonly string[],
+  testsOnly: boolean,
+  fileSource?: TaskFileSource,
+): string[] {
+  const candidates = testsOnly
+    ? (fileSource?.testEntrypoints ?? TEST_ENTRYPOINTS)
+    : (fileSource?.defaultEntrypoints ?? DEFAULT_ENTRYPOINTS);
   return candidates.filter((candidate) => paths.includes(candidate));
 }
 
@@ -173,7 +176,7 @@ function Files({
   const tree = {
     paths,
     sizes: Object.fromEntries(files.map((file) => [file.path, file.size])),
-    entrypoints: entrypointsFor(paths, testsOnly),
+    entrypoints: entrypointsFor(paths, testsOnly, fileSource),
   };
   const path = selectSourcePath(tree, selected) as string;
   const entry = files.find((file) => file.path === path);

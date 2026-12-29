@@ -35,6 +35,14 @@ type FilesMode = "original" | "current" | "compare";
 
 const EVAL_FOLDER_PATTERN = /^evals\/[^/\0\\]+$/;
 const REPO_NAME_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const COMMITTED_TEST_ENTRYPOINTS = [
+  ...TEST_ENTRYPOINTS.map((path) => `task/${path}`),
+  ...TEST_ENTRYPOINTS,
+] as const;
+const COMMITTED_DEFAULT_ENTRYPOINTS = [
+  ...DEFAULT_ENTRYPOINTS.map((path) => `task/${path}`),
+  ...DEFAULT_ENTRYPOINTS,
+] as const;
 
 /** Classify whether an aligned file appears in both sides, only Git, or only original. */
 function comparePresence(
@@ -47,7 +55,7 @@ function comparePresence(
 }
 
 /** One aligned file entry comparing an original build file with a committed Git file. */
-export interface CompareFileEntry {
+interface CompareFileEntry {
   readonly key: string;
   readonly original: EvalLibraryFile | null;
   readonly current: CommittedEvalTree["files"][number] | null;
@@ -86,7 +94,7 @@ export function selectCommittedTarget(publications: readonly EvalLibraryPublicat
 }
 
 /** Align original build files (`p`) against published committed Git files (`task/p`). */
-export function alignCompareEntries(
+function alignCompareEntries(
   originalFiles: readonly EvalLibraryFile[],
   committedFiles: readonly CommittedEvalTree["files"][number][],
 ): CompareFileEntry[] {
@@ -111,7 +119,9 @@ export function alignCompareEntries(
 
 /** Pick the initial file key to open in Compare mode. */
 function defaultCompareKey(entries: readonly CompareFileEntry[], testsOnly: boolean): string | null {
-  const preferred: readonly string[] = testsOnly ? TEST_ENTRYPOINTS : [...DEFAULT_ENTRYPOINTS, "README.md"];
+  const preferred: readonly string[] = testsOnly
+    ? COMMITTED_TEST_ENTRYPOINTS
+    : [...COMMITTED_DEFAULT_ENTRYPOINTS, "README.md"];
   for (const candidate of preferred) {
     if (entries.some((entry) => entry.key === candidate)) return candidate;
   }
@@ -292,6 +302,8 @@ function CommittedView({
           fileQueryKey: (path) => repoSourcesKeys.evalFile(userId, target, tree.revision, path),
           readFile: (path, signal) => fetchCommittedEvalFile(target, tree.revision, path, signal),
           retry: shouldRetryCommittedEval,
+          defaultEntrypoints: COMMITTED_DEFAULT_ENTRYPOINTS,
+          testEntrypoints: COMMITTED_TEST_ENTRYPOINTS,
         }}
         revisionKey={tree.revision}
       />
@@ -538,6 +550,8 @@ function CompareFilePane({
   } else if (origTruncated || gitTruncated) {
     body = <p className="p-4 text-warn">Truncated at 256 KB — text comparison unavailable.</p>;
   } else if (origText === gitText) {
+    // Review note (PR 5119): both eval_tree.py and trace-to-skill task_files.py intentionally return
+    // server-scrubbed display text without redaction flags, so Compare compares those safe display texts.
     statusChip = <Chip tone="ok">Unchanged</Chip>;
     body = <p className="p-4 text-muted">Identical text (no differences).</p>;
   } else {
