@@ -46,6 +46,10 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 
 `unresolved` lists the calls the scan cannot settle: each glued literal, and a literal with a path it can read as whose first segment is an API segment but which matches no operation. The scan reads the declared type, not what each caller passes, so a type wider than its callers use leaves a path here that nothing sends, such as `/datasets/{}/leaderboard/round-gap`. A route reached only through a path built elsewhere, such as `${base}/x`, can still have no `files` entry and read as `api-read`. An `unresolved` entry fails nothing by itself. It holds the call's source text, so editing that text changes the file and `--check` then asks for a regeneration.
 
+`GET /datasets/{dataset_id}/leaderboard/snapshot` remains a `page-read` (STA-1841).
+The scan also lists the call in `unresolved` because `dataset-client.ts` appends
+the optional filter query as `snapshot${suffix}`.
+
 `GET /settings/endpoints/{endpoint_id}` includes `web/src/data/client.ts` because saving a Studio model can look up its owner endpoint after the load returns. A page with a ready Zero feed makes no endpoint GET on open.
 
 `POST /analyses/by-jobs` is a read (`routes` mark, STA-759): the web lists a jobs target's analyses with the job ids in the body, because a model row names more than a URL can carry. `web/src/data/analyses-client.ts` calls it. The browser batches concurrent job histories by viewer and query client in `analysis-history-loader.ts` (STA-1242).

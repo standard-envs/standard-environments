@@ -533,6 +533,7 @@
     {"file":"src/data/client.ts","text":"`${API_BASE_URL}/agents/openrouter/models${suffix ? `?${suffix}` : \"\"}`"},
     {"file":"src/data/client.ts","text":"`${API_BASE_URL}/judges/models${query}`"},
     {"file":"src/data/custom-benchmark-leaderboard.ts","text":"`/custom-benchmarks/${benchmarkId}/leaderboard/settings${params}`"},
+    {"file":"src/data/dataset-client.ts","text":"`/datasets/${encodeURIComponent(datasetId)}/leaderboard/snapshot${suffix}`"},
     {"file":"src/data/dataset-client.ts","text":"`/datasets/${encodeURIComponent(target.datasetId)}/leaderboard/${leaf}`"},
     {"file":"src/data/docs-client.ts","text":"`${API_BASE_URL}/docs${path}`"},
     {"file":"src/data/harness-client.ts","text":"`${API_BASE_URL}/harnesses${path}`"},
