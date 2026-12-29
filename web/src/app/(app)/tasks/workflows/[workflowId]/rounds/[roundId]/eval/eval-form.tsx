@@ -710,6 +710,9 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
             <summary className="cursor-pointer text-[12px] text-muted">Time limits</summary>
             <div className="space-y-1 py-2 text-[11.5px] text-muted">
               <p>Blank: no limit of its own. The whole eval stops at 4 hours.</p>
+              {limits.some((field) => field.name === "map_timeout_minutes") ? (
+                <p>The mapping deadline is different: blank inherits the builder and review limit, and 0 means none.</p>
+              ) : null}
               {limitHint.hint ? <p>{limitHint.hint}</p> : null}
             </div>
             <div className="grid gap-3 sm:grid-cols-2">

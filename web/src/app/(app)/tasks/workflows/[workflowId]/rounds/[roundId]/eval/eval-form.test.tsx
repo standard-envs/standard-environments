@@ -526,6 +526,7 @@ it("offers the author, the MCP names and a map timeout of zero, with the plan's 
   expect(screen.getByText("Approved plan: Changes (3), Findings by node (2), What worked (1)")).toBeVisible();
   expect(screen.getByText("Choose a refinement with runs from a single lane.")).toBeVisible();
   await userEvent.click(screen.getByText("Time limits"));
+  expect(screen.getByText(/mapping deadline is different/)).toBeVisible();
   const timeout = screen.getByLabelText("Map workflow");
   expect(timeout).toHaveAttribute("min", "0");
   await userEvent.type(screen.getByLabelText("Author name (optional)"), "Ada");
@@ -536,6 +537,22 @@ it("offers the author, the MCP names and a map timeout of zero, with the plan's 
   expect(made.sent[0]).toMatchObject({
     values: { type: "mac", author: "Ada", mcps: "notes, files", map_timeout_minutes: 0 },
   });
+});
+
+it("hides the mapping deadline on a task and keeps a form that omits the new fields", async () => {
+  const team = { ...teamDoc(), map_only: false };
+  const made = app(formDoc({ team }));
+  renderForm();
+  await screen.findByRole("button", { name: "Start eval" });
+  await userEvent.selectOptions(screen.getByLabelText("Task type"), "single");
+  await userEvent.click(screen.getByText("Time limits"));
+  expect(screen.queryByLabelText("Map workflow")).toBeNull();
+  expect(screen.queryByText(/Approved plan:/)).toBeNull();
+  await chooseJudge();
+  await userEvent.click(await startButton());
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).not.toHaveProperty("map_only");
+  expect(Object.keys(made.sent[0].values as object)).not.toContain("map_timeout_minutes");
 });
 
 it("leaves the rubric off, with why, when the plan has no numbered list", async () => {
