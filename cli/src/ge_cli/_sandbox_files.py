@@ -74,8 +74,10 @@ def _api_url(login: _push.Login, url: str) -> str | None:
     """*url* joined to the API base when it stays on that origin, else None."""
     if not url.startswith("/") or url.startswith("//") or url.startswith("/\\"):
         return None
-    base = httpx.URL(login.url.rstrip("/"))
-    joined = base.join(url)
+    # `URL.join` replaces a base path that has no trailing slash, which drops the
+    # `/api/ge` bridge every other call keeps by concatenating.
+    base = httpx.URL(login.url if login.url.endswith("/") else login.url + "/")
+    joined = base.join(url.lstrip("/"))
     same = (joined.scheme, joined.host, joined.port) == (
         base.scheme,
         base.host,

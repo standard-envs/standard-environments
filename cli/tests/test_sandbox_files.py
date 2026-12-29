@@ -76,6 +76,7 @@ class _Server:
             return httpx.Response(200, content=_chunks(self.files[name]))
         assert request.headers["Authorization"] == "Bearer key"
         if path.endswith("/files/download"):
+            assert path.startswith("/api/ge/sandboxes/")
             name = request.url.params["name"]
             self.authed.append(name)
             if self.refusal_on_download:
