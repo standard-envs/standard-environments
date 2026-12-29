@@ -2315,7 +2315,7 @@ const evalFormSchema = z.object({
     actions: z.array(
       z.object({
         id: z.string(),
-        input: z.array(z.object({ name: z.string(), choices: z.array(z.string()).nullable() })).optional(),
+        input: z.array(z.object({ name: z.string(), choices: z.array(z.string()).nullable() })),
       }),
     ),
   }),

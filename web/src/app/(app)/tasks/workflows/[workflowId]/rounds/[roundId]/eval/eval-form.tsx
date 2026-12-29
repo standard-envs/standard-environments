@@ -122,6 +122,8 @@ function store(slot: string, kept: Kept): Kept {
   return kept;
 }
 
+// Review note: a form kept before builds had their own id gets one here, which `change` stores when Build eval
+// is picked. A build can't be pressed before that, so a second press sends the same id.
 /** What the tab kept of this form, or a form nobody has touched. */
 function restore(slot: string): Kept {
   try {
@@ -313,6 +315,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
       // The next start is another eval, so the id this press sent is renewed, and only that one:
       // what was typed since stays, as does the id of a form opened again and started over.
       const id = crypto.randomUUID();
+      /** *was* with a new id in place of the one this press sent. */
       const renewed = (was: Kept) => {
         if (was.buildId === sent.id) return { ...was, buildId: id };
         return was.id === sent.id ? { ...was, id } : was;
@@ -344,7 +347,8 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   /** The build a team can have instead of a map, when the service offers both. */
   const build = team && offer("map_workflow") ? offer("build_eval") : undefined;
   const building = Boolean(build) && kept.builds;
-  // A service that offers no build only maps, and a build is never taken from what it leaves out.
+  // Review note: a service that offers no build only maps, and a build is never taken from what it leaves out.
+  // `team.map_only` says nothing more: every service version has sent true.
   const maps = Boolean(team) && !building;
   const visible = form.fields.filter(
     (field) =>
@@ -358,7 +362,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
   const rubric = form.rubric.available && (kept.rubric ?? form.rubric.default);
 
   /** What a build takes for a role, or undefined when no build is picked. */
-  const taken = (name: string) => (building ? build?.input?.find((each) => each.name === name) : undefined);
+  const taken = (name: string) => (building ? build?.input.find((each) => each.name === name) : undefined);
   /** Where a role's pick is kept: apart for a build that limits its CLIs, so a map's pick is there again. */
   const place = (name: string) => (taken(name)?.choices ? `build ${name}` : name);
   /** The roles this eval runs, each with the CLIs it may use. */

@@ -663,6 +663,14 @@ it.each([["only start", ["start"]], ["no map", ["start", "build_eval"]]])("only 
   expect(made.sent[0].map_only).toBe(true);
 });
 
+it("offers no build from a form that leaves out which roles it takes", async () => {
+  const doc = buildDoc();
+  delete (doc.form.actions.at(-1) as { input?: object[] }).input;
+  app(doc);
+  renderForm();
+  expect(await screen.findByText("Could not load this form.")).toBeVisible();
+});
+
 it("sends a build under its own id, which a map without an answer does not take", async () => {
   const made = await openTeam();
   made.answers = [{ status: 503, body: {} }];
