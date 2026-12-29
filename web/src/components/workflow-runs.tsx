@@ -245,12 +245,15 @@ export function EndRun({
   name,
   onEnded,
   disabled = false,
+  label = "End run",
 }: {
   workflowId: string;
   lane: string;
   name: string;
   onEnded?: () => void;
   disabled?: boolean;
+  /** Words on the button; "End run" closes an open run, "Send end report" reports one that ended. */
+  label?: string;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -282,7 +285,7 @@ export function EndRun({
           if (!disabled) setConfirming(true);
         }}
       >
-        End run
+        {label}
       </button>
     );
   }
@@ -303,7 +306,7 @@ export function EndRun({
         Cancel
       </button>
       <button type="button" className="button-danger" disabled={busy || disabled} onClick={() => void confirm()}>
-        End run
+        {label}
       </button>
       {failed ? <span role="alert" className="text-[11px] text-err">Could not end this run.</span> : null}
     </span>

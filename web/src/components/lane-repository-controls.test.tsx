@@ -501,6 +501,24 @@ it("keeps direct LoopSettingsCard refused during reverse partial recovery (setti
   expect(within(restored).getByText("acme/alpha · skills")).toBeInTheDocument();
 });
 
+it("says a workflow link covers no lane, and only on the workflow control", () => {
+  const client = createQueryClient();
+  const Wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const note = "Each lane needs its own repository link. A workflow link does not cover a lane.";
+  const view = render(
+    <div>
+      <div data-testid="workflow"><WorkflowRepository workflowId={WORKFLOW} userId={OWNER} repository={WF_LINK} owned /></div>
+      <div data-testid="lane"><WorkflowRepository workflowId={WORKFLOW} userId={OWNER} lane="alpha" repository={ALPHA_OWN_LINK} owned /></div>
+    </div>,
+    { wrapper: Wrapper },
+  );
+  expect(within(screen.getByTestId("workflow")).getByText(note)).toBeInTheDocument();
+  expect(within(screen.getByTestId("lane")).queryByText(note)).not.toBeInTheDocument();
+  view.unmount();
+});
+
 it("keeps standalone WorkflowRepository refused across multiple remounts, repeated 503s, and simultaneous mounts until real folder 200", async () => {
   const user = userEvent.setup();
   let folderStatus = 503;

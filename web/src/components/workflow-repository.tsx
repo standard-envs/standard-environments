@@ -512,6 +512,11 @@ function WorkflowRepositoryScope({
           </button>
         ) : null}
       </div>
+      {lane === undefined ? (
+        <p className="text-[11px] text-muted">
+          Each lane needs its own repository link. A workflow link does not cover a lane.
+        </p>
+      ) : null}
       {error ? <SettingFailure field="Target" text={error} /> : null}
       {picking ? (
         <RepositoryPicker

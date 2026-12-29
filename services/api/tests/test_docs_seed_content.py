@@ -2258,6 +2258,7 @@ def test_tasks_and_plugins_guides_use_plain_language_and_match_current_rules():
         "PR status unconfirmed",
         "Not published",
         "End report missing",
+        "Send end report",
         "No refinement records yet.",
     ):
         assert phrase in status, phrase

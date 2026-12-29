@@ -7,7 +7,7 @@
       "name": "target",
       "type": "label",
       "label": "Target",
-      "help": "What each round refines. A round works in the linked repository and opens nothing until its plan is approved (or at once, with Stop at = pull request). With no linked repository, runs wait.",
+      "help": "What each round refines. A round works in the linked repository and opens nothing until its plan is approved (or at once, with Stop at = pull request). With no linked repository, runs wait. Each lane needs its own repository link. A workflow link does not cover a lane.",
       "placeholder": null,
       "choices": null,
       "value": "not set",

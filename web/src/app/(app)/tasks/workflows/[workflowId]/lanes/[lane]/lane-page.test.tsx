@@ -503,6 +503,41 @@ it("shows waiting reason, next-to-refine, unsent notice only on ended runs, and 
   expect(within(live).queryByText(/End report missing/)).not.toBeInTheDocument();
 });
 
+it.each([
+  { access: "owner", owner: USER, offered: true },
+  { access: "shared reader", owner: "someone-else", offered: false },
+])("offers Send end report to the $access on an ended run the service has no record of", async ({ owner, offered }) => {
+  const end = vi.spyOn(runsApi, "endWorkflowRun").mockResolvedValue({ run_id: "r-2", ended_at: ago(120) });
+  service(doc({ runs: [record("nightly")] }));
+  const { client } = setup({ setUp: true, owner, runs: [makeLaneRun("r-1", "nightly"), makeLaneRun("r-2", "unsent")] });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+
+  const unsent = await screen.findByRole("listitem", { name: "unsent" });
+  expect(await within(unsent).findByText("End report missing")).toBeInTheDocument();
+  const ask = within(unsent).queryByRole("button", { name: "Send end report" });
+  if (!offered) {
+    expect(ask).not.toBeInTheDocument();
+    return;
+  }
+  await userEvent.click(ask as HTMLElement);
+  await userEvent.click(within(unsent).getByRole("button", { name: "Send end report" }));
+  await waitFor(() => expect(end).toHaveBeenCalledWith(WF, "control-plane", "unsent"));
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: refinementKeys.workflow(USER, WF) });
+});
+
+it("keeps Send end report off while the lane is being deleted", async () => {
+  const made = service(doc());
+  made.deleteReply = new Promise(() => {}) as unknown as Answer;
+  setup({ setUp: true, runs: [makeLaneRun("r-2", "unsent")] });
+  const unsent = await screen.findByRole("listitem", { name: "unsent" });
+  const send = await within(unsent).findByRole("button", { name: "Send end report" });
+  expect(send).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Actions for lane control-plane" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Delete\u2026" }));
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(send).toBeDisabled());
+});
+
 it("sends refine and mark actions and offers plan links and build retries on level 3", async () => {
   const made = service(doc({
     runs: [

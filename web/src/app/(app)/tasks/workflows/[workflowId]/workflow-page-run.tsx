@@ -1,3 +1,6 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
@@ -6,7 +9,7 @@ import { LANE_CHIPS } from "@/components/workflow-lane-controls";
 import { counted } from "@/components/workflow-refinement";
 import { reasonText, RoundChip, WorkflowRound } from "@/components/workflow-round";
 import { EndRun } from "@/components/workflow-runs";
-import type { RefinementOutcomes, RefinementRound, RefinementRun, WorkflowRecords } from "@/data/refinement-client";
+import { refinementKeys, type RefinementOutcomes, type RefinementRound, type RefinementRun, type WorkflowRecords } from "@/data/refinement-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import { formatWorkflowGatewayCost, formatWorkflowRunCostParts } from "@/lib/retained-metrics";
 import { formatRelative, formatViewerDate, formatViewerTimestamp } from "@/lib/utils";
@@ -49,6 +52,7 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
   const earlier = rounds
     .filter((round) => round !== newest)
     .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  const client = useQueryClient();
   const costs = formatWorkflowRunCostParts(run);
   if (formatWorkflowGatewayCost(run.gateway_cost) !== null) costs[0] = `gateway ${costs[0]}`;
   /** The owner's button on one round, where the round's record offers it. */
@@ -100,7 +104,21 @@ export function WorkflowPageRun({ run, records, owned, userId, linked, disabled 
           {costs.map((part) => ` · ${part}`).join("")}
         </p>
       </details>
-      {unsent ? <p className="text-[11px] text-muted">End report missing</p> : null}
+      {unsent ? (
+        <p className="flex flex-wrap items-center gap-2 text-[11px] text-muted">
+          End report missing
+          {owned ? (
+            <EndRun
+              workflowId={run.workflow_id}
+              lane={run.lane}
+              name={run.name}
+              label="Send end report"
+              disabled={disabled}
+              onEnded={() => void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, run.workflow_id) })}
+            />
+          ) : null}
+        </p>
+      ) : null}
       {record?.waiting ? <p className="text-[11px] text-muted"><CreditRefusalText text={reasonText(record.waiting, linked)} /></p> : null}
       {record?.board ? <p className="text-[11px] text-err">{record.board}</p> : null}
       {record?.outcomes ? <Grades outcomes={record.outcomes} /> : null}
