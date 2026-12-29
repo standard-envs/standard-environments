@@ -1,11 +1,13 @@
 name: Deploy landing
 
-# The apex's site (landing/: the landing page and blog, built by Astro into dist/ for the
-# ge-coming-soon Worker) ships on every merge that touches it; the VM release chain never carries it.
+# Deploy the apex's Astro build when the site or shared public-docs inputs for llms.txt change.
 on:
   push:
     branches: [main]
-    paths: ["landing/**"]
+    paths:
+      - "landing/**"
+      - &docs_public_source "services/api/src/ge_api/docs_public.json"
+      - &public_docs_source "web/src/lib/public-docs.ts"
   workflow_dispatch:
 
 permissions:
@@ -26,21 +28,33 @@ jobs:
     env:
       WRANGLER_SEND_METRICS: "false"
     steps:
-      - name: Step aside when main already has a newer landing/
+      - name: Step aside when main already has newer landing inputs
         id: newest
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
+          DOCS_PUBLIC_SOURCE: *docs_public_source
+          PUBLIC_DOCS_SOURCE: *public_docs_source
         run: |
           set -euo pipefail
-          # Runs in one group can start out of order; the newer landing/ has its own run.
-          landing() {
-            gh api "repos/${GITHUB_REPOSITORY}/git/trees/$1" --jq '.tree[] | select(.path == "landing") | .sha'
+          # Runs can start out of order. A change to these inputs starts its own run.
+          landing_inputs() {
+            gh api graphql -f owner="$GITHUB_REPOSITORY_OWNER" -f name="${GITHUB_REPOSITORY#*/}" \
+              -f site="$1:landing" -f docs_public="$1:$DOCS_PUBLIC_SOURCE" -f public_docs="$1:$PUBLIC_DOCS_SOURCE" \
+              -f query='query($owner: String!, $name: String!, $site: String!, $docs_public: String!, $public_docs: String!) {
+                repository(owner: $owner, name: $name) {
+                  site: object(expression: $site) { oid }
+                  docs_public: object(expression: $docs_public) { oid }
+                  public_docs: object(expression: $public_docs) { oid }
+                }
+              }' --jq '.data.repository | [.site.oid, .docs_public.oid, .public_docs.oid]'
           }
-          if [ "$(landing main)" = "$(landing "${GITHUB_SHA}")" ]; then
+          latest=$(landing_inputs main)
+          current=$(landing_inputs "$GITHUB_SHA")
+          if [ "$latest" = "$current" ]; then
             echo "deploy=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::main has a newer landing/; its own run deploys it"
+            echo "::notice::main has newer landing inputs. Its own run deploys them."
             echo "deploy=false" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.newest.outputs.deploy == 'true'

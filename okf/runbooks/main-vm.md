@@ -408,7 +408,8 @@ re-mints every client.
   the VM, beside the Zero pilot's `zero-dev.standardenvs.com`; any other hostname gets 404.
   The main domain is not a tunnel route: it is the public-site Worker `se-landing`
   (`landing/`, which replaced `ge-coming-soon` on 2026-11-04), which `deploy-landing.yml` checks,
-  builds with Astro into `landing/dist/` and deploys on every owner merge touching `landing/**`
+  builds with Astro into `landing/dist/` and deploys on every owner merge touching `landing/**`,
+  `services/api/src/ge_api/docs_public.json`, or `web/src/lib/public-docs.ts`
   (by hand from `landing/`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm build`,
   then `corepack pnpm exec wrangler deploy`), and which claims `standardenvs.com` as its
   custom domain. It serves the landing page (the 6-card feature showcase, bespoke environments
@@ -419,8 +420,8 @@ re-mints every client.
   The CLI reference at `/docs/cli/` is a static public page. Its header omits Developer sign in.
   `/robots.txt` lets
   every crawler read every page and names `/sitemap.xml`, a copy of the sitemap index the build writes; the index
-  lists `sitemap-0.xml`, which leaves out blog drafts. `/llms.txt` is `landing/public/llms.txt`, a hand-written description of
-  the product and its features for agents, copied into the build as written (ADR-0033). All three are static files, so the Worker does not run for them. The homepage emits `Organization` and `WebSite` JSON-LD, published articles and lab notes emit `BlogPosting` JSON-LD, and drafts and `/404` omit JSON-LD (`landing/src/lib/json-ld.ts`). `landing/public/_headers` serves every file under `/_astro/` (each named with a content hash) with `Cache-Control: public, max-age=31536000, immutable`; pages keep their own headers, and a missing `/_astro/` path's 404 page carries the header too. The Worker's script answers `GET` and `HEAD` on `/404`, `/404/`, and `/404.html` with HTTP 404 using the built 404 page (stripping conditional headers), and answers
+  lists `sitemap-0.xml`, which leaves out blog drafts. `/llms.txt` is generated at build time by `landing/src/pages/llms.txt.ts`
+  from `services/api/src/ge_api/docs_public.json` with a short summary, billing, and the optional live benchmark count (ADR-0113). All three are static files, so the Worker does not run for them. The homepage emits `Organization` and `WebSite` JSON-LD, published articles and lab notes emit `BlogPosting` JSON-LD, and drafts and `/404` omit JSON-LD (`landing/src/lib/json-ld.ts`). `landing/public/_headers` serves every file under `/_astro/` (each named with a content hash) with `Cache-Control: public, max-age=31536000, immutable`; pages keep their own headers, and a missing `/_astro/` path's 404 page carries the header too. The Worker's script answers `GET` and `HEAD` on `/404`, `/404/`, and `/404.html` with HTTP 404 using the built 404 page (stripping conditional headers), and answers
   `POST /api/contact`, which verifies Turnstile and sends one email over SMTP through the
   `dave@standardenvs.com` Google mailbox, whose alias `info@` is the sender and inbox
   (an alias cannot sign in; `landing/worker/smtp.ts`), storing nothing, and

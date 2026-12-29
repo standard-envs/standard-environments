@@ -5,13 +5,14 @@ description: "The public site serves /llms.txt as a committed, hand-written file
 resource: "landing/public/llms.txt"
 tags: [adr, landing, llms-txt, docs]
 timestamp: "2026-12-11"
-status: stable
+status: deprecated
 sources:
-  - "landing/public/llms.txt"
+  - "landing/src/pages/llms.txt.ts"
   - "landing/wrangler.jsonc"
   - "landing/tests/landing-build.test.mjs"
   - "CLAUDE.md"
 related:
+  - "okf/adrs/adr-0113-generated-short-llms-txt.md"
   - "okf/runbooks/main-vm.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-565"
@@ -23,7 +24,8 @@ links:
 
 ## Status
 
-Accepted for [STA-565](https://linear.app/standard-environments/issue/STA-565) on 2026-12-11,
+Superseded on 2026-12-29 by [ADR-0113](adr-0113-generated-short-llms-txt.md) ([STA-1811](https://linear.app/standard-environments/issue/STA-1811)).
+Originally accepted for [STA-565](https://linear.app/standard-environments/issue/STA-565) on 2026-12-11,
 taking the six recommendations in its plan document.
 
 ## Context
