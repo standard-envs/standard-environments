@@ -57,6 +57,19 @@ def test_task_key_rows_gates_signed_in_and_private_keys_by_visibility() -> None:
     ) in held_sql
 
 
+def test_every_benchmark_visible_task_carries_the_signed_in_key() -> None:
+    """Visibility alone grants it: `openMemberRows` in `services/zero/src/queries.ts`
+    counts these tasks with no key check, so a condition added here must end that."""
+    assert SIGNED_IN_KEY == "audience:signed_in"
+    rows_sql = " ".join(task_key_sql()[0].split())
+    audience_sql, held_sql = rows_sql.split("AS signed_in) audience", 1)
+    signed_in = audience_sql.split("CROSS JOIN LATERAL (SELECT ", 1)[1]
+    assert signed_in.startswith(
+        f"t.visibility = '{TaskVisibility.BENCHMARK.value}' OR "
+    )
+    assert f"UNION SELECT '{SIGNED_IN_KEY}' WHERE audience.signed_in UNION " in held_sql
+
+
 @pytest.mark.parametrize("statements", [task_key_sql(), task_run_key_sql()])
 def test_a_shared_organizations_private_task_carries_its_members_key(
     statements: tuple[str, ...],

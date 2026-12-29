@@ -3,7 +3,7 @@ import test from 'node:test';
 import {mustGetQuery, type AST} from '@rocicorp/zero';
 import {handleQueryRequest} from '@rocicorp/zero/server';
 import {Database, QueryDelegate} from '@rocicorp/zero/zqlite';
-import {queries} from '../src/queries.ts';
+import {KEYED_QUERIES, queries} from '../src/queries.ts';
 import {schema, type SyncContext} from '../src/schema.ts';
 
 /** A log context that drops SQLite query logs. */
@@ -12,7 +12,6 @@ const silent: any = new Proxy(function () {}, {get: (_target, name) => (name ===
 const DATASET = '58000000-0000-4000-8000-000000000008';
 const OPEN = '00000000-0000-4000-8000-000000000011';
 const PRIVATE = '00000000-0000-4000-8000-000000000012';
-const CLOSED = '00000000-0000-4000-8000-000000000013';
 
 type MockRow = Record<string, unknown>;
 
@@ -52,21 +51,34 @@ function counted(row: MockRow, where: AST['where'], tables: Record<string, MockR
   }
 }
 
-test('a private member and a member whose key the viewer lacks are both left out of the count', async () => {
-  const keys = ['audience:signed_in'];
+test('a private member is left out of the count, and so is every member for a viewer without its key', async () => {
   const tables = {task_keys: [
     {task_id: OPEN, key: 'audience:signed_in'},
-    {task_id: PRIVATE, key: 'audience:signed_in'},
-    {task_id: CLOSED, key: 'user:facet-hidden'},
+    {task_id: PRIVATE, key: 'user:dev-contributor'},
   ]};
   const member = (taskId: string, visibility: string): MockRow => ({dataset_id: DATASET, task_id: taskId, visibility});
   for (const field of ['domain', 'category'] as const) {
-    const ast = await facetAST(field, {userId: 'dev-contributor', keys});
+    const ast = await facetAST(field, {userId: 'dev-contributor', keys: ['audience:signed_in', 'user:dev-contributor']});
     assert.deepEqual(ast.groupBy, [field]);
     assert.equal(ast.aggregate?.fn, 'count');
     assert.equal(counted(member(OPEN, 'benchmark'), ast.where, tables), true);
     assert.equal(counted(member(PRIVATE, 'private'), ast.where, tables), false);
-    assert.equal(counted(member(CLOSED, 'benchmark'), ast.where, tables), false);
+    const outside = await facetAST(field, {userId: 'outsider', keys: ['audience:public', 'user:outsider']});
+    assert.equal(counted(member(OPEN, 'benchmark'), outside.where, tables), false);
+  }
+});
+
+/** The tables an AST's `where` checks with EXISTS. */
+function probed(where: AST['where']): string[] {
+  if (!where) return [];
+  if (where.type === 'and' || where.type === 'or') return where.conditions.flatMap(probed);
+  return where.type === 'correlatedSubquery' ? [where.related.subquery.table] : [];
+}
+
+test('taskFacets checks task keys only for a viewer without the signed-in key', async () => {
+  for (const field of ['domain', 'category'] as const) {
+    assert.deepEqual(probed((await facetAST(field, {userId: 'dev-contributor', keys: ['audience:public', 'audience:signed_in']})).where), []);
+    assert.deepEqual(probed((await facetAST(field, {userId: 'dev-contributor', keys: ['audience:public', 'user:dev-contributor']})).where), ['task_keys']);
   }
 });
 
@@ -111,7 +123,7 @@ function replica(): QueryDelegate {
   add(92, 'Finance & Accounting', 'Planning');
   add(65, 'Health', null);
   add(2, 'Law & Public Policy', 'Analysis & Reasoning', 'private', 'user:dev-contributor');
-  add(3, 'Law & Public Policy', 'Analysis & Reasoning', 'benchmark', 'user:other');
+  add(3, 'Law & Public Policy', 'Analysis & Reasoning', 'private', 'user:other');
   return new QueryDelegate(silent, db, schema);
 }
 
@@ -145,6 +157,31 @@ test('taskFacets narrows each filter option count by the other filter on an in-m
     narrowedDomains.map(g => [g.domain, g.count]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
     [['Finance & Accounting', 4], ['Law & Public Policy', 69]],
   );
+});
+
+test('the open and keyed counts split the whole count, for every viewer and filter', async () => {
+  const delegate = replica();
+  const law = {domain: 'Law & Public Policy'}, analysis = {category: 'Analysis & Reasoning'};
+  const own = ['audience:signed_in', 'user:dev-contributor'];
+  // The replica holds 240 benchmark members, 2 of the viewer's own private ones (241, 242) and 3 of another account's (243-245).
+  const cases: [string[], Record<string, string>, number, number][] = [
+    [own, {}, 240, 2], [own, law, 79, 2], [own, analysis, 73, 2], [own, {...law, ...analysis}, 69, 2],
+    [own, {q: 'TASK 24'}, 4, 2], [own, {q: 'task 24', ...analysis}, 1, 2], [own, {domain: 'Health'}, 65, 0],
+    [['audience:signed_in'], {}, 240, 0], [['audience:signed_in', 'user:other'], law, 79, 3],
+    [['user:other'], {}, 0, 3], [['user:nobody'], {}, 0, 0],
+  ];
+  for (const [keys, filters, open, keyed] of cases) {
+    /** The count of one part, or of every member when *part* is omitted. */
+    const count = (part?: 'open' | 'keyed') => delegate.run(mustGetQuery(queries, 'canonicalBenchmarks.taskCount')
+      .fn({args: {datasetId: DATASET, ...filters, ...(part ? {part} : {})} as any, ctx: {userId: 'dev-contributor', keys}}) as any);
+    assert.deepEqual([await count('open'), await count('keyed'), await count()], [open, keyed, open + keyed], JSON.stringify([keys, filters]));
+  }
+});
+
+test('only the count takes a part', () => {
+  assert.equal(KEYED_QUERIES['canonicalBenchmarks.taskCount'].safeParse({datasetId: DATASET, part: 'open'}).success, true);
+  assert.equal(KEYED_QUERIES['canonicalBenchmarks.taskCount'].safeParse({datasetId: DATASET, part: 'private'}).success, false);
+  assert.equal(KEYED_QUERIES['canonicalBenchmarks.tasks'].safeParse({datasetId: DATASET, part: 'open'}).success, false);
 });
 
 /** Members whose `searchText` holds what the database trigger stores: `catalog_search.search_tokens`' lowercase of name and title. */
