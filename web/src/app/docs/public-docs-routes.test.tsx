@@ -52,7 +52,7 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     expect(html).not.toContain("Analytics choices");
 
     const enabledHtml = renderToStaticMarkup(
-      <AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST123" }}>
+      <AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST123", posthogKey: null }}>
         {PublicDocsLayout({ children: "Body" })}
       </AnalyticsConsentProvider>,
     );
