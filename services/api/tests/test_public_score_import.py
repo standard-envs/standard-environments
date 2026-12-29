@@ -188,6 +188,15 @@ def test_parse_valid_task_and_benchmark_records_copy_plain_dict() -> None:
     assert not isinstance(rounded_rec, str)
     assert rounded_rec.mean_score == (0.4 + 0.8) / 2
 
+    emoji_rec = parse_public_score_line(
+        4,
+        json.dumps(_task_payload(task_name="task-ok")).replace(
+            '"task-ok"', r'"task-\ud83d\ude00"'
+        ),
+    )
+    assert not isinstance(emoji_rec, str)
+    assert emoji_rec.task_name == "task-😀"
+
 
 @pytest.mark.parametrize(
     ("raw", "match"),
@@ -195,6 +204,19 @@ def test_parse_valid_task_and_benchmark_records_copy_plain_dict() -> None:
         ("{bad json", "not JSON"),
         ("[]", "JSON object"),
         (json.dumps(_task_payload(task_name="a\x00b")), "NUL"),
+        (
+            '{"schema_version":1,"benchmark":"b","task_name":"t","source_adapter":"a",'
+            '"source_url":"https://example.org/x","source_revision":"r",'
+            r'"score_unit":"pass_rate","per_model_scores":{"m\ud800":1.0}}',
+            "surrogate",
+        ),
+        (
+            '{"schema_version":1,"benchmark":"b",'
+            r'"task_name":"t\udfff","source_adapter":"a",'
+            '"source_url":"https://example.org/x","source_revision":"r",'
+            '"score_unit":"pass_rate","per_model_scores":{"m":1.0}}',
+            "surrogate",
+        ),
         (
             '{"schema_version":1,"benchmark":"b","task_name":"t","source_adapter":"a",'
             '"source_url":"https://example.org/x","source_revision":"r",'

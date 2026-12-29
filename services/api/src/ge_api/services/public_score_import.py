@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -34,6 +35,7 @@ from ge_api.services.public_score_adapters import (
 # 500 rows (19 cols = 9500 binds) keeps total input size unbounded without crashing.
 CHUNK_RECORDS = 500
 _SCHEMA_VERSION = 1
+_INVALID_JSONB_TEXT = re.compile(r"[\x00\ud800-\udfff]")
 
 _TASK_PK = (
     "task_id",
@@ -288,14 +290,16 @@ def _refuse_constant(name: str) -> Any:
     raise ValueError(f"{name} is not a JSON number")
 
 
-def _holds_nul(value: Any) -> bool:
-    """Report whether any decoded key or string contains a NUL character."""
+def _holds_invalid_text(value: Any) -> bool:
+    """Report whether any key or string holds a NUL or unpaired surrogate."""
     if isinstance(value, str):
-        return "\x00" in value
+        return _INVALID_JSONB_TEXT.search(value) is not None
     if isinstance(value, dict):
-        return any(_holds_nul(k) or _holds_nul(v) for k, v in value.items())
+        return any(
+            _holds_invalid_text(k) or _holds_invalid_text(v) for k, v in value.items()
+        )
     if isinstance(value, list):
-        return any(_holds_nul(v) for v in value)
+        return any(_holds_invalid_text(v) for v in value)
     return False
 
 
@@ -356,8 +360,11 @@ def parse_public_score_line(line_no: int, raw: str) -> ParsedPublicScoreRecord |
         return f"line {line_no}: not JSON JSONB can store ({str(exc)[:120]})"
     if not isinstance(data, dict):
         return f"line {line_no}: expected a JSON object"
-    if _holds_nul(data):
-        return f"line {line_no}: holds a NUL character, which JSONB cannot store"
+    if _holds_invalid_text(data):
+        return (
+            f"line {line_no}: holds a NUL or unpaired surrogate character, "
+            "which JSONB cannot store"
+        )
     try:
         version = data.get("schema_version")
         if type(version) is not int or version != _SCHEMA_VERSION:

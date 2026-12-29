@@ -111,7 +111,8 @@ validates `schema_version: 1` JSONL rows, resolves canonical identities, and
 upserts into `task_public_score_snapshots` or `benchmark_public_score_snapshots`.
 Task rows carry `task_name` and no `split_name`; benchmark rows carry `split_name`
 (`""` for total) and no `task_name`. Validation rejects non-finite numbers, NUL
-bytes, booleans or strings in numeric fields, invalid URLs, partial runtime
+or unpaired surrogate characters, booleans or strings in numeric fields, invalid
+URLs, partial runtime
 fields, mismatched summary statistics (exact count, model names, and extrema;
 mean and median within `1e-12`), and duplicate input or resolved keys.
 The importer copies `per_model_scores` to a plain `dict` before JSONB binding.
