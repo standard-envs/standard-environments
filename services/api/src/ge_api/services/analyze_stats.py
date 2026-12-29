@@ -68,6 +68,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
 )
 from ge_api.services import analyze_queries as q
+from ge_api.services import dataset_groups
 from ge_api.services.agent_receipts import replaced_attempts
 from ge_api.services.analyze_cells import (
     BoardInputs,
@@ -2144,10 +2145,9 @@ async def _dataset_groups(
         AUTOMATIC_GROUP_KEY,
         _members,
         automatic_group_row,
-        lock_dataset_groups,
     )
 
-    await lock_dataset_groups(session, dataset_id)
+    await dataset_groups.lock_dataset_groups(session, dataset_id)
     rows = list(
         await session.scalars(
             sa.select(LeaderboardGroup)
@@ -2553,6 +2553,7 @@ async def mark_dataset_boards(
 ) -> None:
     """A group save or a publish changed what a dataset's groups compare: mark their
     boards stale by definition and ask for the rebuild once the save commits."""
+    await dataset_groups.lock_dataset_groups(session, dataset_id)
     await _lock_dataset(session, dataset_id)
     # A publish can change a model setup's members; a Standard group save cannot.
     if group_ids is None:

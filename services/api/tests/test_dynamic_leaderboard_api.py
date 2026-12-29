@@ -728,3 +728,31 @@ async def test_keep_page_recomputes_workflows_after_row_enrichment(
     assert stored.page["workflows"]["counts"]["team"] == 1
     assert stored.page["workflows"]["roles"] == ["orchestrator"]
     assert stored.page["workflows"]["steps"] == ["plan"]
+
+
+@pytest.mark.asyncio
+async def test_mark_dataset_boards_locks_groups_before_the_dataset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A group save and a publish take the two dataset locks in the same order."""
+    from ge_api.services import analyze_stats
+
+    order: list[str] = []
+
+    async def lock_groups(*_args: object, **_kwargs: object) -> None:
+        order.append("groups")
+
+    async def lock_dataset(*_args: object, **_kwargs: object) -> None:
+        order.append("dataset")
+
+    class _Session:
+        async def get(self, *_args: object, **_kwargs: object) -> None:
+            return None
+
+        async def execute(self, *_args: object, **_kwargs: object) -> None:
+            return None
+
+    monkeypatch.setattr(dataset_groups, "lock_dataset_groups", lock_groups)
+    monkeypatch.setattr(analyze_stats, "_lock_dataset", lock_dataset)
+    await analyze_stats.mark_dataset_boards(cast(Any, _Session()), uuid4(), set())
+    assert order == ["groups", "dataset"]
