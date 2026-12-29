@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.base import uuid_array
 from ge_api.db.plan_mode import plan_as
 from ge_api.db.tables import JobSubmission, RunGroup, RunGroupAttemptExecution, Trial
-from ge_api.schemas import RunGroupRead
+from ge_api.schemas import RunGroupRead, RunGroupTargetRead
 from ge_api.services.benchmark_access import (
     _shared_job_ids,
     open_group,
@@ -729,6 +729,16 @@ async def shared_analysis_grants(
     return open_ids, shared_groups, shared_jobs
 
 
+def targets_without_trial_lineups(read: RunGroupRead) -> list[RunGroupTargetRead]:
+    """Keep target metadata and frozen lineups, withholding rosters read from trials."""
+    return [
+        target.model_copy(update={"lineup_digest": None, "seat_summary": []})
+        if index in read._trial_lineup_targets
+        else target
+        for index, target in enumerate(read.targets)
+    ]
+
+
 def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
     """Remove every trial-derived value, including execution state
     and group progress.
@@ -771,6 +781,7 @@ def withhold_trial_derived_data(read: RunGroupRead) -> RunGroupRead:
     return read.model_copy(
         update={
             "trial_data_visible": False,
+            "targets": targets_without_trial_lineups(read),
             "root_error": None,
             "root_error_trial_id": None,
             "root_error_task_id": None,

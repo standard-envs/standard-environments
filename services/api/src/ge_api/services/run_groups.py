@@ -59,6 +59,7 @@ from ge_api.db.tables import (
     TaskEnvironmentImage,
     Trial,
     TrialReward,
+    TrialTeamMember,
     UserCredential,
 )
 from ge_api.schemas import (
@@ -98,8 +99,13 @@ from ge_api.services.custom_benchmarks import (
     CustomBenchmarkNotFound,
     load_launchable,
 )
-from ge_api.services.evaluation_config import reasoning_effort_kwarg
-from ge_api.services.evaluation_config_lineage import self_hosted_setup
+from ge_api.services.evaluation_config import reasoning_effort_kwarg, team_lineup
+from ge_api.services.evaluation_config_lineage import (
+    MEMBER_FACTS,
+    member_seat_config_map,
+    package_launch,
+    self_hosted_setup,
+)
 from ge_api.services.group_trial_outcomes import (
     net_of_reruns,
     regraded_no_answers,
@@ -2397,6 +2403,83 @@ def _skill_overlays_query(
     )
 
 
+async def _package_target_rosters(
+    session: AsyncSession, targets: set[tuple[UUID, int]]
+) -> dict[tuple[UUID, int], tuple[str, list[RunGroupSeatRead]]]:
+    """Read agreed package lineups from the group's retained completed executions."""
+    if not targets:
+        return {}
+    slot = RunGroupAttemptSlot
+    rows = await session.execute(
+        sa.select(
+            slot.group_id,
+            slot.target_ordinal,
+            Trial.trial_id,
+            *MEMBER_FACTS,
+            TrialTeamMember.role,
+            TrialTeamMember.labels,
+        )
+        .select_from(slot)
+        .join(
+            RunGroupAttemptExecution, RunGroupAttemptExecution.slot_id == slot.slot_id
+        )
+        .join(Trial, Trial.job_id == RunGroupAttemptExecution.job_id)
+        .outerjoin(TrialTeamMember, TrialTeamMember.trial_id == Trial.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(
+            sa.tuple_(slot.group_id, slot.target_ordinal).in_(targets),
+            Trial.finished_at.is_not(None),
+            sa.func.jsonb_typeof(JobSubmission.harbor_job_config[START_SH_KEY])
+            == "object",
+        )
+        .order_by(slot.group_id, slot.target_ordinal, Trial.trial_id)
+    )
+    by_trial: dict[tuple[UUID, int, UUID], list[Mapping[str, Any]]] = {}
+    for row in rows:
+        members = by_trial.setdefault(
+            (row.group_id, row.target_ordinal, row.trial_id), []
+        )
+        if row._mapping["seat_name"] is not None:
+            members.append(dict(row._mapping))
+    by_target: dict[tuple[UUID, int], dict[str, list[RunGroupSeatRead]]] = {}
+    missing_lineup: set[tuple[UUID, int]] = set()
+    for (group_id, ordinal, _), members in by_trial.items():
+        key = (group_id, ordinal)
+        lineup = team_lineup(member_seat_config_map(members))
+        if lineup is None:
+            missing_lineup.add(key)
+            continue
+        seats, digest = lineup
+        target = by_target.setdefault(key, {})
+        metadata = {
+            member["seat_name"].strip(): {
+                "role": member["role"],
+                "labels": member["labels"],
+            }
+            for member in members
+        }
+        roster = {
+            name: RunGroupSeatRead.model_validate(
+                {**seat, "seat_name": name, **metadata[name]}
+            )
+            for name, seat in seats.items()
+        }
+        if digest not in target:
+            target[digest] = list(roster.values())
+            continue
+        for agreed in target[digest]:
+            observed = roster[agreed.seat_name]
+            if agreed.role != observed.role:
+                agreed.role = None
+            if agreed.labels != observed.labels:
+                agreed.labels = {}
+    return {
+        key: next(iter(lineups.items()))
+        for key, lineups in by_target.items()
+        if key not in missing_lineup and len(lineups) == 1
+    }
+
+
 async def group_skill_overlays(
     session: AsyncSession, group_ids: tuple[UUID, ...]
 ) -> dict[UUID, RunSkillOverlayRead]:
@@ -2600,6 +2683,16 @@ async def _calculated_reads(
             seats_by_target.setdefault(
                 (seat_row.group_id, seat_row.target_ordinal), []
             ).append(RunGroupSeatRead.model_validate(seat_row))
+    package_targets = await _package_target_rosters(
+        session,
+        {
+            (row.group_id, row.target_ordinal)
+            for row in target_rows
+            if row.lineup_digest is None
+            and (row.group_id, row.target_ordinal) not in seats_by_target
+            and package_launch(row.harbor_job_config or {}) is not None
+        },
+    )
     judge_by_job_id: dict[UUID, JudgeSelectorsRead] = await judge_selectors_for_jobs(
         session, (job_id for job_id, _, _ in launch_snapshot_by_target.values())
     )
@@ -2984,6 +3077,7 @@ async def _calculated_reads(
             )
         )
     overlay_by_group: dict[UUID, RunSkillOverlayRead | None] = {}
+    trial_lineup_targets: dict[UUID, set[int]] = {}
     for target in target_rows:
         group_id, ordinal = target.group_id, target.target_ordinal
         harness, model_name = target.harness, target.model_name
@@ -2992,6 +3086,13 @@ async def _calculated_reads(
         )
         # One launch froze one overlay for every child, so any target's config says it.
         overlay_by_group.setdefault(group_id, skill_overlay_read(harbor_job_config))
+        lineup_digest = target.lineup_digest
+        seat_summary = seats_by_target.get((group_id, ordinal), [])
+        if (roster := package_targets.get((group_id, ordinal))) is not None:
+            lineup_digest, seat_summary = roster
+            trial_lineup_targets.setdefault(group_id, set()).add(
+                len(targets_by_group[group_id])
+            )
         targets_by_group[group_id].append(
             RunGroupTargetRead(
                 harness=harness,
@@ -3003,8 +3104,8 @@ async def _calculated_reads(
                 model_provider=model_name.partition("/")[0] if model_name else None,
                 credential_source=credential_source,
                 judge=judge_by_job_id.get(job_id) if job_id is not None else None,
-                lineup_digest=target.lineup_digest,
-                seat_summary=seats_by_target.get((group_id, ordinal), []),
+                lineup_digest=lineup_digest,
+                seat_summary=seat_summary,
             )
         )
     retained_job_rows = retained_jobs.all()
@@ -3197,6 +3298,10 @@ async def _calculated_reads(
         )
         for group in groups
     ]
+    for read in reads:
+        read._trial_lineup_targets = frozenset(
+            trial_lineup_targets.get(read.group_id, ())
+        )
     return reads
 
 

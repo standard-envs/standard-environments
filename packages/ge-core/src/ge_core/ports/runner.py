@@ -384,6 +384,10 @@ class JobSpec(BaseModel):
     #: The grader's own gateway key, when its judge spends a saved API key.
     judge_gateway_runtime: GatewayRuntime | None = Field(default=None, repr=False)
     gateway_credential_source: CredentialSource | None = None
+    #: Proven agent funding for a package launcher, independent of its judge.
+    package_credential_source: CredentialSource | None = Field(
+        default=None, exclude=True
+    )
     #: The reviewed per-job selectors (persisted as `job_env`). The API and
     #: runner accept only exact name/value pairs from the shared registry;
     #: credentials have dedicated platform/vault layers.
@@ -462,6 +466,12 @@ class JobSpec(BaseModel):
         unattributable run is ineligible for delivery, which is the safe
         direction to be wrong in.
         """
+        package_source = self.package_credential_source
+        if (
+            package_source is not None
+            and package_source is not CredentialSource.UNKNOWN
+        ):
+            return package_source
         if self.team_roles is not None and self.team_roles.seats:
             # One tier per job. R24 puts sign-ins first, then a saved API key or proxy;
             # the caller names the owner's keys only when they pay for every model seat.

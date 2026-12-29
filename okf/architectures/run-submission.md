@@ -4352,6 +4352,18 @@ stores what it returns. `GET /run-groups` reads rows and the total in one statem
 `reason=missing` or `reason=schema`, for a group with no usable row. Other services (skill
 refinement, task QA, observability) still call the calculator.
 
+For a package target with no launch lineup or seats, the calculator uses a lineup
+digest when every finished, retained package trial produced the same usable lineup.
+The stored detail keeps those rosters for REST readers who can open the contributing
+trials. Each seat's role and label map are included when the trials agree on that field.
+The summary sent to Zero carries frozen launch lineups.
+
+For a package launch, the worker derives its funding tier from saved model-provider
+bindings and routes. Saved task-only credentials carry no model funding evidence.
+An unknown package tier falls through to the job's ordinary funding calculation.
+At gateway-seat activation, an unknown package tier uses the activated seats'
+API-key funding.
+
 Launch and comparison write the first row in their own request. Cancel, pause and resume store
 what they answer (`store_answer`), so the actor's next read shows their own change; that write
 leaves an ask, which settles a pass that finished while the route calculated. Everything else

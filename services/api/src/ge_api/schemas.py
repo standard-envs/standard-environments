@@ -2121,7 +2121,7 @@ class RunGroupTargetRead(BaseModel):
     #: target in the group today -- one credential funds the whole run (430).
     credential_source: CredentialSource | None = None
     judge: JudgeSelectorsRead | None = None
-    #: The frozen team lineup this target runs; None for a single-agent target.
+    #: The frozen or inferred team lineup for the target.
     lineup_digest: str | None = None
     seat_summary: list[RunGroupSeatRead] = Field(default_factory=list)
 
@@ -2280,6 +2280,7 @@ class RunGroupRead(BaseModel):
     #: STA-67: the failed child whose error is *root_error*, so the trace names it.
     root_error_task_id: UUID | None = None
     targets: list[RunGroupTargetRead]
+    _trial_lineup_targets: frozenset[int] = PrivateAttr(default_factory=frozenset)
     #: The skill overlay every child injects; None runs the image's own skills.
     skill_overlay: RunSkillOverlayRead | None = None
     children: list[RunGroupChildRead]

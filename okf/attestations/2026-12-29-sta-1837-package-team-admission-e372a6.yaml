@@ -1,0 +1,140 @@
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:09:30.560488Z"
+  kind: reread
+  status: pass
+  method: "Read the Decision 2 status and lineup identity passages against the package funding resolver, retained-trial roster reader and shared lineup normalizer."
+  details: "This PR implements funding provenance and run-group roster display. The status row tracks scoring admission and historical backfill in STA-1837-C."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:09:32.735207Z"
+  kind: reread
+  status: pass
+  method: "Read the new stored-run-group passages against _package_target_rosters, _calculated_reads, _parts, REST trial-access filtering, JobSpec.credential_source and the worker activation assignment."
+  details: "Finished retained package trials must agree on a usable roster. Store its seat labels in REST detail and retain the normal funding fallback for unknown package tiers."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:09:35.140660Z"
+  kind: reread
+  status: pass
+  method: "Read the changed run-group publication sentence against the Run Submission section, _parts, _stored_read and the Zero runGroupSummaries schema."
+  details: "Trial-derived package target rosters stay out of the replicated summary."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:38.390022Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for Run Submission, Zero Display Sync, stored run-group summaries, and roster references. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission and Zero Display Sync document the scoped funding and roster projection change."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:38.390022Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for Run Submission, Zero Display Sync, stored run-group summaries, and roster references. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission and Zero Display Sync document the scoped funding and roster projection change."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:38.390022Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for Run Submission, Zero Display Sync, stored run-group summaries, and roster references. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission and Zero Display Sync document the scoped funding and roster projection change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:38.390022Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for Run Submission, Zero Display Sync, stored run-group summaries, and roster references. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission and Zero Display Sync document the scoped funding and roster projection change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:38.390022Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for Run Submission, Zero Display Sync, stored run-group summaries, and roster references. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission and Zero Display Sync document the scoped funding and roster projection change."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:38.390022Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for Run Submission, Zero Display Sync, stored run-group summaries, and roster references. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission and Zero Display Sync document the scoped funding and roster projection change."
+- note: "okf/adrs/adr-0019-public-address-in-the-run-charge.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:40.091715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for ports/runner.py, JobSpec, credential_source and roster. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission documents package-specific provenance and the ordinary fallback."
+- note: "okf/adrs/adr-0044-live-in-flight-charges.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:40.091715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for ports/runner.py, JobSpec, credential_source and roster. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission documents package-specific provenance and the ordinary fallback."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:40.091715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for ports/runner.py, JobSpec, credential_source and roster. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission documents package-specific provenance and the ordinary fallback."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:40.091715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for ports/runner.py, JobSpec, credential_source and roster. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission documents package-specific provenance and the ordinary fallback."
+- note: "okf/adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:40.091715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for ports/runner.py, JobSpec, credential_source and roster. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission documents package-specific provenance and the ordinary fallback."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:40.091715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for ports/runner.py, JobSpec, credential_source and roster. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission documents package-specific provenance and the ordinary fallback."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:40.091715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the named notes for ports/runner.py, JobSpec, credential_source and roster. Read matching excerpts. The full notes were not reread."
+  details: "Run Submission documents package-specific provenance and the ordinary fallback."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:41.740699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Docs Authoring for docs_seed and read the matching source declarations. The full note was not reread."
+  details: "The Runs guide describes the inferred package target roster."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:10:43.738949Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for evaluation_config_lineage, credential_source and roster. Read the matching source and provenance excerpts. The full note was not reread."
+  details: "The added package launch helpers support worker funding and group roster display. The scoring admission changes moved to STA-1837-C."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T08:20:17.248349Z"
+  kind: reread
+  status: pass
+  method: "Read the final stored-run-group text against _package_target_rosters and the role and label agreement checks, _parts, the REST viewer mask and run-group detail endpoint."
+  details: "The roster keeps its lineup identity when a seat metadata field differs. The display omits that field."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T09:01:34.419809Z"
+  kind: reread
+  status: pass
+  method: "Read the package funding paragraph against the saved credential provider query, model provider registry, and JobSpec and launcher gateway-seat fallbacks."
+  details: "Saved task credentials still reach the launcher. The package funding projection counts saved model-provider credentials and gateway evidence."
