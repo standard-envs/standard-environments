@@ -231,6 +231,14 @@ async def publish_search_v2_index(
         await session.execute(
             sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         )
+        # Wait for catalog writers before the first read pins the snapshot.
+        # Rolling back the savepoint releases the lock but keeps that snapshot.
+        await session.execute(sa.text("SAVEPOINT search_v2_snapshot"))
+        await session.execute(
+            sa.text("LOCK TABLE search_v2_index_versions IN SHARE MODE")
+        )
         revisions = await read_search_v2_revisions(session)
+        await session.execute(sa.text("ROLLBACK TO SAVEPOINT search_v2_snapshot"))
+        await session.execute(sa.text("RELEASE SAVEPOINT search_v2_snapshot"))
         snapshot = await read_search_v2_build_snapshot(session)
     return await store_search_v2_snapshot(snapshot, revisions, storage, workspace)

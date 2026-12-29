@@ -914,9 +914,14 @@ async def test_build_snapshot_loads_only_public_empirical_metrics(
 
     session = AsyncMock()
     session.execute = AsyncMock(side_effect=_fake_execute)
-    monkeypatch.setattr(projection, "task_run_times", AsyncMock(return_value={}))
+    times = AsyncMock(return_value={task_id: RunTimes(runs=2, median_seconds=15.0)})
+    monkeypatch.setattr(projection, "task_run_times", times)
 
     snapshot = await projection.read_search_v2_build_snapshot(session)
+    assert snapshot.tasks[0].observed_runtime_seconds is None
+    times.assert_not_awaited()
+    assert snapshot.benchmarks[0].signed_in_scored_run_count == 3
+    assert snapshot.benchmarks[0].public_scored_run_count == 1
 
     bench_metric_sql = [s for s in executed if "FROM benchmark_search_metrics" in s]
     task_metric_sql = [s for s in executed if "FROM task_search_metrics" in s]

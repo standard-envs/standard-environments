@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 import tantivy
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -359,14 +360,16 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
     publications.all.return_value = [row]
     empty = MagicMock()
     empty.all.return_value = []
-    results = iter([None, counters, publications, empty, empty, empty])
+    results = iter([counters, publications, empty, empty, empty])
     transaction = session.begin.return_value
 
     async def execute(statement: object) -> MagicMock | None:
         """Reject either read outside the original transaction."""
         assert transaction.__aenter__.await_count == 1
         assert not transaction.__aexit__.await_count
-        return next(results)
+        if isinstance(statement, sa.Select):
+            return next(results)
+        return None
 
     class Storage(LocalFileStorage):
         """Observe the transaction boundary at the external write."""
@@ -388,9 +391,13 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
     assert "REPEATABLE READ READ ONLY" in str(
         session.execute.await_args_list[0].args[0]
     )
-    publications_query, tasks_query, members_query, bench_metrics_query = (
-        call.args[0] for call in session.execute.await_args_list[2:]
-    )
+    statements = [call.args[0] for call in session.execute.await_args_list]
+    assert str(statements[1]) == "SAVEPOINT search_v2_snapshot"
+    assert str(statements[2]) == "LOCK TABLE search_v2_index_versions IN SHARE MODE"
+    assert "FROM search_v2_revisions" in str(statements[3])
+    assert str(statements[4]) == "ROLLBACK TO SAVEPOINT search_v2_snapshot"
+    assert str(statements[5]) == "RELEASE SAVEPOINT search_v2_snapshot"
+    publications_query, tasks_query, members_query, bench_metrics_query = statements[6:]
     signed_in = publications_query.selected_columns.signed_in_scored_run_count
     assert signed_in.table is not None
     assert signed_in.table.name == "canonical_dataset_publications"

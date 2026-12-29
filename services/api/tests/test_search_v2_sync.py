@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from io import StringIO
@@ -113,6 +114,136 @@ def test_private_writes_invalidate_live_reads_without_rebuilding() -> None:
                 assert "visibility = 'benchmark'" in event
                 assert "generated_origin IS DISTINCT FROM 'unapproved'" in event
                 assert "FROM custom_benchmark_tasks" in event
+
+
+def test_runtime_inputs_refresh_live_reads_without_build_debt() -> None:
+    """Keep private submissions, trial evidence and retry changes out of builds."""
+    up = _migration_sql(_PUBLICATION, "upgrade")
+    for table, fields in {
+        "job_submissions": "job_id status retry_of_job_id retry_of_trial_id purged_at",
+        "trials": "trial_id job_id task_id owner_only n_output_tokens harbor_payload",
+        "trial_outcomes": "ge.v2_outcome_xid pg_current_xact_id",
+        "run_group_attempt_executions": "job_id attempt_number predecessor_job_id",
+        "run_group_attempt_current_executions": "job_id",
+        "trial_metric_values": (
+            "trial_id metric_key complete value agent_execution_seconds wall_seconds"
+        ),
+        "run_list_keys": "job_id key audience:public audience:signed_in bench:open",
+        "task_run_returns": "fork_task_id parent_task_id",
+    }.items():
+        body = _handler(up, table)
+        assert "search_v2_advance(true" not in body
+        assert "content_changed := false" in body or table == "trial_outcomes"
+        assert body.count("search_v2_advance(false, true)") >= 3
+        assert all(field in body for field in fields.split()), table
+        if table == "trial_outcomes":
+            assert body.count("search_v2_advance(false, true)") == 4
+            assert "IS DISTINCT FROM pg_current_xact_id()::text" in body
+            assert "set_config('ge.v2_outcome_xid'" in body
+        else:
+            assert "EXCEPT ALL" in body
+
+
+def test_shared_publications_and_metrics_exclude_private_evidence() -> None:
+    """Restrict content to current publications, anonymous pins and public rollups."""
+    up = _migration_sql(_PUBLICATION, "upgrade")
+    current = "ORDER BY name, created_at DESC, dataset_id DESC"
+    for table in ("datasets", "canonical_dataset_tasks"):
+        body = _handler(up, table)
+        assert body.count(current) >= 6
+        if table == "canonical_dataset_tasks":
+            assert "(task_id, task_digest)" in body
+            assert "visibility = 'benchmark'" in body
+    publication = _handler(up, "canonical_dataset_publications")
+    assert "public_scored_run_count" in publication
+    assert "signed_in_scored_run_count" in publication
+    assert "NOT EXISTS" in publication and "created_at" in publication
+    assert "search_v2_advance" not in _handler(up, "task_taxonomy_registry_terms")
+    score = _handler(up, "score_changed")
+    assert "public_score_snapshots" not in score
+    for table in ("task_search_metrics", "benchmark_search_metrics"):
+        branch = score.split(f"TG_TABLE_NAME = '{table}' THEN")[1].split(
+            "ELSIF TG_TABLE_NAME"
+        )[0]
+        assert branch.count("audience = 'public'") >= 6
+        assert "updated_at" not in branch
+        for column in (
+            "source",
+            "model_count",
+            "strongest_score",
+            "weakest_score",
+            "mean_score",
+            "difficulty_band",
+            "typical_runtime_sec",
+        ):
+            assert column in branch
+        assert branch.count("EXCEPT ALL") == 4
+        if table == "task_search_metrics":
+            assert "(task_id, digest)" in branch and "custom_benchmarks" in branch
+        else:
+            assert current in branch
+            assert "scored_task_count" in branch and "total_task_count" in branch
+    assert "ELSE RETURN NULL;" in score
+
+
+def test_catalog_scope_checks_wait_for_snapshot_capture() -> None:
+    """Order scope checks against publication without locking live evidence."""
+    up = _migration_sql(_PUBLICATION, "upgrade")
+    lock = "LOCK TABLE search_v2_index_versions IN ROW EXCLUSIVE MODE;"
+    for table in (
+        "datasets",
+        "canonical_dataset_publications",
+        "canonical_dataset_tasks",
+        "tasks",
+        "task_metadata_documents",
+        "task_taxonomy_assignments",
+        "custom_benchmarks",
+        "custom_benchmark_tasks",
+    ):
+        assert f"BEGIN {lock} IF TG_OP" in _handler(up, table), table
+    score = _handler(up, "score_changed")
+    for table in ("task_search_metrics", "benchmark_search_metrics"):
+        assert f"TG_TABLE_NAME = '{table}' THEN {lock} IF TG_OP" in score
+    assert up.count("LOCK TABLE") == 10
+    assert "LOCK TABLE" not in _migration_sql(_PUBLICATION, "downgrade")
+
+
+def test_publication_downgrade_restores_every_revision_handler() -> None:
+    """Account for every installed input including unchanged permission triggers."""
+    original = _migration_sql("20261229_search_v2_revisions.py", "upgrade")
+    scores = _migration_sql("20261229_public_score_storage.py", "upgrade")
+    up = _migration_sql(_PUBLICATION, "upgrade")
+    down = _migration_sql(_PUBLICATION, "downgrade")
+    inputs = re.findall(r"AFTER INSERT ON (\w+) REFERENCING", original)
+    assert len(inputs) == 22
+    bindings = re.findall(
+        r"AFTER (\w+) ON (\w+) [^;]*EXECUTE FUNCTION search_v2_score_changed",
+        scores,
+    )
+    assert set(bindings) == {
+        (event, table)
+        for event in ("INSERT", "DELETE", "UPDATE", "TRUNCATE")
+        for table in (
+            "task_public_score_snapshots",
+            "benchmark_public_score_snapshots",
+            "task_search_metrics",
+            "benchmark_search_metrics",
+        )
+    }
+    for table in inputs:
+        if table in {
+            "task_shares",
+            "custom_benchmark_shares",
+            "organizations",
+            "organization_members",
+            "users",
+        }:
+            assert f"FUNCTION search_v2_{table}()" not in up
+            assert "search_v2_advance(false, true)" in _handler(original, table)
+        else:
+            assert _handler(up, table) != _handler(original, table)
+            assert _handler(down, table) == _handler(original, table)
+    assert _handler(down, "score_changed") == _handler(scores, "score_changed")
 
 
 def test_publication_schema_and_downgrade() -> None:

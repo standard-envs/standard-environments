@@ -197,6 +197,13 @@ pages. A revocation must take effect without waiting for an index rebuild.
 Bind cursors to the search, viewer scope, content generation, access revision
 and stable order. Restart paging when the binding changes.
 
+Read observed run times in the viewer’s request snapshot on both search
+surfaces. Keep public empirical metrics and both publication counts in the
+shared pair. Raw job, trial and timing changes invalidate live reads through
+the access revision. A private run therefore cannot request a shared build
+through those triggers. A change to a projected count or public metric
+requests a build through its own table.
+
 Use [live events](../architectures/live-events.md) to request builds on
 committed changes and reload on publication. Subscribe before reading
 current revisions at startup and resynchronize on reconnect. Invalidate
