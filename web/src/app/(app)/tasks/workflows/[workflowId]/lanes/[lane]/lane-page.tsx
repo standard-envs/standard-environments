@@ -93,7 +93,7 @@ function LanePageContent({
             {serviceOn ? (
               <RefinedLaneRuns {...runProps} linked={Boolean(repositoryForLane(workflowLinks(folder), lane))} />
             ) : (
-              <LaneRunList {...runProps} linked={Boolean(repositoryForLane(workflowLinks(folder), lane))} records={null} readAt={0} />
+              <LaneRunList {...runProps} linked={Boolean(repositoryForLane(workflowLinks(folder), lane))} records={null} />
             )}
           </LoopSettingsCard>
         </fieldset>
@@ -174,7 +174,6 @@ function RefinedLaneRuns({
         owned={owned}
         linked={linked}
         records={held?.runs && held.rounds ? held : null}
-        readAt={records.readAt}
         disabled={disabled}
       />
     </>
@@ -189,7 +188,6 @@ function LaneRunList({
   owned,
   linked,
   records,
-  readAt,
   disabled,
 }: {
   workflowId: string;
@@ -198,8 +196,6 @@ function LaneRunList({
   owned: boolean;
   linked: boolean;
   records: WorkflowRecords | null;
-  /** When the records were last read, so a send that finds no record can be sent again. */
-  readAt: number;
   disabled: boolean;
 }) {
   const list = useRunPages(workflowId, userId, owned, lane, !disabled);
@@ -224,7 +220,6 @@ function LaneRunList({
               key={run.run_id}
               run={run}
               records={records}
-              readAt={readAt}
               owned={owned}
               userId={userId}
               linked={linked}

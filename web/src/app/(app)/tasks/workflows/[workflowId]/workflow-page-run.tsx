@@ -2,6 +2,7 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
+import { useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip } from "@/components/ui/chip";
@@ -29,11 +30,9 @@ const GRADES = [
 ] as const;
 
 /** One run row on level 3: time, status, link to level 4, figures, End run or Send end report, and service records when present. */
-export function WorkflowPageRun({ run, records, readAt = 0, owned, userId, linked, disabled = false }: {
+export function WorkflowPageRun({ run, records, owned, userId, linked, disabled = false }: {
   run: WorkflowRun;
   records: WorkflowRecords | null;
-  /** When the records were last read. */
-  readAt?: number;
   owned: boolean;
   userId: string;
   /** Whether the workflow has a linked repository. */
@@ -49,6 +48,13 @@ export function WorkflowPageRun({ run, records, readAt = 0, owned, userId, linke
     !record &&
     records !== null &&
     (records.workflow !== null || records.lanes.length > 0);
+  const [reportSent, setReportSent] = useState(false);
+  // A read that still has no report, after one that had it, was not kept.
+  const [hadRecord, setHadRecord] = useState(Boolean(record));
+  if (Boolean(record) !== hadRecord) {
+    setHadRecord(Boolean(record));
+    if (!record) setReportSent(false);
+  }
   const rounds = (records?.rounds ?? []).filter((round) => record?.rounds.includes(round.id));
   const newest = rounds.find((round) => round.id === record?.round);
   const earlier = rounds
@@ -111,11 +117,12 @@ export function WorkflowPageRun({ run, records, readAt = 0, owned, userId, linke
           {owned ? null : "End report missing"}
           {owned ? (
             <EndRun
-              key={readAt}
               workflowId={run.workflow_id}
               lane={run.lane}
               name={run.name}
               variant="report"
+              sent={reportSent}
+              onSent={() => setReportSent(true)}
               disabled={disabled}
               onEnded={() => void client.invalidateQueries({ queryKey: refinementKeys.workflow(userId, run.workflow_id) })}
             />

@@ -544,10 +544,14 @@ it("brings Send end report back when the records still have no report", async ()
   const unsent = await screen.findByRole("listitem", { name: "unsent" });
   await userEvent.click(await within(unsent).findByRole("button", { name: "Send end report" }));
   await userEvent.click(within(unsent).getByRole("button", { name: "Send end report" }));
-  // The records are read again after the send and still have no report, so the button is back.
-  expect(await within(unsent).findByRole("button", { name: "Send end report" })).toBeInTheDocument();
-  expect(within(unsent).queryByText("End report sent")).not.toBeInTheDocument();
-
+  expect(await within(unsent).findByText("End report sent")).toBeInTheDocument();
+  // Another run's record changes nothing for this one.
+  made.answer = doc({ runs: [record("nightly"), record("other")] });
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });
+  });
+  expect(within(unsent).getByText("End report sent")).toBeInTheDocument();
+  // A read that had this run's record and a later one that lacks it bring the button back.
   made.answer = doc({ runs: [record("nightly"), record("unsent")] });
   await act(async () => {
     await client.invalidateQueries({ queryKey: refinementKeys.workflow(USER, WF) });
