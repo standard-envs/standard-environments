@@ -10,8 +10,12 @@ from array import array
 from collections.abc import Callable, Iterable, Mapping
 from functools import lru_cache
 from importlib.resources import files
-from re import _constants, _parser  # type: ignore[attr-defined]
 from typing import Any, NamedTuple
+
+try:
+    from re import _constants, _parser  # type: ignore[attr-defined]
+except ImportError:  # pragma: no cover - private parser may move between Pythons
+    _constants = _parser = None
 
 from ge_cli_core.linear_shapes import LinearShape, linear_shape
 
@@ -177,11 +181,11 @@ def _shape_plan(pattern: Any) -> tuple[int, tuple[str, ...] | None]:
     """Minimum text length a match needs and proved required literals for *pattern*."""
     flags = pattern.flags
     try:
-        if flags & ~_ANALYZED_FLAGS:
+        if _parser is None or _constants is None or flags & ~_ANALYZED_FLAGS:
             return 0, None
         parsed = _parser.parse(pattern.pattern, flags)
         _consumed, needed, literals = _analyze_seq(parsed)
-    except (_Unprovable, re.error, ValueError, TypeError):
+    except (_Unprovable, re.error, ValueError, TypeError, AttributeError):
         return 0, None
     return needed, None if literals is None else tuple(sorted(literals))
 

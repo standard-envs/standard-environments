@@ -434,6 +434,35 @@ def test_shape_plan_respects_flags_alternation_escapes_and_unknown_ops():
     assert plan(re.compile(r"(?=abc)a", re.ASCII)) == (3, ("a",))
 
 
+def test_scrubbing_stays_byte_identical_when_parser_internals_are_absent(monkeypatch):
+    """With the private parser absent or its opcode constants raising, plans fall
+    through to no prefilter and scrubbing keeps every policy output."""
+    real_parser, real_constants = scrubber._parser, scrubber._constants
+    monkeypatch.setattr(scrubber, "_parser", None)
+    monkeypatch.setattr(scrubber, "_constants", None)
+    assert scrubber._shape_plan(re.compile(r"abc", re.ASCII)) == (0, None)
+    fallback = tuple(
+        (label, pattern, replacement, *scrubber._shape_plan(pattern))
+        for label, pattern, replacement, _min, _lits in scrubber._SHAPE_RULES
+    )
+    assert all(min_len == 0 and lits is None for _l, _p, _r, min_len, lits in fallback)
+    monkeypatch.setattr(scrubber, "_SHAPE_RULES", fallback)
+    monkeypatch.setattr(scrubber, "_SHAPE_MIN_LENGTH", 0)
+    for label, token in SHAPE_FIXTURES.items():
+        assert scrub(token) == f"[redacted:{label}]"
+    text = (
+        'prefix {"access_token": "opaque-secret-value"} and '
+        + SHAPE_FIXTURES["github-token"]
+    )
+    assert scrub(text) == (
+        'prefix {"access_token": "[redacted:keyed-secret]"} and [redacted:github-token]'
+    )
+    monkeypatch.setattr(scrubber, "_parser", real_parser)
+    monkeypatch.setattr(scrubber, "_constants", None)
+    assert scrubber._shape_plan(re.compile(r"abc", re.ASCII)) == (0, None)
+    monkeypatch.setattr(scrubber, "_constants", real_constants)
+
+
 def test_shape_fast_paths_skip_short_text_and_absent_literals(monkeypatch):
     """Short strings skip every shape, and a shape whose proved literal is absent
     never calls its regex; a shape without a proof always runs."""
