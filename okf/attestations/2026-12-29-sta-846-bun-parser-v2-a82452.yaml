@@ -4,3 +4,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched in-app-docs.md for live-events, polling, Bun, pnpm, parser and setup.sh. Read the live-events source and Live subjects section. The parser installation change leaves those notifications untouched. Did not reread the rest of the note or test the page API."
+- note: "okf/adrs/adr-0118-bun-package-manager.md"
+  by: "codex/sta-846-bun-parser-v2"
+  at: "2026-12-29T07:53:45.545238Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0118 against STA-846, the parser manifest, Bun lock and install settings, setup script, receipt checks, gate and pytest callers, Node launcher and dependency policy. Checked the remaining lockfiles. Did not test later package migrations, web timings, alert coverage or release."
+  details: "Record the staged Bun decision and the first migration of the polling parser."
