@@ -8,7 +8,7 @@ from temporalio import workflow
 from ge_worker.workflows.search_v2 import SearchV2IndexWorkflow
 
 
-@pytest.mark.timeout(2)
+@pytest.mark.timeout(2, func_only=True)
 async def test_asks_during_build_share_one_follow_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

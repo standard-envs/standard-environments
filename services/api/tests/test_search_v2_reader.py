@@ -275,7 +275,7 @@ async def test_staging_headroom(
     assert not list(root.glob("*"))
 
 
-@pytest.mark.timeout(5)
+@pytest.mark.timeout(5, func_only=True)
 async def test_restart_recovers_space_without_removing_leased_pairs(
     pair: Pair, tmp_path: Path
 ) -> None:

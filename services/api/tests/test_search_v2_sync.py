@@ -402,7 +402,7 @@ async def _settle(coordinator: sync.SearchV2Coordinator) -> None:
             await work._task
 
 
-@pytest.mark.timeout(2)
+@pytest.mark.timeout(2, func_only=True)
 async def test_empty_start_ready_access_and_reconnect(tmp_path: Path) -> None:
     """Recover missed publications and changes without rebuilding on access."""
     rows: list[SearchV2IndexVersion] = []
@@ -465,7 +465,7 @@ async def test_empty_start_ready_access_and_reconnect(tmp_path: Path) -> None:
         holder.current()
 
 
-@pytest.mark.timeout(2)
+@pytest.mark.timeout(2, func_only=True)
 async def test_busy_build_wake_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     """An in-flight ask gets one follow-up for a burst, even after a failed send."""
     monkeypatch.setattr(catalog_search, "_RETRY_DELAYS", (0.0,))

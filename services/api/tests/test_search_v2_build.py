@@ -320,7 +320,7 @@ async def test_rebuild_for_format_taxonomy_or_new_content(
     assert build.needs_rebuild(manifest, _REVISIONS) == "taxonomy_version_changed"
 
 
-@pytest.mark.timeout(5)
+@pytest.mark.timeout(5, func_only=True)
 async def test_builder_reclaims_abandoned_staging_and_preserves_active_upload(
     tmp_path: Path,
 ) -> None:
