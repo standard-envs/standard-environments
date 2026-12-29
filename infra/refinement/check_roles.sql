@@ -66,10 +66,11 @@ BEGIN
       WHERE datname = current_database()
     UNION ALL SELECT format('schema %s belongs to %s', nspname, name) FROM pg_namespace n JOIN who ON who.oid = nspowner
       WHERE nspname !~ '^pg_' AND nspname <> 'information_schema'
-    -- Once each: in a new database Cloud SQL gives cloudsqlsuperuser by name what it has on public as the owner.
-    UNION ALL SELECT DISTINCT format('%s: %s to %s, by %s%s', object, privilege_type, e.name, g.name,
+    UNION ALL SELECT format('%s: %s to %s, by %s%s', object, privilege_type, e.name, g.name,
         CASE WHEN is_grantable THEN ', who may pass it on' END)
       FROM acl, aclexplode(items) x JOIN who e ON e.oid = x.grantee JOIN who g ON g.oid = x.grantor
+     -- In a new database Cloud SQL gives cloudsqlsuperuser by name what it has on public as the owner.
+     WHERE NOT (google AND object = 'schema public' AND x.grantee = to_regrole('cloudsqlsuperuser') AND NOT is_grantable)
     -- Everything of a person's, whatever its kind, belongs to that person, and only its owner has a right to it.
     -- Left out: everyone's right to a function or type (README.md), and the owner of parts Postgres itself makes.
     UNION ALL SELECT format('%s %s does not belong to %s', i.type, i.identity, person)
@@ -111,7 +112,7 @@ BEGIN
     UNION ALL SELECT format('new objects (%s) of %s start with %s', defaclobjtype, name, defaclacl)
       FROM pg_default_acl JOIN who ON who.oid = defaclrole
   ),
-  expected(line) AS (
+  listed(line) AS (
     SELECT unnest(ARRAY[
       format('role %s may: log in, inherit', current_setting('t2s.service')),
       'the database belongs to cloudsqlsuperuser',
@@ -128,7 +129,9 @@ BEGIN
     UNION ALL SELECT unnest(ARRAY[
       'role t2s_maker may: create roles, inherit',
       'role t2s_logins may: inherit',
+      'cloudsqlsuperuser is in t2s_maker: admin, by the first superuser',
       format('cloudsqlsuperuser is in t2s_maker: set, by %s', giver),
+      'cloudsqlsuperuser is in t2s_logins: admin, by the first superuser',
       format('%s is in t2s_logins: inherit, set, by %s', current_setting('t2s.service'), giver),
       'the database: CONNECT to t2s_logins, by cloudsqlsuperuser',
       'the database: CREATE to t2s_maker, by cloudsqlsuperuser',
@@ -146,10 +149,9 @@ BEGIN
       'function make_owner: EXECUTE to t2s_logins, by t2s_maker']) WHERE made
     UNION ALL SELECT unnest(ARRAY[
       'role t2s_jobs may: inherit',
+      'cloudsqlsuperuser is in t2s_jobs: admin, by the first superuser',
       format('t2s_maker is in t2s_jobs: admin, by %s', giver),
       'the database: CONNECT to t2s_jobs, by cloudsqlsuperuser']) WHERE jobs
-    UNION ALL SELECT format('cloudsqlsuperuser is in %s: admin, by the first superuser', name)
-      FROM (VALUES ('t2s_maker', made), ('t2s_logins', made), ('t2s_jobs', jobs)) x(name, there) WHERE there AND NOT google
     UNION ALL SELECT format(f, name, args, config) FROM (VALUES
         ('drop_owner', 'pg_catalog.text', ', createrole_self_grant=, lock_timeout=0'),
         ('open_job', 'pg_catalog.text,pg_catalog.text,pg_catalog.text,timestamp with time zone', ', createrole_self_grant='),
@@ -196,6 +198,9 @@ BEGIN
     UNION ALL SELECT format(f, name, person) FROM job, unnest(ARRAY[
       '%1$s is in %2$s_rows: set, by t2s_maker',
       '%1$s is in t2s_jobs: inherit, by t2s_maker']) f WHERE person IS NOT NULL
+  ),
+  expected(line) AS (
+    SELECT line FROM listed WHERE NOT (google AND line LIKE 'cloudsqlsuperuser is in %: admin, by the first superuser')
   )
   SELECT string_agg(E'\n  ' || line, '' ORDER BY line) INTO difference FROM (
     SELECT 'not expected: ' || line AS line FROM (SELECT line FROM actual EXCEPT ALL SELECT line FROM expected) a
