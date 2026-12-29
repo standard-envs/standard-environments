@@ -20,6 +20,7 @@ related:
   - "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1152"
+  - "https://linear.app/standard-environments/issue/STA-1846"
 ---
 
 # ADR-0090: Sandboxes
@@ -46,6 +47,13 @@ Read `[sandbox]` in `se.toml` on its own, like `[harness]`, so it works beside `
 and `[team]`. It holds secret names, never values. A launch may override size, expiry,
 prompt, repository, branch, secrets, MCP servers, network and `privileged`. `stop_after`
 defaults to one hour when nothing names it.
+
+Launch, Triggers and Schedules offer Open, Listed hosts and Off. Without a setup,
+network defaults to Open. With one, Use setup default inherits the mode from its
+revision; an explicit mode overrides it, even when it matches the default. Triggers and
+schedules use the current setup revision when they run. The sandbox pins that revision,
+including its allowed hosts, regardless of a mode override; setup edits affect future
+launches. Carry-in and Tailscale require Open.
 
 An optional `registry_secret` names a build-only private registry credential used when
 pulling `FROM` images during builds and is omitted from dumps when unset; see
@@ -212,6 +220,13 @@ The gateway runs two host-network containers from one image. Core (UID 65532)
 reads the CA secret. The web proxy (UID 65533, TCP 8444) gets the signing key
 in memory through core's bearer-authenticated listener on `127.0.0.1:8082`.
 A compromise of either process can still expose the signing key that sandboxes trust.
+
+For Listed hosts, the proxy checks the pinned setup revision's allowed hosts; Off does
+not use the list. Restricted modes permit narrow HTTPS exceptions for the launch
+repository's Git read and valid sandbox output uploads while saving. Authorized MCP
+tools use the gateway separately, while a request from the sandbox to a URL returned by
+a tool still follows its network policy. Credential hosts govern where a stand-in key
+may be substituted and do not grant network access.
 
 The startup script [checks the firewall rules](../../infra/sandboxes/README.md#proxy-certificate-authority)
 before enabling the gateway services. The host nftables table

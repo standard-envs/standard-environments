@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1846-b-network-picker-docs"
+  at: "2026-12-29T03:01:47.379103Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sandbox guide inventory against sandboxes.json network, launch, trigger, schedule and credential blocks; did not reverify unrelated guides."
+  details: "Document sandbox network picker and revision host guidance."
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "codex/sta-1846-b-network-picker-docs"
+  at: "2026-12-29T03:02:41.877915Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ADR-0090, sandbox, network, access, proxy and host; matches concern registry build credentials and existing ADR references. Did not reread the full note."
+  details: "ADR-0090 network picker changes do not change the registry build design."

@@ -1683,6 +1683,36 @@ def _sandboxes_guide_text() -> str:
     return "\n".join(_text(block) for block in walk_blocks(guide["blocks"]))
 
 
+def test_sandboxes_guide_explains_network_picker_and_revision_hosts():
+    """Network guidance covers choices, inheritance and the pinned host list."""
+    launch = _text(_block("sandboxes", "sandboxes-launch-network"))
+    for choice in ("Open", "Listed hosts", "Off", "Use setup default"):
+        assert choice in launch
+    assert "only choice" not in launch
+
+    network = _section("sandboxes", "sandboxes-network")
+    for fact in (
+        "current revision",
+        "Allowed hosts",
+        "launch repository",
+        "save sandbox outputs",
+        "MCP",
+        "Copy host",
+    ):
+        assert fact in network
+    assert "server refuses list and off" not in network
+
+    trigger = _text(_block("sandboxes", "sandboxes-trig-network"))
+    schedule = _text(_block("sandboxes", "sandboxes-schedules-new-p"))
+    assert "Use setup default" in trigger
+    assert "network" in schedule
+    credentials = _text(_block("sandboxes", "sandboxes-secrets-stand-in"))
+    assert "Credential hosts" in credentials
+    assert "does not grant network access" in credentials
+    trouble = _text(_block("sandboxes", "sandboxes-trouble-network"))
+    assert "refused when the sandbox launches" not in trouble
+
+
 @cache
 def _se_root() -> TyperGroup:
     """The registered CLI used by the sandbox guide examples."""
