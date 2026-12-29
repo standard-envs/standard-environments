@@ -42,7 +42,7 @@ function app(first: Answer = { body: evalDocument() }) {
     } else if (pathname.endsWith(`${base}/reasons`)) {
       answer = { body: made.reasons };
     } else if (pathname.endsWith(`${base}/map`)) {
-      answer = { body: made.map };
+      answer = { body: await made.map };
     } else if (pathname.endsWith(`${base}/cancel`) && init?.method === "POST") {
       made.presses += 1;
       answer = await made.onCancel();
@@ -66,6 +66,27 @@ async function open(first?: Answer) {
   const page = renderEval();
   await screen.findByRole("heading", { name: "Ticket triage" });
   return { made, page };
+}
+
+/** Hold the map response until the page shows its loading state. */
+function mapPage(record: Record<string, unknown>) {
+  const made = app({ body: evalDocument(record) });
+  const reply = Promise.withResolvers<unknown>();
+  made.map = reply.promise;
+  const page = renderEval();
+
+  /** A missing map must settle just as a saved one does, without an error. */
+  async function settleMap(map: unknown) {
+    await screen.findByText("Loading map…");
+    reply.resolve({ format: 1, map });
+    await waitFor(() => expect(screen.queryByText("Loading map…")).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const region = screen.queryByRole("region", { name: "Workflow map" });
+    if (map === null) expect(region).not.toBeInTheDocument();
+    else expect(region).toBeInTheDocument();
+  }
+
+  return { made, page, settleMap };
 }
 
 /** The text of each stage, in the order drawn. */
@@ -111,26 +132,29 @@ it("does not say a team waits where the held eval is no team's", async () => {
   expect(screen.queryByText(/A team eval/)).not.toBeInTheDocument();
 });
 
-it("reads an eval that only mapped as mapped", async () => {
-  await open({ body: evalDocument({ status: "done", map_only: true, actions: [] }) });
+it("reads a map-only eval as mapped even with a missing map", async () => {
+  const { settleMap } = mapPage({ status: "done", map_only: true, actions: [] });
+  await settleMap(null);
   expect(screen.getByText("Mapped")).toBeInTheDocument();
   expect(screen.getByText("Workflow mapped. No tasks.")).toBeInTheDocument();
 });
 
 it("shows a mapped eval's map, what needs work open, and an agent's words as plain text", async () => {
   const said = "<img src=x onerror=alert(1)> [docs](http://example.com/x)";
-  const { made, page } = await open({ body: evalDocument({ status: "running", map_only: true, stages: stages() }) });
+  const { made, page, settleMap } = mapPage({ status: "running", map_only: true, stages: stages() });
+  await screen.findByRole("heading", { name: "Ticket triage" });
+  expect(screen.queryByText("Loading map…")).not.toBeInTheDocument();
   expect(screen.queryByText("No task written yet.")).not.toBeInTheDocument();
   await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
   made.read = { body: evalDocument({ status: "done", map_only: true, actions: [] }) };
-  made.map = mapDocument([
+  act(() => emitChange([NOTICE]));
+  await settleMap(mapDocument([
     { section: "processes", subject: "export-worker", detail: said, basis: "observed", support: "adapter_required", found_in: ["event:s1/42"] },
     { section: "lifecycle", subject: "Lead plans", detail: "The lead writes a plan.", basis: "configured", support: "harness", found_in: [] },
     // Codes the page has no words for, spelled like members every plain object has.
     { section: "constructor", subject: "Nightly job", detail: "A job runs at night.", basis: "observed", support: "toString", found_in: [] },
-  ]);
-  act(() => emitChange([NOTICE]));
-  const needs = (await screen.findByText("Needs work (2)")).closest("details") as HTMLElement;
+  ]).map);
+  const needs = screen.getByText("Needs work (2)").closest("details") as HTMLElement;
   expect(needs).toHaveAttribute("open");
   expect(within(needs).getByText("Needs adapter")).toBeInTheDocument();
   expect(within(needs).getByText(said)).toBeInTheDocument();
@@ -139,6 +163,77 @@ it("shows a mapped eval's map, what needs work open, and an agent's words as pla
   expect(screen.getByText("constructor (1)")).toBeInTheDocument();
   expect(page.container.querySelector("img")).toBeNull();
   expect(screen.queryByRole("link", { name: /docs/ })).not.toBeInTheDocument();
+});
+
+it("shows the saved setup needs and trial outlook of a mapped eval", async () => {
+  const { settleMap } = mapPage({ status: "done", map_only: true, actions: [] });
+  await settleMap({
+    ...mapDocument([]).map,
+    outlook: {
+      mapped: true,
+      needs: [{ name: "Export worker", support: "adapter_required" }, { name: "Git history", support: "git_history" }],
+      trial: { runs: false, minutes: 12, why_not: "git_history" },
+    },
+  });
+  expect(screen.getByText("Export worker")).toBeInTheDocument();
+  expect(screen.getByText("Git history")).toBeInTheDocument();
+  expect(screen.getByText("Needs Git history")).toBeInTheDocument();
+  expect(screen.getByText(/12 minutes/)).toBeInTheDocument();
+  expect(screen.getByText(/missing Git history/)).toBeInTheDocument();
+  expect(screen.getByText(/Live trial: will not run/)).toHaveClass("text-warn");
+});
+
+it("shows a saved map after a build fails", async () => {
+  const { settleMap } = mapPage({ status: "failed", map_only: false, actions: [] });
+  await settleMap({ ...mapDocument([]).map, outlook: {
+    mapped: true, needs: [], trial: { runs: false, minutes: 10, why_not: "retry" },
+  } });
+  expect(screen.getByText(/A retry keeps the live trial off/)).toBeInTheDocument();
+});
+
+it("reveals a saved map when a running build fails", async () => {
+  const { made, settleMap } = mapPage({ status: "running", map_only: false });
+  await screen.findByRole("heading", { name: "Ticket triage" });
+  await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
+  expect(screen.queryByText("Loading map…")).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Workflow map" })).not.toBeInTheDocument();
+  made.read = { body: evalDocument({ status: "failed", map_only: false, actions: [] }) };
+  act(() => emitChange([NOTICE]));
+  await settleMap(mapDocument([]).map);
+});
+
+it.each([
+  ["box_off", "The live trial is switched off."],
+  ["unknown_runtime", "The runtime availability was not recorded."],
+  ["future_reason", "future_reason"],
+])("shows the trial reason %s", async (reason, text) => {
+  const { settleMap } = mapPage({ status: "done", map_only: true, actions: [] });
+  await settleMap({ ...mapDocument([]).map, outlook: {
+    mapped: true, needs: [], trial: { runs: false, minutes: 10, why_not: reason },
+  } });
+  expect(screen.getByText((_, node) => node?.tagName === "P" &&
+    !!node.textContent?.startsWith("Live trial:") && node.textContent.includes(text))).toBeInTheDocument();
+  if (reason === "unknown_runtime") expect(screen.getByText(/Live trial: unknown/)).toHaveClass("text-warn");
+});
+
+it("shows when a mapped trial will run", async () => {
+  const { settleMap } = mapPage({ status: "done", map_only: true, actions: [] });
+  await settleMap({ ...mapDocument([]).map, outlook: {
+    mapped: true, needs: [], trial: { runs: true, minutes: 1, why_not: null },
+  } });
+  expect(screen.getByText("Live trial: will run if the build passes its checks · 1 minute.")).toHaveClass("text-ok");
+});
+
+it("keeps an old map without outlook readable", async () => {
+  const { settleMap } = mapPage({ status: "done", map_only: true, actions: [] });
+  await settleMap(mapDocument([]).map);
+  expect(screen.queryByText("Setup outlook")).not.toBeInTheDocument();
+});
+
+it("keeps a failed build readable with a missing map", async () => {
+  const { settleMap } = mapPage({ status: "failed", map_only: false, actions: [], failure: note("Build failed.") });
+  await settleMap(null);
+  expect(screen.getByText("Build failed.")).toBeInTheDocument();
 });
 
 it.each(["queued", "running"])("says Starting for a %s eval until its first stage starts", async (status) => {

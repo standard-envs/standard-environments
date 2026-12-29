@@ -855,6 +855,9 @@ The list follows one viewer-scoped refinement notice. Delivery uses the same lis
 access check as the signed read, including when a share ends before a notice is delivered.
 
 One person's evals are read the same way, with a claim that names them and no workflow (STA-1394).
+An ended map-only eval or a failed eval reads its map. A null map draws no map. When the
+service includes an outlook, the page shows any missing setup, the trial status and time limit,
+and the reason if given (STA-1866). Older maps without an outlook remain readable.
 On the list and detail pages (STA-1858), the client retains optional `builder.cli`, `round`,
 task `previous`, trial `steps`, `model`, seat `cli`/`model`, and `criteria` from the same
 read; `round` renders as plain text because eval records carry no `workflow_id`, and a task
