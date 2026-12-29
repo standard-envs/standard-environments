@@ -342,8 +342,7 @@ class ActorPass:
         sealed: Sequence[dict[str, Any] | None] = (),
     ) -> None:
         """Count and price a trajectory its reader holds, under the totals its file
-        *sealed*; one past the projection limits or the `room` keeps only those.
-        Blocking."""
+        *sealed*; past the projection limits or the `room` only those stay. Blocking."""
         if (scope := self.scope(path)) is None:
             return
         step, actor = scope
