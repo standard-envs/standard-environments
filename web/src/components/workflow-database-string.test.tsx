@@ -81,6 +81,7 @@ describe("DatabaseForm connection string", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
     // The first click only reveals the key picker; nothing is saved before a key is chosen.
     expect(saves).toHaveLength(0);
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose the Tailscale key");
     const picker = await screen.findByLabelText("Tailscale key");
     expect(picker).toBeInTheDocument();
     await user.selectOptions(picker, KEY.tailnet_id);

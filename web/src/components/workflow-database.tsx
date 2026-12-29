@@ -416,7 +416,10 @@ export function DatabaseForm({
       setStringError("");
       if (parsed.tailscale !== tailscale) setTailscale(parsed.tailscale);
       // The key picker renders only once Tailscale is chosen, so this click cannot have picked one.
-      if (parsed.tailscale && !tailnet) return;
+      if (parsed.tailscale && !tailnet) {
+        setStringError("Choose the Tailscale key that reaches this machine.");
+        return;
+      }
       connection = {
         ...connection,
         host: parsed.host,
