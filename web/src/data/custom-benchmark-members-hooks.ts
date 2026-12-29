@@ -100,15 +100,15 @@ export function useCustomBenchmarkMembers(
     enabled && forkFactsEnabled && visibleForkTaskIds.length > 0,
   );
   const forkFactsRevoked = isZeroRevoked(forkFactsQuery);
-  const forkFactsPending = visibleForkTaskIds.length > 0 && forkFactsQuery === ZERO_PENDING;
   const zeroRevoked = zeroListRevoked || forkFactsRevoked;
-  const revokedAt = zeroListRevoked && forkFactsRevoked
-    ? Math.max(zero.zeroReadRevokedAt, forkFactsQuery.zeroReadRevokedAt)
-    : zeroListRevoked
-      ? zero.zeroReadRevokedAt
-      : forkFactsRevoked
-        ? forkFactsQuery.zeroReadRevokedAt
-        : undefined;
+  let revokedAt: number | undefined;
+  if (zeroListRevoked && forkFactsRevoked) {
+    revokedAt = Math.max(zero.zeroReadRevokedAt, forkFactsQuery.zeroReadRevokedAt);
+  } else if (zeroListRevoked) {
+    revokedAt = zero.zeroReadRevokedAt;
+  } else if (forkFactsRevoked) {
+    revokedAt = forkFactsQuery.zeroReadRevokedAt;
+  }
   const resolvedVisibleForkFacts = useMemo(
     /** Validate ready viewer-scoped fork facts for every visible fork; undefined triggers REST fallback. */
     () => {
@@ -243,7 +243,7 @@ export function useCustomBenchmarkMembers(
   const restAccessRefusedSinceZero = restErroredSinceZero && accessFailure(rest.error);
   const restFreshSincePartial = samePendingRestEntry !== undefined && rest.data !== undefined && restSuccessCount > samePendingRestEntry.restSuccessCount;
   const restErroredSincePartial = samePendingRestEntry !== undefined && rest.error !== null && rest.errorUpdateCount > samePendingRestEntry.restErrorUpdateCount;
-  if (wholeMembers !== undefined && !forkFactsPending && zeroKey !== undefined) {
+  if (wholeMembers !== undefined && zeroKey !== undefined) {
     if (
       retainedZero?.key !== zeroKey ||
       retainedZero.restDataUpdateCount !== restDataUpdateCount ||

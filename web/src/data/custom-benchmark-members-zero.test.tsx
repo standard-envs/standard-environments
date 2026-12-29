@@ -366,6 +366,49 @@ it("fails closed on memberForkFacts revocation without retaining stale Zero memb
   expect(rest).toHaveBeenCalledTimes(1);
 });
 
+it("retains the displayed complete Zero list when pending fork facts fall back to REST, keeping unsaved edits mounted", /** A fresh visit whose visible fork facts time out or come back incomplete must not unmount MemberTable. */ async () => {
+  const alpha = { ...zeroMember(0, TASK_A, "alpha", "Alpha Task"), forkedFromDigest: "sha256:parent", forkFacts: undefined };
+  const beta = { ...zeroMember(1, TASK_B, "beta", "Beta Task"), forkedFromDigest: "sha256:parent", forkFacts: undefined };
+  zeroMocks.memberList.mockReturnValue({ items: [alpha, beta], partial: false });
+  zeroMocks.memberForkFacts.mockReturnValue(ZERO_PENDING);
+
+  let resolveRest!: (page: customBenchmarksApi.CustomBenchmarkMemberPage) => void;
+  const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers").mockImplementation(
+    /** Hold REST fallback open to verify retained rows keep MemberTable mounted. */ () => new Promise((resolve) => { resolveRest = resolve; }),
+  );
+
+  const { rerender, client } = renderWithQuery(<CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" />);
+  await waitFor(/** Confirm complete Zero list rendered while fork facts are pending. */ () => expect(screen.getByText("Alpha Task")).toBeTruthy());
+  expect(membersSpy).not.toHaveBeenCalled();
+
+  // User starts an unsaved local reorder while fork facts are still pending.
+  fireEvent.click(screen.getByRole("button", { name: "Move beta up" }));
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+
+  // Fork facts hit the 3s deadline (undefined) -> REST fallback starts.
+  zeroMocks.memberForkFacts.mockReturnValue(undefined);
+  rerender(<QueryClientProvider client={client}><CustomBenchmarkDetail benchmarkId={BENCH_ID} initialView="tasks" /></QueryClientProvider>);
+
+  await waitFor(/** Confirm REST fallback started while MemberTable stayed mounted with unsaved order. */ () => expect(membersSpy).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeDisabled();
+  const betaRow = screen.getByText("Beta Task").closest("tr")!;
+  expect(within(betaRow).getAllByRole("cell")[2]).toHaveTextContent(/^…$/);
+
+  // Once REST resolves, authoritative fork facts replace pending ellipsis while keeping the unsaved order.
+  act(/** Deliver authoritative REST fallback rows. */ () => {
+    resolveRest({
+      items: [
+        { ...restMember(0, TASK_A, "alpha", "Alpha Task"), task: { ...restMember(0, TASK_A, "alpha", "Alpha Task").task, isFork: true, sourceBenchmark: "acme/suite-a" } },
+        { ...restMember(1, TASK_B, "beta", "Beta Task"), task: { ...restMember(1, TASK_B, "beta", "Beta Task").task, isFork: true, sourceBenchmark: "acme/suite-b" } },
+      ],
+      total: 2, limit: 500, offset: 0,
+    });
+  });
+  await waitFor(/** Confirm REST source benchmark rendered without losing unsaved order. */ () => expect(within(screen.getByText("Beta Task").closest("tr")!).getAllByRole("cell")[2]).toHaveTextContent(/^suite-b$/));
+  expect(screen.getByRole("button", { name: "Save order" })).toBeTruthy();
+});
+
 it("reads custom benchmark member facts from Zero and saves reorders without extra reads", /** Replica facts render the table without counts or document reads. */ async () => {
   const membersSpy = vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarkMembers");
   const orderSpy = vi.spyOn(customBenchmarksApi, "setCustomBenchmarkOrder").mockResolvedValue(undefined);

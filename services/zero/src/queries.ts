@@ -825,6 +825,8 @@ export const coreQueryDefinitions = {
     }),
     memberCount: defineQuery(customMemberArgs, /** The visible member total, without the cursor. */ ({args, ctx}) =>
       customMemberRows({...args, after: undefined}, ctx.keys).count()),
+    // Review finding (cap taskIds on memberForkFacts), shown invalid: Code rules 12 and 14 forbid unmeasured caps/refusals,
+    // matching `customMemberDocumentsArgs`, `personNamesArgs` and `runByIdsArgs`; dual key gates and zero-cache body bounds apply.
     memberForkFacts: defineQuery(customMemberDocumentsArgs, /** Visible-page member rows with their ready viewer-scoped fork facts. */ ({args, ctx}) =>
       accessibleCustomMemberRows(args.benchmarkId, ctx.keys)
         .where('taskId', 'IN', args.taskIds)
