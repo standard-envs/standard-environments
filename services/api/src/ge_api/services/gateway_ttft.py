@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -11,9 +12,10 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import JobGatewayRoute, Trial
+from ge_api.db.tables import JobGatewayRoute, PluginRunGatewayRoute, Trial
 from ge_api.db.tables.gateway_routes import TTFT_CALL_PREDICATE
 from ge_core.harbor.step_agents import steps_with_agent
+from ge_core.run_plugins import SEAT_ROLE_PREFIX
 
 Window = tuple[datetime, datetime]
 Ttft = tuple[float, float]
@@ -57,7 +59,7 @@ _TRIAL_TTFT = sa.text(f"""
         GROUP BY job_id, session
         HAVING min(trial_id) = max(trial_id)
     )
-    SELECT cast(coalesce(a.trial_id, o.trial_id) AS uuid) AS trial_id,
+    SELECT a.job_id, cast(coalesce(a.trial_id, o.trial_id) AS uuid) AS trial_id,
         percentile_cont(ARRAY[{_FRACTIONS}]::double precision[])
             WITHIN GROUP (ORDER BY a.delay_ms) AS percentiles
     FROM assigned a
@@ -69,7 +71,7 @@ _TRIAL_TTFT = sa.text(f"""
                 AND a.started_at BETWEEN s.started_at AND s.finished_at
         )
     WHERE a.delay_ms >= 0 AND coalesce(a.trial_id, o.trial_id) IS NOT NULL
-    GROUP BY coalesce(a.trial_id, o.trial_id)
+    GROUP BY a.job_id, coalesce(a.trial_id, o.trial_id)
 """).bindparams(
     sa.bindparam("job_ids", type_=sa.ARRAY(sa.Text)),
     sa.bindparam("models", type_=sa.ARRAY(sa.Text)),
@@ -126,8 +128,48 @@ async def trial_ttft(session: AsyncSession, jobs: Collection[UUID]) -> dict[UUID
         for model in (row.model, row.deployment_alias)
         if model
     }
+    by_job = {UUID(job): {job} for job, _ in routes}
+    rows = await _routed_ttft(session, routes, by_job)
+    return {row.trial_id: (row.percentiles[0], row.percentiles[1]) for row in rows}
+
+
+async def seat_ttft(
+    session: AsyncSession, jobs: Collection[UUID]
+) -> dict[tuple[UUID, str], Ttft]:
+    """Read first-token percentiles per trial and seat using each role's gateway ID."""
+    route = PluginRunGatewayRoute
+    seats: dict[str, str] = {}
+    by_job: dict[UUID, set[str]] = defaultdict(set)
+    routes: set[tuple[str, str]] = set()
+    for row in await session.execute(
+        sa.select(
+            route.run_id,
+            route.role,
+            route.route_id,
+            route.model,
+            route.deployment_alias,
+        ).where(
+            route.run_id == sa.any_(uuid_array(jobs)),
+            route.role.startswith(SEAT_ROLE_PREFIX),
+        )
+    ):
+        key = str(row.route_id)
+        seats[key] = row.role.removeprefix(SEAT_ROLE_PREFIX)
+        by_job[row.run_id].add(key)
+        routes.update((key, name) for name in (row.model, row.deployment_alias) if name)
+    rows = await _routed_ttft(session, routes, by_job)
+    return {
+        (row.trial_id, seats[row.job_id]): (row.percentiles[0], row.percentiles[1])
+        for row in rows
+    }
+
+
+async def _routed_ttft(
+    session: AsyncSession, routes: set[tuple[str, str]], by_job: Mapping[UUID, set[str]]
+) -> Iterable[sa.Row[Any]]:
+    """Bind each trial window to the gateway IDs of its job's routes."""
     if not routes:
-        return {}
+        return []
 
     job_ids, models = zip(*sorted(routes), strict=True)
     spans: list[tuple[str, str, datetime | None, datetime | None]] = []
@@ -137,18 +179,19 @@ async def trial_ttft(session: AsyncSession, jobs: Collection[UUID]) -> dict[UUID
             Trial.job_id,
             Trial.harbor_payload["agent_execution"].label("agent_execution"),
             Trial.harbor_payload["step_results"].label("step_results"),
-        ).where(Trial.job_id == sa.any_(uuid_array(UUID(job) for job in set(job_ids))))
+        ).where(Trial.job_id == sa.any_(uuid_array(by_job)))
     ):
-        job, trial = str(row.job_id), str(row.trial_id)
         windows = agent_windows(row.agent_execution, row.step_results)
-        if windows:
-            spans.extend((job, trial, start, end) for start, end in windows)
-        else:
-            spans.append((job, trial, None, None))
+        for job in by_job[row.job_id]:
+            trial = str(row.trial_id)
+            if windows:
+                spans.extend((job, trial, start, end) for start, end in windows)
+            else:
+                spans.append((job, trial, None, None))
     if not spans:
-        return {}
+        return []
     span_jobs, span_trials, starts, ends = zip(*spans, strict=True)
-    rows = await session.execute(
+    return await session.execute(
         _TRIAL_TTFT,
         {
             "job_ids": list(job_ids),
@@ -159,4 +202,3 @@ async def trial_ttft(session: AsyncSession, jobs: Collection[UUID]) -> dict[UUID
             "ends": list(ends),
         },
     )
-    return {row.trial_id: (row.percentiles[0], row.percentiles[1]) for row in rows}

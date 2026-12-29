@@ -9,6 +9,7 @@ from typing import Any
 
 MAX_METRIC_COUNT = (1 << 63) - 1
 RETAINED_METRICS_KEY = "_ge_retained_metrics"
+HUB_COVERAGE_FIELDS = ("known_cost_source", "priced_requests", "total_requests")
 ESTIMATED_COST_SOURCES = frozenset({"litellm_estimate"})
 #: A sealed cache-write total under either name harnesses use.
 WRITE_TOTAL_KEYS = (
@@ -316,12 +317,20 @@ def harness_estimate_total(summary: Mapping[str, Any]) -> int | float | None:
     return metric_number(sum(costs)) if estimated else None
 
 
+def _without_hub_coverage(summary: Mapping[str, Any]) -> dict[str, Any]:
+    """Discard the request counts when another reading replaces the hub subtotal."""
+    result = dict(summary)
+    for field in HUB_COVERAGE_FIELDS:
+        result.pop(field, None)
+    return result
+
+
 def with_measured_trial_cost(
     summary: Mapping[str, Any], cost: int | float
 ) -> dict[str, Any]:
     """`summary` with the trial's measured cost covering every trajectory and any
     estimate cleared, as ingestion and the pricing backfill both record it."""
-    result = dict(summary)
+    result = _without_hub_coverage(summary)
     result.update(
         known_cost_usd=cost,
         cost_usd_covered_trajectories=result.get("total_trajectories", 0),
@@ -333,12 +342,27 @@ def with_measured_trial_cost(
 
 
 def with_known_trial_cost(
-    summary: Mapping[str, Any] | None, cost: int | float
+    summary: Mapping[str, Any] | None,
+    cost: int | float,
+    *,
+    known_cost_source: str | None = None,
+    priced_requests: int | None = None,
+    total_requests: int | None = None,
 ) -> dict[str, Any]:
-    """`summary` with *cost* known but not whole, so one trajectory at least is short
-    and an estimate below *cost* is none; with no summary, one that says so."""
-    result = dict(MISSING_INVENTORY if summary is None else summary)
+    """Keep a partial amount and its own coverage, dropping any lower estimate."""
+    result = _without_hub_coverage(MISSING_INVENTORY if summary is None else summary)
     covered = result.get("cost_usd_covered_trajectories", 0)
+    if known_cost_source == "hub":
+        covered = 0
+        result["known_cost_source"] = known_cost_source
+        if (
+            total_requests
+            and priced_requests is not None
+            and 0 <= priced_requests <= total_requests
+        ):
+            result.update(
+                priced_requests=priced_requests, total_requests=total_requests
+            )
     short = max(result.get("total_trajectories", 0) - 1, 0)
     result.update(
         known_cost_usd=cost, cost_usd_covered_trajectories=min(covered, short)
@@ -374,17 +398,18 @@ def with_recorded_job_cost(
     """Keep recorded aggregate currency separate from per-trajectory usage."""
     if summary is None:
         return None
-    result = dict(summary)
     measured = metric_number(cost)
-    if measured is not None:
-        result.update(
-            known_cost_usd=measured,
-            cost_usd_covered_trajectories=result.get("total_trajectories", 0),
-            recorded_cost_scope="job",
-            estimated_cost_usd=None,
-            estimated_trajectories=0,
-            pricing_basis=None,
-        )
+    if measured is None:
+        return dict(summary)
+    result = _without_hub_coverage(summary)
+    result.update(
+        known_cost_usd=measured,
+        cost_usd_covered_trajectories=result.get("total_trajectories", 0),
+        recorded_cost_scope="job",
+        estimated_cost_usd=None,
+        estimated_trajectories=0,
+        pricing_basis=None,
+    )
     return result
 
 

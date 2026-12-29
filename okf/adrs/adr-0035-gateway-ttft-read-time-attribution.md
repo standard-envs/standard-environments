@@ -24,6 +24,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-940"
   - "https://linear.app/standard-environments/issue/STA-966"
   - "https://linear.app/standard-environments/issue/STA-1538"
+  - "https://linear.app/standard-environments/issue/STA-1839"
 ---
 
 # ADR-0035: Gateway Time to First Token by Read-Time Trial Attribution
@@ -100,6 +101,19 @@ file to disk.
 
 The run writes that database, so it is read only when SQLite's own check calls it sound and it holds no
 view, trigger or generated column. Any other leaves the trial without a session value.
+
+### Team seats
+
+For [STA-1839](https://linear.app/standard-environments/issue/STA-1839), `seat_ttft` reads
+the job's `seat/<name>` roles from `plugin_run_gateway_routes`. The gateway records each
+role's `route_id` as the call's `job_id`. The reader applies the trial attribution rules
+above to each route and groups by route and trial, keeping seats separate even when they
+share a model and session name.
+
+`member_session_ttft` applies the member's CLI reader to files under `agent/<name>/`
+or `steps/<step>/agent/<name>/`. Pi needs gateway timing. Its saved stream in
+`packages/ge-core/tests/fixtures/pi-stream.jsonl` repeats each assistant message's
+timestamp at the start and end and has no first-token event.
 
 ## Alternatives considered
 
