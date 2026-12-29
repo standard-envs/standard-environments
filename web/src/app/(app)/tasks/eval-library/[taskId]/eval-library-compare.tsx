@@ -155,6 +155,7 @@ export function EvalLibraryFilesSection({
     },
     enabled: target !== null && effectiveMode !== "original",
     staleTime: Infinity,
+    refetchOnMount: "always",
     retry: shouldRetryCommittedEval,
   });
   /** Reload the committed tree and retry any errored committed-file reads for this target. */

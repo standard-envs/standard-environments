@@ -86,15 +86,25 @@ it("falls back to repository name for legacy receipts and forwards revision and 
     text: "assert True",
   });
   expect(repoSourcesKeys.evalTree("u1", TARGET_LEGACY)).toEqual([
-    "repo-sources-eval-tree",
+    "repo-sources",
     "u1",
+    "eval-tree",
     "evals/close_duplicates",
     null,
     "example-org/notes",
   ]);
-  expect(repoSourcesKeys.evalFile("u1", TARGET_BY_ID, REV, "task/instruction.md")).toEqual([
-    "repo-sources-eval-file",
+  expect(repoSourcesKeys.evalFiles("u1", TARGET_BY_ID)).toEqual([
+    "repo-sources",
     "u1",
+    "eval-file",
+    "evals/close_duplicates",
+    47,
+    null,
+  ]);
+  expect(repoSourcesKeys.evalFile("u1", TARGET_BY_ID, REV, "task/instruction.md")).toEqual([
+    "repo-sources",
+    "u1",
+    "eval-file",
     "evals/close_duplicates",
     47,
     null,
