@@ -391,8 +391,8 @@ it("opens a held round with its results, and never reads it as accepted", async 
   expect(within(block).getByText("Clean")).toBeInTheDocument();
   expect(within(block).getByText("1 pass, 1 fail: typos")).toBeInTheDocument();
   expect(within(block).getByText("12:00 · cost $1.20 · 1 of 2 agents ran")).toBeInTheDocument();
-  expect(within(block).getByText("planner: ran, saved its run")).toBeInTheDocument();
-  expect(within(block).getByText("coder: did not start")).toBeInTheDocument();
+  expect(within(block).getByText("planner (claude · model-a): ran, saved its run")).toBeInTheDocument();
+  expect(within(block).getByText("coder (claude · model-a): did not start")).toBeInTheDocument();
 });
 
 it("says a team run that stopped with no score did so, and never shows a zero for it", async () => {
@@ -453,4 +453,106 @@ it("counts lint findings that come with no rule name, with no colon left over", 
   });
   await open({ body: evalDocument({ status: "held" }, [taskRecord({ status: "held" })], [held]) });
   expect(screen.getByText("Lint").nextElementSibling).toHaveTextContent(/^1 finding$/);
+});
+
+it("shows builder CLI, source round reference as plain text, and links a task to its earlier attempt", async () => {
+  const prevTask = "3f1c2a9e-0000-5000-8000-000000000000";
+  await open({
+    body: evalDocument(
+      { builder: { cli: "codex", model: "gpt-5", effort: "high" }, round: "run-round-7", retry_of: "eval-made-up-2" },
+      [taskRecord({ previous: prevTask })],
+    ),
+  });
+  expect(screen.getByText(/team · codex · gpt-5 · high · started/)).toBeInTheDocument();
+  expect(screen.getByText("Round run-round-7")).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /run-round-7/ })).not.toBeInTheDocument();
+  expect(task()).toHaveAttribute("id", `task-${taskRecord().id}`);
+  expect(within(task()).getByRole("link", { name: "Earlier attempt" })).toHaveAttribute(
+    "href",
+    `/tasks/evals/eval-made-up-2#task-${prevTask}`,
+  );
+});
+
+it("omits the earlier attempt link when retry_of is null", async () => {
+  await open({
+    body: evalDocument({ retry_of: null }, [taskRecord({ previous: "3f1c2a9e-0000-5000-8000-000000000000" })]),
+  });
+  expect(within(task()).queryByRole("link", { name: "Earlier attempt" })).not.toBeInTheDocument();
+});
+
+it("scrolls to a task hash fragment after an uncached eval finishes loading", async () => {
+  const anchor = `task-${taskRecord().id}`;
+  window.location.hash = `#${encodeURIComponent(anchor)}`;
+  const scrolled: string[] = [];
+  const original = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = function () {
+    scrolled.push(this.id);
+  };
+  try {
+    const delayed = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), "http://localhost");
+      if (pathname.endsWith(`/refinement/evals/${EVAL}`)) return delayed.promise;
+      if (pathname.endsWith("/reasons")) return new Response(JSON.stringify({ drafts: [], rounds: [] }));
+      throw new Error(`unexpected fetch ${pathname}`);
+    }));
+    renderEval();
+    expect(screen.getByText("Loading eval…")).toBeInTheDocument();
+    expect(scrolled).toEqual([]);
+    await act(async () => delayed.resolve(new Response(JSON.stringify(evalDocument({}, [taskRecord()])))));
+    await screen.findByRole("region", { name: TASK });
+    await waitFor(() => expect(scrolled).toEqual([anchor]));
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original;
+    window.location.hash = "";
+  }
+});
+
+it("renders step scores, team model, and criteria when present and omits them on legacy records", async () => {
+  const multi = gateRecord(1, "held", "A person has to judge this round.", {
+    trials: [
+      trialRecord("nop", { reward: 0 }, {
+        steps: [[{ dimension: "reward", value: 0 }], [{ dimension: "reward", value: 0 }]],
+      }),
+      trialRecord("oracle", { reward: 0.75 }, {
+        steps: [[{ dimension: "reward", value: 0.5 }], [{ dimension: "reward", value: 1 }]],
+      }),
+      trialRecord("team", { reward: 0.5 }, {
+        model: "team-model",
+        seats: [{ seat: "lead", exit: 0, trajectory: true }],
+        criteria: [
+          { dimension: "reward", name: "triaged", value: 0.5, weight: 1 },
+          { dimension: "quality", name: "clear", value: null, weight: null },
+        ],
+      }),
+    ],
+  });
+  await open({ body: evalDocument({ status: "held" }, [taskRecord({ status: "held" })], [multi]) });
+  const stepRows = within(screen.getByRole("table", { name: "Step scores" })).getAllByRole("row")
+    .map((row) => Array.from(row.querySelectorAll("th, td"), (cell) => cell.textContent));
+  expect(stepRows).toEqual([
+    ["Step score", "NOP 1", "Oracle 1", "NOP 2", "Oracle 2"],
+    ["reward", "0.00", "0.50", "0.00", "1.00"],
+  ]);
+  expect(screen.getByText(/team-model/)).toBeInTheDocument();
+  expect(screen.getByText("lead: ran, saved its run")).toBeInTheDocument();
+  expect(screen.getByText("reward · triaged: 0.50 (weight 1)")).toBeInTheDocument();
+  expect(screen.getByText("quality · clear")).toBeInTheDocument();
+});
+
+it("keeps round details clean when optional trial fields are omitted", async () => {
+  const legacy = gateRecord(1, "held", "A person has to judge this round.", {
+    trials: [{
+      agent: "team",
+      status: "scored",
+      scores: [{ dimension: "reward", value: 1 }],
+      seats: [{ seat: "lead", exit: 0, trajectory: true }],
+      seconds: 30,
+      cost: null,
+    }],
+  });
+  await open({ body: evalDocument({ status: "held", round: undefined }, [taskRecord({ status: "held", previous: undefined })], [legacy]) });
+  expect(screen.queryByRole("table", { name: "Step scores" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Criteria")).not.toBeInTheDocument();
+  expect(screen.getByText("lead: ran, saved its run")).toBeInTheDocument();
 });

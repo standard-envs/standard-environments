@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip, type ChipProps } from "@/components/ui/chip";
@@ -46,6 +46,11 @@ const TASK_WORDS: Readonly<Record<string, readonly [string, ChipProps["tone"]]>>
   no_gate: ["No gate yet", "neutral"],
   setup_draft: ["Needs setup", "warn"],
 };
+
+/** The DOM anchor id for one task section, matching earlier-attempt links. */
+function taskAnchor(taskId: string): string {
+  return `task-${encodeURIComponent(taskId)}`;
+}
 
 /** A task of the eval with the rounds to show under it. */
 interface TaskBlock {
@@ -207,6 +212,23 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
     enabled: data.rounds.length > 0,
   });
   const blocks = taskBlocks(data);
+  const scrolledRef = useRef<string | null>(null);
+  useEffect(() => {
+    const raw = window.location.hash.slice(1);
+    if (!raw) return;
+    let targetId = raw;
+    try {
+      targetId = decodeURIComponent(raw);
+    } catch {
+      return;
+    }
+    const key = `${record.id}#${targetId}`;
+    if (!targetId.startsWith("task-") || scrolledRef.current === key) return;
+    const node = document.getElementById(targetId);
+    if (!node) return;
+    scrolledRef.current = key;
+    node.scrollIntoView?.();
+  }, [record.id, blocks.length]);
   const about = [
     ...builderWords(record),
     record.effort,
@@ -215,6 +237,7 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
   return (
     <>
       <p className="text-[12px] text-muted">{about.join(" · ")}</p>
+      {record.round ? <p className="break-all font-mono text-[11.5px] text-muted">{`Round ${record.round}`}</p> : null}
       {record.fromMap !== null || record.retryOf !== null ? (
         <p className="flex flex-wrap gap-3 text-[12px]">
           {record.fromMap !== null ? <Link className="text-accent" href={evalHref(record.fromMap)}>From an earlier map</Link> : null}
@@ -238,6 +261,7 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
           userId={userId}
           evalId={record.id}
           block={block}
+          retryOf={record.retryOf}
           team={record.type === "mac"}
           why={why.data}
         />
@@ -266,10 +290,11 @@ function Stages({ stages }: { stages: readonly EvalStage[] }) {
 }
 
 /** One task, how it stands, its gate rounds, its files and what is decided on it. */
-function Task({ userId, evalId, block, team, why }: {
+function Task({ userId, evalId, block, retryOf, team, why }: {
   userId: string;
   evalId: string;
   block: TaskBlock;
+  retryOf: string | null;
   team: boolean;
   why?: EvalReasons;
 }) {
@@ -293,11 +318,20 @@ function Task({ userId, evalId, block, team, why }: {
   const reasonOf = (round: EvalRound, at: number) =>
     said.filter((each) => each.number === round.number)[block.rounds.slice(0, at).filter((one) => one.number === round.number).length];
   return (
-    <section aria-label={block.name} className="surface-card space-y-1 px-4 py-3">
+    <section
+      id={task ? taskAnchor(task.id) : undefined}
+      aria-label={block.name}
+      className="surface-card scroll-mt-4 space-y-1 px-4 py-3"
+    >
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="min-w-0 break-all font-mono text-[12px] font-medium">{block.name}</h2>
         {words !== null ? (
           <Chip tone={tone}>{missing === null ? words : `${words}: ${counted(missing, "thing")} missing`}</Chip>
+        ) : null}
+        {task?.previous && retryOf ? (
+          <Link className="text-[12px] text-accent underline" href={`${evalHref(retryOf)}#${taskAnchor(task.previous)}`}>
+            Earlier attempt
+          </Link>
         ) : null}
       </div>
       {task?.reason ? <p className="break-words text-[12px] text-muted">{task.reason}</p> : null}

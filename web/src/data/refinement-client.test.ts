@@ -2,8 +2,10 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { DatasetRequestError } from "./dataset-client";
 import {
+  fetchEval,
   fetchEvalLibrary,
   fetchEvalLibraryTask,
+  fetchEvals,
   fetchRefinementList,
   fetchRoundPlan,
   fetchWorkflowRefinement,
@@ -1544,4 +1546,152 @@ it("reads one Eval library task detail with its eval, task, gates and files", as
     code: "gate_held",
   })]);
   expect(detail.files).toEqual([{ path: "instruction.md", size: 12, binary: false, truncated: false }]);
+});
+
+it("retains builder CLI, round reference, task previous, step scores, trial model, seat CLI/model, and criteria", async () => {
+  const populated = {
+    id: "eval-1",
+    status: "held",
+    map_only: false,
+    type: "mac",
+    label: "Ticket triage",
+    builder: { cli: "codex", model: "gpt-5", effort: "high" },
+    created_at: at(10),
+    ended_at: at(11),
+    cancel_requested_at: null,
+    stages: [{ code: "gates", state: "done", task: "close_duplicates", round: 1, of: 3, started_at: at(10), ended_at: at(11) }],
+    round: "run-round-7",
+    retry_of: "eval-0",
+    from_map: null,
+    failure: null,
+    attempts: [],
+    actions: [],
+  };
+  const taskId = "3f1c2a9e-0000-5000-8000-000000000001";
+  const prevId = "3f1c2a9e-0000-5000-8000-000000000000";
+  const doc = {
+    format: 1,
+    evals: [populated],
+    tasks: [{
+      id: taskId, eval: "eval-1", name: "close_duplicates", org: "acme", previous: prevId,
+      push_blocked: null, status: "held", reason: null, setup: null, decision: null, actions: [],
+    }],
+    gates: [{
+      eval: "eval-1",
+      task: "close_duplicates",
+      task_id: taskId,
+      number: 1,
+      status: "held",
+      reason: null,
+      trials: [
+        {
+          agent: "nop",
+          status: "scored",
+          scores: [{ dimension: "reward", value: 0 }],
+          steps: [[{ dimension: "reward", value: 0 }], [{ dimension: "reward", value: 0 }]],
+          seats: [],
+          model: null,
+          seconds: null,
+          cost: null,
+          criteria: [],
+        },
+        {
+          agent: "oracle",
+          status: "scored",
+          scores: [{ dimension: "reward", value: 0.75 }],
+          steps: [[{ dimension: "reward", value: 0.5 }], [{ dimension: "reward", value: 1 }]],
+          seats: [],
+          model: null,
+          seconds: null,
+          cost: null,
+          criteria: [],
+        },
+        {
+          agent: "team",
+          status: "scored",
+          scores: [{ dimension: "reward", value: 0.5 }],
+          steps: [],
+          seats: [{ seat: "lead", cli: "claude", model: "model-x", exit: 0, trajectory: true }],
+          model: "team-model",
+          seconds: 90,
+          cost: 0.42,
+          criteria: [{ dimension: "reward", name: "triaged", value: 0.5, weight: 1 }],
+        },
+      ],
+      checks: { lint: { status: "clean", count: 0, rules: [] }, check: [], analyze: [], report: [] },
+      advisories: [],
+      refinement: null,
+    }],
+  };
+
+  mockFetch(200, { format: 1, evals: [populated], next: null });
+  const list = await fetchEvals();
+  expect(list.evals[0]?.builderCli).toBe("codex");
+  expect(list.evals[0]?.round).toBe("run-round-7");
+
+  mockFetch(200, doc);
+  const detail = await fetchEval("eval-1");
+  expect(detail.eval.builderCli).toBe("codex");
+  expect(detail.eval.round).toBe("run-round-7");
+  expect(detail.tasks[0]?.previous).toBe(prevId);
+  expect(detail.rounds[0]?.trials[0]?.steps).toEqual([[{ dimension: "reward", value: 0 }], [{ dimension: "reward", value: 0 }]]);
+  expect(detail.rounds[0]?.trials[1]?.steps).toEqual([[{ dimension: "reward", value: 0.5 }], [{ dimension: "reward", value: 1 }]]);
+  expect(detail.rounds[0]?.trials[2]?.model).toBe("team-model");
+  expect(detail.rounds[0]?.trials[2]?.seats[0]).toEqual({ seat: "lead", cli: "claude", model: "model-x", exit: 0, trajectory: true });
+  expect(detail.rounds[0]?.trials[2]?.criteria).toEqual([{ dimension: "reward", name: "triaged", value: 0.5, weight: 1 }]);
+});
+
+it("keeps older eval list and detail records readable when new fields are null or omitted", async () => {
+  const legacyEval = {
+    id: "eval-legacy",
+    status: "done",
+    map_only: false,
+    type: "single",
+    label: "Legacy eval",
+    builder: { model: "model-old", effort: "" },
+    created_at: at(1),
+    retry_of: null,
+    from_map: null,
+    failure: null,
+    attempts: [],
+    actions: [],
+  };
+  mockFetch(200, { format: 1, evals: [legacyEval], next: null });
+  const list = await fetchEvals();
+  expect(list.evals[0]?.builderCli).toBeNull();
+  expect(list.evals[0]?.round).toBeNull();
+
+  mockFetch(200, {
+    format: 1,
+    evals: [{ ...legacyEval, round: null }],
+    tasks: [{
+      id: "task-legacy", name: "old_task", status: "no_gate", reason: null, setup: null, decision: null, actions: [],
+    }],
+    gates: [{
+      task: "old_task",
+      task_id: "task-legacy",
+      number: 1,
+      status: "accepted",
+      reason: null,
+      trials: [{
+        agent: "team",
+        status: "scored",
+        scores: [{ dimension: "reward", value: 1 }],
+        seats: [{ seat: "lead", exit: 0, trajectory: true }],
+        seconds: 10,
+        cost: null,
+      }],
+      checks: { lint: { status: "clean", count: 0, rules: [] }, check: [], analyze: [], report: [] },
+      advisories: [],
+      refinement: null,
+    }],
+  });
+  const detail = await fetchEval("eval-legacy");
+  expect(detail.eval.builderCli).toBeNull();
+  expect(detail.eval.round).toBeNull();
+  expect(detail.tasks[0]?.previous).toBeNull();
+  expect(detail.rounds[0]?.trials[0]?.steps).toBeUndefined();
+  expect(detail.rounds[0]?.trials[0]?.model).toBeUndefined();
+  expect(detail.rounds[0]?.trials[0]?.seats[0]?.cli).toBeUndefined();
+  expect(detail.rounds[0]?.trials[0]?.criteria).toBeUndefined();
 });

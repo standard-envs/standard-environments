@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent4/sta-1858-evals-detail-parity"
+  at: "2026-12-29T05:41:25.414398Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed for STA-1858 against refinement-client.ts, evals-list.tsx, eval-page.tsx, eval-round.tsx, and docs_seed/tasks.json (tasks-evals-* blocks). The rest of each note was not re-read."
+  details: "STA-1858: retain and display optional builder.cli, round (plain text), task previous anchor link, trial steps, model, seat cli/model, and criteria."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent4/sta-1858-evals-detail-parity"
+  at: "2026-12-29T05:41:25.414398Z"
+  kind: reread
+  status: pass
+  method: "Read the passages changed for STA-1858 against refinement-client.ts, evals-list.tsx, eval-page.tsx, eval-round.tsx, and docs_seed/tasks.json (tasks-evals-* blocks). The rest of each note was not re-read."
+  details: "STA-1858: retain and display optional builder.cli, round (plain text), task previous anchor link, trial steps, model, seat cli/model, and criteria."

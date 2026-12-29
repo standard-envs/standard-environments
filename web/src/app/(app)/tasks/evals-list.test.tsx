@@ -78,11 +78,27 @@ it("gives each eval a line with its kind, model, age and standing, which opens i
 
   await screen.findByRole("list", { name: "Evals" });
   expect(rows()).toEqual([
-    "Ticket triageHeld for youteam · model-a · 2h ago",
-    "Refund checksStartingsingle agent · model-a · 2h ago",
+    "Ticket triageHeld for youteam · claude · model-a · 2h ago",
+    "Refund checksStartingsingle agent · claude · model-a · 2h ago",
   ]);
   expect(screen.getByRole("link", { name: /Ticket triage/ })).toHaveAttribute("href", `/tasks/evals/${EVAL}`);
   expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+});
+
+it("shows the source round reference when present and handles legacy records omitting CLI and round", async () => {
+  app({
+    "": page([
+      evalRecord({ id: "eval-with-round", label: "With round", round: "run-round-7", builder: { cli: "codex", model: "model-b", effort: "high" } }),
+      evalRecord({ id: "eval-legacy", label: "Legacy", round: undefined, builder: { model: "model-old", effort: "" } }),
+    ]),
+  });
+  renderList();
+
+  await screen.findByRole("list", { name: "Evals" });
+  expect(rows()).toEqual([
+    "With roundRunningteam · codex · model-b · from run-round-7 · 2h ago",
+    "LegacyRunningteam · model-old · 2h ago",
+  ]);
 });
 
 it("says there are no evals only when the service says there are none", async () => {

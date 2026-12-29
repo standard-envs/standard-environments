@@ -51,10 +51,10 @@ export function EvalChip({ record }: { record: RefinementEval }) {
   return <Chip tone={tone}>{words}</Chip>;
 }
 
-/** The kind of eval and the model that builds it. */
+/** The kind of eval, builder CLI, and model that builds it. */
 export function builderWords(record: RefinementEval): string[] {
   const kind = record.type === null ? "" : (TYPE_WORDS[record.type] ?? record.type);
-  return [kind, record.model].filter(Boolean);
+  return [kind, record.builderCli, record.model].filter((word): word is string => Boolean(word));
 }
 
 /** Where one eval's page is. */
@@ -123,13 +123,17 @@ function ConfiguredEvalsList({ userId }: { userId: string }) {
 
 /** One eval's line, which opens its page. */
 function EvalRow({ record }: { record: RefinementEval }) {
-  const about = [...builderWords(record), record.createdAt === null ? "" : formatRelative(record.createdAt)];
+  const about = [
+    ...builderWords(record),
+    record.round ? `from ${record.round}` : "",
+    record.createdAt === null ? "" : formatRelative(record.createdAt),
+  ];
   return (
     <li>
       <Link href={evalHref(record.id)} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 hover:text-accent">
         <span className="min-w-0 break-words text-[13px] font-medium">{record.label}</span>
         <EvalChip record={record} />
-        <span className="font-mono text-[10.5px] text-faint sm:ml-auto">{about.filter(Boolean).join(" · ")}</span>
+        <span className="min-w-0 break-words font-mono text-[10.5px] text-faint sm:ml-auto">{about.filter(Boolean).join(" · ")}</span>
       </Link>
     </li>
   );

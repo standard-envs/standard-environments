@@ -1542,10 +1542,11 @@ const evalSchema = z.object({
   map_only: z.boolean(),
   type: z.string().nullable(),
   label: z.string(),
-  builder: z.object({ model: z.string(), effort: z.string() }),
+  builder: z.object({ cli: z.string().optional(), model: z.string(), effort: z.string() }),
   created_at: z.string().nullable(),
   cancel_requested_at: z.string().nullable().optional(),
   stages: z.array(evalStageSchema).optional(),
+  round: z.string().nullable().optional(),
   retry_of: z.string().nullable(),
   from_map: z.string().nullable(),
   failure: noteSchema,
@@ -1565,6 +1566,7 @@ const decisionSchema = z.object({
 const evalTaskSchema = z.object({
   id: z.string(),
   name: z.string(),
+  previous: z.string().nullable().optional(),
   status: z.string(),
   reason: noteSchema,
   setup: z.object({ missing: z.number() }).nullable(),
@@ -1572,14 +1574,29 @@ const evalTaskSchema = z.object({
   decision: decisionSchema,
   actions: z.array(actionSchema),
 });
+const scoreSchema = z.object({ dimension: z.string(), value: z.number() });
 const trialSchema = z.object({
   agent: z.string(),
   status: z.string(),
-  scores: z.array(z.object({ dimension: z.string(), value: z.number() })),
+  scores: z.array(scoreSchema),
+  steps: z.array(z.array(scoreSchema)).optional(),
   /** An exit is a number, "not_started", or null for an agent still running at the end. */
-  seats: z.array(z.object({ seat: z.string(), exit: z.union([z.number(), z.string()]).nullable(), trajectory: z.boolean() })),
+  seats: z.array(z.object({
+    seat: z.string(),
+    cli: z.string().optional(),
+    model: z.string().optional(),
+    exit: z.union([z.number(), z.string()]).nullable(),
+    trajectory: z.boolean(),
+  })),
+  model: z.string().nullable().optional(),
   seconds: z.number().nullable(),
   cost: z.number().nullable(),
+  criteria: z.array(z.object({
+    dimension: z.string(),
+    name: z.string(),
+    value: z.number().nullable(),
+    weight: z.number().nullable(),
+  })).optional(),
 });
 const reviewSchema = z.array(z.object({ id: z.string(), outcome: z.string().nullable() }));
 const gateSchema = z.object({
@@ -1617,11 +1634,13 @@ export interface RefinementEval {
   readonly mapOnly: boolean;
   readonly type: string | null;
   readonly label: string;
+  readonly builderCli: string | null;
   readonly model: string;
   readonly effort: string;
   readonly createdAt: string | null;
   readonly cancelAsked: boolean;
   readonly stages: readonly EvalStage[];
+  readonly round: string | null;
   readonly retryOf: string | null;
   readonly fromMap: string | null;
   readonly failure: string | null;
@@ -1642,6 +1661,7 @@ export type EvalDecision = NonNullable<z.infer<typeof decisionSchema>>;
 export interface EvalTask {
   readonly id: string;
   readonly name: string;
+  readonly previous: string | null;
   readonly status: string;
   readonly reason: string | null;
   /** How many things a draft's setup lacks. */
@@ -1689,11 +1709,13 @@ function evalOf(record: z.infer<typeof evalSchema>): RefinementEval {
     mapOnly: record.map_only,
     type: record.type,
     label: record.label,
+    builderCli: record.builder.cli || null,
     model: record.builder.model,
     effort: record.builder.effort,
     createdAt: record.created_at,
     cancelAsked: Boolean(record.cancel_requested_at),
     stages: record.stages ?? [],
+    round: record.round || null,
     retryOf: record.retry_of,
     fromMap: record.from_map,
     failure: record.failure?.summary ?? null,
@@ -1709,6 +1731,7 @@ function taskOf(task: z.infer<typeof evalTaskSchema>): EvalTask {
   return {
     id: task.id,
     name: task.name,
+    previous: task.previous || null,
     status: task.status,
     reason: task.reason?.summary ?? null,
     missing: task.setup?.missing ?? null,
