@@ -4,3 +4,9 @@
   kind: reread
   status: pass
   method: "Read the ADR against public_score_adapters.py:80\u2013208, 232\u2013267, 283\u2013488 and 499\u2013624. Checked source and score bounds, format and Harbor decoding, distinct-model rollup, measured timing and skip counters. No changes to or review of storage or search."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/agent7"
+  at: "2026-12-29T08:11:23.769042Z"
+  kind: reread
+  status: pass
+  method: "Rechecked amended ADR against public_score_adapters.py:96\u2013112 and 161\u2013208 for boolean score parity, read-only per-model scores and derived validation. Re-read local format and runtime handling at 311\u2013381 and 501\u2013574."

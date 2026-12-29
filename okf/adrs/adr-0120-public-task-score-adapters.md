@@ -34,6 +34,9 @@ aliases can shorten task names.
 The shared normalizer rejects nonfinite and out-of-range scores and scales
 the source bounds to [0, 1]. It averages observations within each task and
 model before computing the task's score statistics over distinct models.
+The per-model score map is read-only so its scores stay consistent with
+those statistics. With the default [0, 1] scale, binary and pass-rate
+sources can supply boolean cells in structured and delimited formats.
 Use `pass_rate` when combining binary attempts into a fraction. A task with
 one scored model has a model count of one. The summary counts single-model
 and multi-model tasks separately, along with filtered and unscored inputs.

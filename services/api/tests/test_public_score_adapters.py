@@ -1,8 +1,10 @@
 """Unit tests for public per-task scores."""
 
+import csv
 import json
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -282,3 +284,47 @@ def test_registry_resolves_both_adapters() -> None:
     )
     with pytest.raises(ValueError, match="unknown public score adapter"):
         resolve_public_score_adapter("example")
+
+
+@pytest.mark.parametrize(("extension", "delimiter"), [("csv", ","), ("tsv", "\t")])
+def test_delimited_binary_outcomes_match_json(
+    tmp_path: Path, extension: str, delimiter: str
+) -> None:
+    """Decode delimited booleans emitted by the CSV writer like JSON booleans."""
+    rows = [
+        {"task": "one", "model": "alpha", "score": True},
+        {"task": "one", "model": "beta", "score": False},
+    ]
+    table_path = tmp_path / f"scores.{extension}"
+    with table_path.open("w", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(
+            file, fieldnames=["task", "model", "score"], delimiter=delimiter
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+    json_path = tmp_path / "scores.json"
+    json_path.write_text(json.dumps(rows), encoding="utf-8")
+    source = replace(_SOURCE, score_unit=ScoreUnit.BINARY_PASS)
+    adapter = resolve_public_score_adapter("hf_github_per_task")
+
+    expected = adapter(json_path, source, mapping=_MAPPING)
+    assert expected.records[0].per_model_scores == {"alpha": 1.0, "beta": 0.0}
+    try:
+        observed = adapter(table_path, source, mapping=_MAPPING)
+    except ValueError as exc:
+        pytest.fail(f"{extension} failed to decode a binary outcome: {exc}")
+    assert observed == expected
+
+
+def test_snapshot_keeps_model_scores_consistent_with_extrema(tmp_path: Path) -> None:
+    """Keep published extrema tied to the normalized scores after return."""
+    path = tmp_path / "scores.csv"
+    path.write_text("task,model,score\none,alpha,1\none,beta,0.4\n", encoding="utf-8")
+    result = resolve_public_score_adapter("hf_github_per_task")(
+        path, _SOURCE, mapping=_MAPPING
+    )
+    (record,) = result.records
+
+    with pytest.raises(TypeError):
+        cast(dict[str, float], record.per_model_scores)["alpha"] = 0.0
+    assert record.strongest_score == record.per_model_scores["alpha"] == 1.0

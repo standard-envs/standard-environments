@@ -53,7 +53,7 @@ def _label(value: object, field_name: str) -> str:
 
 
 def _number(value: object, field_name: str) -> float:
-    """Parse finite numeric cells and report the field on failure."""
+    """Parse numeric cells and reject NaN and infinity as malformed input."""
     if not isinstance(value, (int, float, Decimal, str)) or isinstance(value, bool):
         raise ValueError(f"{field_name} must be numeric")
     try:
@@ -95,12 +95,14 @@ class ScoreScale:
 
     def normalize(self, value: object, unit: ScoreUnit) -> float:
         """Scale one observation and enforce binary outcomes when requested."""
-        if (
-            isinstance(value, bool)
-            and unit in (ScoreUnit.BINARY_PASS, ScoreUnit.PASS_RATE)
-            and (self.minimum, self.maximum) == (0.0, 1.0)
-        ):
-            return float(value)
+        if unit in (ScoreUnit.BINARY_PASS, ScoreUnit.PASS_RATE) and (
+            self.minimum,
+            self.maximum,
+        ) == (0.0, 1.0):
+            if isinstance(value, str):
+                value = {"true": True, "false": False}.get(value.strip().lower(), value)
+            if isinstance(value, bool):
+                return float(value)
         number = _number(value, "score")
         if not self.minimum <= number <= self.maximum:
             raise ValueError(
@@ -157,7 +159,7 @@ class TaskPublicScoreSnapshotRecord:
     source_url: str
     source_revision: str
     score_unit: ScoreUnit
-    per_model_scores: Mapping[str, float]
+    per_model_scores: Mapping[str, float] = field(hash=False)
     typical_runtime_sec: float | None = None
     runtime_field_name: str | None = None
     runtime_unit: RuntimeUnit | None = None
@@ -186,7 +188,7 @@ class TaskPublicScoreSnapshotRecord:
         scores = dict(sorted(scores.items()))
         strongest = max(scores, key=scores.__getitem__)
         weakest = min(scores, key=scores.__getitem__)
-        object.__setattr__(self, "per_model_scores", scores)
+        object.__setattr__(self, "per_model_scores", MappingProxyType(scores))
         object.__setattr__(self, "model_count", len(scores))
         object.__setattr__(self, "strongest_model", strongest)
         object.__setattr__(self, "strongest_score", scores[strongest])
@@ -307,7 +309,7 @@ def _array(value: object, name: str) -> list[object]:
 
 
 def _parquet_rows(path: Path) -> Iterator[_Row]:
-    """Read a local Parquet file through the pinned DuckDB dependency."""
+    """Read Parquet by descriptor so input paths cannot expand as globs."""
     import duckdb
 
     with path.open("rb") as file, duckdb.connect(":memory:") as connection:
@@ -501,6 +503,7 @@ def _seconds(value: object, unit: RuntimeUnit) -> float | None:
     if _missing(value):
         return None
     raw = _number(value, "runtime")
+    # Zero is an unmeasured sentinel. Negative observations indicate malformed timing.
     if raw == 0.0:
         return None
     seconds = raw * _SECONDS_PER_UNIT[unit]
