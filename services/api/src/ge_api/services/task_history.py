@@ -437,6 +437,9 @@ async def _fill_team_seats(
         trial = await session.get_one(Trial, trial_id)
         if trial.harbor_payload.get("lineup_digest") != lineup[1]:
             await patch_payload(session, trial, {"lineup_digest": lineup[1]})
+    # Review finding (changed tokens or cost do not queue preparation) shown invalid:
+    # `actor_metrics` reads only these two columns here, and takes its figures from the
+    # files, which are the ones read before.
     after = {name: seat.observed_cli for name, seat in stored.items()}
     return after != before
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import pickle
 import re
 from collections import Counter
 from collections.abc import Callable
@@ -940,7 +941,7 @@ async def test_rows_of_another_roster_are_not_current(
     await prepare(run)
     run.stored = [SimpleNamespace(**row) for row in run.actor_rows.values()]
     source = trial_display.source_revision(run.trial, run.job, is_team=True)  # type: ignore[arg-type]
-    asked = {run.trial.trial_id: source}
+    asked = {run.trial.trial_id: (source, 0)}
     current = actor_metrics.current_actor_trials
     assert await current(run.session(), asked) == {run.trial.trial_id}
     run.members += SavedRun({}, seats=("late",)).members
@@ -1054,6 +1055,40 @@ async def test_seats_whose_files_no_step_received_are_read_from_the_agent_folder
     assert _picked(step, "turns", "status") == (None, "unavailable")
 
 
+@pytest.mark.parametrize("long", ["service_tier", "model_name"])
+def test_a_pass_keeps_no_text_that_it_did_not_count(long: str) -> None:
+    """A turn's tier and model are read for its price; a long one in each trace would
+    stay in memory, unlike the documents, which are counted."""
+    text = "x" * 100_000
+    turn = _turn(0, metrics=_usage(700, 7, extra={"service_tier": text}))
+    if long == "model_name":
+        turn = _turn(0, metrics=_usage(700, 7), model_name=text)
+    left = 1_000_000
+    actors = ActorPass(uuid4(), "rev", {}, {"dev": None}, {}, PRICES, str, left)
+    actors.observe("agent/dev/trajectory.json", _trace("codex", LISTED, turn))
+    trace = actors.traces[""]["dev"]
+    assert trace is not None
+    counted = left - actors.room
+    assert len(pickle.dumps([trace.usage, trace.document])) < counted + 1_000
+    assert len(pickle.dumps(trace)) < counted + 2_000
+
+
+@pytest.mark.parametrize(
+    ("requests", "stored"), [(2**31 - 1, 2**31 - 1), (2**31, None), (2**63 - 1, None)]
+)
+def test_a_count_wider_than_its_column_is_unknown(
+    tmp_path: Path, requests: int, stored: int | None
+) -> None:
+    """A trace may state any 64-bit count; one its column cannot hold would fail the
+    save of every row of the trial."""
+    turn = _turn(0, metrics=_usage(2**40, 7), llm_call_count=requests)
+    _write(tmp_path, _one_seat("dev", _trace("codex", LISTED, turn)))
+    row = _extract(tmp_path)[("", "dev")]
+    counts = ("priced_calls", "total_calls", "llm_calls")
+    assert _picked(row, *counts) == (stored,) * 3
+    assert _picked(row, "turns", "n_input_tokens") == (1, 2**40)
+
+
 async def test_a_run_with_no_seat_or_step_stores_no_row(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
@@ -1063,6 +1098,17 @@ async def test_a_run_with_no_seat_or_step_stores_no_row(
     await prepare(plain)
     assert plain.actor_rows == {}
     assert len(plain.added) == 2
+
+
+def _older_row(run: SavedRun) -> SimpleNamespace:
+    """The identity of a seat's row that an earlier import of *run* saved."""
+    return SimpleNamespace(
+        trial_id=run.trial.trial_id,
+        source_revision="older",
+        extractor_version=actor_metrics.ACTOR_EXTRACTOR_VERSION,
+        phase="",
+        actor="dev",
+    )
 
 
 @pytest.mark.parametrize("over", [0, 1])
@@ -1081,6 +1127,22 @@ async def test_a_result_that_names_too_many_parts_stores_no_row(
     assert len(run.actor_rows) == (0 if over else len(names))
 
 
+@pytest.mark.parametrize("named", ["steps", "seats"])
+async def test_a_run_imported_again_with_too_many_parts_loses_its_rows(
+    prepare: Callable[..., Any], tmp_path: Path, named: str
+) -> None:
+    """The rows of its earlier import would stay, and be shown as this one's."""
+    _write(tmp_path / "trial", {"agent/note.txt": b""})
+    names = [f"p{n}" for n in range(_MAX_RETAINED_STEP_ENTRIES + 1)]
+    steps = [{"step_name": name} for name in names if named == "steps"]
+    seats = tuple(name for name in names if named == "seats")
+    run = SavedRun({"step_results": steps}, seats=seats)
+    run.stored = [_older_row(run)]
+    await prepare(run)
+    assert run.actor_rows == {}
+    assert len(run.cleared) == 1
+
+
 async def test_a_run_whose_seats_are_gone_loses_their_rows(
     prepare: Callable[..., Any], tmp_path: Path
 ) -> None:
@@ -1088,15 +1150,7 @@ async def test_a_run_whose_seats_are_gone_loses_their_rows(
     rows of an older source."""
     _write(tmp_path / "trial", {"agent/trajectory.json": DEV_BUILD})
     run = SavedRun({})
-    run.stored = [
-        SimpleNamespace(
-            trial_id=run.trial.trial_id,
-            source_revision="older",
-            extractor_version=actor_metrics.ACTOR_EXTRACTOR_VERSION,
-            phase="",
-            actor="dev",
-        )
-    ]
+    run.stored = [_older_row(run)]
     await prepare(run)
     assert len(run.cleared) == 1
     assert run.actor_rows == {}
@@ -1156,7 +1210,7 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A late call replaces a session's times, its expiry restores them, and a seat
-    whose figures stand is not written (ADR-0035)."""
+    whose figures stand is not written (ADR-0035), nor one saved since it was read."""
     trial, job = uuid4(), uuid4()
     rows = [
         _seat_row(trial, "late", (200, 280, "session"), (200, 280)),
@@ -1170,14 +1224,21 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
     )
     monkeypatch.setattr(actor_metrics, "seat_ttft", timed)
     written: dict[str, tuple[Any, ...]] = {}
+    held: dict[str, tuple[Any, ...]] = {}
 
     async def execute(statement: Any) -> Any:
-        """Return the rows, or keep one update by the seat it names."""
+        """Return the rows, or keep one update and what it requires, by seat."""
         if statement.is_select:
             return Rows(rows)
         bound = statement.compile().params
         written[bound["actor_1"]] = tuple(
             bound[name] for name in actor_metrics.TTFT_COLUMNS
+        )
+        sql = str(statement.compile(dialect=postgresql.dialect()))
+        held[bound["actor_1"]] = tuple(
+            bound.get(f"{name}_1")
+            for name in actor_metrics.TTFT_COLUMNS
+            if f"{TABLE}.{name} IS NOT DISTINCT FROM" in sql
         )
         return Rows([])
 
@@ -1187,6 +1248,11 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
         "late": (40, 45, "gateway"),
         "expired": (300, 380, "session"),
         "gone": (None, None, None),
+    }
+    assert held == {
+        "late": (200, 280, "session"),
+        "expired": (90, 95, "gateway"),
+        "gone": (90, 95, "gateway"),
     }
     timed.assert_awaited_once_with(session, {job})
 
@@ -1251,13 +1317,19 @@ async def test_backfill_asks_for_seats_and_steps_that_were_never_measured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A team or a run with steps whose page is current is queued once while its rows
-    are missing or older, and a plain run is not."""
+    are missing or older, and a plain run is not. One with too many parts for any row
+    is queued only while it still has some."""
+    names = [f"p{n}" for n in range(_MAX_RETAINED_STEP_ENTRIES + 1)]
+    many_steps = SavedRun({"step_results": [{"step_name": name} for name in names]})
+    many_seats = SavedRun({}, seats=tuple(names))
     team, steps, plain = (
         SavedRun({}, seats=("dev",)),
         SavedRun({"step_results": [{"step_name": "one"}]}),
         SavedRun({}),
     )
-    runs = {run.trial.trial_id: run for run in (team, steps, plain)}
+    runs = {
+        run.trial.trial_id: run for run in (team, steps, plain, many_steps, many_seats)
+    }
     sources = {
         key: trial_display.source_revision(
             run.trial,  # type: ignore[arg-type]
@@ -1294,7 +1366,7 @@ async def test_backfill_asks_for_seats_and_steps_that_were_never_measured(
     monkeypatch.setattr(
         display_preparation,
         "trials_with_team_members",
-        AsyncMock(return_value={team.trial.trial_id}),
+        AsyncMock(return_value={team.trial.trial_id, many_seats.trial.trial_id}),
     )
     for rows, asked in (
         ([], {team, steps}),
@@ -1302,13 +1374,18 @@ async def test_backfill_asks_for_seats_and_steps_that_were_never_measured(
         ([stored(team, now), stored(steps, now)], set()),
         # Its seats are gone and its page is current, so only its rows show it.
         ([stored(team, now), stored(steps, now), stored(plain, now - 1)], {plain}),
+        (
+            [stored(run, now) for run in (team, steps, many_steps, many_seats)],
+            {many_steps, many_seats},
+        ),
     ):
         queue.reset_mock()
 
         async def execute(statement: Any, rows: Any = rows) -> Rows:
             """The seats, or the saved rows, of the trials it asks for."""
             [asked] = statement.compile().params.values()
-            kept = team.members if "trial_team_members" in str(statement) else rows
+            members = [*team.members, *many_seats.members]
+            kept = members if "trial_team_members" in str(statement) else rows
             return Rows([row for row in kept if row.trial_id in asked])
 
         async def scalars(statement: Any, execute: Any = execute) -> Any:

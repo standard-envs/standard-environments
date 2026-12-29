@@ -68,13 +68,6 @@
   status: pass
   method: "Read the paragraph on seat_cost against _price, seat_cost and seat_prices in seat_cost.py and StoredPlatformCatalog.read, and earlier the paragraph on a seat's tokens and cost against team_evidence.py. The rest of the note was not re-read."
   details: "STA-1839: seat prices read the stored OpenRouter list at any age; seat_tokens and seat_recorded_cost are public names now."
-- note: "okf/architectures/prepared-display-reads.md"
-  by: "claude/sta-1839-actor-metrics-projection"
-  at: "2026-12-29T11:40:43.537976Z"
-  kind: reread
-  status: pass
-  method: "Read the bullets on seats, steps, cost and call counts in 'Seat and step metrics' against ActorPass.rows, _seated, _seats, _seat, _phase and _hub_seats, seat_cost, seat_recorded_cost and result_team_seats at this change, and earlier the whole section against actor_metrics.py, _bundled in seat_cost.py, retained_agent_metadata.py and save_trial_display, and the backfill paragraph against backfill_display_jobs. The rest of the note was not re-read."
-  details: "STA-1839: one row for each seat and each step, none past 1,024 of either, saved 500 to a statement; a step is a team's by the trial's roster, its result's seats or a seat's trajectory; the hub's log of each call and the seats that ran in steps follow in STA-1839-C; the backfill also queues a trial that lost its seats and steps but still has rows; a trace's turn is priced at its own time."
 - note: "okf/adrs/adr-0111-team-agent-analytics.md"
   by: "claude/sta-1839-actor-metrics-projection"
   at: "2026-12-29T11:40:45.874362Z"
@@ -82,3 +75,10 @@
   status: pass
   method: "Read decision 4 against actor_metrics.py (rows, _seats, _seat, _hub_seats) at this change, and earlier the STA-1839 status row and migration 20261229_trial_actor_metric_projections. The other decisions and the measurements were not checked again."
   details: "STA-1839: the table holds one row for each seat and each step; a seat in one step, figures of seats that ran in steps, and prices from the hub's log of each call follow in STA-1839-C."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T12:34:01.645451Z"
+  kind: reread
+  status: pass
+  method: "Read the section on seat and step metrics and the backfill paragraph against actor_metrics.py, display_preparation.py, seat_cost.py and trial_display.py. The rest of the note was not re-read."
+  details: "STA-1839: one row for each seat and each step, saved 500 to a statement; a step is a team's by the roster, its result's seats or a seat's trajectory; the hub's log of each call and the seats that ran in steps follow in STA-1839-C; a run past 1,024 steps or seats has its older rows deleted and is queued only while it has rows; a count too large for its column is unknown; a trajectory is priced as it is read and no call is kept; the score drain does not overwrite first-token columns changed since its read."

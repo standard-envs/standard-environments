@@ -99,8 +99,8 @@ async def backfill_display_jobs(
     with_members = await trials_with_team_members(session, [t.trial_id for t in trials])
     # As `actor_pass`: rows can outlive a trial's seats and steps, and are cleared then.
     saved = await trials_with_actor_rows(session, [t.trial_id for t in trials])
-    # The revision of each trial with seats or steps, whose metrics are stored apart.
-    acting: dict[UUID, str] = {}
+    # The revision and step count of each trial whose seats and steps have own rows.
+    acting: dict[UUID, tuple[str, int]] = {}
     pending: list[UUID] = []
     for trial in trials:
         job = await session.get(JobSubmission, trial.job_id)
@@ -111,8 +111,9 @@ async def backfill_display_jobs(
         if job is None:
             continue
         source = source_revision(trial, job, is_team=is_team)
-        if trial.trial_id in with_members | saved or step_records(trial.harbor_payload):
-            acting[trial.trial_id] = source
+        steps = step_records(trial.harbor_payload)
+        if trial.trial_id in with_members | saved or steps:
+            acting[trial.trial_id] = source, len(steps)
         if (
             not cached_trial
             or cached_trial.source_revision != source

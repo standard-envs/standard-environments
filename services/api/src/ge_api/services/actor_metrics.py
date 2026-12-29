@@ -100,17 +100,24 @@ _TOKENS = {
 }
 #: Every column of figures but cost and first-token times.
 _FIGURES = (*_COUNTS, *_TOKENS, "n_cache_write_tokens", "wall_seconds", "agent_seconds")
+#: The largest count each column holds; a trace can state one that would fail the save.
+_LARGEST = {
+    column.name: 2 ** (63 if isinstance(column.type, sa.BigInteger) else 31) - 1
+    for column in TrialActorMetricProjection.__table__.columns
+    if isinstance(column.type, sa.Integer)
+}
 #: The names a response gives the ordinary service tier (Anthropic, OpenAI).
 _STANDARD_TIERS = frozenset({"", "standard", "default"})
 
 
 @dataclass(slots=True)
 class _Trace:
-    """What is kept of one trajectory once its text is let go."""
+    """What is kept of one trajectory once its text is let go: no call, whose model and
+    tier are text that nothing counted (6 traces held 48 MiB of it, 2026-12-29)."""
 
     document: dict[str, Any]
     usage: dict[str, Any]
-    calls: list[SeatCall]
+    cost: SeatCostSummary
 
 
 @dataclass(slots=True)
@@ -333,7 +340,7 @@ class ActorPass:
         document: dict[str, Any],
         sealed: Sequence[dict[str, Any] | None] = (),
     ) -> None:
-        """Keep the counts of a trajectory its reader holds, under the totals its file
+        """Count and price a trajectory its reader holds, under the totals its file
         *sealed*; one past the projection limits or the `room` is unread. Blocking."""
         if (scope := self.scope(path)) is None:
             return
@@ -353,13 +360,24 @@ class ActorPass:
             return
         self.room -= size
         usage = trajectory_metrics(document)
-        calls = _trace_calls(document, usage, self.routes.get(actor))
-        found[actor] = _Trace(compact, usage, calls)
+        route, whole = self.routes.get(actor), usage.get("total_cost_usd")
+        calls = _trace_calls(document, usage, route)
+        cost = (
+            seat_cost(calls, prices=self.prices, route=route)
+            if whole is None
+            else _own_cost(whole, max(sum(c.requests for c in calls), 1))
+        )
+        found[actor] = _Trace(compact, usage, cost)
 
     def rows(self, resolved: ResolvedTrialArtifacts) -> list[dict[str, Any]]:
         """A row for each step and each seat, never for each seat of each step: a hub
         names its seats itself, so 1,000 of each would ask for a million. Blocking."""
         steps = list(dict.fromkeys([*self.steps, *filter(None, self.traces)]))
+        named = {*self.members, *self.traces.get("", {})}
+        # As the retained metrics do: 300,000 names in one import took 332 MB
+        # (2026-12-29). The save then clears the rows of an earlier import.
+        if max(len(steps), len(named)) > _MAX_RETAINED_STEP_ENTRIES:
+            return []
         files = _split(resolved, "steps/")
         rows = [self._row(step, "", self._phase(files(step), step)) for step in steps]
         # As `parse_team_evidence`: the trial's own folder is read when no step has a
@@ -414,32 +432,27 @@ class ActorPass:
             traced, mapping(entry.get("tokens")), tokens[0], tokens[1]
         )
         # The amount its `trial_team_members` row records, else a price for each call.
-        calls = trace.calls if trace else []
+        cost = trace.cost if trace else seat_cost([])
         sealed = {"usd": usage.get("total_cost_usd")}
         amount, _ = seat_recorded_cost(sealed, summary or TeamUsageSummary())
         asked = (summary.requests if summary else None) or 0
-        if amount is not None:
-            made = sum(c.requests for c in calls)
-            cost = _own_cost(amount, max(asked if sealed["usd"] is None else made, 1))
-        else:
+        if amount is None:
             # The hub counts refused calls too, so its count stands only with no trace.
-            cost = seat_cost(
-                calls,
-                prices=self.prices,
-                route=self.routes.get(seat),
-                total_requests=None if calls else asked,
-            )
-            if not calls and summary is not None and summary.cost_usd is not None:
+            if not cost.total_calls:
+                cost = seat_cost([], total_requests=asked)
                 # No call to price: the hub's own sum over those it priced.
-                priced = max(asked - (summary.unpriced_requests or asked), 0)
-                if priced:
+                known = summary.cost_usd if summary else None
+                unpriced = (summary.unpriced_requests if summary else None) or asked
+                if known is not None and asked > unpriced:
                     cost = replace(
                         cost,
-                        known_subtotal_usd=summary.cost_usd,
-                        priced_calls=priced,
+                        known_subtotal_usd=known,
+                        priced_calls=asked - unpriced,
                         cost_source="measured",
                     )
             cost = _or_harness(cost, usage)
+        elif sealed["usd"] is None:
+            cost = _own_cost(amount, max(asked, 1))
         launched = {
             "started_at": life.get("launch_utc"),
             "finished_at": life.get("exit_utc"),
@@ -469,14 +482,11 @@ class ActorPass:
         team = bool(self.members) or self._seated(step)
         trace = None if team else self.traces.get(step, {}).get("")
         document = trace.document if trace else None
-        calls, usage = (trace.calls, trace.usage) if trace else ([], {})
-        whole = usage.get("total_cost_usd")
+        cost, usage = (trace.cost, trace.usage) if trace else (seat_cost([]), {})
         part = _Part(
             _document_figures(document),
             document,
-            _or_harness(seat_cost(calls, prices=self.prices), usage)
-            if whole is None
-            else _own_cost(whole, max(sum(c.requests for c in calls), 1)),
+            _or_harness(cost, usage),
         )
         part.figures["n_cache_write_tokens"] = _cache_writes(usage, {}, None, None)
         part.figures |= {column: usage.get(key) for column, key in _TOKENS.items()}
@@ -531,7 +541,7 @@ class ActorPass:
                 cost.priced_calls,
                 cost.total_calls,
             )
-        return {
+        row = {
             "trial_id": self.trial_id,
             "phase": step,
             "actor": seat,
@@ -549,6 +559,10 @@ class ActorPass:
             "score": None,
             "document": document,
         }
+        for name, largest in _LARGEST.items():
+            if (row[name] or 0) > largest:
+                row[name] = None
+        return row
 
 
 def _with_roster(source: str, roster: Iterable[tuple[str, str | None]]) -> str:
@@ -557,9 +571,10 @@ def _with_roster(source: str, roster: Iterable[tuple[str, str | None]]) -> str:
 
 
 async def current_actor_trials(
-    session: AsyncSession, sources: Mapping[UUID, str]
+    session: AsyncSession, sources: Mapping[UUID, tuple[str, int]]
 ) -> set[UUID]:
-    """The trials whose every stored row is of their source, seats and extractor."""
+    """The trials, each with its source and count of steps, whose every stored row is of
+    their source, seats and extractor; one with too many parts must have no row."""
     table, member = TrialActorMetricProjection, TrialTeamMember
     rosters: defaultdict[UUID, list[tuple[str, str | None]]] = defaultdict(list)
     for seat in await session.execute(
@@ -576,12 +591,15 @@ async def current_actor_trials(
     ):
         found = versions.setdefault(row.trial_id, set())
         found.add((row.source_revision, row.extractor_version))
-    now = {key: _with_roster(source, rosters[key]) for key, source in sources.items()}
-    return {
-        trial_id
-        for trial_id, found in versions.items()
-        if found == {(now[trial_id], ACTOR_EXTRACTOR_VERSION)}
-    }
+    current = set()
+    for trial_id, (source, steps) in sources.items():
+        roster = rosters[trial_id]
+        wanted = {(_with_roster(source, roster), ACTOR_EXTRACTOR_VERSION)}
+        if max(steps, len(roster)) > _MAX_RETAINED_STEP_ENTRIES:
+            wanted = set()
+        if versions.get(trial_id, set()) == wanted:
+            current.add(trial_id)
+    return current
 
 
 async def trials_with_actor_rows(
@@ -616,13 +634,10 @@ async def actor_pass(
         )
     }
     steps = step_records(trial.harbor_payload)
-    # As the retained metrics do: 300,000 names in one import took 332 MB (2026-12-29).
-    if max(len(steps), len(members)) > _MAX_RETAINED_STEP_ENTRIES:
-        return None
     saved = sa.select(sa.exists().where(table.trial_id == trial.trial_id))
     if not members and not steps and not await session.scalar(saved):
         return None
-    if await current_actor_trials(session, {trial.trial_id: source}):
+    if await current_actor_trials(session, {trial.trial_id: (source, len(steps))}):
         return None
     route = PluginRunGatewayRoute
     # A regrade's seats ran under its source job's routes. Review finding (both may have
@@ -763,12 +778,17 @@ async def refresh_seat_ttft(session: AsyncSession, trials: Mapping[UUID, UUID]) 
         if wanted == tuple(getattr(row, name) for name in TTFT_COLUMNS):
             continue
         changed = True
+        # A save since the read stored a newer pair, and its trigger queues this again.
         await session.execute(
             sa.update(table)
             .where(
                 table.trial_id == row.trial_id,
                 table.phase == "",
                 table.actor == row.actor,
+                *(
+                    getattr(table, name).is_not_distinct_from(getattr(row, name))
+                    for name in TTFT_COLUMNS
+                ),
             )
             .values(dict(zip(TTFT_COLUMNS, wanted, strict=True)))
         )

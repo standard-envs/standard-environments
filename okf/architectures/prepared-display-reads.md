@@ -175,6 +175,7 @@ a statement, if the trial's source and queue generation have not moved.
 
 A trial has one row for each step and one for each seat. A trial whose result names more than 1,024 steps, or that
 has more than 1,024 seats, gets none on any lane, as its retained metadata is unknown too (`_MAX_RETAINED_STEP_ENTRIES`).
+The rows that an earlier import of it left are deleted.
 The table also allows a `step_seat` row, one seat in one step, which nothing writes yet (STA-1839-C).
 
 - Seats are read from the trial's own `agent/` folder. When a seat left a trajectory in a step, or a step's result
@@ -186,7 +187,8 @@ The table also allows a `step_seat` row, one seat in one step, which nothing wri
   step's result names seats, or a seat left a trajectory in it.
 - `cost_usd` is set only when every call has a recorded amount, and `estimated_cost_usd` only when every call
   has a recorded amount or a price. `priced_calls` and `total_calls` count them, and a partial sum is kept in
-  `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls.
+  `document.metrics.known_cost_usd`. A turn that states an `llm_call_count` counts as that many calls. A count too
+  large for its column is stored as unknown.
 - A seat's cost is the amount of `team_evidence.seat_recorded_cost`: its trace's own total, else its hub's when
   that priced every call. Else its trace's calls are priced, and last comes the estimate that its CLI sealed.
   `total_calls` is then the trace's count, because the hub's also has refused calls. With no call to price and no
@@ -197,18 +199,20 @@ The table also allows a `step_seat` row, one seat in one step, which nothing wri
 - `score` is the trial's own `<step>/reward`. A regrade's counted score is on another trial
   ([ADR-0067](../adrs/adr-0067-run-facts-and-grade-facts.md)).
 - Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
-  `MAX_TRIAL_BYTES` (128 MiB). A trajectory past that counts as unreadable.
+  `MAX_TRIAL_BYTES` (128 MiB). A trajectory past that counts as unreadable. Each trajectory is priced as it is
+  read, so none of its calls stay in memory.
 - `status` is `unavailable` for a row with no readable trajectory. Such a row never replaces an `available` one.
 - The score drain owns the three first-token columns
   ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)). It updates seats in the order
-  of the table's key, so a save and a purge first lock the trial's rows in that order (`lock_actor_rows`).
+  of the table's key, so a save and a purge first lock the trial's rows in that order (`lock_actor_rows`). It does
+  not overwrite first-token columns that a save changed after it read them; that save queues another drain.
 
 A row's `source_revision` covers the trial's source and its seats' names and CLIs. A repeated import that adds a
 seat or its CLI writes the trial's row, whose trigger queues the preparation (`task_history._project`).
 
 Historical backfill (`backfill_display_jobs`) also queues a trial with seats or steps whose rows are missing or
 from an older source or extractor, even when its display is current, and one that lost its seats and steps but
-still has rows, which are then cleared. It scans bounded UUID-ordered pages across
+still has rows, which are then cleared. A trial past the 1,024 limit is queued only while it has rows. It scans bounded UUID-ordered pages across
 all unpurged finished or terminal-status trials (all outcomes, lanes, harnesses, and
 retry attempts). Only a genuine vault or database outage blocks preparation; missing,
 revoked, or expired credentials fall back to live vault keys and shape patterns.
