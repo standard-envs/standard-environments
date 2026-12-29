@@ -895,17 +895,15 @@ It accepts HTTPS URLs without embedded credentials through `safeHttpsUrl`.
 
 For Retry team build (STA-1895), the detail page asks for a retry form on a failed
 or cancelled team build that was not map-only. The service checks the result
-and saved inputs. The app reads the parent round under the matching owner claim
-and returns the workflow ID and lane alongside the form for credential selection.
+and saved inputs. The app reads the parent round under the matching owner claim.
 An open removal of the round's lane or a source lane hides the form and blocks a start.
-The signed-in owner's POST rechecks ownership. When the form offers the build,
-the app saves explicit picks under the request UUID for the fixed roles and CLIs.
-If a pick is no longer offered, the app can reuse matching reservations without
-changing them ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 16).
-A refused form leaves picks intact so the service can still return an existing child.
-The service receives the UUID and supplied numeric limits. Omission retains a
-limit and null resets it. The tab saves the submitted UUID, credential IDs
-and limits for each viewer and parent. After a lost response, **Recover retry**
+The signed-in owner's POST rechecks ownership and sends the service the request
+UUID and supplied numeric limits. Omission retains a limit and null resets it.
+Retry saves no credential choices. A new job uses the usual credential selection
+order in [ADR-0092](../adrs/adr-0092-refinement-job-admission.md), decision 16.
+
+The tab saves the submitted UUID and limits for each viewer and parent.
+After a lost response, **Recover retry**
 resends those inputs unchanged even when the form refuses new builds.
 A failed recovery keeps the submission. Success clears it and renews the UUID.
 When the form offers a build, **Start over** copies the settings to an editable

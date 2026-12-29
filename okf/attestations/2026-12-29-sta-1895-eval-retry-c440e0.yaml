@@ -1,48 +1,30 @@
 - note: "okf/adrs/adr-0086-refinement-service.md"
   by: "codex/sta-1895-eval-retry"
-  at: "2026-12-29T11:21:32.157654Z"
+  at: "2026-12-29T17:38:32.504768Z"
   kind: reread
   status: pass
   method: "Compared the Retry passages and tasks-evals-retry-p with the refinement router, generated REST inventory, typed client, eval detail form and hosted retry checks at 8a2f20da. Other sections were outside this review."
 - note: "okf/architectures/docs-authoring.md"
   by: "codex/sta-1895-eval-retry"
-  at: "2026-12-29T11:21:32.157654Z"
+  at: "2026-12-29T17:38:32.504768Z"
   kind: reread
   status: pass
   method: "Compared the Retry passages and tasks-evals-retry-p with the refinement router, generated REST inventory, typed client, eval detail form and hosted retry checks at 8a2f20da. Other sections were outside this review."
 - note: "okf/architectures/rest-inventory.md"
   by: "codex/sta-1895-eval-retry"
-  at: "2026-12-29T11:21:32.157654Z"
+  at: "2026-12-29T17:38:32.504768Z"
   kind: reread
   status: pass
   method: "Compared the Retry passages and tasks-evals-retry-p with the refinement router, generated REST inventory, typed client, eval detail form and hosted retry checks at 8a2f20da. Other sections were outside this review."
 - note: "okf/architectures/trace-data.md"
   by: "codex/sta-1895-eval-retry"
-  at: "2026-12-29T11:21:32.157654Z"
+  at: "2026-12-29T17:38:32.504768Z"
   kind: reread
   status: pass
   method: "Compared the Retry passages and tasks-evals-retry-p with the refinement router, generated REST inventory, typed client, eval detail form and hosted retry checks at 8a2f20da. Other sections were outside this review."
 - note: "okf/runbooks/refinement-service.md"
   by: "codex/sta-1895-eval-retry"
-  at: "2026-12-29T11:21:32.157654Z"
+  at: "2026-12-29T17:38:32.504768Z"
   kind: reread
   status: pass
   method: "Compared the Retry passages and tasks-evals-retry-p with the refinement router, generated REST inventory, typed client, eval detail form and hosted retry checks at 8a2f20da. Other sections were outside this review."
-- note: "okf/adrs/adr-0092-refinement-job-admission.md"
-  by: "codex/sta-1895-eval-retry"
-  at: "2026-12-29T16:13:53.761845Z"
-  kind: reread
-  status: pass
-  method: "Compared decision 16 and Retry team build with retry_refinement_eval, save_eval_choices, _reserved_retry, choose_credentials, the credential choice table and eval-retry.tsx. Other sections were outside this review."
-- note: "okf/architectures/trace-data.md"
-  by: "codex/sta-1895-eval-retry"
-  at: "2026-12-29T16:13:53.761845Z"
-  kind: reread
-  status: pass
-  method: "Compared decision 16 and Retry team build with retry_refinement_eval, save_eval_choices, _reserved_retry, choose_credentials, the credential choice table and eval-retry.tsx. Other sections were outside this review."
-- note: "okf/adrs/adr-0108-workflow-lane-deletion.md"
-  by: "codex/sta-1895-eval-retry"
-  at: "2026-12-29T16:13:59.351346Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the lane removal rules and compared the eval_id filter in traces.py with the retry reservation read in refinement_credentials.py. Did not review the complete lane deletion flow."

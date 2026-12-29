@@ -403,14 +403,8 @@ another: every job's machine runs as the same Google account.
     The eval form picks one eval's choices. Its start takes each role's `credential_id` out of
     the request, refuses one that the owner can't spend on that CLI, keeps the rest under the
     eval's id before the service is asked, and sends the service no credential. They stay
-    whatever it answers, since an eval of that id may already be there.
-
-    For Retry team build (STA-1895), an unavailable pick can still match a previous
-    reservation. The app compares the explicit roles and CLIs with the set saved for
-    the workflow and request UUID. Each stored credential ID must match the submitted
-    one or be null after deletion. On a match the app leaves the choices untouched
-    and resends the request so the service can return the existing child. Admission
-    still checks the saved choices for any new job.
+    whatever it answers, since an eval of that id may already be there. A refused form's picks
+    are read by nobody: only that eval's job asks for them.
 
     A choice is for one CLI, so a lane that is switched to another CLI does not use it. If the
     chosen credential was removed, the job is refused (`choice_removed`), and so it is when it

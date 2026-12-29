@@ -11851,7 +11851,7 @@
       },
       "EvalRetry": {
         "additionalProperties": false,
-        "description": "A request UUID, local credential IDs and changed limits. Null resets a limit.",
+        "description": "A request UUID and changed limits. Null resets a limit.",
         "properties": {
           "builder_timeout_minutes": {
             "anyOf": [
@@ -11945,24 +11945,6 @@
               }
             ],
             "title": "Review Timeout Minutes"
-          },
-          "roles": {
-            "default": {},
-            "patternProperties": {
-              "^[a-z0-9_-]+$": {
-                "anyOf": [
-                  {
-                    "format": "uuid",
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "title": "Roles",
-            "type": "object"
           },
           "verifier_timeout_minutes": {
             "anyOf": [
@@ -57259,7 +57241,7 @@
     },
     "/refinement/evals/{eval_id}/retry": {
       "post": {
-        "description": "Save picks for the new UUID before the child can request access.",
+        "description": "Let the service start the retry or return the child of a previous submission.",
         "operationId": "retryRefinementEval",
         "parameters": [
           {
@@ -57308,7 +57290,7 @@
             "description": "Refinement is unavailable"
           }
         },
-        "summary": "Retry an unfinished team build with the owner's chosen credentials",
+        "summary": "Retry an unfinished team build with the saved roles and gates",
         "tags": [
           "refinement"
         ]
@@ -57316,7 +57298,7 @@
     },
     "/refinement/evals/{eval_id}/retry-form": {
       "get": {
-        "description": "The service's retry form with the workflow and lane for credential choices.",
+        "description": "Read the service's retry offer or refusal for this owner.",
         "operationId": "getEvalRetryForm",
         "parameters": [
           {

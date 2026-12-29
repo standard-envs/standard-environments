@@ -2508,8 +2508,6 @@ export const retryLimit = z.enum([
   "review_timeout_minutes", "image_timeout_minutes", "verifier_timeout_minutes", "max_tasks", "repair_rounds",
 ]);
 const retryFormSchema = z.object({
-  workflow_id: z.string(),
-  lane: z.string().nullable(),
   retry_form: z.object({
     parent: z.string(),
     round: z.string(),
@@ -2532,10 +2530,9 @@ const retryFormSchema = z.object({
 export type EvalRetryForm = z.infer<typeof retryFormSchema>;
 export type EvalRetryRequest = {
   readonly id: string;
-  readonly roles?: Readonly<Record<string, string | null>>;
 } & Partial<Record<z.infer<typeof retryLimit>, number | null>>;
 
-/** The fixed build and the workflow and lane whose credentials can run it. */
+/** Read the saved build settings and editable limits or the reason retry is unavailable. */
 export async function fetchEvalRetryForm(evalId: string, signal?: AbortSignal): Promise<EvalRetryForm> {
   const path = `/refinement/evals/${encodeURIComponent(evalId)}/retry-form`;
   return retryFormSchema.parse(await datasetJson(path, signal));

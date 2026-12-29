@@ -1792,12 +1792,11 @@ async def _eval_press(
 
 
 class EvalRetry(BaseModel):
-    """A request UUID, local credential IDs and changed limits. Null resets a limit."""
+    """A request UUID and changed limits. Null resets a limit."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: UUID
-    roles: dict[RoleName, UUID | None] = {}
     builder_timeout_minutes: StrictInt | None = None
     plan_timeout_minutes: StrictInt | None = None
     create_timeout_minutes: StrictInt | None = None
@@ -1817,7 +1816,7 @@ async def _retry_form(
     *,
     starting: bool,
 ) -> tuple[dict[str, Any], UUID]:
-    """Find the fixed roles and their credential scope from the parent's own round."""
+    """Check the parent round and return its retry form and owning workflow."""
 
     async def read(part: OwnedWorkflows) -> tuple[dict[str, Any], OwnedWorkflows]:
         """Keep the matching claim for the round read."""
@@ -1850,11 +1849,7 @@ async def _retry_form(
             if starting:
                 raise HTTPException(status.HTTP_409_CONFLICT, LANE_DELETING)
             raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
-        return {
-            **document,
-            "workflow_id": str(workflow_id),
-            "lane": record.get("lane"),
-        }, workflow_id
+        return document, workflow_id
     raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
 
 
@@ -1866,7 +1861,7 @@ async def _retry_form(
 async def get_eval_retry_form(
     eval_id: EvalId, principal: CurrentUser, session: DbSession, refinement: Refinement
 ) -> dict[str, Any]:
-    """The service's retry form with the workflow and lane for credential choices."""
+    """Read the service's retry offer or refusal for this owner."""
     document, _ = await _retry_form(
         eval_id, principal, session, refinement, starting=False
     )
@@ -1875,43 +1870,21 @@ async def get_eval_retry_form(
 
 @router.post(
     "/evals/{eval_id}/retry",
-    summary="Retry an unfinished team build with the owner's chosen credentials",
+    summary="Retry an unfinished team build with the saved roles and gates",
     responses={**_REFUSED, **_NO_EVAL},
 )
 async def retry_refinement_eval(
     eval_id: EvalId,
     sent: EvalRetry,
     principal: SessionUser,
-    gateway: GatewayAvailable,
     session: DbSession,
     refinement: Refinement,
 ) -> dict[str, Any]:
-    """Save picks for the new UUID before the child can request access."""
-    document, workflow_id = await _retry_form(
+    """Let the service start the retry or return the child of a previous submission."""
+    _, workflow_id = await _retry_form(
         eval_id, principal, session, refinement, starting=True
     )
-    form = document["retry_form"]
-    # A replay can still return its child after the saved inputs become unavailable.
-    if not form.get("refused"):
-        roles = form.get("roles")
-        if not isinstance(roles, dict):
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
-        if sent.roles.keys() - roles.keys():
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown retry role"
-            )
-        try:
-            await save_eval_choices(
-                session,
-                principal.user_id,
-                workflow_id,
-                sent.id,
-                {name: (roles[name]["cli"], pick) for name, pick in sent.roles.items()},
-                gateway=gateway,
-                retry=True,
-            )
-        except RefinementRefused as exc:
-            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    # The service can recover an existing child even when the form refuses new builds.
     await session.commit()
     return await _eval_press(
         principal.user_id,
@@ -1919,7 +1892,7 @@ async def retry_refinement_eval(
         refinement,
         f"/v1/evals/{eval_id}/retry",
         "evals",
-        sent.model_dump(mode="json", exclude={"roles"}, exclude_unset=True),
+        sent.model_dump(mode="json", exclude_unset=True),
         claim=OwnedWorkflows(principal.user_id, (workflow_id,)),
     )
 
