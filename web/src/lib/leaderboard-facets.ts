@@ -27,7 +27,7 @@ function byRank(a: CompetitorRow, b: CompetitorRow): number {
 
 /** The step's own score when one is selected, else the row's mean. */
 function scoreOf(row: CompetitorRow, step?: string): number | null {
-  if (!step) return row.mean_score;
+  if (!step) return row.mean_score ?? null;
   return row.step_scores?.[step] ?? null;
 }
 
@@ -42,8 +42,10 @@ function matches(seat: Seat, predicate: SeatPredicate): boolean {
     const held = value[field];
     if (allowed?.length && (held === undefined || !allowed.includes(held))) return false;
   }
-  return Object.entries(predicate.labels ?? {}).every(([key, values]) =>
-    !values.length || values.includes(seat.labels?.[key] ?? ""));
+  return Object.entries(predicate.labels ?? {}).every(([key, values]) => {
+    const held = seat.labels?.[key];
+    return !values.length || (held !== undefined && values.includes(held));
+  });
 }
 
 /** Every predicate matches some seat; a seat may satisfy more than one. */
@@ -60,7 +62,7 @@ export function filterCompetitors(rows: CompetitorRow[], filters: FacetFilters):
     const present = !filters.step || filters.step in (row.step_scores ?? {});
     if (!present && (bounded || !filters.include_unscored)) return false;
     const score = present ? scoreOf(row, filters.step) : null;
-    if (score === null) {
+    if (score == null) {
       if (bounded && !filters.include_unscored) return false;
     } else if ((filters.min_score !== undefined && score < filters.min_score)
       || (filters.max_score !== undefined && score > filters.max_score)) return false;
@@ -94,14 +96,14 @@ export function buildTeamLabel(seats: Seat[], allLineups?: Seat[][]): string {
   if (!others.length) return label;
   const diffs = seats.filter((seat) => !others.some((lineup) =>
     lineup.some((other) => other.name === seat.name && other.cli === seat.cli)))
-    .map((seat) => `${seat.name} ${seat.cli}`);
+    .map((seat) => [text(seat.name), text(seat.cli)].filter(Boolean).join(" "));
   return diffs.length ? `${label} [${diffs.join(", ")}]` : label;
 }
 
 /** The row's score bucket: unscored, or the score floored to one decimal. */
 function scoreKey(row: CompetitorRow, step?: string): string {
   const score = scoreOf(row, step);
-  return score === null ? "unscored" : bucket(score);
+  return score == null ? "unscored" : bucket(score);
 }
 
 /** The score floored to one decimal, so both languages bucket .x5 the same way. */

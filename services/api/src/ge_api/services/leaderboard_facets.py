@@ -61,7 +61,7 @@ def _score(row: Row, step: str | None) -> float | None:
 def filter_competitors(rows: Sequence[Row], filters: Mapping[str, Any]) -> list[Row]:
     """Rows matching every facet, in their original rank order."""
     kind = filters.get("competitor_kind") or "all"
-    step = filters.get("step")
+    step = _text(filters.get("step"))
     low, high = filters.get("min_score"), filters.get("max_score")
     bounds = low is not None or high is not None
     predicates = filters.get("seat_filters") or []
@@ -175,7 +175,9 @@ def build_team_label(
     if not others:
         return label
     diffs = [
-        f"{seat.get('name')} {seat.get('cli')}"
+        " ".join(
+            part for part in (_text(seat.get("name")), _text(seat.get("cli"))) if part
+        )
         for seat in seats
         if not any(
             seat.get("name") == other.get("name")
