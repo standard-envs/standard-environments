@@ -69,11 +69,11 @@ exits before the CLI starts its database-backed commands.
 The output contains one JSON object per scored task in task-name order. Each
 object has `schema_version: 1`, the source and score fields, and the measured
 runtime fields. The JSON coverage report has the same version and source
-provenance. Both outputs have stable key order and UTF-8 encoding. Extraction
-validates the records and stages each requested file before replacing any
-destination. The command reports CSV and TSV reader errors as extraction
-errors. Each replacement retains the read, write and execute mode bits of an
-existing regular file.
+provenance. Both outputs have stable key order and UTF-8 encoding. The
+extractor validates and renders them. The operator CLI stages each requested
+file before replacing any destination. The command reports CSV and TSV reader
+errors as extraction errors. Each replacement retains the read, write and
+execute mode bits of an existing regular file.
 
 HumanEvalFix supplies one native Harbor trial with measured agent execution.
 AppSci scores use the published valid-trial status and leave task runtime

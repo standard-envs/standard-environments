@@ -148,13 +148,11 @@ def test_mapped_csv_round_trips_and_replays_byte_for_byte(tmp_path: Path) -> Non
         "a,beta,0.9,INVALID,8m\n",
     ]
     path.write_text(header + "".join(rows), encoding="utf-8")
-    output = tmp_path / "mapped.jsonl"
-    report_path = tmp_path / "report.json"
-    report = extract_public_scores(source, path, output, report_json=report_path)
-    first_output = output.read_bytes()
+    export = extract_public_scores(source, path)
+    assert list(tmp_path.iterdir()) == [path]
+    first_output = export.jsonl.encode("utf-8")
     assert first_output.endswith(b"\n")
-    assert report_path.read_bytes() == report.encode("utf-8")
-    summary = json.loads(report)
+    summary = json.loads(export.report_json)
     assert (
         summary["task_count"],
         summary["model_count"],
@@ -191,10 +189,9 @@ def test_mapped_csv_round_trips_and_replays_byte_for_byte(tmp_path: Path) -> Non
         {"alpha": 0.2, "beta": 0.6},
     )
     path.write_text(header + "".join(reversed(rows)), encoding="utf-8")
-    assert (
-        extract_public_scores(source, path, output, report_json=report_path) == report
-    )
-    assert output.read_bytes() == first_output
+    replay = extract_public_scores(source, path)
+    assert replay.report_json == export.report_json
+    assert replay.jsonl.encode("utf-8") == first_output
 
 
 def test_robo_swe_aggregates_outcomes_and_trial_seconds(tmp_path: Path) -> None:
@@ -207,11 +204,9 @@ def test_robo_swe_aggregates_outcomes_and_trial_seconds(tmp_path: Path) -> None:
         "one,beta,True,90\n",
         encoding="utf-8",
     )
-    output = tmp_path / "out.jsonl"
-    report = json.loads(
-        extract_public_scores(get_public_score_source("robo-swe"), artifact, output)
-    )
-    (row,) = output.read_text().splitlines()
+    export = extract_public_scores(get_public_score_source("robo-swe"), artifact)
+    report = json.loads(export.report_json)
+    (row,) = export.jsonl.splitlines()
     record = json.loads(row)
     assert record["score_unit"] == "pass_rate"
     assert record["per_model_scores"] == {"alpha": 0.5, "beta": 1.0}
@@ -247,9 +242,28 @@ def test_cli_refuses_unregistered_input_before_opening_artifact(
     assert not output.exists()
 
 
-def test_extraction_keeps_previous_outputs_after_rejected_score(tmp_path: Path) -> None:
+def _extract_robo_swe(
+    artifact: Path, output: Path, report_json: Path | None = None
+) -> int:
+    """Run the normal operator command for a Robo-SWE fixture."""
+    command = [
+        "public-scores",
+        "extract",
+        "robo-swe",
+        "--input",
+        str(artifact),
+        "--output",
+        str(output),
+    ]
+    if report_json is not None:
+        command.extend(["--report-json", str(report_json)])
+    return cli.main(command)
+
+
+def test_extraction_keeps_previous_outputs_after_rejected_score(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Leave the previous JSONL and report intact after a malformed observation."""
-    source = get_public_score_source("robo-swe")
     artifact = tmp_path / "complete-cycles.csv"
     artifact.write_text(
         "instance_id,model,resolved,trial_seconds\none,alpha,2,10\n",
@@ -259,20 +273,21 @@ def test_extraction_keeps_previous_outputs_after_rejected_score(tmp_path: Path) 
     report = tmp_path / "report.json"
     output.write_text("previous snapshots\n", encoding="utf-8")
     report.write_text("previous totals\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="outside"):
-        extract_public_scores(source, artifact, output, report_json=report)
+    assert _extract_robo_swe(artifact, output, report) == 2
+    assert "outside" in capsys.readouterr().err
     assert output.read_bytes() == b"previous snapshots\n"
     assert report.read_bytes() == b"previous totals\n"
 
 
-def test_extraction_refuses_overwriting_its_input(tmp_path: Path) -> None:
+def test_extraction_refuses_overwriting_its_input(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Keep the upstream input intact when a destination refers to it."""
     path = tmp_path / "complete-cycles.csv"
     contents = b"instance_id,model,resolved,trial_seconds\none,alpha,True,15\n"
     path.write_bytes(contents)
-    source = get_public_score_source("robo-swe")
-    with pytest.raises(ValueError, match="paths must be distinct"):
-        extract_public_scores(source, path, path)
+    assert _extract_robo_swe(path, path) == 2
+    assert "paths must be distinct" in capsys.readouterr().err
     assert path.read_bytes() == contents
 
 
@@ -289,7 +304,10 @@ def robo_swe_input(tmp_path: Path) -> Path:
 
 @pytest.mark.parametrize("destination_is_directory", [False, True])
 def test_unwritable_report_keeps_existing_jsonl(
-    tmp_path: Path, robo_swe_input: Path, destination_is_directory: bool
+    tmp_path: Path,
+    robo_swe_input: Path,
+    destination_is_directory: bool,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Keep the previous JSONL when the report destination cannot be replaced."""
     output = tmp_path / "out.jsonl"
@@ -298,13 +316,11 @@ def test_unwritable_report_keeps_existing_jsonl(
     if destination_is_directory:
         report = tmp_path / "report.json"
         report.mkdir()
-    with pytest.raises(OSError):
-        extract_public_scores(
-            get_public_score_source("robo-swe"),
-            robo_swe_input,
-            output,
-            report_json=report,
-        )
+    assert _extract_robo_swe(robo_swe_input, output, report) == 2
+    expected = (
+        "destination is a directory" if destination_is_directory else "No such file"
+    )
+    assert expected in capsys.readouterr().err
     assert output.read_text() == "previous scores\n"
 
 
@@ -317,9 +333,7 @@ def test_reextract_keeps_existing_output_modes(
     for path, permissions in ((output, 0o640), (report, 0o644)):
         path.write_text("previous data\n", encoding="utf-8")
         path.chmod(permissions)
-    extract_public_scores(
-        get_public_score_source("robo-swe"), robo_swe_input, output, report_json=report
-    )
+    assert _extract_robo_swe(robo_swe_input, output, report) == 0
     assert (S_IMODE(output.stat().st_mode), S_IMODE(report.stat().st_mode)) == (
         0o640,
         0o644,
@@ -335,17 +349,8 @@ def test_cli_reports_csv_parser_errors(
         writer = csv.writer(file)
         writer.writerow(["instance_id", "model", "resolved", "trial_seconds", "notes"])
         writer.writerow(["one", "alpha", True, 30, "a" * (csv.field_size_limit() + 1)])
-    command = [
-        "public-scores",
-        "extract",
-        "robo-swe",
-        "--input",
-        str(artifact),
-        "--output",
-        str(tmp_path / "out.jsonl"),
-    ]
     try:
-        status = cli.main(command)
+        status = _extract_robo_swe(artifact, tmp_path / "out.jsonl")
     except csv.Error:
         pytest.fail("CSV parser failure escaped the CLI error handler")
     assert status == 2

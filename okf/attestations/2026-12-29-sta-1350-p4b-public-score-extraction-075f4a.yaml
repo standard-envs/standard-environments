@@ -10,3 +10,9 @@
   kind: reread
   status: pass
   method: "Read ADR-0120:73\u201376 against public_score_extract.py:43\u201359 and 76\u201398, public_score_adapters.py:348\u2013355 and cli.py:4492\u20134503. Checked that staging precedes replacement, regular file mode bits are retained, and delimited reader errors reach the CLI."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/agent7"
+  at: "2026-12-29T09:28:27.975647Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0120:69\u201376 against public_score_extract.py:18\u201365 and cli.py:4471\u20134534, 6038\u20136041. The extractor renders the input, and only the local operator command stages and replaces output files."
