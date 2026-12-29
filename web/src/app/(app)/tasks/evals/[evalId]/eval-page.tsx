@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip, type ChipProps } from "@/components/ui/chip";
@@ -212,6 +212,23 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
     enabled: data.rounds.length > 0,
   });
   const blocks = taskBlocks(data);
+  const scrolledRef = useRef<string | null>(null);
+  useEffect(() => {
+    const raw = window.location.hash.slice(1);
+    if (!raw) return;
+    let targetId = raw;
+    try {
+      targetId = decodeURIComponent(raw);
+    } catch {
+      return;
+    }
+    const key = `${record.id}#${targetId}`;
+    if (!targetId.startsWith("task-") || scrolledRef.current === key) return;
+    const node = document.getElementById(targetId);
+    if (!node) return;
+    scrolledRef.current = key;
+    node.scrollIntoView?.();
+  }, [record.id, blocks.length]);
   const about = [
     ...builderWords(record),
     record.effort,

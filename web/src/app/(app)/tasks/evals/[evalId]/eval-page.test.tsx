@@ -480,6 +480,34 @@ it("omits the earlier attempt link when retry_of is null", async () => {
   expect(within(task()).queryByRole("link", { name: "Earlier attempt" })).not.toBeInTheDocument();
 });
 
+it("scrolls to a task hash fragment after an uncached eval finishes loading", async () => {
+  const anchor = `task-${taskRecord().id}`;
+  window.location.hash = `#${encodeURIComponent(anchor)}`;
+  const scrolled: string[] = [];
+  const original = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = function () {
+    scrolled.push(this.id);
+  };
+  try {
+    const delayed = Promise.withResolvers<Response>();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input), "http://localhost");
+      if (pathname.endsWith(`/refinement/evals/${EVAL}`)) return delayed.promise;
+      if (pathname.endsWith("/reasons")) return new Response(JSON.stringify({ drafts: [], rounds: [] }));
+      throw new Error(`unexpected fetch ${pathname}`);
+    }));
+    renderEval();
+    expect(screen.getByText("Loading eval…")).toBeInTheDocument();
+    expect(scrolled).toEqual([]);
+    await act(async () => delayed.resolve(new Response(JSON.stringify(evalDocument({}, [taskRecord()])))));
+    await screen.findByRole("region", { name: TASK });
+    await waitFor(() => expect(scrolled).toEqual([anchor]));
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original;
+    window.location.hash = "";
+  }
+});
+
 it("renders step scores, team model, and criteria when present and omits them on legacy records", async () => {
   const multi = gateRecord(1, "held", "A person has to judge this round.", {
     trials: [
