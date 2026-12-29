@@ -3,5 +3,5 @@
   at: "2026-12-29T10:38:05.320408Z"
   kind: reread
   status: pass
-  method: "Read ADR-0120:105-129 and settings-admin.json:20-23 against public_score_import.py:285-817 and cli.py:813-839,4552-4586,6092-6096,6167-6168. Verified schema_version 1 validation, exact-then-unique-basename benchmark resolution, source_task_id/harbor_name task matching, IS DISTINCT FROM upsert guard, plain dict per_model_scores copy, staged --report handling, and exit codes 0/1/2."
+  method: "Read ADR-0120:105-129 and settings-admin.json:20-23 against public_score_import.py:285-821 and cli.py:813-839,4552-4593,6099-6103,6174-6175. Verified schema_version 1 validation (incl. OverflowError handling), exact-then-unique-basename benchmark resolution, source_task_id/harbor_name task matching, IS DISTINCT FROM upsert guard, plain dict per_model_scores copy, staged --report handling (stdout emitted before report write), and exit codes 0/1/2."
   details: "Added ge-ingest public-scores import CLI and idempotent snapshot upsert service."
