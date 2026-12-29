@@ -698,6 +698,13 @@ A paired Build adds the immutable sidecar digest to this record and fails
 if it cannot upload it. Without a pair, a failed upload does not fail Build.
 The production `main-vm-release` Deployment records which pair shipped.
 
+When the paired hosted revision contains a `sandbox_image` Git tree,
+Build records its SHA as `sandbox_recipe_tree` in `hosted-image-build`.
+The `--verified` mode of `scripts/hosted_build_record.py` resolves a Build release
+ID against its successful producer and exact attempt. It verifies the archive
+digest and the recorded public CI result and hosted `merged` marker before
+returning the pair.
+
 Build's cache and fallback lookups read unexpired `hosted-image-build` artifacts
 in order of creation, newest first. A no-op Build has no artifact and does not
 hide the preceding record. The reader checks the successful main Build producer,

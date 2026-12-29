@@ -158,6 +158,41 @@ def _source_valid(source: Any, repository: str) -> bool:
     )
 
 
+def _ci_matches(run: dict[str, Any], repository: str, sha: str) -> bool:
+    """Bind a CI run to a push of the expected main revision."""
+    return (
+        run["path"] == ".github/workflows/ci.yml"
+        and run["name"] == "CI"
+        and run["event"] == "push"
+        and run["head_branch"] == "main"
+        and run["head_sha"] == sha
+        and run["head_repository"]["full_name"] == repository
+    )
+
+
+def _ci_passed(
+    run: dict[str, Any], repository: str, sha: str, *, private: bool
+) -> bool:
+    """Verify the public CI result or the private merged marker on this attempt."""
+    run_id, attempt = run["id"], run["run_attempt"]
+    if type(run_id) is not int or type(attempt) is not int or min(run_id, attempt) < 1:
+        raise ValueError("invalid marker run or attempt")
+    if private:
+        path = f"actions/runs/{run_id}/attempts/{attempt}/jobs"
+        pages = json.loads(_read(repository, path, private=True, paginate=True))
+        return any(
+            job["name"] == "merged"
+            and job["head_sha"] == sha
+            and job["run_id"] == run_id
+            and job["run_attempt"] == attempt
+            and job["status"] == "completed"
+            and job["conclusion"] == "success"
+            for page in pages
+            for job in page["jobs"]
+        )
+    return run["conclusion"] == "success"
+
+
 def _checked(repository: str, sha: str, *, private: bool) -> dict[str, Any] | None:
     """Select the latest exact CI push and check its marker on the same attempt."""
     if not re.fullmatch("[0-9a-f]{40}", sha):
@@ -168,36 +203,27 @@ def _checked(repository: str, sha: str, *, private: bool) -> dict[str, Any] | No
         run
         for page in pages
         for run in page["workflow_runs"]
-        if run["path"] == ".github/workflows/ci.yml"
-        and run["name"] == "CI"
-        and run["event"] == "push"
-        and run["head_branch"] == "main"
-        and run["head_sha"] == sha
-        and run["head_repository"]["full_name"] == repository
+        if _ci_matches(run, repository, sha)
     )
     run = max(runs, key=lambda candidate: candidate["id"], default=None)
-    if run is None:
+    if run is None or not _ci_passed(run, repository, sha, private=private):
         return None
-    run_id, attempt = run["id"], run["run_attempt"]
-    if type(run_id) is not int or type(attempt) is not int or min(run_id, attempt) < 1:
-        raise ValueError("invalid marker run or attempt")
-    if private:
-        path = f"actions/runs/{run_id}/attempts/{attempt}/jobs"
-        pages = json.loads(_read(repository, path, private=True, paginate=True))
-        if not any(
-            job["name"] == "merged"
-            and job["head_sha"] == sha
-            and job["run_id"] == run_id
-            and job["run_attempt"] == attempt
-            and job["status"] == "completed"
-            and job["conclusion"] == "success"
-            for page in pages
-            for job in page["jobs"]
-        ):
-            return None
-    elif run["conclusion"] != "success":
-        return None
-    return {"repository": repository, "sha": sha, "check_run_id": run_id}
+    return {"repository": repository, "sha": sha, "check_run_id": run["id"]}
+
+
+def _verified_marker(source: dict[str, Any], repository: str, *, private: bool) -> bool:
+    """Recheck the CI marker named by the archive without selecting a moving ref."""
+    if not _source_valid(source, repository):
+        return False
+    marker, sha = source["check_run_id"], source["sha"]
+    run = json.loads(
+        _read(repository, f"actions/runs/{marker}", private=private, paginate=False)
+    )
+    return (
+        run["id"] == marker
+        and _ci_matches(run, repository, sha)
+        and _ci_passed(run, repository, sha, private=private)
+    )
 
 
 def _previous_private(repository: str, hosted: str) -> dict[str, Any] | None:
@@ -288,6 +314,11 @@ def _payload(record: dict[str, Any], hosted: str, run_number: int) -> dict[str, 
         "alembic_head": head,
         "zero": "",
     }
+    if "sandbox_recipe_tree" in record:
+        recipe = record["sandbox_recipe_tree"]
+        if not isinstance(recipe, str) or not re.fullmatch(r"[0-9a-f]{40}", recipe):
+            raise ValueError("invalid sandbox image recipe tree")
+        payload["sandbox_recipe_tree"] = recipe
     private = pair["private"]["sha"]
     for name, hosted_sha in (
         ("runtime", None),
@@ -312,6 +343,29 @@ def _payload(record: dict[str, Any], hosted: str, run_number: int) -> dict[str, 
         key = "sidecar" if name == "harbor-egress-sidecar" else name.replace("-", "_")
         payload[key] = row["ref"]
     payload["billing_job"] = payload["control_plane"]
+    return payload
+
+
+def verified_build(repository: str, hosted: str, release_id: str) -> dict[str, Any]:
+    """Reconstruct an exact hosted pair from its checked Build and source markers."""
+    if not re.fullmatch(r"[1-9][0-9]*-[1-9][0-9]*", release_id):
+        raise ValueError("invalid Build release ID")
+    run_id, attempt = map(int, release_id.split("-"))
+    run = json.loads(_read(repository, f"actions/runs/{run_id}", paginate=False))
+    if not _producer(run, repository, run_id) or run["run_attempt"] != attempt:
+        raise ValueError("Build release producer or attempt does not match")
+    artifact = _artifact(repository, run_id, _NAME)
+    if artifact is None:
+        raise ValueError("missing or expired Build artifact for sandbox host release")
+    record = _record(repository, artifact, run)
+    if not record.get("pair"):
+        raise ValueError("Build did not produce a hosted pair")
+    payload = _payload(record, hosted, run["run_number"])
+    pair = payload["pair"]
+    if not _verified_marker(pair["public"], repository, private=False):
+        raise ValueError("public CI marker does not match the Build")
+    if not _verified_marker(pair["private"], hosted, private=True):
+        raise ValueError("hosted CI marker does not match the Build")
     return payload
 
 
@@ -430,6 +484,10 @@ def main() -> None:
             )
         case ["--migrated", run_id, sha]:
             result = migration_release(repository, int(run_id), sha)
+        case ["--verified", release_id]:
+            result = verified_build(
+                repository, os.environ["HOSTED_REPOSITORY"], release_id
+            )
         case []:
             result = previous_build(repository)
         case _:

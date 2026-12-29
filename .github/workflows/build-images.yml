@@ -198,11 +198,16 @@ jobs:
               echo "::warning title=Sandbox gateway image not built::the next built commit retries"
             fi
           fi
-          jq -s --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+          recipe=""
+          if [[ -n "${HOSTED_PAIR:-}" ]]; then
+            recipe="$(git -C .hosted ls-tree HEAD -- sandbox_image | awk '$2 == "tree" {print $3}')"
+          fi
+          jq -s --argjson attempt "$GITHUB_RUN_ATTEMPT" --arg recipe "$recipe" \
             '{run_attempt: $attempt, images: .}
              | if ($ENV.HOSTED_PAIR // "") == "" then . else
                  .pair = ($ENV.HOSTED_PAIR | fromjson)
                  | .pair.release_id = "\($ENV.GITHUB_RUN_ID)-\($attempt)"
+                 | if $recipe == "" then . else .sandbox_recipe_tree = $recipe end
                end' "$rows"/*.json > "$RUNNER_TEMP/hosted-image-build.json"
       - name: Remove the hosted checkout from Beast
         if: always() && steps.hosted_checkout.outcome != '' && steps.hosted_checkout.outcome != 'skipped'

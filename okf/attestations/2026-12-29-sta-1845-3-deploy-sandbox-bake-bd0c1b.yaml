@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1845-3"
+  at: "2026-12-29T06:18:40.051187Z"
+  kind: reread
+  status: pass
+  method: "Read main-vm.md lines 695\u2013700 against build-images.yml lines 201\u2013211 and the producer, archive, pair and CI marker checks in hosted_build_record.py. The rest of the runbook and live GitHub behavior were outside this reread."
+  details: "Document the optional sandbox recipe tree and exact Build record verifier."
