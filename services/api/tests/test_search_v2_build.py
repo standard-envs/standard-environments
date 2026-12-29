@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import tantivy
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.services import search_v2_build as build
@@ -51,6 +52,7 @@ def _snapshot() -> SearchV2Snapshot:
         name="studio/inbox",
         basename="inbox",
         title="Inbox",
+        signed_in_scored_run_count=None,
         source_published_at=None,
         source_published_at_kind=None,
         source_published_at_source=None,
@@ -146,6 +148,7 @@ async def test_pair_round_trip(tmp_path: Path) -> None:
     other = _read(benchmarks, "dataset_id", second.dataset_id)
     assert other["member_task_count"] == [1]
     assert other.get_first("source_published_at") is None
+    assert other.get_first("signed_in_scored_run_count") is None
     title = tantivy.Query.phrase_query(benchmarks.schema, "title", ["office", "tools"])
     assert len(benchmarks.searcher().search(title).hits) == 1
 
@@ -295,3 +298,20 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
     assert "REPEATABLE READ READ ONLY" in str(
         session.execute.await_args_list[0].args[0]
     )
+    publications_query, tasks_query, members_query = (
+        call.args[0] for call in session.execute.await_args_list[2:]
+    )
+    signed_in = publications_query.selected_columns.signed_in_scored_run_count
+    assert signed_in.table is not None
+    assert signed_in.table.name == "canonical_dataset_publications"
+    dialect = postgresql.dialect()
+    task_filter = str(tasks_query.whereclause.compile(dialect=dialect))
+    assert "custom_benchmark_tasks" in task_filter
+    assert "tasks.visibility" in task_filter
+    assert "task_shares" not in task_filter
+    assert "custom_benchmark_tasks" in str(
+        tasks_query.selected_columns.is_community_member.compile(dialect=dialect)
+    )
+    membership_filter = str(members_query.whereclause.compile(dialect=dialect))
+    assert "custom_benchmark_tasks" not in membership_filter
+    assert "tasks.visibility" in membership_filter

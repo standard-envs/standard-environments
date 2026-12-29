@@ -77,9 +77,12 @@ of the counters it changed.
 ## Search v2 index pair
 
 `publish_search_v2_index` reads both revisions and the shared projection in
-one `REPEATABLE READ READ ONLY` transaction. It requests Community members
-with no viewer identity, so runtime evidence uses the public audience.
-The transaction ends before indexing starts.
+one `REPEATABLE READ READ ONLY` transaction that ends before indexing.
+`read_search_v2_build_snapshot` selects both public and signed-in run
+counts. Its task query includes benchmark tasks and published Community
+members. Membership and runtime queries use the anonymous audience.
+The anonymous viewer query still omits Community-only tasks and
+signed-in counts.
 
 The writer uses the projection registry for positional text, raw terms
 and numeric fields. A task keeps its exact organization and separate

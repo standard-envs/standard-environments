@@ -952,10 +952,15 @@ def current_benchmark_snapshot_query(
     *, principal: Principal | None = None
 ) -> sa.Select[Any]:
     """Read-only SQL query for current canonical benchmark projection rows."""
+    return _benchmark_query(include_signed_in_count=principal is not None)
+
+
+def _benchmark_query(*, include_signed_in_count: bool) -> sa.Select[Any]:
+    """Select current publications with the requested count columns."""
     signed_in_count: Any = (
-        sa.cast(sa.null(), sa.BigInteger).label("signed_in_scored_run_count")
-        if principal is None
-        else Publication.signed_in_scored_run_count
+        Publication.signed_in_scored_run_count
+        if include_signed_in_count
+        else sa.cast(sa.null(), sa.BigInteger).label("signed_in_scored_run_count")
     )
     return (
         sa.select(
@@ -1004,17 +1009,21 @@ def current_membership_snapshot_query(
 
 def task_snapshot_query(*, principal: Principal | None = None) -> sa.Select[Any]:
     """Read-only SQL query for visible task versions and matching metadata."""
+    return _task_query(
+        visible_to(principal),
+        community=public_member() if principal is not None else sa.literal(False),
+        fork=returned_fork() if principal is not None else sa.literal(False),
+    )
+
+
+def _task_query(
+    visibility: sa.ColumnElement[bool],
+    *,
+    community: sa.ColumnElement[bool],
+    fork: sa.ColumnElement[bool],
+) -> sa.Select[Any]:
+    """Join task versions to metadata and taxonomy under the supplied access rules."""
     assignments = _active_task_assignments()
-    community_flag = (
-        public_member().label("is_community_member")
-        if principal is not None
-        else sa.literal(False).label("is_community_member")
-    )
-    returned_fork_flag = (
-        returned_fork().label("is_returned_fork")
-        if principal is not None
-        else sa.literal(False).label("is_returned_fork")
-    )
     return (
         sa.select(
             Task.task_id,
@@ -1035,8 +1044,8 @@ def task_snapshot_query(*, principal: Principal | None = None) -> sa.Select[Any]
             Task.superseded_by_task_id,
             TaskMetadataDocument.document,
             assignments.c.assigned,
-            community_flag,
-            returned_fork_flag,
+            community.label("is_community_member"),
+            fork.label("is_returned_fork"),
         )
         .outerjoin(
             TaskMetadataDocument,
@@ -1046,7 +1055,7 @@ def task_snapshot_query(*, principal: Principal | None = None) -> sa.Select[Any]
             ),
         )
         .outerjoin(assignments, assignments.c.task_id == Task.task_id)
-        .where(visible_to(principal))
+        .where(visibility)
         .order_by(Task.task_id.asc())
     )
 
@@ -1077,10 +1086,42 @@ async def read_search_v2_snapshot(
     include_run_times: bool = True,
 ) -> SearchV2Snapshot:
     """Read benchmarks, tasks, memberships, and run times on a caller session."""
-    benchmark_rows = (
-        await session.execute(current_benchmark_snapshot_query(principal=principal))
-    ).all()
-    task_rows = (await session.execute(task_snapshot_query(principal=principal))).all()
+    return await _read_snapshot(
+        session,
+        current_benchmark_snapshot_query(principal=principal),
+        task_snapshot_query(principal=principal),
+        principal=principal,
+        include_run_times=include_run_times,
+    )
+
+
+async def read_search_v2_build_snapshot(session: AsyncSession) -> SearchV2Snapshot:
+    """Include both publication counts and published Community tasks for indexing."""
+    community = public_member()
+    return await _read_snapshot(
+        session,
+        _benchmark_query(include_signed_in_count=True),
+        _task_query(
+            sa.or_(visible_to(None), community),
+            community=community,
+            fork=sa.literal(False),
+        ),
+        principal=None,
+        include_run_times=True,
+    )
+
+
+async def _read_snapshot(
+    session: AsyncSession,
+    benchmarks_query: sa.Select[Any],
+    tasks_query: sa.Select[Any],
+    *,
+    principal: Principal | None,
+    include_run_times: bool,
+) -> SearchV2Snapshot:
+    """Project the selected rows with memberships and runtimes for the audience."""
+    benchmark_rows = (await session.execute(benchmarks_query)).all()
+    task_rows = (await session.execute(tasks_query)).all()
     dataset_ids = [row.dataset_id for row in benchmark_rows]
     membership_rows = (
         (

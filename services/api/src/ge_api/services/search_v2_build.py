@@ -24,7 +24,7 @@ from ge_api.services.search_v2_projection import (
     SearchSurface,
     SearchV2Snapshot,
     TaskSearchDoc,
-    read_search_v2_snapshot,
+    read_search_v2_build_snapshot,
 )
 from ge_api.services.search_v2_revisions import (
     SearchV2Revisions,
@@ -225,7 +225,5 @@ async def publish_search_v2_index(
             sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         )
         revisions = await read_search_v2_revisions(session)
-        snapshot = await read_search_v2_snapshot(
-            session, principal=None, include_community=True
-        )
+        snapshot = await read_search_v2_build_snapshot(session)
     return await store_search_v2_snapshot(snapshot, revisions, storage, workspace)
