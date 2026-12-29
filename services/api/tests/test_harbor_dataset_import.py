@@ -1713,9 +1713,11 @@ def test_the_row_census_is_derived_from_the_schema() -> None:
         "benchmark_facet_pairs",
         "benchmark_facet_summaries",
         "benchmark_facet_viewer_only_counts",
+        "benchmark_public_score_snapshots",
         # Only the catalog-index build writes it (`write_word_sets`), after publication
         # commits; deleting a publication cascades to its word set and chunks.
         "benchmark_search_documents",
+        "benchmark_search_metrics",
         "campaigns",
         "cli_job_imports",
         "completed_rounds",
