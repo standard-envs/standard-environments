@@ -38,8 +38,8 @@ describe("groupCompetitors", () => {
 
   it("counts a two-seat lineup once in its rung bucket", () => {
     const high = groupCompetitors(rows, "label:rung").find((group) => group.key === "HIGH");
-    expect(high?.rows.map((row) => row.id)).toEqual(["team-a", "team-b"]);
-    expect(high?.lineups).toBe(2);
+    expect(high?.rows.map((row) => row.id)).toEqual(["team-a", "team-b", "team-a2"]);
+    expect(high?.lineups).toBe(3);
   });
 });
 

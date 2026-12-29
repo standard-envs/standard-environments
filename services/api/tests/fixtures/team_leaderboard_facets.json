@@ -19,7 +19,13 @@
         {"name": "dev", "role": "builder", "labels": {"rung": "HIGH"}, "cli": "codex",
           "model": "M1", "reasoning": "high", "effective_reasoning": "high",
           "harness_version": "3.0", "drifted": false}]}},
-    {"id": "open", "rank": 3, "competitor_kind": "unresolved", "mean_score": 0.25}
+    {"id": "open", "rank": 3, "competitor_kind": "unresolved", "mean_score": 0.25},
+    {"id": "team-a2", "rank": 5, "competitor_kind": "team", "mean_score": 0.4,
+      "team": {"label": "Opus orchestrator", "launcher": "team", "seats": [
+        {"name": "lead", "role": "", "labels": {"rung": "HIGH", "batch": 2}, "cli": "claude",
+          "model": "Opus", "effective_reasoning": "high", "harness_version": "1.0", "drifted": false},
+        {"name": "dev", "role": "builder", "labels": {"rung": ""}, "cli": "cursor",
+          "model": "Astra", "effective_reasoning": "medium", "harness_version": "2.0", "drifted": false}]}}
   ],
   "cases": [
     {"name": "same_seat_conjunction_rejects_cross_seat_partial_match",
@@ -33,7 +39,7 @@
       "ids": ["team-b"]},
     {"name": "seat_name_filter",
       "filters": {"seat_filters": [{"seat": ["dev"], "harness": ["cursor"]}]},
-      "ids": ["team-a"]},
+      "ids": ["team-a", "team-a2"]},
     {"name": "harness_matches_cli_not_version",
       "filters": {"seat_filters": [{"harness": ["1.0"]}]},
       "ids": []},
@@ -48,13 +54,13 @@
     {"name": "label_and_kind",
       "filters": {"seat_filters": [{"labels": {"rung": ["LOW", "HIGH"]}}],
         "competitor_kind": "team"},
-      "ids": ["team-a", "team-b"]},
+      "ids": ["team-a", "team-b", "team-a2"]},
     {"name": "score_bounds_drop_unscored",
       "filters": {"min_score": 0.4, "max_score": 0.6},
-      "ids": ["team-a"]},
+      "ids": ["team-a", "team-a2"]},
     {"name": "include_unscored",
       "filters": {"min_score": 0.4, "include_unscored": true},
-      "ids": ["solo", "team-a", "team-b"]},
+      "ids": ["solo", "team-a", "team-b", "team-a2"]},
     {"name": "step_selects_its_own_score",
       "filters": {"step": "plan", "min_score": 0.5},
       "ids": ["team-b"]},
@@ -67,24 +73,29 @@
   ],
   "groups": [
     {"name": "by_role", "group_by": "role", "buckets": [
-      ["builder", ["team-a", "team-b"]], ["orchestrator", ["team-a", "team-b"]]]},
+      ["builder", ["team-a", "team-b", "team-a2"]],
+      ["orchestrator", ["team-a", "team-b"]]]},
     {"name": "by_label_rung", "group_by": "label:rung", "buckets": [
-      ["HIGH", ["team-a", "team-b"]], ["LOW", ["team-b"]]]},
+      ["HIGH", ["team-a", "team-b", "team-a2"]], ["LOW", ["team-b"]]]},
     {"name": "by_lineup", "group_by": "lineup", "buckets": [
+      ["Opus + Astra builder", ["team-a2"]],
       ["Opus orchestrator + Astra builder", ["team-a"]],
       ["Opus orchestrator + M1 builder", ["team-b"]]]},
     {"name": "by_model", "group_by": "model", "buckets": [
-      ["Astra", ["team-a"]], ["M1", ["team-b"]], ["Opus", ["team-a", "team-b"]]]},
+      ["Astra", ["team-a", "team-a2"]], ["M1", ["team-b"]],
+      ["Opus", ["team-a", "team-b", "team-a2"]]]},
     {"name": "by_reasoning", "group_by": "reasoning", "buckets": [
-      ["high", ["team-a", "team-b"]], ["low", ["team-b"]], ["medium", ["team-a"]]]},
+      ["high", ["team-a", "team-b", "team-a2"]], ["low", ["team-b"]],
+      ["medium", ["team-a", "team-a2"]]]},
     {"name": "by_harness", "group_by": "harness", "buckets": [
-      ["claude", ["team-a", "team-b"]], ["codex", ["team-b"]], ["cursor", ["team-a"]]]},
+      ["claude", ["team-a", "team-b", "team-a2"]], ["codex", ["team-b"]],
+      ["cursor", ["team-a", "team-a2"]]]},
     {"name": "by_score", "group_by": "score_bucket", "buckets": [
-      ["0.2", ["open"]], ["0.5", ["team-a"]], ["0.9", ["solo"]],
+      ["0.2", ["open"]], ["0.4", ["team-a2"]], ["0.5", ["team-a"]], ["0.9", ["solo"]],
       ["unscored", ["team-b"]]]},
     {"name": "by_step_score", "group_by": "score_bucket", "step": "plan", "buckets": [
       ["0.2", ["team-a"]], ["0.6", ["team-b"]],
-      ["unscored", ["solo", "open"]]]}
+      ["unscored", ["solo", "open", "team-a2"]]]}
   ],
   "facets": {
     "roles": ["builder", "orchestrator"],
@@ -93,6 +104,6 @@
     "reasoning": ["high", "low", "medium"],
     "harnesses": ["claude", "codex", "cursor"],
     "steps": ["build", "plan"],
-    "kinds": {"single": 1, "team": 2, "unresolved": 1}
+    "kinds": {"single": 1, "team": 3, "unresolved": 1}
   }
 }

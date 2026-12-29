@@ -95,8 +95,8 @@ def _bucket_values(row: Row, group_by: str) -> list[str]:
             if group_by.startswith("label:")
             else _seat_value(seat, group_by)
         )
-        if isinstance(value, str):
-            seen.setdefault(value, None)
+        if (text := _text(value)) is not None:
+            seen.setdefault(text, None)
     return list(seen)
 
 
@@ -124,10 +124,28 @@ def group_competitors(
     ]
 
 
+def _text(value: Any) -> str | None:
+    """A non-empty string, or none: both languages drop blanks and other types."""
+    return value if isinstance(value, str) and value else None
+
+
+def _same(
+    left: Sequence[Mapping[str, Any]], right: Sequence[Mapping[str, Any]]
+) -> bool:
+    """Two lineups agree when every seat agrees on name, role, model and cli."""
+    keys = ("name", "role", "model", "cli")
+    return len(left) == len(right) and all(
+        tuple(seat.get(key) for key in keys) == tuple(other.get(key) for key in keys)
+        for seat, other in zip(left, right, strict=True)
+    )
+
+
 def _short(seats: Sequence[Mapping[str, Any]]) -> str:
     """Model and role pairs in seat order."""
     parts = [
-        " ".join(part for part in (seat.get("model"), seat.get("role")) if part)
+        " ".join(
+            part for part in (_text(seat.get("model")), _text(seat.get("role"))) if part
+        )
         for seat in seats
     ]
     return " + ".join(part for part in parts if part)
@@ -148,7 +166,7 @@ def build_team_label(
     others = [
         lineup
         for lineup in all_lineups or []
-        if list(lineup) != list(seats) and _short(lineup) == label
+        if not _same(lineup, seats) and _short(lineup) == label
     ]
     if not others:
         return label
@@ -179,17 +197,17 @@ def extract_workflow_facets(rows: Sequence[Row]) -> dict[str, Any]:
         kinds[kind] = kinds.get(kind, 0) + 1
         steps.update((row.get("step_scores") or {}).keys())
         for seat in _seats(row):
-            if isinstance(seat.get("role"), str):
-                roles.add(seat["role"])
-            if isinstance(seat.get("model"), str):
-                models.add(seat["model"])
-            if isinstance(seat.get("effective_reasoning"), str):
-                reasoning.add(seat["effective_reasoning"])
-            if isinstance(seat.get("cli"), str):
-                harnesses.add(seat["cli"])
+            if (role := _text(seat.get("role"))) is not None:
+                roles.add(role)
+            if (model := _text(seat.get("model"))) is not None:
+                models.add(model)
+            if (level := _text(seat.get("effective_reasoning"))) is not None:
+                reasoning.add(level)
+            if (cli := _text(seat.get("cli"))) is not None:
+                harnesses.add(cli)
             for key, value in (seat.get("labels") or {}).items():
-                if isinstance(value, str):
-                    labels.setdefault(key, set()).add(value)
+                if (text := _text(value)) is not None:
+                    labels.setdefault(key, set()).add(text)
     return {
         "roles": sorted(roles),
         "labels": {key: sorted(values) for key, values in sorted(labels.items())},

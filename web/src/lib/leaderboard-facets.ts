@@ -66,15 +66,28 @@ export function filterCompetitors(rows: CompetitorRow[], filters: FacetFilters):
   }).sort(byRank);
 }
 
+/** A non-empty string, or none: both languages drop blanks and other types. */
+function text(value: unknown): string | undefined {
+  return typeof value === "string" && value ? value : undefined;
+}
+
+/** Two lineups agree when every seat agrees on name, role, model and cli. */
+function same(left: Seat[], right: Seat[]): boolean {
+  const keys = ["name", "role", "model", "cli"] as const;
+  return left.length === right.length && left.every((seat, index) =>
+    keys.every((key) => seat[key] === right[index][key]));
+}
+
 /** Model and role pairs in seat order. */
 function shortLabel(seats: Seat[]): string {
-  return seats.map((seat) => [seat.model, seat.role].filter(Boolean).join(" ")).filter(Boolean).join(" + ");
+  return seats.map((seat) => [text(seat.model), text(seat.role)].filter(Boolean).join(" "))
+    .filter(Boolean).join(" + ");
 }
 
 /** The short label, plus the seat diff when another lineup shares it. */
 export function buildTeamLabel(seats: Seat[], allLineups?: Seat[][]): string {
   const label = shortLabel(seats);
-  const others = (allLineups ?? []).filter((lineup) => lineup !== seats && shortLabel(lineup) === label);
+  const others = (allLineups ?? []).filter((lineup) => !same(lineup, seats) && shortLabel(lineup) === label);
   if (!others.length) return label;
   const diffs = seats.filter((seat) => !others.some((lineup) =>
     lineup.some((other) => other.name === seat.name && other.cli === seat.cli)))
@@ -107,9 +120,10 @@ export function groupCompetitors(rows: CompetitorRow[], groupBy: string, step?: 
 function bucketValues(row: CompetitorRow, groupBy: string): string[] {
   const seen = new Set<string>();
   for (const seat of row.team?.seats ?? []) {
-    const value = groupBy.startsWith("label:") ? seat.labels?.[groupBy.slice(6)] : ({
+    const raw = groupBy.startsWith("label:") ? seat.labels?.[groupBy.slice(6)] : ({
       role: seat.role, model: seat.model, reasoning: seat.effective_reasoning, harness: seat.cli,
     } as Record<string, string | undefined>)[groupBy];
+    const value = text(raw);
     if (value) seen.add(value);
   }
   return [...seen];
@@ -125,12 +139,15 @@ export function extractWorkflowFacets(rows: CompetitorRow[]) {
     kinds[row.competitor_kind] = (kinds[row.competitor_kind] ?? 0) + 1;
     Object.keys(row.step_scores ?? {}).forEach((step) => steps.add(step));
     for (const seat of row.team?.seats ?? []) {
-      if (seat.role) roles.add(seat.role);
-      if (seat.model) models.add(seat.model);
-      if (seat.effective_reasoning) reasoning.add(seat.effective_reasoning);
-      if (seat.cli) harnesses.add(seat.cli);
+      const role = text(seat.role), model = text(seat.model);
+      const level = text(seat.effective_reasoning), cli = text(seat.cli);
+      if (role) roles.add(role);
+      if (model) models.add(model);
+      if (level) reasoning.add(level);
+      if (cli) harnesses.add(cli);
       for (const [key, value] of Object.entries(seat.labels ?? {})) {
-        labels.set(key, (labels.get(key) ?? new Set()).add(value));
+        const held = text(value);
+        if (held) labels.set(key, (labels.get(key) ?? new Set()).add(held));
       }
     }
   }
