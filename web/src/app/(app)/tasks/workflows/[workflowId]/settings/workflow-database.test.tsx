@@ -37,6 +37,7 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY], ser
     databaseReads: 0,
     listReads: 0,
     failList: false,
+    holdList: null as Promise<void> | null,
     offline: false,
     sources: [{ ...connection("", "source.example.com"), workflow_name: "Reports", workflow_id: "f0000000-0000-4000-8000-000000000002", tailnet_label: null }],
     failRead: false,
@@ -49,6 +50,7 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY], ser
     const path = String(input).replace(/^.*?(\/refinement\/|\/settings\/)/, "$1");
     if (path === "/refinement/databases") {
       made.listReads += 1;
+      await made.holdList;
       return made.failList ? new Response(null, { status: 503 }) : Response.json(made.sources);
     }
     if (path === "/settings/tailnets") {
@@ -66,7 +68,13 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY], ser
       const body = JSON.parse(String(init.body));
       made.writes.push({ method: "POST", path, body });
       if (made.offline) throw new TypeError("private");
-      const saved = { ...connection(lane, made.sources[0].host), saved_at: "2026-12-24T07:00:00Z" };
+      const source = made.sources.find((row) =>
+        row.workflow_id === body.source_workflow_id && row.lane === body.source_lane);
+      if (!source) return Response.json({ detail: "Workflow not found" }, { status: 404 });
+      if (source.saved_at !== body.source_saved_at) {
+        return Response.json({ detail: "The saved database changed. Choose it again." }, { status: 409 });
+      }
+      const saved = { ...connection(lane, source.host), saved_at: "2026-12-24T07:00:00Z" };
       made.connections = [...others, saved];
       return Response.json(saved);
     }
@@ -384,6 +392,40 @@ it.each([undefined, "mac"])("copies the chosen saved version into Loop settings 
   } }]);
   expect(made.listReads).toBeGreaterThan(1);
 });
+
+it.each([
+  ["changed", "The saved database changed. Choose it again."],
+  ["removed", "The workflow or saved database was not found."],
+])("recovers after a refused copy when the source was %s", async (change, message) => {
+  const made = app();
+  renderPage();
+  const shown = await card();
+  fireEvent.click(await shown.findByText("Connect a database"));
+  fireEvent.click(shown.getByText("Copy a saved database"));
+  const picker = await shown.findByLabelText("Saved database") as HTMLSelectElement;
+  fireEvent.change(picker, { target: { value: picker.options[1].value } });
+
+  const refresh = Promise.withResolvers<void>();
+  made.holdList = refresh.promise;
+  made.sources = [{
+    ...made.sources[0], lane: change === "removed" ? "nightly" : "",
+    host: "current.example.com", saved_at: "2026-12-04T11:00:00Z",
+  }];
+  try {
+    fireEvent.click(shown.getByText("Save"));
+    expect(await shown.findByText(message)).toBeVisible();
+    expect(picker).toHaveValue("");
+    expect(shown.getByText("Save")).toBeDisabled();
+  } finally {
+    refresh.resolve();
+  }
+
+  const current = await shown.findByRole("option", { name: /current\.example\.com/ }, { timeout: 500 });
+  expect(shown.getByText("Save")).toBeDisabled();
+  fireEvent.change(picker, { target: { value: (current as HTMLOptionElement).value } });
+  fireEvent.click(shown.getByText("Save"));
+  expect(await shown.findByText("current.example.com:5432")).toBeVisible();
+}, 1000);
 
 it("keeps manual entry usable after a failed list and drops typed secrets on switching", async () => {
   const made = app();
