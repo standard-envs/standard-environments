@@ -108,7 +108,7 @@ it is or was `benchmark`, and a row in a table that names a task fires when that
 (one primary-key lookup per row). So a private task, a fork's labels or a move between private and
 shared starts no build, which matters because production creates up to 269 private tasks a day. The
 `tasks` trigger names the columns the builder reads, and
-`test_every_task_column_the_index_reads_notifies` fails when that list falls behind.
+`test_every_column_the_index_reads_notifies` fails when that list falls behind.
 Migration `e1c7a4b92d53` (2026-11-29) adds the published Community benchmarks. A `custom_benchmarks`
 insert, delete, or update of `visibility`, `archived_at`, `deletion_started_at` or `name` fires when
 the row is or was `public`. A `custom_benchmark_tasks` row fires when its benchmark is live and

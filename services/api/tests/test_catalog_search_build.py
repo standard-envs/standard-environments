@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from ge_api.services.catalog_search_build import (
     build_owed,
     current_publications,
     index_builder,
+    member_texts,
     publish_catalog_index,
     task_rows,
 )
@@ -34,62 +36,65 @@ async def _names(session, filters: CatalogFilters) -> set[str]:
     return {row.task.name for row in page.rows}
 
 
-def test_every_task_column_the_index_reads_notifies() -> None:
-    """Every read column notifies for a public task and for a published member."""
-    read = {
-        element.name
-        for element in visitors.iterate(task_rows())
-        if isinstance(element, sa.Column) and element.table is Task.__table__
-    }
-    versions = Path(__file__).parents[1] / "migrations/versions"
-    public = (versions / "20261109_catalog_search.py").read_text()
-    members = (versions / "20261129_catalog_search_community.py").read_text()
-    assert "generated_origin" in read
-    # In D1 the mark mirrors its origin, whose retained trigger still announces it.
-    assert '"skill2env_task_origins",' in public
-    for source in (public, members):
-        assert read - {"task_id", "generated_origin"} <= {
-            word.strip(' ",()\n') for word in source.split()
-        }
+_VERSIONS = Path(__file__).parents[1] / "migrations/versions"
 
 
-def test_every_benchmark_column_the_index_reads_notifies() -> None:
-    """No start rebuilds a missed change, so each read column must send its notice."""
-    read: dict[str, set[str]] = {}
-    for element in visitors.iterate(current_publications()):
-        if isinstance(element, sa.Column) and isinstance(element.table, sa.Table):
-            read.setdefault(element.table.name, set()).add(element.name)
-    versions = Path(__file__).parents[1] / "migrations/versions"
-    announced = {
-        "canonical_dataset_publications": (
-            "20261202_shared_library_ranking.py",
-            "UPDATE OF dataset_id, name, created_at",
-        ),
-        "datasets": ("20261109_catalog_search.py", "UPDATE OF org, description"),
-        "custom_benchmarks": (
-            "20261129_catalog_search_community.py",
-            "visibility, archived_at, deletion_started_at, name",
-        ),
-    }
-    assert read.keys() == announced.keys()
-    for table, (migration, columns) in announced.items():
-        assert columns in (versions / migration).read_text()
-        named = set(columns.removeprefix("UPDATE OF ").split(", "))
-        assert read[table] - {"dataset_id", "benchmark_id"} <= named
-
-
-def _marks_migration() -> Any:
-    """The migration that stores the marks, with its Alembic calls recorded."""
-    path = (
-        Path(__file__).parents[1]
-        / "migrations/versions/20261229_catalog_search_changes.py"
-    )
+def _recorded(path: Path) -> Any:
+    """The migration at *path* with its Alembic calls recorded, not run."""
     spec = importlib.util.spec_from_file_location(path.stem, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     setattr(module, "op", MagicMock())  # noqa: B010
     return module
+
+
+def _triggers() -> dict[tuple[str, str], str]:
+    """Each catalog notice trigger by table and name, as every migration leaves it."""
+    left: dict[tuple[str, str], str] = {}
+    for path in sorted(_VERSIONS.glob("*.py")):
+        if "notify_catalog_search" not in path.read_text():
+            continue
+        migration = _recorded(path)
+        migration.upgrade()
+        for call in migration.op.execute.call_args_list:
+            sql = " ".join(str(call.args[0]).split())
+            if dropped := re.match(r"DROP TRIGGER (?:IF EXISTS )?(\w+) ON (\w+)", sql):
+                left.pop((dropped[2], dropped[1]), None)
+            made = re.match(r"CREATE (?:OR REPLACE )?TRIGGER (\w+) .*? ON (\w+)", sql)
+            if made and "notify_catalog_search" in sql:
+                left[made[2], made[1]] = sql
+    return left
+
+
+def test_every_column_the_index_reads_notifies() -> None:
+    """No start rebuilds a missed change, so each update trigger names every column read
+    from its table, for a public task and for a published member."""
+    read: dict[str, set[str]] = {}
+    for query in (task_rows(), member_texts(), current_publications()):
+        for element in visitors.iterate(query):
+            if isinstance(element, sa.Column) and isinstance(element.table, sa.Table):
+                key = element.name in element.table.primary_key.columns
+                read.setdefault(element.table.name, set()).update(
+                    () if key else {element.name}
+                )
+    # In D1 the mark mirrors its origin, whose retained trigger still announces it.
+    read["tasks"].remove("generated_origin")
+    triggers = _triggers()
+    assert "skill2env_task_origins" in {table for table, _ in triggers}
+    for table, columns in read.items():
+        events = [
+            sql.split(" AFTER ")[1].split(f" ON {table}")[0]
+            for (name, _), sql in triggers.items()
+            if name == table
+        ]
+        for event in ("INSERT", "DELETE", "TRUNCATE"):
+            assert any(event in found for found in events), (table, event)
+        updates = [found for found in events if "UPDATE" in found]
+        assert len(updates) == (2 if table == "tasks" else 1), table
+        for update in updates:
+            named = re.search(r"UPDATE OF ([\w, ]+?)(?: OR |$)", update)
+            assert named is None or columns <= set(named[1].split(", ")), table
 
 
 def _functions(migration: Any) -> dict[str, str]:
@@ -104,7 +109,7 @@ def _functions(migration: Any) -> dict[str, str]:
 
 def test_each_notice_leaves_a_mark_under_the_same_condition() -> None:
     """A change whose notice nobody hears is still owed, and nothing else is."""
-    migration = _marks_migration()
+    migration = _recorded(_VERSIONS / "20261229_catalog_search_changes.py")
     migration.upgrade()
     marked = _functions(migration)
     migration.op.reset_mock()

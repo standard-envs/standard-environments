@@ -59,8 +59,8 @@ two builds of the same rows have different digests.
 - A start with nothing owed starts no build. The first start after this ships builds once, because
   versions from before it have no builder.
 - A start no longer repairs a change the triggers miss, so a new column the build reads needs its
-  trigger. `test_every_task_column_the_index_reads_notifies` and
-  `test_every_benchmark_column_the_index_reads_notifies` hold the lists.
+  trigger. `test_every_column_the_index_reads_notifies` replays the migrations and checks the columns
+  each remaining trigger names. It does not check their row conditions.
 - Each changed row costs one more insert attempt: 5.34 µs against 2.08 µs a row on a bare table of
   100,000 rows (PostgreSQL 18.7, 2026-12-29).
 - The effect on production's `GET /agents` is not measured. On two local cores with 100,000 synthetic
