@@ -34,6 +34,8 @@ function AllowedAnalytics({ project, pathname, page }: { project: string; pathna
   const { identity } = useIdentity();
   const { sharedId } = useSharedOrganization(identity);
   const { data: profile } = useProfile(identity.userId, identity);
+  // Review #5058: saved answers cannot be cleared. A missing value can mean
+  // the profile is still loading, so it must not erase a PostHog property.
   const building = profile?.building ?? null;
   const heardAbout = profile?.heardAbout ?? null;
   const personProperties = useMemo(/** Send only the signed-in account's analytics fields. */ () => ({

@@ -46,7 +46,8 @@ development fixtures unmarked. Keep the contribution rule in `profile_complete`.
 Save both names and the optional answers together through `PUT /settings/profile`.
 When the request includes an `onboarding` object, the API marks the questions
 as answered even if both answers are blank. The update matches the caller's
-account while its prompt is pending.
+account while its prompt is pending. It saves any profile links supplied in
+that request and preserves omitted links. An explicit null clears a link.
 A second submission reads the stored result. Ordinary Profile edits omit that
 object and preserve the answers.
 

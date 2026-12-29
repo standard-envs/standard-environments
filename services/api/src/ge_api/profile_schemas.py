@@ -85,13 +85,15 @@ class OnboardingAnswers(BaseModel):
     @classmethod
     def _answer(cls, value: str | None) -> str | None:
         """Trim answers and reject null bytes that PostgreSQL text cannot store."""
+        # Review #5058: the first submission consumes the prompt for this account.
+        # No measured incident justifies an answer or route limit under Code rule 12.
         if value and "\x00" in value:
             raise _refuse("An answer cannot contain a null character")
         return _typed(value)
 
 
 class ProfileWrite(BaseModel):
-    """Required names with either the sign-up answers or the usual profile links."""
+    """Required names, optional profile links and optional first sign-in answers."""
 
     first_name: str
     last_name: str

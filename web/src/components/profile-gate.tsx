@@ -65,19 +65,17 @@ function WelcomeForm({ userId, profile }: { userId: string; profile: Profile }) 
 export function ProfileGate({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
   const profile = useProfile(identity.userId, identity);
-  const incomplete = profile.data !== undefined && !profile.data.profileComplete;
-  return (
-    <>
-      {profile.data?.onboardingPending ? (
-        <WelcomeForm key={identity.userId} userId={identity.userId} profile={profile.data} />
-      ) : incomplete ? (
-        <div role="status" className="border-b border-border-soft bg-elev px-6 py-2 text-[13px]">
-          Add your first and last name in{" "}
-          <Link href={settingsSectionHref("profile")} className="underline">Settings → Profile</Link>{" "}
-          to contribute. You can view everything without them.
-        </div>
-      ) : null}
-      {children}
-    </>
-  );
+  let prompt: ReactNode = null;
+  if (profile.data?.onboardingPending) {
+    prompt = <WelcomeForm key={identity.userId} userId={identity.userId} profile={profile.data} />;
+  } else if (profile.data && !profile.data.profileComplete) {
+    prompt = (
+      <div role="status" className="border-b border-border-soft bg-elev px-6 py-2 text-[13px]">
+        Add your first and last name in{" "}
+        <Link href={settingsSectionHref("profile")} className="underline">Settings → Profile</Link>{" "}
+        to contribute. You can view everything without them.
+      </div>
+    );
+  }
+  return <>{prompt}{children}</>;
 }

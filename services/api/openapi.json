@@ -21979,7 +21979,7 @@
         "type": "object"
       },
       "ProfileWrite": {
-        "description": "Required names with either the sign-up answers or the usual profile links.",
+        "description": "Required names, optional profile links and optional first sign-in answers.",
         "properties": {
           "first_name": {
             "title": "First Name",

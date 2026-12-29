@@ -17,3 +17,10 @@
   status: pass
   method: "Reread ADR-0115 against account creation, profile validation and saves, the owner query, the welcome form and consent-gated PostHog updates. Checked local PostgreSQL and browser results with synthetic identities. Live analytics and hosted admin display were not exercised."
   details: "New accounts can answer or skip both questions when saving their name."
+- note: "okf/adrs/adr-0115-new-user-onboarding-questions.md"
+  by: "codex/sta-1817"
+  at: "2026-12-29T04:12:53.883235Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0115 and checked the mixed link rule against ProfileWrite, save_profile and write_account_profile. Rechecked the new account flag, viewer.profile predicate, ProfileGate branches and AllowedAnalytics mapping. No live PostHog check."
+  details: "The first submission can set or clear individual profile links and preserves omitted links."

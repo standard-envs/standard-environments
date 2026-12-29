@@ -67,6 +67,49 @@ async def test_first_submission_is_private_and_consumes_the_prompt(
         assert params["onboarding_pending"] is False
 
 
+@pytest.mark.parametrize(
+    ("field", "typed", "expected"),
+    [
+        ("github_username", "https://github.com/jo", "jo"),
+        ("linkedin_url", "https://linkedin.com/in/jo", "https://linkedin.com/in/jo"),
+        ("website_url", "https://jo.example", "https://jo.example"),
+        ("website_url", None, None),
+    ],
+)
+async def test_first_submission_updates_only_supplied_links(
+    field: str, typed: str | None, expected: str | None
+) -> None:
+    """A mixed submission can set or clear a link without clearing the others."""
+    draft = ProfileWrite.model_validate(
+        {
+            "first_name": "Jo",
+            "last_name": "Lee",
+            "onboarding": {"building": "Robotics"},
+            field: typed,
+        }
+    )
+    session = AsyncMock()
+    session.scalar.side_effect = [
+        "Jo Lee",
+        User(
+            user_id="me",
+            role=Role.CONTRIBUTOR,
+            first_name="Jo",
+            last_name="Lee",
+            building="Robotics",
+            onboarding_pending=False,
+            **{field: expected},
+        ),
+    ]
+    await save_profile(session, "me", draft)
+    update = session.scalar.await_args.args[0].compile(dialect=postgresql.dialect())
+    links = {"github_username", "linkedin_url", "website_url"}
+    assert links.intersection(update.params) == {field}
+    assert update.params[field] == expected
+    assert update.params["building"] == "Robotics"
+    assert update.params["onboarding_pending"] is False
+
+
 async def test_repeat_submission_returns_the_first_answers() -> None:
     """A stale tab cannot replace an earlier response or send it back to the form."""
     session = AsyncMock()

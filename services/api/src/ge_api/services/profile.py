@@ -29,7 +29,7 @@ async def read_profile(session: AsyncSession, user_id: str) -> User | None:
 async def save_profile(
     session: AsyncSession, user_id: str, profile: ProfileWrite
 ) -> User | None:
-    """Save names alongside either a first response or the editable profile links."""
+    """Save names and profile links, accepting answers while the prompt is pending."""
     # Security check, 2026-10-07: a typed name is not verified and two accounts may
     # hold the same one. No uniqueness rule: people share names; the role label is
     # server-set, and People shows the admin each account's WorkOS email.
@@ -45,10 +45,9 @@ async def save_profile(
     )
     update = sa.update(User).where(User.user_id == user_id).values(display_name=name)
     if profile.onboarding is not None:
-        # A stale tab cannot overwrite the first submission or clear existing links.
+        # The welcome form omits links. A client may also set or clear them explicitly.
         update = update.where(User.onboarding_pending.is_(True)).values(
-            first_name=profile.first_name,
-            last_name=profile.last_name,
+            **profile.model_dump(exclude={"onboarding"}, exclude_unset=True),
             onboarding_pending=False,
             **profile.onboarding.model_dump(),
         )
