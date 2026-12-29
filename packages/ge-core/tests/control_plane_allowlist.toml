@@ -431,6 +431,13 @@ host = "SCRATCH"
 reason = "builds one index version (54.3 MB on 2026-11-09) in the worker's tmpfs, stores it in the CAS and removes the folder in its finally"
 
 [[allow]]
+module = "services/api/src/ge_api/services/search_v2_build.py"
+function = "store_search_v2_snapshot"
+names = ["put_dir"]
+host = "SCRATCH"
+reason = "stages both Search v2 indexes in the worker workspace and removes the tree after the CAS upload or a failure"
+
+[[allow]]
 module = "services/worker/src/ge_worker/main.py"
 function = "_serve"
 names = ["runner_work_dir"]
