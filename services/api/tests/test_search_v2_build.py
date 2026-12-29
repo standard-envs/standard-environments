@@ -45,6 +45,15 @@ def _snapshot() -> SearchV2Snapshot:
         signed_in_scored_run_count=8,
         public_scored_run_count=3,
         visibility_scope=VisibilityScope.PUBLIC_BENCHMARK,
+        empirical_source="blended",
+        empirical_model_count=4,
+        empirical_strongest_score=0.9,
+        empirical_weakest_score=0.25,
+        empirical_mean_score=0.625,
+        empirical_difficulty_band="medium",
+        empirical_typical_runtime_sec=44.5,
+        empirical_scored_task_count=9,
+        empirical_total_task_count=10,
     )
     other = replace(
         benchmark,
@@ -56,6 +65,15 @@ def _snapshot() -> SearchV2Snapshot:
         source_published_at=None,
         source_published_at_kind=None,
         source_published_at_source=None,
+        empirical_source=None,
+        empirical_model_count=None,
+        empirical_strongest_score=None,
+        empirical_weakest_score=None,
+        empirical_mean_score=None,
+        empirical_difficulty_band=None,
+        empirical_typical_runtime_sec=None,
+        empirical_scored_task_count=None,
+        empirical_total_task_count=None,
     )
     old = TaskSearchDoc(
         task_id=uuid4(),
@@ -75,8 +93,12 @@ def _snapshot() -> SearchV2Snapshot:
         software=("sheet_editor",),
         declared_mcp_server_count=2,
         declared_agent_timeout_sec=120.5,
+        difficulty="hard",
         domains=("business_operations",),
         taxonomy_labels=("Business Operations",),
+        empirical_source="internal_ge",
+        empirical_model_count=0,
+        empirical_typical_runtime_sec=19.25,
     )
     current = replace(
         old,
@@ -86,10 +108,18 @@ def _snapshot() -> SearchV2Snapshot:
         apps=(),
         mcps=("mail_client",),
         declared_mcp_server_count=1,
+        difficulty="easy",
         observed_runtime_seconds=16.25,
         observed_runtime_timing="agent",
         observed_runtime_runs=3,
         observed_runtime_lineage="Example_Team/write-letter",
+        empirical_source="public_leaderboard",
+        empirical_model_count=3,
+        empirical_strongest_score=0.75,
+        empirical_weakest_score=0.0,
+        empirical_mean_score=0.25,
+        empirical_difficulty_band="hard",
+        empirical_typical_runtime_sec=14.5,
     )
     return SearchV2Snapshot(
         benchmarks=(benchmark, other),
@@ -145,12 +175,37 @@ async def test_pair_round_trip(tmp_path: Path) -> None:
     assert doc["signed_in_scored_run_count"] == [8]
     assert doc["source_published_at"] == ["2026-03-01T00:00:00+00:00"]
     assert doc["source_published_at_kind"] == ["paper_publication"]
+    assert doc["empirical_source"] == ["blended"]
+    assert doc["empirical_model_count"] == [4]
+    assert doc["empirical_strongest_score"] == [0.9]
+    assert doc["empirical_weakest_score"] == [0.25]
+    assert doc["empirical_mean_score"] == [0.625]
+    assert doc["empirical_difficulty_band"] == ["medium"]
+    assert doc["empirical_typical_runtime_sec"] == [44.5]
+    assert doc["empirical_scored_task_count"] == [9]
+    assert doc["empirical_total_task_count"] == [10]
     other = _read(benchmarks, "dataset_id", second.dataset_id)
     assert other["member_task_count"] == [1]
     assert other.get_first("source_published_at") is None
     assert other.get_first("signed_in_scored_run_count") is None
+    assert other.get_first("empirical_source") is None
+    assert other.get_first("empirical_difficulty_band") is None
+    assert other.get_first("empirical_mean_score") is None
+    assert other.get_first("empirical_scored_task_count") is None
+    bench_searcher = benchmarks.searcher()
+    bench_scored = bench_searcher.search(
+        tantivy.Query.exists_query("empirical_mean_score")
+    ).hits
+    assert len(bench_scored) == 1
+    assert bench_searcher.fast_field_values(
+        "empirical_mean_score", [bench_scored[0][1]]
+    ) == [0.625]
+    assert bench_searcher.fast_field_values(
+        "empirical_scored_task_count", [bench_scored[0][1]]
+    ) == [9]
+    assert bench_searcher.doc_freq("empirical_difficulty_band", "medium") == 1
     title = tantivy.Query.phrase_query(benchmarks.schema, "title", ["office", "tools"])
-    assert len(benchmarks.searcher().search(title).hits) == 1
+    assert len(bench_searcher.search(title).hits) == 1
 
     old, current = snapshot.tasks
     pinned = _read(tasks, "task_id", old.task_id)
@@ -165,15 +220,33 @@ async def test_pair_round_trip(tmp_path: Path) -> None:
     }
     assert pinned["declared_agent_timeout_sec"] == [120.5]
     assert pinned["declared_mcp_server_count"] == [2]
+    assert pinned["difficulty"] == ["hard"]
+    assert pinned["empirical_source"] == ["internal_ge"]
+    assert pinned["empirical_model_count"] == [0]
+    assert pinned["empirical_typical_runtime_sec"] == [19.25]
+    assert pinned.get_first("empirical_mean_score") is None
+    assert pinned.get_first("empirical_difficulty_band") is None
     assert pinned.get_first("observed_runtime_seconds") is None
     assert pinned.get_first("mcps") is None
     latest = _read(tasks, "task_id", current.task_id)
     assert latest["member_dataset_ids"] == [str(first.dataset_id)]
     assert latest["mcps"] == ["mail_client"]
     assert latest.get_first("apps") is None
+    assert latest["difficulty"] == ["easy"]
+    assert latest["empirical_source"] == ["public_leaderboard"]
+    assert latest["empirical_model_count"] == [3]
+    assert latest["empirical_strongest_score"] == [0.75]
+    assert latest["empirical_weakest_score"] == [0.0]
+    assert latest["empirical_mean_score"] == [0.25]
+    assert latest["empirical_difficulty_band"] == ["hard"]
+    assert latest["empirical_typical_runtime_sec"] == [14.5]
     assert latest["observed_runtime_timing"] == ["agent"]
     assert latest["observed_runtime_lineage"] == ["Example_Team/write-letter"]
     searcher = tasks.searcher()
+    assert searcher.doc_freq("difficulty", "easy") == 1
+    assert searcher.doc_freq("difficulty", "hard") == 1
+    assert searcher.doc_freq("empirical_difficulty_band", "hard") == 1
+    assert searcher.doc_freq("empirical_difficulty_band", "easy") == 0
     assert searcher.doc_freq("apps", "mail_client") == 1
     assert searcher.doc_freq("apps", "sheet_editor") == 0
     assert searcher.doc_freq("mcps", "mail_client") == 1
@@ -195,6 +268,20 @@ async def test_pair_round_trip(tmp_path: Path) -> None:
     assert searcher.fast_field_values("observed_runtime_seconds", [measured[0][1]]) == [
         16.25
     ]
+    scored_tasks = searcher.search(
+        tantivy.Query.exists_query("empirical_mean_score")
+    ).hits
+    assert len(scored_tasks) == 1
+    assert searcher.fast_field_values("empirical_mean_score", [scored_tasks[0][1]]) == [
+        0.25
+    ]
+    assert searcher.fast_field_values(
+        "empirical_model_count", [scored_tasks[0][1]]
+    ) == [3]
+    empirical_runtimes = searcher.search(
+        tantivy.Query.exists_query("empirical_typical_runtime_sec")
+    ).hits
+    assert len(empirical_runtimes) == 2
 
 
 async def test_rebuild_for_format_taxonomy_or_new_content(
@@ -216,8 +303,11 @@ async def test_rebuild_for_format_taxonomy_or_new_content(
         build.needs_rebuild(manifest, SearchV2Revisions(74, 9))
         == "content_generation_advanced"
     )
-    old_schema = manifest.model_copy(update={"schema_version": 0})
+    assert build.SEARCH_V2_SCHEMA_VERSION == 2
+    assert manifest.schema_version == 2
+    old_schema = manifest.model_copy(update={"schema_version": 1})
     old_normalizer = manifest.model_copy(update={"normalizer_version": 0})
+    assert build.incompatible_format(old_schema) == "schema_version_changed"
     assert build.needs_rebuild(old_schema, _REVISIONS) == "schema_version_changed"
     assert (
         build.needs_rebuild(old_normalizer, _REVISIONS) == "normalizer_version_changed"
@@ -269,7 +359,7 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
     publications.all.return_value = [row]
     empty = MagicMock()
     empty.all.return_value = []
-    results = iter([None, counters, publications, empty, empty])
+    results = iter([None, counters, publications, empty, empty, empty])
     transaction = session.begin.return_value
 
     async def execute(statement: object) -> MagicMock | None:
@@ -298,7 +388,7 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
     assert "REPEATABLE READ READ ONLY" in str(
         session.execute.await_args_list[0].args[0]
     )
-    publications_query, tasks_query, members_query = (
+    publications_query, tasks_query, members_query, bench_metrics_query = (
         call.args[0] for call in session.execute.await_args_list[2:]
     )
     signed_in = publications_query.selected_columns.signed_in_scored_run_count
@@ -315,3 +405,11 @@ async def test_publish_reads_counts_and_documents_in_one_transaction(
     membership_filter = str(members_query.whereclause.compile(dialect=dialect))
     assert "custom_benchmark_tasks" not in membership_filter
     assert "tasks.visibility" in membership_filter
+    metrics_sql = str(
+        bench_metrics_query.compile(
+            dialect=dialect, compile_kwargs={"literal_binds": True}
+        )
+    )
+    assert "FROM benchmark_search_metrics" in metrics_sql
+    assert "benchmark_search_metrics.audience = 'public'" in metrics_sql
+    assert "'signed_in'" not in metrics_sql

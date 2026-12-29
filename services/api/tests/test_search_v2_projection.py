@@ -17,18 +17,23 @@ from ge_api.services.search_v2_projection import (
     SEARCH_V2_FIELD_REGISTRY,
     AppFacetEntry,
     AppSlugSource,
+    BenchmarkEmpiricalMetrics,
     BenchmarkMembershipEdge,
     FieldProvenance,
     FieldRole,
     SearchFieldRegistry,
     SearchFieldSpec,
     SearchSurface,
+    TaskEmpiricalMetrics,
     VisibilityScope,
     current_benchmark_snapshot_query,
     current_membership_snapshot_query,
+    empirical_metric_audience,
     extract_benchmark_basename,
     extract_named_mcps,
+    load_benchmark_search_metrics_for_audience,
     load_search_v2_snapshot,
+    load_task_search_metrics_for_audience,
     matches_embedded_term,
     normalize_search_text,
     parse_assigned_taxonomy,
@@ -491,6 +496,8 @@ async def test_load_search_v2_snapshot_assembles_rows_and_run_times(
             _Result([bench_row]),
             _Result([task_row]),
             _Result([edge_row]),
+            _Result([]),
+            _Result([]),
         ]
     )
     mock_run_times = AsyncMock(
@@ -751,6 +758,14 @@ async def test_read_search_v2_snapshot_respects_caller_tx_and_run_audience(
     assert all("SET TRANSACTION" not in str(stmt) for stmt in executed)
     assert mock_run_times.await_args is not None
     assert mock_run_times.await_args.kwargs["run_keys"] == account_run_keys()
+    task_metric_queries = [
+        _compile_pg(stmt)
+        for stmt in executed
+        if "task_search_metrics" in _compile_pg(stmt)
+    ]
+    assert len(task_metric_queries) == 1
+    assert "task_search_metrics.audience = 'signed_in'" in task_metric_queries[0]
+    assert "'public'" not in task_metric_queries[0]
 
 
 async def test_task_run_times_honors_explicit_run_keys() -> None:
@@ -799,3 +814,446 @@ def test_project_benchmark_doc_keeps_signed_in_count_none_for_anonymous_row() ->
     doc = project_benchmark_doc(row)
     assert doc.signed_in_scored_run_count is None
     assert doc.public_scored_run_count == 7
+
+
+async def test_build_snapshot_loads_only_public_empirical_metrics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shared build snapshots query only public metrics and register fields."""
+    assert (
+        SEARCH_V2_FIELD_REGISTRY.by_name(
+            SearchSurface.TASK, "empirical_difficulty_band"
+        )
+        is not None
+    )
+    assert (
+        SEARCH_V2_FIELD_REGISTRY.by_name(
+            SearchSurface.BENCHMARK, "empirical_scored_task_count"
+        )
+        is not None
+    )
+    dataset_id = uuid4()
+    task_id = uuid4()
+    digest = "sha256:" + "c" * 64
+    bench_row = SimpleNamespace(
+        dataset_id=dataset_id,
+        name="acme/bench-a",
+        org="acme",
+        description="Bench.",
+        source_published_at=None,
+        source_published_at_kind=None,
+        source_published_at_source=None,
+        signed_in_scored_run_count=3,
+        public_scored_run_count=1,
+    )
+    task_row = _task_row(
+        task_id=task_id,
+        digest=digest,
+        difficulty="hard",
+        declared_agent_timeout_sec=900.0,
+        document=None,
+        assigned=None,
+        is_community_member=False,
+        is_returned_fork=False,
+    )
+    edge_row = SimpleNamespace(
+        dataset_id=dataset_id, task_id=task_id, task_digest=digest, ordinal=0
+    )
+    bench_metric_row = SimpleNamespace(
+        dataset_id=dataset_id,
+        source="public_leaderboard",
+        model_count=4,
+        strongest_score=0.9,
+        weakest_score=0.2,
+        mean_score=0.55,
+        difficulty_band="medium",
+        typical_runtime_sec=48.0,
+        scored_task_count=10,
+        total_task_count=12,
+    )
+    task_metric_row = SimpleNamespace(
+        task_id=task_id,
+        digest=digest,
+        source="blended",
+        model_count=3,
+        strongest_score=0.8,
+        weakest_score=0.1,
+        mean_score=0.45,
+        difficulty_band="medium",
+        typical_runtime_sec=32.5,
+    )
+
+    class _Result:
+        """Fake SQLAlchemy execution result returning preset rows."""
+
+        def __init__(self, rows: list[Any]) -> None:
+            """Store *rows* for `.all()`."""
+            self._rows = rows
+
+        def all(self) -> list[Any]:
+            """Return stored rows."""
+            return self._rows
+
+    executed: list[str] = []
+
+    async def _fake_execute(stmt: object) -> _Result:
+        """Record compiled SQL and return canned rows for each table."""
+        sql = _compile_pg(stmt)
+        executed.append(sql)
+        if "FROM canonical_dataset_publications" in sql:
+            return _Result([bench_row])
+        if "FROM tasks" in sql:
+            return _Result([task_row])
+        if "FROM canonical_dataset_tasks" in sql:
+            return _Result([edge_row])
+        if "FROM benchmark_search_metrics" in sql:
+            return _Result([bench_metric_row])
+        if "FROM task_search_metrics" in sql:
+            return _Result([task_metric_row])
+        return _Result([])
+
+    session = AsyncMock()
+    session.execute = AsyncMock(side_effect=_fake_execute)
+    monkeypatch.setattr(projection, "task_run_times", AsyncMock(return_value={}))
+
+    snapshot = await projection.read_search_v2_build_snapshot(session)
+
+    bench_metric_sql = [s for s in executed if "FROM benchmark_search_metrics" in s]
+    task_metric_sql = [s for s in executed if "FROM task_search_metrics" in s]
+    assert len(bench_metric_sql) == 1
+    assert len(task_metric_sql) == 1
+    assert "benchmark_search_metrics.audience = 'public'" in bench_metric_sql[0]
+    assert "'signed_in'" not in bench_metric_sql[0]
+    assert "task_search_metrics.audience = 'public'" in task_metric_sql[0]
+    assert "'signed_in'" not in task_metric_sql[0]
+
+    bench = snapshot.benchmarks[0]
+    assert bench.empirical_source == "public_leaderboard"
+    assert bench.empirical_difficulty_band == "medium"
+    assert bench.empirical_scored_task_count == 10
+    assert bench.empirical_total_task_count == 12
+
+    task = snapshot.tasks[0]
+    assert task.difficulty == "hard"
+    assert task.declared_agent_timeout_sec == 900.0
+    assert task.empirical_difficulty_band == "medium"
+    assert task.empirical_typical_runtime_sec == 32.5
+    assert task.empirical_source == "blended"
+    assert task.empirical_model_count == 3
+
+
+def test_empirical_metrics_projection_separates_declared_and_handles_edge_values() -> (
+    None
+):
+    """Empirical fields stay separate from declared fields and preserve 0/0.0/None."""
+    task = _task_row(difficulty="easy", declared_agent_timeout_sec=1800.0)
+    missing = project_task_doc(task)
+    assert missing.difficulty == "easy"
+    assert missing.declared_agent_timeout_sec == 1800.0
+    assert missing.empirical_source is None
+    assert missing.empirical_model_count is None
+    assert missing.empirical_mean_score is None
+    assert missing.empirical_difficulty_band is None
+    assert missing.empirical_typical_runtime_sec is None
+    assert missing.projected_facet_values()["empirical_difficulty_band"] == ()
+
+    zero_scores = project_task_doc(
+        task,
+        empirical_metrics=TaskEmpiricalMetrics(
+            source="public_leaderboard",
+            model_count=2,
+            strongest_score=0.0,
+            weakest_score=0.0,
+            mean_score=0.0,
+            difficulty_band="hard",
+            typical_runtime_sec=None,
+        ),
+    )
+    assert zero_scores.difficulty == "easy"
+    assert zero_scores.empirical_difficulty_band == "hard"
+    assert zero_scores.empirical_strongest_score == 0.0
+    assert zero_scores.empirical_weakest_score == 0.0
+    assert zero_scores.empirical_mean_score == 0.0
+    assert zero_scores.empirical_typical_runtime_sec is None
+    assert zero_scores.projected_facet_values()["difficulty"] == ("easy",)
+    assert zero_scores.projected_facet_values()["empirical_difficulty_band"] == (
+        "hard",
+    )
+
+    runtime_only = project_task_doc(
+        task,
+        run_times=RunTimes(runs=2, median_seconds=15.0, timing="agent"),
+        empirical_metrics=TaskEmpiricalMetrics(
+            source="internal_ge",
+            model_count=0,
+            typical_runtime_sec=22.5,
+        ),
+    )
+    assert runtime_only.empirical_model_count == 0
+    assert runtime_only.empirical_mean_score is None
+    assert runtime_only.empirical_difficulty_band is None
+    assert runtime_only.empirical_typical_runtime_sec == 22.5
+    assert runtime_only.observed_runtime_seconds == 15.0
+
+    pub = SimpleNamespace(
+        dataset_id=uuid4(),
+        name="acme/eval-suite",
+        org="acme",
+        description=None,
+        source_published_at=None,
+        source_published_at_kind=None,
+        source_published_at_source=None,
+        signed_in_scored_run_count=0,
+        public_scored_run_count=0,
+    )
+    bench_doc = project_benchmark_doc(
+        pub,
+        empirical_metrics=BenchmarkEmpiricalMetrics(
+            source="internal_ge",
+            model_count=0,
+            typical_runtime_sec=12.0,
+            scored_task_count=0,
+            total_task_count=5,
+        ),
+    )
+    assert bench_doc.empirical_model_count == 0
+    assert bench_doc.empirical_scored_task_count == 0
+    assert bench_doc.empirical_total_task_count == 5
+    assert bench_doc.empirical_typical_runtime_sec == 12.0
+
+    with pytest.raises(ValueError, match="unknown empirical metric source"):
+        project_task_doc(
+            task,
+            empirical_metrics=TaskEmpiricalMetrics(
+                source="invented",  # type: ignore[arg-type]
+                model_count=0,
+                typical_runtime_sec=10.0,
+            ),
+        )
+    with pytest.raises(ValueError, match="runtime-only empirical metrics"):
+        project_task_doc(
+            task,
+            empirical_metrics=TaskEmpiricalMetrics(
+                source="internal_ge",
+                model_count=0,
+                typical_runtime_sec=None,
+            ),
+        )
+    with pytest.raises(ValueError, match="ordered weakest <= mean <= strongest"):
+        project_task_doc(
+            task,
+            empirical_metrics=TaskEmpiricalMetrics(
+                source="blended",
+                model_count=2,
+                strongest_score=0.4,
+                weakest_score=0.5,
+                mean_score=0.45,
+            ),
+        )
+    with pytest.raises(ValueError, match="invalid empirical typical_runtime_sec"):
+        project_task_doc(
+            task,
+            empirical_metrics=TaskEmpiricalMetrics(
+                source="internal_ge",
+                model_count=0,
+                typical_runtime_sec=0.0,
+            ),
+        )
+    with pytest.raises(ValueError, match="invalid empirical task coverage"):
+        project_benchmark_doc(
+            pub,
+            empirical_metrics=BenchmarkEmpiricalMetrics(
+                source="public_leaderboard",
+                model_count=2,
+                strongest_score=0.8,
+                weakest_score=0.2,
+                mean_score=0.5,
+                scored_task_count=6,
+                total_task_count=5,
+            ),
+        )
+
+
+async def test_load_search_metrics_for_audience_batches_and_pins_digest() -> None:
+    """Audience loaders enforce valid audiences, skip empty sets, and pin digests."""
+    assert empirical_metric_audience(None) == "public"
+    assert (
+        empirical_metric_audience(Principal(user_id="u1", role=Role.CONTRIBUTOR))
+        == "signed_in"
+    )
+    assert (
+        empirical_metric_audience(Principal(user_id="admin", role=Role.ADMIN))
+        == "signed_in"
+    )
+
+    session = AsyncMock()
+    assert (
+        await load_benchmark_search_metrics_for_audience(session, (), audience="public")
+        == {}
+    )
+    assert (
+        await load_task_search_metrics_for_audience(session, (), audience="signed_in")
+        == {}
+    )
+    session.execute.assert_not_awaited()
+
+    with pytest.raises(ValueError, match="unknown empirical metric audience"):
+        await load_benchmark_search_metrics_for_audience(
+            session,
+            [uuid4()],
+            audience="evidence",  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="unknown empirical metric audience"):
+        await load_task_search_metrics_for_audience(
+            session,
+            [(uuid4(), "sha256:" + "a" * 64)],
+            audience="all",  # type: ignore[arg-type]
+        )
+
+    bench_id = uuid4()
+    extra_bench_id = uuid4()
+    task_id = uuid4()
+    good_digest = "sha256:" + "1" * 64
+    stale_digest = "sha256:" + "2" * 64
+    compiled: list[str] = []
+
+    class _Rows:
+        """Fake SQLAlchemy result returning preset metric rows."""
+
+        def __init__(self, items: list[Any]) -> None:
+            """Store *items* for `.all()`."""
+            self._items = items
+
+        def all(self) -> list[Any]:
+            """Return stored rows."""
+            return self._items
+
+    async def _fake_execute(stmt: object) -> _Rows:
+        """Capture compiled SQL and return matching and non-matching rows."""
+        sql = _compile_pg(stmt)
+        compiled.append(sql)
+        if "FROM benchmark_search_metrics" in sql:
+            return _Rows(
+                [
+                    SimpleNamespace(
+                        dataset_id=bench_id,
+                        source="public_leaderboard",
+                        model_count=3,
+                        strongest_score=0.9,
+                        weakest_score=0.3,
+                        mean_score=0.6,
+                        difficulty_band="medium",
+                        typical_runtime_sec=40.0,
+                        scored_task_count=8,
+                        total_task_count=10,
+                    ),
+                    SimpleNamespace(
+                        dataset_id=extra_bench_id,
+                        source="internal_ge",
+                        model_count=0,
+                        strongest_score=None,
+                        weakest_score=None,
+                        mean_score=None,
+                        difficulty_band=None,
+                        typical_runtime_sec=10.0,
+                        scored_task_count=0,
+                        total_task_count=1,
+                    ),
+                ]
+            )
+        return _Rows(
+            [
+                SimpleNamespace(
+                    task_id=task_id,
+                    digest=stale_digest,
+                    source="internal_ge",
+                    model_count=2,
+                    strongest_score=0.9,
+                    weakest_score=0.8,
+                    mean_score=0.85,
+                    difficulty_band="easy",
+                    typical_runtime_sec=12.0,
+                ),
+                SimpleNamespace(
+                    task_id=task_id,
+                    digest=good_digest,
+                    source="blended",
+                    model_count=2,
+                    strongest_score=0.7,
+                    weakest_score=0.1,
+                    mean_score=0.4,
+                    difficulty_band="medium",
+                    typical_runtime_sec=25.0,
+                ),
+            ]
+        )
+
+    session.execute = AsyncMock(side_effect=_fake_execute)
+    bench_metrics = await load_benchmark_search_metrics_for_audience(
+        session, [bench_id], audience="signed_in"
+    )
+    assert set(bench_metrics) == {bench_id}
+    assert bench_metrics[bench_id].difficulty_band == "medium"
+    assert "benchmark_search_metrics.audience = 'signed_in'" in compiled[0]
+
+    task_metrics = await load_task_search_metrics_for_audience(
+        session, [(task_id, good_digest)], audience="public"
+    )
+    assert set(task_metrics) == {(task_id, good_digest)}
+    assert task_metrics[(task_id, good_digest)].source == "blended"
+    assert "task_search_metrics.audience = 'public'" in compiled[1]
+
+    with pytest.raises(ValueError, match="anonymous snapshots may read only public"):
+        await projection._read_snapshot(
+            session,
+            current_benchmark_snapshot_query(principal=None),
+            task_snapshot_query(principal=None),
+            principal=None,
+            metric_audience="signed_in",
+            include_run_times=False,
+        )
+
+
+def test_search_field_registry_enforces_empirical_provenance_separations() -> None:
+    """Registry rejects colliding provenance on declared vs empirical fields."""
+    bad_diff = SearchFieldRegistry(
+        fields=(
+            SearchFieldSpec(
+                name="difficulty",
+                surface=SearchSurface.TASK,
+                role=FieldRole.FACET,
+                provenance=FieldProvenance.SUPPLIED,
+                source="tasks.difficulty",
+            ),
+            SearchFieldSpec(
+                name="empirical_difficulty_band",
+                surface=SearchSurface.TASK,
+                role=FieldRole.FACET,
+                provenance=FieldProvenance.SUPPLIED,
+                source="task_search_metrics.difficulty_band",
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match="declared difficulty and empirical"):
+        bad_diff.validate()
+
+    bad_runtime = SearchFieldRegistry(
+        fields=(
+            SearchFieldSpec(
+                name="declared_agent_timeout_sec",
+                surface=SearchSurface.TASK,
+                role=FieldRole.NUMERIC,
+                provenance=FieldProvenance.SUPPLIED,
+                source="tasks.declared_agent_timeout_sec",
+            ),
+            SearchFieldSpec(
+                name="empirical_typical_runtime_sec",
+                surface=SearchSurface.TASK,
+                role=FieldRole.NUMERIC,
+                provenance=FieldProvenance.SUPPLIED,
+                source="task_search_metrics.typical_runtime_sec",
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match="empirical typical runtime and declared"):
+        bad_runtime.validate()

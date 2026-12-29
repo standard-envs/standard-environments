@@ -1,0 +1,21 @@
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agy/sta-1350-p6a-search-v2-empirical-metrics"
+  at: "2026-12-29T12:12:30.068495Z"
+  kind: reread
+  status: pass
+  method: "Read catalog-search-index.md lines 88-130 and 478-524 and adr-0120-public-task-score-adapters.md lines 95-115 against search_v2_projection.py, search_v2_build.py, search_v2_reader.py, public_scores.py, and test_search_v2_{projection,build,reader}.py."
+  details: "Projected public empirical task_search_metrics and benchmark_search_metrics into Search v2, added batched audience loaders, and bumped SEARCH_V2_SCHEMA_VERSION to 2."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agy/sta-1350-p6a-search-v2-empirical-metrics"
+  at: "2026-12-29T12:12:30.068495Z"
+  kind: reread
+  status: pass
+  method: "Read catalog-search-index.md lines 88-130 and 478-524 and adr-0120-public-task-score-adapters.md lines 95-115 against search_v2_projection.py, search_v2_build.py, search_v2_reader.py, public_scores.py, and test_search_v2_{projection,build,reader}.py."
+  details: "Projected public empirical task_search_metrics and benchmark_search_metrics into Search v2, added batched audience loaders, and bumped SEARCH_V2_SCHEMA_VERSION to 2."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/sta-1350-p6a-search-v2-empirical-metrics"
+  at: "2026-12-29T12:14:15.815933Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/benchmark-builder.md with rg for search_v2, empirical, task_search_metrics, benchmark_search_metrics, SEARCH_V2_SCHEMA_VERSION, and catalog-search-index (only lines 11 and 91 matched v1 catalog-search-index); rest of note not read."
+  details: "Dependency-only impact from catalog-search-index.md Search v2 empirical metrics update; v1 builder search unaffected."
