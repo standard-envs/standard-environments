@@ -409,7 +409,7 @@ def test_a_refused_list_prints_the_servers_words(
 def test_a_relative_download_path_sends_the_login_and_a_refusal_is_not_refreshed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """An API-relative address carries the login; 402 exits 3 and 403 is not refreshed."""  # noqa: E501
+    """A relative address carries the login; 402 exits 3 and 403 exits 2."""
     server = _Server(monkeypatch, {"files/a": b"alpha"})
     server.relative = True
     out = tmp_path / "out"
@@ -424,7 +424,7 @@ def test_a_relative_download_path_sends_the_login_and_a_refusal_is_not_refreshed
     server.refusal_on_download = (403, "This account is suspended.")
     listed = server.listed
     res = _files("my-team", "--download", str(tmp_path / "third"))
-    assert res.exit_code == 1, res.output
+    assert res.exit_code == 2, res.output
     assert "This account is suspended." in res.stderr
     assert server.listed == listed + 1
 

@@ -90,10 +90,7 @@ def _fetch(
     client: httpx.Client, url: str, target: Path, size: int, *, login: _push.Login
 ) -> int:
     """Put the file at *url* in *target* when it answers 200; return its status.
-
-    An API-relative address is fetched with the login, and its 402 or 403 is
-    raised with the server's own words; every other address stays anonymous.
-    """
+    An API-relative address carries the login; its 402 and 403 raise instead."""
     resolved = _api_url(login, url)
     headers = {"Accept-Encoding": "identity"}
     if resolved is not None:
@@ -170,7 +167,7 @@ def _download(
             if status != 200:
                 raise _NotWritten(f"storage answered HTTP {status}")
             found = target.lstat()
-        except _sandbox.CreditRefused:
+        except _sandbox.Refused:
             raise
         except (_NotWritten, _push.PushRefused) as exc:
             why = str(exc)
