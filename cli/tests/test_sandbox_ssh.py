@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -956,6 +956,38 @@ def test_ssh_connect_cli_treats_clean_close_from_context_exit_as_success(
     assert result.exit_code == 0, result.output
     assert result.stdout == ""
     assert result.stderr == ""
+
+
+def test_relay_stream_leaves_no_unread_error_when_ssh_stops_it() -> None:
+    """The signal `ssh` ends us with cancels the relay; our own close is no crash."""
+    ws = _FakeWebSocket(
+        [],
+        close_exc=ConnectionClosedError(None, Close(1000, "")),
+        wait_for_close=True,
+    )
+    reported: list[dict[str, Any]] = []
+    in_r, in_w, out_w, out_r = _open_pipes()
+
+    async def stopped() -> None:
+        """Cancel a relay that waits on both sides, as the signal handler does."""
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _loop, context: reported.append(context))
+        relay = asyncio.create_task(_sandbox_ssh._relay_stream(ws, in_r, out_w))
+        await asyncio.sleep(0.01)
+        relay.cancel()
+        with suppress(asyncio.CancelledError):
+            await relay
+        del relay
+        await asyncio.sleep(0.01)
+        gc.collect()
+
+    try:
+        asyncio.run(stopped())
+    finally:
+        for fd in (in_w, in_r, out_w, out_r):
+            os.close(fd)
+    assert ws.closed
+    assert reported == []
 
 
 def test_relay_stream_stays_silent_on_input_after_it_has_returned(

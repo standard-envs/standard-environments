@@ -557,6 +557,10 @@ async def _relay_stream(ws: Any, stdin_fd: int, stdout_fd: int) -> int:
         stop.set()
         in_ready.set()
         out_queue.put(None)
+        # A stop signal cancels the wait above and leaves both tasks running.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         with suppress(Exception):
             await ws.close()
 
