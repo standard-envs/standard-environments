@@ -2606,15 +2606,18 @@ Stored and live Standard summaries include readable saved versions of a family
 when a member or authorized run makes that family visible in the editor.
 Building and older group pages without a saved descriptor omit it until rebuilt.
 Task tags and the explicit-step flag supply modes for visible tasks.
-Live and rebuilt pages label teams from `agent_options.seats` after merging
-configurations and before pagination.
+Live and rebuilt pages label teams after merging configurations and before pagination.
+They compare the plans on counted roots and fall back to the frozen `agent_options.seats`
+when no member rows exist.
 For a roster without a recorded launcher, the leaderboard shows `team` for the
 `team-harness` harness and `package` for other harnesses.
 Mixed seat maps or launchers give an `unresolved` competitor without a roster.
 Each Model Group counts once, including groups with the same model and effort.
 The roster builder drops seat text that the artifact scrubber would redact.
-Evaluation strips roles and labels before computing the lineup digest. STA-1841-ENRICH
-covers those fields from trial seats, observed settings, drift and step scores.
+Evaluation strips roles and labels before computing the lineup digest. The
+[leaderboard](../architectures/analyze-board.md) shows a seat's role and individual labels
+when the counted roots agree, combines effort levels and reports drift on any root.
+A step score averages the counted grades that scored that verifier step.
 
 <!-- Review finding declined (PR 3304): dated notes are this note's convention on main;
 the "timeless language" line is a plugin checklist, not a repo rule. -->

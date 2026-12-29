@@ -55,7 +55,12 @@ from ge_api.services.evaluation_config import (
     public_evaluation_configuration_digest,
     round_model_parameters,
 )
-from ge_api.services.leaderboard_workflows import batch_metadata, initial_metadata
+from ge_api.services.leaderboard_workflows import (
+    WorkflowInput,
+    batch_metadata,
+    enriched_metadata,
+    initial_metadata,
+)
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
@@ -1071,6 +1076,7 @@ def dataset_rounds(
     readable: sa.ColumnElement[bool],
     *,
     include_run_metrics: bool = True,
+    include_counted: bool = False,
     numbered: sa.CTE | None = None,
 ) -> DatasetRounds:
     """Every round of a dataset, unpaged: complete when it covers every pinned member,
@@ -1086,8 +1092,16 @@ def dataset_rounds(
         .where(CanonicalDatasetTask.dataset_id == dataset_id)
         .scalar_subquery()
     )
+    counted = []
+    if include_counted:
+        counted.append(
+            sa.func.jsonb_object_agg(
+                eligible.c.trial_id, eligible.c.root_trial_id, type_=JSONB
+            ).label("counted")
+        )
     rounds = (
         sa.select(
+            *counted,
             eligible.c.config_digest,
             eligible.c.config,
             eligible.c.round_pool,
@@ -1260,19 +1274,40 @@ def round_shares(eligible: sa.CTE, selected: sa.CTE) -> tuple[sa.CTE, sa.CTE]:
     return round_contributors, round_judges
 
 
+type RoundIdentity = tuple[str, str, int]
+
+
+def round_identity(row: Mapping[Any, Any], prefix: str = "") -> RoundIdentity:
+    """Keep rounds and pools of the same configuration distinct."""
+    return (
+        row[prefix + "config_digest"],
+        row[prefix + "round_pool"],
+        row[prefix + "round_number"],
+    )
+
+
+def round_input(row: Mapping[Any, Any], prefix: str = "") -> WorkflowInput:
+    """Use the version representatives that contributed to this round's score."""
+    counted = row[prefix + "counted"]
+    return WorkflowInput(
+        row[prefix + "config"],
+        {UUID(grade): UUID(root) for grade, root in counted.items()},
+    )
+
+
 async def read_round_page(
     session: AsyncSession, query: sa.Select[Any], offered: sa.Subquery
-) -> tuple[list[Mapping[Any, Any]], dict[str, dict[str, Any]]]:
-    """Read the page and distinct team configurations in one snapshot. A rebuilt
-    page already carries batch labels, so its query skips the peer scan."""
+) -> tuple[list[Mapping[Any, Any]], dict[RoundIdentity, dict[str, Any]]]:
+    """Label live rounds with their peers. Only legacy stored rows need peer labels."""
 
     def has_seats(config: Any) -> sa.ColumnElement[bool]:
         """A team roster can require a label shared with an off-page peer."""
         return sa.type_coerce(config, JSONB)["agent_options"]["seats"].is_not(None)
 
     page = query.cte("round_window")
+    stored = "workflows" in page.c
     peers = sa.select(offered).where(has_seats(offered.c.config))
-    if "workflows" in page.c:
+    if stored:
         peers = peers.where(
             sa.exists().where(
                 page.c.workflows.is_(None),
@@ -1285,23 +1320,35 @@ async def read_round_page(
         peers = peers.where(sa.exists().where(team))
     # DISTINCT would resolve the padding NULLs to text before UNION can type them.
     combined = sa.union_all(
-        sa.select(page, sa.null().label("peer_digest"), sa.null().label("peer_config")),
+        sa.select(page, *(sa.null().label("peer_" + col.key) for col in offered.c)),
         sa.select(*(sa.null() for _ in page.c), peers.distinct().subquery()),
     ).subquery()
     result = await session.execute(
         sa.select(combined).order_by(*complete_round_order(combined))
     )
     rows: list[Mapping[Any, Any]] = []
-    configs = {}
+    inputs: dict[RoundIdentity, WorkflowInput] = {}
     for row in result.mappings().all():
         # Peers can sort first. Separate them before either reader takes rows[0].
-        if digest := row.get("peer_digest"):
-            configs[digest] = row["peer_config"]
+        if row.get("peer_config_digest"):
+            inputs[round_identity(row, "peer_")] = (
+                WorkflowInput(row["peer_config"], {})
+                if stored
+                else round_input(row, "peer_")
+            )
         else:
             rows.append(row)
-    metadata = batch_metadata(configs.values())
+            if not stored:
+                for prefix in ("", "progress_"):
+                    if row[prefix + "config_digest"]:
+                        inputs[round_identity(row, prefix)] = round_input(row, prefix)
+    metadata = (
+        batch_metadata(item.config for item in inputs.values())
+        if stored
+        else await enriched_metadata(session, list(inputs.values()))
+    )
     return rows, {
-        key: meta.model_dump() for key, meta in zip(configs, metadata, strict=True)
+        key: meta.model_dump() for key, meta in zip(inputs, metadata, strict=True)
     }
 
 
@@ -1337,6 +1384,7 @@ async def dataset_leaderboard(
         dataset_id,
         visible_to(principal),
         include_run_metrics=section != "progress",
+        include_counted=True,
     )
     eligible, complete_rounds = relation.eligible, relation.complete
     incomplete_rounds, round_total = relation.incomplete, relation.total
@@ -1447,8 +1495,10 @@ async def dataset_leaderboard(
         .scalar_subquery()
     )
     offered = sa.union_all(
-        sa.select(complete_rounds.c.config_digest, complete_rounds.c.config),
-        sa.select(incomplete_rounds.c.config_digest, incomplete_rounds.c.config),
+        *(
+            sa.select(*(rounds.c[key] for key in (*ROUND_KEYS, "config", "counted")))
+            for rounds in (complete_rounds, incomplete_rounds)
+        )
     ).subquery()
     result_rows, metadata = await read_round_page(
         session,
@@ -1462,6 +1512,7 @@ async def dataset_leaderboard(
             latest_analysis.label("latest_analysis_id"),
             nearest.c.config_digest.label("progress_config_digest"),
             nearest.c.config.label("progress_config"),
+            nearest.c.counted.label("progress_counted"),
             nearest.c.credential_sources.label("progress_credential_sources"),
             progress_judges.c.judges.label("progress_judges"),
             nearest.c.round_number.label("progress_round_number"),
@@ -1516,7 +1567,7 @@ async def dataset_leaderboard(
     # leaderboard item does.
     rows = [
         round_row(
-            {**row, **metadata.get(row["config_digest"], {})},
+            {**row, **metadata[round_identity(row)]},
             task_count=task_count,
             observed=observed,
         )
@@ -1533,7 +1584,7 @@ async def dataset_leaderboard(
                 for key, value in result_rows[0].items()
                 if key.startswith("progress_")
             }
-            | metadata.get(result_rows[0]["progress_config_digest"], {}),
+            | metadata[round_identity(result_rows[0], "progress_")],
             task_count=task_count,
             observed=observed,
             missing_limit=missing_limit,

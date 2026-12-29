@@ -31,25 +31,46 @@ FAMILY = ("acme", "task")
 JOB, SHOWN, ERRORED = uuid4(), uuid4(), uuid4()
 VALUES, OUTCOMES = TrialMetricValue.__tablename__, TrialOutcome.__tablename__
 #: What the drain decides for a job that holds a trial.
-HOLDS = {"holds": True, "marks": {FAMILY}}
+HOLDS: dict[str, Any] = {"holds": True, "marks": {FAMILY}}
 
 
 async def test_the_rounds_builder_reads_only_what_the_registry_names() -> None:
-    """Every table and column of the builder's one statement is registered. This cannot
-    see a new JSON key read from a listed column, nor what the write step reads."""
-    session = Mock(execute=AsyncMock(side_effect=InterruptedError))
-    with pytest.raises(InterruptedError):
-        await stored_dataset_rounds.dataset_rounds_for_store(session, uuid4())
+    """Check the round and enrichment statements against the field registry."""
+    from test_stored_dataset_leaderboard_read import _result, _stored_row
+
+    dataset = uuid4()
+    row = {
+        **stored_dataset_rounds.stored_round(_stored_row(dataset, covered_tasks=1)),
+        "member_ids": [uuid4()],
+        "member_ordinals": [1],
+        "members": 1,
+        "complete": True,
+        "dependencies": [SHOWN],
+        "missing_ordinals": None,
+        "counted": {str(SHOWN): str(SHOWN)},
+    }
+    session = Mock(
+        execute=AsyncMock(
+            side_effect=[
+                _result([row], mappings=True),
+                _result([], mappings=True),
+                _result([]),
+            ]
+        )
+    )
+    await stored_dataset_rounds.dataset_rounds_for_store(session, dataset)
 
     read: dict[str, set[str]] = defaultdict(set)
-    for node in visitors.iterate(session.execute.await_args.args[0]):
-        assert not isinstance(node, sa.TextClause) or "." not in node.text
-        table = getattr(node, "table", None)
-        source = table.element if isinstance(table, sa.Alias) else table
-        if isinstance(node, sa.TableClause):
-            read[node.name] |= set()
-        elif isinstance(source, sa.TableClause):
-            read[source.name].add(node.name)
+    for call in session.execute.await_args_list:
+        for node in visitors.iterate(call.args[0]):
+            assert not isinstance(node, sa.TextClause) or "." not in node.text
+            table = getattr(node, "table", None)
+            source = table.element if isinstance(table, sa.Alias) else table
+            if isinstance(node, sa.TableClause):
+                read[node.name] |= set()
+            elif isinstance(source, sa.TableClause):
+                assert isinstance(node, sa.ColumnClause)
+                read[source.name].add(node.name)
 
     projected = stored_dataset_rounds.ROUND_PROJECTED
     fields = {t: columns for t, columns in read.items() if t not in projected}
@@ -238,5 +259,14 @@ async def test_a_header_is_settled_only_published_unmarked_and_storing_every_tri
         assert condition in sql, condition
     assert compiled.params["part_1"] == analyze_stats.MARK
     assert '["workflows"]' in compiled.params.values()
-    assert "trial_team_members" not in sql
-    assert "trial_rewards" not in sql
+    # New members belong to a root, while new scores belong to the grade.
+    assert "trial_team_members.trial_id = trial_outcomes.root_trial_id" in sql
+    assert "trial_outcomes.trial_id = ANY" in sql
+    assert "trial_rewards.trial_id = ANY" in sql
+    assert "trial_rewards.status =" in sql and "scored" in compiled.params.values()
+    assert "trial_rewards.dimension LIKE" in sql and "/" in compiled.params.values()
+    # The last member or step may have disappeared since the previous build.
+    assert "analyze_board_parts.value" in sql
+    for key in ("counts", "team", "unresolved", "steps"):
+        assert key in compiled.params.values()
+    assert sql.count("NOT (EXISTS") >= 3

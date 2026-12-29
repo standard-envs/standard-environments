@@ -61,3 +61,19 @@ def test_fatal_egress_step_only_error_drops_prior_step_rewards() -> None:
 
     assert dimensions == {}
     assert authoritative is False
+
+
+def test_duplicate_and_unnamed_steps_avoid_explicit_names() -> None:
+    """Ordinal fallbacks leave an explicitly named step its own reward."""
+    steps = [
+        {"step_name": name, "verifier_result": {"rewards": {"value": score}}}
+        for score, name in enumerate(("check", "check", None, "check[1]", "step[3]"))
+    ]
+    dimensions, _ = collect_reward_dimensions({"step_results": steps})
+    assert dimensions == {
+        "@check[1]/value": 0,
+        "check[2]/value": 1,
+        "@step[3]/value": 2,
+        "check[1]/value": 3,
+        "step[3]/value": 4,
+    }

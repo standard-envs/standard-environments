@@ -55,14 +55,17 @@ from ge_api.services.dataset_leaderboard import (
     progress_configuration,
     progress_read,
     read_round_page,
+    round_identity,
+    round_input,
     round_matches,
     round_row,
     round_shares,
 )
 from ge_api.services.effective_effort import observed_efforts
 from ge_api.services.leaderboard_workflows import (
+    WORKFLOW_ENRICHED,
     TaskWorkflowFlag,
-    batch_metadata,
+    enriched_metadata,
     workflow_descriptor,
 )
 from ge_api.services.score_state import scores_state
@@ -90,6 +93,7 @@ _NOT_PAYLOAD = frozenset(
         "complete",
         "missing_ordinals",
         "dependencies",
+        "counted",
     )
 )
 
@@ -109,11 +113,11 @@ class StoredRound:
     missing_ordinals: list[int] | None
 
 
-#: The projected tables `dataset_rounds_for_store` reads: a metric re-read that moved a
-#: row of none leaves the stored rounds unmarked (`mark_family_boards`, STA-1537).
+#: A reread that left these projections alone can skip a settled plain header
+#: (`mark_family_boards`, STA-1537).
 ROUND_PROJECTED = frozenset({TrialOutcome.__tablename__})
-#: The fields it reads elsewhere. A change to one that moves a round must move a
-#: `ROUND_PROJECTED` row, mark the dataset, or queue a row that is no re-read.
+#: Other inputs must trigger a mark through projection, a write or the reread's
+#: member and step checks in `_settled_headers`.
 ROUND_FIELDS: Mapping[str, frozenset[str]] = {
     table: frozenset(fields.split())
     for table, fields in {
@@ -128,6 +132,10 @@ ROUND_FIELDS: Mapping[str, frozenset[str]] = {
         "trials": "cost_usd evaluation_config evaluation_config_digest finished_at"
         " harbor_payload job_id n_cache_tokens n_input_tokens n_output_tokens"
         " owner_only task_digest task_id trial_id",
+        "trial_team_members": "trial_id role labels seat_name planned_cli planned_model"
+        " planned_reasoning observed_cli observed_model observed_reasoning"
+        " observed_version",
+        "trial_rewards": "trial_id status dimension value",
         "users": "display_name user_id",
     }.items()
 }
@@ -200,8 +208,8 @@ def round_payload(row: Mapping[Any, Any]) -> dict[str, Any]:
 async def dataset_rounds_for_store(
     session: AsyncSession, dataset_id: UUID
 ) -> StoredDatasetBuild:
-    """Score the dataset's rounds in one statement: its members, the rounds a signed-in
-    reader is offered, their shares and gaps, and every trial their numbering uses."""
+    """Score rounds, shares and gaps together, then enrich the offered rounds
+    from their counted grades and roots."""
     member_ids = (
         sa.select(
             sa.func.array_agg(
@@ -225,7 +233,9 @@ async def dataset_rounds_for_store(
         .scalar_subquery()
     )
     numbered = numbered_stored_trials(community_scope(dataset_id))
-    relation = dataset_rounds(dataset_id, sa.true(), numbered=numbered)
+    relation = dataset_rounds(
+        dataset_id, sa.true(), numbered=numbered, include_counted=True
+    )
     stored = sa.union_all(
         sa.select(*relation.complete.c, sa.true().label("complete")),
         sa.select(*relation.incomplete.c, sa.false().label("complete")),
@@ -311,6 +321,16 @@ async def dataset_rounds_for_store(
         }
     )
     complete_round_count = sum(1 for row in rows if row["complete"])
+    offered = {
+        round_identity(row): round_input(row)
+        for row in rows
+        if row["complete"] or row["missing_ordinals"]
+    }
+    metadata = await enriched_metadata(session, list(offered.values()))
+    facets = {
+        key: meta.model_dump(mode="json")
+        for key, meta in zip(offered, metadata, strict=True)
+    }
     return StoredDatasetBuild(
         task_ids=task_ids,
         trial_ids=sorted(trial_ids),
@@ -325,7 +345,11 @@ async def dataset_rounds_for_store(
                 score=float(row["score"]),
                 completed_at=row["completed_at"],
                 covered_tasks=row["covered_tasks"],
-                payload=round_payload(row),
+                payload={
+                    **round_payload(row),
+                    **facets.get(round_identity(row), {}),
+                    WORKFLOW_ENRICHED: True,
+                },
                 missing_ordinals=row["missing_ordinals"],
             )
             for row in rows
@@ -416,9 +440,6 @@ async def _replace_rows(
     )
     rounds = built.rounds
     offered = [r.payload for r in rounds if r.complete or r.missing_ordinals]
-    metadata = batch_metadata(payload["config"] for payload in offered)
-    for payload, meta in zip(offered, metadata, strict=True):
-        payload.update(meta.model_dump(mode="json"))
     observed = await observed_efforts(session, {s.config_digest for s in rounds})
     table = StoredDatasetRoundRow
     await session.execute(
@@ -1207,7 +1228,10 @@ async def stored_dataset_leaderboard(
     )
     table = StoredDatasetRoundRow
     offered = sa.select(
-        table.config_digest, table.payload["config"].label("config")
+        table.config_digest,
+        table.round_pool,
+        table.round_number,
+        table.payload["config"].label("config"),
     ).where(
         table.dataset_id == dataset_id,
         sa.or_(table.complete, _has_public_missing_task(dataset_id)),
@@ -1285,7 +1309,7 @@ async def stored_dataset_leaderboard(
     if has_progress:
         raw_rounds.append(_unpack_stored_row(first, prefix="progress_"))
     for row in raw_rounds:
-        row.update(metadata.get(row["config_digest"], {}))
+        row.update(metadata.get(round_identity(row), {}))
     named_rounds = await with_names(session, raw_rounds) if raw_rounds else []
     observed = (
         await observed_efforts(

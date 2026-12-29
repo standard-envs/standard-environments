@@ -120,7 +120,8 @@ revocation—including a trial's first inclusion.
    Since STA-1537 (2026-12-24) a drain of metric re-reads leaves a published header unmarked when
    it moved nothing the rounds are built from. `withdrawal_seq` does not move when a trial is made
    public, so it does not fence that skip: `_settled_headers` skips no header that is marked or
-   lacks an eligible trial of the re-read jobs.
+   lacks an eligible trial of the re-read jobs. The [rounds header checks](../architectures/analyze-board.md)
+   also keep a refresh when a roster or step score could have changed, including deletions.
 4. **Live wake, backfill parity, and REST defense-in-depth.** `AFTER UPDATE OF published ON
    stored_dataset_rounds` fires `pg_notify('ge_live_changes', 'leaderboard:' || NEW.dataset_id)`
    when `OLD.published IS DISTINCT FROM NEW.published`. The migration backfill sets `published =

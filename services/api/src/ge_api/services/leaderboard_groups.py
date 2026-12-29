@@ -83,7 +83,7 @@ from ge_api.services.leaderboard_scoring import (
 from ge_api.services.leaderboard_settings import read_settings
 from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.leaderboard_sources import fetch_rows
-from ge_api.services.leaderboard_workflows import live_workflows, workflow_descriptor
+from ge_api.services.leaderboard_workflows import scored_workflows, workflow_descriptor
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.run_visibility import HARBOR_RUN_KIND, pinned_version_of
@@ -1590,13 +1590,17 @@ async def group_page(
     progress = incomplete_rows(aggregated)
     visible = [*source.visible_tasks, *(task for task, allowed in chosen if allowed)]
     keys = set(task_keys)
-    workflows = live_workflows(
-        (t for t in visible if str(t.task_id) in keys), [*ranked, *progress]
+    roots = sample_roots(scored)
+    workflows = await scored_workflows(
+        session,
+        (t for t in visible if str(t.task_id) in keys),
+        [*ranked, *progress],
+        roots,
     )
     page = await order_page(
         session,
         ranked,
-        sample_roots(scored),
+        roots,
         sort,
         offset=offset,
         limit=limit,

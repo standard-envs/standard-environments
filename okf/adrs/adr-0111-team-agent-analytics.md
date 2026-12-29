@@ -40,7 +40,7 @@ The work ships as several pull requests. Each updates the decisions it implement
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
 | 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | agreed |
 | 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | agreed |
-| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, configured rosters and automatic dataset groups built. Root-trial seats and step scores belong to STA-1841-ENRICH. Filters and UI pending. |
+| 6. Pages | [STA-1841](https://linear.app/standard-environments/issue/STA-1841) | API discovery, root-trial seat consensus, counted-grade step scores and automatic dataset groups built. Filters and UI pending. |
 
 ## Context
 
@@ -85,6 +85,8 @@ they were.
 6. **Pages turn the views on by themselves.** A board that holds teams, steps or both says so, and the page
    shows the matching views with nothing to set up. A team's reward is never shown as a seat's score. Two
    lineups that differ in one seat are compared on the tasks they share, apart from the plain averages.
+   Each leaderboard row combines seat observations across counted roots with compatible plans.
+   Step scores use the counted grade's verifier steps, including on a Replace regrade.
    Dataset rounds keep a workflow summary under the existing header so a page read need not scan
    the rosters. The automatic public group has a stable stored identity for board and page grants
    (see [Analyze boards](../architectures/analyze-board.md)).
