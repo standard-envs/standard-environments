@@ -927,8 +927,8 @@ and `fetchCommittedEvalFile` (`repo-sources-client.ts`): Current (Git) reuses
 `task/<p>` with presence chips before text loads. For a file on both sides, Compare checks
 non-binary, non-truncated, non-withheld displayed text for exact equality (`Matches` or
 `Modified`). Modified files show a unified line diff with up to three equal context lines
-around each change and a count for omitted lines. If the span after removing a shared prefix
-and suffix exceeds 2,000 lines across both versions, Compare directs readers to Original or
+around each change, a count for omitted lines and `␍` for carriage returns. If the span after
+removing a shared prefix and suffix exceeds 2,000 lines across both versions, Compare directs readers to Original or
 Current (Git) instead; added and removed files keep their single-side notices without a file
 read. Compare offers file-level Retry on read errors, and
 **Reload current files** refreshes the default branch (409) and retries any errored

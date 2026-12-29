@@ -647,7 +647,7 @@ function UnifiedDiffLines({ rows }: { readonly rows: readonly DiffRow[] }) {
             data-diff-row=""
             className={cn("whitespace-pre px-4", row.kind === "insert" && "bg-ok-dim text-ok", row.kind === "delete" && "bg-err-dim text-err", row.kind === "skip" && "text-muted")}
           >
-            {row.kind === "skip" ? `… ${row.count} unchanged lines …` : `${row.kind === "insert" ? "+" : row.kind === "delete" ? "-" : " "} ${row.text}`}
+            {row.kind === "skip" ? `… ${row.count} unchanged lines …` : `${row.kind === "insert" ? "+" : row.kind === "delete" ? "-" : " "} ${row.text.replaceAll("\r", "␍")}`}
           </div>
         ))}
       </pre>

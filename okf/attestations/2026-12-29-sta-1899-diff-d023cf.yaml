@@ -10,3 +10,9 @@
   kind: reread
   status: pass
   method: "Compared the changed Eval library paragraphs against eval-library-compare.tsx and tasks.json; other sections were not reread."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1899-diff"
+  at: "2026-12-29T23:28:11.887419Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Eval library paragraph against eval-library-compare.tsx and tasks.json, including the carriage-return marker; other sections were not reread."

@@ -253,6 +253,7 @@ it.each([
   ["", "new", "+ new"],
   ["same", "same\n", "+"],
   ["same\n", "same", "-"],
+  ["same\nnext", "same\r\nnext", "+ same␍"],
 ])("shows line changes for empty or newline-only text differences", async (original, current, changedLine) => {
   app({
     origFiles: { "instruction.md": { body: { binary: false, truncated: false, text: original } } },
