@@ -391,7 +391,7 @@ def read_model_summary(context: ModelGroupContext) -> LeaderboardModelSummary:
         editable=context.owner.editable(),
         unavailable=unavailable,
         task_count=len(families),
-        workflows=workflow_descriptor(getattr(context, "tasks", ()), ()),
+        workflows=workflow_descriptor(families[key] for key in selected),
     )
 
 
@@ -642,9 +642,7 @@ async def _stored_model_page(
         )
         if covered is not None:
             store_read(owner, "readers")
-            return await attach_workflows(
-                session, covered, tasks=getattr(context, "tasks", ())
-            )
+            return covered
     stored = (
         await session.execute(
             sa.select(*stored_columns(table)).where(
@@ -790,20 +788,15 @@ async def model_group_page(
     groups = context.groups if body is None else body.groups
     families = _families(context, definition)
     task_keys = list(families.values())
+    workflow_tasks = [t for t in context.tasks if (t.org, t.name) in families]
     board_computed_at = None
     if body is None and use_prepared:
         stored = await _stored_model_page(
-            session,
-            context,
-            task_keys,
-            limit=limit,
-            offset=offset,
-            sort=sort,
+            session, context, task_keys, limit=limit, offset=offset, sort=sort
         )
         if stored is not None:
-            return await attach_workflows(
-                session, stored, tasks=getattr(context, "tasks", ())
-            )
+            attach_workflows(stored, workflow_tasks)
+            return stored
         if context.row is not None and context.groups:
             kind = setup_kind(context.row)
             table = SETUP_KINDS[kind].table
@@ -827,6 +820,7 @@ async def model_group_page(
                     LeaderboardModelPage,
                     (kind, context.owner.owner_id),
                     "missing",
+                    workflows=workflow_descriptor(workflow_tasks),
                     benchmark_id=context.owner.owner_id,
                     ignore_task_versions=True,
                     limit=limit,
@@ -915,9 +909,7 @@ async def model_group_page(
     )
     ranked = rank_rows(aggregated)
     incomplete = [row for row in aggregated if not row.completed_rounds]
-    workflows = workflow_descriptor(
-        getattr(context, "tasks", ()), [*ranked, *incomplete]
-    )
+    workflows = workflow_descriptor(workflow_tasks, [*ranked, *incomplete])
     # Review (unfinished rows interleave under a column sort): by design. Rule 6, which
     # the principal confirmed, keeps them after ranked rows in rank order while a column
     # sort places them by their value.

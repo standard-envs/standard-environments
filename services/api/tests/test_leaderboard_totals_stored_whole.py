@@ -628,8 +628,11 @@ def _dataset_rebuild(monkeypatch) -> tuple[Any, AsyncMock]:
     @asynccontextmanager
     async def sessions():
         """One stub session that finds the publication."""
-        yield SimpleNamespace(get=AsyncMock(return_value=object()))
+        yield SimpleNamespace(begin=sessions, get=AsyncMock(return_value=object()))
 
+    monkeypatch.setattr(
+        analyze_stats, "_sync_dataset_groups", AsyncMock(return_value=True)
+    )
     passed = AsyncMock(return_value=analyze_rebuild.RebuildPass())
     for step in ("_rebuild_rounds_header", "_rebuild_marked"):
         monkeypatch.setattr(analyze_stats, step, passed)

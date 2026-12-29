@@ -1586,7 +1586,11 @@ async def group_page(
 
     ranked = rank_rows(aggregated)
     progress = incomplete_rows(aggregated)
-    workflows = workflow_descriptor([row[0] for row in chosen], [*ranked, *progress])
+    visible = [*source.visible_tasks, *(task for task, allowed in chosen if allowed)]
+    keys = set(task_keys)
+    workflows = workflow_descriptor(
+        (t for t in visible if str(t.task_id) in keys), [*ranked, *progress]
+    )
     page = await order_page(
         session,
         ranked,

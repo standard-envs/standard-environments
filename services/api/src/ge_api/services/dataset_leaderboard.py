@@ -37,6 +37,7 @@ from ge_api.schemas import (
     DatasetLeaderboardProgressRead,
     DatasetLeaderboardRow,
     DatasetRoundKey,
+    LeaderboardWorkflowsRead,
 )
 from ge_api.services.agent_receipts import (
     agent_receipt_lineage,
@@ -128,7 +129,7 @@ class DatasetLeaderboard:
     scores_stale: bool = False
     building: bool = False
     stored_at: datetime | None = None
-    workflows: Any = None
+    workflows: LeaderboardWorkflowsRead | None = None
 
 
 def _json_object_has_only(value: Any, keys: tuple[str, ...]) -> sa.ColumnElement[bool]:
@@ -1070,6 +1071,7 @@ def dataset_rounds(
     *,
     include_run_metrics: bool = True,
     numbered: sa.CTE | None = None,
+    include_counted: bool = False,
 ) -> DatasetRounds:
     """Every round of a dataset, unpaged: complete when it covers every pinned member,
     hidden ones too, else offered unless a gap task is not public or not *readable*."""
@@ -1107,6 +1109,11 @@ def dataset_rounds(
             sa.func.sum(eligible.c.is_outdated).label("older_version_task_count"),
             sa.func.array_agg(sa.distinct(eligible.c.credential_source)).label(
                 "credential_sources"
+            ),
+            *(
+                [sa.func.array_agg(eligible.c.trial_id).label("counted")]
+                if include_counted
+                else []
             ),
             member_count.label("member_count"),
         )

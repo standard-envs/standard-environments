@@ -7,12 +7,14 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 
+from ge_api.db.tables import CustomBenchmark
 from ge_api.schemas import (
     LeaderboardTeamRead,
     LeaderboardTeamSeatRead,
@@ -41,6 +43,7 @@ class _Result:
     """A minimal SQLAlchemy Result double returning rows from `.all()`."""
 
     def __init__(self, rows: list[Any]) -> None:
+        """Keep the scripted rows."""
         self._rows = rows
 
     def all(self) -> list[Any]:
@@ -52,13 +55,21 @@ class _Session:
     """A session double answering `execute` from a queue and recording statements."""
 
     def __init__(self, *answers: list[Any]) -> None:
+        """Start with an empty statement log."""
         self.answers = list(answers)
         self.statements: list[Any] = []
 
     async def execute(self, statement: Any, *_args: object) -> _Result:
         """Record *statement* and return the next queued rows."""
         self.statements.append(statement)
-        return _Result(self.answers.pop(0) if self.answers else [])
+        rows = self.answers.pop(0) if self.answers else []
+        columns = statement.selected_columns.keys()
+        if "seat_name" in columns or "dimension" in columns:
+            rows = [
+                SimpleNamespace(_mapping=dict(zip(columns, r, strict=True)))
+                for r in rows
+            ]
+        return _Result(rows)
 
 
 def _team_config(seats: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -110,7 +121,9 @@ def test_workflow_discovery_reads_only_indexed_task_columns() -> None:
     """Loading task workflow flags opens no bundle and scans no live team members."""
     session = _Session([(("team-harness", "multi-step"), True)])
     flags = __import__("asyncio").run(
-        load_task_workflow_flags(cast(Any, session), benchmark_id=uuid4())
+        load_task_workflow_flags(
+            cast(Any, session), CustomBenchmark(benchmark_id=uuid4()), None
+        )
     )
     assert flags == [TaskWorkflowFlag(("team-harness", "multi-step"), True)]
     sql = str(session.statements[0].compile(dialect=postgresql.dialect()))
@@ -127,29 +140,29 @@ async def test_enrich_row_metadata_builds_sanitized_team_with_steps_and_drift() 
     member_rows = [
         (
             trial,
-            "dev",
             "builder",
             {"rung": "HIGH", "api_key": "secret"},
+            "dev",
             "cursor",
             "Astra",
             "low",
             "cursor",
             "Astra",
-            "2.0",
             "medium",
+            "2.0",
         ),
         (
             trial,
-            "lead",
             "orchestrator",
             {"rung": "HIGH"},
+            "lead",
             "claude",
             "Opus",
             "high",
             "claude",
             "Opus",
+            "high",
             "1.0",
-            "high",
         ),
     ]
     reward_rows = [
@@ -297,36 +310,20 @@ def test_dataset_without_saved_group_resolves_automatic_analyze_source(
         runtime_has_explicit_steps=True,
     )
 
-    async def members(*_args: object, **_kwargs: object) -> list[Any]:
-        return [task]
-
-    async def rows(*_args: object, **_kwargs: object) -> list[Any]:
-        return []
-
-    async def choices(
-        *_args: object, **_kwargs: object
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        return {}, {}
-
-    monkeypatch.setattr(dataset_groups, "_members", members)
-    monkeypatch.setattr(dataset_groups, "_rows", rows)
-    monkeypatch.setattr(dataset_groups, "observed_harness_choices", choices)
-
-    class _Session:
-        """A session with no writes and no queued execute answers."""
-
-        async def execute(self, *_args: object, **_kwargs: object) -> Any:
-            return []
-
-        async def scalars(self, *_args: object, **_kwargs: object) -> Any:
-            return []
-
-        async def scalar(self, *_args: object, **_kwargs: object) -> Any:
-            return None
+    monkeypatch.setattr(dataset_groups, "_members", AsyncMock(return_value=[task]))
+    monkeypatch.setattr(dataset_groups, "_rows", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        dataset_groups, "observed_harness_choices", AsyncMock(return_value=({}, {}))
+    )
+    session = MagicMock(
+        execute=AsyncMock(return_value=[]),
+        scalars=AsyncMock(return_value=[]),
+        scalar=AsyncMock(return_value=None),
+    )
 
     read = asyncio.run(
         dataset_groups.read_dataset_groups_to_open(
-            cast(Any, _Session()),
+            session,
             dataset_id,
             Principal(user_id="u", role=Role.CONTRIBUTOR),
         )
@@ -426,47 +423,42 @@ async def test_attach_workflows_sets_descriptor_once() -> None:
         unresolved_group_ids=[],
     )
     session = _Session([(("team-harness",), False)])
-    await attach_workflows(cast(Any, session), page, benchmark_id=page.benchmark_id)
+    flags = await load_task_workflow_flags(
+        cast(Any, session), CustomBenchmark(benchmark_id=page.benchmark_id), None
+    )
+    attach_workflows(page, flags)
     assert page.workflows is not None
     assert page.workflows.modes == ["team"]
     before = page.workflows
-    await attach_workflows(cast(Any, session), page, benchmark_id=page.benchmark_id)
+    attach_workflows(page, [])
     assert page.workflows is before
     assert len(session.statements) == 1
 
 
 def test_dataset_workflow_flags_are_read_once_outside_the_page_query() -> None:
-    """One single-row query builds flags without array_agg over tag arrays."""
-    import asyncio
+    """Single-row projections use the stored part without aggregating public rosters."""
+    import sqlalchemy as sa
 
-    from sqlalchemy.dialects import postgresql
-
-    from ge_api.services.stored_dataset_rounds import _stored_workflow_inputs
-
-    class _Capture:
-        def __init__(self) -> None:
-            self.statements: list[Any] = []
-
-        async def scalar(self, statement: Any) -> Any:
-            self.statements.append(statement)
-            return {
-                "flags": {"team": True, "single": False, "multi": False},
-                "rows": [
-                    {"competitor_kind": "team", "team": None, "step_scores": None}
-                ],
-            }
-
-    session = _Capture()
-    flags, rows = asyncio.run(
-        _stored_workflow_inputs(cast(Any, session), uuid4(), [uuid4()])
+    from ge_api.services.stored_dataset_rounds import (
+        _snapshot_workflows,
+        _workflow_columns,
     )
-    sql = str(session.statements[0].compile(dialect=postgresql.dialect()))
+
+    query = sa.select(*_workflow_columns(uuid4()))
+    sql = str(query.compile(dialect=postgresql.dialect()))
     assert "bool_or(" in sql
     assert "array_agg(DISTINCT tasks.tags)" not in sql
-    assert "public_row" in sql
+    assert "analyze_board_parts" in sql
+    assert "stored_dataset_round_rows" not in sql
     assert "stored_round_page" not in sql
-    assert workflow_descriptor(flags, rows).modes == ["team"]
-    assert workflow_descriptor(flags, rows).counts["team"] == 1
+    descriptor = _snapshot_workflows(
+        {
+            "workflow_flags": {"team": True, "single": False, "multi": False},
+            "workflows": {"counts": {"team": 1}},
+        }
+    )
+    assert descriptor.modes == ["team"]
+    assert descriptor.counts["team"] == 1
 
 
 def test_safe_text_rejects_windows_paths_and_keeps_plain_text() -> None:
@@ -494,47 +486,66 @@ async def test_automatic_group_is_persisted_and_reused_by_the_rebuild(
         runtime_has_explicit_steps=False,
     )
 
-    async def members(*_args: object, **_kwargs: object) -> list[Any]:
-        return [task]
-
-    monkeypatch.setattr(dataset_groups, "_members", members)
+    monkeypatch.setattr(dataset_groups, "_members", AsyncMock(return_value=[task]))
 
     class _AutoSession:
         """A session double holding the persisted group rows in memory."""
 
         def __init__(self) -> None:
+            """Start with an empty group store."""
             self.rows: list[Any] = []
             self.added: list[Any] = []
             self.flushes = 0
 
-        async def execute(self, _statement: Any) -> None:
-            return None
-
         async def scalars(self, _statement: Any) -> list[Any]:
+            """Read a copy of the stored groups."""
             return list(self.rows)
 
         def add(self, row: Any) -> None:
+            """Keep a new group and record its insertion."""
             self.rows.append(row)
             self.added.append(row)
 
         async def flush(self) -> None:
+            """Count flushed changes."""
             self.flushes += 1
 
         async def delete(self, row: Any) -> None:
+            """Remove the given group."""
             self.rows.remove(row)
 
     session = _AutoSession()
     first = await analyze_stats._dataset_groups(cast(Any, session), dataset_id)
+    assert await dataset_groups.sync_automatic_group(
+        cast(Any, session), dataset_id, first
+    )
     assert [row.group_id for row in first] == [
         dataset_groups.automatic_group_id(dataset_id)
     ]
     assert len(session.added) == 1
     assert session.added[0].system_key == dataset_groups.AUTOMATIC_GROUP_KEY
     second = await analyze_stats._dataset_groups(cast(Any, session), dataset_id)
+    assert not await dataset_groups.sync_automatic_group(
+        cast(Any, session), dataset_id, second
+    )
     assert [row.group_id for row in second] == [
         dataset_groups.automatic_group_id(dataset_id)
     ]
     assert len(session.added) == 1
+    private = SimpleNamespace(kind="custom", system_key=None)
+    public = SimpleNamespace(kind="public", system_key=None)
+    session.rows.extend([private, public])
+    assert await dataset_groups.sync_automatic_group(
+        cast(Any, session), dataset_id, list(session.rows)
+    )
+    assert session.rows == [private, public]
+    session.rows.remove(public)
+    assert await dataset_groups.sync_automatic_group(
+        cast(Any, session), dataset_id, list(session.rows)
+    )
+    assert session.rows[0] == private
+    assert session.rows[1].group_id == first[0].group_id
+    assert session.flushes == 3
 
 
 def test_live_initial_metadata_labels_team_from_config_seats() -> None:
@@ -591,23 +602,22 @@ def test_read_dataset_groups_replaces_a_stale_persisted_automatic_row(
     stale = dataset_groups.automatic_group_row(dataset_id, [old_task])
     assert stale is not None
 
-    async def rows(*_args: object, **_kwargs: object) -> list[Any]:
-        return [stale]
+    from selected_reads_support import selected_rows
 
-    async def members(*_args: object, **_kwargs: object) -> list[Any]:
-        return [new_task]
-
-    async def choices(
-        *_args: object, **_kwargs: object
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        return {}, {}
-
-    monkeypatch.setattr(dataset_groups, "_rows", rows)
-    monkeypatch.setattr(dataset_groups, "_members", members)
-    monkeypatch.setattr(dataset_groups, "observed_harness_choices", choices)
+    monkeypatch.setattr(dataset_groups, "_members", AsyncMock(return_value=[new_task]))
+    monkeypatch.setattr(
+        dataset_groups, "observed_harness_choices", AsyncMock(return_value=({}, {}))
+    )
 
     class _Session:
+        """Return saved groups matching the filter and no additional versions."""
+
+        async def scalars(self, stmt: Any) -> list[Any]:
+            """Filter the stale system group as the database would."""
+            return [r[0] for r in selected_rows(stmt.order_by(None), [stale])]
+
         async def execute(self, *_args: object, **_kwargs: object) -> Any:
+            """No other task versions are available."""
             return []
 
     read = asyncio.run(
@@ -627,7 +637,6 @@ async def test_keep_page_recomputes_workflows_after_row_enrichment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Enriched stored rows replace the pre-enrichment descriptor with real facets."""
-    from sqlalchemy.ext.asyncio import AsyncSession
 
     from ge_api.db.tables import AnalyzeGroupStats
     from ge_api.leaderboard_serialization import public_configuration
@@ -641,6 +650,7 @@ async def test_keep_page_recomputes_workflows_after_row_enrichment(
     from ge_api.services import analyze_stats, leaderboard_workflows
 
     async def fake_enrich(_session: Any, specs: list[Any]) -> list[Any]:
+        """Supply one team and one step per row."""
         return [
             (
                 "team",
@@ -660,21 +670,9 @@ async def test_keep_page_recomputes_workflows_after_row_enrichment(
             for _ in specs
         ]
 
-    async def store_evidence(*_args: object, **_kwargs: object) -> None:
-        return None
-
-    async def scores_state(*_args: object, **_kwargs: object) -> tuple[bool, bool]:
-        return False, False
-
-    async def marks_of(*_args: object, **_kwargs: object) -> dict[Any, Any]:
-        return {}
-
-    class _FakeSession(AsyncSession):
-        def __init__(self) -> None:
-            pass
-
-        async def execute(self, *_args: object, **_kwargs: object) -> Any:
-            return _Result([(["team-harness"], False)])
+    session = MagicMock(
+        execute=AsyncMock(return_value=_Result([(["team-harness"], False)]))
+    )
 
     config = public_configuration(
         {**_single_config(), "harness": "team-harness"}, [], levels=()
@@ -710,11 +708,14 @@ async def test_keep_page_recomputes_workflows_after_row_enrichment(
         board_id=uuid4(),
     )
     monkeypatch.setattr(leaderboard_workflows, "enrich_row_metadata", fake_enrich)
-    monkeypatch.setattr(analyze_stats, "store_evidence", store_evidence)
-    monkeypatch.setattr(analyze_stats, "scores_state", scores_state)
-    monkeypatch.setattr(analyze_stats, "marks_of", marks_of)
+    monkeypatch.setattr(analyze_stats, "store_evidence", AsyncMock())
+    monkeypatch.setattr(
+        analyze_stats, "scores_state", AsyncMock(return_value=(False, False))
+    )
+    monkeypatch.setattr(analyze_stats, "marks_of", AsyncMock(return_value={}))
+    await leaderboard_workflows.enrich_page(session, page)
     await analyze_stats._keep_page(
-        _FakeSession(),
+        session,
         stored,
         page,
         (page.benchmark_id, page.group_id or uuid4(), ""),
@@ -740,19 +741,188 @@ async def test_mark_dataset_boards_locks_groups_before_the_dataset(
     order: list[str] = []
 
     async def lock_groups(*_args: object, **_kwargs: object) -> None:
+        """Record the group lock."""
         order.append("groups")
 
     async def lock_dataset(*_args: object, **_kwargs: object) -> None:
+        """Record the board lock."""
         order.append("dataset")
 
-    class _Session:
-        async def get(self, *_args: object, **_kwargs: object) -> None:
-            return None
-
-        async def execute(self, *_args: object, **_kwargs: object) -> None:
-            return None
+    session = MagicMock(get=AsyncMock(return_value=None), execute=AsyncMock())
 
     monkeypatch.setattr(dataset_groups, "lock_dataset_groups", lock_groups)
     monkeypatch.setattr(analyze_stats, "_lock_dataset", lock_dataset)
-    await analyze_stats.mark_dataset_boards(cast(Any, _Session()), uuid4(), set())
+    await analyze_stats.mark_dataset_boards(session, uuid4(), set())
     assert order == ["groups", "dataset"]
+
+
+async def test_rebuild_group_read_never_writes_or_locks() -> None:
+    """Reading a missing default in a read-only refresh must leave it missing."""
+    from custom_benchmarks_unit_support import task
+    from selected_reads_support import Reads
+
+    from ge_api.services import analyze_stats
+
+    dataset = uuid4()
+    member = task(
+        "team", tags=["team-harness"], visibility="benchmark", state="accepted"
+    )
+    session = Reads({("LeaderboardGroup",): [[]], ("Task",): [[member]]})
+    found = await analyze_stats._dataset_groups(cast(Any, session), dataset)
+    assert (found, session.added) == ([], [])
+    assert ("pg_advisory_xact_lock",) not in session.asked
+
+
+async def test_public_default_excludes_a_personal_team_task(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A creator's private member cannot activate a public board."""
+
+    from custom_benchmarks_unit_support import task
+
+    public = task("public", tags=[], visibility="benchmark", state="accepted")
+    private = task(
+        "private", tags=["team-harness"], visibility="private", state="accepted"
+    )
+
+    async def members(
+        _session: Any, _dataset: Any, viewer: Principal | None
+    ) -> list[Any]:
+        """The builder sees just the public member, the creator sees both."""
+        return [public] if viewer is None else [public, private]
+
+    monkeypatch.setattr(dataset_groups, "_members", members)
+    monkeypatch.setattr(dataset_groups, "_rows", AsyncMock(return_value=[]))
+    dataset = uuid4()
+    default = await dataset_groups.readable_group(
+        cast(Any, _Session()),
+        dataset,
+        Principal(user_id="owner-1", role=Role.CONTRIBUTOR),
+        dataset_groups.automatic_group_id(dataset),
+    )
+    assert default is None
+
+
+async def test_batch_labels_distinguish_launcher() -> None:
+    """Two launchers with identical seats are different competitors."""
+    seat = {"cli": "codex", "model": "m", "role": "dev"}
+    platform = _team_config({"lead": seat})
+    package = _team_config({"lead": seat})
+    package["agent_options"]["launcher"] = "package"
+    enriched = await enrich_row_metadata(
+        cast(Any, _Session()), [RowSpec(c, ()) for c in (platform, package)]
+    )
+    assert [t.label for _, t, _ in enriched if t] == ["m/dev [team]", "m/dev [package]"]
+
+
+def test_long_public_role_and_label_survive_serialization() -> None:
+    """Metadata length alone does not indicate a secret."""
+    role = "researcher " * 24 + "lead"
+    seat = {"cli": "codex", "model": "m", "role": role, "labels": {"discipline": role}}
+    _, team, _ = initial_metadata(_team_config({"lead": seat}))
+    assert team is not None
+    assert team.seats[0].role == role
+    assert team.seats[0].labels == {"discipline": role}
+
+
+async def test_a_drifted_seat_keeps_the_planned_lineup() -> None:
+    """Observed runtime differences mark drift without renaming the competitor."""
+    trial = uuid4()
+    received: tuple[Any, ...] = (
+        trial,
+        "dev",
+        {},
+        "lead",
+        "codex",
+        "planned",
+        "high",
+        "codex",
+        "observed",
+        "high",
+        "1",
+    )
+    session = _Session([(trial, trial)], [received], [])
+    config = _team_config({"lead": {"cli": "codex", "model": "planned"}})
+    [(_, team, _)] = await enrich_row_metadata(
+        cast(Any, session), [RowSpec(config, (trial,))]
+    )
+    assert team is not None
+    assert team.seats[0].drifted
+    assert team.seats[0].model == "planned"
+
+
+async def test_custom_group_cannot_claim_automatic_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The public default keeps its identity even before its first rebuild."""
+
+    dataset = uuid4()
+    principal = Principal(user_id="u", role=Role.CONTRIBUTOR)
+    body = SimpleNamespace(
+        kind="custom",
+        group=SimpleNamespace(group_id=dataset_groups.automatic_group_id(dataset)),
+    )
+    session = MagicMock(scalar=AsyncMock(side_effect=[0, None]), flush=AsyncMock())
+    for name in ("lock_dataset_groups", "_notify_definition", "_members"):
+        monkeypatch.setattr(dataset_groups, name, AsyncMock())
+    monkeypatch.setattr(
+        dataset_groups,
+        "read_dataset_groups",
+        AsyncMock(return_value=SimpleNamespace(groups=[], tasks=[])),
+    )
+    for name in ("_validate", "stored_definition", "_read"):
+        monkeypatch.setattr(dataset_groups, name, MagicMock(return_value={}))
+    monkeypatch.setattr(
+        "ge_api.services.leaderboard_totals.unstore_new_creator", AsyncMock()
+    )
+    with pytest.raises(dataset_groups.CustomBenchmarkConflict):
+        await dataset_groups.create_dataset_group(
+            session, dataset, principal, cast(Any, body)
+        )
+
+
+@pytest.mark.parametrize("building", [True, False])
+async def test_dataset_group_without_stored_keys_uses_selected_members(
+    monkeypatch: pytest.MonkeyPatch, building: bool
+) -> None:
+    """A dataset group gets its own modes on both building and older stored pages."""
+    from custom_benchmarks_unit_support import task
+
+    from ge_api.schemas import BenchmarkLeaderboardPage, LeaderboardComparisonGroup
+    from ge_api.services.stored_leaderboard import building_page
+
+    dataset = uuid4()
+    member = task("team", tags=["team-harness"])
+    other = task("single", tags=[])
+    group = LeaderboardComparisonGroup(
+        group_id=uuid4(), name="Team", task_ids=[member.task_id]
+    )
+    stored = building_page(
+        BenchmarkLeaderboardPage,
+        ("dataset", dataset),
+        "missing",
+        benchmark_id=dataset,
+        group_id=group.group_id,
+        limit=10,
+        offset=0,
+    )
+    stored.building = building
+    row = SimpleNamespace(kind="public", definition=group.model_dump(mode="json"))
+    monkeypatch.setattr(dataset_groups, "readable_group", AsyncMock(return_value=row))
+    monkeypatch.setattr(
+        dataset_groups, "stored_dataset_page", AsyncMock(return_value=stored)
+    )
+    monkeypatch.setattr(
+        dataset_groups, "_members", AsyncMock(return_value=[member, other])
+    )
+    page = await dataset_groups.dataset_group_page(
+        MagicMock(),
+        dataset,
+        group.group_id,
+        Principal(user_id="u", role=Role.CONTRIBUTOR),
+        partition_id=None,
+        limit=10,
+        offset=0,
+    )
+    assert page.workflows is not None
+    assert page.workflows.modes == ["team"]

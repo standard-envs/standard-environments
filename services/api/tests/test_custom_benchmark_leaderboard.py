@@ -879,3 +879,97 @@ async def test_concurrent_leaderboard_reads_do_not_queue_behind_slots(
         timeout=5,
     )
     assert [page.revision for page in pages] == ["live"] * 5
+
+
+async def test_legacy_workflows_respect_member_visibility(
+    seams: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hidden team in a full revision cannot turn on team mode for this viewer."""
+    from custom_benchmarks_unit_support import Result
+    from selected_reads_support import asked, selected_rows
+
+    from ge_api.services import leaderboard_groups
+
+    held = board()
+    ordinary = task("first", tags=[], state="accepted", visibility="benchmark")
+    team = task(
+        "team",
+        tags=["team-harness"],
+        state="accepted",
+        visibility="private",
+        contributor_id="other",
+    )
+    members = [ordinary, team]
+
+    class WorkflowReads(Reads):
+        """Evaluate the flag predicate against the task rows behind the snapshot."""
+
+        async def execute(self, statement: Any, *args: object) -> Result:
+            """Answer from both tasks, subject to the issued filter."""
+            if asked(statement)[0] == ("tags", "runtime_has_explicit_steps"):
+                return Result(selected_rows(statement, members))
+            return await super().execute(statement, *args)
+
+    monkeypatch.setattr(
+        leaderboard_groups,
+        "visible_to",
+        lambda viewer: Task.contributor_id == viewer.user_id,
+    )
+    for expected in (["single"], ["single", "team", "mixed"]):
+        session = WorkflowReads(
+            {MEMBERS: [[member(held, i, v) for i, v in enumerate(members)]]}
+        )
+        page = await lb.benchmark_leaderboard(
+            session, held, OWNER, revision=None, limit=10, offset=0, include_usage=False
+        )
+        assert page.workflows is not None
+        assert page.workflows.modes == expected
+        assert page.revisions[0].task_count == 2
+        team.contributor_id = OWNER.user_id
+
+
+async def test_building_group_does_not_advertise_unselected_team(
+    seams: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pending single-task comparison does not inherit the benchmark's team mode."""
+    from custom_benchmarks_unit_support import Result
+    from selected_reads_support import asked, selected_rows
+
+    from ge_api.services import leaderboard_groups
+
+    held = board()
+    ordinary, team = task("plain", tags=[]), task("team", tags=["team-harness"])
+    group = LeaderboardComparisonGroup(
+        group_id=uuid4(), name="Ordinary", task_ids=[ordinary.task_id]
+    )
+    seams.stored = answered(held, "")
+    seams.stored.group_id = group.group_id
+    seams.stored.building = True
+
+    class GroupReads(Reads):
+        """Both members belong to this benchmark and are visible to its owner."""
+
+        async def execute(self, statement: Any, *args: object) -> Result:
+            """Evaluate an ID selection, or return both for benchmark membership."""
+            if asked(statement)[0] == ("tags", "runtime_has_explicit_steps"):
+                if any(isinstance(v, list) for v in bound(statement)):
+                    return Result(selected_rows(statement, [ordinary, team]))
+                return Result([(t.tags, False) for t in (ordinary, team)])
+            return await super().execute(statement, *args)
+
+    monkeypatch.setattr(
+        leaderboard_groups,
+        "visible_to",
+        lambda viewer: Task.contributor_id == viewer.user_id,
+    )
+    page = await lb.read_leaderboard(
+        GroupReads({}, scalars=[[saved(group, [ordinary])]]),
+        held,
+        OWNER,
+        revision=None,
+        group_id=group.group_id,
+        limit=10,
+        offset=0,
+    )
+    assert page.workflows is not None
+    assert page.workflows.modes == ["single"]

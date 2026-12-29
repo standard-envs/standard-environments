@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
-    CanonicalDatasetTask,
+    CustomBenchmark,
     CustomBenchmarkTask,
     Task,
     TrialOutcome,
@@ -22,16 +22,20 @@ from ge_api.db.tables import (
     TrialTeamMember,
 )
 from ge_api.schemas import (
+    BenchmarkLeaderboardPage,
     CompetitorKind,
     LeaderboardTeamRead,
     LeaderboardTeamSeatRead,
     LeaderboardWorkflowsRead,
 )
 from ge_api.services.effective_effort import DEFAULT_EFFORT_LABEL
-from ge_api.services.evaluation_config_lineage import seat_drifted
-from ge_api.services.leaderboard_facets import build_team_label, extract_workflow_facets
+from ge_api.services.evaluation_config_lineage import (
+    MEMBER_FACTS,
+    member_seat_config_map,
+    seat_drifted,
+)
+from ge_api.services.leaderboard_facets import extract_workflow_facets, lineup_labels
 from ge_api.services.reward_policy import pick_reward
-from ge_api.services.visibility import public_task_clause, visible_to
 from ge_core.ports.identity import Principal
 
 _SECRET = re.compile(
@@ -44,12 +48,12 @@ _SECRET_KEY = re.compile(
 )
 
 
-def _safe_text(value: object, *, max_len: int = 256) -> str | None:
-    """Public-safe stripped text, bounded and free of obvious credential markers."""
+def _safe_text(value: object) -> str | None:
+    """Public-safe stripped text, free of obvious credential markers."""
     if not isinstance(value, str):
         return None
     cleaned = value.strip()
-    if not cleaned or len(cleaned) > max_len or _SECRET.search(cleaned):
+    if not cleaned or _SECRET.search(cleaned):
         return None
     return cleaned
 
@@ -60,8 +64,8 @@ def _safe_labels(value: object) -> dict[str, str]:
         return {}
     labels: dict[str, str] = {}
     for raw_key, raw_value in sorted(value.items(), key=lambda item: str(item[0])):
-        key = _safe_text(raw_key, max_len=128)
-        text = _safe_text(raw_value, max_len=256)
+        key = _safe_text(raw_key)
+        text = _safe_text(raw_value)
         if key is not None and text is not None and not _SECRET_KEY.search(key):
             labels[key] = text
     return labels
@@ -88,9 +92,10 @@ def _flag_of(value: Any) -> TaskWorkflowFlag:
 
 
 def _row_mapping(row: Any) -> Mapping[str, Any]:
+    """Read just the fields consumed by the facet library."""
     if isinstance(row, Mapping):
         return row
-    return row.model_dump(mode="json") if hasattr(row, "model_dump") else {}
+    return row.model_dump(include={"competitor_kind", "team", "step_scores"})
 
 
 def workflow_descriptor(
@@ -136,223 +141,141 @@ def workflow_descriptor(
 
 async def load_task_workflow_flags(
     session: AsyncSession,
-    *,
-    task_ids: Iterable[UUID] | None = None,
-    benchmark_id: UUID | None = None,
-    dataset_id: UUID | None = None,
-    principal: Principal | None = None,
+    benchmark: CustomBenchmark,
+    principal: Principal | None,
+    task_ids: Sequence[UUID] | None = None,
 ) -> list[TaskWorkflowFlag]:
-    """Read only indexed task columns for this viewer's authorized task set."""
-    statement = sa.select(Task.tags, Task.runtime_has_explicit_steps)
-    visible = public_task_clause() if principal is None else visible_to(principal)
-    if benchmark_id is not None:
-        statement = statement.join(
-            CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id
-        ).where(CustomBenchmarkTask.benchmark_id == benchmark_id, visible)
-    elif dataset_id is not None:
-        statement = statement.join(
-            CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id
-        ).where(CanonicalDatasetTask.dataset_id == dataset_id, visible)
-    elif task_ids is not None:
-        wanted = list(dict.fromkeys(task_ids))
-        if not wanted:
-            return []
-        statement = statement.where(Task.task_id == sa.any_(uuid_array(wanted)))
-    else:
+    """Read the visible snapshot or current member flags under the group access rule."""
+    from ge_api.services.leaderboard_groups import _group_task_access
+
+    if task_ids is not None and not task_ids:
         return []
-    result = await session.execute(statement)
-    return [
-        TaskWorkflowFlag(tuple(tags or ()), steps)
-        for tags, steps in (tuple(row) for row in result.all())
-    ]
-
-
-async def attach_workflows(
-    session: AsyncSession,
-    page: Any,
-    *,
-    tasks: Iterable[Any] | None = None,
-    task_ids: Iterable[UUID] | None = None,
-    benchmark_id: UUID | None = None,
-    dataset_id: UUID | None = None,
-    principal: Principal | None = None,
-    rows: Iterable[Any] | None = None,
-) -> Any:
-    """Set a page's `workflows` once, from provided task rows or indexed columns."""
-    if getattr(page, "workflows", None) is not None:
-        return page
-    page_rows = list(
-        rows
-        if rows is not None
-        else [*getattr(page, "items", ()), *getattr(page, "incomplete", ())]
+    query = sa.select(Task.tags, Task.runtime_has_explicit_steps).where(
+        _group_task_access(benchmark, principal)
     )
-    if tasks is None:
-        ids = list(task_ids or ())
-        if not ids and benchmark_id is None and dataset_id is None:
-            tasks = ()
-        else:
-            tasks = await load_task_workflow_flags(
-                session,
-                task_ids=ids or None,
-                benchmark_id=benchmark_id,
-                dataset_id=dataset_id,
-                principal=principal,
-            )
-    page.workflows = workflow_descriptor(tasks, page_rows)
-    return page
-
-
-def initial_metadata(
-    configuration: Any,
-) -> tuple[CompetitorKind, LeaderboardTeamRead | None, dict[str, float | None] | None]:
-    """Live/basic row metadata from the public configuration alone (no DB read)."""
-    config = _row_config({"configuration": configuration})
-    kind = _infer_kind(config)
-    seats = _seats_from_config(config) if kind == "team" else []
-    if not seats:
-        return ("unresolved" if kind != "single" else "single", None, None)
-    options = config.get("agent_options")
-    launcher: Literal["team", "package"] = (
-        "package"
-        if isinstance(options, Mapping) and options.get("launcher") == "package"
-        else "team"
-    )
-    team = LeaderboardTeamRead(launcher=launcher, seats=seats)
-    team.label = build_team_label([seat.model_dump(mode="json") for seat in seats])
-    return ("team", team, None)
-
-
-def _infer_kind(configuration: Any) -> CompetitorKind:
-    """The competitor kind the public configuration implies."""
-    if isinstance(configuration, Mapping):
-        options, harness = (
-            configuration.get("agent_options"),
-            configuration.get("harness"),
-        )
+    if task_ids is None:
+        query = query.join(
+            CustomBenchmarkTask, CustomBenchmarkTask.task_id == Task.task_id
+        ).where(CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id)
     else:
-        options = getattr(configuration, "agent_options", None)
-        harness = getattr(configuration, "harness", None)
-    if isinstance(options, Mapping) and options.get("seats"):
-        return "team"
-    if isinstance(options, Mapping) and options.get("lineup_digest"):
-        return "unresolved"
-    return "unresolved" if harness == "team-harness" else "single"
+        query = query.where(Task.task_id == sa.any_(uuid_array(task_ids)))
+    result = await session.execute(query)
+    return [TaskWorkflowFlag(tuple(tags or ()), steps) for tags, steps in result.all()]
 
 
-def _row_config(row: Any) -> Mapping[str, Any]:
-    """The row's public configuration as a mapping."""
-    config = (
-        row.get("configuration")
-        if isinstance(row, Mapping)
-        else getattr(row, "configuration", None)
-    )
-    if config is not None and hasattr(config, "model_dump"):
-        return config.model_dump(mode="json")
-    return config if isinstance(config, Mapping) else {}
+def attach_workflows(
+    page: BenchmarkLeaderboardPage,
+    tasks: Iterable[Any],
+    rows: Iterable[Any] | None = None,
+) -> None:
+    """Preserve the complete descriptor when a stored page has been sliced."""
+    if page.workflows is None:
+        page.workflows = workflow_descriptor(
+            tasks, rows if rows is not None else [*page.items, *page.incomplete]
+        )
 
 
-def _seat_from_member(member: Mapping[str, Any]) -> LeaderboardTeamSeatRead:
-    planned_cli = _safe_text(member.get("planned_cli"), max_len=128)
-    observed_cli = _safe_text(member.get("observed_cli"), max_len=128)
-    planned_model = _safe_text(member.get("planned_model"))
-    observed_model = _safe_text(member.get("observed_model"))
-    planned_reasoning = _safe_text(member.get("planned_reasoning"), max_len=128)
-    observed_reasoning = _safe_text(member.get("observed_reasoning"), max_len=128)
-    cli = observed_cli or planned_cli
-    effective = observed_reasoning or planned_reasoning
-    if effective is None and cli and cli != "script":
-        effective = DEFAULT_EFFORT_LABEL
+type Metadata = tuple[
+    CompetitorKind, LeaderboardTeamRead | None, dict[str, float | None] | None
+]
+
+
+def _seat(
+    name: str, plan: Mapping[str, Any], member: Mapping[str, Any]
+) -> LeaderboardTeamSeatRead:
+    """Display planned identity alongside runtime effort and drift."""
+    cli = _safe_text(plan.get("cli"))
+    reasoning = _safe_text(plan.get("reasoning"))
+    observed = _safe_text(member.get("observed_reasoning"))
     return LeaderboardTeamSeatRead(
-        name=_safe_text(member.get("seat_name"), max_len=128) or "",
-        role=_safe_text(member.get("role"), max_len=128),
+        name=name,
+        role=_safe_text(member.get("role")),
         labels=_safe_labels(member.get("labels")),
         cli=cli,
-        model=observed_model or planned_model,
-        reasoning=planned_reasoning if planned_reasoning != effective else None,
-        effective_reasoning=effective,
-        harness_version=_safe_text(member.get("observed_version"), max_len=64),
-        drifted=seat_drifted(
-            planned_cli,
-            planned_model,
-            planned_reasoning,
-            observed_cli,
-            observed_model,
-            observed_reasoning,
+        model=_safe_text(plan.get("model")),
+        reasoning=reasoning,
+        effective_reasoning=observed
+        or reasoning
+        or (DEFAULT_EFFORT_LABEL if cli and cli != "script" else None),
+        harness_version=_safe_text(
+            plan.get("harness_version") or member.get("observed_version")
         ),
+        drifted=bool(member.get("drifted")),
     )
 
 
-def _seats_from_config(config: Mapping[str, Any]) -> list[LeaderboardTeamSeatRead]:
-    options = config.get("agent_options")
-    seats = options.get("seats") if isinstance(options, Mapping) else None
-    if not isinstance(seats, Mapping):
-        return []
-    built: list[LeaderboardTeamSeatRead] = []
-    for name in sorted(seats):
-        entry = seats[name]
-        if not isinstance(entry, Mapping):
-            continue
-        safe_name = _safe_text(name, max_len=128)
-        if safe_name is None:
-            continue
-        cli = _safe_text(entry.get("cli"), max_len=128)
-        model = _safe_text(entry.get("model"))
-        reasoning = _safe_text(entry.get("reasoning"), max_len=128)
-        effective = reasoning
-        if effective is None and cli and cli != "script":
-            effective = DEFAULT_EFFORT_LABEL
-        built.append(
-            LeaderboardTeamSeatRead(
-                name=safe_name,
-                role=_safe_text(entry.get("role"), max_len=128),
-                labels=_safe_labels(entry.get("labels")),
-                cli=cli,
-                model=model,
-                reasoning=reasoning if reasoning != effective else None,
-                effective_reasoning=effective,
-                harness_version=_safe_text(entry.get("harness_version"), max_len=64),
-                drifted=False,
-            )
+def _metadata(
+    config: Mapping[str, Any], members: Iterable[Mapping[str, Any]]
+) -> Metadata:
+    """Prefer the root trial's lineup and use frozen seats before ingest."""
+    options = config.get("agent_options") or {}
+    by_name: dict[str, dict[str, Any]] = {}
+    for member in members:
+        seat = by_name.setdefault(member["seat_name"], dict(member))
+        seat["labels"] = {**(seat.get("labels") or {}), **(member.get("labels") or {})}
+        if seat_drifted(
+            member["planned_cli"],
+            member["planned_model"],
+            member["planned_reasoning"],
+            member["observed_cli"],
+            member["observed_model"],
+            member["observed_reasoning"],
+        ):
+            seat["drifted"] = True
+    frozen = options.get("seats")
+    plans = member_seat_config_map(list(by_name.values())) if by_name else frozen
+    seats = (
+        [
+            _seat(name, plan, by_name.get(key, plan))
+            for key, plan in sorted(plans.items())
+            if isinstance(plan, Mapping) and (name := _safe_text(key))
+        ]
+        if isinstance(plans, Mapping)
+        else []
+    )
+    if not seats:
+        unresolved = (
+            frozen
+            or options.get("lineup_digest")
+            or config.get("harness") == "team-harness"
         )
-    return built
+        return ("unresolved" if unresolved else "single", None, None)
+    launcher: Literal["package", "team"] = (
+        "package" if options.get("launcher") == "package" else "team"
+    )
+    return "team", LeaderboardTeamRead(launcher=launcher, seats=seats), None
+
+
+def _label(teams: list[LeaderboardTeamRead]) -> None:
+    """Disambiguate the full batch, including identical seats on different launchers."""
+    labels = lineup_labels([team.model_dump() for team in teams])
+    for team, label in zip(teams, labels, strict=True):
+        team.label = label
+        for seat in team.seats:
+            if seat.reasoning == seat.effective_reasoning:
+                seat.reasoning = None
+
+
+def initial_metadata(configuration: Mapping[str, Any]) -> Metadata:
+    """Live row metadata without a trial read."""
+    kind, team, steps = _metadata(configuration, ())
+    if team:
+        _label([team])
+    return kind, team, steps
 
 
 @dataclass(frozen=True, slots=True)
 class RowSpec:
+    """A public configuration and its counted grades."""
+
     config: Mapping[str, Any]
     trial_ids: tuple[UUID, ...]
-
-
-def _merge_members(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    by_name: dict[str, dict[str, Any]] = {}
-    for row in sorted(
-        rows, key=lambda item: (str(item.get("trial_id")), str(item.get("seat_name")))
-    ):
-        name = row.get("seat_name")
-        if not isinstance(name, str) or not name:
-            continue
-        current = by_name.setdefault(name, dict(row))
-        for field in (
-            "role",
-            "planned_cli",
-            "planned_model",
-            "planned_reasoning",
-            "observed_cli",
-            "observed_model",
-            "observed_reasoning",
-            "observed_version",
-        ):
-            if not current.get(field) and row.get(field):
-                current[field] = row[field]
-        labels = dict(current.get("labels") or {})
-        labels.update(row.get("labels") or {})
-        current["labels"] = labels
-    return [by_name[name] for name in sorted(by_name)]
 
 
 def _step_scores(
     rewards: Sequence[Mapping[str, Any]],
 ) -> dict[str, float | None] | None:
+    """Average each step’s chosen reward over the grades that scored it."""
     by_trial: dict[Any, dict[str, list[tuple[str, float | None]]]] = defaultdict(
         lambda: defaultdict(list)
     )
@@ -377,33 +300,9 @@ def _step_scores(
     return scores or None
 
 
-_MEMBER_COLUMNS = (
-    "trial_id",
-    "seat_name",
-    "role",
-    "labels",
-    "planned_cli",
-    "planned_model",
-    "planned_reasoning",
-    "observed_cli",
-    "observed_model",
-    "observed_version",
-    "observed_reasoning",
-)
-
-
-def _mapping(row: Any, columns: Sequence[str]) -> dict[str, Any]:
-    """A result row as a mapping keyed by its selected column names."""
-    return (
-        dict(row) if isinstance(row, Mapping) else dict(zip(columns, row, strict=True))
-    )
-
-
 async def enrich_row_metadata(
     session: AsyncSession, specs: Sequence[RowSpec]
-) -> list[
-    tuple[CompetitorKind, LeaderboardTeamRead | None, dict[str, float | None] | None]
-]:
+) -> list[Metadata]:
     """Load sanitized team rosters, lineup labels and step scores for stored rows."""
     if not specs:
         return []
@@ -415,31 +314,22 @@ async def enrich_row_metadata(
                 TrialOutcome.trial_id == sa.any_(uuid_array(all_trials))
             )
         )
-        root_by_trial = {a: b for a, b in outcome_rows.all()}
-    root_ids = sorted(
-        {root_by_trial.get(tid, tid) for tid in all_trials} | set(all_trials)
-    )
+        root_by_trial = {a: b or a for a, b in outcome_rows.all()}
+    root_ids = sorted({root_by_trial.get(tid, tid) for tid in all_trials})
     members_by_root: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
     if root_ids:
         result = await session.execute(
             sa.select(
                 TrialTeamMember.trial_id,
-                TrialTeamMember.seat_name,
                 TrialTeamMember.role,
                 TrialTeamMember.labels,
-                TrialTeamMember.planned_cli,
-                TrialTeamMember.planned_model,
-                TrialTeamMember.planned_reasoning,
-                TrialTeamMember.observed_cli,
-                TrialTeamMember.observed_model,
-                TrialTeamMember.observed_version,
-                TrialTeamMember.observed_reasoning,
+                *MEMBER_FACTS,
             )
             .where(TrialTeamMember.trial_id == sa.any_(uuid_array(root_ids)))
             .order_by(TrialTeamMember.trial_id, TrialTeamMember.seat_name)
         )
         for row in result.all():
-            values = _mapping(row, _MEMBER_COLUMNS)
+            values = dict(row._mapping)
             members_by_root[values["trial_id"]].append(values)
     rewards_by_trial: dict[UUID, list[dict[str, Any]]] = defaultdict(list)
     if all_trials:
@@ -453,86 +343,38 @@ async def enrich_row_metadata(
             )
         )
         for row in result.all():
-            values = _mapping(row, ("trial_id", "dimension", "value"))
+            values = dict(row._mapping)
             rewards_by_trial[values["trial_id"]].append(values)
-    results: list[
-        tuple[
-            CompetitorKind, LeaderboardTeamRead | None, dict[str, float | None] | None
-        ]
-    ] = []
-    bare_seats: list[list[LeaderboardTeamSeatRead]] = []
+    results: list[Metadata] = []
     for spec in specs:
-        roots = [root_by_trial.get(tid, tid) for tid in spec.trial_ids] + list(
-            spec.trial_ids
+        roots = sorted({root_by_trial.get(tid, tid) for tid in spec.trial_ids})
+        kind, team, _ = _metadata(
+            spec.config, (member for root in roots for member in members_by_root[root])
         )
-        members = [
-            member
-            for root in dict.fromkeys(roots)
-            for member in members_by_root.get(root, ())
-        ]
-        seats = [_seat_from_member(member) for member in _merge_members(members)]
-        seats = seats or _seats_from_config(spec.config)
         steps = _step_scores(
-            [
-                reward
-                for tid in spec.trial_ids
-                for reward in rewards_by_trial.get(tid, ())
-            ]
+            [reward for tid in spec.trial_ids for reward in rewards_by_trial[tid]]
         )
-        if seats:
-            bare_seats.append(seats)
-            options = spec.config.get("agent_options")
-            launcher: Literal["team", "package"] = (
-                "package"
-                if isinstance(options, Mapping) and options.get("launcher") == "package"
-                else "team"
-            )
-            results.append(
-                ("team", LeaderboardTeamRead(launcher=launcher, seats=seats), steps)
-            )
-        else:
-            results.append(
-                (
-                    "unresolved" if _infer_kind(spec.config) != "single" else "single",
-                    None,
-                    steps,
-                )
-            )
-    all_lineups = [
-        [seat.model_dump(mode="json") for seat in seats] for seats in bare_seats
-    ]
-    labelled: list[LeaderboardTeamRead | None] = []
-    seat_index = 0
-    for _kind, team, _steps in results:
-        if team is None:
-            labelled.append(None)
-            continue
-        seats = bare_seats[seat_index]
-        others = [lineup for idx, lineup in enumerate(all_lineups) if idx != seat_index]
-        label = build_team_label(
-            [seat.model_dump(mode="json") for seat in seats], others
-        )
-        seat_index += 1
-        labelled.append(team.model_copy(update={"label": label}))
-    return [
-        (kind, team, steps)
-        for (kind, _old, steps), team in zip(results, labelled, strict=True)
-    ]
+        results.append((kind, team, steps))
+    _label([team for _, team, _ in results if team])
+    return results
 
 
-async def enrich_benchmark_rows(session: AsyncSession, rows: Sequence[Any]) -> None:
-    """Attach sanitized team meta and step scores to built benchmark rows."""
-    if not rows:
-        return
-    specs: list[RowSpec] = []
+async def enrich_page(session: AsyncSession, page: BenchmarkLeaderboardPage) -> None:
+    """Enrich rebuild pages before storage, counting unranked model rows once."""
+    rows = [*page.items, *page.incomplete]
+    specs = []
     for row in rows:
-        config = _row_config(row)
-        evidence = row.evidence if hasattr(row, "evidence") else ()
-        included = [item for item in evidence if item.included]
-        chosen = included or list(evidence)
-        specs.append(RowSpec(config, tuple(item.trial_id for item in chosen)))
+        included = [item for item in row.evidence if item.included]
+        specs.append(
+            RowSpec(
+                row.configuration.model_dump(),
+                tuple(item.trial_id for item in included or row.evidence),
+            )
+        )
     enriched = await enrich_row_metadata(session, specs)
     for row, (kind, team, steps) in zip(rows, enriched, strict=True):
         row.competitor_kind = kind
         row.team = team
         row.step_scores = steps
+    by_config = {row.configuration_id: row for row in rows}
+    page.workflows = workflow_descriptor((), by_config.values(), base=page.workflows)

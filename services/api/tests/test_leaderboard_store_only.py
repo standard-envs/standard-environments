@@ -615,6 +615,14 @@ def _unbuilt_setup(monkeypatch, *, dirty: bool) -> tuple[SimpleNamespace, AsyncM
     )
     context = SimpleNamespace(
         row=row,
+        tasks=[
+            SimpleNamespace(
+                org="o",
+                name="n",
+                tags=["team-harness"],
+                runtime_has_explicit_steps=False,
+            )
+        ],
         groups=[SimpleNamespace(group_id=uuid4())],
         owner=SimpleNamespace(
             owner_id=BENCHMARK,
@@ -633,6 +641,7 @@ async def test_a_marked_setup_without_a_page_is_building_not_live(monkeypatch):
     session = _session((False, datetime.now(UTC)))
     page = await leaderboard_model_groups.model_group_page(session, context)
     assert isinstance(page, LeaderboardModelPage) and page.building
+    assert page.workflows and page.workflows.modes == ["team"]
     scored.assert_not_called()
 
 

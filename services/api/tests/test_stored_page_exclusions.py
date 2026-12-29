@@ -224,6 +224,7 @@ def owner(monkeypatch):
             "store_evidence": evidence,
             "_lock_group": lock,
             "_lock_dataset_group": lock,
+            "_sync_dataset_groups": AsyncMock(return_value=True),
             "_rebuild_step": step,
             "benchmark_leaderboard": AsyncMock(side_effect=AssertionError("scored")),
             "score_saved_group": AsyncMock(side_effect=AssertionError("scored")),

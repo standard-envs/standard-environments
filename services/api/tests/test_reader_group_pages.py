@@ -120,7 +120,7 @@ async def test_rebuild_replaces_reader_partitions_without_owner_marks(
         partition_count=1,
         is_default=True,
     )
-    stamp = Mock(first=Mock(return_value=(2, 1)))
+    stamp = Mock(first=Mock(return_value=(2, 1)), all=Mock(return_value=[]))
     read = Mock(
         get=AsyncMock(return_value=benchmark),
         execute=AsyncMock(return_value=stamp),
@@ -189,6 +189,7 @@ async def test_rebuild_replaces_reader_partitions_without_owner_marks(
         assert row.__tablename__ == "analyze_reader_group_stats"
         assert (row.reader_generation, row.base_generation) == (2, 1)
         assert row.page["task_keys"] == [str(T1)]
+        assert row.page["workflows"]["counts"]["single"] == 1
         assert await restore_evidence(
             writer, row.board_id, row.page, row.page_id, parts=row.evidence_parts
         )

@@ -632,7 +632,14 @@ two kinds:
   as the creator sees the members, over `creator_scope`: the community pool plus the
   creator's own run groups on the dataset, each attempt once.
 
-The `Community` group is the one public group no admin saves. When a campaign on a Library
+A dataset with no saved public group gets a read-only **All runs** group if a member visible
+to `visible_to(None)` has the `team-harness` or `multi-step` tag or explicit runtime steps (STA-1841).
+It compares those public members across the dataset's member version range and admits every harness and model.
+Reads derive the group from current members. Group saves, publication and the rebuild before group
+scoring synchronize its `automatic` row under the `dataset-groups` lock followed by `analyze-dataset`.
+Saving a public group removes the default. Personal groups can coexist with it.
+
+When a campaign on a Library
 dataset completes under one digest, `publish_campaign_group` adds its (harness, version,
 provider, model) to that group, found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
 already named community is adopted. A new one spans the dataset's current tasks and versions
@@ -658,9 +665,9 @@ The pool has no run of its own, so each attempt's run group on the board is the 
 (`leaderboard_row(round_group=)`), a group has one partition (`""`), and the document stores
 no run per trial. `mark_dataset_boards` marks the groups a save or publish changed, under a
 per-dataset advisory lock, and `mark_family_boards` marks the groups comparing a changed family
-(`task_families` in the saved definition). `rebuild_dataset` reads the group and publication
-outside a transaction and takes that lock only for the write of each board, in its own commit,
-which stores nothing when a save marked the group meanwhile (a save writes its definition and
+(`task_families` in the saved definition). After synchronizing the default, `rebuild_dataset`
+reads groups without taking the group lock. It locks the dataset to write each board in a separate
+commit and skips the write when a save marked the group meanwhile (a save writes its definition and
 its definition mark in one transaction, so the mark is how the rebuild learns of it; "Marks and
 the rebuild", below), and stores over a data mark that arrived. It deletes the boards of groups no longer saved, re-pairs the judge, and stores each
 board in `analyze_dataset_stats` keyed by dataset, group and partition, with the publication's
@@ -686,16 +693,18 @@ A drain of metric re-reads (`drain_only` rows that name a job) leaves the header
 when three things hold (STA-1537, 2026-12-24): every row of the family is such a row and was
 queued at or after `REREADS_FLAGGED_AT` (07:07Z that day), the projection wrote or deleted no
 row of a table in `ROUND_PROJECTED` (`trial_outcomes`; the rounds read no metric value), and
-`_settled_headers` finds the header published, unmarked and storing every eligible trial of
-those jobs. An older row was flagged by migration `e7b30c5d92f1` for its time alone, so it may
+`_settled_headers` finds a published, unmarked header with public rows storing every eligible
+trial of those jobs. Since STA-1841 that last check also requires a stored workflow part with zero
+teams and no steps, no seats on the trials' roots and no reward dimension containing `/` on the trials.
+An older row was flagged by migration `e7b30c5d92f1` for its time alone, so it may
 be a change of judge or credential source. The rounds read both from `evaluation_config`, no
 projected row shows them, and their digest leaves them out, so only the row their writer
 queues marks the rounds. A marked header is marked again, because a pass still running stores
 its older reads only over a mark it saw (`_moved`). Any other row in the batch, a moved outcome or a removal marks as
 before, and so do a re-read's group boards, judge pairing, setups and benchmark boards, which
 this rule does not touch. A re-read on a private job is still a removal (`_removes`) and marks
-every holder. `ROUND_FIELDS` lists what the rounds read besides `ROUND_PROJECTED`, and
-`test_reread_rounds.py` holds both to the builder's SQL. A dataset with no stored totals gets
+every holder. `ROUND_FIELDS` lists what the scoring statement reads besides `ROUND_PROJECTED`, and
+`test_reread_rounds.py` checks that statement against both lists. A dataset with no stored totals gets
 none from such a drain (`store_task_totals` stores a whole dataset only when it is marked); it
 is read live until the start pass stores them.
 A marking pass reads the headers of every pooled dataset in one select
@@ -708,6 +717,12 @@ the same for two datasets or four, because main marked nothing for it (13 statem
 and no write on `f46c0b6237`, 17 and 19 here). A scored trial marks a
 published dataset's header before any group exists, so a rolled-back campaign publish
 leaves that one mark and none of a group board's.
+
+The rounds rebuild reads seats from each counted trial's root and scored step rewards from the
+counted trial itself. It stores the facets of complete rounds and incomplete rounds with public
+gaps in the header's `["workflows"]` part in the same commit as the rows. The startup backfill
+marks unmarked headers missing that part.
+
 `rebuild_dataset` writes the rows first, before the group boards (`_rebuild_rounds_header`,
 the `rounds` lap of the timing line). It scores them (`dataset_rounds_for_store`) with no
 transaction open, then one short commit under the dataset's advisory lock
@@ -799,7 +814,7 @@ if `_dependencies_revoked_expr()` (now requiring `Trial.job_id IS NOT NULL`) eve
 Since 2026-11-06 a dataset group's row also holds its Standard page, as a custom benchmark's
 does (`analyze_stats._keep_page`, `StoredPage` columns; migration
 `20261106_dataset_stored_pages`, which extends the flag triggers). The page is whole, usage
-included, so it equals the live read. `dataset_groups.dataset_group_page` serves it through
+included. `dataset_groups.dataset_group_page` serves it through
 `stored_leaderboard.stored_dataset_page` to a reader who reads every covered trial and sees
 every covered task (`viewer_reads_dataset_page`, the rule a dataset model setup uses). A
 dataset has no run rule because its pool is the same for everyone, and a custom group's page

@@ -49,6 +49,7 @@ from ge_api.services.leaderboard_groups import (
     validate_groups,
 )
 from ge_api.services.leaderboard_sort import SortKey
+from ge_api.services.leaderboard_workflows import workflow_descriptor
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.stored_leaderboard import (
     dataset_opening_group,
@@ -79,12 +80,8 @@ def automatic_group_row(
 ) -> LeaderboardGroup | None:
     """A public group over every member task for team/multi-step datasets; the
     rebuild path persists it by its deterministic id and system key."""
-    from ge_api.services.leaderboard_workflows import workflow_descriptor
-
-    if not members:
-        return None
     modes = workflow_descriptor(members, ()).modes
-    if not any(mode in modes for mode in ("team", "multi_step", "mixed")):
+    if not any(mode in modes for mode in ("team", "multi_step")):
         return None
     group_id = automatic_group_id(dataset_id)
     versions = [task.version for task in members]
@@ -95,7 +92,8 @@ def automatic_group_row(
         task_version_from=min(versions),
         task_version_to=max(versions),
     )
-    row = LeaderboardGroup(
+    return LeaderboardGroup(
+        system_key=AUTOMATIC_GROUP_KEY,
         group_id=group_id,
         dataset_id=dataset_id,
         kind="public",
@@ -114,8 +112,6 @@ def automatic_group_row(
             ],
         ),
     )
-    row.system_key = AUTOMATIC_GROUP_KEY
-    return row
 
 
 class DatasetGroupForbidden(PermissionError):
@@ -199,9 +195,35 @@ async def _rows(
     return list(await session.scalars(statement))
 
 
-def _saved_rows(rows: Sequence[LeaderboardGroup]) -> list[LeaderboardGroup]:
-    """The rows a viewer reads, without the rebuild-persisted automatic default."""
-    return [row for row in rows if row.system_key != AUTOMATIC_GROUP_KEY]
+async def automatic_group(
+    session: AsyncSession, dataset_id: UUID, rows: Sequence[LeaderboardGroup]
+) -> LeaderboardGroup | None:
+    """Derive the default from public members without a saved public group."""
+    if any(r.kind == "public" and r.system_key != AUTOMATIC_GROUP_KEY for r in rows):
+        return None
+    return automatic_group_row(dataset_id, await _members(session, dataset_id, None))
+
+
+async def sync_automatic_group(
+    session: AsyncSession, dataset_id: UUID, rows: list[LeaderboardGroup]
+) -> bool:
+    """Under both dataset locks, update the default and report any definition change."""
+    old = next((r for r in rows if r.system_key == AUTOMATIC_GROUP_KEY), None)
+    new = await automatic_group(session, dataset_id, rows)
+    if old is None:
+        if new is None:
+            return False
+        session.add(new)
+        rows.append(new)
+    elif new is None:
+        await session.delete(old)
+        rows.remove(old)
+    elif old.definition != new.definition:
+        old.definition = new.definition
+    else:
+        return False
+    await session.flush()
+    return True
 
 
 def _read(
@@ -262,15 +284,10 @@ async def read_dataset_groups(
     harness_versions, harness_models = await observed_harness_choices(
         session, group_evidence(creator_scope(dataset_id, principal.user_id))
     )
-    rows = _saved_rows(await _rows(session, dataset_id, principal))
-    automatic = automatic_group_row(dataset_id, members)
-    if any(row.kind == "public" for row in rows):
-        automatic = None
-    if automatic is not None:
-        rows = [automatic, *rows]
+    rows = await _rows(session, dataset_id, principal)
+    if automatic := await automatic_group(session, dataset_id, rows):
+        rows.insert(0, automatic)
     groups = [_read(row, principal, members) for row in rows]
-    from ge_api.services.leaderboard_workflows import workflow_descriptor
-
     return DatasetLeaderboardGroupsRead(
         version=canonical_run_group_digest([g.version for g in groups]),
         archived=False,
@@ -361,7 +378,7 @@ async def create_dataset_group(
             LeaderboardGroup.group_id == body.group.group_id,
         )
     )
-    if taken:
+    if taken or body.group.group_id == automatic_group_id(dataset_id):
         raise CustomBenchmarkConflict("that group id is already saved")
     current = await read_dataset_groups(session, dataset_id, principal)
     # Review finding (PR 1259, an admin's public group can compare a private member)
@@ -593,7 +610,9 @@ async def _score(
             owner_id=dataset_id,
             evidence=group_evidence(scope) if evidence is None else evidence,
             runs=[],
-            visible_tasks=await _members(session, dataset_id, principal),
+            visible_tasks=await _members(
+                session, dataset_id, None if automatic else principal
+            ),
             stored=[definition],
             partitions=partitions,
             run_pools=False,
@@ -640,17 +659,12 @@ async def readable_group(
 ) -> LeaderboardGroup | None:
     """One group this viewer reads: a public group, the viewer's own custom group, or
     the automatic default group when the dataset has no saved public group."""
-    rows = _saved_rows(await _rows(session, dataset_id, principal, group_id=group_id))
-    if rows:
-        return rows[0]
-    if group_id != automatic_group_id(dataset_id):
-        return None
-    saved = _saved_rows(await _rows(session, dataset_id, principal))
-    if any(row.kind == "public" for row in saved):
-        return None
-    members = await _members(session, dataset_id, principal)
-    automatic = automatic_group_row(dataset_id, members)
-    return automatic if automatic and automatic.group_id == group_id else None
+    if group_id == automatic_group_id(dataset_id):
+        return await automatic_group(
+            session, dataset_id, await _rows(session, dataset_id, principal)
+        )
+    rows = await _rows(session, dataset_id, principal, group_id=group_id)
+    return rows[0] if rows else None
 
 
 async def score_saved_group(
@@ -712,9 +726,14 @@ async def dataset_group_page(
         from ge_api.services.leaderboard_workflows import attach_workflows
 
         if stored.workflows is None:
-            stored = await attach_workflows(
-                session, stored, tasks=await _members(session, dataset_id, principal)
+            viewer = None if row.kind == "public" else principal
+            tasks = await _members(session, dataset_id, viewer)
+            group = LeaderboardComparisonGroup.model_validate(row.definition)
+            chosen = selected_families(
+                saved_definitions([row.definition]), group, [(t,) for t in tasks]
             )
+            families = set(chosen.values())
+            attach_workflows(stored, (t for t in tasks if (t.org, t.name) in families))
         return stored
     page = await score_saved_group(
         session,

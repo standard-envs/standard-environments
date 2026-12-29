@@ -2599,6 +2599,12 @@ Exact task/version and namespace/name matching use separate keyed joins over JSO
 membership parameters, avoiding a task-by-trial Cartesian match or per-task SQL binds.
 Legacy wildcard family resolution also uses one bounded JSON parameter.
 
+Standard and Model Groups expose `workflows` even before a trial scores (STA-1841).
+Task tags and the explicit-step flag supply modes for visible tasks. Rebuilt pages also report
+roles, label keys, steps and counts by competitor kind across the page before pagination.
+A live read can label a team from its configuration. Rebuilds read the root trial's seats
+and add observed effort and drift. The roster omits startup errors, prompts and trace paths.
+
 <!-- Review finding declined (PR 3304): dated notes are this note's convention on main;
 the "timeless language" line is a plugin checklist, not a repo rule. -->
 
@@ -2769,5 +2775,3 @@ launch settings and grader lock. Only authoritative scored outcomes count.
 A regrade links back to its source. Controls and partial evidence stay
 available even when no score qualifies. SE keeps imported scores private
 even when the underlying task is public.
-
-Leaderboard pages and group or model summaries expose authorization-scoped `workflows` discovery from indexed task columns and stored pages without bundle opens on GET (2026-12-29, STA-1841-B). Rebuilt rows carry sanitized `competitor_kind` and, only on team rows, a compact `team` roster; team, multi-step and mixed datasets without a saved public group resolve the read-only `automatic` group.

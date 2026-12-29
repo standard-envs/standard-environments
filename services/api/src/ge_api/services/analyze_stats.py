@@ -60,6 +60,8 @@ from ge_api.db.tables import (
     TaskRunReturn,
     Trial,
     TrialOutcome,
+    TrialReward,
+    TrialTeamMember,
 )
 from ge_api.db.tables.analyze_stats import ReaderPage, StoredBoard, StoredPage
 from ge_api.schemas import (
@@ -187,6 +189,7 @@ from ge_api.services.leaderboard_model_refresh import (
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
 )
+from ge_api.services.leaderboard_workflows import enrich_page
 from ge_api.services.lock_order import lock_owners
 from ge_api.services.metric_registry import (
     MEDIAN_KEYS,
@@ -215,6 +218,7 @@ from ge_api.services.run_visibility import (
 )
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_dataset_rounds import (
+    WORKFLOWS,
     _lock_header,
     create_dataset_headers,
     dataset_rounds_for_store,
@@ -1492,35 +1496,6 @@ async def _keep_page(
         row.named_run_group_ids = list(named)
         row.task_ids = tasks
         row.page_id = page_id_for(*key, covered, runs, named, tasks, audience)
-        from sqlalchemy.ext.asyncio import AsyncSession as _AsyncSession
-
-        from ge_api.services.leaderboard_workflows import (
-            attach_workflows,
-            enrich_benchmark_rows,
-            initial_metadata,
-        )
-
-        rows = [*page.items, *page.incomplete]
-        if isinstance(session, _AsyncSession):
-            previous = page.workflows
-            await enrich_benchmark_rows(session, rows)
-            if previous is None:
-                await attach_workflows(
-                    session,
-                    page,
-                    task_ids=[UUID(str(task)) for task in tasks],
-                )
-            else:
-                from ge_api.services.leaderboard_workflows import workflow_descriptor
-
-                page.workflows = workflow_descriptor((), rows, base=previous)
-        else:
-            for stored_page_row in rows:
-                if stored_page_row.competitor_kind is None:
-                    kind, team, steps = initial_metadata(stored_page_row.configuration)
-                    stored_page_row.competitor_kind = kind
-                    stored_page_row.team = team
-                    stored_page_row.step_scores = stored_page_row.step_scores or steps
         # Each read names its board's build; stored, that key would change every page.
         row.page = json.loads(page.model_dump_json(exclude={"board_computed_at"}))
         row.page["evidence_board_id"] = str(row.board_id)
@@ -1658,7 +1633,7 @@ async def _group_pages(
     async def page(partition_id: str | None) -> BenchmarkLeaderboardPage:
         """The whole group's leaderboard for one partition, as the page shows it."""
         with pass_lap("leaderboard"):
-            return await benchmark_leaderboard(
+            built = await benchmark_leaderboard(
                 session,
                 benchmark,
                 principal,
@@ -1669,6 +1644,9 @@ async def _group_pages(
                 offset=0,
                 evidence=folded,
             )
+
+            await enrich_page(session, built)
+            return built
 
     try:
         first = await page(None)
@@ -2144,46 +2122,14 @@ async def _judge_pairing(
 async def _dataset_groups(
     session: AsyncSession, dataset_id: UUID
 ) -> list[LeaderboardGroup]:
-    """Every saved group on a public dataset plus the automatic default group when no
-    public group is saved on a team or multi-step dataset."""
-    from ge_api.services.dataset_groups import (
-        AUTOMATIC_GROUP_KEY,
-        _members,
-        automatic_group_row,
-    )
-
-    await dataset_groups.lock_dataset_groups(session, dataset_id)
-    rows = list(
+    """Every group saved on a public dataset, public and custom, in group id order."""
+    return list(
         await session.scalars(
             sa.select(LeaderboardGroup)
             .where(LeaderboardGroup.dataset_id == dataset_id)
             .order_by(LeaderboardGroup.group_id)
         )
     )
-    existing = next(
-        (row for row in rows if row.system_key == AUTOMATIC_GROUP_KEY), None
-    )
-    automatic = None
-    if not any(
-        row.kind == "public" and row.system_key != AUTOMATIC_GROUP_KEY for row in rows
-    ):
-        automatic = automatic_group_row(
-            dataset_id, await _members(session, dataset_id, None)
-        )
-    if automatic is None:
-        if existing is not None:
-            await session.delete(existing)
-            rows.remove(existing)
-        return rows
-    if existing is None:
-        session.add(automatic)
-        rows.insert(0, automatic)
-    elif existing.definition != automatic.definition:
-        existing.definition = automatic.definition
-    else:
-        return rows
-    await session.flush()
-    return rows
 
 
 def _compared_families(group: LeaderboardGroup) -> set[Family]:
@@ -2263,6 +2209,7 @@ async def _refresh_dataset_group(
                 await writer.delete(row)
 
         return Computed(lock, drop)
+    await enrich_page(session, page)
     scope = (
         community_scope(dataset_id)
         if viewer is None
@@ -2367,6 +2314,7 @@ async def build_model_setup(
         table, settings.id, options=undeferred_page(table)
     )
     if page is not None:
+        await enrich_page(session, page)
         benchmark: CustomBenchmark | None = None
         if kind == "benchmark":
             assert viewer is not None
@@ -2558,6 +2506,26 @@ async def mark_dataset_boards(
 ) -> None:
     """A group save or a publish changed what a dataset's groups compare: mark their
     boards stale by definition and ask for the rebuild once the save commits."""
+    if not await _sync_dataset_groups(session, dataset_id, group_ids):
+        return
+    if group_ids is None:
+        # A publish changes the member tasks the rounds are over; a group save does not.
+        await mark_boards(
+            session,
+            (await _dataset_header_boards(session, [dataset_id])).values(),
+            DEFINITION,
+        )
+    request_rebuilds(session, [("dataset", dataset_id)], cause="definition")
+
+
+async def _sync_dataset_groups(
+    session: AsyncSession,
+    dataset_id: UUID,
+    group_ids: set[UUID] | None,
+    *,
+    rebuilding: bool = False,
+) -> bool:
+    """Serialize group changes before board writes and report publication."""
     await dataset_groups.lock_dataset_groups(session, dataset_id)
     await _lock_dataset(session, dataset_id)
     # A publish can change a model setup's members; a Standard group save cannot.
@@ -2565,9 +2533,16 @@ async def mark_dataset_boards(
         await mark_model_group_settings(session, "dataset", dataset_id, DEFINITION)
     publication = await session.get(CanonicalDatasetPublication, dataset_id)
     groups = [] if publication is None else await _dataset_groups(session, dataset_id)
+    changed = publication is not None and await dataset_groups.sync_automatic_group(
+        session, dataset_id, groups
+    )
+    if rebuilding and not changed:
+        return publication is not None
+    if changed and group_ids is not None:
+        group_ids = group_ids | {dataset_groups.automatic_group_id(dataset_id)}
     await _drop_unsaved_dataset_boards(session, dataset_id, groups, publication is None)
     if publication is None:
-        return
+        return False
     due = [g.group_id for g in groups if group_ids is None or g.group_id in group_ids]
     await mark_boards(
         session, await _dataset_group_boards(session, dataset_id, due), DEFINITION
@@ -2578,14 +2553,7 @@ async def mark_dataset_boards(
         )
     )
     await mark_boards(session, judge, DATA)
-    if group_ids is None:
-        # A publish changes the member tasks the rounds are over; a group save does not.
-        await mark_boards(
-            session,
-            (await _dataset_header_boards(session, [dataset_id])).values(),
-            DEFINITION,
-        )
-    request_rebuilds(session, [("dataset", dataset_id)], cause="definition")
+    return True
 
 
 async def _dataset_holdings(
@@ -2732,6 +2700,10 @@ async def _backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) 
                 ).where(
                     sa.or_(
                         StoredDatasetRounds.stored_at.is_(None),
+                        ~sa.exists().where(
+                            AnalyzeBoardPart.board_id == StoredDatasetRounds.board_id,
+                            AnalyzeBoardPart.part == WORKFLOWS,
+                        ),
                         StoredDatasetRounds.published.is_(False),
                     ),
                     ~sa.exists().where(
@@ -4088,6 +4060,8 @@ async def store_reader_model_pages(
             if built is None:
                 # Not fresh: the change still waiting asks for the next pass.
                 return RebuildPass()
+            if built.page is not None:
+                await enrich_page(read, built.page)
             covered, runs = _carried((), built.page.items if built.page else [])
             tasks = sorted({*await _trial_tasks(read, covered), *built.compared})
         async with sessions() as session, session.begin():
@@ -4273,12 +4247,7 @@ async def rebuild_dataset(
             if pair is not None and published is not None:
                 await pair(writer)
 
-        async def lock(writer: AsyncSession) -> None:
-            """Take the groups lock first, as a group save does, then the board lock."""
-            await dataset_groups.lock_dataset_groups(writer, dataset_id)
-            await _lock_dataset(writer, dataset_id)
-
-        return Computed(lock, store, fresh)
+        return Computed(partial(_lock_dataset, dataset_id=dataset_id), store, fresh)
 
     # Review finding (STA-254 pre-push, totals first delay the header for no reader)
     # does not hold: STA-155's boards read these rows, so they commit first, and the
@@ -4287,8 +4256,10 @@ async def rebuild_dataset(
     with pass_lap("totals"):
         totals = await _rebuild_creator_totals(sessions, dataset_id)
     rounds = await _rebuild_rounds_header(sessions, dataset_id)
-    async with sessions() as session:
-        unpublished = await session.get(CanonicalDatasetPublication, dataset_id) is None
+    async with sessions() as session, session.begin():
+        unpublished = not await _sync_dataset_groups(
+            session, dataset_id, set(), rebuilding=True
+        )
     remarked = await _rebuild_marked(
         sessions,
         ("dataset", dataset_id),
@@ -4600,13 +4571,32 @@ async def _settled_headers(
     marked = sa.exists().where(
         AnalyzeBoardPart.board_id == header.board_id, AnalyzeBoardPart.part == MARK
     )
+    # A re-read can add the first seat or step without changing an outcome.
+    # The previous facets also catch removal of the last seat or step.
+    ids = uuid_array(trials)
+    seats = sa.exists().where(
+        TrialOutcome.trial_id == sa.any_(ids),
+        TrialTeamMember.trial_id == TrialOutcome.root_trial_id,
+    )
+    steps = sa.exists().where(
+        TrialReward.trial_id == sa.any_(ids), TrialReward.dimension.like("%/%")
+    )
+    plain = sa.exists().where(
+        AnalyzeBoardPart.board_id == header.board_id,
+        AnalyzeBoardPart.part == WORKFLOWS,
+        AnalyzeBoardPart.content["counts"]["team"].as_integer() == 0,
+        AnalyzeBoardPart.content["steps"] == [],
+    )
     found = await session.scalars(
         sa.select(header.board_id).where(
             header.dataset_id == sa.any_(uuid_array(dataset_ids)),
             header.published,
             header.public_rows,
-            header.trial_ids.contains(uuid_array(trials)),
+            header.trial_ids.contains(ids),
             ~marked,
+            plain,
+            ~seats,
+            ~steps,
         )
     )
     return set(found)

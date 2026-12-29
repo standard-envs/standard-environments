@@ -109,7 +109,7 @@ def group_competitors(
     buckets: dict[str, list[Row]] = {}
     ranked = sorted(rows, key=lambda row: (row.get("rank") is None, row.get("rank")))
     labels = (
-        _lineup_labels([row.get("team") or {} for row in ranked])
+        lineup_labels([row.get("team") or {} for row in ranked])
         if group_by == "lineup"
         else []
     )
@@ -175,7 +175,7 @@ def _seat_diff(seat: Seat) -> str:
     return " ".join(filter(None, (name, cli, pair, effort, version)))
 
 
-def _lineup_labels(teams: Sequence[Row]) -> list[str]:
+def lineup_labels(teams: Sequence[Row]) -> list[str]:
     """Index short labels, then compare each roster to the shortest in its group."""
     rosters = []
     by_short: dict[str, list[int]] = {}
@@ -237,7 +237,7 @@ def build_team_label(
     all_lineups: Sequence[Sequence[Mapping[str, Any]]] | None = None,
 ) -> str:
     """The short label, plus the seat diff when another lineup shares it."""
-    return _lineup_labels(
+    return lineup_labels(
         [{"seats": lineup} for lineup in [seats, *(all_lineups or [])]]
     )[0]
 

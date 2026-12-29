@@ -1,0 +1,36 @@
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T07:25:24.258951Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6 and the changed dataset group and rounds paragraphs against dataset_groups, the rebuild and mark paths in analyze_stats, and stored_dataset_rounds. Other Analyze sections were not rechecked."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T07:25:24.258951Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6 and the changed dataset group and rounds paragraphs against dataset_groups, the rebuild and mark paths in analyze_stats, and stored_dataset_rounds. Other Analyze sections were not rechecked."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T07:25:26.441615Z"
+  kind: reread
+  status: pass
+  method: "Read the changed leaderboard passages against the group and model readers, leaderboard_workflows, public_round and the authorized stored snapshot. Other sections and browser behavior were not rechecked."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T07:25:26.441615Z"
+  kind: reread
+  status: pass
+  method: "Read the changed leaderboard passages against the group and model readers, leaderboard_workflows, public_round and the authorized stored snapshot. Other sections and browser behavior were not rechecked."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T07:25:26.441615Z"
+  kind: reread
+  status: pass
+  method: "Read the changed leaderboard passages against the group and model readers, leaderboard_workflows, public_round and the authorized stored snapshot. Other sections and browser behavior were not rechecked."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T07:25:28.903915Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for leaderboard, workflow, automatic, Analyze, roster and team references after the Zero and Analyze edits. Did not reread the campaign note."

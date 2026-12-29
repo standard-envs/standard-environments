@@ -527,6 +527,7 @@ async def test_dataset_rounds_for_store_gap_task_ids_and_complete_count() -> Non
             "contributors": [],
             "missing_ordinals": None,
             "dependencies": [tr1],
+            "counted": [tr1],
         },
         {
             **measured,
@@ -544,12 +545,15 @@ async def test_dataset_rounds_for_store_gap_task_ids_and_complete_count() -> Non
             "contributors": [],
             "missing_ordinals": [2, 3],
             "dependencies": [tr2],
+            "counted": [tr2],
         },
     ]
     res = MagicMock()
     res.mappings.return_value.all.return_value = rows
     session = MagicMock()
-    session.execute = AsyncMock(return_value=res)
+    session.execute = AsyncMock(
+        side_effect=[res, MagicMock(), MagicMock(), MagicMock()]
+    )
 
     built = await stored_dataset_rounds.dataset_rounds_for_store(session, dataset_id)
     assert built.complete_round_count == 1

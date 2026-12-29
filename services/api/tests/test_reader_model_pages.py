@@ -280,7 +280,9 @@ class _Session:
         self.scalar = AsyncMock(return_value=SETTINGS_ID)
 
     async def execute(self, _statement: Any) -> Any:
-        """The next read's first row."""
+        """Return empty roster and reward batches, or the next stamp."""
+        if "trial_id" in _statement.selected_columns:
+            return Mock(all=Mock(return_value=[]))
         return Mock(first=Mock(return_value=self.firsts.pop(0)))
 
     async def get(self, table: type, _key: Any) -> Any:
@@ -363,6 +365,7 @@ async def test_a_new_answer_keeps_the_readers_page_with_its_stamp(
 
     assert passed == RebuildPass()
     [row] = write.added
+    assert page.workflows and page.workflows.counts["single"] == 1
     assert (row.settings_id, row.benchmark_id) == (SETTINGS_ID, BENCHMARK_ID)
     assert (row.reader_generation, row.base_generation, row.owner_computed_at) == STAMP
     [kept] = keep.await_args_list
@@ -626,6 +629,11 @@ async def test_build_model_setup_external_reader_rebuild_ask(
             if model is CustomBenchmark:
                 return BENCHMARK
             return kept
+
+        async def execute(self, statement: Any) -> Any:
+            """The setup has neither seats nor step scores."""
+            assert "trial_id" in statement.selected_columns
+            return Mock(all=Mock(return_value=[]))
 
         async def delete(self, row: Any) -> None:
             """Record a deleted setup row."""

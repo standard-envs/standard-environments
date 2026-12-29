@@ -419,7 +419,10 @@ async def read_leaderboard(
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
     """A page for a viewer: the stored page answers first, else the live computation."""
-    from ge_api.services.leaderboard_workflows import attach_workflows
+    from ge_api.services.leaderboard_workflows import (
+        attach_workflows,
+        load_task_workflow_flags,
+    )
 
     if stored := await stored_leaderboard_page(
         session,
@@ -433,11 +436,20 @@ async def read_leaderboard(
         limit=limit,
     ):
         if stored.workflows is None:
-            await attach_workflows(
-                session,
+            ids = [UUID(key) for key in stored.task_keys] or None
+            if ids is None and group_id is not None:
+                definitions = await benchmark_owner(benchmark).definitions(session)
+                ids = next(
+                    (
+                        g.task_ids
+                        for g in saved_groups(definitions)
+                        if g.group_id == group_id and not g.legacy
+                    ),
+                    None,
+                )
+            attach_workflows(
                 stored,
-                benchmark_id=benchmark.benchmark_id,
-                principal=principal,
+                await load_task_workflow_flags(session, benchmark, principal, ids),
             )
         return stored
     # Review finding (nothing bounds concurrent live reads) stands as decided: Code
@@ -528,7 +540,10 @@ async def benchmark_leaderboard(
         leaderboard_row(key, configuration, list(members))
         for key, configuration in scored.items()
     ]
-    from ge_api.services.leaderboard_workflows import attach_workflows
+    from ge_api.services.leaderboard_workflows import (
+        attach_workflows,
+        load_task_workflow_flags,
+    )
 
     ranked = rank_rows(rows)
     progress = incomplete_rows(rows)
@@ -567,4 +582,9 @@ async def benchmark_leaderboard(
         scores_stale=stale,
     ).with_scored([*ranked, *progress], list(members), pools)
     task_ids = [UUID(label) for label in members]
-    return await attach_workflows(session, result, task_ids=task_ids, rows=all_rows)
+    attach_workflows(
+        result,
+        await load_task_workflow_flags(session, benchmark, principal, task_ids),
+        all_rows,
+    )
+    return result

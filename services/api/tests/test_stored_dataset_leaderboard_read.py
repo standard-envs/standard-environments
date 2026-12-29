@@ -879,3 +879,155 @@ async def test_stored_dataset_leaderboard_published_and_parity_guard(
         mismatch_session.executed_statements[-1].compile(dialect=postgresql.dialect())
     )
     assert "trials.job_id IS NOT NULL" in snapshot_sql
+
+
+async def test_round_facets_follow_the_authorized_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The offset page includes other rounds' facets until the snapshot is revoked."""
+    _wire_stored_read(monkeypatch)
+    dataset = uuid4()
+    header = _header(dataset)
+    for revoked in (False, True):
+        snapshot = _snapshot_rows(total=3, revoked=revoked)
+        snapshot.mappings().all()[0]["workflows"] = {
+            "modes": ["team"],
+            "roles": ["lead"],
+            "steps": [],
+            "label_keys": ["rung"],
+            "counts": {"single": 0, "team": 3, "unresolved": 0},
+        }
+        session = _ScriptedSession(
+            header=header, scalars=[header.task_ids], executed=[snapshot]
+        )
+        board = await _read(session, dataset, offset=3)
+        assert board.rows == []
+        if revoked:
+            assert board.building
+            assert not board.workflows or not board.workflows.roles
+        else:
+            assert board.workflows is not None
+            assert board.workflows.roles == ["lead"]
+            assert board.workflows.counts["team"] == 3
+            assert board.workflows.label_keys == ["rung"]
+
+
+async def test_header_backfill_finds_rows_that_predate_the_facet_part(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Backfill a built header missing facets and preserve any existing mark."""
+    from selected_reads_support import selected_rows
+
+    from ge_api.db.tables import AnalyzeBoardPart
+
+    legacy, marked, current = [_header(uuid4()) for _ in range(3)]
+    for header in (legacy, marked, current):
+        header.public_rows = True
+    stored = [
+        legacy,
+        marked,
+        current,
+        AnalyzeBoardPart(
+            board_id=current.board_id,
+            part='["workflows"]',
+            digest="current",
+            content={},
+        ),
+        AnalyzeBoardPart(
+            board_id=marked.board_id,
+            part='["stale"]',
+            digest="mark",
+            content={"why": "data"},
+        ),
+    ]
+
+    @asynccontextmanager
+    async def sessions() -> Any:
+        """Apply the start pass selection to the three stored headers."""
+        session = MagicMock()
+        session.execute = AsyncMock(
+            side_effect=lambda stmt: _result(selected_rows(stmt, stored))
+        )
+        yield session
+
+    monkeypatch.setattr(
+        analyze_stats, "create_dataset_headers", AsyncMock(return_value=0)
+    )
+    monkeypatch.setattr(analyze_stats, "mark_boards", AsyncMock())
+    requested = MagicMock()
+    monkeypatch.setattr(analyze_stats, "request_rebuilds", requested)
+    assert await analyze_stats._backfill_dataset_headers(sessions) == 1  # type: ignore[arg-type]
+    assert requested.call_args.args[1] == [("dataset", legacy.dataset_id)]
+
+
+async def test_regrade_reads_steps_from_the_counted_grade_and_seats_from_root() -> None:
+    """Access depends on both trials, but only the selected grade contributes steps."""
+    dataset, task, root, grade = uuid4(), uuid4(), uuid4(), uuid4()
+    source = _stored_row(dataset, covered_tasks=1)
+    fetched = {
+        **stored_dataset_rounds.stored_round(source),
+        "members": 1,
+        "member_ids": [task],
+        "member_ordinals": [1],
+        "complete": True,
+        "missing_ordinals": None,
+        "dependencies": [root, grade],
+        "counted": [grade],
+    }
+
+    async def query(stmt: Any) -> Any:
+        """Filter two trials by the bound IDs of the grouped reads."""
+        result = MagicMock()
+        if "members" in stmt.selected_columns:
+            result.mappings.return_value.all.return_value = [fetched]
+        else:
+            ids = next(
+                value
+                for value in stmt.compile().params.values()
+                if isinstance(value, list)
+            )
+            if "root_trial_id" in stmt.selected_columns:
+                result.all.return_value = [(tid, root) for tid in ids]
+            elif "seat_name" in stmt.selected_columns:
+                result.all.return_value = (
+                    [
+                        MagicMock(
+                            _mapping={
+                                "trial_id": root,
+                                "seat_name": "lead",
+                                "role": "dev",
+                                "labels": {},
+                                "planned_cli": "codex",
+                                "planned_model": "m",
+                                "planned_reasoning": None,
+                                "observed_cli": None,
+                                "observed_model": None,
+                                "observed_reasoning": None,
+                                "observed_version": None,
+                            }
+                        )
+                    ]
+                    if root in ids
+                    else []
+                )
+            else:
+                result.all.return_value = [
+                    MagicMock(
+                        _mapping={
+                            "trial_id": tid,
+                            "dimension": "check/reward",
+                            "value": float(tid == grade),
+                        }
+                    )
+                    for tid in ids
+                ]
+        return result
+
+    session = MagicMock()
+    session.execute = AsyncMock(side_effect=query)
+    built = await stored_dataset_rounds.dataset_rounds_for_store(session, dataset)
+    assert set(built.trial_ids) == {root, grade}
+    [stored] = built.rounds
+    assert stored.payload.get("step_scores") == {"check": 1.0}
+    assert stored.payload["team"]["seats"][0]["name"] == "lead"
+    assert "counted" not in stored.payload
