@@ -1163,13 +1163,18 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
         }
     )
     monkeypatch.setattr(actor_metrics, "seat_ttft", timed)
+    sent: list[str] = []
     written: dict[str, tuple[Any, ...]] = {}
     held: dict[str, tuple[Any, ...]] = {}
 
     async def execute(statement: Any) -> Any:
-        """Return one page, or keep one update and what it requires, by seat."""
+        """Return one page, note a lock, or keep an update's values and what it
+        requires, by seat."""
         bound = statement.compile().params
         sql = str(statement.compile(dialect=postgresql.dialect()))
+        sent.append("lock" if "FOR NO KEY" in sql else sql[:6])
+        if sent[-1] == "lock":
+            return Rows([])
         if statement.is_select:
             assert f"{TABLE}.ttft_source = " in sql
             named, last, size = (bound[f"param_{n}"] for n in (3, 6, 7))
@@ -1181,14 +1186,15 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
             ][:size]
             read.extend(row.actor for row in page)
             return Rows(page)
-        written[bound["param_3"]] = tuple(
-            bound[name] for name in actor_metrics.TTFT_COLUMNS
-        )
-        held[bound["param_3"]] = tuple(
-            bound.get(f"{name}_1")
-            for name in actor_metrics.TTFT_COLUMNS
-            if f"{TABLE}.{name} IS NOT DISTINCT FROM" in sql
-        )
+        for name in actor_metrics.TTFT_COLUMNS:
+            assert f"{name}=given.new_{name}" in sql
+            assert f"{TABLE}.{name} IS NOT DISTINCT FROM given.old_{name}" in sql
+        assert f"{TABLE}.trial_id = given.trial_id" in sql
+        assert f"{TABLE}.actor = given.actor" in sql
+        arrays = [value for value in bound.values() if isinstance(value, list)]
+        for seat in zip(*arrays, strict=True):
+            assert seat[0] == trial
+            written[seat[1]], held[seat[1]] = seat[2:5], seat[5:]
         return Rows([])
 
     session: Any = SimpleNamespace(execute=execute)
@@ -1205,6 +1211,9 @@ async def test_the_drain_shows_gateway_times_while_their_calls_are_kept(
     }
     timed.assert_awaited_once_with(session, {job})
     assert read == ["gone", "late", "later", "same"]
+    # Two seats a page: the locks come first, then one update for all that changed.
+    page = ["SELECT", "lock", "UPDATE"]
+    assert sent == [*page, *page, "SELECT"]
 
     del timed.return_value[(trial, "late")], timed.return_value[(trial, "later")]
     rows[:] = rows[3:]

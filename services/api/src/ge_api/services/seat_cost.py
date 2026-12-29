@@ -161,7 +161,9 @@ def _bundled(call: SeatCall, key: str, prompt: int) -> tuple[float | None, bool]
         if count is None and (fresh is None or rate not in (None, fresh)):
             return None, fresh is not None
 
-    # The sum of several prompts does not say which of them passed a tier.
+    # The sum of several prompts does not say which of them passed a tier. Review
+    # finding (a tier of cache rates alone, with no cached token) shown invalid: each of
+    # the 466 entries with tiers has one for input, and no lower one (2026-12-29).
     tiers = [int(found[1]) * 1000 for name in entry if (found := _TIER.fullmatch(name))]
     if call.requests > 1 and tiers and prompt > min(tiers):
         return None, True

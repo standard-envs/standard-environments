@@ -131,3 +131,10 @@
   status: pass
   method: "Read decision 4 against rows and _seat in actor_metrics.py. The other decisions were not checked again."
   details: "STA-1839 round 12: first-token times from a seat's session files follow in STA-1839-C."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T19:53:37.221817Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the first-token columns against refresh_seat_ttft, _move_ttft, lock_actor_rows and save_actor_rows in actor_metrics.py and delete_job_displays in display_purge.py. The rest of the note was not checked again."
+  details: "STA-1839 round 13: the drain locks its trials' rows first and updates the changed seats of each page in one statement."

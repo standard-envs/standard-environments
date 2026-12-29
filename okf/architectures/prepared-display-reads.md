@@ -209,10 +209,11 @@ or fills `score`, until STA-1839-C.
 - `status` is `unavailable` for a row with no kept document. A trajectory past that limit, or past the limits of
   `trace_metrics.check_projection_limits`, still gives its tokens and cost. Such a row never replaces an `available` one.
 - The score drain owns the three first-token columns
-  ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)). It updates seats in the order
-  of the table's key, so a save and a purge first lock the trial's rows in that order (`lock_actor_rows`). It does
-  not overwrite first-token columns that a save changed after it read them; that save queues another drain.
-  It reads only seats that show the gateway's times or have a timed call, 500 at a time.
+  ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)). The drain, a save
+  and a purge first lock the rows of the trials they change in the order of the table's key (`lock_actor_rows`).
+  The drain does not overwrite first-token columns that a save changed after it read them; that save queues
+  another drain. It reads only seats that show the gateway's times or have a timed call, 500 at a time, and
+  updates the changed ones of each 500 in one statement.
 
 A row's `source_revision` covers the trial's source and its seats' names and CLIs. A repeated import that adds a
 seat or its CLI writes the trial's row, whose trigger queues the preparation (`task_history._project`).

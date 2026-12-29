@@ -417,6 +417,8 @@ async def current_actor_trials(
         wanted = {(_with_roster(source, roster), ACTOR_EXTRACTOR_VERSION)}
         if len(roster) > _MAX_RETAINED_STEP_ENTRIES:
             wanted = set()
+        # Review finding (one seat's row can be missing) shown invalid: a trial's rows
+        # are saved in one transaction, and only that save deletes fewer than all.
         if versions.get(trial_id, set()) == wanted:
             current.add(trial_id)
     return current
@@ -489,7 +491,7 @@ async def actor_pass(
 async def lock_actor_rows(
     session: AsyncSession, trials: Collection[UUID] | sa.Select[tuple[UUID]]
 ) -> list[tuple[str, str]]:
-    """Lock *trials*' rows in `refresh_seat_ttft`'s order: any other deadlocks."""
+    """Lock *trials*' rows in the order of the table's key: any other deadlocks."""
     table = TrialActorMetricProjection
     found = await session.execute(
         sa.select(table.phase, table.actor)
@@ -582,24 +584,54 @@ async def refresh_seat_ttft(session: AsyncSession, trials: Mapping[UUID, UUID]) 
     changed, last = False, (UUID(int=0), "", "")
     while rows := (await session.execute(query.where(sa.tuple_(*key) > last))).all():
         last = (rows[-1].trial_id, "", rows[-1].actor)
+        moved = []
         for row in rows:
-            shown = {name: getattr(row, name) for name in TTFT_COLUMNS}
+            shown = tuple(getattr(row, name) for name in TTFT_COLUMNS)
             pair = timed.get((row.trial_id, row.actor))
             wanted = (None, None, None) if pair is None else (*pair, "gateway")
-            if wanted == tuple(shown.values()):
-                continue
+            if wanted != shown:
+                moved.append((row.trial_id, row.actor, *wanted, *shown))
+        if moved:
             changed = True
+            await _move_ttft(session, moved)
+    return changed
+
+
+async def _move_ttft(session: AsyncSession, moved: Sequence[tuple[Any, ...]]) -> None:
+    """Update the first-token columns of seats, each given with its new values and those
+    it showed: one statement a seat took 3.2 s for 4,000 (2026-12-29)."""
+    table = TrialActorMetricProjection
+    # An update that joins takes its rows in any order.
+    await lock_actor_rows(session, {trial for trial, *_ in moved})
+    pair = [sa.Float(), sa.Float(), sa.Text()]
+    kinds: list[Any] = [sa.Uuid(), sa.Text(), *pair, *pair]
+    arrays = [
+        sa.literal(list(values), sa.ARRAY(kind))
+        for values, kind in zip(zip(*moved, strict=True), kinds, strict=True)
+    ]
+    given = (
+        sa.func.unnest(*arrays)
+        .table_valued(
+            "trial_id",
+            "actor",
+            *(f"new_{name}" for name in TTFT_COLUMNS),
+            *(f"old_{name}" for name in TTFT_COLUMNS),
+        )
+        .render_derived(name="given")
+    )
+    await session.execute(
+        sa.update(table)
+        .where(
+            table.trial_id == given.c.trial_id,
+            table.phase == "",
+            table.actor == given.c.actor,
             # A save since the read stored a newer pair, and its trigger queues this
             # again.
-            await session.execute(
-                sa.update(table)
-                .where(
-                    sa.tuple_(*key) == (row.trial_id, "", row.actor),
-                    *(
-                        getattr(table, name).is_not_distinct_from(value)
-                        for name, value in shown.items()
-                    ),
-                )
-                .values(dict(zip(TTFT_COLUMNS, wanted, strict=True)))
-            )
-    return changed
+            *(
+                getattr(table, name).is_not_distinct_from(given.c[f"old_{name}"])
+                for name in TTFT_COLUMNS
+            ),
+        )
+        .values({name: given.c[f"new_{name}"] for name in TTFT_COLUMNS})
+        .execution_options(synchronize_session=False)
+    )
