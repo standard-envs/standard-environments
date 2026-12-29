@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "pi/sta-1531-session-end-retry"
+  at: "2026-12-29T04:38:11.197140Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:619-634 against _workflow_batches.py:26-34,73-100 retryable classification and _workflow_upload.py constants and _retry_final_send/_send_locked retry trigger, backoff, lock, reload and early-exit checks; ge-okf validate okf/ --profile ge-graph --strict --external-root .notes passed (259 files, 0 errors). Unrelated notes not re-read."
+  details: "Document bounded post-failure session-end retry."

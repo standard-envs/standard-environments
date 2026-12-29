@@ -1692,3 +1692,75 @@ def test_live_hooks_hold_call_on_post_tool_use_and_attach_on_post_invocation(
     assert all_steps[2]["observation"]["results"][0]["extra"] == {
         MISSING_RESULT_KEY: True
     }
+
+
+def test_idle_stop_retries_transient_503_without_ending(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transient 503 on an idle Stop retries the last turn without ending the run."""
+    routes: list[str] = []
+    sleeps: list[float] = []
+    attempts = 0
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Refuse the first batch with 503, then accept the retry."""
+        nonlocal attempts
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        body = json.loads(request.content)
+        if route == "end":
+            return httpx.Response(200, json={"run_id": "run", "ended_at": "now"})
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(503, text="busy")
+        agy.batches.append(body)
+        count = sum(
+            len(batch["steps"])
+            for batch in agy.batches
+            if batch["session"] == body["session"]
+        )
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "session",
+                "stored": True,
+                "last_batch": body["batch"],
+                "last_step_id": count,
+            },
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    agy.write("USER_INPUT", "hello", 10)
+    agy.hook("Stop", fullyIdle=True)
+    assert routes == ["batches", "batches"]
+    assert sleeps == [1, 1]
+    assert agy.messages() == ["hello"]
+
+
+def test_non_idle_stop_does_not_retry_503(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-idle Antigravity Stop makes one attempt and no retry sleep."""
+    routes: list[str] = []
+    sleeps: list[float] = []
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Refuse the batch with 503."""
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if route == "end":
+            return httpx.Response(404)
+        return httpx.Response(503, text="busy")
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    agy.write("USER_INPUT", "hello", 10)
+    agy.hook("Stop", fullyIdle=False)
+    assert routes == ["batches"]
+    assert sleeps == [1]

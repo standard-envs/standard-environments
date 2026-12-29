@@ -16,6 +16,11 @@ if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
     from ge_cli._workflow_cli import AcceptedHook, WorkflowCli
 
+# 2026-11-03 release: 84 s API gap, 120 s ge-release.sh fallback recreate.
+_END_RETRY_DELAYS: tuple[float, ...] = (1, 2, 4, 8, 16, 32, 64)
+# Grok SessionEnd --wait has a 10 s timeout (2026-12-23 hooks); stay by 8 s.
+_WAIT_RETRY_BUDGET_SECONDS = 8.0
+
 
 def _run_dict(meta: dict[str, Any]) -> dict[str, str]:
     """Build the API run/lane payload dictionary from a lead routing record."""
@@ -125,13 +130,14 @@ def _load_meta(
 
 def _flush_end_pending(
     meta_path: Path, meta: dict[str, Any], lead: Session, target: Destination
-) -> None:
-    """Send a deferred `done` end once batch 1 lands, or clear on permanent refusal."""
+) -> bool:
+    """Send a deferred `done` end once batch 1 lands; report a retryable failure."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import UploadFailed
 
+    retryable = False
     if not meta.get("end_pending"):
-        return
+        return retryable
     stored = state.stored_runs(target.project, meta["workflow_id"], meta.get("lane"))
     for run in list(meta["end_pending"]):
         if run in stored:
@@ -155,6 +161,7 @@ def _flush_end_pending(
                 if exc.status not in state.PERMANENT_REFUSALS:
                     if owner is lead:
                         raise
+                    retryable = retryable or exc.retryable
                     continue
         else:
             error = lead.row.get("last_error") or {}
@@ -165,6 +172,7 @@ def _flush_end_pending(
                 continue
         meta["end_pending"].remove(run)
         state.write_state(meta_path, meta)
+    return retryable
 
 
 def _child_run(
@@ -213,8 +221,8 @@ def _flush(
     batches: list[list[str]],
     *,
     waiting: bool = False,
-) -> list[tuple[Session, bytes]] | None:
-    """Flush one run's lead and subagent group; return the group on success."""
+) -> tuple[list[tuple[Session, bytes]] | None, bool]:
+    """Flush one run's lead and subagent group and report a retryable failure."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import UploadFailed
 
@@ -247,7 +255,10 @@ def _flush(
         seen.setdefault(name, (len(meta.get("closed", [])), None))
         return checkpoint(root, file, name, row["run"])
 
-    group = target.cli.read_group(lead, target, load_session)
+    try:
+        group = target.cli.read_group(lead, target, load_session)
+    except UploadFailed as exc:
+        return None, exc.retryable
     if len(seen) != known:
         state.write_state(meta_path, meta)
     children = {s.row["session"]: (s, data) for s, data in group if s is not lead}
@@ -273,6 +284,7 @@ def _flush(
     if stopped != row.get("stopped", {}):
         lead.save(stopped=stopped.copy())
     failed = False
+    retryable = False
     try:
         for active, data in group:
             name = active.row["session"]
@@ -309,12 +321,14 @@ def _flush(
                     active.save(ended=True)
             if finished:
                 stopped.pop(name, None)
-    except UploadFailed:
+    except UploadFailed as exc:
         failed = True
+        retryable = exc.retryable
     try:
-        _flush_end_pending(meta_path, meta, lead, target)
+        end_retryable = _flush_end_pending(meta_path, meta, lead, target)
         if failed:
-            return None
+            return None, retryable
+        retryable = retryable or end_retryable
         if (
             not lead.cutting
             and ending
@@ -329,11 +343,11 @@ def _flush(
                     state.write_state(meta_path, meta)
         elif not lead.cutting and ending and target.cli.on_ended is not None:
             target.cli.on_ended(lead)
-    except UploadFailed:
-        return None
+    except UploadFailed as exc:
+        return None, exc.retryable
     if (not lead.cutting and ending) or stopped != row.get("stopped", {}):
         lead.save(ending=lead.cutting and ending, stopped=stopped)
-    return group
+    return group, retryable
 
 
 def _cut_and_flush(
@@ -342,12 +356,13 @@ def _cut_and_flush(
     lead: Session,
     target: Destination,
     batches: list[list[str]],
-) -> None:
-    """Cut at the next prompt after `done` and flush the group."""
+) -> bool:
+    """Cut at the next prompt after `done` and report a retryable failure."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_cli import find_next_prompt
     from ge_cli_core.harbor.safe_read import ConfinedReadRefusedError
 
+    retryable = False
     done_at = meta.get("done_at")
     if meta.get("done") and isinstance(done_at, (int, float)) and not meta.get("named"):
         if logs := meta.get("files", {}).get(lead.row["session"]):
@@ -380,9 +395,9 @@ def _cut_and_flush(
             or not target.cli.new_work_events
         ):
             lead.cutting = True
-            group = _flush(meta_path, meta, lead, target, batches)
+            group, retryable = _flush(meta_path, meta, lead, target, batches)
             if group is None or lead.row.get("pending"):
-                return
+                return retryable
             meta.setdefault("closed", []).append((meta["run"], found))
             lead_sid = meta["session"]
             meta.update(
@@ -428,9 +443,12 @@ def _cut_and_flush(
             state.write_state(meta_path, meta)
             lead, target = new_lead, replace(target, run=_run_dict(meta))
         elif found is not None:
-            _flush(meta_path, meta, lead, target, batches, waiting=True)
-            return
-    _flush(meta_path, meta, lead, target, batches)
+            _, retryable = _flush(meta_path, meta, lead, target, batches, waiting=True)
+            return retryable
+    group, final_retryable = _flush(meta_path, meta, lead, target, batches)
+    if group is None:
+        return final_retryable
+    return retryable or final_retryable
 
 
 def _take_wakes(
@@ -439,7 +457,7 @@ def _take_wakes(
     meta: dict[str, Any],
     lead: Session,
     adapter: WorkflowCli,
-) -> list[list[str]] | None:
+) -> tuple[list[list[str]] | None, bool] | None:
     """Coalesce the burst and save lifecycle changes before removing its wakes."""
     from ge_cli import _workflow_state as state
 
@@ -457,9 +475,11 @@ def _take_wakes(
     batches = [event["calls"] for event in after_events if event.get("calls")]
     stopped = lead.row.get("stopped", {}).copy()
     send = False
+    had_idle = False
     for wake in wakes:
         event = json.loads(wake.read_text())
         send = send or not event.get("local", False)
+        had_idle = had_idle or bool(event.get("idle"))
         kind = event["kind"]
         if adapter.note_wake is not None:
             adapter.note_wake(lead, event)
@@ -506,7 +526,163 @@ def _take_wakes(
     state.write_state(meta_path, meta)
     for wake in wakes:
         wake.unlink()
-    return batches if send else None
+    return (batches if send else None), had_idle
+
+
+def _send_locked(
+    adapter: WorkflowCli,
+    meta_path: Path,
+    accepted: AcceptedHook,
+    project: Path,
+    workflow: str,
+    lane: str,
+    named_run: str,
+    *,
+    folder: Path,
+    project_cwd: Path | None,
+    take_wakes: bool,
+    wake_idle: bool = False,
+) -> tuple[bool, bool, bool, bool]:
+    """Reload settings and state under the send lock and flush once.
+
+    Return (sent, retryable, had_idle, ending).
+    """
+    from ge_cli import _push
+    from ge_cli import _workflow_state as state
+    from ge_cli._entry import notice_marker
+    from ge_cli._workflow_batches import Destination, UploadFailed
+
+    project = Path.cwd() if project_cwd is None else project_cwd
+    settings = state.Settings.read(adapter)
+    connection = state.connection(project, settings)
+    resolved, current_workflow = connection.project, connection.workflow
+    if current_workflow != workflow:
+        return False, False, False, False
+    meta = _load_meta(meta_path, adapter, accepted, resolved, workflow, lane, named_run)
+    run = _run_dict(meta)
+    lead_file = Path(meta["file"])
+    lead = _session(
+        adapter,
+        accepted.root,
+        lead_file,
+        resolved,
+        workflow,
+        run,
+        accepted.session_id,
+        settings.seat,
+        folder=folder,
+    )
+    if (cut_at := lead.row.get("done_at")) is not None:
+        meta.update(done=True, done_at=cut_at)
+    batches: list[list[str]] = []
+    had_idle = wake_idle
+    if take_wakes:
+        taken = _take_wakes(folder, meta_path, meta, lead, adapter)
+        if taken is None:
+            return False, False, False, False
+        taken_batches, had_idle = taken
+        if taken_batches is None:
+            return False, False, had_idle, False
+        batches = taken_batches
+    latest = state.Settings.read(adapter)
+    if latest != settings:
+        settings = latest
+        connection = state.connection(project, settings)
+        resolved, workflow = connection.project, connection.workflow
+        if workflow != lead.row["workflow_id"]:
+            return False, False, had_idle, False
+        if not lead.started and lead.row.get("seat") != settings.seat:
+            lead.save(seat=settings.seat)
+    periods = settings.periods(resolved)
+    if periods.off:
+        return False, False, had_idle, False
+    if (
+        not take_wakes
+        and not had_idle
+        and not lead.row.get("ending")
+        and not meta.get("end_pending")
+    ):
+        return False, False, had_idle, False
+    auth: state.Credentials | None = None
+    try:
+        auth = connection.credentials()
+        url = connection.endpoint(auth)
+    except _push.PushRefused as exc:
+        message = auth.redact(str(exc)) if auth is not None else str(exc)
+        lead.error(UploadFailed(message))
+        return False, False, had_idle, False
+    try:
+        client = _push.client()
+    except Exception as exc:
+        # Only the type: httpx's text can hold part of a proxy password.
+        lead.error(
+            UploadFailed(
+                f"could not make the HTTP client ({type(exc).__name__}); "
+                "check your proxy and certificate variables"
+            )
+        )
+        return False, False, had_idle, False
+    with client:
+        target = Destination(
+            client,
+            url,
+            auth.key,
+            _build_scrubber(*auth.secrets),
+            resolved,
+            run,
+            periods,
+            adapter,
+            settings.seat,
+            notice_marker(adapter.name, accepted.session_id),
+        )
+        retryable = _cut_and_flush(meta_path, meta, lead, target, batches)
+    return True, retryable, had_idle, bool(lead.row.get("ending"))
+
+
+def _retry_final_send(
+    adapter: WorkflowCli,
+    meta_path: Path,
+    accepted: AcceptedHook,
+    project: Path,
+    workflow: str,
+    lane: str,
+    named_run: str,
+    *,
+    folder: Path,
+    deadline: float,
+    project_cwd: Path | None,
+    had_idle: bool,
+) -> None:
+    """Retry a failed final send with bounded backoff outside the send lock."""
+    import fcntl
+
+    with (folder / "retry").open("a") as retry_lock:
+        try:
+            fcntl.flock(retry_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        for delay in _END_RETRY_DELAYS:
+            if time.monotonic() + delay > deadline:
+                break
+            # polling-allowed: retry _retry_final_send failure-only backoff after end
+            time.sleep(delay)
+            with (folder / "send").open("a") as sender:
+                fcntl.flock(sender, fcntl.LOCK_EX)
+                sent, retryable, _, _ = _send_locked(
+                    adapter,
+                    meta_path,
+                    accepted,
+                    project,
+                    workflow,
+                    lane,
+                    named_run,
+                    folder=folder,
+                    project_cwd=project_cwd,
+                    take_wakes=False,
+                    wake_idle=had_idle,
+                )
+            if not sent or not retryable:
+                break
 
 
 def _enqueue(
@@ -525,11 +701,9 @@ def _enqueue(
     """Leave a wake before electing one sender and at most one waiter per lead."""
     import fcntl
 
-    from ge_cli import _push
     from ge_cli import _workflow_state as state
-    from ge_cli._entry import notice_marker
-    from ge_cli._workflow_batches import Destination, UploadFailed
 
+    deadline = time.monotonic() + _WAIT_RETRY_BUDGET_SECONDS if wait else math.inf
     folder = state.lead_folder(meta_path)
     wake = folder / f"{time.time_ns()}-{uuid4()}.wake"
     state.write_state(
@@ -552,79 +726,32 @@ def _enqueue(
                 except BlockingIOError:
                     return
                 fcntl.flock(sender, fcntl.LOCK_EX)
-        # Reload after acquiring the lock: another holder may have just sent a batch.
-        project = Path.cwd() if project_cwd is None else project_cwd
-        settings = state.Settings.read(adapter)
-        connection = state.connection(project, settings)
-        resolved, current_workflow = connection.project, connection.workflow
-        if current_workflow != workflow:
-            return
-        meta = _load_meta(
-            meta_path, adapter, accepted, resolved, workflow, lane, named_run
-        )
-        run = _run_dict(meta)
-        lead_file = Path(meta["file"])
-        lead = _session(
+        sent, retryable, had_idle, ending = _send_locked(
             adapter,
-            accepted.root,
-            lead_file,
-            resolved,
+            meta_path,
+            accepted,
+            project,
             workflow,
-            run,
-            accepted.session_id,
-            settings.seat,
+            lane,
+            named_run,
             folder=folder,
+            project_cwd=project_cwd,
+            take_wakes=True,
         )
-        if (cut_at := lead.row.get("done_at")) is not None:
-            meta.update(done=True, done_at=cut_at)
-        batches = _take_wakes(folder, meta_path, meta, lead, adapter)
-        if batches is None:
-            return
-        latest = state.Settings.read(adapter)
-        if latest != settings:
-            settings = latest
-            connection = state.connection(project, settings)
-            resolved, workflow = connection.project, connection.workflow
-            if workflow != lead.row["workflow_id"]:
-                return
-            if not lead.started and lead.row.get("seat") != settings.seat:
-                lead.save(seat=settings.seat)
-        periods = settings.periods(resolved)
-        if periods.off:
-            return
-        auth: state.Credentials | None = None
-        try:
-            auth = connection.credentials()
-            url = connection.endpoint(auth)
-        except _push.PushRefused as exc:
-            message = auth.redact(str(exc)) if auth is not None else str(exc)
-            lead.error(UploadFailed(message))
-            return
-        try:
-            client = _push.client()
-        except Exception as exc:
-            # Only the type: httpx's text can hold part of a proxy password.
-            lead.error(
-                UploadFailed(
-                    f"could not make the HTTP client ({type(exc).__name__}); "
-                    "check your proxy and certificate variables"
-                )
-            )
-            return
-        with client:
-            target = Destination(
-                client,
-                url,
-                auth.key,
-                _build_scrubber(*auth.secrets),
-                resolved,
-                run,
-                periods,
-                adapter,
-                settings.seat,
-                notice_marker(adapter.name, accepted.session_id),
-            )
-            _cut_and_flush(meta_path, meta, lead, target, batches)
+    if sent and retryable and (ending or had_idle):
+        _retry_final_send(
+            adapter,
+            meta_path,
+            accepted,
+            project,
+            workflow,
+            lane,
+            named_run,
+            folder=folder,
+            deadline=deadline,
+            project_cwd=project_cwd,
+            had_idle=had_idle,
+        )
 
 
 def _build_scrubber(*keys: str) -> Any:

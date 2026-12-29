@@ -488,12 +488,13 @@ def test_resume_until_stored_after_state_loss(transcript, monkeypatch):
     assert "lane" not in sent[1]
 
 
-@pytest.mark.parametrize("code", [401, 403, 422, 503])
+@pytest.mark.parametrize("code", [400, 401, 403, 422])
 def test_refusal_preserves_cursor_and_end(transcript, monkeypatch, code):
     """Status excludes server text, and a new hook can finish an interrupted end."""
     from ge_cli._workflow_upload import upload
 
     routes = []
+    sleeps = []
 
     def accept(request):
         """Fail one request then accept a retried batch and an idempotent end."""
@@ -507,9 +508,11 @@ def test_refusal_preserves_cursor_and_end(transcript, monkeypatch, code):
     monkeypatch.setattr(
         _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
     )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
     transcript.write_text(_answer("done").rstrip())
     upload(_event(transcript, "SessionEnd"))
     assert routes == (["batches", "end"] if code == 422 else ["batches"])
+    assert sleeps == [1]
     [(path, row)] = state.sessions(Path.cwd(), WORKFLOW)
     assert row["last_error"]["status"] == code
     assert row["offset"] == 0 and "sensitive" not in path.read_text()
@@ -518,6 +521,577 @@ def test_refusal_preserves_cursor_and_end(transcript, monkeypatch, code):
         ["batches", "end", "batches"] if code == 422 else ["batches", "batches", "end"]
     )
     assert json.loads(path.read_text())["last_error"] is None
+
+
+def test_session_end_retryable_503_recovers_last_turn_and_end(transcript, monkeypatch):
+    """A transient 503 on SessionEnd retries the last turn and sends the end."""
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+    attempts = 0
+
+    def accept(request):
+        """Refuse the first batch with 503, then accept the retry and end."""
+        nonlocal attempts
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if route == "batches":
+            attempts += 1
+            if attempts == 1:
+                return httpx.Response(503, text="busy")
+            body = json.loads(request.content)
+            return _receipt(body["batch"], body["steps"][-1]["step_id"])
+        return httpx.Response(
+            200, json={"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert routes == ["batches", "batches", "end"]
+    assert sleeps == [1, 1]
+    [(path, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert not row.get("ending") and row["offset"] > 0
+    assert json.loads(path.read_text())["last_error"] is None
+
+
+def test_session_end_503_recovers_on_third_attempt(transcript, monkeypatch):
+    """A transient 503 that clears on the third request sends both batch and end."""
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+    attempts = 0
+
+    def accept(request):
+        """Refuse the first two batches with 503, then accept the retry and end."""
+        nonlocal attempts
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if route == "batches":
+            attempts += 1
+            if attempts <= 2:
+                return httpx.Response(503, text="busy")
+            body = json.loads(request.content)
+            return _receipt(body["batch"], body["steps"][-1]["step_id"])
+        return httpx.Response(
+            200, json={"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert routes == ["batches", "batches", "batches", "end"]
+    assert sleeps == [1, 1, 2]
+    [(path, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert not row.get("ending") and row["offset"] > 0
+    assert json.loads(path.read_text())["last_error"] is None
+
+
+def test_session_end_503_exhaustion_preserves_cursor_and_end(transcript, monkeypatch):
+    """Persistent 503 retries all seven delays, then a later hook can finish."""
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+    offline = True
+
+    def accept(request):
+        """Refuse batches while offline, then accept a batch and idempotent end."""
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if offline:
+            return httpx.Response(503, text="sensitive busy")
+        if route == "end":
+            return httpx.Response(404)
+        body = json.loads(request.content)
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert routes == ["batches"] * 8
+    assert sleeps == [1, 1, 2, 4, 8, 16, 32, 64]
+    [(path, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert row["ending"] and row["last_error"]["status"] == 503
+    assert row["offset"] == 0 and "sensitive" not in path.read_text()
+    offline = False
+    upload(_event(transcript, "PostToolUse"))
+    assert routes == ["batches"] * 8 + ["batches", "end"]
+    assert json.loads(path.read_text())["last_error"] is None
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ConnectError("offline"),
+        httpx.ReadTimeout("slow"),
+        408,
+        429,
+        502,
+        503,
+    ],
+    ids=["ConnectError", "ReadTimeout", "408", "429", "502", "503"],
+)
+def test_session_end_retryable_failure_recovers(transcript, monkeypatch, failure):
+    """Network errors and 408/429/5xx on batches retry and complete the end."""
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+    failed = False
+
+    def accept(request):
+        """Fail the first batch as given, then accept the retry and end."""
+        nonlocal failed
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if not failed:
+            failed = True
+            if isinstance(failure, Exception):
+                raise failure
+            return httpx.Response(failure, text="busy")
+        if route == "end":
+            return httpx.Response(
+                200, json={"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
+            )
+        body = json.loads(request.content)
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert routes == ["batches", "batches", "end"]
+    assert sleeps == [1, 1]
+    [(path, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert not row.get("ending") and row["offset"] > 0
+    assert json.loads(path.read_text())["last_error"] is None
+
+
+def test_session_end_503_on_end_only_recovers(transcript, monkeypatch):
+    """A 503 on /end alone retries the end without resending the accepted batch."""
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+    ends = 0
+
+    def accept(request):
+        """Accept the batch, refuse the first end, then accept the retry end."""
+        nonlocal ends
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if route == "end":
+            ends += 1
+            if ends == 1:
+                return httpx.Response(503, text="busy")
+            return httpx.Response(
+                200, json={"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
+            )
+        body = json.loads(request.content)
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert routes == ["batches", "end", "end"]
+    assert sleeps == [1, 1]
+    [(path, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert not row.get("ending") and row["offset"] > 0
+    assert json.loads(path.read_text())["last_error"] is None
+
+
+def test_session_end_retries_end_pending_from_failed_done(transcript, monkeypatch):
+    """A saved end from a failed done retries on SessionEnd until accepted."""
+    from typer.testing import CliRunner
+
+    from ge_cli._workflow_upload import upload
+    from ge_cli.main import app
+
+    routes = []
+    sleeps = []
+    ends = 0
+
+    def accept(request):
+        """Refuse the first two ends with 503, then accept the saved end."""
+        nonlocal ends
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        body = json.loads(request.content)
+        if route == "end":
+            ends += 1
+            if ends <= 2:
+                return httpx.Response(503, text="busy")
+            return httpx.Response(
+                200, json={"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
+            )
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", transcript.stem)
+    transcript.write_text(_line("user", "start"))
+    upload(_event(transcript, "UserPromptSubmit", prompt="start"))
+    with transcript.open("a") as stream:
+        stream.write(_answer("done"))
+    result = CliRunner().invoke(app, ["workflow", "done"])
+    assert result.exit_code == 1
+    upload(_event(transcript, "SessionEnd"))
+    assert routes == ["batches", "end", "batches", "end", "end"]
+    assert sleeps == [1, 1, 1]
+    [(path, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert not row.get("ending") and row["last_error"] is None
+    assert not any(
+        meta.get("end_pending") for _, meta in state.leads(Path.cwd(), WORKFLOW)
+    )
+
+
+@pytest.mark.parametrize("code", [400, 401, 403, 404, 413, 422, 302])
+def test_non_retryable_refusal_has_no_retry(transcript, monkeypatch, code):
+    """Permanent statuses make no second request and only the coalesce sleep."""
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+
+    def accept(request):
+        """Refuse the batch with the given status and accept a later end as absent."""
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if route == "end":
+            return httpx.Response(404)
+        return httpx.Response(code, text="sensitive response text")
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert routes == (["batches", "end"] if code in (413, 422) else ["batches"])
+    assert sleeps == [1]
+
+
+def test_invalid_url_has_no_retry(transcript, monkeypatch):
+    """A malformed URL is local and never retried."""
+    from ge_cli._workflow_upload import upload
+
+    posts = []
+    sleeps = []
+
+    def post(self, url, **kwargs):
+        """Refuse the address the way httpx does for a malformed URL."""
+        posts.append(url)
+        raise httpx.InvalidURL("bad url")
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert len(posts) == 1 and sleeps == [1]
+
+
+def test_settings_change_has_no_retry(transcript, monkeypatch):
+    """A switch that changes tracing periods stops the send without retries."""
+    from ge_cli._workflow_batches import Destination, UploadFailed
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+
+    def accept(request):
+        """Record a request that the period check should prevent."""
+        routes.append(request.url.path.split("/")[-1])
+        return _receipt(1, 1)
+
+    def changed(self):
+        """Refuse the stale periods like a switch during the send."""
+        raise UploadFailed("workflow tracing settings changed")
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(Destination, "check_periods", changed)
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert routes == [] and sleeps == [1]
+
+
+def test_mid_session_503_has_no_retry(transcript, monkeypatch):
+    """A mid-session hook failure waits for the next hook, not a retry sleep."""
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+
+    def accept(request):
+        """Refuse the batch with 503."""
+        routes.append(request.url.path.split("/")[-1])
+        return httpx.Response(503, text="busy")
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_line("user", "hello"))
+    upload(_event(transcript, "PostToolUse"))
+    assert routes == ["batches"] and sleeps == [1]
+
+
+def test_healthy_session_end_has_no_retry_sleep(transcript, monkeypatch):
+    """A healthy session end sleeps only for the wake coalesce."""
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+
+    def accept(request):
+        """Accept the batch and end."""
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if route == "end":
+            return httpx.Response(
+                200, json={"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
+            )
+        body = json.loads(request.content)
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert routes == ["batches", "end"] and sleeps == [1]
+
+
+def test_retry_releases_send_lock_and_resume_cancels_it(transcript, monkeypatch):
+    """A resume during backoff sees a free send lock and cancels further requests."""
+    import fcntl
+
+    from ge_cli._workflow_upload import upload
+
+    meta_path = state.lead_path(WORKFLOW, "default", "claude-code", transcript.stem)
+    folder = state.lead_folder(meta_path)
+    routes = []
+    sleeps = []
+    attempts = 0
+    last_step = 0
+    lock_free = []
+    after_resume = []
+    resumed = False
+
+    def accept(request):
+        """Refuse the first batch, then accept the resumed batches and end."""
+        nonlocal attempts, last_step
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if route == "end":
+            return httpx.Response(
+                200, json={"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
+            )
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(503, text="busy")
+        body = json.loads(request.content)
+        if body["steps"]:
+            last_step = body["steps"][-1]["step_id"]
+        return _receipt(body["batch"], last_step)
+
+    def sleep(seconds):
+        """Check the send lock and resume during the retry backoff sleep."""
+        nonlocal resumed
+        sleeps.append(seconds)
+        if len(sleeps) == 2 and not resumed:
+            resumed = True
+            with (folder / "send").open("a") as held:
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    lock_free.append(True)
+                except BlockingIOError:
+                    lock_free.append(False)
+            upload(_event(transcript, "SessionStart", source="resume"))
+            after_resume.append(len(routes))
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleep)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert lock_free == [True]
+    assert after_resume and len(routes) == after_resume[0]
+    assert routes == ["batches", "batches", "batches"]
+    [(path, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert not row.get("ending") and not row.get("ended")
+
+
+def test_retry_stops_when_tracing_turned_off_during_sleep(transcript, monkeypatch):
+    """Turning tracing off during backoff cancels the retry without a request."""
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+    turned_off = False
+
+    def accept(request):
+        """Refuse the batch with 503."""
+        routes.append(request.url.path.split("/")[-1])
+        return httpx.Response(503, text="busy")
+
+    def sleep(seconds):
+        """Switch tracing off during the retry backoff sleep."""
+        nonlocal turned_off
+        sleeps.append(seconds)
+        if len(sleeps) == 2 and not turned_off:
+            turned_off = True
+            with state.tracing_switch(Path.cwd(), off=True):
+                pass
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleep)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert routes == ["batches"] and sleeps == [1, 1]
+    assert state.off_periods(Path.cwd()).off
+
+
+def test_retry_lock_deduplicates_concurrent_retry_workers(transcript, monkeypatch):
+    """A held retry lock makes the failed sender return without a retry loop."""
+    import fcntl
+
+    from ge_cli._workflow_upload import upload
+
+    meta_path = state.lead_path(WORKFLOW, "default", "claude-code", transcript.stem)
+    folder = state.lead_folder(meta_path)
+    folder.mkdir(parents=True, exist_ok=True)
+    routes = []
+    sleeps = []
+
+    def accept(request):
+        """Refuse the batch with 503."""
+        routes.append(request.url.path.split("/")[-1])
+        return httpx.Response(503, text="busy")
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    with (folder / "retry").open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        upload(_event(transcript, "SessionEnd"))
+    assert routes == ["batches"] and sleeps == [1]
+
+
+@pytest.mark.parametrize(
+    ("slow", "expected_sleeps", "expected_batches"),
+    [(0, [1, 1, 2, 4], 4), (4, [1, 1, 2], 3)],
+)
+def test_wait_retry_stays_within_grok_budget(
+    transcript, monkeypatch, slow, expected_sleeps, expected_batches
+):
+    """wait=True stops retrying before the 8 s budget, sooner on slow failures."""
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+    clock = 0.0
+
+    def monotonic():
+        """Read the pinned retry clock."""
+        return clock
+
+    def sleep(seconds):
+        """Advance the pinned retry clock with each sleep."""
+        nonlocal clock
+        sleeps.append(seconds)
+        clock += seconds
+
+    def accept(request):
+        """Refuse the first batch, counting the slow failure before its reply."""
+        nonlocal clock
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if len(routes) == 2:
+            clock += slow
+        return httpx.Response(503, text="busy")
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "monotonic", monotonic)
+    monkeypatch.setattr(time, "sleep", sleep)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"), wait=True)
+    assert routes == ["batches"] * expected_batches
+    assert sleeps == expected_sleeps
+    assert sum(sleeps) <= 8
+
+
+def test_read_group_upload_failure_is_retried(transcript, monkeypatch):
+    """A retryable failure while reading the group is retried, not unhandled."""
+    from dataclasses import replace
+
+    from ge_cli import _workflow_cli as registry
+    from ge_cli._workflow_batches import UploadFailed
+    from ge_cli._workflow_upload import upload
+
+    routes = []
+    sleeps = []
+    calls = []
+    original = registry.WORKFLOW_CLIS["claude-code"]
+
+    def read_group(lead, target, load_session):
+        """Fail the first group read with a retryable upload error, then recover."""
+        calls.append(1)
+        if len(calls) == 1:
+            raise UploadFailed("network error sending batches", retryable=True)
+        return original.read_group(lead, target, load_session)
+
+    def accept(request):
+        """Accept the recovered batch and end."""
+        route = request.url.path.split("/")[-1]
+        routes.append(route)
+        if route == "end":
+            return httpx.Response(
+                200, json={"run_id": str(uuid4()), "ended_at": "2026-12-22T00:00:00Z"}
+            )
+        body = json.loads(request.content)
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    monkeypatch.setitem(
+        registry.WORKFLOW_CLIS, "claude-code", replace(original, read_group=read_group)
+    )
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    assert calls == [1, 1]
+    assert routes == ["batches", "end"] and sleeps == [1, 1]
 
 
 def test_incomplete_turn_waits_for_force(transcript, sent):

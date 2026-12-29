@@ -2979,7 +2979,7 @@ def test_cut_unread_reply_across_switch(
     grok.assistant(path, _text("visible reply"))
     size = path.stat().st_size
     with monkeypatch.context() as m:
-        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        m.setattr(_workflow_upload, "_flush", lambda *_: (None, False))
         grok.hook("stop", path, reason="end_turn", pos=size)
     _switch_grok(grok, monkeypatch, off=True)
     if replacement != "unchanged":
@@ -3081,7 +3081,7 @@ def test_cut_late_hook_for_different_text_does_not_replay_the_user(
 
     path = grok.file()
     with monkeypatch.context() as m:
-        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        m.setattr(_workflow_upload, "_flush", lambda *_: (None, False))
         grok.hook("user_prompt_submit", path, prompt="old", pos=0)
         grok.user(path, "old")
         grok.hook("stop", path, reason="end_turn", pos=path.stat().st_size)
@@ -3106,7 +3106,7 @@ def test_cut_twice_keeps_the_second_identical_resubmit(
     grok.assistant(path, _text("done"))
     start = path.stat().st_size
     with monkeypatch.context() as m:
-        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        m.setattr(_workflow_upload, "_flush", lambda *_: (None, False))
         grok.hook("user_prompt_submit", path, prompt="same")
         grok.user(path, "same")
         grok.assistant(path, _text("gone"))
@@ -3117,7 +3117,7 @@ def test_cut_twice_keeps_the_second_identical_resubmit(
     grok.user(path, "same")
     grok.hook("user_prompt_submit", path, pos=start)
     with monkeypatch.context() as m:
-        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        m.setattr(_workflow_upload, "_flush", lambda *_: (None, False))
         grok.hook("stop", path, reason="end_turn", pos=path.stat().st_size)
     grok.lines[path].pop()
     grok.user(path, "same")
@@ -3141,7 +3141,7 @@ def test_cut_textless_at_old_stop_cannot_release_a_private_reply(
 
     path = grok.file()
     with monkeypatch.context() as m:
-        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        m.setattr(_workflow_upload, "_flush", lambda *_: (None, False))
         grok.hook("user_prompt_submit", path, prompt="same")
         grok.user(path, "same")
         end = path.stat().st_size
@@ -3167,7 +3167,7 @@ def test_cut_textless_neighbor_cannot_retire_the_previous_user_end(
     path = grok.file()
     grok.user(path, "first")
     with monkeypatch.context() as m:
-        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        m.setattr(_workflow_upload, "_flush", lambda *_: (None, False))
         grok.hook("user_prompt_submit", path, prompt="first")
         grok.hook("stop", path, reason="end_turn", pos=path.stat().st_size)
     _switch_grok(grok, monkeypatch, off=True)
@@ -3193,7 +3193,7 @@ def test_cut_stopped_submit_cannot_claim_a_private_resubmit(
     grok.user(path, "same")
     grok.assistant(path, _text("original reply"))
     with monkeypatch.context() as m:
-        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        m.setattr(_workflow_upload, "_flush", lambda *_: (None, False))
         grok.hook("stop", path, reason="end_turn", pos=path.stat().st_size)
     del grok.lines[path][2:]
     grok._flush_file(path)
@@ -3312,7 +3312,7 @@ def test_cut_first_read_after_stop_cannot_send_an_identical_private_reply(
 
     path = grok.file()
     with monkeypatch.context() as m:
-        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        m.setattr(_workflow_upload, "_flush", lambda *_: (None, False))
         grok.hook("user_prompt_submit", None, prompt="same")
         grok.user(path, "same")
         grok.hook(
@@ -3545,7 +3545,7 @@ def test_cut_literal_tags_cannot_borrow_the_inner_submit(
 
     path = grok.file()
     with monkeypatch.context() as m:
-        m.setattr(_workflow_upload, "_flush", lambda *_: None)
+        m.setattr(_workflow_upload, "_flush", lambda *_: (None, False))
         grok.hook("user_prompt_submit", None, prompt="hello")
         grok.user(path, "<user_query>\nhello\n</user_query>")
         # Equal Stop sizes leave the submit text as the distinguishing evidence.

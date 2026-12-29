@@ -26,10 +26,13 @@ if TYPE_CHECKING:
 class UploadFailed(Exception):
     """A request failed without advancing the local byte cursor."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, *, retryable: bool = False
+    ) -> None:
         """Keep error text local so server responses never reach status."""
         super().__init__(message)
         self.status = status
+        self.retryable = retryable
 
 
 @dataclass
@@ -67,8 +70,12 @@ class Destination:
                 headers=state.workflow_headers(self.key),
                 json=body,
             )
-        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        except httpx.InvalidURL as exc:
             raise UploadFailed(f"network error sending {route}") from exc
+        except httpx.HTTPError as exc:
+            raise UploadFailed(
+                f"network error sending {route}", retryable=True
+            ) from exc
         if self.notice:
             # A marker that cannot be written must not stop the send.
             with suppress(OSError):
@@ -91,9 +98,18 @@ def _note_reply(marker: str, status: int) -> None:
             state.replace_file(pending, str(status))
 
 
+def _is_retryable_status(status: int) -> bool:
+    """Whether a refused workflow request may succeed on retry."""
+    return status in (408, 429) or 500 <= status <= 599
+
+
 def _refused(route: str, status: int) -> UploadFailed:
     """Report a refused operation without echoing its response body."""
-    return UploadFailed(f"platform refused {route} ({status})", status)
+    return UploadFailed(
+        f"platform refused {route} ({status})",
+        status,
+        retryable=_is_retryable_status(status),
+    )
 
 
 def _tokens(steps: list[dict[str, Any]]) -> int:
