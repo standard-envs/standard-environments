@@ -429,6 +429,15 @@ def test_a_relative_download_path_sends_the_login_and_a_refusal_is_not_refreshed
     assert server.listed == listed + 1
 
 
+@pytest.mark.parametrize(
+    "url", ["//evil.test/x", "/\\evil.test", "https://evil.test/x"]
+)
+def test_an_address_that_leaves_the_api_stays_anonymous(url: str) -> None:
+    """A protocol-relative or absolute address is never fetched with the login."""
+    login = _push.Login(url="https://se.example/api/ge", key="key")
+    assert _sandbox_files._api_url(login, url) is None
+
+
 def test_a_live_name_wins_and_two_ended_ones_are_listed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

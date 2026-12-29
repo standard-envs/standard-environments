@@ -91,8 +91,8 @@ def _fetch(
 ) -> int:
     """Put the file at *url* in *target* when it answers 200; return its status.
 
-    An API-relative address is fetched with the login. A credit or suspension
-    refusal is raised as the server said it; every other address stays anonymous.
+    An API-relative address is fetched with the login, and its 402 or 403 is
+    raised with the server's own words; every other address stays anonymous.
     """
     resolved = _api_url(login, url)
     headers = {"Accept-Encoding": "identity"}
