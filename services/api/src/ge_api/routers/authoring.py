@@ -95,6 +95,7 @@ from ge_api.services.gate import (
     GateRunRefused,
     draft_quality_credential_id,
     enqueue_draft_gate_run_idempotent,
+    gate_requires_judge,
 )
 from ge_api.services.gate_read import read_task_validity_gate
 from ge_api.services.private_versions import save_private_version
@@ -778,6 +779,12 @@ async def create_draft_gate_run(
             draft_id,
             body.expected_revision_id,
         )
+        requires_judge = await gate_requires_judge(
+            storage,
+            seeded.revision.manifest_digest,
+            env=body.env.as_mapping(),
+            judge_credential_id=body.judge_credential_id,
+        )
         queued = await enqueue_draft_gate_run_idempotent(
             session,
             draft_id,
@@ -790,6 +797,7 @@ async def create_draft_gate_run(
             credential_id=credential_id,
             judge_credential_id=body.judge_credential_id,
             env=body.env.as_mapping(),
+            requires_judge=requires_judge,
         )
     except SpendRefused as exc:
         raise AuthoringActionRefused(

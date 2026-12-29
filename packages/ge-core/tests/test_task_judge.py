@@ -11,14 +11,17 @@ from rewardkit.runner import NoJudgeError, _choose_judge_name
 
 from ge_core.models.credential import CredentialKind
 from ge_core.task_judge import (
+    LAUNCH_JUDGE_REQUIRED,
     UnroutableTaskJudge,
     grader_script_key_read,
     harness_judges,
+    missing_launch_judge_refusal,
     names_no_judge_selector,
     pick_judge_env,
     rubric_judge_names,
     task_default_judge_selector,
     task_forwards_judge,
+    task_requires_judge,
 )
 
 # Shaped like ge-d02 v10 (code-review-team): seven reviewer steps graded by tests,
@@ -71,6 +74,110 @@ def test_a_task_needs_a_judge_when_a_verifier_forwards_the_launchs(
 ) -> None:
     """A root or step verifier forwarding REWARDKIT_JUDGE needs a judge; others not."""
     assert task_forwards_judge(tomllib.loads(source)) is needs
+
+
+_ROOT_NO_DEFAULT = """
+[verifier.env]
+REWARDKIT_JUDGE = "${REWARDKIT_JUDGE}"
+"""
+
+_STEP_NON_EMPTY_DEFAULT = """
+[[steps]]
+name = "validator"
+
+[steps.verifier.env]
+REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-anthropic/claude-haiku-5-5}"
+"""
+
+_ROOT_WHITESPACE_DEFAULT = """
+[verifier.env]
+REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-   }"
+"""
+
+_ROOT_LITERAL = """
+[verifier.env]
+REWARDKIT_JUDGE = "openai/gpt-5-mini"
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "required"),
+    [
+        (_STEPPED, True),
+        (_ROOT, True),
+        (_ROOT_NO_DEFAULT, True),
+        (_ROOT_WHITESPACE_DEFAULT, True),
+        (_STEP_NON_EMPTY_DEFAULT, False),
+        (_ROOT_LITERAL, False),
+        (_PYTEST_ONLY, False),
+        ("", False),
+    ],
+    ids=[
+        "step_empty_default",
+        "root_empty_default",
+        "root_no_default",
+        "root_whitespace_default",
+        "step_non_empty_default",
+        "root_literal",
+        "deterministic",
+        "empty",
+    ],
+)
+def test_a_task_requires_a_judge_only_without_a_non_empty_fallback(
+    source: str, required: bool
+) -> None:
+    """Only an empty or missing REWARDKIT_JUDGE template default requires a launch
+    judge; non-empty fallbacks, literals, and deterministic verifiers do not."""
+    assert task_requires_judge(tomllib.loads(source)) is required
+
+
+def test_missing_launch_judge_refusal_rules() -> None:
+    """Refuse only judge-required runs lacking selector, judge key, and in-place
+    start_sh grading."""
+    refusal = missing_launch_judge_refusal(
+        requires_judge=True,
+        env=None,
+        has_judge_credential=False,
+        graded_in_place=False,
+        subject_label="Task: dev-admin/43c7e377-fork, version 3.",
+    )
+    assert refusal is not None
+    assert LAUNCH_JUDGE_REQUIRED in refusal
+    assert "Task: dev-admin/43c7e377-fork, version 3." in refusal
+
+    assert (
+        missing_launch_judge_refusal(
+            requires_judge=True,
+            env={"REWARDKIT_JUDGE": "codex"},
+            has_judge_credential=False,
+        )
+        is None
+    )
+    assert (
+        missing_launch_judge_refusal(
+            requires_judge=True,
+            env=None,
+            has_judge_credential=True,
+        )
+        is None
+    )
+    assert (
+        missing_launch_judge_refusal(
+            requires_judge=True,
+            env=None,
+            has_judge_credential=False,
+            graded_in_place=True,
+        )
+        is None
+    )
+    assert (
+        missing_launch_judge_refusal(
+            requires_judge=False,
+            env=None,
+            has_judge_credential=False,
+        )
+        is None
+    )
 
 
 def test_a_sign_in_on_a_cli_with_a_judge_judges_as_that_cli() -> None:

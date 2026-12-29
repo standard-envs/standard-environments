@@ -803,6 +803,21 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   spec's verifier selectors, not to the job's env rows, and the grader holds a per-job gateway
   key; a grader script that reads the key's variable itself fails the launch; rules and
   refusals are in the platform gateway note's task-default judge bullet.
+- A task whose `[verifier.env]` or `[steps.verifier.env]` references `REWARDKIT_JUDGE` via
+  `${REWARDKIT_JUDGE}` or `${REWARDKIT_JUDGE:-}` (or a whitespace-only default, read by
+  `task_judge.task_requires_judge` via Harbor's `get_required_host_vars` and carried on
+  `TaskContinuation.requires_judge`) is refused at submit with HTTP 409 (`JobSubmissionRefused`,
+  or `GateRunRefused` on validity gate routes and `ge-api gate`) when the launch provides no
+  non-empty `REWARDKIT_JUDGE` and no `judge_credential_id` (`missing_launch_judge_refusal`,
+  STA-459). Non-empty defaults (such as `${REWARDKIT_JUDGE:-anthropic/claude-haiku-5-5}`),
+  hardcoded literal values, tasks with no `REWARDKIT_JUDGE` template, `start_sh` launches graded
+  in place (`sandbox_graded_in_place` / `GRADED_IN_PLACE`), and Harbor checks
+  (`POST /tasks/{id}/harbor-checks`, per the 2026-11-12 ruling) are not refused. Run groups,
+  comparisons, reruns, campaigns, and team launches validate every selected task up front before
+  creating child jobs or starting image publishes (`start_sh` groups evaluate placement first so
+  in-place packages stay exempt, still before creating any child job or starting any publish),
+  and `retry_grading_job` checks the target task via `read_task_requires_judge` when neither the
+  request nor the inherited source job provides `REWARDKIT_JUDGE` or a judge credential.
 - A task's own Compose services get the run's judge through a third channel. Its
   names are `SERVICE_CHANNEL_NAMES` (the fill names, the selector and the gateway base
   URLs), taken from the verifier channel. The owner-only file stays in place while

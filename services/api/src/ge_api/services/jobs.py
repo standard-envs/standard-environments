@@ -93,6 +93,7 @@ from ge_api.services.continuation import (
     CONTINUATION_CONFIG_KEY,
     ContinuationPlan,
     plan_continuation,
+    read_task_requires_judge,
 )
 from ge_api.services.credentials import (
     CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
@@ -305,7 +306,7 @@ from ge_core.ports.model_gateway import (
 from ge_core.ports.runner import RunStatus, TeamExecutionDescriptor
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
-from ge_core.task_judge import names_no_judge_selector
+from ge_core.task_judge import missing_launch_judge_refusal, names_no_judge_selector
 from ge_core.task_tree import ManifestTree
 
 logger = logging.getLogger(__name__)
@@ -1826,13 +1827,52 @@ NO_STORED_ARCHIVE_REFUSAL = (
 )
 
 
+def _subject_label(subject: Task | DraftRunSubject) -> str | None:
+    """Human-readable label for a task version or draft revision."""
+    if isinstance(subject, Task):
+        return f"Task: {subject.org}/{subject.name}, version {subject.version}."
+    if (revision_id := getattr(subject, "draft_revision_id", None)) is not None:
+        return f"Draft revision: {revision_id} of {getattr(subject, 'org', 'unknown')}."
+    if (org := getattr(subject, "org", None)) and (
+        name := getattr(subject, "name", None)
+    ):
+        return f"Task: {org}/{name}."
+    return None
+
+
 def _no_archive_refusal(subject: Task | DraftRunSubject) -> str:
     """The approved sentence, then the task version or draft revision it is about."""
-    if isinstance(subject, Task):
-        named = f"Task: {subject.org}/{subject.name}, version {subject.version}."
-    else:
-        named = f"Draft revision: {subject.draft_revision_id} of {subject.org}."
-    return f"{NO_STORED_ARCHIVE_REFUSAL} {named}"
+    label = _subject_label(subject)
+    return (
+        f"{NO_STORED_ARCHIVE_REFUSAL} {label}" if label else NO_STORED_ARCHIVE_REFUSAL
+    )
+
+
+def require_launch_judge(
+    subject: Task | DraftRunSubject,
+    *,
+    requires_judge: bool,
+    env: Mapping[str, str] | None,
+    judge_credential_id: UUID | None,
+    graded_in_place: bool = False,
+) -> None:
+    """Refuse a judge-required launch when no judge selector or key is given."""
+    if not missing_launch_judge_refusal(
+        requires_judge=requires_judge,
+        env=env,
+        has_judge_credential=judge_credential_id is not None,
+        graded_in_place=graded_in_place,
+    ):
+        return
+    refusal = missing_launch_judge_refusal(
+        requires_judge=requires_judge,
+        env=env,
+        has_judge_credential=judge_credential_id is not None,
+        graded_in_place=graded_in_place,
+        subject_label=_subject_label(subject),
+    )
+    assert refusal is not None
+    raise JobSubmissionRefused(refusal)
 
 
 def require_stored_archive(subject: Task | DraftRunSubject) -> None:
@@ -2990,6 +3030,14 @@ async def retry_grading_job(
         raise JobSubmissionRefused(refusal)
     if choice.refusal is not None:
         raise JobSubmissionRefused(choice.refusal)
+    effective_regrade_env = {row.name: row.value for row in env_rows}
+    if names_no_judge_selector(effective_regrade_env) and grading_key is None:
+        require_launch_judge(
+            task,
+            requires_judge=await read_task_requires_judge(storage, task.archive_digest),
+            env=effective_regrade_env,
+            judge_credential_id=None,
+        )
     config = strip_lane_reservation(deepcopy(grading.harbor_job_config))
     if not inherits:
         # The skill overlay record is an owner-only read; a grading runs no agent.
@@ -5422,6 +5470,18 @@ async def submit_task_job(
         env,
         judge_credential_id=judge_credential_id,
         gateway_on=cheaperinference_byok_enabled,
+    )
+    require_launch_judge(
+        task,
+        requires_judge=(
+            isinstance(task_continuation, TaskContinuation)
+            and task_continuation.requires_judge
+        ),
+        env=env,
+        judge_credential_id=judge_credential_id,
+        graded_in_place=bool(
+            start_sh is not None and (environment_kwargs or {}).get(GRADED_IN_PLACE)
+        ),
     )
     judge_selector = (env or {}).get("REWARDKIT_JUDGE")
     task_default_judge = names_no_judge_selector(env)

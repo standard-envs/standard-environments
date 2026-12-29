@@ -767,8 +767,13 @@ Rules that keep it honest:
   `verifier/test-stdout.txt` for diagnosis only, and the attestation carries the
   judge's own refusal line (for example a provider refusing the judge model for
   a ChatGPT-plan Codex credential) instead of the generic "batch grader did not score".
-  A task that requires a launch-selected judge can still reach its verifier with
-  no judge selected; the verifier may then report that it did not score.
+  Launches, run groups, comparisons, team launches, regrades, and validity gates now
+  refuse tasks whose `task.toml` verifier env forwards `REWARDKIT_JUDGE` with an empty
+  or missing default when neither `REWARDKIT_JUDGE` nor `judge_credential_id` is given
+  (except in-place `start_sh` runs; see `run-submission.md`). Harbor checks, earlier
+  runs, in-place `start_sh` runs, or verifiers that do not declare `REWARDKIT_JUDGE`
+  with an empty/missing default in `task.toml` can still reach their verifier with no
+  judge selected and report that they did not score.
   A regrade-only job (no agent phase of its own) never reaches `batch_attested`.
   When its grader phase checks out it is stamped `batch_regrade_agent_elsewhere`,
   which counts like `verifier_isolation_unproven` and stores the per-criterion

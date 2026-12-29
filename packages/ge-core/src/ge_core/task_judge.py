@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
+
+from harbor.utils.env import get_required_host_vars
 
 from ge_cli_core.models.job_env import (
     effort_selector,
@@ -29,6 +31,11 @@ from ge_core.models.credential import CredentialKind
 
 #: The selector a verifier env forwards to receive the launch's judge.
 JUDGE_SELECTOR = "REWARDKIT_JUDGE"
+#: Refusal prefix when a judge-required task is launched with no judge configured.
+LAUNCH_JUDGE_REQUIRED = (
+    "this task requires a judge; select a judge (REWARDKIT_JUDGE) before starting "
+    "the run"
+)
 
 
 def names_no_judge_selector(env: Mapping[str, str] | None) -> bool:
@@ -37,19 +44,54 @@ def names_no_judge_selector(env: Mapping[str, str] | None) -> bool:
     return not (env or {}).get(JUDGE_SELECTOR)
 
 
-def task_forwards_judge(task: Mapping[str, Any]) -> bool:
-    """Whether a parsed task.toml's verifier, or any step's, forwards the launch's
-    judge: its grader calls an AI judge the launch must name."""
+def _verifier_envs(task: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
+    """Each `[verifier.env]` and `[steps.verifier.env]` mapping on *task*."""
     tables: list[object] = [task.get("verifier")]
     steps = task.get("steps")
     if isinstance(steps, list):
         tables += [step.get("verifier") for step in steps if isinstance(step, Mapping)]
-    return any(
-        isinstance(table, Mapping)
-        and isinstance(env := table.get("env"), Mapping)
-        and JUDGE_SELECTOR in env
-        for table in tables
-    )
+    for table in tables:
+        if isinstance(table, Mapping) and isinstance(env := table.get("env"), Mapping):
+            yield env
+
+
+def task_forwards_judge(task: Mapping[str, Any]) -> bool:
+    """Whether a parsed task.toml's verifier, or any step's, forwards the launch's
+    judge: its grader calls an AI judge the launch must name."""
+    return any(JUDGE_SELECTOR in env for env in _verifier_envs(task))
+
+
+def task_requires_judge(task: Mapping[str, Any]) -> bool:
+    """Whether a verifier env forwards `REWARDKIT_JUDGE` with no non-empty default."""
+    for env in _verifier_envs(task):
+        for key, value in env.items():
+            if not isinstance(value, str):
+                continue
+            for var, default in get_required_host_vars({key: value}):
+                if var == JUDGE_SELECTOR and not (default or "").strip():
+                    return True
+    return False
+
+
+def missing_launch_judge_refusal(
+    *,
+    requires_judge: bool,
+    env: Mapping[str, str] | None,
+    has_judge_credential: bool,
+    graded_in_place: bool = False,
+    subject_label: str | None = None,
+) -> str | None:
+    """Refusal text when a judge-required run has no judge selector or key."""
+    if (
+        requires_judge is not True
+        or graded_in_place
+        or has_judge_credential
+        or not names_no_judge_selector(env)
+    ):
+        return None
+    if subject_label:
+        return f"{LAUNCH_JUDGE_REQUIRED} ({subject_label})"
+    return LAUNCH_JUDGE_REQUIRED
 
 
 #: Where Reward Kit reads rubric TOMLs: the task's own tests and each step's.

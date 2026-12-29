@@ -12,6 +12,7 @@ from typing import Any
 # shape.py imports only the stdlib and task_layout: task clocks are read in one place.
 from ge_core.gcp_batch.shape import DeclaredTask, declared_task
 from ge_core.harbor.launch_options import LAUNCH_OPTION_POLICY, LaunchOptionRefused
+from ge_core.task_judge import task_requires_judge
 
 __all__ = [
     "CONTINUATION_SUPPORT",
@@ -32,13 +33,13 @@ _TIMER_ENV = "TASK_BUDGET_SECS"
 
 @dataclass(frozen=True, slots=True)
 class TaskContinuation:
-    """What one task.toml says: the default, the agent budget, a timer, and the clocks
-    a run's credentials must outlive (`shape.declared_task`)."""
+    """What one task.toml says: continuation, clocks, and whether it needs a judge."""
 
     default: bool
     agent_timeout_sec: float | None = None
     has_timer: bool = False
     clocks: DeclaredTask = field(default_factory=DeclaredTask)
+    requires_judge: bool = False
 
 
 def _table(raw: Mapping[str, Any], *path: str) -> Mapping[str, Any]:
@@ -64,6 +65,7 @@ def task_continuation(raw: Mapping[str, Any]) -> TaskContinuation:
         agent_timeout_sec=float(timeout) if timeout is not None else None,
         has_timer=_TIMER_ENV in _table(raw, "environment", "env"),
         clocks=declared_task(raw),
+        requires_judge=task_requires_judge(raw),
     )
 
 

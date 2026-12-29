@@ -10,13 +10,20 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ge_api.services.task_storage import task_storage_reachable
-from ge_core.bundle import LegacyTarballBundle, read_bundle_files
+from ge_core.bundle import (
+    CorruptBundleObject,
+    LegacyTarballBundle,
+    read_bundle_files,
+)
 from ge_core.harbor.continuation import (
     TaskContinuation,
     continuation_kwargs,
     task_continuation,
 )
+from ge_core.layer_manifest import LayerManifestError
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import TooLarge
+from ge_core.task_judge import task_requires_judge
 
 __all__ = [
     "CONTINUATION_CONFIG_KEY",
@@ -24,6 +31,7 @@ __all__ = [
     "plan_continuation",
     "read_task_continuation",
     "read_task_continuations",
+    "read_task_requires_judge",
 ]
 
 #: The GE-owned `harbor_job_config` key recording the decision; Harbor ignores it.
@@ -33,17 +41,16 @@ _TASK_TOML_READS = 16
 _NO_FACTS = TaskContinuation(default=False)
 
 
-async def read_task_continuation(
+async def _read_task_toml(
     storage: ObjectStorage, archive_digest: str | None
-) -> TaskContinuation:
-    """The stored task.toml's facts; a missing or unreadable bundle has no default
-    (its run fails at launch anyway). A non-boolean declared choice is a ValueError."""
+) -> dict[str, Any] | None:
+    """Read and parse `task.toml`, returning None on missing/legacy/malformed TOML."""
     if archive_digest is None:
-        return _NO_FACTS
+        return None
     try:
         with task_storage_reachable(storage):
             files = await read_bundle_files(storage, archive_digest, ("task.toml",))
-        raw = tomllib.loads(files["task.toml"].decode("utf-8"))
+        return tomllib.loads(files["task.toml"].decode("utf-8"))
     except (
         FileNotFoundError,
         LegacyTarballBundle,
@@ -51,8 +58,28 @@ async def read_task_continuation(
         UnicodeDecodeError,
         tomllib.TOMLDecodeError,
     ):
-        return _NO_FACTS
-    return task_continuation(raw)
+        return None
+
+
+async def read_task_continuation(
+    storage: ObjectStorage, archive_digest: str | None
+) -> TaskContinuation:
+    """The stored task.toml's facts; a missing or unreadable bundle has no default
+    (its run fails at launch anyway). A non-boolean declared choice is a ValueError."""
+    raw = await _read_task_toml(storage, archive_digest)
+    return task_continuation(raw) if raw is not None else _NO_FACTS
+
+
+async def read_task_requires_judge(
+    storage: ObjectStorage, archive_digest: str | None
+) -> bool:
+    """Whether the stored `task.toml` requires a launch judge; raises only
+    `TaskStorageUnreachable` on transient storage outages."""
+    try:
+        raw = await _read_task_toml(storage, archive_digest)
+    except (CorruptBundleObject, LayerManifestError, TooLarge):
+        return False
+    return task_requires_judge(raw) if raw is not None else False
 
 
 async def read_task_continuations(

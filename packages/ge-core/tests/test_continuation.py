@@ -158,3 +158,26 @@ def test_the_verifier_clock_is_read_for_the_judge_credential_lead():
     )
     assert declared.clocks.verifier_sec == 7200.0
     assert task_continuation({}).clocks.verifier_sec == 600.0
+
+
+def test_task_continuation_reads_whether_the_task_requires_a_launch_judge() -> None:
+    """`task_continuation` carries `requires_judge` from verifier env templates."""
+    judged = task_continuation(
+        {"verifier": {"env": {"REWARDKIT_JUDGE": "${REWARDKIT_JUDGE:-}"}}}
+    )
+    step_judged = task_continuation(
+        {"steps": [{"verifier": {"env": {"REWARDKIT_JUDGE": "${REWARDKIT_JUDGE}"}}}]}
+    )
+    fallback = task_continuation(
+        {
+            "verifier": {
+                "env": {"REWARDKIT_JUDGE": "${REWARDKIT_JUDGE:-anthropic/claude-haiku}"}
+            }
+        }
+    )
+    deterministic = task_continuation({"verifier": {"env": {"PYTHONUNBUFFERED": "1"}}})
+
+    assert judged.requires_judge is True
+    assert step_judged.requires_judge is True
+    assert fallback.requires_judge is False
+    assert deterministic.requires_judge is False
