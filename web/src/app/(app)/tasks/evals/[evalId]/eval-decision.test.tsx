@@ -313,3 +313,135 @@ it("shows a task file's text as text, and offers a download only of a whole one"
   expect(await within(task()).findByText("A binary file; not shown, so there is no download.")).toBeInTheDocument();
   expect(download()).not.toBeInTheDocument();
 });
+
+/** A setup draft task offered by a finished team eval. */
+function setupEval(decision: Record<string, unknown> | null = null, actionOver: Record<string, unknown> = {}) {
+  const label = decision?.branch ? "Retry setup PR" : "Push setup PR";
+  return evalDocument(
+    { status: "done", actions: [] },
+    [
+      taskRecord({
+        status: "setup_draft",
+        setup: { missing: 2, next: 1 },
+        actions: [{ id: "setup", label, enabled: true, why_not: null, input: [], ...actionOver }],
+        decision,
+      }),
+    ],
+  );
+}
+
+it("confirms repository and ID with unscored wording before sending a setup PR once", async () => {
+  const { made } = await open({ [BASE]: setupEval(), [TARGET]: SHOWN });
+  await userEvent.click(within(task()).getByRole("button", { name: "Push setup PR" }));
+  expect(
+    await within(task()).findByText(
+      /Opens an unscored setup pull request on example-org\/notes \(private\) for this team setup draft\. It is not a passing eval\./,
+    ),
+  ).toBeInTheDocument();
+  expect(task()).toHaveTextContent("Repository ID 101");
+  expect(task()).toHaveTextContent(/Unscored setup scaffold only/);
+  expect(within(task()).queryByText(/Accepted/)).not.toBeInTheDocument();
+
+  made.read[TARGET] = { repository: "someone-else/notes", visibility: "public", repository_id: 202 };
+  await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
+  await act(async () => emitChange([NOTICE]));
+  expect(within(task()).queryByText(/someone-else/)).not.toBeInTheDocument();
+
+  await userEvent.dblClick(within(task()).getByRole("button", { name: "Open setup pull request" }));
+  expect(made.sent).toEqual([[DECIDE, { action: "setup", repository: "example-org/notes", repository_id: 101 }]]);
+});
+
+it("shows started, branch_taken retry, unconfirmed resume, files_lost refusal, and unscored made setup PR states", async () => {
+  const branchTaken =
+    "The branch has different commits. Review them on GitHub and rename the branch to keep the work before retrying.";
+  const first = await open({
+    [BASE]: setupEval({
+      action: "setup",
+      at: AT,
+      state: "failed",
+      error: { code: "branch_taken", summary: branchTaken },
+      pull_request: null,
+      repository: "example-org/notes",
+      branch: "eval-setup",
+      shared: [pushed(OLD)],
+    }),
+    [TARGET]: SHOWN,
+  });
+  expect(within(task()).getByText(branchTaken)).toBeInTheDocument();
+  expect(within(task()).getByRole("link", { name: "Earlier pull request" })).toHaveAttribute("href", OLD);
+  const filesLost = "The eval's files are no longer kept.";
+  first.made.read[DECIDE] = new Response(JSON.stringify({ detail: filesLost }), { status: 409 });
+  await userEvent.click(within(task()).getByRole("button", { name: "Retry setup PR" }));
+  await userEvent.click(await within(task()).findByRole("button", { name: "Open setup pull request" }));
+  expect(await within(task()).findByRole("alert")).toHaveTextContent(filesLost);
+  expect(within(task()).getByRole("link", { name: "Earlier pull request" })).toHaveAttribute("href", OLD);
+  cleanup();
+
+  await open({
+    [BASE]: setupEval({
+      action: "setup",
+      at: AT,
+      state: "started",
+      error: null,
+      pull_request: null,
+      repository: "example-org/notes",
+      branch: "eval-setup",
+      shared: [],
+    }),
+  });
+  expect(within(task()).getByRole("status")).toHaveTextContent("Opening the setup pull request…");
+  cleanup();
+
+  await open({
+    [BASE]: setupEval({
+      action: "setup",
+      at: AT,
+      state: "unconfirmed",
+      error: null,
+      pull_request: null,
+      repository: "example-org/notes",
+      branch: "eval-setup",
+      shared: [pushed(OLD)],
+    }),
+  });
+  expect(within(task()).getByRole("status")).toHaveTextContent("It may not have gone through.");
+  expect(within(task()).getByRole("button", { name: "Retry setup PR" })).toBeEnabled();
+  cleanup();
+
+  await open({
+    [BASE]: evalDocument(
+      { status: "done", actions: [] },
+      [
+        taskRecord({
+          status: "setup_draft",
+          setup: { missing: 2, next: 1 },
+          actions: [],
+          decision: {
+            action: "setup",
+            at: AT,
+            state: "made",
+            error: null,
+            pull_request: NEW,
+            repository: "example-org/notes",
+            branch: "eval-setup",
+            shared: [pushed(OLD), pushed(NEW)],
+          },
+        }),
+      ],
+    ),
+  });
+  const status = within(task()).getByRole("status");
+  expect(status).toHaveTextContent("Setup PR (unscored)");
+  expect(status).not.toHaveTextContent("Accepted");
+  expect(status.className).toContain("text-warn");
+  expect(status.className).not.toContain("text-ok");
+  expect(within(task()).getByRole("link", { name: "Setup pull request" })).toHaveAttribute("href", NEW);
+  expect(within(task()).getByRole("link", { name: "Earlier pull request" })).toHaveAttribute("href", OLD);
+});
+
+it("shows disabled why_not text for a setup button that cannot run", async () => {
+  const why = "A cancelled eval cannot open a setup PR.";
+  await open({ [BASE]: setupEval(null, { enabled: false, why_not: why }) });
+  expect(within(task()).getByRole("button", { name: "Push setup PR" })).toBeDisabled();
+  expect(within(task()).getByText(why)).toBeInTheDocument();
+});

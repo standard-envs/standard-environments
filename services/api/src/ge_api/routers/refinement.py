@@ -1758,7 +1758,7 @@ class EvalDecision(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["accept", "take", "drop"]
+    action: Literal["accept", "take", "drop", "setup"]
     repository: Text | None = None
     repository_id: GithubRepositoryId | None = None
 
@@ -1766,7 +1766,7 @@ class EvalDecision(BaseModel):
 @router.post(
     "/evals/{eval_id}/tasks/{task}/decision",
     response_model=dict[str, Any],
-    summary="Accept, take or drop one task of the caller's eval",
+    summary="Accept, take, drop or open a setup PR for one task of the caller's eval",
     responses={**_REFUSED, **_NO_EVAL},
 )
 async def decide_refinement_eval_task(

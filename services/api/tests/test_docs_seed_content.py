@@ -2430,3 +2430,26 @@ def test_docs_public_manifest_opts_in_the_thirty_non_admin_guides():
     for entry in public_entries:
         assert entry["title"].strip()
         assert entry["description"].strip()
+
+
+def test_tasks_evals_guides_cover_unscored_setup_pull_request_decisions():
+    """Evaluations guide describes setup draft buttons, unscored warning and states."""
+    decide = _inline(_block("tasks", "tasks-evals-decide-p")["content"])
+    decided = _inline(_block("tasks", "tasks-evals-decided-p")["content"])
+    for phrase in (
+        "Push setup PR",
+        "Retry setup PR",
+        "Open setup pull request",
+        "unscored setup pull request",
+        "not a passing eval",
+    ):
+        assert phrase in decide
+    for phrase in (
+        "Opening the setup pull request…",
+        "Setup PR (unscored)",
+        "Setup pull request",
+        "different commits",
+        "files are no longer kept",
+        "same repository and ID",
+    ):
+        assert phrase in decided

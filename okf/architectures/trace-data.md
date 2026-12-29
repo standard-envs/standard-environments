@@ -857,20 +857,23 @@ read; `round` renders as plain text because eval records carry no `workflow_id`,
 with both `previous` and `retry_of` links to `#task-<previous>` on the earlier eval.
 STA-1397 adds `GET /refinement/evals/{id}/reasons`, `.../tasks/{task}/files` (with `?path=` for
 one file's text) and `.../target`, the repository a task would go to and whether it is public.
-`POST /refinement/evals/{id}/tasks/{task}/decision` accepts, takes or drops
-a task, for a signed-in browser alone, and then queues the person's `refinement_evals` notice.
+`POST /refinement/evals/{id}/tasks/{task}/decision` accepts, takes, drops or opens an
+unscored setup pull request (`action: "setup"`, STA-1879) for a task, for a signed-in
+browser alone, and then queues the person's `refinement_evals` notice.
 Alongside the action, it forwards `repository` and a positive integer `repository_id`
-when supplied. For Accept and Take (STA-1659), the browser shows the name, visibility
-and GitHub ID returned for the source lane or, for a master, the workflow. It sends
-the displayed name and ID together. Each confirmation needs a fresh read. A later
+when supplied. For Accept, Take (STA-1659) and Setup PR (STA-1879), the browser shows the
+name, visibility and GitHub ID returned for the source lane or, for a master, the workflow.
+It sends the displayed name and ID together. Each confirmation needs a fresh read. A later
 success leaves the displayed target in place. A failed read, empty name or missing
 or invalid ID (anything except a positive safe integer) leaves Retry and Back.
+`refinement-client.ts` exposes the `setup` button only on `setup_draft` tasks.
 Drop skips the lookup and sends the action alone.
-On the eval page, only a completed Accept (state `made`) can show its direct
-`pull_request` as current. The page labels other links Earlier pull request,
-with distinct `shared` links newest first, then any remaining direct link.
+On the eval page, only a completed Accept or Setup PR (state `made`) can show its direct
+`pull_request` as current (labeled `Pull request` for Accept and `Setup pull request` for
+Setup PR, with `Setup PR (unscored)` in `text-warn`). The page labels other links Earlier
+pull request, with distinct `shared` links newest first, then any remaining direct link.
 It accepts HTTPS URLs without embedded credentials through `safeHttpsUrl`.
-`accept` and `take` start a machine, so the app puts no time limit on the service's answer.
+`accept`, `take` and `setup` start a machine, so the app puts no time limit on the service's answer.
 
 `GET /refinement/eval-library` and `GET /refinement/eval-library/{task_id}` (STA-1871)
 forward the service's owner-only Eval library reads with a claim naming the caller as
