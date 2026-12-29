@@ -809,6 +809,18 @@ def build_parser() -> argparse.ArgumentParser:
         help="Concurrent metadata reads (default: 8).",
     )
 
+    public_scores = sub.add_parser(
+        "public-scores", help="List or extract public task scores from local artifacts."
+    ).add_subparsers(dest="public_scores_command", required=True)
+    public_scores.add_parser("sources", help="List the registered general sources.")
+    public_extract = public_scores.add_parser(
+        "extract", help="Extract versioned JSONL for one registered benchmark."
+    )
+    public_extract.add_argument("benchmark", help="Canonical benchmark from sources.")
+    public_extract.add_argument("--input", type=Path, required=True)
+    public_extract.add_argument("--output", type=Path, required=True)
+    public_extract.add_argument("--report-json", type=Path)
+
     metadata_import = sub.add_parser(
         "task-metadata-import",
         help="Import generated task metadata documents from a JSONL file.",
@@ -4455,6 +4467,42 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failures else 0
 
 
+def _run_public_scores(args: argparse.Namespace) -> int:
+    """List verified source provenance or extract local task score snapshots."""
+    from duckdb import Error as DuckDBError
+
+    from ge_api.services.public_score_extract import extract_public_scores
+    from ge_api.services.public_score_registry import (
+        get_public_score_source,
+        list_public_score_sources,
+    )
+
+    if args.public_scores_command == "sources":
+        records = [
+            {
+                **asdict(spec.source()),
+                "adapter_id": spec.adapter_id,
+                "artifact_path_hint": spec.artifact_path_hint,
+                "notes": spec.notes,
+            }
+            for spec in list_public_score_sources()
+        ]
+        print(json.dumps(records, indent=2, sort_keys=True))
+        return 0
+    try:
+        report = extract_public_scores(
+            get_public_score_source(args.benchmark),
+            args.input,
+            args.output,
+            report_json=args.report_json,
+        )
+    except (OSError, ValueError, DuckDBError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(report, end="")
+    return 0
+
+
 async def _run_task_metadata_import(args: argparse.Namespace) -> int:
     """Import the JSONL at --input and print the report."""
     if args.concurrency <= 0:
@@ -5958,6 +6006,8 @@ async def _run_asked_passes() -> None:
 
 async def _main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "public-scores":
+        return _run_public_scores(args)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)-7s %(message)s",

@@ -9,6 +9,11 @@ resource: "services/api/src/ge_api/services/public_score_adapters.py"
 covers:
   - "services/api/src/ge_api/services/public_score_adapters.py"
   - "services/api/tests/test_public_score_adapters.py"
+  - "services/api/src/ge_api/services/public_score_registry.py"
+  - "services/api/src/ge_api/services/public_score_extract.py"
+  - "services/api/src/ge_api/cli.py"
+  - "services/api/src/ge_api/docs_seed/settings-admin.json"
+  - "services/api/tests/test_public_score_extraction.py"
 related:
   - "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
   - "okf/architectures/task-metadata-documents.md"
@@ -47,3 +52,27 @@ Native Harbor results use the agent execution timestamps. Mapped inputs
 use the supplied duration field and unit. Absent and zero observations
 leave runtime unknown when there are no positive measurements. Declared
 timeouts are separate from measured observations.
+
+## Source registry and local extraction
+
+The checked-in source registry contains general benchmarks. It requires an
+HTTPS URL with the exact commit in its path and rejects duplicate benchmark
+IDs. Source specs and the decoder share the adapter's option validation.
+
+Run `ge-ingest public-scores sources` to list the registered IDs, source URLs,
+revisions and artifact paths. Download the artifact from the pinned URL and
+pass its local path to `ge-ingest public-scores extract BENCHMARK --input PATH
+--output PATH`. Add `--report-json PATH` to save the coverage report printed
+by the command. Use separate paths for the input, JSONL and report. The command
+exits before the CLI starts its database-backed commands.
+
+The output contains one JSON object per scored task in task-name order. Each
+object has `schema_version: 1`, the source and score fields, and the measured
+runtime fields. The JSON coverage report has the same version and source
+provenance. Both outputs have stable key order and UTF-8 encoding. Extraction
+validates and renders the records before it replaces each destination file.
+
+HumanEvalFix supplies one native Harbor trial with measured agent execution.
+AppSci scores use the published valid-trial status and leave task runtime
+unknown. Robo-SWE uses the complete-cycle resolved outcomes and measured
+`trial_seconds`. The same model ID groups that model's effort profiles.

@@ -1,0 +1,6 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "codex/agent7"
+  at: "2026-12-29T09:09:00.953149Z"
+  kind: reread
+  status: pass
+  method: "Read P4B clauses against public_score_registry.py:22\u2013156, public_score_extract.py:16\u201386, public_score_adapters.py:585\u2013626 and CLI parser and dispatch at cli.py:812\u2013822, 4470\u20134502 and 6007\u20136010. Confirmed the three pinned registry entries against the general rows and source schemas. Read the related Admin settings guide blocks."
