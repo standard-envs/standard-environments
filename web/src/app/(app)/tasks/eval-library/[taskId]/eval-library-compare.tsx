@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { counted, Failure } from "@/components/workflow-refinement";
@@ -21,7 +21,6 @@ import {
   repoSourcesKeys,
   shouldRetryCommittedEval,
 } from "@/data/repo-sources-client";
-import { diffSequence } from "@/lib/text-diff";
 import { cn } from "@/lib/utils";
 
 import {
@@ -36,8 +35,6 @@ type FilesMode = "original" | "current" | "compare";
 
 const EVAL_FOLDER_PATTERN = /^evals\/[^/\0\\]+$/;
 const REPO_NAME_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
-// 2026-12-29 (PR #5119): Myers diffSequence allocated ~296 MiB / 1.26s on 4,000 rewritten lines.
-const MAX_DIFF_SPAN_LINES = 2_000;
 
 /** Classify whether an aligned file appears in both sides, only Git, or only original. */
 function comparePresence(
@@ -83,8 +80,6 @@ export function selectCommittedTarget(publications: readonly EvalLibraryPublicat
   candidates.sort((a, b) => {
     const acceptDiff = Number(b.pub.action === "accept") - Number(a.pub.action === "accept");
     if (acceptDiff !== 0) return acceptDiff;
-    const prDiff = Number(b.pub.pullRequest !== null) - Number(a.pub.pullRequest !== null);
-    if (prDiff !== 0) return prDiff;
     return receiptTime(b.pub.at) - receiptTime(a.pub.at);
   });
   return candidates[0]?.target ?? null;
@@ -358,7 +353,7 @@ function CommittedView({
   );
 }
 
-/** Side-by-side list and unified line diff comparing original build files with committed Git files. */
+/** Side-by-side list and file status summary comparing original build files with committed Git files. */
 function CompareFilesBrowser({
   userId,
   evalId,
@@ -453,7 +448,7 @@ function CompareFilesBrowser({
   );
 }
 
-/** Load original and committed versions of *entry* and render a unified line diff or status notice. */
+/** Load original and committed versions of *entry* and render presence, equality, or status notice. */
 function CompareFilePane({
   userId,
   evalId,
@@ -505,24 +500,8 @@ function CompareFilePane({
   const origTruncated = !origBinary && !origWithheld && (entry.original?.truncated === true || origQuery.data?.truncated === true);
   const gitTruncated = !gitBinary && !gitWithheld && gitQuery.data?.truncated === true;
 
-  const canDiffBoth =
-    entry.presence === "both" &&
-    gitConflict === null &&
-    !origQuery.isError &&
-    !gitQuery.isError &&
-    !loading &&
-    !origBinary &&
-    !gitBinary &&
-    !origWithheld &&
-    !gitWithheld &&
-    !origTruncated &&
-    !gitTruncated;
   const origText = origQuery.data?.text ?? "";
   const gitText = gitQuery.data?.text ?? "";
-  const bothDiff = useMemo(
-    () => (canDiffBoth ? boundedLineDiff(splitLines(origText), splitLines(gitText)) : null),
-    [canDiffBoth, origText, gitText],
-  );
 
   let body: React.ReactNode;
   let statusChip: React.ReactNode = <PresenceChip presence={entry.presence} />;
@@ -550,30 +529,21 @@ function CompareFilePane({
   } else if (loading) {
     body = <p role="status" className="p-4 text-muted">Loading file…</p>;
   } else if (origBinary || gitBinary) {
-    body = <p className="p-4 text-warn">Binary file — text diff unavailable.</p>;
+    body = <p className="p-4 text-warn">Binary file — text comparison unavailable.</p>;
   } else if (origWithheld || gitWithheld) {
-    body = <p className="p-4 text-warn">Withheld file text — text diff unavailable.</p>;
+    body = <p className="p-4 text-warn">Withheld file text — text comparison unavailable.</p>;
   } else if (origTruncated || gitTruncated) {
-    body = <p className="p-4 text-warn">Truncated at 256 KB — text diff unavailable.</p>;
+    body = <p className="p-4 text-warn">Truncated at 256 KB — text comparison unavailable.</p>;
   } else if (entry.presence === "added") {
-    const lines = splitLines(gitText);
-    body = <UnifiedDiffLines rows={lines.map((text) => ({ kind: "insert" as const, text }))} />;
+    body = <p className="p-4 text-muted">Added in Git. Switch to Current (Git) to inspect the full file.</p>;
   } else if (entry.presence === "removed") {
-    const lines = splitLines(origText);
-    body = <UnifiedDiffLines rows={lines.map((text) => ({ kind: "delete" as const, text }))} />;
-  } else if (bothDiff?.kind === "unchanged") {
+    body = <p className="p-4 text-muted">Only in original. Switch to Original to inspect the full file.</p>;
+  } else if (origText === gitText) {
     statusChip = <Chip tone="ok">Unchanged</Chip>;
     body = <p className="p-4 text-muted">Identical text (no differences).</p>;
-  } else if (bothDiff?.kind === "too_large") {
+  } else {
     statusChip = <Chip tone="accent">Modified</Chip>;
-    body = (
-      <p className="p-4 text-warn">
-        Files differ, but the changed section is too large for an inline line diff. Switch to Original or Current (Git) to inspect full files.
-      </p>
-    );
-  } else if (bothDiff?.kind === "diff") {
-    statusChip = <Chip tone="accent">Modified</Chip>;
-    body = <UnifiedDiffLines rows={bothDiff.rows} />;
+    body = <p className="p-4 text-muted">Files differ. Switch to Original or Current (Git) to inspect full files.</p>;
   }
 
   return (
@@ -583,75 +553,6 @@ function CompareFilePane({
         {statusChip}
       </div>
       {body}
-    </div>
-  );
-}
-
-type DiffRow = { readonly kind: "equal" | "delete" | "insert"; readonly text: string };
-type LineDiffResult =
-  | { readonly kind: "unchanged" }
-  | { readonly kind: "too_large" }
-  | { readonly kind: "diff"; readonly rows: readonly DiffRow[] };
-
-/** Trim shared prefix/suffix and bound Myers trace size so large rewrites never freeze the tab. */
-function boundedLineDiff(origLines: readonly string[], gitLines: readonly string[]): LineDiffResult {
-  let prefix = 0;
-  const maxPrefix = Math.min(origLines.length, gitLines.length);
-  while (prefix < maxPrefix && origLines[prefix] === gitLines[prefix]) prefix += 1;
-
-  let suffix = 0;
-  const maxSuffix = Math.min(origLines.length - prefix, gitLines.length - prefix);
-  while (
-    suffix < maxSuffix &&
-    origLines[origLines.length - 1 - suffix] === gitLines[gitLines.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-
-  const origMid = origLines.slice(prefix, origLines.length - suffix);
-  const gitMid = gitLines.slice(prefix, gitLines.length - suffix);
-  if (origMid.length === 0 && gitMid.length === 0) return { kind: "unchanged" };
-  if (origMid.length + gitMid.length > MAX_DIFF_SPAN_LINES) return { kind: "too_large" };
-
-  const rows: DiffRow[] = [];
-  for (let i = 0; i < prefix; i += 1) rows.push({ kind: "equal", text: origLines[i] });
-  for (const op of diffSequence(origMid, gitMid)) {
-    if (op.kind === "equal") rows.push({ kind: "equal", text: origMid[op.a] });
-    else if (op.kind === "delete") rows.push({ kind: "delete", text: origMid[op.a] });
-    else rows.push({ kind: "insert", text: gitMid[op.b] });
-  }
-  for (let i = origLines.length - suffix; i < origLines.length; i += 1) {
-    rows.push({ kind: "equal", text: origLines[i] });
-  }
-  return { kind: "diff", rows };
-}
-
-/** Return the prefix marker and color classes for one unified diff row. */
-function diffRowStyle(kind: DiffRow["kind"]): readonly [string, string] {
-  if (kind === "insert") return ["+", "bg-ok-dim text-ok"];
-  if (kind === "delete") return ["-", "bg-err-dim text-err"];
-  return [" ", "text-text"];
-}
-
-/** Split text into display lines while treating empty text as zero lines. */
-function splitLines(text: string): string[] {
-  return text === "" ? [] : text.split("\n");
-}
-
-/** Render unified diff lines inside a horizontally scrollable monospace block. */
-function UnifiedDiffLines({ rows }: { readonly rows: readonly DiffRow[] }) {
-  return (
-    <div className="max-h-[75vh] overflow-auto">
-      <pre className="m-0 py-2 font-mono text-[11.5px] leading-5">
-        {rows.map((row, at) => {
-          const [prefix, tone] = diffRowStyle(row.kind);
-          return (
-            <div key={at} className={cn("whitespace-pre px-4", tone)}>
-              {`${prefix} ${row.text}`}
-            </div>
-          );
-        })}
-      </pre>
     </div>
   );
 }

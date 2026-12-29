@@ -1,10 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import { ApiRequestError } from "./client";
 import {
   fetchCommittedEvalFile,
   fetchCommittedEvalTree,
   repoSourcesKeys,
+  shouldRetryCommittedEval,
   type CommittedEvalTarget,
 } from "./repo-sources-client";
 
@@ -117,4 +119,19 @@ it("throws ApiRequestError with server detail on 409 revision drift and rejects 
     files: [],
   });
   await expect(fetchCommittedEvalTree(TARGET_BY_ID)).rejects.toThrow();
+});
+
+it("retries committed-eval reads once only on transient 5xx/408/429 or network errors, never 4xx or ZodError", () => {
+  for (const status of [400, 401, 403, 404, 409, 422]) {
+    expect(shouldRetryCommittedEval(0, new ApiRequestError("client error", status))).toBe(false);
+  }
+  const zodErr = z.string().safeParse(123).error!;
+  expect(shouldRetryCommittedEval(0, zodErr)).toBe(false);
+
+  for (const status of [408, 429, 500, 502, 503]) {
+    expect(shouldRetryCommittedEval(0, new ApiRequestError("transient", status))).toBe(true);
+    expect(shouldRetryCommittedEval(1, new ApiRequestError("transient", status))).toBe(false);
+  }
+  expect(shouldRetryCommittedEval(0, new TypeError("Failed to fetch"))).toBe(true);
+  expect(shouldRetryCommittedEval(1, new TypeError("Failed to fetch"))).toBe(false);
 });

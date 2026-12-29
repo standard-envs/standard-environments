@@ -146,11 +146,13 @@ export interface CommittedEvalTarget {
   readonly repository: string | null;
 }
 
-const NON_RETRYABLE_EVAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 409, 422]);
-
-/** Retry committed-eval reads once on transient errors, never on terminal 4xx refusals or 409 drift. */
+/** Retry committed-eval reads once only on transient 5xx/408/429 or network errors. */
 export function shouldRetryCommittedEval(count: number, error: Error): boolean {
-  return !(error instanceof ApiRequestError && NON_RETRYABLE_EVAL_STATUSES.has(error.status)) && count < 1;
+  if (count >= 1 || error instanceof z.ZodError) return false;
+  if (error instanceof ApiRequestError) {
+    return error.status >= 500 || error.status === 408 || error.status === 429;
+  }
+  return true;
 }
 
 /** Query keys for owner-scoped committed eval reads under `/repo-sources/eval-tree`. */

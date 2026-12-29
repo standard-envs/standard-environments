@@ -11,7 +11,7 @@
   kind: reread
   status: pass
   method: "Compared the new STA-1899 EvalLibraryFilesSection sentences and sources/covers entries against eval-library-compare.tsx, eval-files.tsx, repo-sources-client.ts, and eval-library-compare.test.tsx. Other trace-data sections were not re-read in this pass."
-  details: "STA-1899 adds Original, Current (Git), and Compare views with task/ alignment, Myers diffs, non-diff guards, and 409 Reload current files."
+  details: "STA-1899 adds Original, Current (Git), and Compare views with task/ alignment, exact equality comparison, non-text guards, and 409 Reload current files."
 - note: "okf/architectures/repo-sources.md"
   by: "agent3/sta-1899-eval-library-compare-git"
   at: "2026-12-29T13:20:03.762316Z"

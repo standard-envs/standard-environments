@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -6,6 +7,7 @@ import * as identityStore from "@/lib/identity-store";
 import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 
 import { AT, evalRecord, taskRecord } from "../../evals/eval-records.test-support";
+import { selectCommittedTarget } from "./eval-library-compare";
 import { EvalLibraryTaskPageView } from "./eval-library-task-page";
 
 const TASK_UUID = "cd14d2fa-f954-5a59-9c54-2d8aba279e27";
@@ -173,9 +175,12 @@ function app(options: {
   return state;
 }
 
-/** Mount the library task detail page inside the live-events test wrapper. */
+/** Mount the library task detail page inside the live-events test wrapper with 0ms retry backoff. */
 function renderTask() {
-  const { Wrapper } = liveWrapper();
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, retryDelay: 0, gcTime: Infinity } },
+  });
+  const { Wrapper } = liveWrapper(client);
   return render(<EvalLibraryTaskPageView taskId={TASK_UUID} />, { wrapper: Wrapper });
 }
 
@@ -190,7 +195,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("switches between Original, Current (Git), and Compare views with Tests filter, Myers diff, and non-diff guards", async () => {
+it("switches between Original, Current (Git), and Compare views with Tests filter, exact equality, and non-text guards", async () => {
   const state = app();
   renderTask();
 
@@ -208,20 +213,25 @@ it("switches between Original, Current (Git), and Compare views with Tests filte
 
   await userEvent.click(within(files).getByRole("button", { name: "Compare" }));
   expect(await within(files).findByText("Modified")).toBeInTheDocument();
-  expect(within(files).getByText(/Old line/)).toBeInTheDocument();
-  expect(within(files).getByText(/New line/)).toBeInTheDocument();
+  expect(within(files).getByText("Files differ. Switch to Original or Current (Git) to inspect full files.")).toBeInTheDocument();
   expect(within(files).getAllByText("Added in Git")).toHaveLength(2);
   expect(within(files).getByText("Only in original")).toBeInTheDocument();
+
+  await userEvent.click(within(files).getByRole("button", { name: /README\.md/ }));
+  expect(await within(files).findByText("Added in Git. Switch to Current (Git) to inspect the full file.")).toBeInTheDocument();
+
+  await userEvent.click(within(files).getByRole("button", { name: /task\/removed\.txt/ }));
+  expect(await within(files).findByText("Only in original. Switch to Original to inspect the full file.")).toBeInTheDocument();
 
   await userEvent.click(within(files).getByRole("button", { name: /task\/tests\/test_outputs\.py/ }));
   expect(await within(files).findByText("Unchanged")).toBeInTheDocument();
   expect(within(files).getByText("Identical text (no differences).")).toBeInTheDocument();
 
   await userEvent.click(within(files).getByRole("button", { name: /task\/large\.txt/ }));
-  expect(await within(files).findByText("Truncated at 256 KB — text diff unavailable.")).toBeInTheDocument();
+  expect(await within(files).findByText("Truncated at 256 KB — text comparison unavailable.")).toBeInTheDocument();
 
   await userEvent.click(within(files).getByRole("button", { name: /task\/data\.bin/ }));
-  expect(await within(files).findByText("Binary file — text diff unavailable.")).toBeInTheDocument();
+  expect(await within(files).findByText("Binary file — text comparison unavailable.")).toBeInTheDocument();
 });
 
 it("handles 409 revision drift with Reload current files without mixing revisions", async () => {
@@ -394,26 +404,18 @@ it("retries failed committed-file reads on Reload current files when the revisio
   expect(await within(comparePane).findByText("Identical text (no differences).")).toBeInTheDocument();
 });
 
-it("computes diffs on large files with a small changed span and falls back cleanly on large rewrites", async () => {
+it("compares large multi-thousand-line files in O(N) without mounting diff rows", async () => {
   const user = userEvent.setup();
-  const sharedPrefix = Array.from({ length: 1_400 }, (_, i) => `same-${i}`);
-  const sharedSuffix = Array.from({ length: 1_400 }, (_, i) => `tail-${i}`);
-  const smallSpanOrig = [...sharedPrefix, "old-middle", ...sharedSuffix].join("\n");
-  const smallSpanGit = [...sharedPrefix, "new-middle", ...sharedSuffix].join("\n");
-  const bigRewriteOrig = Array.from({ length: 1_500 }, (_, i) => `orig-line-${i}`).join("\n");
-  const bigRewriteGit = Array.from({ length: 1_500 }, (_, i) => `git-line-${i}`).join("\n");
+  const bigOrig = Array.from({ length: 4_000 }, (_, i) => `orig-line-${i}`).join("\n");
+  const bigGit = Array.from({ length: 4_000 }, (_, i) => `git-line-${i}`).join("\n");
 
   app({
     origFiles: {
-      "instruction.md": { body: { binary: false, truncated: false, text: smallSpanOrig } },
-      "tests/test_outputs.py": { body: { binary: false, truncated: false, text: bigRewriteOrig } },
+      "instruction.md": { body: { binary: false, truncated: false, text: bigOrig } },
     },
     gitFiles: {
       [`${REV_1}:task/instruction.md`]: {
-        body: { path: "task/instruction.md", size: smallSpanGit.length, binary: false, truncated: false, text: smallSpanGit },
-      },
-      [`${REV_1}:task/tests/test_outputs.py`]: {
-        body: { path: "task/tests/test_outputs.py", size: bigRewriteGit.length, binary: false, truncated: false, text: bigRewriteGit },
+        body: { path: "task/instruction.md", size: bigGit.length, binary: false, truncated: false, text: bigGit },
       },
     },
   });
@@ -421,12 +423,63 @@ it("computes diffs on large files with a small changed span and falls back clean
 
   const files = await screen.findByRole("region", { name: "Task files" });
   await user.click(within(files).getByRole("button", { name: "Compare" }));
-  expect(await within(files).findByText("Modified")).toBeInTheDocument();
-  expect(within(files).getByText("- old-middle")).toBeInTheDocument();
-  expect(within(files).getByText("+ new-middle")).toBeInTheDocument();
+  const instrPane = within(files).getByRole("region", { name: "Compare task/instruction.md" });
+  expect(await within(instrPane).findByText("Modified")).toBeInTheDocument();
+  expect(within(instrPane).getByText("Files differ. Switch to Original or Current (Git) to inspect full files.")).toBeInTheDocument();
+  expect(instrPane.querySelectorAll("pre")).toHaveLength(0);
+});
 
-  await user.click(within(files).getByRole("button", { name: /task\/tests\/test_outputs\.py/ }));
-  const pane = within(files).getByRole("region", { name: "Compare task/tests/test_outputs.py" });
-  expect(await within(pane).findByText("Modified")).toBeInTheDocument();
-  expect(within(pane).getByText(/changed section is too large for an inline line diff/i)).toBeInTheDocument();
+it("ranks confirmed publication receipts strictly by accept first, then newest timestamp", () => {
+  const makePub = (over: Record<string, unknown>) => ({
+    repository: "example-org/notes",
+    repositoryId: 47,
+    branch: "eval/branch",
+    commit: "abc1234",
+    path: "evals/default",
+    pullRequest: null as string | null,
+    action: "take" as string | null,
+    at: "2026-12-24T10:00:00Z" as string | null,
+    unconfirmed: false,
+    ...over,
+  });
+
+  // 1. Confirmed accept beats newer confirmed setup PR.
+  expect(
+    selectCommittedTarget([
+      makePub({ action: "setup", pullRequest: "https://github.com/example-org/notes/pull/99", path: "evals/setup", at: "2026-12-28T10:00:00Z" }),
+      makePub({ action: "accept", pullRequest: "https://github.com/example-org/notes/pull/42", path: "evals/accepted", at: "2026-12-24T10:00:00Z" }),
+    ])?.path,
+  ).toBe("evals/accepted");
+
+  // 2. Newer confirmed take (no PR) outranks older confirmed setup PR.
+  expect(
+    selectCommittedTarget([
+      makePub({ action: "setup", pullRequest: "https://github.com/example-org/notes/pull/10", path: "evals/old", at: "2026-12-24T10:00:00Z" }),
+      makePub({ action: "take", pullRequest: null, path: "evals/new", at: "2026-12-28T10:00:00Z" }),
+    ])?.path,
+  ).toBe("evals/new");
+
+  // 3. Two confirmed accept receipts pick the newest timestamp.
+  expect(
+    selectCommittedTarget([
+      makePub({ action: "accept", path: "evals/older-accept", at: "2026-12-24T10:00:00Z" }),
+      makePub({ action: "accept", path: "evals/newer-accept", at: "2026-12-29T10:00:00Z" }),
+    ])?.path,
+  ).toBe("evals/newer-accept");
+
+  // 4. Unconfirmed receipts and invalid evals/ paths are ignored.
+  expect(
+    selectCommittedTarget([
+      makePub({ action: "accept", path: "evals/unconfirmed", unconfirmed: true }),
+      makePub({ action: "accept", path: "evals/../escape" }),
+      makePub({ action: "accept", path: "other/folder" }),
+    ]),
+  ).toBeNull();
+
+  // 5. Legacy receipt without repositoryId falls back to repository name.
+  expect(
+    selectCommittedTarget([
+      makePub({ action: "accept", repositoryId: null, repository: "example-org/legacy", path: "evals/legacy" }),
+    ]),
+  ).toEqual({ path: "evals/legacy", repositoryId: null, repository: "example-org/legacy" });
 });
