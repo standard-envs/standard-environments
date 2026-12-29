@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import Decimal
 from enum import StrEnum
 from math import isfinite
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from statistics import mean
 from types import MappingProxyType
 from urllib.parse import urlsplit
@@ -245,6 +245,7 @@ class PublicScoreFieldMap:
     eligibility_col: str | None = None
     eligible_values: frozenset[str] = frozenset()
     task_id_prefix: str | None = None
+    file_glob: str | None = None
 
     def __post_init__(self) -> None:
         """Pair the optional runtime and eligibility settings."""
@@ -259,6 +260,19 @@ class PublicScoreFieldMap:
                 _label(optional_col, "optional column")
         if self.task_id_prefix is not None:
             _label(self.task_id_prefix, "task_id_prefix")
+        if self.file_glob is not None:
+            pattern = _label(self.file_glob, "file_glob")
+            posix = PurePosixPath(pattern)
+            if (
+                posix.is_absolute()
+                or Path(pattern).is_absolute()
+                or bool(Path(pattern).anchor)
+                or ".." in posix.parts
+                or "\\" in pattern
+            ):
+                raise ValueError(
+                    "file_glob must be a relative POSIX pattern without '..'"
+                )
         if self.runtime_unit is not None:
             object.__setattr__(self, "runtime_unit", RuntimeUnit(self.runtime_unit))
 
@@ -362,35 +376,57 @@ def _file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
         raise ValueError(f"unsupported leaderboard input format: {suffix!r}")
 
 
+def _resolve_mapped_paths(path: Path, mapping: PublicScoreFieldMap) -> list[Path]:
+    """Resolve a local file or matching regular files inside a directory."""
+    if not path.is_dir():
+        return [path]
+    if mapping.file_glob is None:
+        raise ValueError("directory input requires file_glob")
+    root = path.resolve()
+    files: list[Path] = []
+    for candidate in sorted(
+        path.glob(mapping.file_glob),
+        key=lambda item: item.relative_to(path).as_posix(),
+    ):
+        if not candidate.resolve().is_relative_to(root):
+            raise ValueError(f"input file escapes directory: {candidate.name}")
+        if candidate.is_file():
+            files.append(candidate)
+    if not files:
+        raise ValueError(f"no input files match {mapping.file_glob!r}")
+    return files
+
+
 def _mapped_rows(
     path: Path, mapping: PublicScoreFieldMap
 ) -> Iterator[_ScoreRow | None]:
     """Extract fields from a mapped source and mark ineligible observations."""
-    for row in _file_rows(path, mapping.records_key):
-        if mapping.eligibility_col is not None:
-            eligibility = _value(row, mapping.eligibility_col)
+    for file_path in _resolve_mapped_paths(path, mapping):
+        for row in _file_rows(file_path, mapping.records_key):
+            if mapping.eligibility_col is not None:
+                eligibility = _value(row, mapping.eligibility_col)
+                if (
+                    not isinstance(eligibility, str)
+                    or eligibility not in mapping.eligible_values
+                ):
+                    yield None
+                    continue
+            task_id = _value(row, mapping.task_id_col)
             if (
-                not isinstance(eligibility, str)
-                or eligibility not in mapping.eligible_values
+                mapping.task_id_prefix is not None
+                and isinstance(task_id, str)
+                and task_id.strip()
+                and "\0" not in task_id
             ):
-                yield None
-                continue
-        task_id = _value(row, mapping.task_id_col)
-        if (
-            mapping.task_id_prefix is not None
-            and isinstance(task_id, str)
-            and task_id.strip()
-            and "\0" not in task_id
-        ):
-            task_id = f"{mapping.task_id_prefix}{task_id}"
-        yield _ScoreRow(
-            task_id,
-            _value(row, mapping.model_col),
-            _value(row, mapping.score_col),
-            _value(row, mapping.runtime_col)
-            if mapping.runtime_col is not None
-            else None,
-        )
+                task_id = f"{mapping.task_id_prefix}{task_id}"
+            yield _ScoreRow(
+                task_id,
+                _value(row, mapping.model_col),
+                _value(row, mapping.score_col),
+                _value(row, mapping.runtime_col)
+                if mapping.runtime_col is not None
+                else None,
+            )
 
 
 _HARBOR_TIMING_FIELD = "agent_execution"

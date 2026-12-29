@@ -88,8 +88,10 @@ def test_source_list_provides_pinned_inputs(capsys: pytest.CaptureFixture[str]) 
         "cad-silent-failure-bench": "c95d9ebedd5a3ce0c36513cb41768cdc63ef1369",
         "distdebug-bench": "7f33ae27797ceb40e0017c71afd32ee7af702e85",
         "humanevalfix": "9e2aebde419579e58d7183136184b0071faac3a3",
+        "longtail-swe": "dfd6075c56b7841b9c254cc70a57e39c1df0076c",
         "otel-bench": "e2c2b1e7e8e8652db00577155494d7404852a625",
         "robo-swe": "bbc22b944fa353cdd5016d044b23b63d2af6329b",
+        "robocode": "7dec3d08af944eed88f8529d030a5e531a21f5b2",
         "webarena-pro": "fe1c9f27ca6bd5e44dda6c74593a04df0fbf43e0",
     }
     assert [record["benchmark"] for record in records] == list(expected)
@@ -100,6 +102,57 @@ def test_source_list_provides_pinned_inputs(capsys: pytest.CaptureFixture[str]) 
             f"/{revision}/{record['artifact_path_hint']}"
         )
         assert record["adapter_id"] in PUBLIC_SCORE_ADAPTERS
+
+
+def test_cli_extracts_multi_file_directory(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Extract a multi-file parquet directory source through the operator CLI."""
+    import duckdb
+
+    input_dir = tmp_path / "runs"
+    input_dir.mkdir()
+    with duckdb.connect(":memory:") as con:
+        con.execute(
+            """
+            CREATE TABLE a (
+                method_id VARCHAR, environment VARCHAR,
+                solve_rate DOUBLE, gen_wall_time_s DOUBLE
+            );
+            INSERT INTO a VALUES ('astra', 'dynpusht2d', 0.8, 100.0);
+            CREATE TABLE b (
+                method_id VARCHAR, environment VARCHAR,
+                solve_rate DOUBLE, gen_wall_time_s DOUBLE
+            );
+            INSERT INTO b VALUES ('opus55', 'dynpusht2d', 1.0, 300.0);
+            """
+        )
+        con.execute(f"COPY a TO '{input_dir / 'astra.parquet'}' (FORMAT PARQUET)")
+        con.execute(f"COPY b TO '{input_dir / 'opus55.parquet'}' (FORMAT PARQUET)")
+    output = tmp_path / "scores.jsonl"
+    report = tmp_path / "report.json"
+    status = cli.main(
+        [
+            "public-scores",
+            "extract",
+            "robocode",
+            "--input",
+            str(input_dir),
+            "--output",
+            str(output),
+            "--report-json",
+            str(report),
+        ]
+    )
+    assert status == 0
+    (record,) = [json.loads(line) for line in output.read_text().splitlines()]
+    assert record["benchmark"] == "robocode"
+    assert record["task_name"] == "dynpusht2d"
+    assert record["per_model_scores"] == {"astra": 0.8, "opus55": 1.0}
+    assert record["typical_runtime_sec"] == 200.0
+    assert record["runtime_field_name"] == "gen_wall_time_s"
+    assert record["runtime_unit"] == "seconds"
+    assert json.loads(capsys.readouterr().out) == json.loads(report.read_text())
 
 
 def test_registry_rejects_duplicate_benchmark_and_mismatched_commit() -> None:

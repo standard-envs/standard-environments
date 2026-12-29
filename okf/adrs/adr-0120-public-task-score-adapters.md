@@ -38,6 +38,7 @@ retrieval, canonical task matching and storage.
 The `hf_github_per_task` adapter takes field mappings for JSON, JSONL, CSV,
 TSV and Parquet. A mapping can select a JSON array, include rows with named
 eligibility values, prepend a literal `task_id_prefix` to valid string task IDs,
+match files inside a directory with a relative POSIX `file_glob`,
 and identify a measured duration column and unit.
 `harbor_parity` also reads Harbor trial results and job directories. It uses
 explicit model and task mappings for legacy job reward buckets because trial
@@ -118,6 +119,46 @@ artifacts:
 (`b1-blender-b000-L1`, ...), program-channel rows lack `seconds` while GUI
 rows are deferred, and single-column `eligibility_col` cannot jointly filter
 `channel` and `condition`.
+
+### Multi-file general sources
+
+When `--input` is a directory, `hf_github_per_task` requires a relative POSIX
+`file_glob` (rejecting blank, NUL, absolute, backslash, or `..` patterns), reads
+matching regular files in sorted relative POSIX path order, rejects matched
+symlinks resolving outside the directory (including broken symlinks), and fails
+if no regular files match. Single-file `--input` paths read the file directly.
+
+Two verified multi-file general Parquet sources are registered:
+
+- `longtail-swe` reads `data/*.parquet` (11 files, 6,666 rows, 202/202 exact
+  `instance_id` match to the `hard` split) using `agent_config_id` (avoiding
+  split spellings in `model`) and `resolved` as `pass_rate` with no runtime
+  column (`usage.wall_time_seconds` is nested inside the JSON string
+  `trajectory`). The artifact stores saved `longtail-swe-202-v1` evaluations
+  rather than the website's v1.2 regrades; 192/6,666 rows (8 tasks across 8
+  models, 3 runs each) have `initial_statement_matches_release = false`, and
+  `swelike__gpt-6.1-sol-high` has 4 null `resolved` rows.
+- `robocode` reads `data/runs/*.parquet`, filtering `method_id` to the 4 strict
+  black-box AgenticGenPlan runs (`astra`, `opus5`, `opus55`, `sol`) and
+  excluding white-box `*-source`, `llmgenplan`, and `planner` (empty `model`).
+  It uses `method_id` as the model key, `solve_rate` as `normalized_0_1`, and
+  `gen_wall_time_s` in seconds (550/560 positive, 10 null). It keeps raw
+  `environment` as the task key; downstream canonical matching appends
+  `_generalized` to the 22 variable-object-count environments (leaving
+  `balancebeam3d`, `basemotion3d`, `dynpusht2d`, `pushpullhook2d`,
+  `rearrange3d`, and `sweepintodrawer3d` unchanged).
+
+Three multi-file general candidates are skipped to avoid bespoke decoders:
+
+- `multiverse` (`submissions/v1.1.0/*.json`): `tasks` is a nested dict keyed
+  by task ID with the model ID only at top-level `entry.id`.
+- `dolphinbench` (`results/<harness>/<model>/<memory>/<persona>/tests.json`):
+  harness, model, memory, and persona appear only in directory path segments,
+  and `tests[].id` omits the persona prefix.
+- `beyond-plain-mcp` (`traces/confirmatory/test_*_core.jsonl`,
+  `ext2_*_s345.jsonl`): raw `task_id` matches 0/238 canonical IDs and collides
+  across `world_seed` 0–5; matching requires composite task
+  (`test-s{world_seed}-{task_id}`) and model (`{sut}/{config}`) keys.
 
 ## Snapshot identity and search metrics
 
