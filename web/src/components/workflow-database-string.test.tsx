@@ -231,6 +231,19 @@ describe("DatabaseForm connection string", () => {
     });
   });
 
+  it("keeps a typed password when the login holds an encoded @", async () => {
+    const user = userEvent.setup();
+    const saves = mount();
+    await user.click(screen.getByRole("button", { name: "Enter fields separately" }));
+    fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "db.example.com" } });
+    fireEvent.change(screen.getByLabelText("Database name"), { target: { value: "lanes" } });
+    fireEvent.change(screen.getByLabelText("Login"), { target: { value: "reader@box" } });
+    fireEvent.change(screen.getByLabelText("Password"), { target: { value: "kept" } });
+    await user.click(screen.getByRole("button", { name: "Use a connection string" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(saves.at(-1)?.body).toMatchObject({ login: "reader@box", password: "kept" });
+  });
+
   it("lets a public URI replace a Tailscale one without picking a key", async () => {
     const user = userEvent.setup();
     const saves = mount();

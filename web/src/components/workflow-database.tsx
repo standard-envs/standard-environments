@@ -22,6 +22,7 @@ import { keyRefusal, useObserveQueryRefusals } from "@/lib/zero-revocation-gate"
 import {
   connectionStringFrom,
   parsePostgresConnectionString,
+  withFieldPassword,
   withoutPassword,
 } from "@/components/postgres-connection-string";
 
@@ -295,11 +296,10 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
       ca_certificate: !tailscale && certificate.trim() ? certificate : null,
     };
     if (asString) {
-      // A password the fields hold stands in for one the string omits.
+      // A password the fields hold stands in for one the string omits, joined at the
+      // "@" that ends the authority rather than the first one in the string.
       const parsed = parsePostgresConnectionString(
-        !password || /:[^:@/]*@/.test(connectionString)
-          ? connectionString
-          : connectionString.replace("@", `:${encodeURIComponent(password)}@`),
+        withFieldPassword(connectionStringNow.current || connectionString, password),
       );
       if ("error" in parsed) {
         setStringError(parsed.error);

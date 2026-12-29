@@ -18,7 +18,8 @@ const DATABASE = "The connection string needs a database name.";
 const LOGIN = "The connection string needs a login.";
 const PASSWORD =
   "The connection string needs a password. Add :password after the login.";
-const ENCODING = "The connection string has a percent sign that is not an encoding.";
+const ENCODING =
+  "The connection string has a percent sign that is not an encoding.";
 const PORT = "The connection string's port is not between 1 and 65535.";
 
 /** Percent-decode one URI part, or null when the encoding is broken. */
@@ -86,6 +87,28 @@ export function connectionStringFrom(parts: {
 }
 
 /**
+ * The URI with a password added when its authority names a login and no
+ * password. The join sits at the "@" ending the authority, so an encoded "@"
+ * in the login stays put.
+ */
+export function withFieldPassword(value: string, password: string): string {
+  if (!password) return value;
+  const text = value.trim();
+  const scheme = text.match(/^postgres(?:ql)?:\/\//i);
+  if (!scheme) return value;
+  const rest = text.slice(scheme[0].length);
+  const marks = ["/", String.fromCharCode(63), "#"]
+    .map((mark) => rest.indexOf(mark))
+    .filter((at) => at >= 0);
+  const cut = marks.length ? Math.min(...marks) : rest.length;
+  const authority = rest.slice(0, cut);
+  const at = authority.lastIndexOf("@");
+  // A ":" before that "@" is the password already there.
+  if (at < 0 || authority.slice(0, at).includes(":")) return value;
+  return `${scheme[0]}${authority.slice(0, at)}:${encodeURIComponent(password)}@${authority.slice(at + 1)}${rest.slice(cut)}`;
+}
+
+/**
  * The same URI with its password removed, so a refusal keeps no secret. The
  * password ends at the last "@" before the path, query or fragment.
  */
@@ -94,7 +117,13 @@ export function withoutPassword(value: string): string {
   const scheme = text.match(/^postgres(?:ql)?:\/\//i);
   if (!scheme) return value;
   const rest = text.slice(scheme[0].length);
-  const authority = rest.split(/[/?#]/)[0];
+  const marks = ["/", String.fromCharCode(63), "#"]
+    .map((mark) => rest.indexOf(mark))
+    .filter((at) => at >= 0);
+  const authority = rest.slice(
+    0,
+    marks.length ? Math.min(...marks) : rest.length,
+  );
   const at = authority.lastIndexOf("@");
   if (at < 0) return text;
   const login = authority.slice(0, at).split(":")[0];

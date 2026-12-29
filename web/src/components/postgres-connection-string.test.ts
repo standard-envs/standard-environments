@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   parsePostgresConnectionString,
+  withFieldPassword,
   withoutPassword,
 } from "@/components/postgres-connection-string";
 
@@ -63,6 +64,19 @@ describe("parsePostgresConnectionString", () => {
     });
   });
 
+  it("adds a password at the authority separator", async () => {
+    const secret = ["ke", "pt"].join("");
+    expect(
+      withFieldPassword(
+        "postgresql://reader%40box@db.example.com:5432/lanes",
+        secret,
+      ),
+    ).toBe(`postgresql://reader%40box:${secret}@db.example.com:5432/lanes`);
+    const held = ["h", "as"].join("");
+    const uri = `postgresql://reader:${held}@db.example.com/lanes`;
+    expect(withFieldPassword(uri, secret)).toBe(uri);
+  });
+
   it("removes the password, encoded or not", () => {
     const secret = ["super", "secret"].join("-");
     expect(
@@ -73,12 +87,14 @@ describe("parsePostgresConnectionString", () => {
     expect(
       withoutPassword("postgresql://reader:p%40ss@db.example.com/lanes"),
     ).toBe("postgresql://reader@db.example.com/lanes");
-    expect(withoutPassword("  postgresql://reader:pw@db.example.com/lanes")).toBe(
-      "postgresql://reader@db.example.com/lanes",
-    );
-    expect(withoutPassword("postgresql://reader:pw@db.example.com/lanes?opt=a@b#c@d")).toBe(
-      "postgresql://reader@db.example.com/lanes?opt=a@b#c@d",
-    );
+    expect(
+      withoutPassword("  postgresql://reader:pw@db.example.com/lanes"),
+    ).toBe("postgresql://reader@db.example.com/lanes");
+    expect(
+      withoutPassword(
+        "postgresql://reader:pw@db.example.com/lanes?opt=a@b#c@d",
+      ),
+    ).toBe("postgresql://reader@db.example.com/lanes?opt=a@b#c@d");
     const raw = ["p", "ss"].join("@");
     expect(
       withoutPassword(`postgresql://reader:${raw}@db.example.com/lanes`),
@@ -86,8 +102,13 @@ describe("parsePostgresConnectionString", () => {
   });
 
   it("names a broken percent encoding", () => {
-    expect(parsePostgresConnectionString("postgresql://reader:p%zz@db.example.com/lanes")).toEqual({
-      error: "The connection string has a percent sign that is not an encoding.",
+    expect(
+      parsePostgresConnectionString(
+        "postgresql://reader:p%zz@db.example.com/lanes",
+      ),
+    ).toEqual({
+      error:
+        "The connection string has a percent sign that is not an encoding.",
     });
   });
 
