@@ -23,7 +23,7 @@ const KEY = {
 
 const SAVED: SavedDatabase = {
   lane: "",
-  host: "davids-macbook-pro-2.tail4e125c.ts.net",
+  host: "box.tail123.ts.net",
   port: 5432,
   database: "lanes",
   login: "lanes_reader",
@@ -75,7 +75,7 @@ describe("DatabaseForm connection string", () => {
     fireEvent.change(screen.getByLabelText("Connection string"), {
       target: {
         value:
-          "postgresql://lanes_reader@davids-macbook-pro-2.tail4e125c.ts.net:5432/lanes",
+          "postgresql://lanes_reader@box.tail123.ts.net:5432/lanes",
       },
     });
     await user.click(screen.getByRole("button", { name: "Save" }));
@@ -90,7 +90,7 @@ describe("DatabaseForm connection string", () => {
     // The first click saved nothing: the key was not chosen yet, so the browser
     // stopped the form. This click is the one that sends.
     expect(saves.at(-1)?.body).toMatchObject({
-      host: "davids-macbook-pro-2.tail4e125c.ts.net",
+      host: "box.tail123.ts.net",
       port: 5432,
       database: "lanes",
       login: "lanes_reader",

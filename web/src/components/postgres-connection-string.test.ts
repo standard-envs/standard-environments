@@ -9,10 +9,10 @@ describe("parsePostgresConnectionString", () => {
   it("accepts a Tailscale URI with no password", () => {
     expect(
       parsePostgresConnectionString(
-        "postgresql://lanes_reader@davids-macbook-pro-2.tail4e125c.ts.net:5432/lanes",
+        "postgresql://lanes_reader@box.tail123.ts.net:5432/lanes",
       ),
     ).toEqual({
-      host: "davids-macbook-pro-2.tail4e125c.ts.net",
+      host: "box.tail123.ts.net",
       port: 5432,
       database: "lanes",
       login: "lanes_reader",

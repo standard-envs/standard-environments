@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-1854-db-connection-string"
+  at: "2026-12-29T05:11:14.517848Z"
+  kind: reread
+  status: pass
+  method: "read the Databases sentence at line 104 against credentials.json Databases section and workflow-database.tsx DatabaseForm; the rest of the note was not re-read"
+  details: "Databases section now describes the single postgresql connection string, the .ts.net password rule and Enter fields separately"
