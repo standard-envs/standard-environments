@@ -484,4 +484,24 @@ describe("renderAfterTable extension slot", /** Verify optional sibling renderin
       view.unmount();
     }
   });
+
+  it("avoids React sibling key collisions when a block ID uses the after- prefix", /** Confirm table and extension stay keyed by the raw table ID. */ () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(/** Capture React duplicate-key warnings. */ () => {});
+    const { container } = render(
+      <DocsBlocks
+        blocks={[
+          { id: "foo", type: "table", content: tableContent },
+          { id: "after-foo", type: "paragraph", content: [{ type: "text", text: "Later block" }] },
+        ]}
+        renderAfterTable={/** Render a marker node beneath table foo. */ (blockId: string) => <div data-testid={`ext-${blockId}`}>{blockId}</div>}
+      />,
+    );
+    const keyErrors = errorSpy.mock.calls.filter(/** Detect React duplicate sibling key errors. */ (args) => args.some((arg) => String(arg).includes("same key")));
+    expect(keyErrors).toEqual([]);
+    const tableBlock = container.querySelector<HTMLElement>('[data-doc-block-id="foo"]')!;
+    const ext = screen.getByTestId("ext-foo");
+    const later = container.querySelector<HTMLElement>('[data-doc-block-id="after-foo"]')!;
+    expect(tableBlock.nextElementSibling).toBe(ext);
+    expect(ext.nextElementSibling).toBe(later);
+  });
 });

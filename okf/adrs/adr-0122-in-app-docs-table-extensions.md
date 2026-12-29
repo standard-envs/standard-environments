@@ -42,10 +42,12 @@ and free of commercial or deployment-specific logic
    module at web assembly time.
 2. **Optional top-level callback on `DocsBlocks`.** `DocsBlocks` accepts an
    optional `renderAfterTable?: (blockId: string) => ReactNode` callback and
-   renders any non-nullish, non-false output as a sibling immediately after each
-   top-level `table` block whose `content` is a non-array table object. It does
-   not pass the callback to nested child blocks, and preserves the table's block
-   ID, stored content, sibling order, and discussion control.
+   wraps each top-level `table` block (whose `content` is a non-array table
+   object) in a `Fragment` keyed by `block.id`, rendering any non-nullish,
+   non-false output immediately after the table wrapper. It avoids synthetic
+   sibling keys, does not pass the callback to nested child blocks, and
+   preserves the table's block ID, stored content, sibling order, and discussion
+   control.
 3. **Signed-in reader opt-in only.** Only the signed-in published `DocsReader`
    (`web/src/components/docs/docs-reader.tsx`) supplies `renderAfterTable`,
    passing the active page's `slug` and each table's `blockId`. Public SSR

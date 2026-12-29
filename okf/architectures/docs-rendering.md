@@ -79,9 +79,10 @@ and a numbered run with any nested children is drawn as steps. None of these nee
 stored block type.
 
 `DocsBlocks` accepts an optional `renderAfterTable?: (blockId: string) => ReactNode` callback for
-top-level `table` blocks with non-array table content. Non-nullish, non-false output renders in a
-keyed fragment immediately after the table wrapper, preserving block IDs, order, and discussion
-controls, and is not forwarded into nested child blocks. Only the signed-in published `DocsReader`
+top-level `table` blocks with non-array table content. Each such table renders inside a `Fragment`
+keyed by its `block.id` with non-nullish, non-false output immediately after the table wrapper,
+preserving block IDs, order, and discussion controls without synthetic sibling keys, and is not
+forwarded into nested child blocks. Only the signed-in published `DocsReader`
 supplies this callback, rendering `DocsTableExtension` (`web/src/components/docs/docs-table-extension.tsx`)
 with `{ slug, blockId }`. The default `DocsTableExtension` returns `null` with no imports or requests
 ([ADR-0122](../adrs/adr-0122-in-app-docs-table-extensions.md)); public SSR, preview, history, and
