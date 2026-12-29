@@ -95,7 +95,8 @@ def _snapshot_checks() -> tuple[sa.CheckConstraint, ...]:
             "AND runtime_field_name IS NOT NULL "
             "AND runtime_field_name ~ '[^[:space:]]' "
             "AND runtime_unit IS NOT NULL "
-            "AND runtime_unit IN ('milliseconds', 'seconds', 'minutes', 'hours'))",
+            "AND runtime_unit IN ('nanoseconds', 'milliseconds', 'seconds', "
+            "'minutes', 'hours'))",
             name="runtime",
         ),
     )

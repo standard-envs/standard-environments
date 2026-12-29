@@ -78,6 +78,25 @@ def test_tabular_scores_weight_models_equally(tmp_path: Path) -> None:
     assert result.summary.runtime_task_count == 1
 
 
+def test_nanosecond_measurements_keep_fractional_seconds(tmp_path: Path) -> None:
+    """Exclude zero measurements and reject negative durations."""
+    assert "nanoseconds" in set(RuntimeUnit)
+    mapping = replace(
+        _MAPPING, runtime_col="elapsed", runtime_unit=RuntimeUnit.NANOSECONDS
+    )
+    adapter = resolve_public_score_adapter("hf_github_per_task")
+    path = tmp_path / "scores.csv"
+    header = "task,model,score,elapsed\n"
+    path.write_text(header + "one,m,1,0\none,m,0,125000000\n", encoding="utf-8")
+    (record,) = adapter(path, _SOURCE, mapping=mapping).records
+    assert record.typical_runtime_sec == 0.125
+    assert record.runtime_unit == RuntimeUnit.NANOSECONDS
+
+    path.write_text(header + "one,m,1,-1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="positive, finite seconds"):
+        adapter(path, _SOURCE, mapping=mapping)
+
+
 @pytest.mark.parametrize(
     ("filename", "content", "records_key"),
     [

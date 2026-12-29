@@ -31,6 +31,7 @@ class ScoreUnit(StrEnum):
 class RuntimeUnit(StrEnum):
     """Identify the unit in which the source measures runtime."""
 
+    NANOSECONDS = "nanoseconds"
     MILLISECONDS = "milliseconds"
     SECONDS = "seconds"
     MINUTES = "minutes"
@@ -38,6 +39,7 @@ class RuntimeUnit(StrEnum):
 
 
 _SECONDS_PER_UNIT = {
+    RuntimeUnit.NANOSECONDS: 1e-9,
     RuntimeUnit.MILLISECONDS: 0.001,
     RuntimeUnit.SECONDS: 1.0,
     RuntimeUnit.MINUTES: 60.0,

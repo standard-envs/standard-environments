@@ -21,12 +21,14 @@ from ge_api.testing import API_ROOT
 
 _SNAPSHOTS = ("task_public_score_snapshots", "benchmark_public_score_snapshots")
 _METRICS = ("task_search_metrics", "benchmark_search_metrics")
+_NANOSECONDS = "20261229_public_score_nanoseconds.py"
 
 
-def _ddl(direction: str = "upgrade") -> str:
+def _ddl(
+    direction: str = "upgrade", filename: str = "20261229_public_score_storage.py"
+) -> str:
     """Run the migration against the PostgreSQL offline executor."""
     folder = API_ROOT / "migrations/versions"
-    filename = "20261229_public_score_storage.py"
     assert (folder / filename).is_file(), "missing public score migration"
     migration = load_python_file(str(folder), filename)
     output = StringIO()
@@ -50,6 +52,31 @@ def _domain(body: str, column: str) -> set[str]:
     match = re.search(rf"\b{column} IN \(([^)]+)\)", body)
     assert match, column
     return set(re.findall(r"'([^']+)'", match[1]))
+
+
+def _runtime_check(ddl: str, table: str) -> str:
+    """Find the replacement for this table's named runtime constraint."""
+    name = f"ck_{table}_runtime"
+    drop = f"ALTER TABLE {table} DROP CONSTRAINT {name};"
+    add = f"ALTER TABLE {table} ADD CONSTRAINT {name} "
+    assert drop in ddl and add in ddl
+    assert ddl.index(drop) < ddl.index(add)
+    return ddl.split(add)[1].split(";")[0]
+
+
+def test_runtime_downgrade_restores_the_original_snapshot_checks() -> None:
+    """Restore the original unit domain and runtime pairing on each table."""
+    initial = _ddl()
+    down = _ddl("downgrade", _NANOSECONDS)
+    for table in _SNAPSHOTS:
+        check = _runtime_check(down, table)
+        assert _domain(check, "runtime_unit") == {
+            "milliseconds",
+            "seconds",
+            "minutes",
+            "hours",
+        }
+        assert check in _table(initial, table)
 
 
 def test_scores_pin_the_imported_version_and_publication() -> None:
@@ -87,10 +114,12 @@ def test_snapshot_keys_keep_splits_and_source_revisions_distinct() -> None:
 def test_snapshot_evidence_matches_the_adapter_domains() -> None:
     """Catch unsupported score and duration units and incomplete observations."""
     ddl = _ddl()
+    upgrade = _ddl(filename=_NANOSECONDS)
     for name in _SNAPSHOTS:
         body = _table(ddl, name)
         assert _domain(body, "score_unit") == set(ScoreUnit)
-        assert _domain(body, "runtime_unit") == set(RuntimeUnit)
+        runtime = _runtime_check(upgrade, name)
+        assert _domain(runtime, "runtime_unit") == set(RuntimeUnit)
         assert "model_count >= 1" in body
         assert "per_model_scores JSONB NOT NULL" in body
         assert "weakest_score <= strongest_score" in body
@@ -102,9 +131,11 @@ def test_snapshot_evidence_matches_the_adapter_domains() -> None:
         ):
             assert f"{column} BETWEEN 0 AND 1" in body
         for column in ("typical_runtime_sec", "runtime_field_name", "runtime_unit"):
-            assert f"{column} IS NULL" in body
-            assert f"{column} IS NOT NULL" in body
-        assert "typical_runtime_sec > 0" in body
+            assert f"{column} IS NULL" in runtime
+            assert f"{column} IS NOT NULL" in runtime
+        assert "typical_runtime_sec > 0" in runtime
+        assert "typical_runtime_sec < 'Infinity'::float8" in runtime
+        assert "runtime_field_name ~ '[^[:space:]]'" in runtime
 
 
 def test_snapshot_checks_validate_the_model_map() -> None:
@@ -184,6 +215,7 @@ def test_writes_wake_content_and_downgrade_detaches_every_trigger() -> None:
 def test_exported_models_accept_the_adapter_fields_and_match_ddl() -> None:
     """Keep importer fields and the rollup identities in sync with storage."""
     ddl = _ddl()
+    upgrade = _ddl(filename=_NANOSECONDS)
     for table, model in zip(
         (*_SNAPSHOTS, *_METRICS),
         (
@@ -203,9 +235,15 @@ def test_exported_models_accept_the_adapter_fields_and_match_ddl() -> None:
         for column in mapped.columns:
             definition = CreateColumn(column).compile(dialect=postgresql.dialect())
             assert f"{definition}," in body, column.name
-        for constraint in mapped.constraints:
-            if isinstance(constraint, CheckConstraint):
-                assert f"CHECK ({constraint.sqltext})" in body
+        checks = {
+            constraint.name: f"CHECK ({constraint.sqltext})"
+            for constraint in mapped.constraints
+            if isinstance(constraint, CheckConstraint)
+        }
+        if table in _SNAPSHOTS:
+            assert checks.pop(f"ck_{table}_runtime") == _runtime_check(upgrade, table)
+        for check in checks.values():
+            assert check in body
         if table == "task_public_score_snapshots":
             assert {f.name for f in fields(TaskPublicScoreSnapshotRecord)} <= set(
                 mapped.columns.keys()

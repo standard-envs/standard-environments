@@ -417,14 +417,13 @@ PUBLIC_SCORE_SOURCES = build_public_score_registry(
             source_revision=_OTEL_REVISION,
             score_unit=ScoreUnit.PASS_RATE,
             artifact_path_hint=_OTEL_RESULTS,
-            notes=(
-                "Multi-model Reward outcomes. Nanosecond Duration omitted "
-                "pending runtime_unit CHECK widening."
-            ),
+            notes="Multi-model Reward outcomes with Duration in nanoseconds.",
             field_map=PublicScoreFieldMap(
                 task_id_col="TaskName",
                 model_col="ModelName",
                 score_col="Reward",
+                runtime_col="Duration",
+                runtime_unit=RuntimeUnit.NANOSECONDS,
             ),
         ),
         PublicScoreSourceSpec(

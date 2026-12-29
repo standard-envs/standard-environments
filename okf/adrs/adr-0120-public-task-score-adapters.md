@@ -16,6 +16,7 @@ covers:
   - "services/api/src/ge_api/docs_seed/settings-admin.json"
   - "services/api/tests/test_public_score_extraction.py"
   - "services/api/migrations/versions/20261229_public_score_storage.py"
+  - "services/api/migrations/versions/20261229_public_score_nanoseconds.py"
   - "services/api/src/ge_api/db/tables/public_scores.py"
   - "services/api/tests/test_public_score_storage.py"
   - "services/api/src/ge_api/services/search_metrics_rollup.py"
@@ -113,10 +114,9 @@ artifacts:
   (`normalized_0_1`), `config` as the model key (keeping harness runs
   separate), and measured `duration_seconds`.
 - `otel-bench` reads `benchmark-results/otel/results.json` using `Reward` as
-  `pass_rate`. Its nanosecond `Duration` column is omitted until a database
-  migration widens the `runtime_unit` check constraint beyond `milliseconds`,
-  `seconds`, `minutes` and `hours`. Eight upstream task names outside the 26
-  canonical tasks are left for canonical task matching to ignore.
+  `pass_rate`. The adapter converts positive `Duration` values on scored rows
+  from nanoseconds to seconds before taking the per-task median. For upstream
+  tasks outside the canonical publication, see [snapshot import](#idempotent-snapshot-import).
 - `webarena-pro` reads `metadata/selected.jsonl` for the single-model test
   split (`openai/gpt-6.2-astra`), prepending `test-` via `task_id_prefix` to
   match `source_task_id` and keeping partial `reward` values as
@@ -233,7 +233,10 @@ An empty split name denotes a total.
 
 Both tables check the model count and named extrema against the JSON score
 map. The adapter computes the mean and median. A measured runtime requires
-positive finite seconds, a source field and its original unit.
+positive finite seconds, a source field and its original unit. Migration
+`f61bd84092f1` adds `nanoseconds` to the accepted units alongside `milliseconds`,
+`seconds`, `minutes` and `hours`. Downgrading rolls back if either snapshot
+table still contains a nanosecond measurement.
 
 `task_search_metrics` and `benchmark_search_metrics` store separate `public`
 and `signed_in` rows per task version or publication. A runtime-only row
