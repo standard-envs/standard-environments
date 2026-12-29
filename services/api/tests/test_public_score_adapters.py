@@ -1,0 +1,284 @@
+"""Unit tests for public per-task scores."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from ge_api.services.public_score_adapters import (
+    PUBLIC_SCORE_ADAPTERS,
+    HarborScoreOptions,
+    PublicScoreFieldMap,
+    PublicScoreSource,
+    RuntimeUnit,
+    ScoreScale,
+    ScoreUnit,
+    resolve_public_score_adapter,
+)
+
+_SOURCE = PublicScoreSource(
+    benchmark="example",
+    source_url="https://example.org/results",
+    source_revision="2026-12-29",
+    score_unit=ScoreUnit.NORMALIZED_0_1,
+)
+_MAPPING = PublicScoreFieldMap(task_id_col="task", model_col="model", score_col="score")
+
+
+def test_tabular_scores_weight_models_equally(tmp_path: Path) -> None:
+    """Average repeated trials by model and convert measured milliseconds."""
+    path = tmp_path / "scores.csv"
+    path.write_text(
+        "task,model,percentage,elapsed_ms\n"
+        "first,beta,90,4000\n"
+        "first,alpha,20,\n"
+        "first,alpha,40,2000\n"
+        "second,beta,75,0\n",
+        encoding="utf-8",
+    )
+    mapping = PublicScoreFieldMap(
+        task_id_col="task",
+        model_col="model",
+        score_col="percentage",
+        score_scale=ScoreScale(maximum=100),
+        runtime_col="elapsed_ms",
+        runtime_unit=RuntimeUnit.MILLISECONDS,
+    )
+    result = resolve_public_score_adapter("hf_github_per_task")(
+        path, _SOURCE, mapping=mapping
+    )
+
+    first, second = result.records
+    assert list(first.per_model_scores) == ["alpha", "beta"]
+    assert first.per_model_scores == pytest.approx({"alpha": 0.3, "beta": 0.9})
+    assert (first.weakest_model, first.strongest_model) == ("alpha", "beta")
+    assert (first.weakest_score, first.strongest_score) == pytest.approx((0.3, 0.9))
+    assert (first.mean_score, first.median_score) == pytest.approx((0.6, 0.6))
+    assert first.model_count == 2
+    assert (
+        first.typical_runtime_sec,
+        first.runtime_field_name,
+        first.runtime_unit,
+    ) == (
+        3.0,
+        "elapsed_ms",
+        RuntimeUnit.MILLISECONDS,
+    )
+    assert second.model_count == 1
+    assert second.typical_runtime_sec is None
+    assert second.runtime_field_name is None
+    assert second.runtime_unit is None
+    assert result.summary.task_count == 2
+    assert result.summary.model_count == 2
+    assert result.summary.single_model_task_count == 1
+    assert result.summary.multi_model_task_count == 1
+    assert result.summary.runtime_task_count == 1
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "records_key"),
+    [
+        (
+            "scores.json",
+            '{"results":{"trials":[{"task":"one","model":"m","score":0.7}]}}',
+            "results.trials",
+        ),
+        ("scores.jsonl", '{"task":"one","model":"m","score":0.7}\n\n', None),
+        ("scores.tsv", "task\tmodel\tscore\none\tm\t0.7\n", None),
+    ],
+)
+def test_mapped_source_formats(
+    tmp_path: Path, filename: str, content: str, records_key: str | None
+) -> None:
+    """Decode mapped JSON, JSONL and TSV into the same normalized score."""
+    path = tmp_path / filename
+    path.write_text(content, encoding="utf-8")
+    result = resolve_public_score_adapter("hf_github_per_task")(
+        path, _SOURCE, mapping=replace(_MAPPING, records_key=records_key)
+    )
+    (record,) = result.records
+    assert (record.task_name, record.strongest_model, record.strongest_score) == (
+        "one",
+        "m",
+        0.7,
+    )
+    assert (record.source_adapter, record.source_url, record.source_revision) == (
+        "hf_github_per_task",
+        "https://example.org/results",
+        "2026-12-29",
+    )
+
+
+def test_mapped_source_counts_filtered_and_missing_scores(tmp_path: Path) -> None:
+    """Skip excluded and unmeasured rows and keep an eligible zero score."""
+    path = tmp_path / "scores.csv"
+    path.write_text(
+        "task,model,score,status\n"
+        "one,m,0,VALID\n"
+        "one,excluded,0.9,INVALID\n"
+        "two,unscored,,VALID\n"
+        "three,m,0.9,VALID*\n",
+        encoding="utf-8",
+    )
+    mapping = replace(
+        _MAPPING,
+        eligibility_col="status",
+        eligible_values=frozenset({"VALID", "VALID*"}),
+    )
+    result = resolve_public_score_adapter("hf_github_per_task")(
+        path, _SOURCE, mapping=mapping
+    )
+
+    assert [(r.task_name, r.per_model_scores) for r in result.records] == [
+        ("one", {"m": 0.0}),
+        ("three", {"m": 0.9}),
+    ]
+    assert result.summary.excluded_rows == 1
+    assert result.summary.unscored_rows == 1
+
+
+@pytest.mark.parametrize(
+    ("value", "unit", "message"),
+    [
+        ("nan", ScoreUnit.NORMALIZED_0_1, "finite"),
+        ("inf", ScoreUnit.NORMALIZED_0_1, "finite"),
+        ("-0.1", ScoreUnit.NORMALIZED_0_1, "outside"),
+        ("1.01", ScoreUnit.NORMALIZED_0_1, "outside"),
+        ("garbage", ScoreUnit.NORMALIZED_0_1, "numeric"),
+        ("0.5", ScoreUnit.BINARY_PASS, "binary_pass"),
+    ],
+)
+def test_mapped_source_rejects_invalid_scores(
+    tmp_path: Path, value: str, unit: ScoreUnit, message: str
+) -> None:
+    """Reject malformed values, nonfinite values and violations of the chosen unit."""
+    path = tmp_path / "scores.csv"
+    path.write_text(f"task,model,score\none,m,{value}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=message):
+        resolve_public_score_adapter("hf_github_per_task")(
+            path, replace(_SOURCE, score_unit=unit), mapping=_MAPPING
+        )
+
+
+def _trial(task: str, score: float) -> dict[str, object]:
+    """Mirror the persisted Harbor trial payload fields used by the adapter."""
+    return {
+        "task_name": task,
+        "trial_name": f"{task}__abCdefG",
+        "config": {
+            "agent": {"model_name": "example/model", "override_timeout_sec": 600}
+        },
+        "agent_info": {"model_info": {"name": "model"}},
+        "verifier_result": {"rewards": {"reward": score}},
+        "agent_execution": None,
+    }
+
+
+def test_harbor_directory_keeps_measured_single_model_trials(tmp_path: Path) -> None:
+    """Read trial files once and ignore declared timeouts."""
+    measured = _trial("one", 1.0)
+    measured["agent_execution"] = {
+        "started_at": "2026-12-29T12:00:00.250Z",
+        "finished_at": "2026-12-29T12:00:05.750Z",
+    }
+    unmeasured = _trial("two", 0.0)
+    for name, trial in (("trial_b", measured), ("trial_a", unmeasured)):
+        child = tmp_path / name
+        child.mkdir()
+        (child / "result.json").write_text(json.dumps(trial), encoding="utf-8")
+    (tmp_path / "result.json").write_text(
+        json.dumps({"trial_results": [_trial("different", 1.0)]}), encoding="utf-8"
+    )
+    source = replace(_SOURCE, score_unit=ScoreUnit.BINARY_PASS)
+    result = resolve_public_score_adapter("harbor_parity")(tmp_path, source)
+
+    assert [r.task_name for r in result.records] == ["one", "two"]
+    first, second = result.records
+    assert first.per_model_scores == {"example/model": 1.0}
+    assert first.model_count == 1
+    assert first.strongest_score == first.weakest_score == 1.0
+    assert first.typical_runtime_sec == 5.5
+    assert first.runtime_field_name == "agent_execution"
+    assert first.runtime_unit == RuntimeUnit.SECONDS
+    assert second.typical_runtime_sec is None
+    assert result.summary.model_count == 1
+    assert result.summary.single_model_task_count == 2
+    assert result.summary.multi_model_task_count == 0
+
+
+def test_harbor_embedded_trials_exclude_invalid_rewards(tmp_path: Path) -> None:
+    """Ignore the explicitly invalid reward in a structured Harbor job."""
+    path = tmp_path / "result.json"
+    path.write_text(
+        json.dumps(
+            {
+                "trial_results": [
+                    _trial("one", 0.0),
+                    {**_trial("two", 1.0), "reward_valid": False},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = resolve_public_score_adapter("harbor_parity")(path, _SOURCE)
+
+    assert [record.task_name for record in result.records] == ["one"]
+    (record,) = result.records
+    assert record.per_model_scores == {"example/model": 0.0}
+    assert result.summary.excluded_rows == 1
+
+
+def test_harbor_summary_uses_exact_alias_mapping(tmp_path: Path) -> None:
+    """Resolve shortened trial aliases without guessing the publication task name."""
+    path = tmp_path / "result.json"
+    path.write_text(
+        json.dumps(
+            {
+                "stats": {
+                    "evals": {
+                        "agent__dataset": {
+                            "reward_stats": {
+                                "reward": {
+                                    "0.0": ["truncated_task__aBCdefG"],
+                                    "1.0": ["truncated_task__hIJklmN"],
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    options = HarborScoreOptions(
+        model_by_evaluation={"agent__dataset": "example/model"},
+        task_by_trial={
+            "truncated_task__aBCdefG": "truncated_task_has_a_longer_upstream_name",
+            "truncated_task__hIJklmN": "truncated_task_has_a_longer_upstream_name",
+        },
+    )
+    source = replace(_SOURCE, score_unit=ScoreUnit.PASS_RATE)
+    read_harbor = resolve_public_score_adapter("harbor_parity")
+    (record,) = read_harbor(path, source, harbor=options).records
+    assert record.task_name == "truncated_task_has_a_longer_upstream_name"
+    assert record.per_model_scores == {"example/model": 0.5}
+    assert record.typical_runtime_sec is None
+
+    with pytest.raises(ValueError, match="task for trial truncated_task"):
+        read_harbor(path, source, harbor=replace(options, task_by_trial={}))
+
+
+def test_registry_resolves_both_adapters() -> None:
+    """Return each registered adapter and reject an unknown ID."""
+    assert set(PUBLIC_SCORE_ADAPTERS) == {"harbor_parity", "hf_github_per_task"}
+    assert (
+        resolve_public_score_adapter("harbor_parity")
+        is PUBLIC_SCORE_ADAPTERS["harbor_parity"]
+    )
+    assert (
+        resolve_public_score_adapter("hf_github_per_task")
+        is PUBLIC_SCORE_ADAPTERS["hf_github_per_task"]
+    )
+    with pytest.raises(ValueError, match="unknown public score adapter"):
+        resolve_public_score_adapter("example")
