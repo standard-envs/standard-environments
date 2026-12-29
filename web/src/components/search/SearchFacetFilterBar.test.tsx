@@ -194,4 +194,35 @@ describe("SearchFacetFilterBar", () => {
     await user.click(removePill);
     expect(onEmit).toHaveBeenLastCalledWith(EMPTY_SEARCH_FILTER_STATE);
   });
+
+  it("navigates from the clamped active option after facet choices shrink", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <SearchFacetFilterBar
+        value={EMPTY_SEARCH_FILTER_STATE}
+        facets={{ apps: { alpha: 30, beta: 20, gamma: 10 } }}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const appPicker = screen.getByRole("combobox", { name: "App" });
+    await user.click(appPicker);
+    await user.keyboard("{ArrowDown}{ArrowDown}");
+    const gamma = screen.getByRole("option", { name: "gamma (10)" });
+    expect(appPicker).toHaveAttribute("aria-activedescendant", gamma.id);
+
+    rerender(
+      <SearchFacetFilterBar
+        value={EMPTY_SEARCH_FILTER_STATE}
+        facets={{ apps: { alpha: 30, beta: 20 } }}
+        onChange={vi.fn()}
+      />,
+    );
+    const beta = screen.getByRole("option", { name: "beta (20)" });
+    expect(appPicker).toHaveAttribute("aria-activedescendant", beta.id);
+
+    await user.keyboard("{ArrowUp}");
+    const alpha = screen.getByRole("option", { name: "alpha (30)" });
+    expect(appPicker).toHaveAttribute("aria-activedescendant", alpha.id);
+  });
 });

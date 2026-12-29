@@ -180,9 +180,9 @@ function FacetAxisPicker({
           } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             setOpen(true);
-            setActive((current) =>
+            setActive(
               choices.length
-                ? Math.max(0, Math.min(choices.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)))
+                ? Math.max(0, Math.min(choices.length - 1, clampedActive + (event.key === "ArrowDown" ? 1 : -1)))
                 : 0,
             );
           } else if (event.key === "Enter" && open && choices[clampedActive]) {
