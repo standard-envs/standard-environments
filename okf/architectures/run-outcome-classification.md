@@ -1013,8 +1013,9 @@ A stored `start_sh` agent job can score as a package team when it has a proven f
 source and a usable team roster. Ingest and `evaluation-config-backfill` use the agent
 job's frozen seats, then the root run's stored member plans or their observed runtimes
 when no plan exists. A package team keeps `agent_options.launcher = "package"` and the
-custom import identifiers Harbor retained, accepting the package environment's
-container-retention switches. The normal verifier and judge rules still apply, including
+custom import identifiers Harbor retained. Its environment identity includes the effective
+`delete` and `keep_containers` values for a custom package environment. The normal verifier
+and judge rules still apply, including
 rejecting a saved judge key exposed in the launcher's environment. Changes to a
 trial's configuration queue a score refresh. Hosted team rows come from platform launches.
 

@@ -158,7 +158,6 @@ async def backfill_evaluation_configs(
     lineage_by_job: dict[UUID, tuple[UUID | None, UUID | None]] = {}
     execution_by_job: dict[UUID, tuple[str, datetime, dict[str, object]]] = {}
     config_by_agent_job: dict[UUID, Mapping[str, Any]] = {}
-    job_credential_sources: dict[UUID, CredentialSource | None] = {}
     source_quantizations_by_job: dict[UUID, str | None] = {}
     source_credential_sources: dict[UUID, CredentialSource | None] = {}
     judge_sources_by_job: dict[UUID, CredentialSource] = {}
@@ -180,7 +179,6 @@ async def backfill_evaluation_configs(
                 JobSubmission.environment,
                 JobSubmission.submitted_at,
                 JobSubmission.harbor_job_config,
-                JobSubmission.credential_source,
             )
             .where(JobSubmission.job_id.in_(job_ids))
             .order_by(JobSubmission.job_id)
@@ -197,7 +195,6 @@ async def backfill_evaluation_configs(
                 _,
                 _,
                 _,
-                _,
             ) in job_rows
         }
         execution_by_job = {
@@ -209,14 +206,12 @@ async def backfill_evaluation_configs(
                 environment,
                 submitted_at,
                 harbor_job_config,
-                _,
             ) in job_rows
         }
         config_by_agent_job = {
             row_job_id: config
             for row_job_id, (_, _, config) in execution_by_job.items()
         }
-        job_credential_sources = {row[0]: row[6] for row in job_rows}
         frozen_by_job = {
             row_job_id: frozen_settings(config.get("gateway_compaction"))
             for row_job_id, (_, _, config) in execution_by_job.items()
@@ -247,7 +242,6 @@ async def backfill_evaluation_configs(
                 )
                 source_credential_sources[source_job_id] = source
                 config_by_agent_job[source_job_id] = config
-                job_credential_sources[source_job_id] = source
     if job_ids:
         env_rows = await session.execute(
             sa.select(JobEnv.job_id, JobEnv.name, JobEnv.value).where(
@@ -317,18 +311,18 @@ async def backfill_evaluation_configs(
                 for seat_job_id, rows in seat_rows.items()
                 if rows
             }
-            unresolved_package_launches: dict[UUID, Mapping[str, Any]] = {}
-            for agent_job_id in team_agent_job_ids:
-                launch = package_launch(config_by_agent_job.get(agent_job_id, {}))
-                if launch is None:
-                    continue
-                funding = job_credential_sources.get(agent_job_id)
-                if funding is None or funding is CredentialSource.UNKNOWN:
-                    unresolved_package_launches[agent_job_id] = launch
-                else:
-                    package_sources[agent_job_id] = funding
-            package_sources.update(
-                await package_credential_sources(session, unresolved_package_launches)
+            package_sources = await package_credential_sources(
+                session,
+                {
+                    agent_job_id: launch
+                    for agent_job_id in team_agent_job_ids
+                    if (
+                        launch := package_launch(
+                            config_by_agent_job.get(agent_job_id, {})
+                        )
+                    )
+                    is not None
+                },
             )
 
     projected: list[UUID] = []

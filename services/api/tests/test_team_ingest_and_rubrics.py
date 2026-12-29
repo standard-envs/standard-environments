@@ -868,7 +868,7 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
     }
     lineage = {regrade: (trials[before].trial_id, before)}
     job_rows = [
-        (job_id, *lineage.get(job_id, (None, None)), "gcpbatch", FINISHED, config, None)
+        (job_id, *lineage.get(job_id, (None, None)), "gcpbatch", FINISHED, config)
         for job_id, config in configs.items()
     ]
 
@@ -2802,9 +2802,9 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
         harbor_payload=spoofed_payload,
     )
     job_rows: list[tuple[Any, ...]] = [
-        (job_id, None, None, "gcp_batch", FINISHED, {}, None),
-        (regrade_job_id, t_direct.trial_id, job_id, "gcp_batch", FINISHED, {}, None),
-        (missing_job_id, None, None, "gcp_batch", FINISHED, {}, None),
+        (job_id, None, None, "gcp_batch", FINISHED, {}),
+        (regrade_job_id, t_direct.trial_id, job_id, "gcp_batch", FINISHED, {}),
+        (missing_job_id, None, None, "gcp_batch", FINISHED, {}),
     ]
     source_rows: list[tuple[UUID, None, dict[str, object], CredentialSource]] = [
         (job_id, None, {}, CredentialSource.OWNER_KEYS)

@@ -731,7 +731,12 @@ def _safe_environment(
                 or type(kwargs.get("keep_containers", False)) is not bool
             ):
                 return None
-            return {**_TEAM_ENVIRONMENT, "package_class": team.environment}
+            return {
+                **_TEAM_ENVIRONMENT,
+                "package_class": team.environment,
+                "delete": environment.get("delete", True),
+                "keep_containers": kwargs.get("keep_containers", False),
+            }
         if kwargs:
             return None
         return dict(_TEAM_ENVIRONMENT)
@@ -1015,6 +1020,8 @@ def _package_team_classes(config: Mapping[str, Any]) -> TeamClasses | None:
         if isinstance(environment, Mapping)
         else None
     )
+    # Package launch evidence covers the agent and environment classes.
+    # _safe_options applies the separate verifier class rules.
     return TeamClasses(
         agent_class,
         None if environment_class in _DOCKER_IMPORTS else environment_class,

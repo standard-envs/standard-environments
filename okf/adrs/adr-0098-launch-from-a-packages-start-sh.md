@@ -304,12 +304,15 @@ The worker records agent funding from the saved key bindings the launcher receiv
 its agent gateway routes. A saved subscription takes precedence over a user's API key
 or proxy, then platform funding. Judge bindings and address-only picks do not establish
 funding. A missing agent credential leaves the source unknown when its kind was not
-frozen by a route or recorded at launch.
+frozen by a route. Ingest and backfill read the saved bindings even for jobs whose
+gateway handoff already recorded an API-key tier.
 
 Scoring verifies the package launch on the stored agent job, including when a regrade
 uses an earlier run. It uses the run's retained seats when the job has no frozen seats.
 The configuration includes `launcher: "package"` and the package's custom class
 references, so a platform team with the same lineup has a different configuration.
+The custom environment's effective `delete` and `keep_containers` settings also
+distinguish package configurations.
 The existing verifier and judge checks still apply. A saved judge key passed to the
 launcher is accessible to the agent and leaves the run unranked.
 

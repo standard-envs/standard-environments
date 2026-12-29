@@ -4,20 +4,27 @@ from copy import deepcopy
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from session_reads_support import Rows
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_run_group_skill_overlay_visibility import (
     NOW,
     SHARE_USER_ID,
     _group,
     _sample_read,
 )
-from test_team_ingest_and_rubrics import FINISHED
+from test_team_ingest_and_rubrics import (
+    FINISHED,
+    _MockIngestSession,
+    _stub_ingest,
+    _team_payload,
+)
 
-from ge_api.db.tables import RunGroup, RunGroupSummary, Trial
+from ge_api.db.tables import JobSubmission, RunGroup, RunGroupSummary, Trial
 from ge_api.schemas import RunGroupSeatRead, RunGroupTargetRead
+from ge_api.services import results
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.evaluation_config import (
     UnrecordedReason,
@@ -28,6 +35,7 @@ from ge_api.services.evaluation_config_backfill import backfill_evaluation_confi
 from ge_api.services.evaluation_config_lineage import package_credential_sources
 from ge_api.services.run_groups import _package_target_rosters
 from ge_core.harbor.team_contract import PLAIN_TEAM_CLASS
+from ge_core.harbor.team_evidence import PlannedSeatSpec
 from ge_core.models.credential import CredentialKind
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
@@ -102,6 +110,85 @@ def test_package_and_platform_team_score_separately() -> None:
     assert len({package[1], other[1], ordinary[1]}) == 3
 
 
+@pytest.mark.parametrize("change", ["delete", "keep_containers"])
+def test_package_retention_controls_distinguish_configurations(change: str) -> None:
+    """Changing either explicit package lifecycle setting changes the round key."""
+    original = _package_payload()
+    changed = deepcopy(original)
+    env = changed["config"]["environment"]
+    if change == "delete":
+        env["delete"] = True
+    else:
+        env["kwargs"]["keep_containers"] = False
+    first = _evaluate(original, "claude-haiku-5-5", is_package_launcher=True)
+    second = _evaluate(changed, "claude-haiku-5-5", is_package_launcher=True)
+    assert not isinstance(first, UnrecordedReason)
+    assert not isinstance(second, UnrecordedReason)
+    assert first[1] != second[1]
+
+
+def _mixed_launch(login: UUID, key: UUID) -> dict[str, Any]:
+    """A package using an OAuth login with a BYOK seat routed by the platform."""
+    return {
+        "args": [],
+        "env": {"CLAUDE_CODE_OAUTH_TOKEN": {"credential": str(login), "part": "key"}},
+        "gateway_seats": {
+            "agent1": {
+                "credential_id": str(key),
+                "binding": {
+                    "route": "byok",
+                    "harness": "codex",
+                    "provider": "openai",
+                    "kind": "api_key",
+                    "model": "openai/gpt-6.1-terra",
+                    "effort": "high",
+                },
+            }
+        },
+    }
+
+
+async def test_ingest_recovers_oauth_from_a_legacy_mixed_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The old handoff saved the API-key tier despite the package's OAuth login."""
+    job_id, trial_id, login, key = (uuid4() for _ in range(4))
+    job = JobSubmission(
+        job_id=job_id,
+        environment="gcpbatch",
+        submitted_by="package-owner",
+        submitted_at=FINISHED,
+        credential_source=CredentialSource.BYO_API_KEY,
+        harbor_job_config={"start_sh": _mixed_launch(login, key)},
+    )
+    session = _MockIngestSession(job_submission=job)
+    _stub_ingest(monkeypatch, session, CredentialSource.BYO_API_KEY)
+    real_read = session.execute
+
+    async def read(statement: Any, params: Any = None) -> Any:
+        """Supply the saved OAuth kind in the package binding lookup."""
+        sql = str(statement)
+        if "JOIN user_credentials" in sql and "job_submissions.submitted_by" in sql:
+            return Rows([(job_id, login, CredentialKind.OAUTH_SUBSCRIPTION)])
+        return await real_read(statement, params)
+
+    monkeypatch.setattr(session, "execute", read)
+    payload = {**_team_payload(trial_id=trial_id), **_package_payload()}
+    await results.ingest_job_result(
+        cast(AsyncSession, session),
+        job_id,
+        {"id": str(uuid4()), "trial_results": [payload]},
+        credential_source=CredentialSource.BYO_API_KEY,
+        _roster={
+            "agent1": PlannedSeatSpec(cli="codex", model="gpt-6.1-terra"),
+            "orchestrator": PlannedSeatSpec(cli="claude", model="claude-haiku-5-5"),
+        },
+    )
+    stored = session.trials[trial_id]["evaluation_config"]
+    assert stored["agent_options"]["launcher"] == "package"
+    assert stored["credential_source"] == "byo_oauth"
+
+
 def test_payload_cannot_supply_package_launch_proof() -> None:
     """Names in a retained result cannot make the job a verified package launch."""
     result = _evaluate(_package_payload(), "claude-haiku-5-5")
@@ -125,31 +212,47 @@ def test_package_launch_keeps_verifier_environment_checks() -> None:
     assert result is UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
 
 
-async def test_backfill_scores_the_retained_package_roster() -> None:
-    """An unknown historical source is resolved without adding platform team rows."""
-    trial_id, job_id, login = uuid4(), uuid4(), uuid4()
+@pytest.mark.parametrize(
+    "prior_source", [CredentialSource.UNKNOWN, CredentialSource.BYO_API_KEY]
+)
+async def test_backfill_scores_the_retained_package_roster(
+    prior_source: CredentialSource,
+) -> None:
+    """Recover OAuth even when the launcher handoff saved a different tier."""
+    trial_id, job_id, login, key = (uuid4() for _ in range(4))
     trial = Trial(
         trial_id=trial_id,
         job_id=job_id,
         agent_name="team-harness",
         task_name="team/task",
         trial_name="team-task__t1",
-        credential_source=CredentialSource.UNKNOWN,
+        credential_source=prior_source,
         harbor_payload=_package_payload(),
     )
-    launch = {"env": {"AGENT_TOKEN": {"credential": str(login), "part": "key"}}}
+    launch = _mixed_launch(login, key)
     member = _member("agent1", "claude-haiku-5-5", "claude-opus-5-6")
 
     async def read(statement: Any) -> Rows:
         """Serve the retained seat, original launch and the bound key's kind."""
         sql = str(statement)
         if "trial_team_members" in sql:
-            return Rows([SimpleNamespace(trial_id=trial_id, _mapping=member)])
+            return Rows(
+                [
+                    SimpleNamespace(
+                        trial_id=trial_id, _mapping={**member, "logged": None}
+                    )
+                ]
+            )
         if "user_credentials" in sql and "job_credentials" not in sql:
             return Rows([(job_id, login, CredentialKind.OAUTH_SUBSCRIPTION)])
         if "job_submissions.environment" in sql:
+            job = (job_id, None, None, "gcpbatch", FINISHED, {"start_sh": launch})
             return Rows(
-                [(job_id, None, None, "gcpbatch", FINISHED, {"start_sh": launch}, None)]
+                [
+                    (*job, prior_source)
+                    if "job_submissions.credential_source" in sql
+                    else job
+                ]
             )
         return Rows([])
 

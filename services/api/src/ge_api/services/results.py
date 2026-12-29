@@ -1999,13 +1999,9 @@ async def ingest_job_result(
             agent_job is not None
             and (launch := package_launch(agent_job.harbor_job_config)) is not None
         ):
-            package_source = agent_job.credential_source
-            if package_source in (None, CredentialSource.UNKNOWN):
-                package_source = (
-                    await package_credential_sources(
-                        session, {agent_job.job_id: launch}
-                    )
-                )[agent_job.job_id]
+            package_source = (
+                await package_credential_sources(session, {agent_job.job_id: launch})
+            )[agent_job.job_id]
     if any_team and (
         locked_job.source_agent_job_id is not None
         or locked_job.retry_of_trial_id is None

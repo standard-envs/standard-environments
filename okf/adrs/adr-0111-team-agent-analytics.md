@@ -37,7 +37,7 @@ built yet; each pull request that builds one updates this list.
 | Decision | Issue | State on 2026-12-29 |
 |---|---|---|
 | 1. Seat writes mark boards | [STA-1838](https://linear.app/standard-environments/issue/STA-1838) | built |
-| 2. Lineup identity | [STA-1837](https://linear.app/standard-environments/issue/STA-1837) | agreed |
+| 2. Lineup identity | [STA-1837](https://linear.app/standard-environments/issue/STA-1837) | built (PR 03 and PR 05) |
 | 3. Labels | [STA-1836](https://linear.app/standard-environments/issue/STA-1836) | built (PR 02) |
 | 4. Seat and step metrics | [STA-1839](https://linear.app/standard-environments/issue/STA-1839) | agreed |
 | 5. Board parts | [STA-1840](https://linear.app/standard-environments/issue/STA-1840) | agreed |
