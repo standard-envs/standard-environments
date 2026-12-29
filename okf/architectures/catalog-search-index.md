@@ -55,6 +55,8 @@ covers:
   - "services/worker/tests/test_search_v2_workflow.py"
   - "services/api/src/ge_api/routers/search.py"
   - "services/api/tests/test_search_v2_http.py"
+  - "web/src/data/search-v2-client.ts"
+  - "web/src/data/search-v2-client.test.ts"
 ---
 
 # Catalog search index
@@ -323,6 +325,17 @@ order. Pass `next_cursor` as `cursor` until it is null.
 | 400 `invalid_cursor` | Cursor signature fails verification | Discard the cursor |
 | 409 `stale_cursor` | A signed cursor's binding or result order changed | Restart at the first page |
 | 503 `search_unavailable` | No active reader or the selected secret is absent or shorter than 32 bytes | Retry later |
+
+The web client in `web/src/data/search-v2-client.ts` sends both requests
+through the same-origin API bridge and parses successful pages with Zod.
+It sends each nonblank empirical difficulty selection as an
+`empirical_difficulty` parameter. The parsed hits retain empirical summaries
+on both routes and display fields on Task Search. The client forwards the
+caller's abort signal and sends a nonblank `dataset_id` on Task Search.
+It checks the HTTP status and structured `detail.code` together for cursor
+errors and search unavailability.
+A bridge 503 without that code is classified as `unknown`. The client exports
+`SEARCH_V2_LIVE_SUBJECT` for consumers that subscribe to `search_v2`.
 
 ## Current v1 index
 
