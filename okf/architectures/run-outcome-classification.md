@@ -1315,14 +1315,14 @@ the trial as `_ge_reasoning_efforts` and, for a default request, under its diges
 in the model slug (`-high`), which `effort_for_slug` reads, so it needs no log. One function,
 `effective_effort` (`services/effective_effort.py`), decides what shows: an explicit request as
 sent; a default as the level its run group ran at, `Mixed (a, b)` when the digests one row pools
-differ, else `default effort`. A `team-harness` trial takes its levels from its stored agents instead
-(`team_levels`, STA-1591), each judged by that agent's own CLI, and `ge-ingest backfill-reasoning-efforts`
-does not read those. The runs list, a run's trials and the trial read give `team_levels`
+differ, else `default effort`. A team takes its levels from its stored agents
+(`team_levels`, STA-1591), each judged by that agent's own CLI. The runs list, a run's trials and the trial read give `team_levels`
 the trial's `_ge_reasoning_efforts` too. When no agent has a level, or one has `default effort`, the levels there that no
 agent has show instead: results stored before each agent had its own log's level have it only there.
-A lineup's leaderboard and board rows do not read `team_levels`. Like any default run's, they take the levels under its
-digest, where ingest and a re-key write the trial's `_ge_reasoning_efforts` and no agent's plan, so a lineup whose
-traces and logs state no level reads `default effort` there.
+For leaderboard and board rows, ingest and `ge-ingest backfill-reasoning-efforts` combine the run's
+observed seat levels with its logged levels (`observed_team_levels`, STA-1837). The backfill checks
+for missing levels even when the digest already holds some. [ADR-0063](../adrs/adr-0063-team-evaluations.md)
+explains why the digest can show `default effort` where a trial shows a plan.
 A harness with no effort of its own (`has_own_effort`: a team, `nop`, `oracle`) claims no default, and a level stored for a
 `nop` or `oracle` trial, as when a solution script leaves a trace, does not show. So the runs list
 shows `—`, and the trial read names no effort, for a team with nothing known, for a team run whose results are not
@@ -1330,10 +1330,9 @@ stored yet and for a control run. The Reasoning cell of the graded runs table fa
 configuration when a run lists no level, and skips those harnesses there (`NO_OWN_EFFORT` in `web/src/lib/effort-label.ts`).
 `reasoning_effort` keeps meaning the request, and every match
 (rounds, campaigns, model-group matching, round completion) still reads it; the digest, stored
-configuration and `completed_rounds` do not move. When no log states a level (a default Codex
-run, OpenCode, Pi, purged files), ingest takes the level the agent's route froze at submission:
-`job_gateway_routes.model_default_reasoning_effort`, the provider catalog's default for that model.
-A regrade first takes the level its source trial logged, then its source job's route default.
+configuration and `completed_rounds` do not move. For a single agent with no logged level, ingest uses
+the provider catalog default frozen in `job_gateway_routes.model_default_reasoning_effort`.
+A single-agent regrade first takes the level its source trial logged, then its source job's route default.
 Its source trial is `JobSubmission.retry_of_trial_id`, else the one trial of its
 `source_agent_job_id` (a job-level grader regrade names no trial), both read through
 `reasoning_effort_backfill.source_trial_id`. The backfill reads a source not backfilled yet
@@ -3147,8 +3146,8 @@ totals whenever `result.json` satisfies `is_team_trial_payload` (`team-harness` 
 `is_team_trial_payload` and `ingest_trial_result` uses `_is_team_payload(scrubbed_trial) or
 _is_team_payload(evidence.agent_record)` for team usage, cost settlement, and `TrialTeamMember`
 persistence (still honoring `team_sidecars_allowed` and preserving original `agent_name`,
-`agent_version`, and rewards), while `JobTeamSeat` / `_job_roster` / `task_history._roster` / `evaluation_config` and
-`storable_criterion_rows` repeated-name rules stay gated on `agent_name == "team-harness"` (`task_history.read_attempt` keeps `_is_team_payload` for observed team evidence).
+`agent_version`, and rewards). The same team check selects the roster at ingest and on history import.
+The repeated-name rule in `storable_criterion_rows` still requires `team-harness`.
 
 `trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
 against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).
@@ -3168,12 +3167,19 @@ for non-withheld trials lacking rewards and a retry parent, while genuine `rewar
 `trial_projection.apply_trial_grade_summary` suppress reward and solved values for `"withheld"`,
 `"errored"`, and `"incomplete"` grades consistently across `/trials/{id}` detail, `/trials` list
 (`routers/trials.list_trials`), and shared `runs.trial_grade_summaries`.
-`evaluation_config.evaluate_configuration` handles `team-harness` before `model_info`, validates
-config via `_safe_options`/`_safe_environment(team=...)`, requires explicit frozen
-`team_seats` (failing closed with `NO_MODEL_INFO` when omitted, never falling back to artifact
-`result.json` seats), normalizes seats (allowing omitted `model`, rejecting colliding stripped seat
-names), hashes `lineup_digest = team_digest(...)`, runs the shared judge check, and returns the
-configuration document keyed by `round_identity_digest` without altering other harnesses.
+
+A trial or step that declares seats enters team scoring even under a different harness (STA-1837).
+Ingest records `harbor_payload.lineup_digest` for a lineup that normalizes, even if ranking fails.
+The roster check in `evaluate_configuration` returns `no_model_info` for a missing or empty roster. For a hosted
+operator, ingest and configuration repair require frozen seats because an upload can name its own classes.
+Other launchers keep their own option checks. A custom team's `agent_options` also names its `outer_harness`.
+
+[ADR-0063](../adrs/adr-0063-team-evaluations.md) sets the order of lineup evidence. For a seat with no
+plan, `member_seat_config_map` takes the first harness that `seat_harnesses` gives for its program and model,
+or the program itself. Trial detail derives `drifted` with `seat_drifted`. It compares known harnesses
+and models, accepts a model reported without its provider and flags any observed level that differs from
+a stated plan. A regrade looks for members on the retry parent's projected root, falling back to the
+parent itself or, without a parent, the source agent job's trial.
 
 A team run as one ordinary task ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md))
 names `team_harness.harbor:PlainTeam` as its agent, in the task's own environment, on GCP Batch and
@@ -3205,8 +3211,8 @@ hold, counts as none.
 
 `evaluation_config_lineage.load_job_team_seat_rows` and `team_seat_config_map` load frozen
 `JobTeamSeat` rows for both `results.py` ingest (`ingest_job_result` / `ingest_trial_result`) and
-`evaluation_config_backfill.backfill_evaluation_configs` (resolving regrade agent lineage via
-`source_agent_job_id` and emitting no `job_team_seats` queries on non-`team-harness` trials).
+`evaluation_config_backfill.backfill_evaluation_configs`. A regrade uses its
+`source_agent_job_id` when present.
 Each row comes with its `job_seat_credentials` row. For a seat on a self-hosted model,
 `self_hosted_setup` adds the build that row's binding froze under the names an ordinary run's record
 uses: `model_quantization`, `model_parameters` and `model_load_settings`, where an argument list is a
@@ -3230,12 +3236,10 @@ step or on a verifier result. History import hands ingest the rewards marked inv
 its verifier result, keeping a verifier's mark, so that ingest can withhold them. Withheld grades set
 `Trial.grade_status = "withheld"`, clear scored `TrialReward` and `TrialCriterionResult` rows, keep
 `reward_errors`, and suppress `error_zero`/`scored_error`, while genuine `reward = 0.0` persists as
-`grade_status = "complete"`. For `team-harness` trials, `TeamEvidence.has_artifact_evidence`
-distinguishes hub/trajectory artifact parses (`lifecycle.json` seats, `usage.json` agents,
-`messages.json`, or parsed seat traces) from metadata-only replays; `_ingest_team_members` scrubs
-every non-enum string field, fails closed on colliding scrubbed `seat_name` before delete/insert,
-clears stale rows on authoritative empty evidence, and preserves stored `TrialTeamMember` rows on
-metadata-only replays when one of them is more than its plan (`recorded_agent`).
+`grade_status = "complete"`. For team trials, `TeamEvidence.has_artifact_evidence`
+distinguishes hub and trajectory evidence from metadata alone. Ingest checks for seat names that collide
+after scrubbing before it writes the members. A metadata replay keeps the run's stored observations
+(`recorded_agent`) for both scoring and display. An authoritative empty roster clears stale rows.
 A `team-harness` trial's input, cached and output tokens are stored together, from the first source
 that counted every seat (`_team_tokens`, STA-1077), because Harbor's sum leaves out seats whose CLI it
 does not count. The order is: the seats' own tokens added up when `TeamUsageSummary.counts_tokens` holds

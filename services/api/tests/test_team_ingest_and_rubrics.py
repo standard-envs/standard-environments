@@ -64,7 +64,6 @@ from ge_core.harbor.reward_details import parse_reward_details
 from ge_core.harbor.team_contract import effective_contract
 from ge_core.harbor.team_evidence import (
     PlannedSeatSpec,
-    merge_team_member_evidence,
 )
 from ge_core.harbor.trajectory_metrics import METRIC_FIELDS
 from ge_core.models.credential import CredentialKind, CredentialProvider, env_for
@@ -471,6 +470,7 @@ def test_team_harness_evaluation_config_stability_and_distinctness() -> None:
     assert digest1 == digest2 and doc1 == doc2
     assert doc1["harness"] == TEAM_HARNESS
     assert doc1["model_provider"] == TEAM_HARNESS
+    assert isinstance(doc1["judge"], dict)
     assert doc1["judge"]["backend"] == "claude-code"
 
     # Must validate through EvaluationConfigurationRead and public_configuration.
@@ -502,7 +502,7 @@ def test_team_harness_evaluation_config_stability_and_distinctness() -> None:
         assert changed[1] != digest1
 
     # Omitted model on non-scripted fixed-command seat is admitted when frozen.
-    omitted_seats = {
+    omitted_seats: dict[str, dict[str, Any]] = {
         "orchestrator": {"cli": "claude", "model": "claude-opus-5-5"},
         "runner": {"cli": "codex", "model": None},
     }
@@ -636,7 +636,7 @@ def _plain_payload(tmp_path: Path, **runner: Any) -> dict[str, Any]:
         "gpt-6.3-astra",
         upstream=gateway,
     )
-    roles = {
+    roles: dict[str, Any] = {
         "schema_version": 1,
         "job_id": uuid4(),
         "roster": {
@@ -883,7 +883,7 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
         sql = str(stmt)
         if "FROM job_submissions" in sql and "credential_source" in sql:
             return Rows([(before, None, None, CredentialSource.OWNER_KEYS)])
-        return Rows(job_rows if "FROM job_submissions" in sql else [])
+        return Rows(job_rows if "job_submissions.harbor_job_config" in sql else [])
 
     monkeypatch.setattr(
         evaluation_config_backfill,
@@ -894,11 +894,15 @@ async def test_backfill_answers_for_the_operator_that_ran_the_trial(
 
     async def projected(contract_id: UUID | None) -> set[UUID]:
         """The jobs whose trial resolves with this operator installed, if any."""
-        operator = contract_id and {
-            "contract_id": str(contract_id),
-            "image": "registry.example/operator@sha256:" + "d" * 64,
-            **OPERATOR_CLASSES,
-        }
+        operator: dict[str, object] | None = (
+            None
+            if contract_id is None
+            else {
+                "contract_id": str(contract_id),
+                "image": "registry.example/operator@sha256:" + "d" * 64,
+                **OPERATOR_CLASSES,
+            }
+        )
         settings = Settings(gcpbatch=GcpBatchSettings(team_operator=operator))
         monkeypatch.setattr(
             evaluation_config_backfill, "get_settings", lambda: settings
@@ -1399,6 +1403,7 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
             role="worker",
             planned_cli="codex",
             planned_model="gpt-6-luna",
+            observed_model="gpt-6.3-astra",
             lifecycle_status="startup_failed",
             assigned=False,
             assignment_count=0,
@@ -1451,6 +1456,10 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
     assert owner_detail.reward is None
     assert owner_detail.solved is None
     assert len(owner_detail.team_members) == 2
+    assert [m.model_dump().get("drifted") for m in owner_detail.team_members] == [
+        True,
+        False,
+    ]
     assert (
         owner_detail.team_members[0].startup_error
         == "internal host /srv/secret path failed"
@@ -1495,7 +1504,7 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
         grading_actions=False,
     )
     assert plain_detail.team_members == []
-    assert plain_session.scalars.await_count == 4
+    assert cast(AsyncMock, plain_session.scalars).await_count == 4
 
     # Shared list & detail grade-status summary suppresses withheld/errored/incomplete.
     for status in ("withheld", "errored", "incomplete"):
@@ -1628,7 +1637,7 @@ class _MockIngestSession:
         """Handle SELECT/INSERT/UPDATE/DELETE statements against in-memory rows."""
         sql, bound = self._compile(stmt)
         if isinstance(stmt, sa.Insert):
-            table = stmt.table.name
+            table = cast(sa.Table, stmt.table).name
             rows: list[dict[str, Any]] = []
             if isinstance(params, list):
                 rows = [dict(r) for r in params]
@@ -1669,7 +1678,7 @@ class _MockIngestSession:
                 self.costs[rows[0]["trial_id"]] = dict(rows[0])
             return SimpleNamespace(all=lambda: [], one_or_none=lambda: None)
         if isinstance(stmt, sa.Delete):
-            table = stmt.table.name
+            table = cast(sa.Table, stmt.table).name
             tid = next((v for v in bound.values() if isinstance(v, UUID)), None)
             if table == "trial_team_members" and tid is not None:
                 self.team_member_deletes += 1
@@ -1680,7 +1689,7 @@ class _MockIngestSession:
                 self.criteria.pop(tid, None)
             return SimpleNamespace()
         if isinstance(stmt, sa.Update):
-            if stmt.table.name == "trials":
+            if cast(sa.Table, stmt.table).name == "trials":
                 tid = next((v for v in bound.values() if isinstance(v, UUID)), None)
                 if tid in self.trials:
                     self.trials[tid].update(bound)
@@ -1693,6 +1702,8 @@ class _MockIngestSession:
             prev = SimpleNamespace(
                 job_id=stored.get("job_id"),
                 agent_trial_name=None,
+                has_members=tid is not None and bool(self.team_members.get(tid)),
+                logged=stored["harbor_payload"].get("_ge_reasoning_efforts"),
                 credential_source=stored["credential_source"],
                 cost_usd=stored.get("cost_usd"),
                 cost_measurement_source=stored.get("cost_measurement_source"),
@@ -1703,6 +1714,23 @@ class _MockIngestSession:
                 ledger_trial_id=tid if tid in self.costs else None,
             )
             return SimpleNamespace(one_or_none=lambda: prev)
+        if "FROM trial_team_members" in sql:
+            members = [
+                TrialTeamMember(**r)
+                for rows in self.team_members.values()
+                for r in rows
+            ]
+            return Rows(
+                [
+                    SimpleNamespace(
+                        recorded=row[-1],
+                        _mapping=dict(
+                            zip(stmt.selected_columns.keys(), row, strict=True)
+                        ),
+                    )
+                    for row in selected_rows(stmt, members)
+                ]
+            )
         if "FROM job_submissions" in sql and "retry_of_trial_id" in sql:
             return SimpleNamespace(one_or_none=lambda: None)
         if "FROM job_team_seats" in sql:
@@ -2770,7 +2798,7 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
         credential_source=CredentialSource.OWNER_KEYS,
         harbor_payload=spoofed_payload,
     )
-    job_rows = [
+    job_rows: list[tuple[Any, ...]] = [
         (job_id, None, None, "gcp_batch", FINISHED, {}),
         (regrade_job_id, t_direct.trial_id, job_id, "gcp_batch", FINISHED, {}),
         (missing_job_id, None, None, "gcp_batch", FINISHED, {}),
@@ -2820,9 +2848,13 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
     assert report.unresolved_reasons == {UnrecordedReason.NO_MODEL_INFO.value: 1}
 
 
-async def test_a_replay_fills_agents_known_only_from_their_plan() -> None:
+async def test_a_replay_fills_agents_known_only_from_their_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A run's own record replaces a bare plan, never the other way round."""
-    session, trial_id = _MockIngestSession(), uuid4()
+    session, trial_id, job_id = _MockIngestSession(), uuid4(), uuid4()
+    for name in ("_intern_agent", "_intern_model", "notify_leaderboard_pages"):
+        monkeypatch.setattr(results, name, AsyncMock(return_value=None))
     planned = {"agent1": PlannedSeatSpec(cli="codex", reasoning="high")}
     result = {
         "agent_result": {
@@ -2831,14 +2863,14 @@ async def test_a_replay_fills_agents_known_only_from_their_plan() -> None:
     }
     states = []
     for payload in ({}, result, {}):
-        await results._ingest_team_members(
+        trial = _team_payload(trial_id=trial_id)
+        trial.pop("agent_result")
+        await results.ingest_trial_result(
             cast(AsyncSession, session),
-            trial_id,
-            merge_team_member_evidence(
-                (), planned_seats=planned, result_payload=payload
-            ),
-            authoritative=False,
-            scrub=results.shape_scrub,
+            {**trial, **payload},
+            job_id=job_id,
+            _job_roster=planned,
+            **_direct_ingest_kwargs(),
         )
         states += [row["lifecycle_status"] for row in session.team_members[trial_id]]
 
@@ -2974,12 +3006,13 @@ async def test_round1_malformed_trace_replay_hex_digest_and_authoritative_empty_
     )
 
     # 2. Authoritative empty team evidence deletes stale TrialTeamMember rows.
-    await results._ingest_team_members(
+    empty = {**payload, "agent_result": {}}
+    await results.ingest_trial_result(
         cast(AsyncSession, session),
-        tid,
-        (),
-        authoritative=True,
-        scrub=results.shape_scrub,
+        empty,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(team_evidence_authoritative=True),
+        **_direct_ingest_kwargs(),
     )
     assert session.team_member_deletes == deletes_before + 1
     assert session.team_members.get(tid, []) == []

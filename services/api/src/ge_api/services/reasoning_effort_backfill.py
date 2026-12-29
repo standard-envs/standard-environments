@@ -21,8 +21,14 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobSubmission,
     Trial,
+    TrialOutcome,
+    TrialTeamMember,
 )
-from ge_api.services.effective_effort import record_observed_efforts
+from ge_api.services.effective_effort import (
+    observed_team_levels,
+    record_observed_efforts,
+    team_seats_for,
+)
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
@@ -37,6 +43,7 @@ from ge_api.services.trial_artifacts import (
     run_file_pages,
 )
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.harbor.team_evidence import LEVEL_SEPARATOR
 
 logger = logging.getLogger(__name__)
 
@@ -87,12 +94,19 @@ def route_default() -> sa.ScalarSelect[Any]:
     )
 
 
-def source_trial_id(job_id: Any) -> sa.ColumnElement[Any]:
-    """A regrade job's source trial, by key: the trial it retries, else its source agent
-    job's trial (a job-level regrade's source backs one slot, `_is_grader_regrade`)."""
+def source_trial_id(job_id: Any, *, root: bool = False) -> sa.ColumnElement[Any]:
+    """A regrade's retry parent or its agent job's trial. A team takes the parent's
+    projected root when available so a second grade still finds the run's seats."""
+    parent = JobSubmission.retry_of_trial_id
+    retry_query: sa.Select[Any] = sa.select(parent)
+    if root:
+        retry_query = sa.select(
+            sa.func.coalesce(TrialOutcome.root_trial_id, parent)
+        ).join_from(
+            JobSubmission, TrialOutcome, TrialOutcome.trial_id == parent, isouter=True
+        )
     retry = (
-        sa.select(JobSubmission.retry_of_trial_id)
-        .where(JobSubmission.job_id == job_id)
+        retry_query.where(JobSubmission.job_id == job_id)
         .correlate(Trial)
         .scalar_subquery()
     )
@@ -114,20 +128,24 @@ def source_trial_id(job_id: Any) -> sa.ColumnElement[Any]:
     return sa.func.coalesce(retry, by_job)
 
 
-def _of_source(pick: Callable[[Any], Any]) -> sa.ScalarSelect[Any]:
+def _of_source(
+    pick: Callable[[Any], Any], *, root: bool = False
+) -> sa.ScalarSelect[Any]:
     """A value `pick` takes from a trial's regrade source trial, by primary key."""
     source = aliased(Trial)
     return (
         sa.select(pick(source))
-        .where(source.trial_id == source_trial_id(Trial.job_id))
+        .where(source.trial_id == source_trial_id(Trial.job_id, root=root))
         .correlate(Trial)
         .scalar_subquery()
     )
 
 
-def source_levels() -> sa.ScalarSelect[Any]:
+def source_levels(*, root: bool = False) -> sa.ScalarSelect[Any]:
     """A regrade's source trial's stored levels, by primary key."""
-    return _of_source(lambda t: t.harbor_payload[RETAINED_REASONING_EFFORTS_KEY])
+    return _of_source(
+        lambda t: t.harbor_payload[RETAINED_REASONING_EFFORTS_KEY], root=root
+    )
 
 
 def unlogged_levels(
@@ -159,20 +177,41 @@ def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
     """A default request with no level stored on a logging harness or where its route
     states one, or with stored levels its digest does not hold yet."""
     stored = Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]
-    # A digest row ends the copy: one default trial retains a level (2026-11-09) and
-    # ingest records the rest, so no digest has a second level left to merge.
+    efforts = ConfigurationObservedEfforts
+    member = TrialTeamMember
+    run = sa.func.coalesce(source_trial_id(Trial.job_id, root=True), Trial.trial_id)
+    has_members = sa.exists().where(member.trial_id == run).correlate(Trial)
+    sourced = source_levels()
     uncopied = sa.and_(
         stored != sa.text("'[]'::jsonb"),
         Trial.evaluation_config_digest.is_not(None),
-        ~sa.exists().where(
-            ConfigurationObservedEfforts.config_digest == Trial.evaluation_config_digest
-        ),
+        ~sa.exists().where(efforts.config_digest == Trial.evaluation_config_digest),
+    )
+    # A team's digest can hold some logs and still lack another seat's levels.
+    owner = aliased(Trial)
+    logged = owner.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]
+    recorded = sa.func.coalesce(efforts.efforts, sa.text("ARRAY[]::text[]"))
+    observed = sa.func.string_to_array(member.observed_reasoning, LEVEL_SEPARATOR)
+    missing_seat = sa.exists(
+        sa.select(1)
+        .select_from(member)
+        .join(owner, owner.trial_id == member.trial_id)
+        .outerjoin(efforts, efforts.config_digest == Trial.evaluation_config_digest)
+        .where(
+            member.trial_id == run,
+            sa.or_(
+                ~recorded.bool_op("@>")(
+                    sa.func.array_remove(observed, PROVIDER_DEFAULT)
+                ),
+                ~sa.func.to_jsonb(recorded).bool_op("@>")(logged),
+            ),
+        )
+        .correlate(Trial)
     )
     unread = sa.and_(
         Trial.agent_name.in_(harnesses),
         ~Trial.harbor_payload.has_key(RETAINED_REASONING_EFFORTS_KEY),
     )
-    sourced = source_levels()
     routed = sa.and_(
         sa.or_(
             route_default().is_not(None),
@@ -185,7 +224,7 @@ def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
     )
     return (
         Trial.evaluation_config["reasoning_effort"].astext == PROVIDER_DEFAULT,
-        sa.or_(unread, uncopied, routed),
+        sa.or_(missing_seat, sa.and_(~has_members, sa.or_(unread, uncopied, routed))),
     )
 
 
@@ -293,8 +332,14 @@ async def backfill_reasoning_efforts(
             Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("retained"),
             route_default().label("route"),
             source_levels().label("source"),
+            source_levels(root=True).label("run_logs"),
             source_trial_id(Trial.job_id).label("source_trial"),
             _of_source(lambda t: t.agent_name).label("source_harness"),
+            team_seats_for(
+                sa.func.coalesce(
+                    source_trial_id(Trial.job_id, root=True), Trial.trial_id
+                )
+            ).label("seats"),
         ).where(*where)
         if cursor is not None:
             query = query.where(Trial.trial_id > cursor)
@@ -303,12 +348,22 @@ async def backfill_reasoning_efforts(
             break
         # A slow artifact read must not hold the page's transaction open.
         await session.commit()
+        teams = {
+            row.trial_id: observed_team_levels(
+                row.seats, (row.run_logs if row.source_trial else row.retained) or ()
+            )
+            for row in rows
+            if row.seats
+        }
         # A source not backfilled yet is read now, so its regrade never stores the route
         # default where the source's own logs name a level.
         pending = [
             r
             for r in rows
-            if not r.retained and r.source is None and r.source_trial is not None
+            if r.trial_id not in teams
+            and not r.retained
+            and r.source is None
+            and r.source_trial is not None
         ]
         sources = dict(
             zip(
@@ -333,7 +388,11 @@ async def backfill_reasoning_efforts(
             if fallbacks[row.trial_id]
             and needs_no_log(row.retained, row.agent_name, harnesses)
         }
-        to_read = [r for r in rows if not r.retained and r.trial_id not in unread]
+        to_read = [
+            r
+            for r in rows
+            if not r.retained and r.trial_id not in unread and r.trial_id not in teams
+        ]
         read = dict(
             zip(
                 (row.trial_id for row in to_read),
@@ -344,11 +403,12 @@ async def backfill_reasoning_efforts(
         # Each row commits alone, so a digest row is never held while a later trial's
         # lock is awaited, which a writer holding that trial could deadlock with.
         for row in rows:
-            if row.retained:
-                found.append(row.trial_id)
-                if not dry_run:
+            if row.retained or row.trial_id in teams:
+                known = teams.get(row.trial_id, row.retained)
+                (found if known else none_stated).append(row.trial_id)
+                if not dry_run and known:
                     added = await record_observed_efforts(
-                        session, row.evaluation_config_digest, row.retained
+                        session, row.evaluation_config_digest, known
                     )
                     await _commit_row(session, row.evaluation_config_digest, added)
                 continue

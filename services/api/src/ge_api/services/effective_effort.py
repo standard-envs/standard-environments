@@ -38,19 +38,25 @@ SEAT_COLUMNS = (
     TrialTeamMember.observed_cli,
     TrialTeamMember.observed_reasoning,
 )
-#: A trial's agents by name, as `team_levels` takes them; null for a trial with none.
-TEAM_SEATS: sa.ScalarSelect[Any] = (
-    sa.select(
-        sa.func.jsonb_agg(
-            aggregate_order_by(
-                sa.func.jsonb_build_array(*SEAT_COLUMNS), TrialTeamMember.seat_name
+
+
+def team_seats_for(trial_id: Any) -> sa.ScalarSelect[Any]:
+    """The agents of a trial by name, in the column order team_levels takes."""
+    return (
+        sa.select(
+            sa.func.jsonb_agg(
+                aggregate_order_by(
+                    sa.func.jsonb_build_array(*SEAT_COLUMNS), TrialTeamMember.seat_name
+                )
             )
         )
+        .where(TrialTeamMember.trial_id == trial_id)
+        .correlate(Trial)
+        .scalar_subquery()
     )
-    .where(TrialTeamMember.trial_id == Trial.trial_id)
-    .correlate(Trial)
-    .scalar_subquery()
-)
+
+
+TEAM_SEATS = team_seats_for(Trial.trial_id)
 
 
 def team_levels(
@@ -88,6 +94,16 @@ def team_levels(
     if rest and (not levels or PROVIDER_DEFAULT in levels):
         return [level for level in levels if level != PROVIDER_DEFAULT] + rest
     return levels
+
+
+def observed_team_levels(
+    seats: Iterable[Sequence[str | None]], logged: Iterable[str]
+) -> tuple[str, ...]:
+    """A digest keeps observed levels and logs. A later read can correct a plan."""
+    observed = team_levels(
+        ((None, None, ran_cli or cli, ran) for cli, _, ran_cli, ran in seats), None
+    )
+    return tuple(sorted((set(observed) | set(logged)) - {PROVIDER_DEFAULT}))
 
 
 def team_effort_label(levels: Iterable[str]) -> str | None:

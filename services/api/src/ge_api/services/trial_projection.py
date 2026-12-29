@@ -74,6 +74,7 @@ from ge_api.services.evaluation_config import (
     RETAINED_REASONING_EFFORTS_KEY,
     retained_reasoning_effort,
 )
+from ge_api.services.evaluation_config_lineage import seat_drifted
 from ge_api.services.human_review_results import trial_preference
 from ge_api.services.imported_runs import imported_run_read
 from ge_api.services.jobs import (
@@ -362,10 +363,17 @@ async def load_trial_detail(
         .order_by(TrialTeamMember.seat_name)
     )
     members = [TrialTeamMemberRead.model_validate(row) for row in team_rows]
-    if detail.redacted:
-        members = [
-            member.model_copy(update={"startup_error": None}) for member in members
-        ]
+    for member in members:
+        member.drifted = seat_drifted(
+            member.planned_cli,
+            member.planned_model,
+            member.planned_reasoning,
+            member.observed_cli,
+            member.observed_model,
+            member.observed_reasoning,
+        )
+        if detail.redacted:
+            member.startup_error = None
     detail.team_members = members
     if trial.agent_name == TEAM_HARNESS or members:
         levels = team_levels(

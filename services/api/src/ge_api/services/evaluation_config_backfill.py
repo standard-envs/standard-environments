@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobSubmission,
     Trial,
+    TrialTeamMember,
 )
 from ge_api.services.evaluation_config import (
     API_PROXY_PROVIDER,
@@ -32,16 +33,20 @@ from ge_api.services.evaluation_config import (
 from ge_api.services.evaluation_config_lineage import (
     EVALUATION_CREDENTIALS,
     FROZEN_COMPACTION,
+    MEMBER_FACTS,
     FrozenCompaction,
     ModelParameters,
     frozen_settings,
     load_job_team_seat_rows,
+    member_seat_config_map,
+    scoring_seats,
     self_hosted_route_facts,
     team_operator_classes,
     team_seat_config_map,
 )
-from ge_cli_core.team import TEAM_HARNESS
+from ge_api.services.reasoning_effort_backfill import source_trial_id
 from ge_core.config import get_settings
+from ge_core.harbor.team_evidence import is_team_trial_payload
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -67,13 +72,28 @@ class EvaluationConfigBackfillReport:
     page_exhausted: bool = True
 
 
-def _is_team_trial(trial: Trial) -> bool:
-    """Return True when *trial* or its payload names `team-harness`."""
-    if getattr(trial, "agent_name", None) == TEAM_HARNESS:
-        return True
-    payload = getattr(trial, "harbor_payload", None)
-    info = payload.get("agent_info") if isinstance(payload, Mapping) else None
-    return isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS
+async def _run_seats(
+    session: AsyncSession, trials: list[Trial]
+) -> dict[UUID, list[Mapping[str, Any]]]:
+    """Read the page's seat facts from the run even when a grade lacks team metadata."""
+    grouped: dict[UUID, list[Mapping[str, Any]]] = {}
+    if trials:
+        rows = await session.execute(
+            sa.select(*MEMBER_FACTS)
+            .add_columns(Trial.trial_id)
+            .join_from(
+                Trial,
+                TrialTeamMember,
+                TrialTeamMember.trial_id
+                == sa.func.coalesce(
+                    source_trial_id(Trial.job_id, root=True), Trial.trial_id
+                ),
+            )
+            .where(Trial.trial_id.in_([t.trial_id for t in trials]))
+        )
+        for row in rows.all():
+            grouped.setdefault(row.trial_id, []).append(dict(row._mapping))
+    return grouped
 
 
 async def backfill_evaluation_configs(
@@ -269,10 +289,18 @@ async def backfill_evaluation_configs(
                 judge_providers_by_job[source_job_id] = provider
 
         route_facts = await self_hosted_route_facts(session, job_ids | source_job_ids)
+    members = await _run_seats(session, trials)
+    if job_ids:
         team_agent_job_ids = {
             lineage_by_job.get(trial.job_id, (None, None))[1] or trial.job_id
             for trial in trials
-            if trial.job_id is not None and _is_team_trial(trial)
+            if trial.job_id is not None
+            and (
+                trial.trial_id in members
+                or is_team_trial_payload(
+                    trial.harbor_payload, agent_name=trial.agent_name
+                )
+            )
         }
         if team_agent_job_ids:
             seat_rows = await load_job_team_seat_rows(session, team_agent_job_ids)
@@ -329,6 +357,9 @@ async def backfill_evaluation_configs(
             )
             execution = (
                 execution_by_job.get(trial.job_id) if trial.job_id is not None else None
+            )
+            operator = (
+                team_operator_classes(execution[2], installed) if execution else None
             )
             document = evaluate_configuration(
                 payload,
@@ -399,16 +430,12 @@ async def backfill_evaluation_configs(
                     else False
                 ),
                 agent_uses_gateway_route=agent_job_id in route_facts,
-                team_seats=(
-                    team_seats_by_job.get(agent_job_id)
-                    if _is_team_trial(trial)
-                    else None
+                team_seats=scoring_seats(
+                    team_seats_by_job.get(agent_job_id, {}),
+                    member_seat_config_map(members.get(trial.trial_id, [])),
+                    operator,
                 ),
-                team_operator=(
-                    team_operator_classes(execution[2], installed)
-                    if execution is not None
-                    else None
-                ),
+                team_operator=operator,
             )
         except (TypeError, ValueError, OverflowError):
             document = UnrecordedReason.RECORD_UNREADABLE

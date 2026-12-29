@@ -1,0 +1,78 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:07.575412Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the changed lineup, import, trial detail and reasoning passages against results.ingest_trial_result, task_history._roster, evaluate_configuration, member_seat_config_map, seat_drifted, load_trial_detail, observed_team_levels and backfill_reasoning_efforts. Other sections were outside this check."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:07.575412Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the changed lineup, import, trial detail and reasoning passages against results.ingest_trial_result, task_history._roster, evaluate_configuration, member_seat_config_map, seat_drifted, load_trial_detail, observed_team_levels and backfill_reasoning_efforts. Other sections were outside this check."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:07.575412Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the changed lineup, import, trial detail and reasoning passages against results.ingest_trial_result, task_history._roster, evaluate_configuration, member_seat_config_map, seat_drifted, load_trial_detail, observed_team_levels and backfill_reasoning_efforts. Other sections were outside this check."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:07.575412Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the changed lineup, import, trial detail and reasoning passages against results.ingest_trial_result, task_history._roster, evaluate_configuration, member_seat_config_map, seat_drifted, load_trial_detail, observed_team_levels and backfill_reasoning_efforts. Other sections were outside this check."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:07.575412Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the changed lineup, import, trial detail and reasoning passages against results.ingest_trial_result, task_history._roster, evaluate_configuration, member_seat_config_map, seat_drifted, load_trial_detail, observed_team_levels and backfill_reasoning_efforts. Other sections were outside this check."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:07.575412Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the changed lineup, import, trial detail and reasoning passages against results.ingest_trial_result, task_history._roster, evaluate_configuration, member_seat_config_map, seat_drifted, load_trial_detail, observed_team_levels and backfill_reasoning_efforts. Other sections were outside this check."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:09.169835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for TrialTeamMemberRead, seat_drifted, team_levels, observed_reasoning, configuration_observed_efforts, lineup_digest, record_observed_efforts and trial_team_members. Checked the matching submission and follow passages. Did not review the other sections."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:09.169835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for TrialTeamMemberRead, seat_drifted, team_levels, observed_reasoning, configuration_observed_efforts, lineup_digest, record_observed_efforts and trial_team_members. Checked the matching submission and follow passages. Did not review the other sections."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:09.169835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for TrialTeamMemberRead, seat_drifted, team_levels, observed_reasoning, configuration_observed_efforts, lineup_digest, record_observed_efforts and trial_team_members. Checked the matching submission and follow passages. Did not review the other sections."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:09.169835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for TrialTeamMemberRead, seat_drifted, team_levels, observed_reasoning, configuration_observed_efforts, lineup_digest, record_observed_efforts and trial_team_members. Checked the matching submission and follow passages. Did not review the other sections."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:09.169835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for TrialTeamMemberRead, seat_drifted, team_levels, observed_reasoning, configuration_observed_efforts, lineup_digest, record_observed_efforts and trial_team_members. Checked the matching submission and follow passages. Did not review the other sections."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:09.169835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for TrialTeamMemberRead, seat_drifted, team_levels, observed_reasoning, configuration_observed_efforts, lineup_digest, record_observed_efforts and trial_team_members. Checked the matching submission and follow passages. Did not review the other sections."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "codex/sta-1837-team-lineup-identity"
+  at: "2026-12-29T02:51:09.169835Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for TrialTeamMemberRead, seat_drifted, team_levels, observed_reasoning, configuration_observed_efforts, lineup_digest, record_observed_efforts and trial_team_members. Checked the matching submission and follow passages. Did not review the other sections."

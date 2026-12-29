@@ -37514,6 +37514,11 @@
             ],
             "title": "Cost Usd"
           },
+          "drifted": {
+            "default": false,
+            "title": "Drifted",
+            "type": "boolean"
+          },
           "labels": {
             "additionalProperties": {
               "type": "string"

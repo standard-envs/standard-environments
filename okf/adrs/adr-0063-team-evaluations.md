@@ -176,6 +176,11 @@ values (for example `labels = { rung = "HIGH" }`) validated by `FrozenSeat` and 
 Like `role`, `labels` is excluded from lineup and evaluation-config digests so grouping metadata never splits
 an existing lineup's identity.
 
+A trial that declares seats belongs to its lineup even under another harness
+([STA-1837](https://linear.app/standard-environments/issue/STA-1837)). Frozen job seats define the lineup
+when present. Otherwise each seat contributes its plan, or its observed runtime when it has no plan.
+Trial detail flags drift separately so a change from the plan leaves the lineup intact.
+
 A team's reasoning is its agents' own (2026-12-25, STA-1591). The harness is asked for no level, so its
 `provider_default` never stands for the team. The runs list, a run's trials and the trial read take the
 levels of the stored agents through `team_levels`. An agent counts at the level it ran at, else the planned one,
@@ -183,8 +188,8 @@ and as `default effort` only when it has a planned harness with no level. An age
 counts at each. The trial's own logged levels stand in for `default effort`, and for a team with no level at all, since
 results stored before each agent had its log's level name it only there. Each value is judged by the CLI it
 belongs to, since some have levels of their own (`off` on Pi). A value that is neither a level of that CLI
-nor one of a model provider counts as not recorded. A lineup's
-leaderboard and board rows are named only by the levels its traces and logs state, stored under its digest in
-`configuration_observed_efforts`. That row only grows, so an agent's plan, which a later read can correct, stays out of it.
+nor one of a model provider counts as not recorded. Leaderboard and Analyze use the union of observed seat levels and
+trial logs in `configuration_observed_efforts`. The row only grows, so ingest and the effort backfill
+leave out plans and `provider_default`.
 [Run outcomes](../architectures/run-outcome-classification.md#hosted-team-harness-evidence-rubric-revisions-and-withheld-grades)
 says where each value comes from.

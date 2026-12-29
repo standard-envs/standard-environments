@@ -287,8 +287,8 @@ Such a job has no `job_team_seats` rows, since only the changed agents are in it
 its results are stored, `_job_roster` (`services/results.py`, STA-1591) takes the plan from the roster in the stored version's
 `task.toml` with `start_sh.members` laid on top, so each agent's role, harness, model and effort
 are stored as they started. A grading takes the plan of the run it grades. A job that names no one
-stored version, or whose version cannot be read, gets no plan and shows none. Those agents
-still give the run no leaderboard configuration, which needs the frozen rows.
+stored version, or whose version cannot be read, gets no plan and shows none. Ingest can retain a
+[lineup digest](adr-0063-team-evaluations.md) even when unknown credentials leave the run unranked.
 
 What the launcher leaves behind is what any team run leaves: the same files, in the same
 places, read by the same code (`team_evidence.py`). Only the writer differs, since the

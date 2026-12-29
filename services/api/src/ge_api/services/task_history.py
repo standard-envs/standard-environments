@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 from typing import Any, BinaryIO
@@ -31,7 +31,14 @@ from ge_api.services.cli_run_import import (
     _submission,
 )
 from ge_api.services.cost_metrics_backfill import sync_cost_attribution
-from ge_api.services.evaluation_config import public_evaluation_configuration_digest
+from ge_api.services.evaluation_config import (
+    public_evaluation_configuration_digest,
+    team_lineup,
+)
+from ge_api.services.evaluation_config_lineage import (
+    MEMBER_FACTS,
+    member_seat_config_map,
+)
 from ge_api.services.history_score import history_score
 from ge_api.services.payload_patch import patch_payload
 from ge_api.services.results import (
@@ -403,7 +410,8 @@ async def _fill_team_seats(
     for row in rows:
         seat = stored.get(row["seat_name"])
         if seat is None:
-            session.add(TrialTeamMember(**row))
+            stored[row["seat_name"]] = TrialTeamMember(**row)
+            session.add(stored[row["seat_name"]])
             continue
         # Review finding shown invalid: a lone unpriced count of 0 would empty a stored
         # cost. These are the files read before (one fingerprint), and the hub lists a
@@ -420,6 +428,14 @@ async def _fill_team_seats(
                 and (value != "unknown" or getattr(seat, column) is None)
             ):
                 setattr(seat, column, value)
+    facts = [
+        {column.key: getattr(seat, column.key) for column in MEMBER_FACTS}
+        for seat in stored.values()
+    ]
+    if lineup := team_lineup(member_seat_config_map(facts)):
+        trial = await session.get_one(Trial, trial_id)
+        if trial.harbor_payload.get("lineup_digest") != lineup[1]:
+            await patch_payload(session, trial, {"lineup_digest": lineup[1]})
 
 
 async def _fill_team_totals(
@@ -575,13 +591,11 @@ async def _fill_version(
 async def _roster(
     storage: ObjectStorage, attempt: Attempt, version: Task | None
 ) -> dict[str, PlannedSeatSpec]:
-    """The agents the *version* a `team-harness` run matched starts it with. A regrade
-    keeps no seats, and a custom launcher owns its own declared team."""
-    agent = attempt.payload.get("agent_info")
+    """The matched version's roster for an imported team execution."""
     if (
         version is None
         or attempt.provenance["parent"]
-        or not (isinstance(agent, Mapping) and agent.get("name") == TEAM_HARNESS)
+        or not _is_team_payload(attempt.payload)
     ):
         return {}
     return await stored_roster(storage, version.archive_digest)

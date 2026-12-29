@@ -3839,6 +3839,7 @@ class TrialTeamMemberRead(ORMModel):
     observed_model: str | None = None
     observed_version: str | None = None
     observed_reasoning: str | None = None
+    drifted: bool = False
     lifecycle_status: Literal[
         "completed", "unassigned", "startup_failed", "errored", "timed_out", "unknown"
     ]
