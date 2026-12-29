@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import pickle
 import re
+import threading
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -732,7 +733,8 @@ async def test_a_run_that_moved_during_the_read_stores_nothing(
     rows = actor_metrics.ActorPass.rows
 
     def meanwhile(self: Any) -> Any:
-        """Change the run while its rows are built."""
+        """Change the run while its rows are built, which must not hold the loop."""
+        assert threading.current_thread() is not threading.main_thread()
         found = rows(self)
         if moved == "generation":
             run.generation += 1
@@ -1004,10 +1006,10 @@ async def test_a_roster_is_read_to_one_past_the_limit(caller: str) -> None:
         await actor_metrics.current_actor_trials(session, {run.trial.trial_id: "rev"})
     assert asked
     for query in asked:
-        [limit] = re.findall(
-            r"LATERAL \(SELECT .* LIMIT %\((\w+)\)s\)", str(query), re.S
-        )
-        assert query.params[limit] == _MAX_RETAINED_STEP_ENTRIES + 1
+        found = re.findall(r"LATERAL \(SELECT .* LIMIT %\((\w+)\)s\)", str(query), re.S)
+        assert [query.params[name] for name in found] == [
+            _MAX_RETAINED_STEP_ENTRIES + 1
+        ]
 
 
 async def test_a_run_imported_again_with_too_many_seats_loses_its_rows(
