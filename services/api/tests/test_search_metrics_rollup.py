@@ -101,7 +101,7 @@ def test_internal_ge_scores_query_enforces_audience_and_validity_predicates() ->
 
 
 def test_model_key_normalization_and_provider_qualification() -> None:
-    """Resolve internal GE model keys deterministically and exclude blanks."""
+    """Canonicalize internal and public model keys to one bare model identifier."""
     assert (
         resolve_trial_model_key(
             resolved_model_name="Claude-Sonnet-4-5",
@@ -109,7 +109,7 @@ def test_model_key_normalization_and_provider_qualification() -> None:
             eval_config_model_name="cfg",
             model_provider="Anthropic",
         )
-        == "anthropic/claude-sonnet-4-5"
+        == "claude-sonnet-4-5"
     )
     assert (
         resolve_trial_model_key(
@@ -118,16 +118,16 @@ def test_model_key_normalization_and_provider_qualification() -> None:
             eval_config_model_name=None,
             model_provider="openai",
         )
-        == "openai/gpt-5"
+        == "gpt-5"
     )
     assert (
         resolve_trial_model_key(
             resolved_model_name="   ",
             model_name=None,
-            eval_config_model_name="gemini-2.5-pro",
+            eval_config_model_name="openrouter/google/gemini-2.5-pro",
             model_provider="google",
         )
-        == "google/gemini-2.5-pro"
+        == "gemini-2.5-pro"
     )
     assert (
         resolve_trial_model_key(
@@ -138,9 +138,39 @@ def test_model_key_normalization_and_provider_qualification() -> None:
         )
         is None
     )
-    assert normalize_model_key("  OpenAI/GPT-5  ") == "openai/gpt-5"
+    assert normalize_model_key("  OpenAI/GPT-5  ") == "gpt-5"
+    assert normalize_model_key("GPT-5") == "gpt-5"
     assert normalize_model_key("   ") is None
     assert normalize_model_key(None) is None
+
+
+def test_blending_prefixed_internal_and_bare_public_model_does_not_double_count() -> (
+    None
+):
+    """Provider-prefixed internal GE and bare public snapshot align as one model."""
+    tid = uuid4()
+    internal_key = resolve_trial_model_key(
+        resolved_model_name="gpt-5",
+        model_name="gpt-5",
+        eval_config_model_name=None,
+        model_provider="openai",
+    )
+    assert internal_key == "gpt-5"
+    comp = compute_task_metric(
+        tid,
+        _DIGEST_A,
+        "signed_in",
+        internal_scores={internal_key: 0.8},
+        internal_runtime_sec=25.0,
+        public_evidence=PublicEvidence(
+            model_scores={"GPT-5": 0.9}, typical_runtime_sec=40.0
+        ),
+    )
+    assert comp is not None
+    assert comp.row.model_count == 1
+    assert comp.row.difficulty_band is None
+    assert comp.row.source == "internal_ge"
+    assert comp.row.mean_score == pytest.approx(0.8)
 
 
 def test_public_snapshot_selection_keeps_newest_and_merges_distinct() -> None:

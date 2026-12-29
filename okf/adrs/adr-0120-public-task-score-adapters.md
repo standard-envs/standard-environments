@@ -108,22 +108,32 @@ metrics also record the scored and total task counts.
 `task_search_metrics` and `benchmark_search_metrics` separately for `public`
 (`run_visibility.audience_keys(None)`) and `signed_in`
 (`run_visibility.account_run_keys()`). Public leaderboard snapshots feed both
-audiences, while internal GE scored trials and `task_run_times` stay strictly
-scoped to each audience's run keys, excluding purged grading or root jobs,
-owner-only trials, retried attempts, control harnesses (`nop`, `oracle`),
-blank model keys and out-of-`[0, 1]` raw rewards. Internal GE scored trials
-match pinned task versions through `run_visibility.run_family` and
-`pinned_version_of`, and multiple trials for one model average within each
-model before cross-model statistics.
+audiences. Internal GE scored trials (`build_internal_ge_scores_query`) are
+scoped to each audience's run keys, match pinned task versions through
+`run_visibility.run_family` and `pinned_version_of`, and exclude
+non-authoritative or non-`scored` outcomes, purged grading or root jobs,
+`owner_only` root or outcome trials, retried attempts (`replaced_by_retry`),
+control harnesses (`nop`, `oracle`), blank model keys, and rewards outside
+`[0, 1]`. Internal GE observed runtimes delegate directly to
+`task_run_times.task_run_times(..., run_keys=...)` using each audience's run
+keys (sharing its lineage pooling and filters, with no separate `agent_name`
+filter). Full rollups evaluate current canonical publication members, tasks
+with `task_public_score_snapshots`, and tasks with direct visible internal GE
+trials (`Trial.task_id`); `--benchmark NAME` restricts evaluation and
+stale-row pruning to that current publication and its pinned members.
 
 Multiple public snapshot revisions for the same source key
 (`(benchmark, source_adapter, source_url)` for tasks, `(source_adapter,
 source_url)` for total `split_name = ''` benchmark snapshots) resolve to the
-newest `(imported_at, source_revision)` row. Distinct active public sources
-merge by casefolded model key (averaging shared models) and take the median
-positive runtime via `task_run_times.spread`. When blending internal GE and
-public evidence on a task, internal GE takes precedence for any model it
-scored and for runtime, while public snapshots supply additional models and
+newest `(imported_at, source_revision)` row. Both internal GE trials and
+public snapshots canonicalize model keys via `normalize_model_key` (trimmed,
+casefolded bare model name after any provider prefix `/`) so the same model is
+never double-counted across sources. Distinct active public sources merge by
+canonical model key (averaging shared models) and take the median positive
+runtime via `task_run_times.spread`. Multiple internal GE trials for one model
+average within each model before cross-model statistics. When blending internal
+GE and public evidence on a task, internal GE takes precedence for any model
+it scored and for runtime, while public snapshots supply additional models and
 fallback runtime without reading `tasks.declared_agent_timeout_sec`. `source`
 is `blended` only when both sides contributed to the emitted scores or
 runtime.

@@ -234,11 +234,14 @@ def audience_run_keys(audience: MetricAudience) -> tuple[str, ...]:
 
 
 def normalize_model_key(raw: str | None) -> str | None:
-    """Trim and casefold a non-empty model identifier; return `None` when blank."""
+    """Canonicalize a model identifier to its trimmed, casefolded bare model name."""
     if not isinstance(raw, str):
         return None
     cleaned = raw.strip()
-    return cleaned.casefold() if cleaned else None
+    if not cleaned:
+        return None
+    bare = cleaned.rsplit("/", 1)[-1].strip()
+    return (bare or cleaned).casefold()
 
 
 def resolve_trial_model_key(
@@ -246,23 +249,14 @@ def resolve_trial_model_key(
     resolved_model_name: str | None,
     model_name: str | None,
     eval_config_model_name: str | None,
-    model_provider: str | None,
+    model_provider: str | None = None,
 ) -> str | None:
-    """Resolve one internal GE model key, qualified with provider when unprefixed."""
-    chosen = next(
-        (
-            c.strip()
-            for c in (resolved_model_name, model_name, eval_config_model_name)
-            if isinstance(c, str) and c.strip()
-        ),
-        None,
-    )
-    if chosen is None:
-        return None
-    provider = model_provider.strip() if isinstance(model_provider, str) else ""
-    if provider and "/" not in chosen:
-        chosen = f"{provider}/{chosen}"
-    return chosen.casefold()
+    """Resolve one internal GE trial's model through `normalize_model_key`."""
+    _ = model_provider
+    for candidate in (resolved_model_name, model_name, eval_config_model_name):
+        if (normalized := normalize_model_key(candidate)) is not None:
+            return normalized
+    return None
 
 
 def _valid_score(value: object) -> float | None:

@@ -5,3 +5,10 @@
   status: pass
   method: "Read ADR-0120 lines 1-148 against search_metrics_rollup.py, cli.py, settings-admin.json, public_scores.py, and test_search_metrics_rollup.py; verified offline unit tests (156 passed) and isolated PG 18.7 scratch cluster rollup proof (dry-run, scoped apply, full apply, idempotent second apply, IS DISTINCT FROM guard, stale prune); live Cloud SQL writes not run."
   details: "Added audience-separated task_search_metrics and benchmark_search_metrics rollup service, ge-ingest search-metrics rollup CLI, and admin docs section."
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agy/sta-1350-p3-search-metrics-rollup"
+  at: "2026-12-29T11:38:13.928145Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0120 lines 100-158 after local-review fixes against search_metrics_rollup.py (normalize_model_key, resolve_trial_model_key, build_internal_ge_scores_query, _load_scope), task_run_times.py, and test_search_metrics_rollup.py; live Cloud SQL writes not run."
+  details: "Canonicalized internal and public model keys via bare model name and separated internal scored-trial predicates from task_run_times in ADR-0120."
