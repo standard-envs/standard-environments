@@ -193,10 +193,11 @@ When no step holds a seat's files, seats are read from the trial's own `agent/` 
 - Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
   `MAX_TRIAL_BYTES` (128 MiB). A trajectory past that counts as unreadable.
 - `status` is `unavailable` for a row with no readable trajectory, or with some of its parts' missing. Such a
-  row never replaces an `available` one. A merged document over the projection limits keeps its `metrics` and
-  loses its maps.
+  row never replaces an `available` one. A seat whose whole-trial row is `unavailable` also keeps the step rows
+  it had. A merged document over the projection limits keeps its `metrics` and loses its maps.
 - The score drain owns the three first-token columns
-  ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)).
+  ([ADR-0035](../adrs/adr-0035-gateway-ttft-read-time-attribution.md#team-seats)). It updates seats in the order
+  of the table's key, so a save and a purge first lock the trial's rows in that order (`lock_actor_rows`).
 
 A row's `source_revision` covers the trial's source and its seats' names and CLIs. A repeated import that adds a
 seat or its CLI writes the trial's row, whose trigger queues the preparation (`task_history._project`).

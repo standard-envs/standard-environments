@@ -963,11 +963,58 @@ async def test_a_run_whose_seats_are_gone_loses_their_rows(
             trial_id=run.trial.trial_id,
             source_revision="older",
             extractor_version=actor_metrics.ACTOR_EXTRACTOR_VERSION,
+            phase="",
+            actor="dev",
         )
     ]
     await prepare(run)
     assert len(run.cleared) == 1
     assert run.actor_rows == {}
+
+
+@pytest.mark.parametrize(
+    ("status", "roster", "gone"),
+    [
+        ("unavailable", ("dev",), []),
+        ("available", ("dev",), [("build", "dev")]),
+        ("unavailable", (), [("", "dev"), ("build", "dev")]),
+    ],
+    ids=["files gone", "read elsewhere", "seat gone"],
+)
+async def test_a_save_locks_the_stored_rows_and_drops_those_it_disproves(
+    status: str, roster: tuple[str, ...], gone: list[tuple[str, str]]
+) -> None:
+    """The lock comes first, in the order the drain updates seats, or the two deadlock.
+    A seat's step row outlives files that are gone, as its other rows do."""
+    stored = [("", "dev"), ("build", ""), ("build", "dev")]
+    session = AsyncMock()
+    session.execute.side_effect = lambda query: (
+        [SimpleNamespace(phase=p, actor=a) for p, a in stored]
+        if "FOR NO KEY UPDATE" in str(query.compile(dialect=postgresql.dialect()))
+        else []
+    )
+    columns = dict.fromkeys(TrialActorMetricProjection.__table__.columns.keys())
+    rows = [
+        {**columns, "phase": phase, "actor": actor, "kind": kind, "status": status}
+        for phase, actor, kind in [
+            ("build", "", "phase"),
+            *(("", seat, "seat") for seat in roster),
+        ]
+    ]
+    await actor_metrics.save_actor_rows(session, uuid4(), rows)
+    queries = [
+        call.args[0].compile(dialect=postgresql.dialect())
+        for call in session.execute.await_args_list
+    ]
+    [lock, *writes] = [q for q in queries if TABLE in str(q)]
+    assert re.search(
+        rf"ORDER BY {TABLE}.trial_id, {TABLE}.phase, {TABLE}.actor FOR NO KEY",
+        str(lock),
+    )
+    deleted = [q for q in writes if str(q).startswith("DELETE")]
+    assert [v for q in deleted for v in q.params.values() if isinstance(v, list)] == (
+        [gone] if gone else []
+    )
 
 
 def test_a_seat_past_the_document_limit_keeps_the_figures_its_drain_reads() -> None:
@@ -1089,8 +1136,14 @@ async def test_purge_cascades_actor_metric_projections() -> None:
 
     session: Any = SimpleNamespace(execute=AsyncMock())
     await display_purge.delete_job_displays(session, uuid4())
-    deleted = [call.args[0].table.name for call in session.execute.await_args_list]
-    assert TABLE in deleted
+    [lock, delete] = [
+        sql
+        for call in session.execute.await_args_list
+        if TABLE in (sql := str(call.args[0].compile(dialect=postgresql.dialect())))
+    ]
+    # As a save: rows locked in another order than the drain's deadlock with it.
+    assert lock.endswith("FOR NO KEY UPDATE")
+    assert delete.startswith(f"DELETE FROM {TABLE}")
 
 
 async def test_backfill_asks_for_seats_and_steps_that_were_never_measured(

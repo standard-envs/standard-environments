@@ -446,6 +446,8 @@ class ActorPass:
         scope = self.scope(path)
         if scope is None:
             return
+        # Review finding (other sources' totals are lost) shown invalid: a seat's or a
+        # step's path is one file. Only the trial's own path joins several.
         if sealed:
             document = {**document, "final_metrics": sealed[0]}
         self.traces[scope] = None
@@ -758,6 +760,21 @@ async def actor_pass(
     )
 
 
+async def lock_actor_rows(
+    session: AsyncSession, trials: Collection[UUID] | sa.Select[tuple[UUID]]
+) -> list[tuple[str, str]]:
+    """Lock the stored rows of *trials* in the order `refresh_seat_ttft` updates them,
+    since any other order deadlocks with it; each row's phase and actor."""
+    table = TrialActorMetricProjection
+    found = await session.execute(
+        sa.select(table.phase, table.actor)
+        .where(table.trial_id.in_(trials))
+        .order_by(table.trial_id, table.phase, table.actor)
+        .with_for_update(key_share=True)
+    )
+    return [(row.phase, row.actor) for row in found]
+
+
 async def save_actor_rows(
     session: AsyncSession, trial_id: UUID, rows: Sequence[dict[str, Any]]
 ) -> None:
@@ -782,14 +799,21 @@ async def save_actor_rows(
     for row in rows:
         if row["kind"] == "phase":
             row["score"] = rewards.get(f"{row['phase']}/reward")
-    await session.execute(
-        sa.delete(table).where(
-            table.trial_id == trial_id,
-            sa.tuple_(table.phase, table.actor).not_in(
-                [(row["phase"], row["actor"]) for row in rows]
-            ),
+    found = {(row["phase"], row["actor"]): row for row in rows}
+    gone = [
+        (phase, actor)
+        for phase, actor in await lock_actor_rows(session, [trial_id])
+        if (phase, actor) not in found
+        # A seat whose files are gone has no row for a step it was read in before.
+        and ((seat := found.get(("", actor))) is None or seat["status"] == "available")
+    ]
+    if gone:
+        await session.execute(
+            sa.delete(table).where(
+                table.trial_id == trial_id,
+                sa.tuple_(table.phase, table.actor).in_(gone),
+            )
         )
-    )
     if not rows:
         return
     statement = insert(table).values(list(rows))

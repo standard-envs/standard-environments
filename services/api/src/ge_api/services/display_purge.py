@@ -11,6 +11,7 @@ from ge_api.db.tables import (
     TrialActorMetricProjection,
     TrialDisplayProjection,
 )
+from ge_api.services.actor_metrics import lock_actor_rows
 
 
 async def delete_job_displays(session: AsyncSession, job_id: UUID) -> None:
@@ -22,6 +23,7 @@ async def delete_job_displays(session: AsyncSession, job_id: UUID) -> None:
             TrialDisplayProjection.trial_id.in_(trial_ids)
         )
     )
+    await lock_actor_rows(session, trial_ids)
     await session.execute(
         sa.delete(TrialActorMetricProjection).where(
             TrialActorMetricProjection.trial_id.in_(trial_ids)
