@@ -19,7 +19,17 @@ export const PROFILE_FIELDS = [
 ] as const;
 
 export type ProfileFieldKey = (typeof PROFILE_FIELDS)[number]["key"];
-type ProfileWireKey = (typeof PROFILE_FIELDS)[number]["wire"];
+
+const QUESTIONS = [
+  { key: "building", wire: "building", label: "What are you building?", required: false },
+  { key: "heardAbout", wire: "heard_about", label: "Where did you hear about us?", required: false },
+] as const;
+
+const NAMES = PROFILE_FIELDS.filter(/** The literal required flag narrows the type to the two names. */ (field) => field.required);
+export const ONBOARDING_FIELDS = [...NAMES, ...QUESTIONS] as const;
+type AnswerKey = (typeof QUESTIONS)[number]["key"];
+type InputKey = ProfileFieldKey | AnswerKey;
+export type OnboardingDraft = Readonly<Record<(typeof ONBOARDING_FIELDS)[number]["key"], string>>;
 
 /** What the form holds: every field as typed, blank for a cleared one. */
 export type ProfileDraft = Readonly<Record<ProfileFieldKey, string>>;
@@ -35,9 +45,13 @@ const profileWireSchema = z.object({
   email: z.string().nullable(),
   role: z.enum(ROLES),
   profile_complete: z.boolean(),
+  onboarding_pending: z.boolean().nullable(),
+  building: z.string().nullable(),
+  heard_about: z.string().nullable(),
 });
 
-export interface Profile extends Readonly<Record<ProfileFieldKey, string | null>> {
+export interface Profile extends Readonly<Record<InputKey, string | null>> {
+  readonly onboardingPending: boolean | null;
   /** The name other people see: first and last name, or a fixture account's label. */
   readonly displayName: string | null;
   /** The sign-in email from WorkOS; null in local fixture sign-in. */
@@ -51,26 +65,29 @@ const fieldErrorsWireSchema = z.array(
   z.object({ loc: z.array(z.union([z.string(), z.number()])), msg: z.string() }),
 );
 
+/** An account save or read refusal with any field errors the API supplied. */
 export class ProfileRequestError extends Error {
+  /** Retain the HTTP status and the fields that need correcting. */
   constructor(
     message: string,
     readonly status: number,
     /** The API's refusal for each field it named, keyed by form field. */
-    readonly fieldErrors: Readonly<Partial<Record<ProfileFieldKey, string>>> = {},
+    readonly fieldErrors: Readonly<Partial<Record<InputKey, string>>> = {},
   ) {
     super(message);
     this.name = "ProfileRequestError";
   }
 }
 
+/** Map a validation refusal to the corresponding form control. */
 function requestError(payload: unknown, status: number): ProfileRequestError {
   const parsed = errorWireSchema.safeParse(payload);
   const detail = parsed.success ? parsed.data.detail : null;
   const refusals = fieldErrorsWireSchema.safeParse(detail);
-  const fieldErrors: Partial<Record<ProfileFieldKey, string>> = {};
+  const fieldErrors: Partial<Record<InputKey, string>> = {};
   if (refusals.success) {
     for (const refusal of refusals.data) {
-      const field = PROFILE_FIELDS.find((each) => each.wire === refusal.loc.at(-1));
+      const field = [...PROFILE_FIELDS, ...QUESTIONS].find(/** Match the last path segment. */ (each) => each.wire === refusal.loc.at(-1));
       if (field) fieldErrors[field.key] = refusal.msg;
     }
   }
@@ -81,6 +98,7 @@ function requestError(payload: unknown, status: number): ProfileRequestError {
   );
 }
 
+/** Read the owner profile returned by either request. */
 async function profileJson(path: string, init: RequestInit): Promise<Profile> {
   const result = await fetch(`${API_BASE_URL}/settings/profile${path}`, init);
   const payload: unknown = await result.json().catch(() => null);
@@ -96,16 +114,25 @@ async function profileJson(path: string, init: RequestInit): Promise<Profile> {
     email: wire.email,
     role: wire.role,
     profileComplete: wire.profile_complete,
+    onboardingPending: wire.onboarding_pending,
+    building: wire.building,
+    heardAbout: wire.heard_about,
   };
 }
 
+/** Read the current account when its replica row is unavailable. */
 export function fetchProfile(signal?: AbortSignal): Promise<Profile> {
   return profileJson("", { signal });
 }
 
-export function writeProfile(draft: ProfileDraft): Promise<Profile> {
-  const body: Partial<Record<ProfileWireKey, string>> = {};
-  for (const field of PROFILE_FIELDS) body[field.wire] = draft[field.key];
+/** A nested response distinguishes an intentional skip from a later Settings edit. */
+export function writeProfile(draft: ProfileDraft | OnboardingDraft): Promise<Profile> {
+  const body = "building" in draft
+    ? {
+        ...Object.fromEntries(NAMES.map(/** Send only the names shown here. */ (field) => [field.wire, draft[field.key]])),
+        onboarding: Object.fromEntries(QUESTIONS.map(/** Include blank answers. */ (field) => [field.wire, draft[field.key]])),
+      }
+    : Object.fromEntries(PROFILE_FIELDS.map(/** Replace the editable fields. */ (field) => [field.wire, draft[field.key]]));
   return profileJson("", {
     method: "PUT",
     headers: { "content-type": "application/json" },

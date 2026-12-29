@@ -46,6 +46,8 @@ Evaluations mixes private benchmarks and workflows on one route.
   harness versions, trials, traces and private sources.
 - Identify the person by account ID and send their email and shared organization ID.
   Use `useSharedOrganization` for membership. A missing ID becomes null.
+  Include each nonempty [first sign-in answer](adr-0115-new-user-onboarding-questions.md)
+  from the saved profile in the person properties.
 - Send page views on path changes and classify clicks by control type. Rebuild the
   event fields before sending. Replace dynamic segments with `:id` and drop queries,
   fragments and referrers. Apply the same address template to replay metadata.

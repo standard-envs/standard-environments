@@ -5,6 +5,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 
 import { useSharedOrganization } from "@/app/(app)/tasks/organization-work";
 import { useAnalyticsConsent } from "@/components/analytics-consent";
+import { useProfile } from "@/data/profile-hooks";
 import { trackingAllowed } from "@/lib/analytics-consent";
 import type { AnalyticsPage } from "@/lib/app-analytics";
 import { useIdentity } from "@/lib/identity";
@@ -32,13 +33,20 @@ export function AppAnalytics() {
 function AllowedAnalytics({ project, pathname, page }: { project: string; pathname: string; page: string }) {
   const { identity } = useIdentity();
   const { sharedId } = useSharedOrganization(identity);
+  const { data: profile } = useProfile(identity.userId, identity);
+  // Review #5058: saved answers cannot be cleared. A missing value can mean
+  // the profile is still loading, so it must not erase a PostHog property.
+  const building = profile?.building ?? null;
+  const heardAbout = profile?.heardAbout ?? null;
   const personProperties = useMemo(/** Send only the signed-in account's analytics fields. */ () => ({
     email: identity.email ?? null, organization_id: sharedId ?? null,
-  }), [identity.email, sharedId]);
+    ...(building && { building }),
+    ...(heardAbout && { heard_about: heardAbout }),
+  }), [identity.email, sharedId, building, heardAbout]);
   const current = useRef<AnalyticsPage>({ pathname, page, personProperties });
   const update = useRef<(() => void) | null>(null);
 
-  useLayoutEffect(/** Publish committed routes and membership changes to the current client. */ () => {
+  useLayoutEffect(/** Publish committed route and account changes to the current client. */ () => {
     current.current = { pathname, page, personProperties };
     update.current?.();
   }, [pathname, page, personProperties]);

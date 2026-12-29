@@ -33,12 +33,12 @@ function wrapper({ children }: { children: ReactNode }) {
 
 const OWNER = { displayName: "Alice", email: "alice@example.test", role: "contributor" } as const;
 const PROFILE: ZeroViewerProfile = { userId: "alice", firstName: "Alice", lastName: "A", githubUsername: "alice",
-  linkedinUrl: null, websiteUrl: null, profileComplete: true, recordGatewayCalls: false };
+  linkedinUrl: null, websiteUrl: null, profileComplete: true, onboardingPending: null, building: null, heardAbout: null, recordGatewayCalls: false };
 const KEY: ZeroApiKey = { prefix: "abc123", userId: "alice", label: "laptop", workflowId: null, createdAt: 1_700_000_000_000,
   lastUsedAt: null, expiresAt: null, revokedAt: null };
 
 const profileWire = { first_name: "Alice", last_name: "A", github_username: null, linkedin_url: null, website_url: null,
-  display_name: "Alice A", email: "alice@example.test", role: "contributor", profile_complete: true };
+  display_name: "Alice A", email: "alice@example.test", role: "contributor", profile_complete: true, onboarding_pending: null, building: null, heard_about: null };
 
 beforeEach(() => {
   clearPendingWrites();
@@ -50,18 +50,21 @@ beforeEach(() => {
 });
 
 it("answers the profile from the replica row with no REST read", /** The replica row is the whole read. */ async () => {
-  replica.profile = PROFILE;
+  replica.profile = { ...PROFILE, building: "Search", heardAbout: "A friend", onboardingPending: false };
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   const { result } = renderHook(() => useProfile("alice", OWNER), { wrapper });
   await waitFor(() => expect(result.current.data?.profileComplete).toBe(true));
-  expect(result.current.data).toMatchObject({ firstName: "Alice", email: "alice@example.test", role: "contributor" });
+  expect(result.current.data).toMatchObject({
+    firstName: "Alice", email: "alice@example.test", role: "contributor",
+    building: "Search", heardAbout: "A friend", onboardingPending: false,
+  });
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it("ignores a replica change that leaves the profile fields alone", /** A toggled switch is not a newer profile. */ () => {
   const row: ZeroViewerProfile = { userId: "alice", firstName: "Ada", lastName: "Lovelace", githubUsername: "ada",
-    linkedinUrl: null, websiteUrl: null, profileComplete: true, recordGatewayCalls: false };
+    linkedinUrl: null, websiteUrl: null, profileComplete: true, onboardingPending: null, building: null, heardAbout: null, recordGatewayCalls: false };
   expect(profileSupersedes(row, { ...row, recordGatewayCalls: true })).toBe(false);
   expect(profileSupersedes(row, { ...row, firstName: "Grace" })).toBe(true);
   expect(profileSupersedes(undefined, row)).toBe(false);

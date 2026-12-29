@@ -613,6 +613,7 @@ export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean)
 /** One account's own profile row and call-record switch, as the replica holds it. */
 export type ZeroViewerProfile = { userId: string; firstName: string | null; lastName: string | null;
   githubUsername: string | null; linkedinUrl: string | null; websiteUrl: string | null;
+  onboardingPending: boolean | null; building: string | null; heardAbout: string | null;
   profileComplete: boolean; recordGatewayCalls: boolean };
 /** The viewer's own profile row; nothing names another account, so the read takes no id. */
 export function useZeroViewerProfile(enabled: boolean, read?: string): ZeroViewerProfile | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {

@@ -45,7 +45,7 @@ async def test_new_identity_is_a_contributor_with_a_personal_organization(monkey
         ContributorStatus.QUALIFYING,
     )
     personal.assert_awaited_once_with(session, "new-account")
-    profile.assert_awaited_once_with(session, "new-account")
+    profile.assert_awaited_once_with(session, "new-account", onboarding_pending=True)
 
 
 def test_nameless_contributor_can_read_but_cannot_write(monkeypatch):

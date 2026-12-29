@@ -16,10 +16,13 @@
     {
       "table": "account_profile_rows",
       "columns": [
+        "building",
         "first_name",
         "github_username",
+        "heard_about",
         "last_name",
         "linkedin_url",
+        "onboarding_pending",
         "profile_complete",
         "record_gateway_calls",
         "user_id",

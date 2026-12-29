@@ -13,7 +13,7 @@ import { queryMarkStates, type ReadMode } from "@/test/query-mark-states";
 import { Profile } from "./profile";
 
 const SAVED = {
-  profile_complete: true,
+  profile_complete: true, onboarding_pending: false, building: "Search", heard_about: "Ada",
   first_name: "Ada",
   last_name: "Lovelace",
   github_username: "ada",
@@ -24,7 +24,7 @@ const SAVED = {
   role: "contributor",
 };
 const EMPTY = {
-  profile_complete: false,
+  profile_complete: false, onboarding_pending: null, building: null, heard_about: null,
   first_name: null,
   last_name: null,
   github_username: null,

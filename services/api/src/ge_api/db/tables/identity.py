@@ -75,6 +75,9 @@ class User(Base):
     github_username: Mapped[str | None] = mapped_column(sa.Text)
     linkedin_url: Mapped[str | None] = mapped_column(sa.Text)
     website_url: Mapped[str | None] = mapped_column(sa.Text)
+    building: Mapped[str | None] = mapped_column(sa.Text)
+    heard_about: Mapped[str | None] = mapped_column(sa.Text)
+    onboarding_pending: Mapped[bool | None] = mapped_column(sa.Boolean)
     is_active: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.true()
     )
@@ -119,6 +122,9 @@ class AccountProfileRow(Base):
     github_username: Mapped[str | None] = mapped_column(sa.Text)
     linkedin_url: Mapped[str | None] = mapped_column(sa.Text)
     website_url: Mapped[str | None] = mapped_column(sa.Text)
+    building: Mapped[str | None] = mapped_column(sa.Text)
+    heard_about: Mapped[str | None] = mapped_column(sa.Text)
+    onboarding_pending: Mapped[bool | None] = mapped_column(sa.Boolean)
     profile_complete: Mapped[bool] = mapped_column(
         sa.Boolean, nullable=False, server_default=sa.false()
     )

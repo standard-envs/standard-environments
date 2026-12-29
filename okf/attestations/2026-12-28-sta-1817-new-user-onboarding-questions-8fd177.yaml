@@ -1,0 +1,33 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1817"
+  at: "2026-12-28T23:31:27.306542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for viewer.profile, account_profile_rows, onboarding, first sign-in and zero-display-sync.md. Reviewed their references to Zero display sync and its owner profile change. Did not reread the campaign implementation or comparison experiment."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1817"
+  at: "2026-12-28T23:31:27.306542Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for viewer.profile, account_profile_rows, onboarding, first sign-in and zero-display-sync.md. Reviewed their references to Zero display sync and its owner profile change. Did not reread the campaign implementation or comparison experiment."
+- note: "okf/adrs/adr-0115-new-user-onboarding-questions.md"
+  by: "codex/sta-1817"
+  at: "2026-12-29T02:49:17.988058Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0115 against account creation, profile validation and saves, the owner query, the welcome form and consent-gated PostHog updates. Checked local PostgreSQL and browser results with synthetic identities. Live analytics and hosted admin display were not exercised."
+  details: "New accounts can answer or skip both questions when saving their name."
+- note: "okf/adrs/adr-0115-new-user-onboarding-questions.md"
+  by: "codex/sta-1817"
+  at: "2026-12-29T04:12:53.883235Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0115 and checked the mixed link rule against ProfileWrite, save_profile and write_account_profile. Rechecked the new account flag, viewer.profile predicate, ProfileGate branches and AllowedAnalytics mapping. No live PostHog check."
+  details: "The first submission can set or clear individual profile links and preserves omitted links."
+- note: "okf/adrs/adr-0115-new-user-onboarding-questions.md"
+  by: "codex/sta-1817"
+  at: "2026-12-29T04:53:48.400088Z"
+  kind: reread
+  status: pass
+  method: "Reread ADR-0115 and the WelcomeForm change against the key from analyticsSettings, the layout provider, useAnalyticsConsent and AppAnalytics consent and profile conditions. Did not inspect live configuration or traffic."
+  details: "The welcome form explains the transfer before saving when PostHog is configured."

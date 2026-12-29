@@ -29,7 +29,7 @@ async def read_profile(session: AsyncSession, user_id: str) -> User | None:
 async def save_profile(
     session: AsyncSession, user_id: str, profile: ProfileWrite
 ) -> User | None:
-    """Replace the profile and set `display_name` to its first and last name."""
+    """Save names and profile links, accepting answers while the prompt is pending."""
     # Security check, 2026-10-07: a typed name is not verified and two accounts may
     # hold the same one. No uniqueness rule: people share names; the role label is
     # server-set, and People shows the admin each account's WorkOS email.
@@ -43,23 +43,35 @@ async def save_profile(
     before = await session.scalar(
         sa.select(User.display_name).where(User.user_id == user_id)
     )
-    saved = await session.scalar(
-        sa.update(User)
-        .where(User.user_id == user_id)
-        .values(**profile.model_dump(), display_name=name)
-        .returning(User.user_id)
+    update = sa.update(User).where(User.user_id == user_id).values(display_name=name)
+    if profile.onboarding is not None:
+        # The welcome form omits links. A client may also set or clear them explicitly.
+        update = update.where(User.onboarding_pending.is_(True)).values(
+            **profile.model_dump(exclude={"onboarding"}, exclude_unset=True),
+            onboarding_pending=False,
+            **profile.onboarding.model_dump(),
+        )
+    else:
+        update = update.values(**profile.model_dump(exclude={"onboarding"}))
+    row = await session.scalar(
+        update.returning(User).execution_options(populate_existing=True)
     )
-    if saved is None:
-        return None
-    # The replica's row takes the flag from this rule, not a second copy of it in SQL.
+    if row is None:
+        return (
+            await read_profile(session, user_id)
+            if profile.onboarding is not None
+            else None
+        )
+    # Use the stored links for completion even when the form submitted no links.
     await write_account_profile(
         session,
         user_id,
-        first_name=profile.first_name,
-        last_name=profile.last_name,
-        github_username=profile.github_username,
-        linkedin_url=profile.linkedin_url,
-        website_url=profile.website_url,
+        first_name=row.first_name,
+        last_name=row.last_name,
+        github_username=row.github_username,
+        linkedin_url=row.linkedin_url,
+        website_url=row.website_url,
+        onboarding=profile.onboarding,
     )
     if before != name:
         await refresh_listings(session, CustomBenchmark.owner_id == user_id)
@@ -68,7 +80,7 @@ async def save_profile(
         # figure. That queued saves hold connections briefly is inferred, not measured.
         # A per-user slot (a cap) or an index would answer no measured incident.
         await notify_leaderboard_pages(session, users=[user_id])
-    return await read_profile(session, user_id)
+    return row
 
 
 async def person_names(

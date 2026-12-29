@@ -11,6 +11,7 @@ from ge_api.db.tables.identity import User
 from ge_api.profile_schemas import ProfileWrite
 from ge_api.routers.settings import write_gateway_calls
 from ge_api.schemas import GatewayCallsSetting
+from ge_api.services.account_profile import ensure_account_profile
 from ge_api.services.identity import (
     DatabasePrincipalRepository,
     _create_identity,
@@ -43,7 +44,6 @@ def _profile(
 async def test_save_profile_writes_all_five_saved_fields() -> None:
     """The saved names and links reach the projection through the caller's session."""
     session = AsyncMock()
-    session.scalar.side_effect = ["Ada Lovelace", "user-1"]
     profile = ProfileWrite(
         first_name="Ada",
         last_name="Lovelace",
@@ -52,12 +52,29 @@ async def test_save_profile_writes_all_five_saved_fields() -> None:
         website_url="https://ada.example",
     )
 
-    with (
-        patch("ge_api.services.profile.write_account_profile", AsyncMock()) as write,
-        patch("ge_api.services.profile.read_profile", AsyncMock()),
-    ):
+    session.scalar.side_effect = [
+        "Ada Lovelace",
+        User(
+            user_id="user-1",
+            role=Role.CONTRIBUTOR,
+            first_name="Ada",
+            last_name="Lovelace",
+            github_username="ada",
+            linkedin_url=LINKEDIN,
+            website_url="https://ada.example",
+        ),
+    ]
+    with patch("ge_api.services.profile.write_account_profile", AsyncMock()) as write:
         await save_profile(session, "user-1", profile)
 
+    params = (
+        session.scalar.await_args.args[0].compile(dialect=postgresql.dialect()).params
+    )
+    assert (
+        not {"building", "heard_about", "onboarding_pending", "onboarding"}
+        & params.keys()
+    )
+    assert params["github_username"] == "ada"
     write.assert_awaited_once_with(
         session,
         "user-1",
@@ -66,6 +83,7 @@ async def test_save_profile_writes_all_five_saved_fields() -> None:
         github_username=profile.github_username,
         linkedin_url=profile.linkedin_url,
         website_url=profile.website_url,
+        onboarding=None,
     )
 
 
@@ -285,7 +303,7 @@ async def test_the_record_switch_writes_its_row_before_the_commit() -> None:
 
 
 async def test_a_new_identity_gets_its_projection_row() -> None:
-    """The account a first sign-in creates has its empty projection row."""
+    """First sign-in marks both the account and its owner row for the questions."""
     session = MagicMock()
     session.execute = AsyncMock(return_value=MagicMock())
     session.flush = AsyncMock()
@@ -295,12 +313,19 @@ async def test_a_new_identity_gets_its_projection_row() -> None:
     session.execute.return_value.scalar_one_or_none.return_value = stored
 
     with patch(
-        "ge_api.services.identity.ensure_account_profile", AsyncMock()
+        "ge_api.services.identity.ensure_account_profile", wraps=ensure_account_profile
     ) as ensure:
         user = await _create_identity(session, "oidc:x", "subject", "a@b.c")
 
     assert user is stored
-    ensure.assert_awaited_once_with(session, "user-1")
+    ensure.assert_awaited_once_with(session, "user-1", onboarding_pending=True)
+    insert = session.execute.await_args_list[0].args[0]
+    values = dict(
+        zip(insert._select_names, insert.select.selected_columns, strict=True)
+    )
+    assert str(values["onboarding_pending"]) == "true"
+    owner = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert owner.params["onboarding_pending"] is True
 
 
 async def test_the_cli_user_gets_its_projection_row() -> None:
