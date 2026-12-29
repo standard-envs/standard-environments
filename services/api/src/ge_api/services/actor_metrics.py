@@ -669,7 +669,8 @@ async def actor_pass(
     session: AsyncSession, trial: Trial, job: JobSubmission, source: str
 ) -> ActorPass | None:
     """What a trial's seats and steps need from the database, read before its files;
-    None for a trial with neither, or whose rows are current."""
+    None when its rows are current, or it has neither and no saved row to clear."""
+    table = TrialActorMetricProjection
     members = {
         row.seat_name: row.observed_cli
         for row in await session.execute(
@@ -679,7 +680,8 @@ async def actor_pass(
         )
     }
     steps = step_records(trial.harbor_payload)
-    if not members and not steps:
+    saved = sa.select(sa.exists().where(table.trial_id == trial.trial_id))
+    if not members and not steps and not await session.scalar(saved):
         return None
     if await current_actor_trials(session, {trial.trial_id: source}):
         return None

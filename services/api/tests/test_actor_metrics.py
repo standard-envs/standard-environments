@@ -254,6 +254,7 @@ class SavedRun:
         self.generation = 1
         self.open = False
         self.actor_rows: dict[tuple[str, str], dict[str, Any]] = {}
+        self.cleared: list[str] = []
         self.added: list[Any] = []
 
     def _answer(self, statement: Any) -> Any:
@@ -263,6 +264,8 @@ class SavedRun:
         if sql.startswith("INSERT INTO " + TABLE):
             self._keep(statement)
             return Rows([])
+        if sql.startswith("DELETE FROM " + TABLE):
+            self.cleared.append(sql)
         if not sql.startswith("SELECT"):
             return Rows([])
         for table, rows in (
@@ -293,6 +296,8 @@ class SavedRun:
             sql = str(statement)
             if "display_projection_jobs" in sql:
                 return self.generation
+            if TABLE in sql:
+                return bool(self.stored)
             return bool(self.members) if "trial_team_members" in sql else 0
 
         async def get(model: Any, key: Any, **_: Any) -> Any:
@@ -689,6 +694,25 @@ async def test_a_run_with_no_seat_or_step_stores_no_row(
     await prepare(plain)
     assert plain.actor_rows == {}
     assert len(plain.added) == 2
+
+
+async def test_a_run_whose_seats_are_gone_loses_their_rows(
+    prepare: Callable[..., Any], tmp_path: Path
+) -> None:
+    """A complete re-ingest that names no seat deletes them all, so nothing keeps the
+    rows of an older source."""
+    _write(tmp_path / "trial", {"agent/trajectory.json": DEV_BUILD})
+    run = SavedRun({})
+    run.stored = [
+        SimpleNamespace(
+            trial_id=run.trial.trial_id,
+            source_revision="older",
+            extractor_version=actor_metrics.ACTOR_EXTRACTOR_VERSION,
+        )
+    ]
+    await prepare(run)
+    assert len(run.cleared) == 1
+    assert run.actor_rows == {}
 
 
 def test_a_seat_past_the_document_limit_keeps_the_figures_its_drain_reads() -> None:

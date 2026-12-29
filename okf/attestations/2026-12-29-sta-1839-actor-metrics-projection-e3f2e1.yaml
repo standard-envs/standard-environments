@@ -96,3 +96,10 @@
   status: pass
   method: "Read the note after the rebase onto 1ddcc024a. Checked the status rows for STA-1836 and STA-1839 against migrations 20261229_team_member_labels and 20261229_trial_actor_metric_projections. Its measurements were not re-run and its other decisions were not checked against code."
   details: "STA-1839: kept the labels row from #5053 and named PR 04a and 04b in the seat and step metrics row."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T04:19:38.873268Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence on a trial that no longer has seats or steps against actor_pass, current_actor_trials and save_actor_rows in actor_metrics.py. The rest of the note was not re-read."
+  details: "STA-1839: a trial left with no seat and no step has its saved rows cleared."

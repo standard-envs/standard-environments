@@ -160,7 +160,8 @@ cancellation sequence is documented in [Uploaded trace data](trace-data.md).
 ### Seat and step metrics (2026-12-29, STA-1839)
 
 The same preparation stores each seat's and step's metrics in `trial_actor_metric_projections`, for a trial
-with rows in `trial_team_members` or records in its result's `step_results`. Any other trial has none.
+with rows in `trial_team_members` or records in its result's `step_results`. Any other trial has none, and
+one that no longer has either loses its rows when it is next prepared from a new source.
 `extract_playback` shows each document it decodes to `ActorPass.observe`, so a trajectory is decoded once
 for both. One whose saved playback is already current is read for its metrics alone, and its display row is not
 written. After the last trajectory, `ActorPass.rows` reads each `hub/` folder and the seats' session files in
