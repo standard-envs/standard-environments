@@ -168,6 +168,7 @@ async def run_application_taxonomy_rollout(
                 "identity": stage_identity,
                 "starting_cost_usd": str(budget.spent),
                 "task_ids": [str(task_id) for task_id in candidates],
+                **({"cache_namespace": uuid4().hex} if correction else {}),
             },
         )
         records = read_records(args.report_json)
@@ -176,6 +177,11 @@ async def run_application_taxonomy_rollout(
         or records[0].get("identity") != stage_identity
     ):
         raise ControlledTaxonomyAccountingBlocked("taxonomy stage identity changed")
+    cache_namespace = records[0].get("cache_namespace") if correction else None
+    if correction and (not isinstance(cache_namespace, str) or not cache_namespace):
+        raise ControlledTaxonomyAccountingBlocked(
+            "taxonomy correction stage is missing its cache namespace"
+        )
     task_ids = tuple(UUID(value) for value in records[0]["task_ids"])
     starting_cost = Decimal(records[0]["starting_cost_usd"])
     completed = {
@@ -244,13 +250,18 @@ async def run_application_taxonomy_rollout(
             route=OPENROUTER_JEV_MODEL,
             paid=True,
             max_spend_usd=starting_cost + args.max_cost_usd,
+            cache_namespace=cache_namespace,
         )
         unpaid = taxonomy_fallback(settings, client, secret)
         fallback = (
             None
             if unpaid is None
             else BudgetedTaxonomyClassifier(
-                unpaid, budget, route=taxonomy_fallback_route(settings), paid=False
+                unpaid,
+                budget,
+                route=taxonomy_fallback_route(settings),
+                paid=False,
+                cache_namespace=cache_namespace,
             )
         )
         while processed < args.max_tasks:

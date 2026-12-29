@@ -35,6 +35,15 @@ class TaxonomyBudgetExhausted(RuntimeError):
 _FALLBACK_DROPPED = "fallback_dropped"
 
 
+def _cache_key(
+    route: str, digest: str, cache_namespace: str | None = None
+) -> tuple[str, ...]:
+    """Keep namespaced correction responses separate from backlog cache keys."""
+    return (
+        (route, digest) if cache_namespace is None else (cache_namespace, route, digest)
+    )
+
+
 def append_record(path: Path, record: dict[str, Any]) -> None:
     """Append and flush a record before the caller performs its next action."""
     if path.is_symlink() or path.parent.is_symlink() or not path.parent.is_dir():
@@ -95,12 +104,12 @@ class ApplicationTaxonomyBudget:
         self.spent = Decimal(0)
         self.lock = asyncio.Lock()
         self.active_requests: set[str] = set()
-        self.request_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        self.request_locks: dict[tuple[str, ...], asyncio.Lock] = {}
         self.responses = path.with_name(path.name + ".responses")
         if self.responses.is_symlink():
             raise ControlledTaxonomyAccountingBlocked("unsafe taxonomy response path")
         self.responses.mkdir(mode=0o700, exist_ok=True)
-        self.cached: dict[tuple[str, str], dict[str, Any]] = {}
+        self.cached: dict[tuple[str, ...], dict[str, Any]] = {}
         self.pending: dict[str, dict[str, Any]] = {}
         self.reconciled: dict[str, ClassifierResponse] = {}
         self.reconciliation_receipts: dict[str, tuple[Decimal, str]] = {}
@@ -238,11 +247,22 @@ class ApplicationTaxonomyBudget:
         """The allowance before starting another paid request."""
         return max(Decimal(0), self.limit - self.spent)
 
-    def start(self, digest: str, route: str, *, paid: bool) -> dict[str, Any]:
+    def start(
+        self,
+        digest: str,
+        route: str,
+        *,
+        paid: bool,
+        cache_namespace: str | None = None,
+    ) -> dict[str, Any]:
         """Record request intent before any provider call."""
         if self.pending.keys() - self.active_requests:
             raise ControlledTaxonomyAccountingBlocked(
                 "taxonomy request charge is unknown"
+            )
+        if cache_namespace is not None and not cache_namespace:
+            raise ControlledTaxonomyAccountingBlocked(
+                "invalid taxonomy cache namespace"
             )
         if paid and self.remaining <= 0:
             raise TaxonomyBudgetExhausted("taxonomy paid-call budget exhausted")
@@ -253,6 +273,11 @@ class ApplicationTaxonomyBudget:
             "route": route,
             "paid": paid,
             "classifier_version": self.classifier_version,
+            **(
+                {"cache_namespace": cache_namespace}
+                if cache_namespace is not None
+                else {}
+            ),
         }
         append_record(self.path, request)
         self.pending[request["id"]] = request
@@ -321,6 +346,11 @@ class ApplicationTaxonomyBudget:
             != self.classifier_version
         ):
             return
+        namespace = request.get("cache_namespace")
+        if namespace is not None and (not isinstance(namespace, str) or not namespace):
+            raise ControlledTaxonomyAccountingBlocked(
+                "invalid taxonomy cache namespace"
+            )
         # A schema failure is replayed only for a fallback to answer; alone, Jev is
         # asked again on the next retry.
         if response.error is None or (
@@ -328,7 +358,9 @@ class ApplicationTaxonomyBudget:
             and request["paid"]
             and self.has_fallback
         ):
-            self.cached[(request["route"], request["digest"])] = request
+            self.cached[_cache_key(request["route"], request["digest"], namespace)] = (
+                request
+            )
 
     def reconcile(self, request: dict[str, Any], cost: Decimal, evidence: str) -> None:
         """Attach an operator-established cost to one unknown paid request."""
@@ -395,12 +427,15 @@ class BudgetedTaxonomyClassifier:
         route: str,
         paid: bool,
         max_spend_usd: Decimal | None = None,
+        cache_namespace: str | None = None,
     ) -> None:
-        """Bind route, paid status, and an optional stage spending ceiling."""
+        """Bind route, paid status, spend ceiling, and optional reuse namespace."""
         if max_spend_usd is not None and (
             not max_spend_usd.is_finite() or max_spend_usd < 0
         ):
             raise ValueError("taxonomy stage spend ceiling must be nonnegative")
+        if cache_namespace is not None and not cache_namespace:
+            raise ValueError("taxonomy cache namespace must be nonempty")
         self.classifier, self.budget, self.route, self.paid = (
             classifier,
             budget,
@@ -408,16 +443,16 @@ class BudgetedTaxonomyClassifier:
             paid,
         )
         self.max_spend_usd = max_spend_usd
+        self.cache_namespace = cache_namespace
 
     async def classify(self, request: TaxonomyEvidence) -> ClassifierResponse:
         """Lock ledger writes and coalesce identical requests during provider waits."""
         digest = taxonomy_evidence_digest(request)
-        request_lock = self.budget.request_locks.setdefault(
-            (self.route, digest), asyncio.Lock()
-        )
+        key = _cache_key(self.route, digest, self.cache_namespace)
+        request_lock = self.budget.request_locks.setdefault(key, asyncio.Lock())
         async with request_lock:
             async with self.budget.lock:
-                cached = self.budget.cached.get((self.route, digest))
+                cached = self.budget.cached.get(key)
                 if cached is not None:
                     response = self.budget.read_response(cached)
                     usage = response.usage or ClassifierUsage()
@@ -440,7 +475,12 @@ class BudgetedTaxonomyClassifier:
                     raise TaxonomyBudgetExhausted(
                         "taxonomy stage spend ceiling exhausted"
                     )
-                intent = self.budget.start(digest, self.route, paid=self.paid)
+                intent = self.budget.start(
+                    digest,
+                    self.route,
+                    paid=self.paid,
+                    cache_namespace=self.cache_namespace,
+                )
                 self.budget.active_requests.add(intent["id"])
             try:
                 response = await self.classifier.classify(request)

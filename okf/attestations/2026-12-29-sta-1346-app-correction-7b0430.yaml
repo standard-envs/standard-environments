@@ -17,3 +17,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named for application_taxonomy_rollout.py. Read lines 195-265 and 410-490; searched for budget-mode, task-id, and correction. Neither says application mode refuses --task-id; rest of the 1295-line note was not re-read."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "agy/sta-1346-app-correction"
+  at: "2026-12-29T06:39:47.563016Z"
+  kind: reread
+  status: pass
+  method: "Re-read Explicit correction section (lines 433-462) against application_taxonomy_rollout.py:69-77,125-184,245-266,293,349-350 and application_taxonomy_budget.py:38-43,107-112,250-284,349-363,422-484."
+  details: "Added note that each new correction stage in application mode records its own response-reuse namespace in its report header so it calls the provider fresh while keeping same-stage resume and cumulative spend accounting."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/sta-1346-app-correction"
+  at: "2026-12-29T06:39:49.377246Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for application_taxonomy_rollout.py and application_taxonomy_budget.py. Read lines 195-265 and 410-490; searched for budget-mode, task-id, and correction. Rest of the 1295-line note was not re-read."

@@ -330,6 +330,48 @@ async def test_subscription_fallback_does_not_consume_paid_budget(tmp_path):
     assert subscription.calls == 1
 
 
+async def test_cache_namespace_isolates_correction_stages_and_reopens_cleanly(tmp_path):
+    """Distinct namespaces do not replay prior answers while preserving spend."""
+    path = tmp_path / "budget.jsonl"
+    identity = {"model": "jev", "classifier_version": "v1"}
+    budget = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
+    answer = Answer(ClassifierResponse(usage=ClassifierUsage(cost_usd=Decimal("0.1"))))
+    backlog = await BudgetedTaxonomyClassifier(
+        answer, budget, route="jev", paid=True
+    ).classify(evidence())
+    first_ns = await BudgetedTaxonomyClassifier(
+        answer, budget, route="jev", paid=True, cache_namespace="corr-1"
+    ).classify(evidence())
+    second_ns = await BudgetedTaxonomyClassifier(
+        answer, budget, route="jev", paid=True, cache_namespace="corr-2"
+    ).classify(evidence())
+    assert (backlog.replayed, first_ns.replayed, second_ns.replayed) == (
+        False,
+        False,
+        False,
+    )
+    assert answer.calls == 3
+    assert budget.spent == Decimal("0.3")
+    reopened = ApplicationTaxonomyBudget(path, limit=Decimal(1), identity=identity)
+    assert reopened.spent == Decimal("0.3")
+    resumed_backlog = await BudgetedTaxonomyClassifier(
+        answer, reopened, route="jev", paid=True
+    ).classify(evidence())
+    resumed_first = await BudgetedTaxonomyClassifier(
+        answer, reopened, route="jev", paid=True, cache_namespace="corr-1"
+    ).classify(evidence())
+    fresh_third = await BudgetedTaxonomyClassifier(
+        answer, reopened, route="jev", paid=True, cache_namespace="corr-3"
+    ).classify(evidence())
+    assert (resumed_backlog.replayed, resumed_first.replayed, fresh_third.replayed) == (
+        True,
+        True,
+        False,
+    )
+    assert answer.calls == 4
+    assert reopened.spent == Decimal("0.4")
+
+
 async def test_missing_charge_blocks_new_requests_and_resume(tmp_path):
     """An unknown paid charge is never cleared by reopening the ledger."""
     path = tmp_path / "budget.jsonl"
