@@ -1,0 +1,548 @@
+"""Offline unit tests for benchmark-level public leaderboard extractors."""
+
+from __future__ import annotations
+
+import csv
+import json
+from dataclasses import replace
+from pathlib import Path
+from stat import S_IMODE
+
+import duckdb
+import pytest
+
+from ge_api import cli
+from ge_api.services.benchmark_public_scores import (
+    BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+    BenchmarkPublicScoreFieldMap,
+    BenchmarkPublicScoreSourceSpec,
+    build_benchmark_public_score_registry,
+    extract_benchmark_public_scores,
+    get_benchmark_public_score_source,
+)
+from ge_api.services.public_score_adapters import RuntimeUnit, ScoreScale, ScoreUnit
+from ge_api.services.public_score_import import (
+    ParsedPublicScoreRecord,
+    parse_public_score_line,
+)
+
+
+def _assert_all_lines_importable(jsonl: str) -> list[ParsedPublicScoreRecord]:
+    """Verify every emitted JSONL line passes public_score_import validation."""
+    lines = [line for line in jsonl.splitlines() if line.strip()]
+    assert lines, "expected at least one JSONL line"
+    parsed: list[ParsedPublicScoreRecord] = []
+    for idx, line in enumerate(lines, start=1):
+        result = parse_public_score_line(idx, line)
+        assert isinstance(result, ParsedPublicScoreRecord), result
+        assert result.kind == "benchmark"
+        assert result.task_name is None
+        assert result.split_name is not None
+        parsed.append(result)
+    return parsed
+
+
+def test_cli_benchmark_sources_lists_pinned_general_sources(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """List registered general benchmark-level sources with exact commit pins."""
+    assert cli.main(["public-scores", "benchmark-sources"]) == 0
+    records = json.loads(capsys.readouterr().out)
+    expected = {
+        "agentvqa": "f3f353d887b1b2c5e683dd983ff2da379e3b82a7",
+        "enterprise-bench-l1-l2-v2": "caaa5e633c8c2d9dfd346a339fe7f62a949754b8",
+        "gaia": "b8292cc23aefaee94c94fc8ebff85ed51468c459",
+    }
+    assert [record["benchmark"] for record in records] == list(expected)
+    for record in records:
+        revision = expected[record["benchmark"]]
+        assert record["source_revision"] == revision
+        assert record["adapter_id"] == BENCHMARK_PUBLIC_SCORE_ADAPTER_ID
+        assert record["source_url"].startswith("https://")
+        assert record["source_url"].endswith(
+            f"/{revision}/{record['artifact_path_hint']}"
+        )
+
+
+def test_registry_rejects_duplicate_http_and_mismatched_commit() -> None:
+    """Refuse duplicate benchmark IDs, non-HTTPS URLs, and unpinned commits."""
+    spec = get_benchmark_public_score_source("agentvqa")
+    with pytest.raises(ValueError, match="duplicate"):
+        build_benchmark_public_score_registry([spec, spec])
+    with pytest.raises(ValueError, match="commit pin"):
+        build_benchmark_public_score_registry([replace(spec, source_revision="0" * 40)])
+    with pytest.raises(ValueError, match="commit pin"):
+        build_benchmark_public_score_registry(
+            [
+                replace(
+                    spec,
+                    source_url=spec.source_url.replace("https://", "http://", 1),
+                )
+            ]
+        )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"runtime_col": "sec"}, "runtime_col and runtime_unit"),
+        ({"runtime_unit": RuntimeUnit.SECONDS}, "runtime_col and runtime_unit"),
+        ({"eligibility_col": "status"}, "eligibility_col and eligible_values"),
+        (
+            {"eligible_values": frozenset({"display"})},
+            "eligibility_col and eligible_values",
+        ),
+        ({"split_score_cols": {"": "score_l1"}}, "split_name"),
+        ({"split_score_cols": {"   ": "score_l1"}}, "split_name"),
+        ({"file_glob": "../secret.yaml"}, "file_glob"),
+        ({"file_glob": "sub/*.yaml"}, "file_glob"),
+    ],
+)
+def test_field_map_rejects_invalid_options(
+    kwargs: dict[str, object], message: str
+) -> None:
+    """Validate paired options, split names, and safe directory file globs."""
+    base: dict[str, object] = {"model_col": "model", "score_col": "score"}
+    base.update(kwargs)
+    with pytest.raises(ValueError, match=message):
+        BenchmarkPublicScoreFieldMap(**base)  # type: ignore[arg-type]
+
+
+def test_spec_rejects_bad_adapter_and_relative_hint() -> None:
+    """Reject unknown benchmark adapters and unsafe artifact path hints."""
+    spec = get_benchmark_public_score_source("gaia")
+    with pytest.raises(ValueError, match="unknown benchmark public score adapter"):
+        replace(spec, adapter_id="other")
+    with pytest.raises(ValueError, match="artifact_path_hint"):
+        replace(spec, artifact_path_hint="/abs/path.parquet")
+    with pytest.raises(ValueError, match="artifact_path_hint"):
+        replace(spec, artifact_path_hint="../escape.parquet")
+
+
+def test_gaia_parquet_extracts_total_and_level_splits_deterministically(
+    tmp_path: Path,
+) -> None:
+    """Extract GAIA validation Parquet with blank skip, trimming, and mean dedup."""
+    rows = [
+        ("GPT4", 0.10, 0.20, 0.05, 0.0),
+        ("GPT4", 0.00, 0.00, 0.00, 0.0),
+        ("", 0.11, 0.20, 0.09, 0.0),
+        ("GPT4 Turbo ", 0.80, 0.90, 0.75, 0.50),
+        ("MasterAgent", 0.95, 1.00, 0.90, 0.80),
+    ]
+    artifact = tmp_path / "validation-00000-of-00001.parquet"
+
+    def _write(items: list[tuple[str, float, float, float, float]]) -> None:
+        with duckdb.connect(":memory:") as con:
+            con.execute(
+                """
+                CREATE TABLE gaia_val (
+                    model VARCHAR,
+                    score DOUBLE,
+                    score_level1 DOUBLE,
+                    score_level2 DOUBLE,
+                    score_level3 DOUBLE
+                )
+                """
+            )
+            con.executemany("INSERT INTO gaia_val VALUES (?, ?, ?, ?, ?)", items)
+            con.execute(f"COPY gaia_val TO '{artifact}' (FORMAT PARQUET)")
+
+    _write(rows)
+    spec = get_benchmark_public_score_source("gaia")
+    export = extract_benchmark_public_scores(spec, artifact)
+    parsed = _assert_all_lines_importable(export.jsonl)
+    assert [r.split_name for r in parsed] == ["", "level1", "level2", "level3"]
+    total = parsed[0]
+    assert total.benchmark == "gaia"
+    assert total.model_count == 3
+    assert total.per_model_scores == pytest.approx(
+        {"GPT4": 0.05, "GPT4 Turbo": 0.80, "MasterAgent": 0.95}
+    )
+    assert total.strongest_model == "MasterAgent"
+    assert total.weakest_model == "GPT4"
+    assert total.typical_runtime_sec is None
+    assert parsed[1].per_model_scores == pytest.approx(
+        {"GPT4": 0.10, "GPT4 Turbo": 0.90, "MasterAgent": 1.00}
+    )
+    report = json.loads(export.report_json)
+    assert report["schema_version"] == 1
+    assert report["split_count"] == 4
+    assert report["model_count"] == 3
+    assert report["total_model_count"] == 3
+    assert report["runtime_split_count"] == 0
+    assert report["excluded_rows"] == 1
+    assert report["unscored_rows"] == 0
+
+    _write(list(reversed(rows)))
+    replay = extract_benchmark_public_scores(spec, artifact)
+    assert replay.jsonl == export.jsonl
+    assert replay.report_json == export.report_json
+
+
+def test_enterprise_bench_multifile_yaml_scales_scores_and_median_runtime(
+    tmp_path: Path,
+) -> None:
+    """Read multi-file YAML entries, filter display status, rescale, and median time."""
+    entries = tmp_path / "entries"
+    entries.mkdir()
+    (entries / "2026-11-10__codex__gpt.yaml").write_text(
+        "rows:\n"
+        "  - status: display\n"
+        "    metadata:\n"
+        "      agent_display_name: Codex\n"
+        "      model_display_name: GPT-6.1 Sol\n"
+        "    metrics:\n"
+        "      accuracy: 60.0\n"
+        "      avg_trial_duration_sec: 200.0\n",
+        encoding="utf-8",
+    )
+    (entries / "2026-11-13__computer__gpt.yaml").write_text(
+        "rows:\n"
+        "  - status: display\n"
+        "    metadata:\n"
+        "      agent_display_name: Computer\n"
+        "      model_display_name: GPT-6.1 Sol\n"
+        "    metrics:\n"
+        "      accuracy: 90.0\n"
+        "      avg_trial_duration_sec: 100.0\n"
+        "  - status: hidden\n"
+        "    metadata:\n"
+        "      agent_display_name: Draft\n"
+        "      model_display_name: Ignored Model\n"
+        "    metrics:\n"
+        "      accuracy: 10.0\n"
+        "      avg_trial_duration_sec: 999.0\n",
+        encoding="utf-8",
+    )
+    (entries / "2026-11-11__claude__opus.yaml").write_text(
+        "rows:\n"
+        "  - status: display\n"
+        "    metadata:\n"
+        "      agent_display_name: Claude Code\n"
+        "      model_display_name: Claude Opus 5.5\n"
+        "    metrics:\n"
+        "      accuracy: 50.0\n"
+        "      avg_trial_duration_sec: 400.0\n",
+        encoding="utf-8",
+    )
+    spec = get_benchmark_public_score_source("enterprise-bench-l1-l2-v2")
+    export = extract_benchmark_public_scores(spec, entries)
+    (record,) = _assert_all_lines_importable(export.jsonl)
+    assert record.benchmark == "enterprise-bench-l1-l2-v2"
+    assert record.split_name == ""
+    assert record.model_count == 2
+    assert record.per_model_scores == pytest.approx(
+        {"Claude Opus 5.5": 0.50, "GPT-6.1 Sol": 0.75}
+    )
+    assert record.typical_runtime_sec == pytest.approx(200.0)
+    assert record.runtime_field_name == "metrics.avg_trial_duration_sec"
+    assert record.runtime_unit == "seconds"
+    report = json.loads(export.report_json)
+    assert report["excluded_rows"] == 1
+    assert report["runtime_split_count"] == 1
+
+
+def test_agentvqa_csv_scales_percent_overall_and_category_splits(
+    tmp_path: Path,
+) -> None:
+    """Scale AgentVQA percentage columns into [0, 1] total and five split rows."""
+    csv_path = tmp_path / "results.csv"
+    csv_path.write_text(
+        "Model,Web Agents,Egocentric Videos,Games,Spatial Planning,Robotics,Overall\n"
+        "Alpha,40.0,60.0,50.0,30.0,20.0,40.0\n"
+        "Beta,80.0,70.0,60.0,50.0,40.0,60.0\n",
+        encoding="utf-8",
+    )
+    export = extract_benchmark_public_scores(
+        get_benchmark_public_score_source("agentvqa"), csv_path
+    )
+    parsed = _assert_all_lines_importable(export.jsonl)
+    assert [r.split_name for r in parsed] == [
+        "",
+        "egocentric_videos",
+        "games",
+        "robotics",
+        "spatial_planning",
+        "web_agents",
+    ]
+    assert parsed[0].per_model_scores == pytest.approx({"Alpha": 0.4, "Beta": 0.6})
+    assert parsed[0].mean_score == pytest.approx(0.5)
+    assert parsed[-1].per_model_scores == pytest.approx({"Alpha": 0.4, "Beta": 0.8})
+
+
+def test_generic_json_reader_supports_records_key_and_ms_runtime(
+    tmp_path: Path,
+) -> None:
+    """Read keyed JSON rows with millisecond durations and zero-as-unmeasured."""
+    revision = "a" * 40
+    spec = BenchmarkPublicScoreSourceSpec(
+        benchmark="synthetic-json",
+        adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+        source_url=f"https://example.org/repo/{revision}/leaderboard.json",
+        source_revision=revision,
+        score_unit=ScoreUnit.NORMALIZED_0_1,
+        artifact_path_hint="leaderboard.json",
+        notes="Synthetic JSON reader check.",
+        field_map=BenchmarkPublicScoreFieldMap(
+            model_col="model",
+            score_col="metrics.score",
+            score_scale=ScoreScale(0.0, 100.0),
+            runtime_col="metrics.duration_ms",
+            runtime_unit=RuntimeUnit.MILLISECONDS,
+            records_key="entries",
+        ),
+    )
+    artifact = tmp_path / "leaderboard.json"
+    artifact.write_text(
+        json.dumps(
+            {
+                "entries": [
+                    {
+                        "model": "m1",
+                        "metrics": {"score": 75.0, "duration_ms": 1500},
+                    },
+                    {
+                        "model": "m2",
+                        "metrics": {"score": 25.0, "duration_ms": 0},
+                    },
+                    {
+                        "model": "m3",
+                        "metrics": {"score": None, "duration_ms": 500},
+                    },
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    export = extract_benchmark_public_scores(spec, artifact)
+    (record,) = _assert_all_lines_importable(export.jsonl)
+    assert record.per_model_scores == pytest.approx({"m1": 0.75, "m2": 0.25})
+    assert record.typical_runtime_sec == pytest.approx(1.5)
+    assert record.runtime_unit == "milliseconds"
+    report = json.loads(export.report_json)
+    assert report["unscored_rows"] == 1
+
+
+def test_blank_model_fails_without_explicit_skip_opt_in(tmp_path: Path) -> None:
+    """Reject blank model names unless skip_blank_models=True is opted in."""
+    csv_path = tmp_path / "results.csv"
+    csv_path.write_text(
+        "Model,Web Agents,Egocentric Videos,Games,Spatial Planning,Robotics,Overall\n"
+        " ,40.0,60.0,50.0,30.0,20.0,40.0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="model"):
+        extract_benchmark_public_scores(
+            get_benchmark_public_score_source("agentvqa"), csv_path
+        )
+
+
+def test_invalid_inputs_rejected_cleanly(tmp_path: Path) -> None:
+    """Reject out-of-range scores, empty directories, and malformed YAML."""
+    csv_path = tmp_path / "bad.csv"
+    csv_path.write_text(
+        "Model,Web Agents,Egocentric Videos,Games,Spatial Planning,Robotics,Overall\n"
+        "Alpha,40.0,60.0,50.0,30.0,20.0,101.0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="outside"):
+        extract_benchmark_public_scores(
+            get_benchmark_public_score_source("agentvqa"), csv_path
+        )
+
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    with pytest.raises(ValueError, match="no matching files"):
+        extract_benchmark_public_scores(
+            get_benchmark_public_score_source("enterprise-bench-l1-l2-v2"), empty_dir
+        )
+
+    bad_yaml = tmp_path / "broken.yaml"
+    bad_yaml.write_text("rows: [unclosed\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="invalid YAML"):
+        extract_benchmark_public_scores(
+            get_benchmark_public_score_source("enterprise-bench-l1-l2-v2"), bad_yaml
+        )
+
+    neg_yaml = tmp_path / "neg_runtime.yaml"
+    neg_yaml.write_text(
+        "rows:\n"
+        "  - status: display\n"
+        "    metadata:\n"
+        "      model_display_name: ModelA\n"
+        "    metrics:\n"
+        "      accuracy: 50.0\n"
+        "      avg_trial_duration_sec: -10.0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="positive, finite seconds"):
+        extract_benchmark_public_scores(
+            get_benchmark_public_score_source("enterprise-bench-l1-l2-v2"), neg_yaml
+        )
+
+    with pytest.raises(ValueError, match="duplicate split_name"):
+        BenchmarkPublicScoreFieldMap(
+            model_col="m",
+            score_col="s",
+            split_score_cols={"level1": "a", " level1 ": "b"},
+        )
+
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("rows: []\n", encoding="utf-8")
+    escape_dir = tmp_path / "escape_dir"
+    escape_dir.mkdir()
+    (escape_dir / "escape.yaml").symlink_to(outside)
+    with pytest.raises(ValueError, match="escapes directory"):
+        extract_benchmark_public_scores(
+            get_benchmark_public_score_source("enterprise-bench-l1-l2-v2"), escape_dir
+        )
+
+    broken_dir = tmp_path / "broken_dir"
+    broken_dir.mkdir()
+    (broken_dir / "broken.yaml").symlink_to(broken_dir / "missing.yaml")
+    with pytest.raises(ValueError, match="broken symlink"):
+        extract_benchmark_public_scores(
+            get_benchmark_public_score_source("enterprise-bench-l1-l2-v2"), broken_dir
+        )
+
+
+def test_cli_unwritable_report_keeps_existing_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Keep previous JSONL intact when --report-json destination cannot be staged."""
+    artifact = tmp_path / "results.csv"
+    artifact.write_text(
+        "Model,Web Agents,Egocentric Videos,Games,Spatial Planning,Robotics,Overall\n"
+        "Alpha,40.0,60.0,50.0,30.0,20.0,40.0\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "out.jsonl"
+    output.write_text("previous\n", encoding="utf-8")
+    bad_report = tmp_path / "missing_dir" / "report.json"
+    assert (
+        cli.main(
+            [
+                "public-scores",
+                "extract-benchmark",
+                "agentvqa",
+                "--input",
+                str(artifact),
+                "--output",
+                str(output),
+                "--report-json",
+                str(bad_report),
+            ]
+        )
+        == 2
+    )
+    assert "No such file" in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "previous\n"
+
+
+def test_cli_extract_benchmark_stages_outputs_and_preserves_modes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Write JSONL and report atomically while preserving existing file mode bits."""
+    artifact = tmp_path / "results.csv"
+    artifact.write_text(
+        "Model,Web Agents,Egocentric Videos,Games,Spatial Planning,Robotics,Overall\n"
+        "Alpha,40.0,60.0,50.0,30.0,20.0,40.0\n"
+        "Beta,80.0,70.0,60.0,50.0,40.0,60.0\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "bench.jsonl"
+    report = tmp_path / "report.json"
+    for path, mode in ((output, 0o640), (report, 0o644)):
+        path.write_text("old\n", encoding="utf-8")
+        path.chmod(mode)
+
+    status = cli.main(
+        [
+            "public-scores",
+            "extract-benchmark",
+            "agentvqa",
+            "--input",
+            str(artifact),
+            "--output",
+            str(output),
+            "--report-json",
+            str(report),
+        ]
+    )
+    assert status == 0
+    assert (S_IMODE(output.stat().st_mode), S_IMODE(report.stat().st_mode)) == (
+        0o640,
+        0o644,
+    )
+    parsed = _assert_all_lines_importable(output.read_text(encoding="utf-8"))
+    assert len(parsed) == 6
+    assert report.read_text(encoding="utf-8") == capsys.readouterr().out
+
+
+def test_cli_extract_benchmark_error_paths_preserve_existing_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exit 2 on unknown benchmark, colliding path, or CSV error without overwrite."""
+    output = tmp_path / "out.jsonl"
+    output.write_text("keep\n", encoding="utf-8")
+    assert (
+        cli.main(
+            [
+                "public-scores",
+                "extract-benchmark",
+                "unknown-bench",
+                "--input",
+                str(tmp_path / "missing.csv"),
+                "--output",
+                str(output),
+            ]
+        )
+        == 2
+    )
+    assert "no registered benchmark public score source" in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "keep\n"
+
+    artifact = tmp_path / "results.csv"
+    artifact.write_text(
+        "Model,Web Agents,Egocentric Videos,Games,Spatial Planning,Robotics,Overall\n"
+        "Alpha,40.0,60.0,50.0,30.0,20.0,40.0\n",
+        encoding="utf-8",
+    )
+    assert (
+        cli.main(
+            [
+                "public-scores",
+                "extract-benchmark",
+                "agentvqa",
+                "--input",
+                str(artifact),
+                "--output",
+                str(artifact),
+            ]
+        )
+        == 2
+    )
+    assert "paths must be distinct" in capsys.readouterr().err
+
+    oversized = tmp_path / "oversized.csv"
+    with oversized.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["Model", "Overall", "Extra"])
+        writer.writerow(["Alpha", "40.0", "x" * (csv.field_size_limit() + 1)])
+    assert (
+        cli.main(
+            [
+                "public-scores",
+                "extract-benchmark",
+                "agentvqa",
+                "--input",
+                str(oversized),
+                "--output",
+                str(output),
+            ]
+        )
+        == 2
+    )
+    assert "field larger than field limit" in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "keep\n"

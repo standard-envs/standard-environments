@@ -818,7 +818,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     public_scores = sub.add_parser(
         "public-scores",
-        help="List, extract, or import public task scores from local artifacts.",
+        help="List, extract, or import public task and benchmark scores.",
     ).add_subparsers(dest="public_scores_command", required=True)
     public_scores.add_parser("sources", help="List the registered general sources.")
     public_extract = public_scores.add_parser(
@@ -828,6 +828,20 @@ def build_parser() -> argparse.ArgumentParser:
     public_extract.add_argument("--input", type=Path, required=True)
     public_extract.add_argument("--output", type=Path, required=True)
     public_extract.add_argument("--report-json", type=Path)
+    public_scores.add_parser(
+        "benchmark-sources",
+        help="List the registered general benchmark-level leaderboard sources.",
+    )
+    public_extract_benchmark = public_scores.add_parser(
+        "extract-benchmark",
+        help="Extract versioned benchmark-level JSONL for one registered benchmark.",
+    )
+    public_extract_benchmark.add_argument(
+        "benchmark", help="Canonical benchmark from benchmark-sources."
+    )
+    public_extract_benchmark.add_argument("--input", type=Path, required=True)
+    public_extract_benchmark.add_argument("--output", type=Path, required=True)
+    public_extract_benchmark.add_argument("--report-json", type=Path)
     public_import = public_scores.add_parser(
         "import", help="Import versioned public score JSONL into Postgres snapshots."
     )
@@ -4534,16 +4548,26 @@ def _stage_public_score_output(path: Path, text: str, cleanup: ExitStack) -> Pat
 
 
 def _run_public_scores(args: argparse.Namespace) -> int:
-    """List verified source provenance or extract local task score snapshots."""
+    """List verified source provenance or extract local score snapshots."""
     from duckdb import Error as DuckDBError
 
+    from ge_api.services.benchmark_public_scores import (
+        extract_benchmark_public_scores,
+        get_benchmark_public_score_source,
+        list_benchmark_public_score_sources,
+    )
     from ge_api.services.public_score_extract import extract_public_scores
     from ge_api.services.public_score_registry import (
         get_public_score_source,
         list_public_score_sources,
     )
 
-    if args.public_scores_command == "sources":
+    if args.public_scores_command in ("sources", "benchmark-sources"):
+        sources = (
+            list_public_score_sources()
+            if args.public_scores_command == "sources"
+            else list_benchmark_public_score_sources()
+        )
         records = [
             {
                 **asdict(spec.source()),
@@ -4551,18 +4575,26 @@ def _run_public_scores(args: argparse.Namespace) -> int:
                 "artifact_path_hint": spec.artifact_path_hint,
                 "notes": spec.notes,
             }
-            for spec in list_public_score_sources()
+            for spec in sources
         ]
         print(json.dumps(records, indent=2, sort_keys=True))
         return 0
     try:
-        spec = get_public_score_source(args.benchmark)
+        is_benchmark = args.public_scores_command == "extract-benchmark"
         paths = [args.input.resolve(), args.output.resolve()]
         if args.report_json is not None:
             paths.append(args.report_json.resolve())
         if len(paths) != len(set(paths)):
             raise ValueError("input, output, and report paths must be distinct")
-        export = extract_public_scores(spec, args.input)
+        export = (
+            extract_benchmark_public_scores(
+                get_benchmark_public_score_source(args.benchmark), args.input
+            )
+            if is_benchmark
+            else extract_public_scores(
+                get_public_score_source(args.benchmark), args.input
+            )
+        )
         destinations = [(args.output, export.jsonl)]
         if args.report_json is not None:
             destinations.append((args.report_json, export.report_json))
@@ -6186,6 +6218,8 @@ async def _main(argv: list[str] | None = None) -> int:
     if args.command == "public-scores" and args.public_scores_command in (
         "sources",
         "extract",
+        "benchmark-sources",
+        "extract-benchmark",
     ):
         return _run_public_scores(args)
     logging.basicConfig(

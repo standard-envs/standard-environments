@@ -1,0 +1,642 @@
+"""Extract and register benchmark-level public leaderboard snapshots."""
+
+from __future__ import annotations
+
+import csv
+import json
+import re
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import asdict, dataclass, field, fields
+from decimal import Decimal
+from math import isfinite
+from pathlib import Path, PurePosixPath
+from statistics import mean
+from types import MappingProxyType
+from urllib.parse import urlsplit
+
+import yaml
+
+from ge_api.services.public_score_adapters import (
+    PublicScoreSource,
+    RuntimeUnit,
+    ScoreScale,
+    ScoreUnit,
+)
+
+BENCHMARK_PUBLIC_SCORE_ADAPTER_ID = "hf_github_benchmark"
+_SCHEMA_VERSION = 1
+_INVALID_TEXT_RE = re.compile(r"[\x00\ud800-\udfff]")
+_SECONDS_PER_UNIT = {
+    RuntimeUnit.MILLISECONDS: 0.001,
+    RuntimeUnit.SECONDS: 1.0,
+    RuntimeUnit.MINUTES: 60.0,
+    RuntimeUnit.HOURS: 3600.0,
+}
+
+type _Row = Mapping[str, object]
+
+
+def _label(value: object, field_name: str) -> str:
+    """Require a nonempty JSONB-safe string without NUL or surrogate chars."""
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or _INVALID_TEXT_RE.search(value) is not None
+    ):
+        raise ValueError(f"{field_name} must be a nonempty string")
+    return value
+
+
+def _model_label(value: object) -> str:
+    """Require a nonempty model string and trim surrounding whitespace."""
+    return _label(value, "model").strip()
+
+
+def _split_label(value: object) -> str:
+    """Allow an empty total split or a nonempty JSONB-safe split name."""
+    if (
+        not isinstance(value, str)
+        or _INVALID_TEXT_RE.search(value) is not None
+        or (value != "" and not value.strip())
+    ):
+        raise ValueError("split_name must be empty or a nonempty string")
+    return value
+
+
+def _number(value: object, field_name: str) -> float:
+    """Parse a finite numeric cell and reject booleans, NaN, and infinity."""
+    if not isinstance(value, (int, float, Decimal, str)) or isinstance(value, bool):
+        raise ValueError(f"{field_name} must be numeric")
+    try:
+        number = float(value)
+    except (OverflowError, ValueError) as exc:
+        raise ValueError(f"{field_name} must be numeric") from exc
+    if not isfinite(number):
+        raise ValueError(f"{field_name} must be finite")
+    return number
+
+
+def _missing(value: object) -> bool:
+    """Recognize missing cells across structured and delimited formats."""
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _median(values: Iterable[float]) -> float:
+    """Compute the exact median of a nonempty finite float sample."""
+    ordered = sorted(values)
+    middle = len(ordered) // 2
+    return mean(ordered[(len(ordered) - 1) // 2 : middle + 1])
+
+
+def _validate_score(value: float, unit: ScoreUnit) -> float:
+    """Enforce normalized [0, 1] bounds and binary_pass semantics."""
+    score = _number(value, "normalized score")
+    if not 0.0 <= score <= 1.0:
+        raise ValueError("normalized score must be between 0 and 1")
+    if unit == ScoreUnit.BINARY_PASS and score not in (0.0, 1.0):
+        raise ValueError("binary_pass requires a score of 0 or 1")
+    return score
+
+
+def _seconds(value: object, unit: RuntimeUnit) -> float | None:
+    """Convert a measured duration to seconds, treating zero as unmeasured."""
+    if _missing(value):
+        return None
+    raw = _number(value, "runtime")
+    if raw == 0.0:
+        return None
+    seconds = raw * _SECONDS_PER_UNIT[unit]
+    if not isfinite(seconds) or seconds <= 0:
+        raise ValueError("runtime must convert to positive, finite seconds")
+    return seconds
+
+
+def _value(row: _Row, column: str) -> object:
+    """Read a literal column name or dotted nested field path."""
+    if column in row:
+        return row[column]
+    current: object = row
+    for key in column.split("."):
+        if not isinstance(current, Mapping):
+            return None
+        current = current.get(key)
+    return current
+
+
+def _object(value: object, name: str) -> _Row:
+    """Require a mapping row or document object."""
+    if not isinstance(value, Mapping):
+        raise ValueError(f"{name} must be an object")
+    return value
+
+
+def _array(value: object, name: str) -> list[object]:
+    """Require a list at the selected field."""
+    if not isinstance(value, list):
+        raise ValueError(f"{name} must be an array")
+    return value
+
+
+@dataclass(frozen=True)
+class BenchmarkPublicScoreFieldMap:
+    """Map one benchmark leaderboard file schema to model, scores, and runtime."""
+
+    model_col: str
+    score_col: str
+    split_score_cols: Mapping[str, str] = field(default_factory=dict)
+    score_scale: ScoreScale = ScoreScale()
+    runtime_col: str | None = None
+    runtime_unit: RuntimeUnit | None = None
+    records_key: str | None = None
+    eligibility_col: str | None = None
+    eligible_values: frozenset[str] = frozenset()
+    skip_blank_models: bool = False
+    file_glob: str = "*.yaml"
+
+    def __post_init__(self) -> None:
+        """Validate paired options, split columns, and directory file glob."""
+        if (self.runtime_col is None) != (self.runtime_unit is None):
+            raise ValueError("runtime_col and runtime_unit must be set together")
+        if (self.eligibility_col is None) != (not self.eligible_values):
+            raise ValueError("eligibility_col and eligible_values must be set together")
+        _label(self.model_col, "model_col")
+        _label(self.score_col, "score_col")
+        for optional_col in (self.runtime_col, self.records_key, self.eligibility_col):
+            if optional_col is not None:
+                _label(optional_col, "optional column")
+        if self.runtime_unit is not None:
+            object.__setattr__(self, "runtime_unit", RuntimeUnit(self.runtime_unit))
+        splits: dict[str, str] = {}
+        for split_name, column in self.split_score_cols.items():
+            clean_split = _label(split_name, "split_name").strip()
+            if clean_split in splits:
+                raise ValueError(f"duplicate split_name: {clean_split!r}")
+            splits[clean_split] = _label(column, f"split column for {clean_split}")
+        object.__setattr__(
+            self, "split_score_cols", MappingProxyType(dict(sorted(splits.items())))
+        )
+        glob = _label(self.file_glob, "file_glob")
+        if "/" in glob or "\\" in glob or ".." in glob or glob in (".", ".."):
+            raise ValueError("file_glob must be a single-directory filename pattern")
+
+
+@dataclass(frozen=True)
+class BenchmarkPublicScoreSourceSpec:
+    """Declare one reviewed benchmark-level leaderboard artifact and its schema."""
+
+    benchmark: str
+    adapter_id: str
+    source_url: str
+    source_revision: str
+    score_unit: ScoreUnit
+    artifact_path_hint: str
+    notes: str
+    field_map: BenchmarkPublicScoreFieldMap
+
+    def __post_init__(self) -> None:
+        """Validate source provenance, adapter ID, and relative artifact hint."""
+        source = self.source()
+        object.__setattr__(self, "score_unit", source.score_unit)
+        if self.adapter_id != BENCHMARK_PUBLIC_SCORE_ADAPTER_ID:
+            raise ValueError(
+                f"unknown benchmark public score adapter: {self.adapter_id!r}"
+            )
+        hint = PurePosixPath(self.artifact_path_hint)
+        if not hint.parts or hint.is_absolute() or ".." in hint.parts:
+            raise ValueError("artifact_path_hint must be a relative artifact path")
+
+    def source(self) -> PublicScoreSource:
+        """Build the provenance object shared with the JSONL importer."""
+        return PublicScoreSource(
+            benchmark=self.benchmark,
+            source_url=self.source_url,
+            source_revision=self.source_revision,
+            score_unit=self.score_unit,
+        )
+
+
+@dataclass(frozen=True)
+class BenchmarkPublicScoreSnapshotRecord:
+    """Hold normalized model scores and optional runtime for a benchmark split."""
+
+    benchmark: str
+    split_name: str
+    source_adapter: str
+    source_url: str
+    source_revision: str
+    score_unit: ScoreUnit
+    per_model_scores: Mapping[str, float] = field(hash=False)
+    typical_runtime_sec: float | None = None
+    runtime_field_name: str | None = None
+    runtime_unit: RuntimeUnit | None = None
+    model_count: int = field(init=False)
+    strongest_model: str = field(init=False)
+    strongest_score: float = field(init=False)
+    weakest_model: str = field(init=False)
+    weakest_score: float = field(init=False)
+    mean_score: float = field(init=False)
+    median_score: float = field(init=False)
+
+    def __post_init__(self) -> None:
+        """Validate provenance and compute ordered summary statistics."""
+        source = PublicScoreSource(
+            self.benchmark, self.source_url, self.source_revision, self.score_unit
+        )
+        _split_label(self.split_name)
+        _label(self.source_adapter, "source_adapter")
+        object.__setattr__(self, "score_unit", source.score_unit)
+        scores = {
+            _label(model, "model"): _validate_score(value, source.score_unit)
+            for model, value in self.per_model_scores.items()
+        }
+        if not scores:
+            raise ValueError("per_model_scores must contain at least one model")
+        scores = dict(sorted(scores.items()))
+        strongest = max(scores, key=scores.__getitem__)
+        weakest = min(scores, key=scores.__getitem__)
+        strongest_score = scores[strongest]
+        weakest_score = scores[weakest]
+        mean_score = min(strongest_score, max(weakest_score, mean(scores.values())))
+        median_score = min(
+            strongest_score, max(weakest_score, _median(scores.values()))
+        )
+        object.__setattr__(self, "per_model_scores", MappingProxyType(scores))
+        object.__setattr__(self, "model_count", len(scores))
+        object.__setattr__(self, "strongest_model", strongest)
+        object.__setattr__(self, "strongest_score", strongest_score)
+        object.__setattr__(self, "weakest_model", weakest)
+        object.__setattr__(self, "weakest_score", weakest_score)
+        object.__setattr__(self, "mean_score", mean_score)
+        object.__setattr__(self, "median_score", median_score)
+        if self.typical_runtime_sec is None:
+            if self.runtime_field_name is not None or self.runtime_unit is not None:
+                raise ValueError("runtime provenance requires a measured runtime")
+        else:
+            runtime = _number(self.typical_runtime_sec, "typical_runtime_sec")
+            if runtime <= 0 or self.runtime_unit is None:
+                raise ValueError(
+                    "measured runtime requires positive seconds and a source unit"
+                )
+            _label(self.runtime_field_name, "runtime_field_name")
+            object.__setattr__(self, "typical_runtime_sec", runtime)
+            object.__setattr__(self, "runtime_unit", RuntimeUnit(self.runtime_unit))
+
+
+@dataclass(frozen=True)
+class BenchmarkExtractionSummary:
+    """Count emitted splits, models, runtimes, and skipped input rows."""
+
+    split_count: int
+    model_count: int
+    total_model_count: int
+    runtime_split_count: int
+    excluded_rows: int
+    unscored_rows: int
+
+
+@dataclass(frozen=True)
+class BenchmarkPublicScoreExport:
+    """Hold versioned JSONL snapshots and coverage JSON for one benchmark."""
+
+    jsonl: str
+    report_json: str
+
+
+def build_benchmark_public_score_registry(
+    specs: Iterable[BenchmarkPublicScoreSourceSpec],
+) -> Mapping[str, BenchmarkPublicScoreSourceSpec]:
+    """Index reviewed benchmark sources by ID and enforce HTTPS commit pins."""
+    entries: dict[str, BenchmarkPublicScoreSourceSpec] = {}
+    for spec in specs:
+        if spec.benchmark in entries:
+            raise ValueError(
+                f"duplicate benchmark public score source for {spec.benchmark}"
+            )
+        url = urlsplit(spec.source_url)
+        if (
+            url.scheme != "https"
+            or re.fullmatch(r"[0-9a-f]{40}", spec.source_revision) is None
+            or spec.source_revision not in url.path.split("/")
+        ):
+            raise ValueError(
+                "registered benchmark public score URLs must contain their "
+                "HTTPS commit pin"
+            )
+        entries[spec.benchmark] = spec
+    return MappingProxyType(dict(sorted(entries.items())))
+
+
+def _parquet_rows(path: Path) -> Iterator[_Row]:
+    """Read Parquet via file descriptor so paths cannot expand as globs."""
+    import duckdb
+
+    with path.open("rb") as file, duckdb.connect(":memory:") as connection:
+        relation = connection.read_parquet(f"/dev/fd/{file.fileno()}")
+        while (values := relation.fetchone()) is not None:
+            yield dict(zip(relation.columns, values, strict=True))
+
+
+def _unpack_document(
+    payload: object, records_key: str | None, label: str
+) -> Iterator[_Row]:
+    """Yield row mappings from a decoded JSON or YAML document."""
+    if records_key is not None:
+        payload = _array(_value(_object(payload, label), records_key), records_key)
+    if isinstance(payload, list):
+        for row in payload:
+            yield _object(row, f"{label} row")
+    else:
+        yield _object(payload, f"{label} row")
+
+
+def _single_file_rows(path: Path, records_key: str | None) -> Iterator[_Row]:
+    """Decode one local Parquet, CSV, TSV, JSON, JSONL, or YAML file."""
+    suffix = path.suffix.lower()
+    if records_key is not None and suffix not in (".json", ".yaml", ".yml"):
+        raise ValueError("records_key requires a JSON or YAML file")
+    if suffix == ".parquet":
+        yield from _parquet_rows(path)
+        return
+    if suffix in (".csv", ".tsv"):
+        with path.open(encoding="utf-8-sig", newline="") as file:
+            try:
+                yield from csv.DictReader(
+                    file, delimiter="\t" if suffix == ".tsv" else ","
+                )
+            except csv.Error as exc:
+                raise ValueError(f"invalid delimited leaderboard file: {exc}") from exc
+        return
+    if suffix == ".jsonl":
+        with path.open(encoding="utf-8-sig") as file:
+            for line in file:
+                if line.strip():
+                    try:
+                        parsed = json.loads(line)
+                    except json.JSONDecodeError as exc:
+                        raise ValueError(
+                            f"invalid JSONL leaderboard file: {exc}"
+                        ) from exc
+                    yield _object(parsed, "JSONL row")
+        return
+    if suffix == ".json":
+        with path.open(encoding="utf-8-sig") as file:
+            try:
+                payload = json.load(file)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"invalid JSON leaderboard file: {exc}") from exc
+        yield from _unpack_document(payload, records_key, "JSON document")
+        return
+    if suffix in (".yaml", ".yml"):
+        with path.open(encoding="utf-8-sig") as file:
+            try:
+                payload = yaml.safe_load(file)
+            except yaml.YAMLError as exc:
+                raise ValueError(f"invalid YAML leaderboard file: {exc}") from exc
+        yield from _unpack_document(payload, records_key, "YAML document")
+        return
+    raise ValueError(f"unsupported benchmark leaderboard input format: {suffix!r}")
+
+
+def _input_rows(path: Path, mapping: BenchmarkPublicScoreFieldMap) -> Iterator[_Row]:
+    """Read rows deterministically from one file or matching files in a directory."""
+    if path.is_dir():
+        root = path.resolve()
+        files: list[Path] = []
+        for candidate in sorted(
+            path.glob(mapping.file_glob),
+            key=lambda item: item.relative_to(path).as_posix(),
+        ):
+            if candidate.is_symlink() and not candidate.exists():
+                raise ValueError(f"broken symlink in directory: {candidate.name}")
+            if not candidate.resolve().is_relative_to(root):
+                raise ValueError(f"input file escapes directory: {candidate.name}")
+            if candidate.is_file():
+                files.append(candidate)
+        if not files:
+            raise ValueError(f"no matching files in directory: {path}")
+        for file_path in files:
+            yield from _single_file_rows(file_path, mapping.records_key)
+        return
+    yield from _single_file_rows(path, mapping.records_key)
+
+
+def _json_line(payload: object) -> str:
+    """Render a canonical UTF-8 JSON line rejecting NaN and Infinity."""
+    return (
+        json.dumps(
+            payload,
+            allow_nan=False,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+        )
+        + "\n"
+    )
+
+
+def _snapshot_json(record: BenchmarkPublicScoreSnapshotRecord) -> str:
+    """Encode one benchmark snapshot in `public_score_import` schema_version 1."""
+    payload = {item.name: getattr(record, item.name) for item in fields(record)}
+    payload["schema_version"] = _SCHEMA_VERSION
+    payload["per_model_scores"] = dict(record.per_model_scores)
+    return _json_line(payload)
+
+
+def extract_benchmark_public_scores(
+    spec: BenchmarkPublicScoreSourceSpec, artifact: Path
+) -> BenchmarkPublicScoreExport:
+    """Extract normalized benchmark-level JSONL snapshots and coverage report."""
+    source = spec.source()
+    mapping = spec.field_map
+    split_scores: dict[str, dict[str, list[float]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    total_runtimes: list[float] = []
+    all_models: set[str] = set()
+    excluded = unscored = 0
+
+    for row in _input_rows(artifact, mapping):
+        if mapping.eligibility_col is not None:
+            eligibility = _value(row, mapping.eligibility_col)
+            if (
+                not isinstance(eligibility, str)
+                or eligibility not in mapping.eligible_values
+            ):
+                excluded += 1
+                continue
+        raw_model = _value(row, mapping.model_col)
+        if mapping.skip_blank_models and _missing(raw_model):
+            excluded += 1
+            continue
+        raw_score = _value(row, mapping.score_col)
+        if _missing(raw_score):
+            unscored += 1
+            continue
+        model = _model_label(raw_model)
+        total_score = mapping.score_scale.normalize(raw_score, source.score_unit)
+        split_scores[""][model].append(total_score)
+        all_models.add(model)
+        if mapping.runtime_col is not None and mapping.runtime_unit is not None:
+            runtime = _seconds(_value(row, mapping.runtime_col), mapping.runtime_unit)
+            if runtime is not None:
+                total_runtimes.append(runtime)
+        for split_name, column in mapping.split_score_cols.items():
+            raw_split_score = _value(row, column)
+            if _missing(raw_split_score):
+                continue
+            split_scores[split_name][model].append(
+                mapping.score_scale.normalize(raw_split_score, source.score_unit)
+            )
+
+    records = tuple(
+        BenchmarkPublicScoreSnapshotRecord(
+            benchmark=source.benchmark,
+            split_name=split_name,
+            source_adapter=spec.adapter_id,
+            source_url=source.source_url,
+            source_revision=source.source_revision,
+            score_unit=source.score_unit,
+            per_model_scores={
+                model: mean(values) for model, values in sorted(models_map.items())
+            },
+            typical_runtime_sec=(
+                _median(total_runtimes) if split_name == "" and total_runtimes else None
+            ),
+            runtime_field_name=(
+                mapping.runtime_col if split_name == "" and total_runtimes else None
+            ),
+            runtime_unit=(
+                mapping.runtime_unit if split_name == "" and total_runtimes else None
+            ),
+        )
+        for split_name, models_map in sorted(split_scores.items())
+    )
+    total_record = next((r for r in records if r.split_name == ""), None)
+    summary = BenchmarkExtractionSummary(
+        split_count=len(records),
+        model_count=len(all_models),
+        total_model_count=total_record.model_count if total_record is not None else 0,
+        runtime_split_count=sum(
+            record.typical_runtime_sec is not None for record in records
+        ),
+        excluded_rows=excluded,
+        unscored_rows=unscored,
+    )
+    snapshots = "".join(_snapshot_json(record) for record in records)
+    report = _json_line(
+        {
+            "schema_version": _SCHEMA_VERSION,
+            "source_adapter": spec.adapter_id,
+            **asdict(source),
+            **asdict(summary),
+        }
+    )
+    return BenchmarkPublicScoreExport(jsonl=snapshots, report_json=report)
+
+
+_GAIA_REVISION = "b8292cc23aefaee94c94fc8ebff85ed51468c459"
+_GAIA_RESULTS = "2023/validation-00000-of-00001.parquet"
+_ENTERPRISE_BENCH_REVISION = "caaa5e633c8c2d9dfd346a339fe7f62a949754b8"
+_ENTERPRISE_BENCH_ENTRIES = "leaderboard/entries"
+_AGENTVQA_REVISION = "f3f353d887b1b2c5e683dd983ff2da379e3b82a7"
+_AGENTVQA_RESULTS = "docs/assets/results.csv"
+
+BENCHMARK_PUBLIC_SCORE_SOURCES = build_benchmark_public_score_registry(
+    (
+        BenchmarkPublicScoreSourceSpec(
+            benchmark="agentvqa",
+            adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+            source_url=(
+                "https://raw.githubusercontent.com/zlab-princeton/AgentVQA/"
+                f"{_AGENTVQA_REVISION}/{_AGENTVQA_RESULTS}"
+            ),
+            source_revision=_AGENTVQA_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_AGENTVQA_RESULTS,
+            notes=(
+                "22 models on [0, 100] Overall plus five category splits; "
+                "scaled /100, no runtime column."
+            ),
+            field_map=BenchmarkPublicScoreFieldMap(
+                model_col="Model",
+                score_col="Overall",
+                split_score_cols={
+                    "egocentric_videos": "Egocentric Videos",
+                    "games": "Games",
+                    "robotics": "Robotics",
+                    "spatial_planning": "Spatial Planning",
+                    "web_agents": "Web Agents",
+                },
+                score_scale=ScoreScale(0.0, 100.0),
+            ),
+        ),
+        BenchmarkPublicScoreSourceSpec(
+            benchmark="enterprise-bench-l1-l2-v2",
+            adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+            source_url=(
+                "https://github.com/devrev/enterprise-bench/tree/"
+                f"{_ENTERPRISE_BENCH_REVISION}/{_ENTERPRISE_BENCH_ENTRIES}"
+            ),
+            source_revision=_ENTERPRISE_BENCH_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_ENTERPRISE_BENCH_ENTRIES,
+            notes=(
+                "Multi-file YAML display entries; accuracy scaled /100 by "
+                "model_display_name with median avg_trial_duration_sec."
+            ),
+            field_map=BenchmarkPublicScoreFieldMap(
+                model_col="metadata.model_display_name",
+                score_col="metrics.accuracy",
+                score_scale=ScoreScale(0.0, 100.0),
+                runtime_col="metrics.avg_trial_duration_sec",
+                runtime_unit=RuntimeUnit.SECONDS,
+                records_key="rows",
+                eligibility_col="status",
+                eligible_values=frozenset({"display"}),
+                file_glob="*.yaml",
+            ),
+        ),
+        BenchmarkPublicScoreSourceSpec(
+            benchmark="gaia",
+            adapter_id=BENCHMARK_PUBLIC_SCORE_ADAPTER_ID,
+            source_url=(
+                "https://huggingface.co/datasets/gaia-benchmark/results_public/"
+                f"resolve/{_GAIA_REVISION}/{_GAIA_RESULTS}"
+            ),
+            source_revision=_GAIA_REVISION,
+            score_unit=ScoreUnit.NORMALIZED_0_1,
+            artifact_path_hint=_GAIA_RESULTS,
+            notes=(
+                "GAIA 2023 validation split (165 tasks matching GE gaia/gaia); "
+                "skips blank models, averages repeat submissions, emits level1..3."
+            ),
+            field_map=BenchmarkPublicScoreFieldMap(
+                model_col="model",
+                score_col="score",
+                split_score_cols={
+                    "level1": "score_level1",
+                    "level2": "score_level2",
+                    "level3": "score_level3",
+                },
+                score_scale=ScoreScale(0.0, 1.0),
+                skip_blank_models=True,
+            ),
+        ),
+    )
+)
+
+
+def get_benchmark_public_score_source(benchmark: str) -> BenchmarkPublicScoreSourceSpec:
+    """Return one registered benchmark-level source by canonical benchmark ID."""
+    try:
+        return BENCHMARK_PUBLIC_SCORE_SOURCES[benchmark]
+    except KeyError as exc:
+        raise ValueError(
+            "benchmark has no registered benchmark public score source"
+        ) from exc
+
+
+def list_benchmark_public_score_sources() -> tuple[BenchmarkPublicScoreSourceSpec, ...]:
+    """Return registered benchmark-level sources in canonical name order."""
+    return tuple(BENCHMARK_PUBLIC_SCORE_SOURCES.values())

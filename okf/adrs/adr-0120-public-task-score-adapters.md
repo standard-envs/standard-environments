@@ -22,6 +22,8 @@ covers:
   - "services/api/tests/test_search_metrics_rollup.py"
   - "services/api/src/ge_api/services/public_score_import.py"
   - "services/api/tests/test_public_score_import.py"
+  - "services/api/src/ge_api/services/benchmark_public_scores.py"
+  - "services/api/tests/test_benchmark_public_scores.py"
 related:
   - "okf/adrs/adr-0119-ranked-dual-tantivy-search.md"
   - "okf/architectures/task-metadata-documents.md"
@@ -161,6 +163,60 @@ Three multi-file general candidates are skipped to avoid bespoke decoders:
   `ext2_*_s345.jsonl`): raw `task_id` matches 0/238 canonical IDs and collides
   across `world_seed` 0–5; matching requires composite task
   (`test-s{world_seed}-{task_id}`) and model (`{sut}/{config}`) keys.
+
+## Benchmark-level leaderboard registry and extraction
+
+When a general benchmark publishes model totals or split summaries without
+per-task rows, `services/api/src/ge_api/services/benchmark_public_scores.py`
+declares each reviewed artifact in `BENCHMARK_PUBLIC_SCORE_SOURCES` under
+adapter ID `hf_github_benchmark` with the same HTTPS 40-hex commit-pin
+invariant. Its generic readers decode Parquet (via DuckDB `/dev/fd`), CSV,
+TSV, JSON, JSONL, and single- or multi-file YAML (`file_glob` over sorted
+directory entries, rejecting symlinks resolving outside the directory or
+broken symlinks), scaling `[0, 100]` percentages to `[0, 1]` via explicit
+`ScoreScale`, trimming surrounding whitespace from model names, averaging
+repeat observations per `(split_name, model)` via `mean`, and taking the
+median of positive measured durations on `split_name = ""`. Blank model cells
+fail closed unless a source sets `skip_blank_models = True` (counted under
+`excluded_rows`).
+
+Run `ge-ingest public-scores benchmark-sources` to list the registered
+benchmark-level sources, and `ge-ingest public-scores extract-benchmark
+BENCHMARK --input PATH --output PATH [--report-json PATH]` to stage
+`schema_version: 1` benchmark JSONL (`split_name: ""` for benchmark totals
+plus optional split rows, no `task_name`) directly consumable by
+`ge-ingest public-scores import` and `ge-ingest search-metrics rollup`.
+
+Three verified general Tier 1 sources are registered from full pinned
+artifacts:
+
+- `agentvqa` reads `docs/assets/results.csv` (`f3f353d887b1b2c5e683dd983ff2da379e3b82a7`),
+  scaling `[0, 100]` `Overall` (`split_name = ""`) and five category splits
+  (`egocentric_videos`, `games`, `robotics`, `spatial_planning`, `web_agents`)
+  across 22 models with no runtime column.
+- `enterprise-bench-l1-l2-v2` reads the `leaderboard/entries/*.yaml` directory
+  (`caaa5e633c8c2d9dfd346a339fe7f62a949754b8`), filtering `rows` to
+  `status = "display"`, keying by `metadata.model_display_name` (averaging
+  multi-harness entries per model), scaling `metrics.accuracy` from `[0, 100]`,
+  and recording median `metrics.avg_trial_duration_sec` in seconds.
+- `gaia` reads `2023/validation-00000-of-00001.parquet`
+  (`b8292cc23aefaee94c94fc8ebff85ed51468c459`), which matches GE's 165-task
+  `gaia/gaia` validation split (`score` multiples of `1/165`, whereas the
+  301-task `test` Parquet carries 4,352 uncurated submissions). It skips the
+  two blank-model rows (`skip_blank_models = True`), averages duplicate model
+  submissions, and emits `split_name = ""` alongside `level1`, `level2`, and
+  `level3` with no runtime column.
+
+Two optional general candidates were audited and skipped:
+
+- `navital-gym` (`docs/leaderboard.json`, `c37f8e1ef574d7f87253fc75b3b39377517d5b26`)
+  publishes only per-environment splits with overlapping `support` subsets
+  (`all`/`core`/`experimental`), no benchmark-total row, uneven model coverage
+  across environments, inconsistent `sarvam-105b` naming, and upstream
+  per-task `runs/*-full.json` files better suited to a per-task adapter.
+- `tau-indian-banking` (`README.md`, `1ccb64f8a06cc3530234eb0cafe1989e2bdc1c89`)
+  is a Tier 2 Markdown pipe table rather than a machine-readable data file,
+  with scores scoped to one user simulator (`MiniMax-M2.7`).
 
 ## Snapshot identity and search metrics
 
