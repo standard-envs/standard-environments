@@ -154,19 +154,32 @@ def _mixed_launch(login: UUID, key: UUID) -> dict[str, Any]:
 
 @pytest.mark.parametrize(
     "judge_binding",
-    ["none", "distinct", "shared_raw", "direct_proxy", "scoped_proxy", "proxy_address"],
+    [
+        "none",
+        "distinct",
+        "shared_raw",
+        "direct_proxy",
+        "scoped_proxy",
+        "proxy_address",
+        "plain_judge",
+        "empty_judge",
+    ],
 )
 async def test_ingest_recovers_package_funding_and_checks_judge_isolation(
     monkeypatch: pytest.MonkeyPatch, judge_binding: str
 ) -> None:
-    """Recover saved OAuth and keep a shared raw judge key out of comparisons."""
+    """Recover saved OAuth and keep exposed judge authentication out of comparisons."""
     job_id, trial_id, login, gateway_key, key = (uuid4() for _ in range(5))
     launch = _mixed_launch(login, gateway_key)
     judge_id = uuid4() if judge_binding == "distinct" else key
     kind = (
         CredentialKind.API_PROXY if "proxy" in judge_binding else CredentialKind.API_KEY
     )
-    if judge_binding != "none":
+    if judge_binding in {"plain_judge", "empty_judge"}:
+        launch["env"]["JUDGE_ENV_ANTHROPIC_API_KEY"] = {
+            "value": "fixture-value" if judge_binding == "plain_judge" else ""
+        }
+    elif judge_binding != "none":
         name, part = (
             ("AGENT_PROVIDER_ADDRESS", "address")
             if judge_binding == "proxy_address"
@@ -195,9 +208,11 @@ async def test_ingest_recovers_package_funding_and_checks_judge_isolation(
                     (job_id, key, kind),
                 ]
             )
-        if judge_binding != "none" and sql.startswith(
-            "SELECT evaluation_credentials.role"
-        ):
+        if judge_binding not in {
+            "none",
+            "plain_judge",
+            "empty_judge",
+        } and sql.startswith("SELECT evaluation_credentials.role"):
             return Rows(
                 [
                     (
@@ -224,7 +239,7 @@ async def test_ingest_recovers_package_funding_and_checks_judge_isolation(
         },
     )
     stored = session.trials[trial_id]
-    if judge_binding in {"shared_raw", "direct_proxy"}:
+    if judge_binding in {"shared_raw", "direct_proxy", "plain_judge"}:
         assert (
             stored["evaluation_config_unrecorded"]
             == UnrecordedReason.JUDGE_EXPOSED_TO_AGENT.value
@@ -644,6 +659,9 @@ async def test_stored_package_roster_is_hidden_when_trial_access_is_revoked() ->
     read.targets = [frozen, package]
     read._trial_lineup_targets = frozenset({1})
     summary, detail = summaries._parts(read)
+    assert summary["targets"][0] == frozen.model_dump(mode="json")
+    assert summary["targets"][1]["lineup_digest"] is None
+    assert summary["targets"][1]["seat_summary"] == []
     stored = RunGroupSummary(summary=summary, detail=detail, shape=summaries.SHAPE)
     restored = summaries._stored_read(group.group_id, stored, NOW)
     assert restored is not None

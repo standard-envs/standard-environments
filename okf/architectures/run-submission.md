@@ -4354,8 +4354,8 @@ refinement, task QA, observability) still call the calculator.
 
 For a package target with no launch lineup or seats, the calculator reads the seats
 of its finished package trials and uses their lineup digest when the lineups agree.
-The stored row remembers which targets came from trials. Shared summaries and
-viewer-specific reads withhold those rosters under the existing trial-access check.
+The stored detail keeps those rosters and marks their targets for the REST reader's
+trial-access check. The summary sent to Zero carries frozen launch lineups.
 
 Launch and comparison write the first row in their own request. Cancel, pause and resume store
 what they answer (`store_answer`), so the actor's next read shows their own change; that write

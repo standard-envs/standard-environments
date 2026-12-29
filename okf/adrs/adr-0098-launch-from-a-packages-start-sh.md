@@ -314,9 +314,9 @@ references, so a platform team with the same lineup has a different configuratio
 The custom environment's effective `delete` and `keep_containers` settings also
 distinguish package configurations.
 The verifier and judge checks still apply. Scoring checks the original package launch
-for a key bound under a judge name or a raw key shared with the effective judge.
-This also applies to regrades. An address-only binding or a matching credential ID
-for a scoped proxy grant does not by itself show the launcher received the judge's key.
+for a saved key or nonempty literal under a `JUDGE_ENV_*` name, or a raw key shared
+with the effective judge. This also applies to regrades. A saved address by itself
+or matching IDs for scoped proxy grants does not show that a judge's key was shared.
 
 ## Who may launch
 

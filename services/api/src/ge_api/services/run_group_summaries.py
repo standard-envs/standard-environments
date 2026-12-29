@@ -34,6 +34,7 @@ from ge_api.services.run_group_visibility import (
     group_list_filters,
     group_trial_data_readable_to,
     open_groups,
+    targets_without_trial_lineups,
     trial_data_visible_to_group_list,
     withhold_trial_derived_data,
 )
@@ -62,7 +63,7 @@ SPACING_SECONDS = 5
 DETAIL_FIELDS = frozenset({"children", "harbor_aggregates", "skill_overlay"})
 #: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
 #: with no change to the read model, so worker start refills every stored row.
-CALCULATION_VERSION = 10
+CALCULATION_VERSION = 11
 _TRIAL_LINEUP_TARGETS = "trial_lineup_targets"
 #: The summary key a campaign group's newer task versions are stored under.
 NEWER_VERSIONS = "newer_version_task_ids"
@@ -127,9 +128,18 @@ def _collapsed_facts(read: RunGroupRead) -> dict[str, bool]:
 def _parts(read: RunGroupRead) -> tuple[dict[str, Any], dict[str, Any]]:
     """Split a read into `summary` and `detail`; clock-derived fields are never stored,
     so a stockout keeps only its marks and a reader derives the rest."""
-    summary = read.model_dump(mode="json", exclude=set(DETAIL_FIELDS))
-    if read.trial_data_visible and read._trial_lineup_targets:
-        summary[_TRIAL_LINEUP_TARGETS] = sorted(read._trial_lineup_targets)
+    summary_read = read
+    detail_fields = set(DETAIL_FIELDS)
+    has_trial_lineups = read.trial_data_visible and bool(read._trial_lineup_targets)
+    if has_trial_lineups:
+        summary_read = read.model_copy(
+            update={"targets": targets_without_trial_lineups(read)}
+        )
+        detail_fields.add("targets")
+    summary = summary_read.model_dump(mode="json", exclude=set(DETAIL_FIELDS))
+    detail = read.model_dump(mode="json", include=detail_fields)
+    if has_trial_lineups:
+        detail[_TRIAL_LINEUP_TARGETS] = sorted(read._trial_lineup_targets)
     if read.stockout is not None:
         summary["stockout"] = read.stockout.model_dump(
             mode="json", include={"machine_type", "region", "marks"}
@@ -137,7 +147,7 @@ def _parts(read: RunGroupRead) -> tuple[dict[str, Any], dict[str, Any]]:
         # A Zero reader ages the marks itself, so the row says how long a mark lives.
         summary["stockout"]["ttl_seconds"] = STOCKOUT_TTL_SECONDS
     summary.update(_collapsed_facts(read))
-    return summary, read.model_dump(mode="json", include=set(DETAIL_FIELDS))
+    return summary, detail
 
 
 async def _newer_versions(session: AsyncSession, group: RunGroup) -> list[UUID] | None:
@@ -375,12 +385,13 @@ def _stored_read(
     # and an older read model already reads live through the SHAPE check above.
     summary = dict(stored.summary)
     stockout = summary.pop("stockout", None)
-    trial_lineup_targets = summary.pop(_TRIAL_LINEUP_TARGETS, ())
     try:
+        detail = dict(stored.detail)
+        trial_lineup_targets = detail.pop(_TRIAL_LINEUP_TARGETS, ())
         read = RunGroupRead.model_validate(
             {
                 **summary,
-                **stored.detail,
+                **detail,
                 "stockout": stockout
                 and stockout_read(
                     stockout["machine_type"],

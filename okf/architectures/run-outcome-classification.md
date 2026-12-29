@@ -1016,13 +1016,13 @@ when no plan exists. A package team keeps `agent_options.launcher = "package"` a
 custom import identifiers Harbor retained. Its environment identity includes the effective
 `delete` and `keep_containers` values for a custom package environment. The normal verifier
 and judge rules still apply. An initial grade or regrade is excluded from comparisons
-if the original launcher received an explicit judge key or shares a raw key with
-the effective judge. Changes to a trial's configuration queue a score refresh. Hosted
-team rows come from platform launches.
+if the original launcher received a saved key or nonempty literal under a `JUDGE_ENV_*`
+name, or shares a raw key with the effective judge. Changes to a trial's
+configuration queue a score refresh. Hosted team rows come from platform launches.
 
-For a package run-group target without a frozen lineup, its summary uses the roster
-when the lineups from finished, retained package trials agree. The shared summary and
-per-viewer read apply the same trial-access checks as for the group's other trial data.
+For a package run-group target without a frozen lineup, REST supplies a roster when
+the lineups from finished, retained package trials agree and the reader can open their
+trials. The replica's shared summary carries frozen launch lineups.
 
 A run's model identity comes from its route. A gateway-routed run must name the
 harness's gateway channel prefix; a run without a gateway route on a harness that also

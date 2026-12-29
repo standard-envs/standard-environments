@@ -173,3 +173,45 @@
   status: pass
   method: "Read the edited exposure paragraphs against the package and grade binding checks in evaluation_config, terminal ingest, and historical backfill. Checked the proxy materialization split and source job lineage."
   details: "A package grade stays out of comparisons when the launcher received an explicit judge key or shares a raw key with the effective judge. Address bindings and matching scoped proxy IDs alone do not prove exposure."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T06:48:53.072040Z"
+  kind: reread
+  status: pass
+  method: "Read the changed judge passages against the shared exposure predicate and the current and source launch inputs to it. Read the lineup passage against the stored detail split and viewer check."
+  details: "Scoring checks nonempty literal judge-role bindings alongside saved keys. Run-group readers receive inferred lineups through authorized REST reads."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T06:48:53.072040Z"
+  kind: reread
+  status: pass
+  method: "Read the changed judge passages against the shared exposure predicate and the current and source launch inputs to it. Read the lineup passage against the stored detail split and viewer check."
+  details: "Scoring checks nonempty literal judge-role bindings alongside saved keys. Run-group readers receive inferred lineups through authorized REST reads."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T06:48:55.035868Z"
+  kind: reread
+  status: pass
+  method: "Read the changed stored summary passages against _parts, _stored_read, the REST viewer mask and the named Zero publication columns."
+  details: "Inferred package lineups stay in REST detail. Frozen launch lineups remain in the replicated summary."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T06:48:55.035868Z"
+  kind: reread
+  status: pass
+  method: "Read the changed stored summary passages against _parts, _stored_read, the REST viewer mask and the named Zero publication columns."
+  details: "Inferred package lineups stay in REST detail. Frozen launch lineups remain in the replicated summary."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T06:52:25.036092Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the two notes for stored run group summaries, trial_data_visible, roster and lineup references, and links to Zero Display Sync. Scope is dependency references rather than a reread of the complete notes."
+  details: "The replica still carries campaign retry inputs and stored round links. The change keeps inferred package lineups in REST detail."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T06:52:25.036092Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the two notes for stored run group summaries, trial_data_visible, roster and lineup references, and links to Zero Display Sync. Scope is dependency references rather than a reread of the complete notes."
+  details: "The replica still carries campaign retry inputs and stored round links. The change keeps inferred package lineups in REST detail."
