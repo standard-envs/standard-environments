@@ -440,11 +440,11 @@ def test_a_refused_refresh_fails_that_file_and_the_rest_continue(
     server = _Server(monkeypatch, saved)
     server.store = {("files/a", 1): httpx.Response(400)}
     server.on_store = lambda: setattr(
-        server, "refusal", (503, "Saved files are temporarily unavailable.")
+        server, "refusal", (403, "This account is suspended.")
     )
     res = _files("my-team", "--download", str(tmp_path / "out"))
     assert res.exit_code == 1, res.output
-    assert "files/a: Saved files are temporarily unavailable." in res.stderr
+    assert "files/a: This account is suspended." in res.stderr
     assert (tmp_path / "out" / "files/b").read_bytes() == b"b"
 
 

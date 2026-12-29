@@ -22,6 +22,10 @@ class _NotWritten(Exception):
     """Why one file was not written, in words that never hold its address."""
 
 
+class _DownloadRefused(_sandbox.Refused):
+    """A 403 from the download itself, which stops the command."""
+
+
 def _row(name: str, *, login: _push.Login, client: httpx.Client) -> dict[str, Any]:
     """The live sandbox with this id or name, else the ended one."""
     rows = _sandbox.request("GET", "/sandboxes", login=login, client=client)
@@ -102,7 +106,7 @@ def _fetch(
             detail = _push._detail(response)
             if response.status_code == 402:
                 raise _sandbox.CreditRefused(detail, 402)
-            raise _sandbox.Refused(detail, 403)
+            raise _DownloadRefused(detail, 403)
         if response.status_code == 200:
             part = target.with_name(f".se-download-{uuid4().hex}")
             try:
@@ -167,12 +171,10 @@ def _download(
             if status != 200:
                 raise _NotWritten(f"storage answered HTTP {status}")
             found = target.lstat()
-        except _sandbox.Refused as exc:
-            # Only the download's own 402 or 403 stops the command. A refusal
-            # from the link refresh stays a failure of that one file.
-            if exc.status in (402, 403):
-                raise
-            why = str(exc)
+        except (_sandbox.CreditRefused, _DownloadRefused):
+            # A refusal from the link refresh is a PushRefused and stays below,
+            # so it fails that one file and the download continues.
+            raise
         except (_NotWritten, _push.PushRefused) as exc:
             why = str(exc)
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
