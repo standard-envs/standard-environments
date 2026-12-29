@@ -177,6 +177,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
     ? roleRows.flatMap(({ label, signIn, picked }) => (!picked && signIn?.problem ? [label.toLowerCase()] : []))
     : [];
   const credsBlocked = followEnabled && !credentials.data;
+  const started = resume.isSuccess || Boolean(kept.startedId);
   const label = action?.label ?? "Resume";
   const failed = resume.error
     ? pressFailure(resume.error, "eval").startsWith("No answer")
@@ -236,7 +237,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
-            if (resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked) return;
+            if (resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked || started) return;
             resume.mutate(payload());
           }}
         >
@@ -315,7 +316,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
               type="submit"
               className="button-primary"
               aria-describedby={costId}
-              disabled={resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked}
+              disabled={resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked || started}
             >
               {resume.isPending ? "Resuming…" : action!.label}
             </button>

@@ -288,3 +288,16 @@ it("blocks submit when credential loading fails before data arrives", async () =
   await user.click(button);
   expect(sent).toHaveLength(0);
 });
+
+it("disables resume after a child eval has started so a second click cannot start another", async () => {
+  const user = userEvent.setup();
+  const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }) });
+
+  const button = await screen.findByRole("button", { name: "Resume mapping" });
+  await user.click(button);
+  await screen.findByRole("link", { name: "Open resumed eval" });
+  expect(sent).toHaveLength(1);
+  expect(button).toBeDisabled();
+  await user.click(button);
+  expect(sent).toHaveLength(1);
+});
