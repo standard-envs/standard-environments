@@ -1413,6 +1413,14 @@ def _steps() -> dict[str, dict]:
     return {step.get("name", ""): step for step in _job()["steps"]}
 
 
+SUPERSEDED_GUARD = "env.SUPERSEDED != 'true'"
+SANDBOX_CA_STEP = "Find the applied sandbox bake subscription and SSH CA version"
+SANDBOX_CA_GUARD = (
+    f"{SUPERSEDED_GUARD} && needs.pending.outputs.sandbox_base_release != '' "
+    "&& needs.pending.outputs.sandbox_base != 'true'"
+)
+
+
 def test_an_older_merge_is_skipped_only_when_a_newer_apply_attempt_carries_it() -> None:
     """Review finding 2026-11-30: applying only main's tip left nothing applied
     when the tip's own Deploy never reached this job (a failed Migrate, say).
@@ -1435,7 +1443,8 @@ def test_an_older_merge_is_skipped_only_when_a_newer_apply_attempt_carries_it() 
     gated = [step for step in job["steps"] if "if" in step]
     assert "commits/main" not in WORKFLOW.read_text().split("  terraform:")[1]
     assert {step["if"] for step in gated} == {
-        "env.SUPERSEDED != 'true'",
+        SUPERSEDED_GUARD,
+        SANDBOX_CA_GUARD,
         "always() && env.DEPLOYMENT_ID != ''",
         "always()",
     }
@@ -1472,8 +1481,13 @@ def test_a_merge_from_before_the_registry_is_skipped_before_any_script_runs(
         for s in steps[2:]
         if any(p in s.get("run", "") for p in ("scripts/", "infra/"))
     ]
-    assert len(scripted) == 4
-    assert all(step.get("if") == "env.SUPERSEDED != 'true'" for step in scripted)
+    assert {step["name"]: step.get("if") for step in scripted} == {
+        "Refuse a Terraform root the registry does not name": SUPERSEDED_GUARD,
+        "Skip a merge a newer Terraform apply already carries": SUPERSEDED_GUARD,
+        "Plan, apply and re-plan each root": SUPERSEDED_GUARD,
+        "Sync the Zero VM startup script when its metadata changed": SUPERSEDED_GUARD,
+        SANDBOX_CA_STEP: SANDBOX_CA_GUARD,
+    }
 
 
 def test_each_apply_is_recorded_as_a_terraform_release_deployment() -> None:

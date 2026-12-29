@@ -831,6 +831,15 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
         for s in wf["jobs"]["build"]["steps"]
         if s.get("name") == "Build and push the release images for this commit"
     ]
+    hosted = tmp_path / "verified-hosted"
+    recipe = hosted / "sandbox_image"
+    recipe.mkdir(parents=True)
+    (recipe / "install.sh").write_text("true\n")
+    _git(hosted, "init", "-q")
+    _git(hosted, "add", "sandbox_image")
+    _git(hosted, "commit", "-qm", "verified recipe")
+    priv_sha = _git(hosted, "rev-parse", "HEAD").strip()
+    recipe_tree = _git(hosted, "rev-parse", "HEAD:sandbox_image").strip()
 
     def run_step(
         pair_json: str,
@@ -838,8 +847,11 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
         fail_zero: bool = False,
         fail_sandbox_gateway: bool = False,
     ) -> tuple[dict[str, list[str]], dict[str, Any], str]:
+        """Run the image assembly step with the paired checkout when selected."""
         run_dir = tmp_path / f"run_{bool(pair_json)}_{fail_zero}_{fail_sandbox_gateway}"
         run_dir.mkdir(parents=True, exist_ok=True)
+        if pair_json:
+            _git(run_dir, "clone", "-q", str(hosted), ".hosted")
         bin_dir = run_dir / "bin"
         bin_dir.mkdir()
         calls_log = run_dir / "calls.jsonl"
@@ -892,7 +904,6 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
         record = json.loads((runner_temp / "hosted-image-build.json").read_text())
         return calls, record, done.stdout
 
-    priv_sha = "b" * 40
     pair_payload = json.dumps(
         {
             "release_id": "99-1",
@@ -925,6 +936,7 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
     )
     cp_rows = [r for r in paired_record["images"] if r["image"] == "control-plane"]
     assert cp_rows[0]["alembic_head"] == "b4d81f6a27ce,b6f2c8d41a90"
+    assert paired_record["sandbox_recipe_tree"] == recipe_tree
 
     # Zero failure stays warning-only (Q3 ruling).
     _, zero_warn_record, _ = run_step(pair_payload, fail_zero=True)
@@ -946,6 +958,7 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
     assert "sandbox-gateway" not in pub_calls
     assert all("--hosted-dir" not in a for a in pub_calls.values())
     assert "pair" not in pub_record
+    assert "sandbox_recipe_tree" not in pub_record
 
 
 def test_sandbox_gateway_content_tag_tracks_staged_inputs(tmp_path: Path) -> None:
