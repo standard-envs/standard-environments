@@ -452,6 +452,9 @@ async def write_word_sets(
 def index_builder() -> str:
     """A digest of what turns rows into an index: the queries with their values, the
     taxonomy, the code that writes the files, and the Tantivy and Unicode releases."""
+    # Review (rules imported from other modules go unhashed) does not hold: they reach
+    # the index as SQL text or values, and changing LIMIT_COLUMNS, COMMUNITY_SUFFIX,
+    # `admitted_by_columns` or `public_benchmark` changed this digest (2026-12-29).
     digest = hashlib.sha256()
     for query in (task_rows(), current_publications(), member_texts()):
         compiled = query.compile(dialect=postgresql.dialect())
@@ -471,6 +474,9 @@ def index_builder() -> str:
 async def build_owed(sessionmaker: async_sessionmaker[AsyncSession]) -> bool:
     """Whether a change waits for a build, or this code did not build the newest version
     (none stored included)."""
+    # Review (API and worker digests may never agree) does not hold: every control-plane
+    # service runs one image (`compose.yaml`). A build an old worker takes mid-release
+    # stores the old digest, so the next start asks again.
     async with sessionmaker() as session:
         if await session.scalar(
             sa.select(sa.exists().select_from(CatalogSearchChange))
