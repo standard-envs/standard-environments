@@ -209,7 +209,7 @@ async def dataset_rounds_for_store(
     session: AsyncSession, dataset_id: UUID
 ) -> StoredDatasetBuild:
     """Score rounds, shares and gaps together, then enrich the offered rounds
-    from their counted grades and roots before locking the header."""
+    from their counted grades and roots."""
     member_ids = (
         sa.select(
             sa.func.array_agg(
