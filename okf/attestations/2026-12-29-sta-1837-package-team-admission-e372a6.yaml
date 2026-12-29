@@ -5,13 +5,6 @@
   status: pass
   method: "Read the edited package score and run-group passages against the worker handoff, retained lineup evaluator and backfill, query, trial visibility redactor, stored summary, and the public llms.txt entry. Scope is the changed passages."
   details: "Score a package team under its proven agent funding and separate package identity. Fill an absent target roster from agreeing finished trials and apply the existing trial access checks."
-- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
-  by: "codex/sta-1837-package-team-admission"
-  at: "2026-12-29T03:56:08.517429Z"
-  kind: reread
-  status: pass
-  method: "Read the edited package score and run-group passages against the worker handoff, retained lineup evaluator and backfill, query, trial visibility redactor, stored summary, and the public llms.txt entry. Scope is the changed passages."
-  details: "Score a package team under its proven agent funding and separate package identity. Fill an absent target roster from agreeing finished trials and apply the existing trial access checks."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "codex/sta-1837-package-team-admission"
   at: "2026-12-29T03:56:08.517429Z"
@@ -145,3 +138,24 @@
   status: pass
   method: "Read the round 1 ADR and scoring paragraphs against package binding resolution in ingest and backfill, and the validated custom environment identity. Read ADR-0111 Decision 2 against the rebased PR 03 seat identity and PR 05 package marker. Scope is the affected passages."
   details: "Resolve funding from the package bindings even with a legacy gateway stamp. Keep effective package retention settings in the environment identity and record the Decision 2 implementation status."
+- note: "okf/adrs/adr-0098-launch-from-a-packages-start-sh.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T05:36:49.902203Z"
+  kind: reread
+  status: pass
+  method: "Read the changed judge-isolation passages against the saved judge-key predicate, terminal ingest, historical repair, the grader queue and both regrade regressions. Scope is the edited paragraphs."
+  details: "Live ingest and historical repair retain the original package judge-key exposure when a regrade job drops start_sh."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T05:36:49.902203Z"
+  kind: reread
+  status: pass
+  method: "Read the changed judge-isolation passages against the saved judge-key predicate, terminal ingest, historical repair, the grader queue and both regrade regressions. Scope is the edited paragraphs."
+  details: "Live ingest and historical repair retain the original package judge-key exposure when a regrade job drops start_sh."
+- note: "okf/adrs/adr-0113-generated-short-llms-txt.md"
+  by: "codex/sta-1837-package-team-admission"
+  at: "2026-12-29T05:56:35.873425Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0113 against the generated endpoint, renderer, public guide loader, and the package lineup scoring and comparison documentation. Scope is the public feature summary and its source."
+  details: "The generated Analyze feature bullet now names eligible package lineups. The previous hand-written file remains removed."

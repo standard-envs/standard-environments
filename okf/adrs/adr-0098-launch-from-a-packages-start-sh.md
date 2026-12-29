@@ -315,6 +315,8 @@ The custom environment's effective `delete` and `keep_containers` settings also
 distinguish package configurations.
 The existing verifier and judge checks still apply. A saved judge key passed to the
 launcher is accessible to the agent and leaves the run unranked.
+A regrade uses the original package launch to check whether the agent could access
+that key.
 
 ## Who may launch
 

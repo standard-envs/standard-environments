@@ -348,13 +348,15 @@ def judge_credential_exposed_to_agent(
     harbor_job_config: Mapping[str, object],
     *,
     has_distinct_judge_credential: bool,
+    source_package_launch: Mapping[str, object] | None = None,
 ) -> bool:
-    """Whether a launcher received a judge login or a run predates role isolation."""
-    launch = harbor_job_config.get(START_SH_KEY)
-    if isinstance(launch, Mapping) and any(
+    """Whether a package launcher got a judge key or a run predates role isolation."""
+    if any(
         name.startswith(JUDGE_ENV_PREFIX)
         and "credential" in entry
         and entry.get("part", "key") == "key"
+        for launch in (harbor_job_config.get(START_SH_KEY), source_package_launch)
+        if isinstance(launch, Mapping)
         for name, entry in (launch.get("env") or {}).items()
     ):
         return True

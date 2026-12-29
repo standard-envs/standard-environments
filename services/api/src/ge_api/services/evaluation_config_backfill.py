@@ -434,6 +434,13 @@ async def backfill_evaluation_configs(
                             and judge_credential_ids_by_job[trial.job_id]
                             != agent_credential_ids_by_job.get(agent_credential_job_id)
                         ),
+                        source_package_launch=(
+                            package_launch(
+                                config_by_agent_job.get(source_agent_job_id, {})
+                            )
+                            if source_agent_job_id is not None
+                            else None
+                        ),
                     )
                     if execution is not None
                     else False

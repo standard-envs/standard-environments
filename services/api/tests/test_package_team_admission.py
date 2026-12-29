@@ -15,6 +15,7 @@ from test_run_group_skill_overlay_visibility import (
     _group,
     _sample_read,
 )
+from test_start_sh_judge import _regrade, _start_sh_job
 from test_team_ingest_and_rubrics import (
     FINISHED,
     _MockIngestSession,
@@ -32,7 +33,10 @@ from ge_api.services.evaluation_config import (
     judge_credential_exposed_to_agent,
 )
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
-from ge_api.services.evaluation_config_lineage import package_credential_sources
+from ge_api.services.evaluation_config_lineage import (
+    SourceAgentQuantization,
+    package_credential_sources,
+)
 from ge_api.services.run_groups import _package_target_rosters
 from ge_core.harbor.team_contract import PLAIN_TEAM_CLASS
 from ge_core.harbor.team_evidence import PlannedSeatSpec
@@ -269,6 +273,180 @@ async def test_backfill_scores_the_retained_package_roster(
         "agent1": {"cli": "claude", "model": "claude-haiku-5-5"}
     }
     assert all(not item.args[0].is_insert for item in session.execute.await_args_list)
+
+
+@pytest.fixture
+async def package_regrade(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[JobSubmission, JobSubmission, UUID]:
+    """Queue a supported in-place package regrade using its original judge."""
+    source = _start_sh_job()
+    login = uuid4()
+    source.harbor_job_config["start_sh"]["env"]["CLAUDE_CODE_OAUTH_TOKEN"] = {
+        "credential": str(login),
+        "part": "key",
+    }
+    regrade = _regrade(monkeypatch, source)
+    await regrade.press()
+    return (
+        JobSubmission(
+            job_id=source.job_id,
+            environment=source.environment,
+            submitted_by="alice",
+            submitted_at=FINISHED,
+            harbor_job_config=source.harbor_job_config,
+            credential_source=CredentialSource.BYO_OAUTH,
+        ),
+        JobSubmission(submitted_at=FINISHED, **regrade.queued.call_args.kwargs),
+        login,
+    )
+
+
+async def test_ingest_regrade_keeps_package_judge_exposure(
+    monkeypatch: pytest.MonkeyPatch,
+    package_regrade: tuple[JobSubmission, JobSubmission, UUID],
+) -> None:
+    """Live ingest rejects a package whose original launcher got the judge key."""
+    source, grade, login = package_regrade
+    trial_id = uuid4()
+    payload = {**_team_payload(trial_id=trial_id), **_package_payload()}
+    session = _MockIngestSession(job_submission=grade)
+    _stub_ingest(monkeypatch, session, CredentialSource.BYO_OAUTH)
+    real_read = session.execute
+
+    async def read(statement: Any, params: Any = None) -> Any:
+        """Supply the source trial and its agent's saved funding."""
+        sql = str(statement)
+        if sql.startswith("SELECT job_submissions.retry_of_trial_id"):
+            return SimpleNamespace(
+                one_or_none=lambda: SimpleNamespace(
+                    retry_of_trial_id=grade.retry_of_trial_id,
+                    source_agent_job_id=source.job_id,
+                    source_agent_provenance=None,
+                    source_payload=payload,
+                    source_job_id=source.job_id,
+                )
+            )
+        if "JOIN user_credentials" in sql and "job_submissions.submitted_by" in sql:
+            return Rows([(source.job_id, login, CredentialKind.OAUTH_SUBSCRIPTION)])
+        if sql.startswith("SELECT evaluation_credentials.credential_id"):
+            return SimpleNamespace(
+                tuples=lambda: SimpleNamespace(one_or_none=lambda: None)
+            )
+        if "LEFT OUTER JOIN endpoint_models" in sql:
+            return Rows([])
+        if "LEFT OUTER JOIN trial_team_members" in sql:
+            member = _member("agent1", "claude-haiku-5-5")
+            return Rows(
+                [
+                    SimpleNamespace(
+                        trial_id=trial_id, _mapping={**member, "logged": None}
+                    )
+                ]
+            )
+        return await real_read(statement, params)
+
+    monkeypatch.setattr(
+        session,
+        "get",
+        AsyncMock(
+            side_effect=lambda model, ident, **_: {
+                (JobSubmission, source.job_id): source,
+                (JobSubmission, grade.job_id): grade,
+            }.get((model, ident))
+        ),
+    )
+    monkeypatch.setattr(session, "execute", read)
+    monkeypatch.setattr(
+        results, "source_job_trial_counts", AsyncMock(return_value={source.job_id: 1})
+    )
+    monkeypatch.setattr(
+        results, "_regrade_source_failure", AsyncMock(return_value=None)
+    )
+    monkeypatch.setattr(results, "ask_recheck", lambda *_: None)
+    monkeypatch.setattr(
+        results,
+        "source_agent_quantization",
+        AsyncMock(return_value=SourceAgentQuantization(True)),
+    )
+    await results.ingest_job_result(
+        cast(AsyncSession, session),
+        grade.job_id,
+        {"id": str(uuid4()), "trial_results": [payload]},
+        credential_source=CredentialSource.BYO_OAUTH,
+        _roster={"agent1": PlannedSeatSpec(cli="claude", model="claude-haiku-5-5")},
+    )
+    assert session.trials[trial_id]["evaluation_config_unrecorded"] == (
+        UnrecordedReason.JUDGE_EXPOSED_TO_AGENT.value
+    )
+
+
+async def test_backfill_regrade_keeps_package_judge_exposure(
+    package_regrade: tuple[JobSubmission, JobSubmission, UUID],
+) -> None:
+    """Historical repair preserves the original package's judge-exposure refusal."""
+    source, grade, login = package_regrade
+    trial_id = uuid4()
+    trial = Trial(
+        trial_id=trial_id,
+        job_id=grade.job_id,
+        agent_name="team-harness",
+        task_name="team/task",
+        trial_name="team-task__t1",
+        credential_source=CredentialSource.BYO_OAUTH,
+        harbor_payload=_package_payload(),
+    )
+
+    async def read(statement: Any) -> Rows:
+        """Serve the grading and original agent rows plus the retained seat."""
+        sql = str(statement)
+        if "trial_team_members" in sql:
+            member = _member("agent1", "claude-haiku-5-5")
+            return Rows(
+                [
+                    SimpleNamespace(
+                        trial_id=trial_id, _mapping={**member, "logged": None}
+                    )
+                ]
+            )
+        if "job_submissions.environment" in sql:
+            return Rows(
+                [
+                    (
+                        grade.job_id,
+                        grade.retry_of_trial_id,
+                        source.job_id,
+                        grade.environment,
+                        grade.submitted_at,
+                        grade.harbor_job_config,
+                    )
+                ]
+            )
+        if "job_submissions.credential_source" in sql:
+            return Rows(
+                [
+                    (
+                        source.job_id,
+                        None,
+                        source.harbor_job_config,
+                        source.credential_source,
+                    )
+                ]
+            )
+        if "JOIN user_credentials" in sql and "job_submissions.submitted_by" in sql:
+            return Rows([(source.job_id, login, CredentialKind.OAUTH_SUBSCRIPTION)])
+        return Rows([])
+
+    session = AsyncMock()
+    session.scalars.side_effect = [[trial], []]
+    session.execute.side_effect = read
+    session.scalar.return_value = trial_id
+    report = await backfill_evaluation_configs(session)
+    assert report.projected_trial_ids == []
+    written = session.scalar.await_args.args[0].compile().params
+    assert written["evaluation_config_unrecorded"] == (
+        UnrecordedReason.JUDGE_EXPOSED_TO_AGENT.value
+    )
 
 
 def _member(name: str, planned: str, observed: str | None = None) -> dict[str, Any]:

@@ -86,6 +86,8 @@ async def package_credential_sources(
     picks: dict[UUID, set[tuple[UUID, UUID]]] = {}
     routes = dict(gateway or {})
     if jobs and gateway is None:
+        # Package submissions omit the legacy LiteLLM key. StartShLaunch bypasses
+        # ordinary credential channels, so that field cannot prove package funding.
         rows = await session.execute(
             sa.select(JobGatewayRoute.job_id, JobGatewayRoute.is_byok).where(
                 JobGatewayRoute.job_id.in_(jobs)

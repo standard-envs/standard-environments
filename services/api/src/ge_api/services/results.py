@@ -1962,15 +1962,6 @@ async def ingest_job_result(
     judge_isolation_unproven = predates_gcp_role_isolation(
         locked_job.environment, locked_job.submitted_at, locked_job.harbor_job_config
     )
-    judge_credential_exposed = judge_credential_exposed_to_agent(
-        locked_job.environment,
-        locked_job.submitted_at,
-        locked_job.harbor_job_config,
-        has_distinct_judge_credential=(
-            judge_credential_id is not None
-            and judge_credential_id != agent_credential_id
-        ),
-    )
     judge_model_exposed = (
         judge_model_exposed_to_agent(
             locked_job.harbor_job_config,
@@ -1989,6 +1980,7 @@ async def ingest_job_result(
     job_team_seats: tuple[JobTeamSeat, ...] | object = _JOB_TEAM_SEATS_UNSET
     any_team = _any_team_trial(trial_candidates)
     package_source = None
+    source_package_launch = None
     if any_team or locked_job.source_agent_job_id is not None:
         agent_job = (
             await session.get(JobSubmission, locked_job.source_agent_job_id)
@@ -2002,6 +1994,18 @@ async def ingest_job_result(
             package_source = (
                 await package_credential_sources(session, {agent_job.job_id: launch})
             )[agent_job.job_id]
+            if locked_job.source_agent_job_id is not None:
+                source_package_launch = launch
+    judge_credential_exposed = judge_credential_exposed_to_agent(
+        locked_job.environment,
+        locked_job.submitted_at,
+        locked_job.harbor_job_config,
+        has_distinct_judge_credential=(
+            judge_credential_id is not None
+            and judge_credential_id != agent_credential_id
+        ),
+        source_package_launch=source_package_launch,
+    )
     if any_team and (
         locked_job.source_agent_job_id is not None
         or locked_job.retry_of_trial_id is None

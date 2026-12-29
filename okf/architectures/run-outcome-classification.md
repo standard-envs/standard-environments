@@ -1015,8 +1015,8 @@ job's frozen seats, then the root run's stored member plans or their observed ru
 when no plan exists. A package team keeps `agent_options.launcher = "package"` and the
 custom import identifiers Harbor retained. Its environment identity includes the effective
 `delete` and `keep_containers` values for a custom package environment. The normal verifier
-and judge rules still apply, including
-rejecting a saved judge key exposed in the launcher's environment. Changes to a
+and judge rules still apply. A saved judge key exposed in the original launcher's
+environment excludes the initial grade and its regrades from score comparisons. Changes to a
 trial's configuration queue a score refresh. Hosted team rows come from platform launches.
 
 For a package run-group target without a frozen lineup, its summary uses the roster
