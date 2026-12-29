@@ -16,7 +16,7 @@ import {
   fetchEvalLibrary,
   refinementKeys,
 } from "@/data/refinement-client";
-import { liveSubject, useLiveReads } from "@/lib/live-events";
+import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { queryView, useMarkContent } from "@/lib/page-reads";
 import { cn, formatViewerDate } from "@/lib/utils";
 
@@ -27,7 +27,7 @@ type StatusValue = NonNullable<EvalLibraryFilters["status"]>;
 type PublishedValue = NonNullable<EvalLibraryFilters["published"]>;
 type FilesValue = NonNullable<EvalLibraryFilters["files"]>;
 
-const STATUS_ORDER: readonly StatusValue[] = ["gated", "held", "not_gated", "no_gate", "setup_draft"];
+const STATUS_ORDER = Object.keys(EVAL_TASK_WORDS) as StatusValue[];
 
 const PUBLISHED_OPTIONS: readonly (readonly [PublishedValue, string])[] = [
   ["published", "Published"],
@@ -65,6 +65,15 @@ function filtersOf(state: FilterState): EvalLibraryFilters {
 /** Where one library task opens on its parent eval page. */
 export function libraryTaskHref(task: Pick<EvalLibraryTask, "evalId" | "id">): string {
   return `/tasks/evals/${encodeURIComponent(task.evalId)}#task-${encodeURIComponent(task.id)}`;
+}
+
+/** Keep the unfiltered project choices, adding any project a filtered page names first. */
+function mergeProjectChoices(
+  base: readonly EvalLibraryProject[],
+  extra: readonly EvalLibraryProject[],
+): readonly EvalLibraryProject[] {
+  const seen = new Set(base.map((project) => project.key));
+  return [...base, ...extra.filter((project) => !seen.has(project.key))];
 }
 
 /** The Eval library section waits for service configuration before reading the caller's tasks. */
@@ -106,20 +115,18 @@ function ConfiguredEvalLibrary({ userId }: { userId: string }) {
     enabled: filtered,
     staleTime: 30_000,
   });
-  useLiveReads(filtered
-    ? [
-        { subjects: [liveSubject.refinementEvals(userId)], queryKey: key },
-        { subjects: [liveSubject.refinementEvals(userId)], queryKey: unfilteredKey },
-      ]
-    : [{ subjects: [liveSubject.refinementEvals(userId)], queryKey: key }]);
+  useLiveSubjects([liveSubject.refinementEvals(userId)], key);
   useMarkContent(queryView(list, { keepsData: true }) === "content");
+  /** Read the list again from the top. */
   const retry = () => void list.refetch();
   const pages = list.data?.pages ?? [];
   const tasks = pages.flatMap((page) => page.tasks);
   const status = list.error instanceof DatasetRequestError ? list.error.status : undefined;
   const fetchedProjects = pages[0]?.projects;
   const unfilteredProjects = unfiltered.data?.pages[0]?.projects;
-  const projects = filtered || list.isPlaceholderData ? (unfilteredProjects ?? fetchedProjects ?? []) : (fetchedProjects ?? []);
+  const projects = filtered || list.isPlaceholderData
+    ? mergeProjectChoices(unfilteredProjects ?? [], fetchedProjects ?? [])
+    : (fetchedProjects ?? []);
   let body: ReactNode = null;
   if (!list.data && list.isError) {
     body = <Failure text={status === 503 ? UNAVAILABLE : "Could not load your Eval library."} onRetry={retry} />;
@@ -177,6 +184,7 @@ function Filters({
   projects: readonly EvalLibraryProject[];
 }) {
   const [q, setQ] = useState(value.q);
+  /** Apply the trimmed search text if it changed. */
   const commitQ = () => {
     const next = q.trim();
     setQ(next);

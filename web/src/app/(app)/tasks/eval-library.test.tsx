@@ -266,7 +266,7 @@ it("keeps the project filters on screen while a filter change is loading", async
   let finish: (() => void) | undefined;
   let hold = false;
   const made = app(() => {
-    if (!hold) return page([rawTask()], [rawProject()]);
+    if (!hold) return page([rawTask()], [rawProject()], CURSOR);
     return new Promise<Answer>((resolve) => {
       finish = () => {
         hold = false;
@@ -276,15 +276,18 @@ it("keeps the project filters on screen while a filter change is loading", async
   });
   renderLibrary();
   await screen.findByRole("list", { name: /Eval library tasks/ });
+  expect(screen.getByRole("button", { name: "Show more" })).toBeEnabled();
   hold = true;
   const user = userEvent.setup();
   await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "held");
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   expect(screen.getByRole("button", { name: /Notes/ })).toBeVisible();
   expect(screen.getByText("Updating Eval library…")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
   finish?.();
   await waitFor(() => expect(made.asked.at(-1)).toMatchObject({ status: "held" }));
   await waitFor(() => expect(screen.queryByText("Updating Eval library…")).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
 });
 
 it("keeps every project button when the service narrows projects to the active filter", async () => {
@@ -353,7 +356,7 @@ it("updates project buttons while a filter is active when the library changes", 
   app((params) =>
     page(
       [rawTask({ status: params.get("status") ? "gated" : "held" })],
-      params.get("status") ? projects : showShop ? [...projects, added] : projects,
+      showShop ? [...projects, added] : projects,
     ),
   );
   renderLibrary();

@@ -25,9 +25,9 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { cn, formatRelative } from "@/lib/utils";
 
 import { builderWords, EvalChip, evalHref, isGoing, plain } from "../../evals-list";
+import { EVAL_TASK_WORDS } from "../../eval-words";
 import { tasksSectionHref } from "../../tasks-sections";
 import { pressFailure } from "../../workflows/[workflowId]/workflow-run-actions";
-import { EVAL_TASK_WORDS } from "../../eval-words";
 import { DANGER, TaskDecision } from "./eval-decision";
 import { TaskFiles } from "./eval-files";
 import { WorkflowMap } from "./eval-map";

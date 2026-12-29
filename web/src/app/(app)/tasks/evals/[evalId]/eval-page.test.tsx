@@ -135,6 +135,30 @@ it("scrolls to the task named in the URL once the async eval shows its tasks", a
   expect(scrolled).toContain(task());
 });
 
+it("scrolls when a live refresh adds the task named in the URL", async () => {
+  const scrolled: Element[] = [];
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    value: function mockScroll(this: Element) {
+      scrolled.push(this);
+    },
+  });
+  onTestFinished(() => {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+    window.history.replaceState(null, "", "/");
+  });
+  const record = taskRecord();
+  window.history.replaceState(null, "", `/#task-${record.id}`);
+  const { made } = await open({ body: evalDocument({}, []) });
+  expect(scrolled).toEqual([]);
+  await waitFor(() => expect(streamSubjects()).toContain(NOTICE));
+  made.read = { body: evalDocument({}, [record]) };
+  act(() => emitChange([NOTICE]));
+  const section = await screen.findByRole("region", { name: TASK });
+  expect(section).toHaveAttribute("id", `task-${record.id}`);
+  await waitFor(() => expect(scrolled).toContain(section));
+});
+
 it("reads a held team eval as held for the reader, never as done or passed", async () => {
   await open({
     body: evalDocument(
