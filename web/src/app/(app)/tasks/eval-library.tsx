@@ -115,7 +115,7 @@ function ConfiguredEvalLibrary({ userId }: { userId: string }) {
     enabled: filtered,
     staleTime: 30_000,
   });
-  useLiveSubjects([liveSubject.refinementEvals(userId)], key);
+  useLiveSubjects([liveSubject.refinementEvals(userId)], refinementKeys.evalLibraryAll(userId));
   useMarkContent(queryView(list, { keepsData: true }) === "content");
   /** Read the list again from the top. */
   const retry = () => void list.refetch();
@@ -156,8 +156,8 @@ function ConfiguredEvalLibrary({ userId }: { userId: string }) {
           <button
             type="button"
             className="button-secondary justify-self-start"
-            disabled={list.isFetchingNextPage}
-            onClick={() => void list.fetchNextPage()}
+            disabled={list.isFetching}
+            onClick={() => void list.fetchNextPage({ cancelRefetch: false })}
           >
             Show more
           </button>

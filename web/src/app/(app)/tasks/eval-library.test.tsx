@@ -359,16 +359,24 @@ it("keeps project buttons after a cached unfiltered remount within the stale win
   expect(screen.getByRole("button", { name: /Shop/ })).toBeVisible();
 });
 
-it("updates project buttons while a filter is active when the library changes", async () => {
-  const projects = [rawProject({ key: "example/notes", label: "Notes" })];
-  const added = rawProject({ key: "workflow:shop", label: "Shop", task_count: 1 });
-  let showShop = false;
-  app((params) =>
-    page(
-      [rawTask({ status: params.get("status") ? "gated" : "held" })],
-      showShop ? [...projects, added] : projects,
-    ),
-  );
+it("refreshes filtered and unfiltered project summaries while a filter is active when the library changes", async () => {
+  const notes = rawProject({ key: "example/notes", label: "Notes", task_count: 2 });
+  const shop = rawProject({ key: "workflow:shop", label: "Shop", task_count: 1 });
+  let changed = false;
+  app((params) => {
+    if (params.get("status")) {
+      return page(
+        [rawTask({ status: "gated" })],
+        [rawProject({ key: "example/notes", label: "Notes", task_count: 2 })],
+      );
+    }
+    return page(
+      [rawTask()],
+      changed
+        ? [rawProject({ key: "example/notes", label: "Notes", task_count: 3 }), shop]
+        : [notes],
+    );
+  });
   renderLibrary();
   await screen.findByRole("list", { name: /Eval library tasks/ });
   const user = userEvent.setup();
@@ -376,9 +384,13 @@ it("updates project buttons while a filter is active when the library changes", 
   await waitFor(() =>
     expect(screen.getByRole("list", { name: /Eval library tasks/ })).toHaveTextContent("Gated"),
   );
-  showShop = true;
+  expect(screen.getByRole("button", { name: /Notes/ })).toHaveTextContent(/2 tasks/);
+  expect(screen.queryByRole("button", { name: /Shop/ })).not.toBeInTheDocument();
+  changed = true;
   act(() => emitChange([NOTICE]));
   expect(await screen.findByRole("button", { name: /Shop/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: /Shop/ })).toHaveTextContent(/1 task/);
+  expect(screen.getByRole("button", { name: /Notes/ })).toHaveTextContent(/3 tasks/);
 });
 
 it("reads a confirmed branch receipt as Published even when the summary says unpublished", async () => {
@@ -429,6 +441,39 @@ it("adds older tasks on Show more, asked for by the cursor, and keeps rows if th
   await screen.findByRole("link", { name: "older_task" });
   expect(made.asked).toEqual([{}, { before: CURSOR }]);
   expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+});
+
+it("keeps an in-flight live refresh when Show more is pressed", async () => {
+  let finish: (() => void) | undefined;
+  let hold = false;
+  const made = app((params) => {
+    if (params.get("before") === CURSOR) {
+      return page([rawTask({ id: TASK_TWO, name: "older_task", created_at: "2026-12-22T10:00:00Z" })], [], null);
+    }
+    if (hold) {
+      return new Promise<Answer>((resolve) => {
+        finish = () => {
+          hold = false;
+          resolve(page([rawTask({ name: "refreshed_task" })], [rawProject()], CURSOR));
+        };
+      });
+    }
+    return page([rawTask()], [rawProject()], CURSOR);
+  });
+  renderLibrary();
+  await screen.findByRole("link", { name: "close_duplicates" });
+  hold = true;
+  act(() => emitChange([NOTICE]));
+  await waitFor(() => expect(finish).toBeTypeOf("function"));
+  expect(screen.getByRole("button", { name: "Show more" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(made.asked.some((params) => params.before === CURSOR)).toBe(false);
+  finish?.();
+  await screen.findByRole("link", { name: "refreshed_task" });
+  expect(screen.getByRole("button", { name: "Show more" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+  await screen.findByRole("link", { name: "older_task" });
+  expect(made.asked.some((params) => params.before === CURSOR)).toBe(true);
 });
 
 it("keeps what it shows when an older page cannot be read", async () => {
