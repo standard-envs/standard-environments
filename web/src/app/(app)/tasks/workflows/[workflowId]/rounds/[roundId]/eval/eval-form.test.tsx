@@ -279,6 +279,23 @@ it("restores the chosen starting state and maps it with its base and the origina
   });
 });
 
+it("clears the selected starting state and maps without it after Start over", async () => {
+  const doc = formDoc({ folders: [], team: teamDoc() });
+  Object.assign(doc.form, { state_packs: [opening] });
+  const made = app(doc);
+  renderForm();
+  const choice = await screen.findByLabelText("Starting state");
+  fireEvent.change(choice, { target: { value: "opening" } });
+  expect(choice).toHaveValue("opening");
+  fireEvent.click(screen.getByRole("button", { name: "Start over" }));
+  expect(screen.getByLabelText("Starting state")).toHaveValue("");
+  fireEvent.change(screen.getByLabelText("Team time limit"), { target: { value: "240" } });
+  fireEvent.click(screen.getByText("Map the workflow"));
+  await waitFor(() => expect(made.sent).toHaveLength(1));
+  expect(made.sent[0]).not.toHaveProperty("state_pack");
+  expect(made.sent[0]).not.toHaveProperty("base");
+});
+
 it("builds a team variation with the starting state chosen for this draft", async () => {
   const doc = buildDoc();
   doc.form.runs = [{ lane: "web", run: "run-1", seconds: 90_000, needs_time_limit: true }];
