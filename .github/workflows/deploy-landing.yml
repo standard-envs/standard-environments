@@ -62,27 +62,28 @@ jobs:
         with:
           persist-credentials: false
       - if: steps.newest.outputs.deploy == 'true'
-        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
-        with:
-          version: "10.32.1"
-          run_install: false
-      - if: steps.newest.outputs.deploy == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
+      - name: Install the pinned Bun
+        if: steps.newest.outputs.deploy == 'true'
+        working-directory: .
+        run: |
+          python3 images/web/fetch_bun.py .bun-version images/web/bun-releases.json "$RUNNER_TEMP/bun"
+          echo "$RUNNER_TEMP/bun/bin" >> "$GITHUB_PATH"
       - name: Install the lockfile's Astro and wrangler
         if: steps.newest.outputs.deploy == 'true'
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Check types and content
         if: steps.newest.outputs.deploy == 'true'
-        run: pnpm run check
+        run: bun run check
       - name: Build the site into dist
         if: steps.newest.outputs.deploy == 'true'
-        run: pnpm run build
+        run: bun run build
       # The token reaches this step only, not the Astro toolchain's install, check and build.
       - name: Deploy the Worker and its apex custom domain
         if: steps.newest.outputs.deploy == 'true'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: pnpm exec wrangler deploy
+        run: bun run wrangler deploy

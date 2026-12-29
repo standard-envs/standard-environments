@@ -411,8 +411,8 @@ re-mints every client.
   (`landing/`, which replaced `ge-coming-soon` on 2026-11-04), which `deploy-landing.yml` checks,
   builds with Astro into `landing/dist/` and deploys on every owner merge touching `landing/**`,
   `services/api/src/ge_api/docs_public.json`, or `web/src/lib/public-docs.ts`
-  (by hand from `landing/`: `corepack pnpm install --frozen-lockfile`, `corepack pnpm build`,
-  then `corepack pnpm exec wrangler deploy`), and which claims `standardenvs.com` as its
+  (by hand from `landing/`: `bun install --frozen-lockfile --ignore-scripts`, `bun run build`,
+  then `bun run wrangler deploy`), and which claims `standardenvs.com` as its
   custom domain. It serves the landing page (the 6-card feature showcase, bespoke environments
   band and folded early-access form that posts to the contact endpoint, no signup), `/about/`, the blog under `/blog/` once a post is published,
   `/benchmarks/` (the listed benchmark, read over a signed-out socket to `ZERO_ORIGIN`, a

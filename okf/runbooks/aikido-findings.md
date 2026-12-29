@@ -17,7 +17,7 @@ sources:
   - "infra/litellm/pyproject.toml"
   - "web/pnpm-workspace.yaml"
   - "ramp-up/pnpm-workspace.yaml"
-  - "landing/pnpm-workspace.yaml"
+  - "landing/bunfig.toml"
   - ".nvmrc"
 related:
   - "okf/research/aikido-2026-10-05.md"
@@ -56,8 +56,8 @@ Search every lockfile, not just the one the finding names:
 | Ecosystem | Lockfiles |
 | --- | --- |
 | Python (uv) | `uv.lock`, `infra/litellm/uv.lock` |
-| pnpm | `web/pnpm-lock.yaml`, `landing/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml`, `motion/pnpm-lock.yaml` |
-| Bun | `scripts/polling_guard/parser/bun.lock` |
+| pnpm | `web/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml`, `motion/pnpm-lock.yaml` |
+| Bun | `scripts/polling_guard/parser/bun.lock`, `landing/bun.lock` |
 | npm | `services/zero/package-lock.json` |
 
 For each copy, record the lockfile, the locked version, its major line and the dependency path that pulls it in (#1439's note tables these).
@@ -97,8 +97,8 @@ Then search the whole repository for the package name outside the lockfiles: ima
   An older cutoff already listed for the package blocks even a fix past 7 days, so it moves to just after the chosen release too (grpcio's 2026-08-30 quarantine cutoff moved for 1.83.2 on 2026-12-06).
 - For a transitive Node copy, first check its parent: when a newer release of the parent accepts the fixed version, upgrade the parent (#1124 moved `solid-js` to 1.9.16, whose `~1.6.8` range takes the fixed seroval; 1.9.15 allowed only `~1.5.4`).
 - An exact override in the root's `package.json` is for a parent that still pins the vulnerable release:
-  - pnpm roots (`web`, `landing`, `ramp-up` and `motion`) keep overrides under `pnpm.overrides`.
-  - The polling parser (Bun) and `services/zero` (npm) use top-level `overrides`.
+  - pnpm roots (`web`, `ramp-up` and `motion`) keep overrides under `pnpm.overrides`.
+  - The polling parser and landing (Bun) and `services/zero` (npm) use top-level `overrides`.
 - When one root locks the package on several major lines, write one override per major, keyed by its range (`"undici@^7": "7.30.1"`, `"undici@^8": "8.12.3"`), so an override never moves a copy to another major.
 - The research note names the parent that pins the vulnerable release. An override stays after that parent moves, because a `pinned` floor row requires it (#1124's `sharp` override is the example).
 

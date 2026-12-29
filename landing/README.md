@@ -61,10 +61,10 @@ in `run_worker_first`, so the assets layer applies the rule. Pages keep the head
 
 ## Preview
 
-From `landing/`: `corepack pnpm install --frozen-lockfile`, then `corepack pnpm dev`
+From `landing/`: `bun install --frozen-lockfile --ignore-scripts`, then `bun run dev`
 and open the URL it prints; drafts are open at `/blog/drafts/` there with no sign-in. To see the production build
-with the Worker, run `corepack pnpm build`, then `corepack pnpm exec wrangler dev`.
-`corepack pnpm check` type-checks pages and content; `corepack pnpm test` builds each
+with the Worker, run `bun run build`, then `bun run wrangler dev`.
+`bun run check` type-checks pages and content; `bun run test` builds each
 fixture under `tests/fixtures/` into `~/.cache/ge-landing-tests/` and checks the output.
 
 ## Writing
@@ -145,10 +145,10 @@ product is involved. Until both secrets are set, the endpoint answers 503. One-t
 
 1. Turnstile: the widget for `standardenvs.com` exists; its site key is
    `TURNSTILE_SITE_KEY` in `wrangler.jsonc` and its secret is the Worker secret
-   `TURNSTILE_SECRET` (rotate with `corepack pnpm exec wrangler secret put TURNSTILE_SECRET`).
+   `TURNSTILE_SECRET` (rotate with `bun run wrangler secret put TURNSTILE_SECRET`).
 2. SMTP: signed in as `dave@standardenvs.com` with 2-Step Verification on, create an
    app password at <https://myaccount.google.com/apppasswords>, then store it with
-   `corepack pnpm exec wrangler secret put SMTP_PASSWORD`, pasting the 16 letters without the
+   `bun run wrangler secret put SMTP_PASSWORD`, pasting the 16 letters without the
    spaces Google shows them with. Then list `CONTACT_FROM` under that mailbox's Gmail Settings,
    Accounts, "Send mail as", the setting that lets it send from the alias.
 3. A Worker under a new `name` starts with no secrets. After its first deploy, put
@@ -157,13 +157,13 @@ product is involved. Until both secrets are set, the endpoint answers 503. One-t
 
 When a send fails, the form tells the visitor to email `CONTACT_TO` if the mail server refused
 outright (a 5xx reply, such as `535` for a rejected login) and offers a retry otherwise. The
-server's reply is in the Worker log: `corepack pnpm exec wrangler tail se-landing`.
+server's reply is in the Worker log: `bun run wrangler tail se-landing`.
 
 For a local run of the whole flow, Cloudflare's always-pass Turnstile test keys go in
 an untracked `.dev.vars` (`TURNSTILE_SECRET=1x0000000000000000000000000000000AA`, plus
 `SMTP_PASSWORD`) and the build:
-`TURNSTILE_SITE_KEY=1x00000000000000000000AA corepack pnpm build`, then
-`corepack pnpm exec wrangler dev`, which sends a real email through the mailbox.
+`TURNSTILE_SITE_KEY=1x00000000000000000000AA bun run build`, then
+`bun run wrangler dev`, which sends a real email through the mailbox.
 
 ## Drafts
 
@@ -186,7 +186,7 @@ One-time setup: generate one random value of at least 32 bytes
 (`openssl rand -base64 48`) and store it twice. Set it as
 `GE_API_BLOG_DRAFT_SIGNING_SECRET` in the API's runtime env (Secret Manager
 `ge-main-control-plane-env`, `infra/main-vm/env.example`), and as the Worker secret with
-`corepack pnpm exec wrangler secret put BLOG_DRAFT_SECRET`. Until both hold it, the API
+`bun run wrangler secret put BLOG_DRAFT_SECRET`. Until both hold it, the API
 answers 503, `/blog/drafts/` says drafts are not switched on, and comments cannot be
 posted. For a local run, start
 the API with the variable set, the web with `GE_PUBLIC_SITE_ORIGIN` pointing at
@@ -297,13 +297,13 @@ The Worker HMACs the Cloudflare-provided `CF-Connecting-IP` into its signed clie
 
 Every owner merge to `main` that touches `landing/**`, `services/api/src/ge_api/docs_public.json`,
 or `web/src/lib/public-docs.ts` deploys it:
-`.github/workflows/deploy-landing.yml` installs the lockfile, runs `pnpm run check` and
-`pnpm run build`, then `wrangler deploy`, which uploads `dist/` and the Worker script
+`.github/workflows/deploy-landing.yml` installs the lockfile, runs `bun run check` and
+`bun run build`, then `wrangler deploy`, which uploads `dist/` and the Worker script
 using `wrangler.jsonc`. The workflow needs, in the repository's `landing` environment,
 the secret `CLOUDFLARE_API_TOKEN` (the "Edit Cloudflare Workers" template, scoped to
 this account and the `standardenvs.com` zone) and the variable
-`CLOUDFLARE_ACCOUNT_ID`. By hand from `landing/`: `corepack pnpm install --frozen-lockfile`,
-`corepack pnpm build`, then `corepack pnpm exec wrangler deploy`. A run that finds a
+`CLOUDFLARE_ACCOUNT_ID`. By hand from `landing/`: `bun install --frozen-lockfile --ignore-scripts`,
+`bun run build`, then `bun run wrangler deploy`. A run that finds a
 newer `landing/` on `main` steps aside for that change's own run.
 
 Before moving the apex hostname:
