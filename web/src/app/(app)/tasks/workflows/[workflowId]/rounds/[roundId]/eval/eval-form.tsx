@@ -41,7 +41,7 @@ import { useEvalVariation, VariationSource } from "../../../../../eval-variation
 import { tasksSectionHref } from "../../../../../tasks-sections";
 import { workflowHref, workflowRoundHref } from "../../../../workflow-addresses";
 import { WorkflowFolder } from "../../../workflow-page";
-import { pressFailure } from "../../../workflow-run-actions";
+import { pressFailure, pressRefused } from "../../../workflow-run-actions";
 import { planTitle } from "../plan-group";
 import { EvalRoleField, MODEL_EFFORT_GRID, ROLE_ROW_GRID, signInOf, type RoleAgent } from "./eval-role-field";
 
@@ -524,7 +524,7 @@ function Form({ userId, workflowId, draftWorkflowId, roundId, workflowName, lane
     const status = error instanceof DatasetRequestError ? error.status : undefined;
     if (status === 404) failed = "This refinement was not found.";
     // A press the app says it never sent has its own words; past that, no answer may mean it was made.
-    else failed = pressFailure(error, "eval").startsWith("No answer") ? unconfirmed(pressed) : pressFailure(error, "eval");
+    else failed = pressRefused(error) ? pressFailure(error, "eval") : unconfirmed(pressed);
   }
 
   return (

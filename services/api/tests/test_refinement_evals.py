@@ -984,6 +984,7 @@ async def test_resume_form_claims_owned_workflows_and_resolves_scope(
     )
 
     def answer(request: httpx.Request) -> httpx.Response:
+        """Serve the form and its round only to a claim naming the workflow."""
         claimed = set(_claim(request)["workflows"])
         if request.url.path == f"/v1/evals/{EVAL}/resume-form":
             if str(WORKFLOW) in claimed:
@@ -1026,6 +1027,7 @@ async def test_resume_saves_fixed_role_picks_and_forwards_only_id_and_limits(
     judges = _save(form, CredentialProvider.ANTIGRAVITY)
 
     def answer(request: httpx.Request) -> httpx.Response:
+        """Serve a resume form, its master round and any press."""
         if request.url.path == f"/v1/evals/{EVAL}/resume-form":
             return httpx.Response(200, json=_resume_doc())
         if request.url.path == f"/v1/rounds/{ROUND}":
@@ -1077,6 +1079,7 @@ async def test_resume_rejects_unknown_role_and_extra_fields(form: Presses) -> No
     good = _save(form)
 
     def answer(request: httpx.Request) -> httpx.Response:
+        """Serve a map-only resume form, its round and any press."""
         if request.url.path == f"/v1/evals/{EVAL}/resume-form":
             return httpx.Response(
                 200,
@@ -1163,6 +1166,7 @@ async def test_resume_is_waited_for_while_its_machine_starts(
     monkeypatch.setattr(refinement_service, "STEP_SECONDS", 0.01)
 
     async def slow(request: httpx.Request) -> httpx.Response:
+        """Serve the reads at once and the resume press late."""
         if request.url.path == f"/v1/evals/{EVAL}/resume-form":
             return httpx.Response(200, json=_resume_doc())
         if request.url.path == f"/v1/rounds/{ROUND}":
@@ -1196,6 +1200,7 @@ async def test_resume_blocks_deleting_lane_with_409_and_hides_get_with_404(
     )
 
     def answer(request: httpx.Request) -> httpx.Response:
+        """Serve a resume form whose round is on the lane being deleted."""
         if request.url.path == f"/v1/evals/{EVAL}/resume-form":
             return httpx.Response(200, json=_resume_doc())
         if request.url.path == f"/v1/rounds/{ROUND}":

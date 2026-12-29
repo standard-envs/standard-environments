@@ -28,11 +28,16 @@ const NO_ANSWER = "No answer came back, so this may already be under way.";
 /** The app's 503 for a press that never left it, word for word. */
 const NOT_SENT = "Refinement is unavailable, so nothing was sent. Try again later.";
 
+/** Whether an answer says the press was not done. Without one, it may have been. */
+export function pressRefused(error: unknown): error is DatasetRequestError {
+  // From 500 up, the web's own 502 included, or a dropped connection: it may have been done.
+  return error instanceof DatasetRequestError && (error.message === NOT_SENT || error.status < 500);
+}
+
 /** The line for a press that got no yes: a refusal, what it was pressed on not found, or no answer. */
 export function pressFailure(error: unknown, on: "run" | "round" | "eval" | "workflow"): string {
-  if (error instanceof DatasetRequestError && error.message === NOT_SENT) return NOT_SENT;
-  // From 500 up, the web's own 502 included, or a dropped connection: it may have been done.
-  if (!(error instanceof DatasetRequestError) || error.status >= 500) return NO_ANSWER;
+  if (!pressRefused(error)) return NO_ANSWER;
+  if (error.message === NOT_SENT) return NOT_SENT;
   if (error.status === 404) return `This ${on} was not found.`;
   const refused = refusalOf(error);
   // The service's sentences start in lower case.

@@ -23,7 +23,7 @@ import {
 
 import { evalHref, plain } from "../../evals-list";
 import { signInOf } from "../../workflows/[workflowId]/rounds/[roundId]/eval/eval-role-field";
-import { pressFailure } from "../../workflows/[workflowId]/workflow-run-actions";
+import { pressFailure, pressRefused } from "../../workflows/[workflowId]/workflow-run-actions";
 
 const ROLE_ORDER = ["builder", "solver", "judge", "review"] as const;
 const ROLE_LABELS: Readonly<Record<string, string>> = {
@@ -91,9 +91,7 @@ function limitError(field: EvalField, raw: string): string | null {
 }
 
 /** Message shown when a resume request got no answer and may already have started. */
-function unconfirmed(label: string): string {
-  return `We couldn't confirm the resume. Press ${label} again: it won't start a second eval.`;
-}
+const UNCONFIRMED = "We couldn't confirm the resume. Press Retry resume: it won't start a second eval.";
 
 /** Owner-only Resume panel for failed or cancelled team evals with a saved discovery draft. */
 export function EvalResume({ userId, record }: { userId: string; record: RefinementEval }) {
@@ -149,7 +147,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
       void client.invalidateQueries({ queryKey: refinementKeys.eval(userId, evalId) });
     },
     onError: (error, sent) => {
-      if (!pressFailure(error, "eval").startsWith("No answer")) {
+      if (pressRefused(error)) {
         update((was) => (was.submitted?.id === sent.id ? { ...was, submitted: null } : was));
       }
       void client.invalidateQueries({ queryKey: refinementKeys.evalResumeForm(userId, evalId) });
@@ -190,9 +188,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
     : [];
   const credsBlocked = followEnabled && !credentials.data;
   const started = resume.isSuccess || Boolean(kept.startedId);
-  const label = action?.label ?? "Resume";
-  const failure = resume.error ? pressFailure(resume.error, "eval") : null;
-  const failed = failure?.startsWith("No answer") ? unconfirmed(label) : failure;
+  const failed = pressRefused(resume.error) ? pressFailure(resume.error, "eval") : null;
 
   /** Build the minimal resume payload containing id, optional role credential IDs, and edited limits. */
   function payload(): EvalResumeRequest {
@@ -243,7 +239,14 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
       {form.refused ? <p className="break-words text-err">{form.refused.summary}</p> : null}
       {kept.submitted ? (
         <div className="space-y-2">
-          <p className="text-warn">{failed ?? unconfirmed("Retry resume")}</p>
+          {resume.isPending ? (
+            <p className="text-muted">Waiting for an answer…</p>
+          ) : (
+            <p className="text-warn">
+              {UNCONFIRMED}
+              {canOffer ? " Start over can start and charge for a second eval." : null}
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -253,6 +256,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
             >
               {resume.isPending ? "Checking…" : "Retry resume"}
             </button>
+            {/* Review note: Start over stays, so a press that never arrived doesn't lock the settings for good. */}
             {canOffer && !resume.isPending ? (
               <button
                 type="button"

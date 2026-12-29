@@ -273,10 +273,37 @@ it("shows retryable unavailable state when resume-form returns 503", async () =>
   expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 });
 
-it("does not request resume-form for single-agent or running evals", async () => {
-  setup({ evalOverrides: { type: "single", status: "failed" } });
+it.each([
+  ["a failed single-agent eval", { type: "single", status: "failed" }],
+  ["a running team eval", { type: "mac", status: "running" }],
+])("does not request resume-form for %s", async (_name, evalOverrides) => {
+  setup({ evalOverrides });
   await screen.findByRole("heading", { name: "Ticket triage" });
   expect(screen.queryByText(/Resume/)).not.toBeInTheDocument();
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith("/resume-form"))).toEqual([]);
+});
+
+it("offers Resume on a cancelled team eval", async () => {
+  setup({ evalOverrides: { type: "mac", status: "cancelled" }, resumeBody: resumePayload({ mapOnly: true }) });
+  expect(await screen.findByRole("button", { name: "Resume mapping" })).toBeInTheDocument();
+});
+
+it("says it is waiting while a press is in flight, then names Retry resume and what Start over risks", async () => {
+  const user = userEvent.setup();
+  let answer: (response: Response) => void = () => {};
+  setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    onResume: () => new Promise<Response>((resolve) => { answer = resolve; }),
+  });
+  await user.click(await screen.findByRole("button", { name: "Resume mapping" }));
+  expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
+  expect(screen.queryByText(/couldn't confirm/)).not.toBeInTheDocument();
+
+  answer(new Response(JSON.stringify({ detail: "Refinement is unavailable." }), { status: 503 }));
+  await screen.findByRole("button", { name: "Start over" });
+  const line = screen.getByText(/couldn't confirm the resume/);
+  expect(line).toHaveTextContent("Press Retry resume: it won't start a second eval.");
+  expect(line).toHaveTextContent("Start over can start and charge for a second eval.");
 });
 
 it("locks edits while pending, replays unchanged payload on Retry resume, and unlocks with fresh UUID on Start over", async () => {
