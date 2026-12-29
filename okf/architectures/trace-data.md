@@ -1522,7 +1522,11 @@ choices have separate form ids in the tab, since the service answers a second st
 the first eval. The app forwards `map_only` when it is true or false and sends none when it is left
 out or null. The page never sends `team_smoke`. Start waits for a team time limit
 only when the round learned from one run and that run has `needs_time_limit`. Where the form has
-a `team.reason`, the page shows that sentence and nothing else of a team.
+a `team.reason`, the page shows that sentence and nothing else of a team. The form offers the
+fields the service lists, including an optional author name and MCP server names, and a mapping
+deadline for a MAC team that is empty to inherit the builder and review limit or 0 for none. Where
+`rubric.sections` lists the approved plan's sections, the page shows each heading with its count,
+and where `team.run_issue` names why the team's runs cannot be mapped, the page shows that sentence.
 
 With MAC team selected and a nonempty `form.state_packs` (STA-1890), Starting state
 offers the service's sanitized packs. The draft keeps the chosen ID. The page looks up

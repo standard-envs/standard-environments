@@ -1,0 +1,13 @@
+- note: "okf/architectures/trace-data.md"
+  by: "grok/sta-1882-eval-form-fields"
+  at: "2026-12-29T08:20:02.616988Z"
+  kind: reread
+  status: pass
+  method: "read lines 1401-1422 against eval-form.tsx and refinement-client.ts at this head"
+  details: "The eval form now shows the author and MCP name fields, the mapping deadline, the approved plan's section counts and the team's run issue."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-1882-eval-form-fields"
+  at: "2026-12-29T08:20:07.586154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: impact named it because tasks.json changed; the guide text was edited in place and docs-authoring.md was not re-read"
