@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0120: A committed eval is read at the default branch's newest commit"
+title: "ADR-0121: A committed eval is read at the default branch's newest commit"
 description: "The Eval library reads an eval's committed files through its owner's own repository connection, at the default branch's newest commit only."
 resource: "services/api/src/ge_api/services/eval_tree.py"
 tags:
@@ -20,7 +20,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1875"
 ---
 
-# ADR-0120: A committed eval is read at the default branch's newest commit
+# ADR-0121: A committed eval is read at the default branch's newest commit
 
 ## Context
 

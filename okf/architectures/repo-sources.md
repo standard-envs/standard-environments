@@ -24,7 +24,7 @@ stale_after: "2027-01-01"
 related:
   - "okf/runbooks/workos-auth-foundation.md"
   - "okf/adrs/adr-0085-app-write-token.md"
-  - "okf/adrs/adr-0120-committed-eval-reads.md"
+  - "okf/adrs/adr-0121-committed-eval-reads.md"
 depends_on: []
 covers:
   - "packages/ge-core/src/ge_core/github_app.py"
@@ -127,7 +127,7 @@ The callback page posts `code` and `state` to `POST /repo-sources/github/connect
 
 `GET /repo-sources/eval-tree` lists one eval's files at the default branch's newest commit, and
 `GET /repo-sources/eval-tree/file` reads one of them (STA-1875,
-[ADR-0120](../adrs/adr-0120-committed-eval-reads.md)). Both take the publication receipt's
+[ADR-0121](../adrs/adr-0121-committed-eval-reads.md)). Both take the publication receipt's
 `path` (`evals/<name>`) and its `repository_id`, or its `repository` name when it has no id. The
 list also takes an optional `revision`; the file read needs it, with `file`.
 
