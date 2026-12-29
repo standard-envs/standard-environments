@@ -7,7 +7,7 @@ import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { LeaderboardTable, Evidence, modelLabel } from "@/components/leaderboard-table";
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
-import { TeamFacetBar, mergeWorkflows, showsWorkflows } from "@/components/team-analytics/team-facet-bar";
+import { TeamFacetBar, mergeWorkflows, workflowGrouping } from "@/components/team-analytics/team-facet-bar";
 import { TeamRosterDisclosure } from "@/components/team-analytics/team-roster-disclosure";
 import { comparisonCompetitor, stepScore } from "@/components/team-analytics/workflow-table";
 import { leaderboardCoveredUsageLine, leaderboardRoundUsageCells } from "@/lib/leaderboard-usage";
@@ -42,8 +42,8 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   useClearWorkflowScope(devUserId, { refused, removedAt: live.freshAfter, hasReplacement: !!query.data });
   const data = query.data;
   const workflows = mergeWorkflows(data?.workflows, groupsQuery.data?.workflows);
-  const groupingField = showsWorkflows(workflows) ? groupBy : undefined;
-  const emptyMessage = filters ? "No rows match these filters." : "No configuration has completed every task for this revision yet.";
+  const groupingField = workflowGrouping(workflows, groupBy).value;
+  const emptyMessage = filters ? "No completed configurations match these filters." : "No configuration has completed every task for this revision yet.";
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
   const toolbar = !withdrawn && <TeamFacetBar scope={{ ...scope, filters }} workflows={workflows} rows={data ? [...data.items, ...data.incomplete].map(comparisonCompetitor) : []} />;
   const view = queryView(query, { keepsData: (error) => !accessFailure(error) });
@@ -68,7 +68,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   if (!data) return null;
   // A disabled button drops focus, so paging stays enabled while placeholder rows show the prior page's total.
   const settled = !query.isPlaceholderData;
-  if (data.building) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}{filters && toolbar}<p role="status">{BUILDING_PAGE}</p></section>;
+  if (data.building) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}{(filters || groupBy) && toolbar}<p role="status">{BUILDING_PAGE}</p></section>;
 
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
@@ -113,7 +113,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
         <p>{emptyMessage}</p>
       ) : (
         <LeaderboardTable key={devUserId} rows={data.items} benchmarkId={benchmarkId} offset={offset} sort={sort} setSort={setSort}
-          filters={filters} groupBy={groupingField} step={step} total={data.total} />
+          filters={filters} groupBy={groupingField} step={step} />
       )}
       {data.total > data.limit || offset > 0 ? (
         <nav aria-label="Leaderboard pages">

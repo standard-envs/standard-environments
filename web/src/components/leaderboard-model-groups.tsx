@@ -4,7 +4,7 @@ import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalS
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
-import { TeamFacetBar, mergeWorkflows, showsWorkflows } from "@/components/team-analytics/team-facet-bar";
+import { TeamFacetBar, mergeWorkflows, workflowGrouping } from "@/components/team-analytics/team-facet-bar";
 import { comparisonCompetitor } from "@/components/team-analytics/workflow-table";
 import { useClearWorkflowScope, useLeaderboardStepFilters, useRememberLeaderboardSteps, useWorkflowScope } from "@/lib/workflow-scope-url";
 import { useLeaderboardGrouping, type LeaderboardGroupingMode } from "@/lib/leaderboard-grouping";
@@ -245,7 +245,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   const page = query.data;
   useRememberLeaderboardSteps(rememberSteps, query, scopeUnavailable);
   const workflows = mergeWorkflows(page?.workflows, summary?.workflows);
-  const groupingField = showsWorkflows(workflows) ? groupBy : undefined;
+  const groupingField = workflowGrouping(workflows, groupBy).value;
   const emptyGroups = filters ? <p>No rows match these filters.</p> : NO_GROUPS;
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
   // An empty setup is on screen once the summary confirms it (the opening answer may predate a first save), whatever the scope:
@@ -280,7 +280,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
       <BenchmarkFreshness query={query} alsoRefresh={/** A stored row keeps its stamp, so the page read asks for no setup. */ () => { if (live.updatedAt !== undefined) void summaryQuery.refetch(); }} />
       <ScoresStatus updating={query.data.scores_updating ?? false} stale={query.data.scores_stale ?? false} />
       {query.data.items.length ? <LeaderboardTable key={`${devUserId}:${audience}`} rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups audience={audience} offset={offset} sort={sort} setSort={setSort}
-        filters={filters} groupBy={groupingField} step={step} total={query.data.total} /> : emptyGroups}
+        filters={filters} groupBy={groupingField} step={step} /> : emptyGroups}
       {/* Review 1444: `items` holds every group, zero-round ones included, because
           `model_group_page` pages `ranked + incomplete`; so the panel reads `items` alone. */}
       {/* Keyed by audience, so a held round never carries over to the other one. */}

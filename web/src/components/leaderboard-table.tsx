@@ -202,11 +202,11 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
 }
 
 /** Render shared score, usage and evidence columns for either grouping mode. */
-export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", modelGroups = false, audience, offset = 0, sort, setSort, filters, groupBy, step, total }: {
+export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", modelGroups = false, audience, offset = 0, sort, setSort, filters, groupBy, step }: {
   rows: LeaderboardTableRow[]; benchmarkId: string; ownerKind?: "custom" | "dataset"; modelGroups?: boolean;
   audience?: ModelGroupAudience; offset?: number;
   sort: readonly string[]; setSort: (next: readonly string[]) => void;
-  filters?: FacetFilters; groupBy?: string; step?: string; total?: number;
+  filters?: FacetFilters; groupBy?: string; step?: string;
 }) {
   const { hidden, toggle } = useLeaderboardColumns<ColumnLabel>();
   const displayedRanks = new Map<string, Set<number | null>>();
@@ -231,7 +231,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
           <div className="overflow-x-auto">
           <table aria-label="Ranked configurations" className="w-full bg-[color:color-mix(in_oklab,var(--panel),gray_12%)] text-left font-mono text-xs">
             <thead className="bg-[color:color-mix(in_oklab,var(--panel),gray_20%)]"><tr>{visible.map(/** Render a sortable leaderboard column heading. */ (column) => <SortHeader key={column.label} column={column} sort={sort} onSort={/** Cycle this column in the URL's order. */ (id) => setSort(nextLeaderboardSort(sort, id))} />)}{step && <th scope="col" className="p-2">Step score · {step}</th>}</tr></thead>
-            <WorkflowTableRows rows={rows} competitor={comparisonCompetitor} groupBy={groupBy} step={step} total={total} columnCount={visible.length + Number(!!step)}
+            <WorkflowTableRows rows={rows} competitor={comparisonCompetitor} groupBy={groupBy} step={step} columnCount={visible.length + Number(!!step)}
               render={/** Render one configuration and its evidence; an unfinished one in the lighter font. */ (row) => {
                 const usage = leaderboardRoundUsageCells(row, row.usage);
                 let competitor: ReactNode;

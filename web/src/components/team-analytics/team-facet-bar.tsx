@@ -11,9 +11,15 @@ import type { useWorkflowScope } from "@/lib/workflow-scope-url";
 const SEAT_FIELDS = { seat: "Seat", role: "Role", model: "Model", reasoning: "Reasoning", harness: "Harness" } as const;
 const KINDS = [["all", "All"], ["single", "Single"], ["team", "Teams"], ["unresolved", "Unresolved"]] as const;
 
-/** Whether the page supports workflow controls alongside its existing leaderboard. */
-export function showsWorkflows(workflows?: Workflows) {
-  return workflows?.modes.some((mode) => mode === "team" || mode === "multi_step") || !!workflows?.counts.unresolved;
+/** Resolve the selectable and applied grouping from the same workflow capabilities. */
+export function workflowGrouping(workflows: Workflows | undefined, groupBy: string) {
+  let fields: ReadonlyArray<readonly [string, string]> = [];
+  if (workflows?.modes.includes("team")) {
+    fields = [...LEADERBOARD_GROUP_FIELDS, ...workflows.label_keys.map((key) => [`label:${key}`, `Label: ${key}`] as const)];
+  } else if (workflows?.modes.includes("multi_step") || workflows?.counts.unresolved) {
+    fields = LEADERBOARD_GROUP_FIELDS.filter(([value]) => value === "score_bucket");
+  }
+  return { fields, value: fields.some(([value]) => value === groupBy) ? groupBy : "" };
 }
 
 /** Combine declared workflow capabilities with the page's observed facets and counts. */
@@ -100,7 +106,7 @@ function FilterForm({ filters, rows, workflows, team, apply }: {
         label={SEAT_FIELDS[field]} name={`${index}:${field}`} choices={choices[field]} values={held[index]?.[field]} />)}
       {keys.map((key) => <SuggestionInput key={key} label={`Label: ${key}`} name={`${index}:label:${key}`}
         choices={Object.hasOwn(observed.labels, key) ? observed.labels[key] : []} values={held[index]?.labels?.[key]} />)}
-      {position > 0 && <Button size="sm" type="button" aria-label={`Remove seat filter ${position + 1}`}
+      {indices.length > 1 && <Button size="sm" type="button" aria-label={`Remove seat filter ${position + 1}`}
         onClick={() => setIndices((current) => current.filter((value) => value !== index))}>Remove</Button>}
     </fieldset>)}
     <div className="flex flex-wrap items-end gap-2">
@@ -124,12 +130,13 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
   const unresolved = counts.unresolved ?? 0;
   const showSingle = mixed || (unresolved > 0 && (counts.single ?? 0) > 0);
   const { filters, groupBy, setScope } = scope;
+  const { fields, value } = workflowGrouping(workflows, groupBy);
   const clear = filters && <Button size="sm" type="button" onClick={() => setScope(undefined, groupBy)}>Clear filters</Button>;
-  if (!team && !multiStep && !unresolved) return filters ? <section aria-label="Workflow leaderboard"
+  const clearGrouping = groupBy && !value && <Button size="sm" type="button" onClick={() => setScope(filters)}>Clear grouping</Button>;
+  if (!workflows || !fields.length) return filters || groupBy ? <section aria-label="Workflow leaderboard"
     className="flex flex-wrap items-center gap-3 rounded border border-border-soft bg-panel p-3 text-sm">
-    <span className="text-muted">Filters active</span>{clear}
+    {filters && <span className="text-muted">Filters active</span>}{clear}{clearGrouping}
   </section> : null;
-  const fields = team ? [...LEADERBOARD_GROUP_FIELDS, ...(workflows?.label_keys ?? []).map((key) => [`label:${key}`, `Label: ${key}`])] : LEADERBOARD_GROUP_FIELDS.slice(-1);
   const kinds = KINDS.filter(/** Offer each competitor kind when the benchmark supports it. */ ([kind]) =>
     kind === "all" || (kind === "unresolved" && unresolved > 0) || (kind === "single" && showSingle) || (kind === "team" && team));
 
@@ -151,10 +158,11 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
         </select>
       </label>}
       <label className="flex items-center gap-2">Group by
-        <select aria-label="Group by" className="input" value={groupBy} onChange={(event) => setScope(filters, event.target.value)}>
+        <select aria-label="Group by" className="input" value={value} onChange={(event) => setScope(filters, event.target.value)}>
           <option value="">None</option>{fields.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>
+      {clearGrouping}
     </div>
     <FilterForm key={JSON.stringify([filters?.seat_filters, filters?.min_score, filters?.max_score, filters?.include_unscored])}
       filters={filters} rows={rows} workflows={workflows} team={team} apply={(next) => setScope(next, groupBy)} />

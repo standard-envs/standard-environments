@@ -226,6 +226,46 @@ it("clears a shared filter while Custom Standard is building", async () => {
   expect(lastPageRead(fetch)).not.toContain("competitor_kind");
 });
 
+it("clears a grouping-only link while Custom Standard is building without workflow metadata", async () => {
+  window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&group_by=role`);
+  mount((url) => url.endsWith("/groups/summary") ? groupSettings() : page({ items: [], total: 0, building: true }));
+
+  expect(await screen.findByText(BUILDING_PAGE)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Clear grouping" }));
+  expect(window.location.search).toBe("?view=leaderboard");
+  expect(screen.getByText(BUILDING_PAGE)).toBeVisible();
+});
+
+it("hides current scores while the selected historical revision loads", async () => {
+  const history = Promise.withResolvers<object>();
+  const fetch = mount((url) => {
+    if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
+    return new URL(url, "http://localhost").searchParams.has("revision") ? history.promise : page();
+  });
+
+  expect(await screen.findByText("0.1400")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Benchmark revision"), { target: { value: OLD } });
+  await waitFor(() => expect(lastPageRead(fetch)).toContain(encodeURIComponent(OLD)));
+  expect(screen.queryByText("0.1400")).not.toBeInTheDocument();
+  await act(async () => history.resolve(page({ revision: OLD, items: [row({ mean_score: 0.625 })] })));
+  expect(await screen.findByText("0.6250")).toBeVisible();
+});
+
+it("does not group a non-team multi-step board by a role from a shared link", async () => {
+  window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&group_by=role`);
+  const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 1 } };
+  mount((url) => url.endsWith("/groups/summary") ? groupSettings() : page({ workflows }));
+
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  const grouping = screen.getByRole("combobox", { name: "Group by" });
+  expect(grouping).toHaveValue("");
+  expect(within(table).queryByRole("rowheader")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Clear grouping" }));
+  expect(window.location.search).toBe("?view=leaderboard");
+  fireEvent.change(grouping, { target: { value: "score_bucket" } });
+  expect(within(table).getByRole("rowheader")).toHaveTextContent("1 lineup");
+});
+
 /** Use the Standard comparison hook for a Library dataset without a Zero page. */
 function LibraryComparison() {
   const comparison = useLeaderboardComparison({ benchmarkId: ID, ownerKind: "dataset", devUserId: "owner" });
@@ -1431,19 +1471,62 @@ it("keeps the applied range and page when the draft score bounds are reversed", 
   expect(screen.getByText("Builder and leads")).toBeVisible();
 });
 
-it("explains when workflow filters exclude every custom comparison row", async () => {
-  const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "multi_step"], steps: ["review"], counts: { single: 1 } };
+it("explains that no completed configurations match while a matching team is in progress", async () => {
+  const workflows = TEAM_WORKFLOWS;
   mount((url) => {
     if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
-    if (new URL(url, "http://localhost").searchParams.has("min_score")) return page({ workflows, items: [], total: 0 });
+    if (new URL(url, "http://localhost").searchParams.has("min_score")) {
+      const incomplete = teamRow("Matching incomplete team", 7);
+      return page({ workflows, items: [], total: 0, incomplete: [{ ...incomplete, rank: null, completed_rounds: 0, covered_tasks: 3 }] });
+    }
     return page({ workflows, items: [row({ competitor_kind: "single" })] });
   });
   expect(await screen.findByText("0.1400")).toBeVisible();
   fireEvent.change(screen.getByLabelText("Minimum score"), { target: { value: "0.9" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
 
-  expect(await screen.findByText("No rows match these filters.")).toBeVisible();
-  expect(screen.queryByText("No configuration has completed every task for this revision yet.")).not.toBeInTheDocument();
+  expect(await screen.findByText("No completed configurations match these filters.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "In progress · unranked" })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /members in Matching incomplete team/ }).length).toBeGreaterThan(0);
+});
+
+it("rejects an oversized seat value in the form without applying it to the read", async () => {
+  window.history.replaceState(null, "", `/benchmarks/custom/${ID}?view=leaderboard&min_score=0.1`);
+  const fetch = mount((url) => url.endsWith("/groups/summary") ? groupSettings()
+    : page({ workflows: TEAM_WORKFLOWS, items: [teamRow("Builder and leads", 7)] }));
+  expect(await screen.findByText("Builder and leads")).toBeVisible();
+  const address = window.location.search;
+  const previous = lastPageRead(fetch);
+
+  fireEvent.change(within(screen.getByRole("group", { name: "Seat filter" })).getByLabelText("Role"),
+    { target: { value: "界".repeat(1400) } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+
+  expect(screen.getByRole("alert")).toHaveTextContent("Reduce the number or length of seat filter values");
+  expect(window.location.search).toBe(address);
+  expect(lastPageRead(fetch)).toBe(previous);
+});
+
+it("includes an unscored team when the form applies a score bound and Include unscored", async () => {
+  const fetch = mount((url) => {
+    if (url.endsWith("/groups/summary")) return groupSettings();
+    const params = new URL(url, "http://localhost").searchParams;
+    const scored = teamRow("Scored team", 7);
+    const unscored = { ...teamRow("Unscored team", 8), mean_score: null };
+    const rows = !params.has("min_score") || params.get("include_unscored") === "true" ? [scored, unscored] : [scored];
+    return page({ workflows: TEAM_WORKFLOWS, items: rows, total: rows.length });
+  });
+
+  expect(await screen.findByText("Scored team")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Minimum score"), { target: { value: "0.2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await waitFor(() => expect(screen.queryByText("Unscored team")).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole("checkbox", { name: "Include unscored" }));
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+
+  expect(await screen.findByText("Unscored team")).toBeVisible();
+  expect(lastPageRead(fetch)).toContain("include_unscored=true");
+  expect(lastPageRead(fetch)).toContain("min_score=0.2");
 });
 
 it("offers known single-agent competitors alongside unresolved rows without teams", async () => {

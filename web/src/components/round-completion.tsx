@@ -1106,7 +1106,10 @@ export function IncompleteRoundProgress({
         convertible
       />
       <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
-      {progress.team ? <TeamRosterDisclosure key={configuration.digest} team={progress.team} /> : <p className="mt-1 text-faint">
+      {progress.team ? <>
+        <p className="mt-1 text-faint">round #{progress.roundNumber}</p>
+        <TeamRosterDisclosure key={configuration.digest} team={progress.team} />
+      </> : <p className="mt-1 text-faint">
         {competitor}
       </p>}
       {routes ? <p className="mt-1 text-faint">{routes}</p> : null}

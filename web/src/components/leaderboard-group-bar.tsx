@@ -296,7 +296,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const unsettledFullPage = needsFullPage && !Number.isFinite(live.freshAfter);
   let freshAfter = live.freshAfter;
   if (unsettledFullPage) freshAfter = boundary.scope === fullScope ? boundary.freshAfter : 0;
-  const dimensions = { groupId: effectiveGroupId, partitionId, revision, offset, sort: sortKey, freshAfter, ...(filters && { filters }) };
+  const scoreScope = { groupId: effectiveGroupId, partitionId, revision, freshAfter, filters };
+  const dimensions = { ...scoreScope, offset, sort: sortKey };
   const restKey = needsFullPage ? [...pageKey(dimensions), {evidencePage: live.row?.pageId}] : pageKey(dimensions);
   const [unsettledAsked, setUnsettledAsked] = useState("");
   // Only a REST read shows a refused page again, so it runs whatever Zero holds and, once its group is known, whatever the list answers.
@@ -323,12 +324,14 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
-    placeholderData: /** Retain prior scores for the same authorized comparison and filters. */ (previous, previousQuery) => {
-      const comparisonPrefix = pageKey({ groupId: effectiveGroupId, partitionId, freshAfter });
-      const previousDimensions = previousQuery?.queryKey[ownerKey.length] as typeof dimensions | undefined;
+    placeholderData: /** Retain prior authorized scores across a change of sort or page. */ (previous, previousQuery) => {
+      const previousKey = previousQuery?.queryKey ?? [];
+      const previousDimensions = previousKey[ownerKey.length] as typeof dimensions | undefined;
+      const previousScope = { ...previousDimensions, offset: undefined, sort: undefined };
       return !needsFullPage &&
-        partialMatchKey(previousQuery?.queryKey ?? [], comparisonPrefix) &&
-        hashKey([previousDimensions?.filters]) === hashKey([filters]) &&
+        previousKey.length === restKey.length &&
+        partialMatchKey(previousKey, ownerKey) &&
+        hashKey([previousScope]) === hashKey([scoreScope]) &&
         !isQueryAccessRefused(previousQuery) &&
         !isQueryScopeAccessRefused(queryClient, { queryKey: pageScope })
         ? previous

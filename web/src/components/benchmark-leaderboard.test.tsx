@@ -541,6 +541,18 @@ describe("BenchmarkLeaderboard", () => {
     expect(snapshot.mock.lastCall?.[2]).toBeUndefined();
   });
 
+  it("clears a grouping-only link while Library Standard is building without workflow metadata", async () => {
+    window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&group_by=role`);
+    onTestFinished(() => window.history.replaceState(null, "", "/"));
+    vi.spyOn(datasetApi, "fetchAllDatasetLeaderboard").mockResolvedValue(settledBoard({ building: true }));
+    renderLeaderboard();
+
+    expect(await screen.findByText(BUILDING_PAGE)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Clear grouping" }));
+    expect(window.location.search).toBe("?view=leaderboard");
+    expect(screen.getByText(BUILDING_PAGE)).toBeVisible();
+  });
+
   it.each([
     { button: "Next incomplete round", incompleteOffset: 1, missingOffset: 0 },
     { button: "Next missing tasks", incompleteOffset: 0, missingOffset: 20 },
@@ -2145,6 +2157,28 @@ describe("BenchmarkLeaderboard Zero reads", () => {
     expect(within(within(table).getByRole("row", { name: /Builder and reviewer/ })).getByRole("cell", { name: "7" })).toBeVisible();
     fireEvent.click(within(table).getByRole("button", { name: /member.*Builder and reviewer/ }));
     expect(within(screen.getByRole("table", { name: "Builder and reviewer roster" })).getByText("builder-01")).toBeVisible();
+  });
+
+  it("fits four direct rows across the grouped Library table bodies", async () => {
+    window.history.replaceState(null, "", `/benchmarks/${APEX_AGENTS.id}?view=leaderboard&group_by=role`);
+    onTestFinished(() => window.history.replaceState(null, "", "/"));
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ height: 20 } as DOMRect);
+    vi.spyOn(GROUP_OWNERS.dataset, "summary").mockResolvedValue({ archived: false, groups: [] });
+    renderWithZero();
+    await waitFor(() => expect(sync.views.some((view) => JSON.stringify(view.query) === JSON.stringify({ rounds: { datasetId: APEX_AGENTS.id } }))).toBe(true));
+    const rows = ["builder", "reviewer", "reviewer", "reviewer"].map((role, index) => {
+      const row = zeroCompleted("gpt-5", index + 1);
+      const team = { label: `Team ${index + 1}`, launcher: "package", seats: [{ name: `${role}-01`, role }] };
+      return { ...row, rank: index + 1, publicRow: { ...row.publicRow, competitor_kind: "team", team, workflow_enriched: true } };
+    });
+    act(() => boardListener()({
+      datasetId: APEX_AGENTS.id, published: true, publicRows: true, storedAt: 1_790_000_000_000,
+      taskCount: 4, completeRoundCount: rows.length, scoresUpdating: false, scoresStale: false, incompleteRows: [], completedRows: rows,
+    }, "complete"));
+
+    const table = await screen.findByRole("table", { name: "Benchmark leaderboard" });
+    expect(within(table).getByRole("rowheader", { name: "builder · 1 lineup" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Benchmark leaderboard rounds" })).toHaveStyle({ maxHeight: "100px" });
   });
 
   it("uses the overall score for an unsupported step on a stored Library leaderboard", async () => {

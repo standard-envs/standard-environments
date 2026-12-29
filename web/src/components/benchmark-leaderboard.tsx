@@ -3,7 +3,7 @@
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { LeaderboardColumns, useLeaderboardColumns } from "@/components/leaderboard-columns";
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
-import { TeamFacetBar, mergeWorkflows, showsWorkflows } from "@/components/team-analytics/team-facet-bar";
+import { TeamFacetBar, mergeWorkflows, workflowGrouping } from "@/components/team-analytics/team-facet-bar";
 import { TeamRosterDisclosure } from "@/components/team-analytics/team-roster-disclosure";
 import { roundCompetitor, stepScore, WorkflowTableRows } from "@/components/team-analytics/workflow-table";
 import { effortLabel } from "@/lib/effort-label";
@@ -204,12 +204,12 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
     return <p className="mb-4 py-3 text-faint">Leaderboard unavailable.</p>;
   }
   if (page.building) {
-    return <>{filters && toolbar}<p role="status" className="mb-4 py-3 text-faint">{BUILDING_PAGE}</p></>;
+    return <>{(filters || groupBy) && toolbar}<p role="status" className="mb-4 py-3 text-faint">{BUILDING_PAGE}</p></>;
   }
   const shown = page.items.length;
   const visibleColumns = COLUMNS.filter((heading) => !hidden.has(heading));
   const showRank = workflows?.modes.includes("team");
-  const groupingField = showsWorkflows(workflows) ? groupBy : undefined;
+  const groupingField = workflowGrouping(workflows, groupBy).value;
   const emptyMessage = filters ? "No completed rounds match these filters." : "No completed benchmark rounds yet.";
   return (
     <>
@@ -228,7 +228,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
             </p>
           ) : null}
           <LeaderboardColumns labels={COLUMNS} hidden={hidden} toggle={toggle} />
-          <FourRowScroll label="Benchmark leaderboard rounds">
+          <FourRowScroll label="Benchmark leaderboard rounds" rowSelector=":scope > table > tbody > tr">
           <table aria-label="Benchmark leaderboard" className="w-full bg-[color:color-mix(in_oklab,var(--panel),gray_12%)] text-left">
             <thead className="sticky top-0 z-10 bg-[color:color-mix(in_oklab,var(--panel),gray_20%)] text-muted">
               <tr>
@@ -240,7 +240,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
               </tr>
             </thead>
             <WorkflowTableRows rows={page.items} competitor={roundCompetitor} groupBy={groupingField} step={step}
-              total={page.total} columnCount={visibleColumns.length + Number(!!step) + Number(!!showRank)} render={(row, index) => {
+              columnCount={visibleColumns.length + Number(!!step) + Number(!!showRank)} render={(row, index) => {
                 // Tasks that reported cost, kept beside the label: a fully recorded total carries no "· partial",
                 // so this suffix (like the time column's) is the only sign some tasks reported none.
                 const costCoverage = `${row.costCoveredTasks}/${row.taskCount}`;

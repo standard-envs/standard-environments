@@ -22,11 +22,11 @@ it("adds three seat predicates and removes one without changing the remaining dr
   fireEvent.change(first.getByLabelText("Role"), { target: { value: "builder" } });
   fireEvent.change(second.getByLabelText("Role"), { target: { value: "reviewer" } });
   fireEvent.change(third.getByLabelText("Role"), { target: { value: "lead" } });
-  fireEvent.click(second.getByRole("button", { name: /Remove seat filter/ }));
+  fireEvent.click(first.getByRole("button", { name: "Remove seat filter 1" }));
   fireEvent.click(add);
   fireEvent.change(within(screen.getByRole("group", { name: "Seat filter 3" })).getByLabelText("Role"), { target: { value: "observer" } });
   fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
 
   const predicates = new URLSearchParams(window.location.search).get("seat_filter");
-  expect(JSON.parse(predicates!)).toEqual([{ role: ["builder"] }, { role: ["lead"] }, { role: ["observer"] }]);
+  expect(JSON.parse(predicates!)).toEqual([{ role: ["reviewer"] }, { role: ["lead"] }, { role: ["observer"] }]);
 });

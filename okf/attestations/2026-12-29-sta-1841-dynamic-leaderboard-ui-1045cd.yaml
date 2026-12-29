@@ -215,3 +215,17 @@
   status: pass
   method: "Read the edited workflow passage against leaderboard-model-groups.tsx, benchmark-leaderboard.tsx, custom-benchmark-leaderboard.tsx, workflow-scope-url.ts and leaderboard-filters.ts. Other passages were outside this reread."
   details: "Model groups resets on an owner or setup change. Building Standard reads keep active filter controls. Shared step text uses the same check as the replica predicates."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T23:59:40.928717Z"
+  kind: reread
+  status: pass
+  method: "Read the edited workflow section against TeamFacetBar, workflowGrouping, WorkflowTableRows, both Standard surfaces, Model groups, the placeholder query and Library round progress. Other console sections were outside the reread."
+  details: "Grouping and filters remain clearable while Standard builds. Comparator placeholders keep their score identity. Manual grouping, completion and ranked empty states reflect the rendered rows."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T23:59:43.050637Z"
+  kind: reread
+  status: pass
+  method: "Read the new descriptor paragraph against useRememberLeaderboardSteps, its three consumers, pageReadResult and the Library dataset overlay. Other Zero sections were outside the reread."
+  details: "Step descriptors use source-aware ordering, ignore building and placeholder reads, and reset on refusal."

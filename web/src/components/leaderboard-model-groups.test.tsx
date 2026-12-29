@@ -45,7 +45,7 @@ it.each(["dataset", "custom"] as const)("filters %s Model groups across two seat
   const table = await screen.findByRole("table", { name: "Ranked configurations" });
   expect(within(table).getByText("Saved lineup")).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Group by"), { target: { value: "label:rung" } });
-  expect(within(table).getByRole("rowheader", { name: "high · 1 lineup on this page" })).toBeInTheDocument();
+  expect(within(table).getByRole("rowheader", { name: "high · 1 lineup" })).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Add seat filter" }));
   const first = within(screen.getByRole("group", { name: "Seat filter" }));
   const second = within(screen.getByRole("group", { name: "Second seat filter" }));

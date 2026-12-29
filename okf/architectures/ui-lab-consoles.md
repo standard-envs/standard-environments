@@ -535,16 +535,20 @@ rows, the controls also offer Single. Declared multi-step workflows are shown as
 A Step selector appears when the descriptor names steps. Selecting one adds its score column.
 When a complete results page identifies its steps, Standard and Model groups omit an unknown URL
 step from subsequent Zero and REST reads for that comparison. The score range then uses the overall
-score. A filtered Custom Standard page with no matches shows a filter-specific empty state. Group by
-operates on the loaded rows and keeps their original ranks. If the rest of the board is on another page, group headers
-identify the count as the current page's. Saved Standard and Model groups remain selectable.
+score. A filtered Custom Standard page with zero ranked matches names completed configurations,
+and matching in-progress configurations still appear below it. Group by operates on loaded rows,
+keeps their original ranks, and uses the same available fields in the selector and table. Team boards
+include seat and label groupings, while multi-step or unresolved boards without teams offer Score band.
+Library Standard measures direct rows across the grouped table bodies and names the round beside
+an incomplete team's roster. Saved Standard and Model groups remain selectable.
 
 The workflow query parameters travel across benchmark tabs. Changing a filter starts the scores at
 the first page. Model groups also returns to the first page when its owner or setup changes. A
 Standard comparison's REST placeholder retains scores while paging or sorting
-within the same filter set and authorization scope. Active filters can be cleared on a comparison with
-no workflow controls. They can be cleared while Standard reports Building. The filter editor
-preserves each allowed value in a shared seat predicate.
+within the same comparison, partition, revision, filters and freshness boundary, subject to access
+refusals. Active filters and grouping can be cleared while Standard reports Building or when the
+comparison lacks their controls. The editor preserves shared alternatives and the remaining draft
+values when any one of several seat predicates is removed.
 Shared links ignore empty seat predicates, reject predicate lists that exceed the REST limits,
 discard unsupported grouping names, and omit step names the read cannot encode. The Library
 Standard completion action holds the current

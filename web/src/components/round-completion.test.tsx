@@ -136,7 +136,7 @@ it("shows the selected step score and team roster in Library round progress", ()
   render(<QueryClientProvider client={client}>
     <IncompleteRoundProgress datasetId={TASK} step="review" incompleteRoundTotal={1} incompleteRoundOffset={0}
       onIncompleteOffsetChange={vi.fn()} onMissingOffsetChange={vi.fn()}
-      progress={{ configuration: { ...CONFIGURATION, credentialSource: null, judges: [] }, contributors: [], roundNumber: 1,
+      progress={{ configuration: { ...CONFIGURATION, credentialSource: null, judges: [] }, contributors: [], roundNumber: 3,
         coveredTaskCount: 3, olderVersionTaskCount: 0, taskCount: 4, latestCompletedAt: "2026-12-29T00:00:00Z",
         missingTaskTotal: 1, missingTaskLimit: 20, missingTaskOffset: 0, missingTasks: [],
         competitorKind: "team", stepScores: { review: 0.625 },
@@ -144,6 +144,7 @@ it("shows the selected step score and team roster in Library round progress", ()
   </QueryClientProvider>);
 
   expect(screen.getByText("review 0.6250")).toBeVisible();
+  expect(screen.getByText("round #3")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: /member.*Progress lineup/ }));
   expect(within(screen.getByRole("table", { name: "Progress lineup roster" })).getByText("reviewer-01")).toBeVisible();
 });

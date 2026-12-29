@@ -8,7 +8,7 @@ import { replaceUrl } from "@/lib/url-view";
 
 const EVENT = "ge-leaderboard-workflow";
 const PARAMS = ["kind", "step", "group_by", "seat_filter", "min_score", "max_score", "include_unscored"];
-const BENCHMARK_DETAIL = /^\/benchmarks\/(?:custom\/)?[0-9a-f-]{36}\/?$/i;
+const BENCHMARK_DETAIL = /^\/benchmarks\/(?:custom\/[^/]+|(?!(?:custom|analyses)\/?$)[^/]+)\/?$/;
 const values = z.array(z.string()).optional();
 const predicates = z.array(z.strictObject({ seat: values, role: values, model: values, reasoning: values,
   harness: values, labels: z.record(z.string(), z.array(z.string())).optional() }));
@@ -100,7 +100,7 @@ export function useWorkflowScope() {
 
 /** Keep a shared step until the results identify the available steps. */
 export function useLeaderboardStepFilters(requested: FacetFilters | undefined, scope: string) {
-  const [seen, setSeen] = useState<{ scope: string; steps?: readonly string[]; updatedAt: number }>();
+  const [seen, setSeen] = useState<{ scope: string; steps: readonly string[]; restAt: number; zeroAt: number }>();
   const known = seen?.scope === scope ? seen : undefined;
   const filters = useMemo(() => {
     if (!requested?.step || !known?.steps || known.steps.includes(requested.step)) return requested;
@@ -108,12 +108,19 @@ export function useLeaderboardStepFilters(requested: FacetFilters | undefined, s
     return hasFacetFilters(overall) ? overall : undefined;
   }, [requested, known?.steps]);
 
-  const remember = useCallback(/** Accept a settled descriptor for this comparison. */ (steps?: readonly string[], updatedAt?: number) => {
-    setSeen(/** Reset a refused scope and ignore older cached answers. */ (previous) => {
+  const remember = useCallback(/** Accept a settled descriptor for this comparison. */ (answer?: {
+    steps: readonly string[]; updatedAt: number; fromZero?: boolean;
+  }) => {
+    const receivedAt = Date.now();
+    setSeen(/** Keep the server and browser watermarks in their own clock domains. */ (previous) => {
       const current = previous?.scope === scope ? previous : undefined;
-      if (updatedAt === undefined) return current ? undefined : previous;
-      if (current && updatedAt <= current.updatedAt) return previous;
-      return { scope, steps, updatedAt };
+      if (!answer) return current ? undefined : previous;
+      const { steps, updatedAt, fromZero } = answer;
+      const { restAt = 0, zeroAt = 0 } = current ?? {};
+      if (current && updatedAt <= (fromZero ? zeroAt : restAt)) return previous;
+      // A REST entry cached before the replica was displayed cannot replace its descriptor.
+      if (fromZero) return { scope, steps, zeroAt: updatedAt, restAt: Math.max(receivedAt, restAt) };
+      return { scope, steps, zeroAt, restAt: updatedAt };
     });
   }, [scope]);
 
@@ -123,16 +130,16 @@ export function useLeaderboardStepFilters(requested: FacetFilters | undefined, s
 /** Observe only committed, authorized results after their read settles. */
 export function useRememberLeaderboardSteps(
   remember: ReturnType<typeof useLeaderboardStepFilters>[1],
-  read: { data?: { building?: boolean; workflows?: Workflows } | null; isPlaceholderData: boolean; dataUpdatedAt: number },
+  read: { data?: { building?: boolean; workflows?: Workflows } | null; isPlaceholderData: boolean; dataUpdatedAt: number; fromZero?: boolean },
   refused: boolean,
 ) {
   const settled = !!read.data && !read.data.building && !read.isPlaceholderData;
   const steps = read.data?.workflows?.steps;
-  const updatedAt = read.dataUpdatedAt;
+  const { dataUpdatedAt: updatedAt, fromZero } = read;
   useLayoutEffect(/** Apply the descriptor before another user action starts a read. */ () => {
     if (refused) remember();
-    else if (settled && steps) remember(steps, updatedAt);
-  }, [refused, remember, settled, steps, updatedAt]);
+    else if (settled && steps) remember({ steps, updatedAt, fromZero });
+  }, [refused, remember, settled, steps, updatedAt, fromZero]);
 }
 
 /** Clear a previous viewer's filters, a refused scope or a newly withdrawn page without a replacement. */
