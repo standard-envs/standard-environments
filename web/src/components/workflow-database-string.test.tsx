@@ -62,6 +62,50 @@ afterEach(() => {
 });
 
 describe("DatabaseForm connection string", () => {
+  it("masks the URI unless revealed and resets visibility on refusal and mode change", async () => {
+    const user = userEvent.setup();
+    const saves = mount();
+    const input = screen.getByLabelText("Connection string");
+    expect(input).toHaveAttribute("type", "password");
+    const uri = "postgresql://reader@db.example.com/lanes";
+    fireEvent.change(input, {
+      target: { value: uri.replace("@", ":example@") + "?pass%77ord=x" },
+    });
+    await user.click(screen.getByRole("button", { name: "Show", pressed: false }));
+    expect(input).toHaveAttribute("type", "text");
+    await user.click(screen.getByRole("button", { name: "Hide", pressed: true }));
+    expect(input).toHaveAttribute("type", "password");
+    expect(saves).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: "Show" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    act(() => saves[0].refused());
+    expect(input).toHaveValue(uri);
+    expect(input).toHaveAttribute("type", "password");
+
+    await user.click(screen.getByRole("button", { name: "Show" }));
+    await user.click(screen.getByRole("button", { name: "Enter fields separately" }));
+    await user.click(screen.getByRole("button", { name: "Use a connection string" }));
+    expect(screen.getByLabelText("Connection string")).toHaveAttribute("type", "password");
+  });
+
+  it("offers a key before saving a Tailscale URI ending in a DNS dot", async () => {
+    const user = userEvent.setup();
+    const saves = mount();
+    fireEvent.change(screen.getByLabelText("Connection string"), {
+      target: { value: "postgresql://reader@Box.TS.net./lanes" },
+    });
+    expect(screen.getByLabelText("Reached by")).toHaveValue("tailscale");
+    const key = await screen.findByRole("option", { name: /mac/ });
+    await user.selectOptions(screen.getByLabelText("Tailscale key"), key);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(saves[0].body).toMatchObject({
+      host: "box.ts.net.",
+      tailnet_id: KEY.tailnet_id,
+      password: "",
+    });
+  });
+
   it("opens a fresh form on one connection string", () => {
     mount();
     expect(screen.getByLabelText("Connection string")).toBeInTheDocument();

@@ -31,13 +31,8 @@ function decoded(value: string): string | null {
   }
 }
 
-/**
- * Read `postgresql://` or `postgres://` into its fields. The password is empty
- * when the URI omits it, which only a Tailscale host may do.
- */
-export function parsePostgresConnectionString(
-  value: string,
-): ParsedConnection | ConnectionStringError {
+/** Read a PostgreSQL URL with a host, including while the user is still typing. */
+function postgresUrl(value: string): URL | ConnectionStringError {
   const text = value.trim();
   let url: URL;
   try {
@@ -51,6 +46,20 @@ export function parsePostgresConnectionString(
   if (url.protocol !== "postgresql:" && url.protocol !== "postgres:")
     return { error: SCHEME };
   if (!url.hostname) return { error: HOST };
+  return url;
+}
+
+/** Match the API's DNS suffix check without removing the root dot twice on save. */
+function isTailscaleHost(hostname: string): boolean {
+  return hostname.toLowerCase().replace(/\.$/, "").endsWith(".ts.net");
+}
+
+/** Read the connection fields, allowing a missing password for Tailscale. */
+export function parsePostgresConnectionString(
+  value: string,
+): ParsedConnection | ConnectionStringError {
+  const url = postgresUrl(value);
+  if ("error" in url) return url;
   const database = decoded(url.pathname.replace(/^\//, ""));
   if (database === null) return { error: ENCODING };
   if (!database) return { error: DATABASE };
@@ -59,7 +68,7 @@ export function parsePostgresConnectionString(
   if (!login) return { error: LOGIN };
   const password = url.password ? decoded(url.password) : "";
   if (password === null) return { error: ENCODING };
-  const tailscale = url.hostname.toLowerCase().endsWith(".ts.net");
+  const tailscale = isTailscaleHost(url.hostname);
   if (!password && !tailscale) return { error: PASSWORD };
   const port = url.port ? Number(url.port) : 5432;
   if (!Number.isInteger(port) || port < 1 || port > 65535)
@@ -79,16 +88,8 @@ export function parsePostgresConnectionString(
  * complete, or null when no host can be read yet.
  */
 export function tailscaleHostOf(value: string): boolean | null {
-  let url: URL;
-  try {
-    url = new URL(value.trim());
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "postgresql:" && url.protocol !== "postgres:")
-    return null;
-  if (!url.hostname) return null;
-  return url.hostname.toLowerCase().endsWith(".ts.net");
+  const url = postgresUrl(value);
+  return "error" in url ? null : isTailscaleHost(url.hostname);
 }
 
 /** The connection as one URI with no password, for showing a saved one. */
@@ -103,63 +104,23 @@ export function connectionStringFrom(parts: {
   return `postgresql://${login}@${parts.host}:${parts.port}/${database}`;
 }
 
-/**
- * The URI with a password added when its authority names a login and no
- * password. The join sits at the "@" ending the authority, so an encoded "@"
- * in the login stays put.
- */
+/** Supply the field password for a login whose URI has no password. */
 export function withFieldPassword(value: string, password: string): string {
   if (!password) return value;
-  const text = value.trim();
-  const scheme = text.match(/^postgres(?:ql)?:\/\//i);
-  if (!scheme) return value;
-  const rest = text.slice(scheme[0].length);
-  const marks = ["/", String.fromCharCode(63), "#"]
-    .map((mark) => rest.indexOf(mark))
-    .filter((at) => at >= 0);
-  const cut = marks.length ? Math.min(...marks) : rest.length;
-  const authority = rest.slice(0, cut);
-  const at = authority.lastIndexOf("@");
-  // A ":" before that "@" is the password already there.
-  if (at < 0 || authority.slice(0, at).includes(":")) return value;
-  return `${scheme[0]}${authority.slice(0, at)}:${encodeURIComponent(password)}@${authority.slice(at + 1)}${rest.slice(cut)}`;
+  const url = postgresUrl(value);
+  if ("error" in url || !url.username || url.password) return value;
+  url.password = encodeURIComponent(password);
+  return url.toString();
 }
 
-/** The query with every `password` parameter removed and the rest kept. */
-function queryWithoutPassword(query: string): string {
-  const kept = query
-    .replace(/^[?#]/, "")
-    .split("&")
-    .filter((part) => part.split("=")[0].toLowerCase() !== "password");
-  return kept.length ? `?${kept.join("&")}` : "";
-}
-
-/**
- * The same URI with its password removed, so a refusal keeps no secret. The
- * userinfo password ends at the last "@" before the path, and a `password`
- * query parameter goes too, with the other parameters left as typed.
- */
+/** Clear userinfo and query passwords after a refusal, discarding unusable URLs. */
 export function withoutPassword(value: string): string {
-  const text = value.trim();
-  const scheme = text.match(/^postgres(?:ql)?:\/\//i);
-  if (!scheme) return value;
-  const rest = text.slice(scheme[0].length);
-  const marks = ["/", String.fromCharCode(63), "#"]
-    .map((mark) => rest.indexOf(mark))
-    .filter((at) => at >= 0);
-  const authority = rest.slice(
-    0,
-    marks.length ? Math.min(...marks) : rest.length,
-  );
-  const at = authority.lastIndexOf("@");
-  const head = at < 0 ? authority : `${authority.slice(0, at).split(":")[0]}@${authority.slice(at + 1)}`;
-  const after = rest.slice(authority.length);
-  // A "#" starts the fragment, which stays whole; only the query before it loses `password`.
-  const hashAt = after.indexOf("#");
-  const before = hashAt < 0 ? after : after.slice(0, hashAt);
-  const fragment = hashAt < 0 ? "" : after.slice(hashAt);
-  const queryAt = before.indexOf("?");
-  const path = queryAt < 0 ? before : before.slice(0, queryAt);
-  const query = queryAt < 0 ? "" : queryWithoutPassword(before.slice(queryAt));
-  return `${scheme[0]}${head}${path}${query}${fragment}`;
+  const url = postgresUrl(value);
+  if ("error" in url) return "";
+  url.password = "";
+  // Snapshot the decoded keys because deleting a parameter changes the iterator.
+  for (const key of new Set(url.searchParams.keys())) {
+    if (key.toLowerCase() === "password") url.searchParams.delete(key);
+  }
+  return url.toString();
 }

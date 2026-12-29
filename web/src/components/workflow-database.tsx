@@ -247,6 +247,7 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
   const [certificate, setCertificate] = useState(saved?.ca_certificate ?? "");
   // A fresh form takes one string; a saved connection opens on its fields.
   const [asString, setAsString] = useState(!saved);
+  const [showConnectionString, setShowConnectionString] = useState(false);
   const [connectionString, setConnectionString] = useState(
     saved
       ? connectionStringFrom({
@@ -297,8 +298,6 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
       ca_certificate: !tailscale && certificate.trim() ? certificate : null,
     };
     if (asString) {
-      // A password the fields hold stands in for one the string omits, joined at the
-      // "@" that ends the authority rather than the first one in the string.
       const parsed = parsePostgresConnectionString(
         withFieldPassword(connectionStringNow.current || connectionString, password),
       );
@@ -332,6 +331,7 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
     setStringError("");
     onSave(connection, () => {
       setPassword("");
+      setShowConnectionString(false);
       const shown = connectionStringNow.current || connectionString;
       connectionStringNow.current = withoutPassword(shown);
       setConnectionString(connectionStringNow.current);
@@ -340,6 +340,7 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
 
   /** Swap between one string and the separate fields, keeping what was parsed. */
   function toggleMode() {
+    setShowConnectionString(false);
     if (asString) {
       const parsed = parsePostgresConnectionString(connectionString);
       if (!("error" in parsed)) {
@@ -367,7 +368,7 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
 
   return (
     <form className="grid gap-2" onSubmit={submit}>
-      <div>
+      <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           className="font-mono text-[10.5px] text-link"
@@ -375,10 +376,21 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
         >
           {asString ? "Enter fields separately" : "Use a connection string"}
         </button>
+        {asString ? (
+          <Button
+            type="button"
+            size="sm"
+            aria-pressed={showConnectionString}
+            onClick={() => setShowConnectionString(!showConnectionString)}
+          >
+            {showConnectionString ? "Hide" : "Show"}
+          </Button>
+        ) : null}
       </div>
       {asString ? (
         <Field label="Connection string">
           <input
+            type={showConnectionString ? "text" : "password"}
             className="input w-full text-[12px]"
             required
             autoComplete="off"

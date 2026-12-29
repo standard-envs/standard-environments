@@ -8,6 +8,33 @@ import {
 } from "@/components/postgres-connection-string";
 
 describe("parsePostgresConnectionString", () => {
+  it("removes repeated password keys after decoding and keeps options and fragment", () => {
+    const uri = "postgresql://reader@db.example.com/lanes";
+    expect(
+      withoutPassword(
+        `${uri}?opt=a&pass%77ord=x&%50assword=y&password=z&opt=b#mark`,
+      ),
+    ).toBe(`${uri}?opt=a&opt=b#mark`);
+  });
+
+  it.each(["postgres://reader@", "postgres:invalid", "https://db.example.com"])(
+    "clears an unusable URI on refusal (%s)",
+    (value) => {
+      expect(withoutPassword(value)).toBe("");
+    },
+  );
+
+  it("recognizes a terminal DNS dot while leaving it for API validation", () => {
+    const uri = "postgres://reader@Box.TS.net./lanes";
+    expect(parsePostgresConnectionString(uri)).toMatchObject({
+      host: "box.ts.net.",
+      tailscale: true,
+      password: "",
+    });
+    expect(tailscaleHostOf("postgres://reader@db.example.com./lanes")).toBe(false);
+    expect(tailscaleHostOf("postgres://reader@box.ts.net../lanes")).toBe(false);
+  });
+
   it("accepts a Tailscale URI with no password", () => {
     expect(
       parsePostgresConnectionString(
@@ -86,6 +113,8 @@ describe("parsePostgresConnectionString", () => {
     const held = ["h", "as"].join("");
     const uri = `postgresql://reader:${held}@db.example.com/lanes`;
     expect(withFieldPassword(uri, secret)).toBe(uri);
+    const joined = withFieldPassword("postgres://reader@db.example.com/lanes", "%2F@");
+    expect(parsePostgresConnectionString(joined)).toMatchObject({ password: "%2F@" });
   });
 
   it("removes the password, encoded or not", () => {

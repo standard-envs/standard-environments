@@ -5,3 +5,10 @@
   status: pass
   method: "read the Databases sentence at line 104 against credentials.json Databases section and workflow-database.tsx DatabaseForm; the rest of the note was not re-read"
   details: "Databases section now describes the single postgresql connection string, the .ts.net password rule and Enter fields separately"
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1854-db-connection-string"
+  at: "2026-12-29T07:48:37.309987Z"
+  kind: reread
+  status: pass
+  method: "Compared the Databases passage at line 105 with credentials.json line 12, tasks.json line 147, DatabaseForm and the Postgres parser. Other passages were outside this check."
+  details: "Settings and Loop settings now explain how to reveal or mask a connection string and switch to separate fields."
