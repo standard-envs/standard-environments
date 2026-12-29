@@ -550,8 +550,8 @@ function CompareFilePane({
   } else if (origTruncated || gitTruncated) {
     body = <p className="p-4 text-warn">Truncated at 256 KB — text comparison unavailable.</p>;
   } else if (origText === gitText) {
-    // Review note (PR 5119): both eval_tree.py and trace-to-skill task_files.py intentionally return
-    // server-scrubbed display text without redaction flags, so Compare compares those safe display texts.
+    // Both eval_tree.py and trace-to-skill task_files.py intentionally return server-scrubbed display
+    // text without redaction flags, so Compare compares those safe display texts.
     statusChip = <Chip tone="ok">Unchanged</Chip>;
     body = <p className="p-4 text-muted">Identical text (no differences).</p>;
   } else {

@@ -602,3 +602,54 @@ it("keeps unprefixed default entrypoints for original files while preferring tas
   await user.click(within(files).getByRole("button", { name: "Tests (2)" }));
   await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# prefixed git test\n"));
 });
+
+it("keeps loaded REV_1 visible under a refresh alert when Reload current files fails and recovers on Retry", async () => {
+  const user = userEvent.setup();
+  const state = app({
+    gitFiles: {
+      [`${REV_2}:task/instruction.md`]: {
+        body: { path: "task/instruction.md", size: 22, binary: false, truncated: false, text: "# Updated on REV_2" },
+      },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await user.click(within(files).getByRole("button", { name: "Current (Git)" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Close duplicates\nNew line"));
+
+  state.tree = { status: 502, body: { detail: "GitHub refresh failed" } };
+  await user.click(within(files).getByRole("button", { name: "Reload current files" }));
+  const alert = await within(files).findByRole("alert");
+  expect(within(alert).getByText("GitHub refresh failed")).toBeInTheDocument();
+  expect(within(files).getByText(/example-org\/notes · evals\/close_duplicates @ 11111111/)).toBeInTheDocument();
+  expect(files.querySelector("pre code")?.textContent).toBe("# Close duplicates\nNew line");
+
+  state.tree = { body: committedTree(REV_2) };
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(files.querySelector("pre code")?.textContent).toBe("# Updated on REV_2"));
+  expect(within(files).getByText(/example-org\/notes · evals\/close_duplicates @ 22222222/)).toBeInTheDocument();
+  expect(within(files).queryByRole("alert")).toBeNull();
+});
+
+it("retries a failed original-file read in Compare mode and renders the comparison result", async () => {
+  const user = userEvent.setup();
+  const state = app({
+    origFiles: {
+      "instruction.md": { status: 503, body: { detail: "Original file temporarily unavailable" } },
+    },
+  });
+  renderTask();
+
+  const files = await screen.findByRole("region", { name: "Task files" });
+  await user.click(within(files).getByRole("button", { name: "Compare" }));
+  const instrPane = await within(files).findByRole("region", { name: "Compare task/instruction.md" });
+  expect(await within(instrPane).findByText("Original file temporarily unavailable")).toBeInTheDocument();
+
+  state.origFiles["instruction.md"] = {
+    body: { binary: false, truncated: false, text: "# Close duplicates\nNew line" },
+  };
+  await user.click(within(instrPane).getByRole("button", { name: "Retry" }));
+  expect(await within(instrPane).findByText("Unchanged")).toBeInTheDocument();
+  expect(within(instrPane).getByText("Identical text (no differences).")).toBeInTheDocument();
+});
