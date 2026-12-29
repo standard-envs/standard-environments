@@ -6,7 +6,7 @@ import { useState } from "react";
 
 import { selectSourcePath, SourceBrowser } from "@/components/source-browser";
 import { Failure } from "@/components/workflow-refinement";
-import { fetchTaskFile, fetchTaskFiles, refinementKeys } from "@/data/refinement-client";
+import { fetchTaskFile, fetchTaskFiles, refinementKeys, type TaskFile } from "@/data/refinement-client";
 import { saveBlob } from "@/lib/download";
 import { cn } from "@/lib/utils";
 
@@ -18,7 +18,10 @@ export const NO_FILES: Readonly<Record<string, string>> = {
 };
 
 const TEST_FILE_PATTERN = /(^|\/)(tests?\/|test_[^/]+$|[^/]+_test\.[^/]+$|[^/]+\.test\.[^/]+$)/i;
-const TEST_ENTRYPOINTS = ["tests/test.sh", "tests/test_outputs.py"] as const;
+/** Preferred test entrypoints for original task files. */
+export const TEST_ENTRYPOINTS = ["tests/test.sh", "tests/test_outputs.py"] as const;
+/** Preferred instruction entrypoints for original task files. */
+export const DEFAULT_ENTRYPOINTS = ["instruction.md"] as const;
 
 /** Return whether *path* is a task test file. */
 export function isTestFile(path: string): boolean {
@@ -77,6 +80,15 @@ function FileList(of: Of) {
   return <TaskFilesBrowser {...of} files={list.data.files} missing={list.data.missing} />;
 }
 
+/** Custom file query key, reader, retry policy, and entrypoint priority bundled as one source contract. */
+export interface TaskFileSource {
+  readonly fileQueryKey: (path: string) => readonly unknown[];
+  readonly readFile: (path: string, signal?: AbortSignal) => Promise<TaskFile>;
+  readonly retry?: (count: number, error: Error) => boolean;
+  readonly defaultEntrypoints?: readonly string[];
+  readonly testEntrypoints?: readonly string[];
+}
+
 /** Browse a task's listed files with an All files / Tests filter and safe text preview. */
 export function TaskFilesBrowser({
   userId,
@@ -84,9 +96,13 @@ export function TaskFilesBrowser({
   taskId,
   files,
   missing = null,
+  fileSource,
+  revisionKey,
 }: Of & {
   readonly files: readonly TaskFileEntry[];
   readonly missing?: string | null;
+  readonly fileSource?: TaskFileSource;
+  readonly revisionKey?: string;
 }) {
   const [view, setView] = useState<"all" | "tests">("all");
   if (files.length === 0) return <p className="text-muted">{missingFilesMessage(missing)}</p>;
@@ -115,16 +131,30 @@ export function TaskFilesBrowser({
       {visible.length === 0 ? (
         <p className="rounded-lg border border-border px-4 py-3 text-muted">No test files in this task.</p>
       ) : (
-        <Files key={view} userId={userId} evalId={evalId} taskId={taskId} files={visible} testsOnly={view === "tests"} />
+        <Files
+          key={`${view}:${revisionKey ?? ""}`}
+          userId={userId}
+          evalId={evalId}
+          taskId={taskId}
+          files={visible}
+          testsOnly={view === "tests"}
+          fileSource={fileSource}
+        />
       )}
     </div>
   );
 }
 
-/** Choose default preview entrypoints for the active file filter. */
-function entrypointsFor(paths: readonly string[], testsOnly: boolean): string[] {
-  if (testsOnly) return TEST_ENTRYPOINTS.filter((candidate) => paths.includes(candidate));
-  return paths.includes("instruction.md") ? ["instruction.md"] : [];
+/** Choose default preview entrypoints for the active file filter and source. */
+function entrypointsFor(
+  paths: readonly string[],
+  testsOnly: boolean,
+  fileSource?: TaskFileSource,
+): string[] {
+  const candidates = testsOnly
+    ? (fileSource?.testEntrypoints ?? TEST_ENTRYPOINTS)
+    : (fileSource?.defaultEntrypoints ?? DEFAULT_ENTRYPOINTS);
+  return candidates.filter((candidate) => paths.includes(candidate));
 }
 
 /** The files beside the text of the one that is open, which is saved only when it was read whole. */
@@ -134,26 +164,32 @@ function Files({
   taskId,
   files,
   testsOnly,
-}: Of & { readonly files: readonly TaskFileEntry[]; readonly testsOnly: boolean }) {
+  fileSource,
+}: Of & {
+  readonly files: readonly TaskFileEntry[];
+  readonly testsOnly: boolean;
+  readonly fileSource?: TaskFileSource;
+}) {
   const [selected, setSelected] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const paths = files.map((file) => file.path);
   const tree = {
     paths,
     sizes: Object.fromEntries(files.map((file) => [file.path, file.size])),
-    entrypoints: entrypointsFor(paths, testsOnly),
+    entrypoints: entrypointsFor(paths, testsOnly, fileSource),
   };
   const path = selectSourcePath(tree, selected) as string;
   const entry = files.find((file) => file.path === path);
   const knownBinary = entry?.binary === true;
   const knownWithheld = entry?.withheld === true;
-  // Review note: the app's one retry stays. This view has no Retry button of its own,
-  // and a file that is gone only repeats its 404.
+  // The app's one retry stays for eval task files because this view has no Retry button
+  // of its own and a gone file only repeats its 404; committed-eval callers pass their own retry guard.
   const file = useQuery({
-    queryKey: refinementKeys.taskFile(userId, evalId, taskId, path),
-    queryFn: ({ signal }) => fetchTaskFile(evalId, taskId, path, signal),
+    queryKey: fileSource ? fileSource.fileQueryKey(path) : refinementKeys.taskFile(userId, evalId, taskId, path),
+    queryFn: ({ signal }) => (fileSource ? fileSource.readFile(path, signal) : fetchTaskFile(evalId, taskId, path, signal)),
     staleTime: Infinity,
     enabled: !knownBinary && !knownWithheld,
+    ...(fileSource?.retry !== undefined ? { retry: fileSource.retry } : {}),
   });
   const isBinary = knownBinary || file.data?.binary === true;
   const isWithheld =

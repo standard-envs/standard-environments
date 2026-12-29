@@ -103,6 +103,27 @@ const treeSchema = z.object({
   sizes: z.record(z.string(), z.number()),
 });
 
+const evalTreeFileSchema = z.object({
+  path: z.string(),
+  size: z.number().int().nonnegative(),
+});
+
+const evalTreeSchema = z.object({
+  source_id: z.string(),
+  full_name: z.string(),
+  path: z.string(),
+  revision: z.string().regex(/^[0-9a-f]{40}$/),
+  files: z.array(evalTreeFileSchema),
+});
+
+const evalFileSchema = z.object({
+  path: z.string(),
+  size: z.number().int().nonnegative(),
+  binary: z.boolean(),
+  truncated: z.boolean(),
+  text: z.string().nullable(),
+});
+
 export type GithubRepository = z.infer<typeof repositorySchema>;
 export type GithubInstallation = z.infer<typeof installationSchema>;
 export type GithubConnection = z.infer<typeof connectSchema>;
@@ -115,6 +136,48 @@ export type RepoBenchmark = z.infer<typeof repoBenchmarkSchema>;
 export type RepoTree = z.infer<typeof treeSchema>;
 export type RepoSet = z.infer<typeof setSchema>;
 export type RepoSetBenchmark = RepoSource["benchmarks"][number];
+export type CommittedEvalTree = z.infer<typeof evalTreeSchema>;
+export type CommittedEvalFile = z.infer<typeof evalFileSchema>;
+
+/** Publication target identifying one committed eval folder (`evals/<name>`) in a connected repo. */
+export type CommittedEvalTarget =
+  | { readonly path: string; readonly repositoryId: number; readonly repository: null }
+  | { readonly path: string; readonly repositoryId: null; readonly repository: string };
+
+/** Retry committed-eval reads once only on transient 5xx/408/429 or network errors. */
+export function shouldRetryCommittedEval(count: number, error: Error): boolean {
+  if (count >= 1 || error instanceof z.ZodError) return false;
+  if (error instanceof ApiRequestError) {
+    return error.status >= 500 || error.status === 408 || error.status === 429;
+  }
+  return true;
+}
+
+/** Query keys for owner-scoped committed eval reads under `/repo-sources/eval-tree`. */
+export const repoSourcesKeys = {
+  /** Committed eval file list at the default branch's newest commit. */
+  evalTree: (userId: string, target: CommittedEvalTarget) =>
+    ["repo-sources", userId, "eval-tree", target.path, target.repositoryId, target.repository] as const,
+  /** Prefix matching every cached committed-eval file read for *userId* and *target*. */
+  evalFiles: (userId: string, target: CommittedEvalTarget) =>
+    ["repo-sources", userId, "eval-file", target.path, target.repositoryId, target.repository] as const,
+  /** One committed eval file pinned to *revision*. */
+  evalFile: (userId: string, target: CommittedEvalTarget, revision: string, file: string) =>
+    ["repo-sources", userId, "eval-file", target.path, target.repositoryId, target.repository, revision, file] as const,
+};
+
+/** Encode publication target and optional revision/file params for committed-eval reads. */
+function committedEvalQuery(
+  target: CommittedEvalTarget,
+  extra?: { readonly revision?: string; readonly file?: string },
+): string {
+  const params = new URLSearchParams({ path: target.path });
+  if (target.repositoryId !== null) params.set("repository_id", String(target.repositoryId));
+  else params.set("repository", target.repository);
+  if (extra?.revision !== undefined) params.set("revision", extra.revision);
+  if (extra?.file !== undefined) params.set("file", extra.file);
+  return params.toString();
+}
 
 /** One call to the API's repo-source routes, parsed by *schema*. */
 async function call<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
@@ -242,4 +305,23 @@ export function linkRepoBenchmark(
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ benchmark_id: benchmarkId, manifest_path: manifestPath }),
   });
+}
+
+/** Read one committed eval's file list at the default branch's newest commit. */
+export function fetchCommittedEvalTree(
+  target: CommittedEvalTarget,
+  revision?: string,
+  signal?: AbortSignal,
+): Promise<CommittedEvalTree> {
+  return call(`/eval-tree?${committedEvalQuery(target, { revision })}`, evalTreeSchema, { signal });
+}
+
+/** Read one committed eval file at the exact *revision* returned by `fetchCommittedEvalTree`. */
+export function fetchCommittedEvalFile(
+  target: CommittedEvalTarget,
+  revision: string,
+  file: string,
+  signal?: AbortSignal,
+): Promise<CommittedEvalFile> {
+  return call(`/eval-tree/file?${committedEvalQuery(target, { revision, file })}`, evalFileSchema, { signal });
 }
