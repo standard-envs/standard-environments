@@ -84,8 +84,13 @@ def test_source_list_provides_pinned_inputs(capsys: pytest.CaptureFixture[str]) 
     records = json.loads(capsys.readouterr().out)
     expected = {
         "appsci-bench": "c3bb5a5c5eb90dfb1e188bee5de93a170144c62c",
+        "bigcodebench-hard": "9e2aebde419579e58d7183136184b0071faac3a3",
+        "cad-silent-failure-bench": "c95d9ebedd5a3ce0c36513cb41768cdc63ef1369",
+        "distdebug-bench": "7f33ae27797ceb40e0017c71afd32ee7af702e85",
         "humanevalfix": "9e2aebde419579e58d7183136184b0071faac3a3",
+        "otel-bench": "e2c2b1e7e8e8652db00577155494d7404852a625",
         "robo-swe": "bbc22b944fa353cdd5016d044b23b63d2af6329b",
+        "webarena-pro": "fe1c9f27ca6bd5e44dda6c74593a04df0fbf43e0",
     }
     assert [record["benchmark"] for record in records] == list(expected)
     for record in records:

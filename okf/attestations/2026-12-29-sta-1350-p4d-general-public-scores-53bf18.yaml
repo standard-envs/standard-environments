@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0120-public-task-score-adapters.md"
+  by: "agy/agent4"
+  at: "2026-12-29T11:56:00.429709Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0120 lines 1-135 against public_score_adapters.py lines 235-395 (task_id_prefix validation and prepending) and public_score_registry.py lines 240-420 (all five new entries and existing three entries). Did not touch storage migration, ORM tables, or CLI extraction."
+  details: "Added task_id_prefix, five verified general single-file sources, otel-bench nanosecond note, and goldibench skip reason."

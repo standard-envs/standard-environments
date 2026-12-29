@@ -339,3 +339,40 @@ def test_snapshot_keeps_model_scores_consistent_with_extrema(tmp_path: Path) -> 
     with pytest.raises(TypeError):
         cast(dict[str, float], record.per_model_scores)["alpha"] = 0.0
     assert record.strongest_score == record.per_model_scores["alpha"] == 1.0
+
+
+def test_mapped_source_prepends_task_id_prefix(tmp_path: Path) -> None:
+    """Prefix valid task IDs while leaving missing or invalid IDs untouched."""
+    path = tmp_path / "scores.jsonl"
+    path.write_text(
+        '{"task":"001","model":"m","score":0.5}\n'
+        '{"task":null,"model":"m","score":null}\n',
+        encoding="utf-8",
+    )
+    mapping = replace(_MAPPING, task_id_prefix="test-")
+    result = resolve_public_score_adapter("hf_github_per_task")(
+        path, _SOURCE, mapping=mapping
+    )
+    (record,) = result.records
+    assert record.task_name == "test-001"
+    assert record.per_model_scores == {"m": 0.5}
+    assert result.summary.unscored_rows == 1
+
+
+@pytest.mark.parametrize("prefix", ["", "   ", "test\0-"])
+def test_field_map_rejects_invalid_task_id_prefix(prefix: str) -> None:
+    """Reject empty, whitespace-only or NUL-containing task ID prefixes."""
+    with pytest.raises(ValueError, match="task_id_prefix"):
+        replace(_MAPPING, task_id_prefix=prefix)
+
+
+def test_mapped_source_still_rejects_invalid_task_id_with_prefix(
+    tmp_path: Path,
+) -> None:
+    """Keep rejecting blank or non-string task IDs on scored rows when prefixed."""
+    path = tmp_path / "scores.jsonl"
+    path.write_text('{"task":"  ","model":"m","score":0.5}\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="task_name"):
+        resolve_public_score_adapter("hf_github_per_task")(
+            path, _SOURCE, mapping=replace(_MAPPING, task_id_prefix="test-")
+        )
