@@ -12,6 +12,7 @@ import {
     whose public and custom groups save one at a time. */
 export type GroupOwnerKind = "custom" | "dataset";
 
+// Callers that pass workflow filters must include them in the page cache key (#5106).
 type PageOptions = { revision: string | null; offset: number; signal?: AbortSignal; groupId?: string | null; partitionId?: string | null; sort?: readonly string[]; filters?: FacetFilters };
 
 /** How the group bar and editor read and save one kind of owner's groups. */

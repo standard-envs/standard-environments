@@ -126,18 +126,72 @@ def test_zero_replica_and_rest_return_identical_filtered_team_pages_and_ranks(
         f"{DATASET}/model-groups",
     ],
 )
+@pytest.mark.parametrize(
+    "predicates",
+    [
+        [{"model": "Astra"}],
+        [{}],
+        [{"role": [], "labels": {"rung": []}}],
+        [{"role": ["builder", str(i)]} for i in range(17)],
+    ],
+)
 def test_malformed_predicate_rejected_before_page_lookup(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    predicates: list[object],
 ) -> None:
-    """A scalar model value is malformed even if the owner has no page."""
+    """Reject malformed, empty and excessive predicates before owner lookup."""
     for module, name in (
         (custom_benchmarks, "owned_detail"),
         (datasets, "publication_exists"),
         (leaderboard_model_groups, "_owner"),
     ):
         monkeypatch.setattr(module, name, AsyncMock(side_effect=HTTPException(404)))
-    response = client.get(path, params={"seat_filters": '[{"model":"Astra"}]'})
+    response = client.get(path, params={"seat_filters": json.dumps(predicates)})
     assert response.status_code == 422
+
+
+async def test_duplicate_seat_predicates_share_the_same_lookup() -> None:
+    """Equivalent AND terms count once, even at the distinct predicate limit."""
+    from ge_api.routers.leaderboard_filters import parse_facet_filters
+
+    distinct = [{"role": ["builder", str(i)]} for i in range(15)]
+    left = {"labels": {"a": ["x", "y"], "b": ["z"]}}
+    right = {"role": [], "labels": {"b": ["z"], "a": ["y", "x", "x"], "c": []}}
+    filters = await parse_facet_filters(json.dumps([*distinct, left, right]))
+    assert filters is not None
+    assert len(filters.seat_filters) == 16
+    assert filters.seat_filters[-1].labels == {"a": ["x", "y"], "b": ["z"]}
+
+
+def test_more_label_keys_and_choices_do_not_expand_round_query_binds() -> None:
+    """Additional choices and keys travel as data within a single seat predicate."""
+    import sqlalchemy as sa
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.db.tables.stored_rounds import StoredDatasetRoundRow as table
+    from ge_api.services.leaderboard_facets import FacetFilter
+    from ge_api.services.stored_dataset_rounds import round_matches_facets
+
+    def binds(choices: list[str]) -> int:
+        """Count driver parameters after expanding lists for PostgreSQL."""
+        labels = {key: choices for key in choices}
+        filters = FacetFilter.model_validate(
+            {"seat_filters": [{"role": choices, "labels": labels}]}
+        )
+        match = round_matches_facets(table.payload, table.score, filters)
+        compiled = (
+            sa.select(table.config_digest)
+            .where(match)
+            .compile(
+                dialect=postgresql.dialect(),
+                compile_kwargs={"render_postcompile": True},
+            )
+        )
+        return len(compiled.params)
+
+    assert binds(["lead", "reviewer", "builder"]) == binds(["lead"])
 
 
 @pytest.mark.parametrize(

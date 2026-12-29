@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { filterCompetitors, type CompetitorRow, type FacetFilters } from "@/lib/leaderboard-facets";
+import { filterCompetitors, type CompetitorRow, type FacetFilters, type SeatPredicate } from "@/lib/leaderboard-facets";
 
 const seat = z.object({
   name: z.string(), role: z.string().optional(), labels: z.record(z.string(), z.string()).optional(),
@@ -50,9 +50,29 @@ export function replicaCompetitors(values: unknown[]): CompetitorRow[] | undefin
   return rows;
 }
 
-/** Keep the stored sort and tie order when selecting matching rows. */
+// 2026-12-29, #5099 review PRRT_kwDOT8sw5c7KDtew. Match the REST seat scan limit.
+const MAX_SEAT_FILTERS = 16;
+
+/** Ignore empty lists and compare OR choices independently of their order. */
+function choices(fields: Record<string, string[] | undefined>) {
+  return Object.keys(fields).sort().flatMap((key) => {
+    const values = fields[key];
+    return values?.length ? [[key, [...new Set(values)].sort()]] : [];
+  });
+}
+
+/** Keep the stored sort and tie order. Defer invalid seat filters to REST. */
 export function matchingIndices(rows: CompetitorRow[], filters: FacetFilters) {
-  return new Set(filterCompetitors(rows, filters).map((row) => Number(row.id)));
+  const distinct = new Map<string, SeatPredicate>();
+  for (const predicate of filters.seat_filters ?? []) {
+    const { labels, ...fields } = predicate;
+    const values = choices(fields), keys = choices(labels ?? {});
+    if (!values.length && !keys.length) return undefined;
+    distinct.set(JSON.stringify([values, keys]), predicate);
+    if (distinct.size > MAX_SEAT_FILTERS) return undefined;
+  }
+  const normalized = { ...filters, seat_filters: [...distinct.values()] };
+  return new Set(filterCompetitors(rows, normalized).map((row) => Number(row.id)));
 }
 
 const replicaSchema = competitorSchema.extend({

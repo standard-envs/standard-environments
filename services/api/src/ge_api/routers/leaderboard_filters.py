@@ -6,12 +6,18 @@ from typing import Annotated, Literal
 from fastapi import Depends, HTTPException, Query
 
 from ge_api.schemas import CompetitorKind
-from ge_api.services.leaderboard_facets import FacetFilter
+from ge_api.services.leaderboard_facets import MAX_SEAT_FILTERS, FacetFilter
 
 
 async def parse_facet_filters(
     seat_filters: Annotated[
-        str, Query(description="JSON array of same-seat predicates.")
+        str,
+        Query(
+            description=(
+                f"JSON array of up to {MAX_SEAT_FILTERS} distinct seat predicates. "
+                "Each needs a nonempty field or label list."
+            )
+        ),
     ] = "[]",
     competitor_kind: CompetitorKind | Literal["all"] = "all",
     step: str = "",

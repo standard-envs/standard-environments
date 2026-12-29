@@ -102,6 +102,7 @@ export function selectZeroRounds<H extends Header>(header: H, filters?: FacetFil
   const workflows = observedWorkflows(rows);
   if (!hasFacetFilters(filters)) return { ...header, workflows };
   const matches = matchingIndices(rows, filters);
+  if (!matches) return undefined;
   const completed = completedRows.flatMap((row, index) => matches.has(index) ? [{ ...row, rank: index + 1 }] : []);
   return { ...header, workflows, completedRows: completed, completeRoundCount: completed.length,
     incompleteRows: incompleteRows.filter((_, index) => matches.has(completedRows.length + index)) };

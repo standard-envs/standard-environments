@@ -7,11 +7,15 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, FiniteFloat
+from pydantic import BaseModel, ConfigDict, FiniteFloat, field_validator
 
 from ge_api.schemas import BenchmarkLeaderboardRow, CompetitorKind
 
 Row = Mapping[str, Any]
+
+# 2026-12-29, #5099 review PRRT_kwDOT8sw5c7KDtew reported 1,000 correlated EXISTS
+# from a 9 KB query. Each distinct predicate adds one seat scan before paging.
+MAX_SEAT_FILTERS = 16
 
 
 class SeatPredicate(BaseModel):
@@ -36,6 +40,32 @@ class FacetFilter(BaseModel):
     min_score: FiniteFloat | None = None
     max_score: FiniteFloat | None = None
     include_unscored: bool = False
+
+    @field_validator("seat_filters")
+    @classmethod
+    def distinct_predicates(
+        cls, predicates: list[SeatPredicate]
+    ) -> list[SeatPredicate]:
+        """Count equivalent choices once before building any per-seat lookups."""
+        unique: dict[str, SeatPredicate] = {}
+        for predicate in predicates:
+            fields = {
+                key: sorted(set(values))
+                for key in SEAT_FIELDS
+                if (values := getattr(predicate, key))
+            }
+            labels = {
+                key: sorted(set(values))
+                for key, values in sorted(predicate.labels.items())
+                if values
+            }
+            if not fields and not labels:
+                raise ValueError("Empty seat predicate")
+            normalized = SeatPredicate(labels=labels, **fields)
+            unique[normalized.model_dump_json()] = normalized
+            if len(unique) > MAX_SEAT_FILTERS:
+                raise ValueError("Too many distinct seat predicates")
+        return list(unique.values())
 
 
 SEAT_FIELDS = {

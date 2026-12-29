@@ -101,6 +101,7 @@ export function pageForRead<P extends { items: unknown[]; incomplete?: unknown[]
     const candidates = replicaCompetitors([...items, ...page.incomplete]);
     if (!candidates) return undefined;
     const matches = matchingIndices(candidates, filters);
+    if (!matches) return undefined;
     const incomplete = page.incomplete.filter((_, index) => matches.has(items.length + index));
     items = items.filter((_, index) => matches.has(index));
     filtered = { total: items.length, incomplete };

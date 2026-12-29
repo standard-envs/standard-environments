@@ -406,4 +406,14 @@ describe("team facet rounds", () => {
   it("requires REST for filtered rounds that predate competitor metadata", () => {
     expect(zeroDatasetRoundsToPage(header, { names, members, query: { ...query, filters } })).toBeUndefined();
   });
+
+  it("defers empty and excessive seat predicates to REST even on a complete replica", () => {
+    const many = Array.from({ length: 17 }, (_, i) => ({ role: ["builder", String(i)] }));
+    /** Read completed rounds without requiring an incomplete member window. */
+    const read = (seat_filters: { role?: string[] }[]) =>
+      zeroDatasetRoundsToPage(synced, { names, members: [], query: { section: "completed", filters: { seat_filters } } });
+    expect(read(many.slice(0, 16))?.total).toBe(2);
+    expect(read([{}])).toBeUndefined();
+    expect(read(many)).toBeUndefined();
+  });
 });

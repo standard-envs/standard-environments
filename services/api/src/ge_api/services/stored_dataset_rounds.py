@@ -892,6 +892,8 @@ def round_matches_facets(
     terms: list[sa.ColumnElement[bool]] = []
     if filters.min_score is not None or filters.max_score is not None:
         if filters.step:
+            # STA-1841-ENRICH owns counted step scores. Until a row has them, the
+            # selected step is unscored, even when the whole round has a score.
             score = sa.cast(payload["step_scores"][filters.step].astext, sa.Float)
         bounds = []
         if filters.min_score is not None:
@@ -912,18 +914,23 @@ def round_matches_facets(
         )
         seat = seats.c.value
         fields = [
-            seat[key].astext.in_(values)
+            seat[key].astext == sa.any_(text_array(values))
             for field, key in SEAT_FIELDS.items()
             if (values := getattr(predicate, field))
         ]
-        fields.extend(
-            sa.and_(
-                sa.func.jsonb_typeof(seat["labels"][key]) == "string",
-                seat["labels"][key].astext.in_(values),
+        if predicate.labels:
+            allowed = sa.func.jsonb_each(
+                sa.cast(sa.literal(json.dumps(predicate.labels)), JSONB)
+            ).table_valued(sa.column("key", sa.Text), sa.column("value", JSONB))
+            label = seat["labels"][allowed.c.key]
+            valid = sa.and_(
+                sa.func.jsonb_typeof(label) == "string",
+                sa.func.jsonb_exists(allowed.c.value, label.astext),
             )
-            for key, values in predicate.labels.items()
-            if values
-        )
+            # A missing label gives SQL NULL, which must fail the predicate too.
+            fields.append(
+                ~sa.exists(sa.select(1).where(valid.is_not(True)).correlate(seats))
+            )
         facets.append(sa.exists(sa.select(1).select_from(seats).where(*fields)))
     matched = sa.and_(sa.true(), *facets)
     if legacy_matches:

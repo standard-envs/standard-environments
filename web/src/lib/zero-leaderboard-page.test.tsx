@@ -11,6 +11,7 @@ import { markContent, startNavigation } from "./page-reads";
 import { fallbacks, loads, visitFresh } from "@/test/beacons";
 import { resetVisibility, showDocument } from "@/test/visibility";
 import type { LeaderboardReason } from "./zero-fallback.test-support";
+import type { SeatPredicate } from "./leaderboard-facets";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
@@ -840,6 +841,17 @@ describe("team facet pages", () => {
   const base = pageRow({ benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null }, { items, total: items.length });
   const row = { ...base, page: { ...base.page, incomplete: [], workflows: golden.workflows } };
   const query = { filters: golden.filters, offset: golden.cut.offset, limit: golden.cut.limit };
+
+  it("defers invalid predicates to REST and counts equivalent predicates once", () => {
+    const predicates = Array.from({ length: 16 }, (_, i) => ({ role: ["builder", String(i)] }));
+    /** Try the same complete replica with each filter list. */
+    const read = (seat_filters: SeatPredicate[]) =>
+      pageForRead(row, { filters: { seat_filters } });
+    expect(read([{}])).toBeUndefined();
+    expect(read([{ role: [], labels: { rung: [] } }])).toBeUndefined();
+    expect(read([...predicates, { role: ["builder"] }])).toBeUndefined();
+    expect(read([...predicates, { role: ["0", "builder", "0"], labels: { empty: [] } }])?.total).toBe(3);
+  });
 
   it("cuts the same filtered ranks and total as REST before paging", () => {
     const page = pageForRead(row, query);

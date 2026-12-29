@@ -2015,6 +2015,10 @@ requires one seat to match every nonempty list it specifies. The lists select se
 (`seat`), roles (`role`), models (`model`), effective reasoning levels (`reasoning`),
 CLIs (`harness`) and values under each `labels` key. Any value in a list matches.
 Predicates may match the same seat or different seats.
+An empty array applies no seat filter. Within a predicate, empty lists, repeated values
+and the order of choices make no difference. Equivalent predicates count once.
+REST returns 422 if a predicate has no nonempty list or the request has more than
+16 distinct predicates. Zero leaves these requests to REST.
 
 `min_score` and `max_score` are inclusive. A named `step` uses its own score in place of the
 mean, round score or score so far. Bounds drop unscored rows unless `include_unscored=true`.
