@@ -603,3 +603,34 @@ async def test_cli_import_command_dry_run_report_and_guards(
     assert rc_post_commit == 2
     assert json.loads(captured.out)["upserted"] == 1
     assert "failed to write report" in captured.err
+
+
+@pytest.mark.asyncio
+async def test_import_rolls_back_earlier_chunks_on_later_decode_error(
+    tmp_path: Path,
+) -> None:
+    """A UTF-8 decode error in a later chunk must roll back without committing."""
+    ds_id = uuid4()
+    digest = "sha256:" + "5" * 64
+    tasks = [(ds_id, f"task-{i}", f"task-{i}", uuid4(), digest) for i in range(550)]
+    lines = [
+        json.dumps(_task_payload(task_name=f"task-{i}")).encode("utf-8")
+        for i in range(550)
+    ]
+    lines.append(b'{"schema_version":1,"bad":"\xff\xfe"}')
+    jsonl = tmp_path / "bad_utf8.jsonl"
+    jsonl.write_bytes(b"\n".join(lines) + b"\n")
+    session = _mock_session(
+        publications=[(ds_id, "owner/synthetic-bench")],
+        tasks=tasks,
+    )
+
+    with pytest.raises(UnicodeDecodeError):
+        await import_public_scores(session, jsonl, apply=True)
+
+    inserts = [
+        call for call in session.execute_calls if str(call).startswith("INSERT INTO")
+    ]
+    assert len(inserts) == 1
+    assert session.commit.await_count == 0
+    assert session.rollback.await_count >= 1

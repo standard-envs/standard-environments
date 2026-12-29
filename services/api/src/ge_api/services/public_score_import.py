@@ -644,156 +644,170 @@ async def import_public_scores(
     seen_task_pks: set[tuple[Any, ...]] = set()
     seen_bench_pks: set[tuple[Any, ...]] = set()
 
-    for records, invalid in _read_chunks(path):
-        for line_no, reason in invalid:
-            report.add_diagnostic(line_no, "invalid", reason)
+    wrote_any = False
+    try:
+        for records, invalid in _read_chunks(path):
+            for line_no, reason in invalid:
+                report.add_diagnostic(line_no, "invalid", reason)
 
-        deduped: list[ParsedPublicScoreRecord] = []
-        for record in records:
-            report.counts[f"{record.kind}_records"] += 1
-            if record.input_key in seen_input_keys:
-                report.add_diagnostic(
-                    record.line,
-                    "invalid",
-                    f"duplicate {record.kind} score record in input",
-                    benchmark=record.benchmark,
-                    task_name=record.task_name,
-                    split_name=record.split_name,
-                )
-                continue
-            seen_input_keys.add(record.input_key)
-            deduped.append(record)
-
-        pub_map = await _resolve_publications(
-            session, {record.benchmark for record in deduped}
-        )
-        task_pairs: list[tuple[UUID, str]] = []
-        for record in deduped:
-            dataset_id, err = pub_map.get(record.benchmark, (None, "unknown_benchmark"))
-            if err is None and dataset_id is not None and record.kind == "task":
-                assert record.task_name is not None
-                task_pairs.append((dataset_id, record.task_name))
-        task_map = await _resolve_tasks(session, task_pairs)
-
-        task_rows: list[dict[str, Any]] = []
-        bench_rows: list[dict[str, Any]] = []
-        for record in deduped:
-            dataset_id, err = pub_map.get(record.benchmark, (None, "unknown_benchmark"))
-            if err is not None or dataset_id is None:
-                status = err or "unknown_benchmark"
-                report.add_diagnostic(
-                    record.line,
-                    status,
-                    f"benchmark {record.benchmark!r} ({status})",
-                    benchmark=record.benchmark,
-                    task_name=record.task_name,
-                    split_name=record.split_name,
-                )
-                continue
-            if record.kind == "task":
-                assert record.task_name is not None
-                candidates = task_map.get((dataset_id, record.task_name), [])
-                if not candidates:
-                    report.add_diagnostic(
-                        record.line,
-                        "unknown_task",
-                        f"task {record.task_name!r} not in {record.benchmark!r}",
-                        benchmark=record.benchmark,
-                        task_name=record.task_name,
-                    )
-                    continue
-                if len(candidates) > 1:
-                    report.add_diagnostic(
-                        record.line,
-                        "ambiguous_task",
-                        f"task {record.task_name!r} matches {len(candidates)} versions",
-                        benchmark=record.benchmark,
-                        task_name=record.task_name,
-                    )
-                    continue
-                task_id, digest = candidates[0]
-                pk = (
-                    task_id,
-                    record.benchmark,
-                    record.source_adapter,
-                    record.source_url,
-                    record.source_revision,
-                )
-                if pk in seen_task_pks:
+            deduped: list[ParsedPublicScoreRecord] = []
+            for record in records:
+                report.counts[f"{record.kind}_records"] += 1
+                if record.input_key in seen_input_keys:
                     report.add_diagnostic(
                         record.line,
                         "invalid",
-                        "duplicate resolved task score key in input",
+                        f"duplicate {record.kind} score record in input",
                         benchmark=record.benchmark,
                         task_name=record.task_name,
-                    )
-                    continue
-                seen_task_pks.add(pk)
-                task_rows.append(
-                    {
-                        "task_id": task_id,
-                        "digest": digest,
-                        "benchmark": record.benchmark,
-                        "task_name": record.task_name,
-                        "source_adapter": record.source_adapter,
-                        "source_url": record.source_url,
-                        "source_revision": record.source_revision,
-                        **record.snapshot_values(),
-                    }
-                )
-            else:
-                assert record.split_name is not None
-                pk = (
-                    dataset_id,
-                    record.split_name,
-                    record.source_adapter,
-                    record.source_url,
-                    record.source_revision,
-                )
-                if pk in seen_bench_pks:
-                    report.add_diagnostic(
-                        record.line,
-                        "invalid",
-                        "duplicate resolved benchmark score key in input",
-                        benchmark=record.benchmark,
                         split_name=record.split_name,
                     )
                     continue
-                seen_bench_pks.add(pk)
-                bench_rows.append(
-                    {
-                        "dataset_id": dataset_id,
-                        "split_name": record.split_name,
-                        "source_adapter": record.source_adapter,
-                        "source_url": record.source_url,
-                        "source_revision": record.source_revision,
-                        **record.snapshot_values(),
-                    }
+                seen_input_keys.add(record.input_key)
+                deduped.append(record)
+
+            pub_map = await _resolve_publications(
+                session, {record.benchmark for record in deduped}
+            )
+            task_pairs: list[tuple[UUID, str]] = []
+            for record in deduped:
+                dataset_id, err = pub_map.get(
+                    record.benchmark, (None, "unknown_benchmark")
                 )
+                if err is None and dataset_id is not None and record.kind == "task":
+                    assert record.task_name is not None
+                    task_pairs.append((dataset_id, record.task_name))
+            task_map = await _resolve_tasks(session, task_pairs)
 
-        task_to_write = await _filter_changed_rows(
-            session, TaskPublicScoreSnapshot, task_rows, _TASK_PK, _TASK_UPDATE_COLS
-        )
-        bench_to_write = await _filter_changed_rows(
-            session,
-            BenchmarkPublicScoreSnapshot,
-            bench_rows,
-            _BENCHMARK_PK,
-            _BENCHMARK_UPDATE_COLS,
-        )
-        total_chunk_matched = len(task_rows) + len(bench_rows)
-        changed_count = len(task_to_write) + len(bench_to_write)
-        report.counts["upserted"] += changed_count
-        report.counts["unchanged"] += total_chunk_matched - changed_count
+            task_rows: list[dict[str, Any]] = []
+            bench_rows: list[dict[str, Any]] = []
+            for record in deduped:
+                dataset_id, err = pub_map.get(
+                    record.benchmark, (None, "unknown_benchmark")
+                )
+                if err is not None or dataset_id is None:
+                    status = err or "unknown_benchmark"
+                    report.add_diagnostic(
+                        record.line,
+                        status,
+                        f"benchmark {record.benchmark!r} ({status})",
+                        benchmark=record.benchmark,
+                        task_name=record.task_name,
+                        split_name=record.split_name,
+                    )
+                    continue
+                if record.kind == "task":
+                    assert record.task_name is not None
+                    candidates = task_map.get((dataset_id, record.task_name), [])
+                    if not candidates:
+                        report.add_diagnostic(
+                            record.line,
+                            "unknown_task",
+                            f"task {record.task_name!r} not in {record.benchmark!r}",
+                            benchmark=record.benchmark,
+                            task_name=record.task_name,
+                        )
+                        continue
+                    if len(candidates) > 1:
+                        report.add_diagnostic(
+                            record.line,
+                            "ambiguous_task",
+                            f"task {record.task_name!r} matches "
+                            f"{len(candidates)} versions",
+                            benchmark=record.benchmark,
+                            task_name=record.task_name,
+                        )
+                        continue
+                    task_id, digest = candidates[0]
+                    pk = (
+                        task_id,
+                        record.benchmark,
+                        record.source_adapter,
+                        record.source_url,
+                        record.source_revision,
+                    )
+                    if pk in seen_task_pks:
+                        report.add_diagnostic(
+                            record.line,
+                            "invalid",
+                            "duplicate resolved task score key in input",
+                            benchmark=record.benchmark,
+                            task_name=record.task_name,
+                        )
+                        continue
+                    seen_task_pks.add(pk)
+                    task_rows.append(
+                        {
+                            "task_id": task_id,
+                            "digest": digest,
+                            "benchmark": record.benchmark,
+                            "task_name": record.task_name,
+                            "source_adapter": record.source_adapter,
+                            "source_url": record.source_url,
+                            "source_revision": record.source_revision,
+                            **record.snapshot_values(),
+                        }
+                    )
+                else:
+                    assert record.split_name is not None
+                    pk = (
+                        dataset_id,
+                        record.split_name,
+                        record.source_adapter,
+                        record.source_url,
+                        record.source_revision,
+                    )
+                    if pk in seen_bench_pks:
+                        report.add_diagnostic(
+                            record.line,
+                            "invalid",
+                            "duplicate resolved benchmark score key in input",
+                            benchmark=record.benchmark,
+                            split_name=record.split_name,
+                        )
+                        continue
+                    seen_bench_pks.add(pk)
+                    bench_rows.append(
+                        {
+                            "dataset_id": dataset_id,
+                            "split_name": record.split_name,
+                            "source_adapter": record.source_adapter,
+                            "source_url": record.source_url,
+                            "source_revision": record.source_revision,
+                            **record.snapshot_values(),
+                        }
+                    )
 
-        if apply and changed_count:
-            if task_to_write:
-                await session.execute(build_task_snapshot_upsert(task_to_write))
-            if bench_to_write:
-                await session.execute(build_benchmark_snapshot_upsert(bench_to_write))
-            await session.commit()
-        else:
-            await session.rollback()
+            task_to_write = await _filter_changed_rows(
+                session, TaskPublicScoreSnapshot, task_rows, _TASK_PK, _TASK_UPDATE_COLS
+            )
+            bench_to_write = await _filter_changed_rows(
+                session,
+                BenchmarkPublicScoreSnapshot,
+                bench_rows,
+                _BENCHMARK_PK,
+                _BENCHMARK_UPDATE_COLS,
+            )
+            total_chunk_matched = len(task_rows) + len(bench_rows)
+            changed_count = len(task_to_write) + len(bench_to_write)
+            report.counts["upserted"] += changed_count
+            report.counts["unchanged"] += total_chunk_matched - changed_count
+
+            if apply and changed_count:
+                if task_to_write:
+                    await session.execute(build_task_snapshot_upsert(task_to_write))
+                if bench_to_write:
+                    await session.execute(
+                        build_benchmark_snapshot_upsert(bench_to_write)
+                    )
+                wrote_any = True
+    except BaseException:
+        await session.rollback()
+        raise
+    if apply and wrote_any:
+        await session.commit()
+    else:
+        await session.rollback()
 
     report.diagnostics.sort(key=lambda item: item.line)
     return report
