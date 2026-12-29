@@ -39,6 +39,11 @@ async def test_hugging_face_initial_release_in_changelog_beats_repo_creation() -
         "https://huggingface.co/datasets/Anthropic/BioMysteryBench-preview"
     )
     assert result.published_at == datetime(2026, 4, 28, tzinfo=UTC)
+    assert result.published_at_kind == "upstream_release"
+    assert result.published_at_source == (
+        "https://huggingface.co/datasets/Anthropic/BioMysteryBench-preview/"
+        f"resolve/{'a' * 40}/CHANGELOG.md"
+    )
 
 
 async def test_hugging_face_uses_oldest_matching_initial_release_section() -> None:
@@ -84,6 +89,10 @@ async def test_hugging_face_repo_creation_is_fallback_for_pinned_revision() -> N
         )
 
     assert result.published_at == datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
+    assert result.published_at_kind == "upstream_repo_created"
+    assert result.published_at_source == (
+        "https://huggingface.co/datasets/ArtificialAnalysis/AA-Briefcase-Lite"
+    )
 
 
 async def test_hugging_face_missing_revision_uses_changelog_for_matching_repo_sha() -> (
@@ -252,6 +261,8 @@ async def test_github_repo_creation_is_used_for_a_valid_pinned_revision() -> Non
         )
 
     assert result.published_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert result.published_at_kind == "upstream_repo_created"
+    assert result.published_at_source == "https://github.com/example/dataset"
 
 
 @pytest.mark.parametrize(
@@ -306,18 +317,163 @@ async def test_date_lookup_drops_the_words_after_the_id(
     assert asked[0] == path
     assert result.upstream == upstream
     assert result.published_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert result.published_at_kind == "upstream_repo_created"
+    assert result.published_at_source == upstream
 
 
 async def test_adapter_id_reports_its_folder_and_claims_no_date() -> None:
-    """An adapter has no dataset to date, and its link is still the adapter folder."""
-    transport = httpx.MockTransport(lambda request: httpx.Response(404))
+    """An adapter without a pinned upstream makes no HTTP call and claims no date."""
+    asked: list[str] = []
 
-    async with httpx.AsyncClient(transport=transport) as client:
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record any unexpected HTTP request."""
+        asked.append(str(request.url))
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         result = await resolve_source_metadata(
             "adapter:example", "a" * 40, client=client
         )
 
+    assert asked == []
     assert result.upstream == (
         "https://github.com/harbor-framework/harbor/tree/main/adapters/example"
     )
     assert result.published_at is None
+    assert result.published_at_source is None
+    assert result.published_at_kind is None
+
+
+async def test_adapter_with_pinned_hf_upstream_resolves_date_with_provenance() -> None:
+    """An adapter naming a pinned HF dataset resolves its date, not adapter:*."""
+    asked: list[str] = []
+    sha = "9" * 40
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Serve the pinned HF dataset revision and changelog 404."""
+        asked.append(request.url.path)
+        if (
+            request.url.path
+            == f"/api/datasets/CodeConflict/cooperbench-dataset/revision/{sha}"
+        ):
+            return httpx.Response(
+                200,
+                json={"sha": sha, "createdAt": "2026-04-12T10:20:30Z"},
+            )
+        if request.url.path.endswith("/CHANGELOG.md"):
+            return httpx.Response(404)
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "adapter:cooperbench (harbor/adapters/cooperbench)",
+            f"harbor HEAD 2cbe1c06; HF dataset CodeConflict/cooperbench-dataset@{sha}",
+            client=client,
+        )
+
+    assert asked[0] == f"/api/datasets/CodeConflict/cooperbench-dataset/revision/{sha}"
+    assert all("adapter" not in path for path in asked)
+    assert result.upstream == (
+        "https://github.com/harbor-framework/harbor/tree/main/adapters/cooperbench"
+    )
+    assert result.published_at == datetime(2026, 4, 12, 10, 20, 30, tzinfo=UTC)
+    assert (
+        result.published_at_source
+        == "https://huggingface.co/datasets/CodeConflict/cooperbench-dataset"
+    )
+    assert result.published_at_kind == "upstream_repo_created"
+
+
+async def test_adapter_with_pinned_github_upstream_resolves_date_with_provenance() -> (
+    None
+):
+    """An adapter naming a GitHub repo with a 40-hex revision verifies that commit."""
+    asked: list[str] = []
+    sha = "b" * 40
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Serve the pinned GitHub commit and repository creation timestamp."""
+        asked.append(request.url.path)
+        if request.url.path == f"/repos/PatrickHua/ResearchCodeBench/commits/{sha}":
+            return httpx.Response(200, json={"sha": sha})
+        if request.url.path == "/repos/PatrickHua/ResearchCodeBench":
+            return httpx.Response(200, json={"created_at": "2026-03-10T08:00:00Z"})
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "adapter:research-code-bench "
+            "(upstream github.com/PatrickHua/ResearchCodeBench.)",
+            sha,
+            client=client,
+        )
+
+    assert asked == [
+        f"/repos/PatrickHua/ResearchCodeBench/commits/{sha}",
+        "/repos/PatrickHua/ResearchCodeBench",
+    ]
+    assert result.upstream == (
+        "https://github.com/harbor-framework/harbor/tree/main/adapters/research-code-bench"
+    )
+    assert result.published_at == datetime(2026, 3, 10, 8, 0, 0, tzinfo=UTC)
+    assert (
+        result.published_at_source == "https://github.com/PatrickHua/ResearchCodeBench"
+    )
+    assert result.published_at_kind == "upstream_repo_created"
+
+
+@pytest.mark.parametrize(
+    ("source_id", "revision"),
+    [
+        ("adapter:dacode (github.com/yiyihum/da-code)", "UNPINNED"),
+        (
+            "adapter:example (github.com/harbor-framework/harbor)",
+            "c" * 40,
+        ),
+        (
+            "adapter:example",
+            "harbor-registry/example (github.com/laude-institute/harbor-datasets)",
+        ),
+    ],
+)
+async def test_adapter_ignores_unpinned_or_harbor_repo_references(
+    source_id: str, revision: str
+) -> None:
+    """Unpinned adapters and Harbor repo refs make no HTTP requests."""
+    asked: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record any unexpected HTTP request."""
+        asked.append(str(request.url))
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(source_id, revision, client=client)
+
+    assert asked == []
+    assert result.published_at is None
+    assert result.published_at_source is None
+    assert result.published_at_kind is None
+
+
+async def test_adapter_with_mismatched_pinned_sha_claims_no_date() -> None:
+    """An adapter whose pinned upstream SHA disagrees claims no date or provenance."""
+    sha = "d" * 40
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Return a different commit SHA for the pinned GitHub repository."""
+        if request.url.path == f"/repos/org/bench/commits/{sha}":
+            return httpx.Response(200, json={"sha": "e" * 40})
+        raise AssertionError(f"unexpected request: {request.url}")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        result = await resolve_source_metadata(
+            "adapter:bench (github.com/org/bench)", sha, client=client
+        )
+
+    assert result.upstream == (
+        "https://github.com/harbor-framework/harbor/tree/main/adapters/bench"
+    )
+    assert result.published_at is None
+    assert result.published_at_source is None
+    assert result.published_at_kind is None

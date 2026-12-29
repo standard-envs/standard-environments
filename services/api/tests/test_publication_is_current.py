@@ -83,6 +83,8 @@ def _make_validated_import(name: str = "mercor/apex-agents") -> SimpleNamespace:
                 upstream="https://example.com/apex",
                 source_digest=None,
                 source_published_at=datetime(2026, 6, 18, tzinfo=UTC),
+                source_published_at_source=None,
+                source_published_at_kind=None,
                 license_expression="Apache-2.0",
                 license_source="https://example.com/LICENSE",
                 notices=[],

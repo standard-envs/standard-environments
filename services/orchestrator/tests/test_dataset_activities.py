@@ -683,6 +683,8 @@ async def test_prepare_force_add_preserves_findings_and_continues(
         "stage": "prepare",
         "started_at": updates[1]["started_at"],
         "source_published_at": published_at,
+        "source_published_at_source": None,
+        "source_published_at_kind": None,
     }
     # The findings this fixture triggers (a tampered evidence file) survive
     # into the persisted report -- force_add bypassed the gate, not the record.
@@ -978,11 +980,17 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
     monkeypatch.setattr(activities, "_update", record_update)
 
     published_at = datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
+    published_source = "https://huggingface.co/datasets/ServiceNow/BrowserGym"
 
     async def resolve_metadata(source_id: str, revision: str):
+        """Return a dated Hugging Face metadata record with provenance."""
         assert source_id == "ServiceNow/BrowserGym"
         assert revision == "a" * 40
-        return SimpleNamespace(published_at=published_at)
+        return SimpleNamespace(
+            published_at=published_at,
+            published_at_source=published_source,
+            published_at_kind="upstream_repo_created",
+        )
 
     monkeypatch.setattr(
         "ge_orchestrator.dataset_activities.resolve_source_metadata",
@@ -998,6 +1006,8 @@ async def test_prepare_preserves_a_persisted_cancel_intent(
     assert updates[-1][0] is True
     assert updates[-1][1]["status"] == "running"
     assert updates[-1][1]["source_published_at"] == published_at
+    assert updates[-1][1]["source_published_at_source"] == published_source
+    assert updates[-1][1]["source_published_at_kind"] == "upstream_repo_created"
 
 
 async def test_prepare_keeps_the_resolved_date_when_a_retry_resolves_none(
@@ -1006,11 +1016,16 @@ async def test_prepare_keeps_the_resolved_date_when_a_retry_resolves_none(
     """A retry whose lookup finds no date keeps the run's stored one."""
     definition, _ = _write_valid_catalog(tmp_path)
     resolved = datetime(2026, 6, 18, 21, 9, 53, tzinfo=UTC)
+    resolved_source = "https://github.com/example/bench"
     context = SimpleNamespace(
         source_root=tmp_path / "enterpriseops",
         source_tasks_path=PurePosixPath("tasks"),
         definition=SimpleNamespace(**definition.model_dump(mode="json")),
-        run=SimpleNamespace(source_published_at=resolved),
+        run=SimpleNamespace(
+            source_published_at=resolved,
+            source_published_at_source=resolved_source,
+            source_published_at_kind="upstream_repo_created",
+        ),
     )
     activities = DatasetActivities(
         settings=SimpleNamespace(dataset_catalog_root=tmp_path)  # type: ignore[arg-type]
@@ -1027,7 +1042,11 @@ async def test_prepare_keeps_the_resolved_date_when_a_retry_resolves_none(
 
     async def resolve_nothing(source_id: str, revision: str):
         """Resolve no date, as a failed lookup does."""
-        return SimpleNamespace(published_at=None)
+        return SimpleNamespace(
+            published_at=None,
+            published_at_source=None,
+            published_at_kind=None,
+        )
 
     monkeypatch.setattr(activities, "_context", load_context)
     monkeypatch.setattr(activities, "_update", record_update)
@@ -1039,6 +1058,8 @@ async def test_prepare_keeps_the_resolved_date_when_a_retry_resolves_none(
     await activities.prepare(_workflow_input(run_id="run", definition_id="definition"))
 
     assert updates[-1]["source_published_at"] == resolved
+    assert updates[-1]["source_published_at_source"] == resolved_source
+    assert updates[-1]["source_published_at_kind"] == "upstream_repo_created"
 
 
 async def test_curate_reuses_a_complete_envelope_with_authoritative_report(
@@ -1857,6 +1878,8 @@ def test_atomic_curation_projects_metadata_and_rejects_unvalidated_task_bytes(
             "category": "service-management",
         }
         assert kwargs["source_published_at"] == datetime(2025, 4, 1, tzinfo=UTC)
+        assert kwargs["source_published_at_source"] is None
+        assert kwargs["source_published_at_kind"] == "manual_verified"
         envelope = _curated_fixture(Path(out_root))
         envelope.entries = {
             "tasks/incident-1": (

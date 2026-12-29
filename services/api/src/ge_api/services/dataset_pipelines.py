@@ -805,6 +805,8 @@ async def resume_run(
                 "classification_total",
                 "classification_unresolved_total",
                 "source_published_at",
+                "source_published_at_source",
+                "source_published_at_kind",
                 "logical_bytes",
                 "unique_bytes",
                 "dedup_ratio",

@@ -799,6 +799,68 @@ def test_dateless_curation_omits_source_publication_date_from_manifest(
 
     document = json.loads((out / "harbor-dataset-manifest.v1.json").read_bytes())
     assert "source_published_at" not in document["provenance"]
+    assert "source_published_at_source" not in document["provenance"]
+    assert "source_published_at_kind" not in document["provenance"]
+
+
+async def test_curation_records_and_validates_date_provenance(
+    tmp_path: Path,
+) -> None:
+    """Date provenance round-trips through strict import and refuses bad fields."""
+    source = tmp_path / "source"
+    out = tmp_path / "envelope"
+    write_strict_harbor_tree(source, tasks=("alpha",), shared_payload=b"world\n")
+
+    published_at = datetime(2026, 11, 3, 20, 39, 5, tzinfo=UTC)
+    published_source = (
+        "https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0"
+    )
+    envelope = curate_dataset(
+        source,
+        out,
+        source_published_at=published_at,
+        source_published_at_source=published_source,
+        source_published_at_kind="upstream_release",
+    )
+    assert envelope.manifest.provenance.source_published_at_source == published_source
+    assert envelope.manifest.provenance.source_published_at_kind == "upstream_release"
+
+    importer = HarborDatasetImporter(
+        principal=Principal(
+            user_id="curator-test", role=Role.ADMIN, display_name="Curator Test"
+        ),
+        reader=LocalManifestReader(),
+        publisher=RejectingDatasetPublisher(),
+        limits=ImportLimits(),
+        snapshot_parent=tmp_path / "snapshots",
+    )
+    (tmp_path / "snapshots").mkdir()
+    report = await importer.import_harbor_dataset(
+        ManifestLocation(root=out), envelope.manifest_digest, dry_run=True
+    )
+    assert report.status == "dry_run_valid"
+
+    with pytest.raises(CurationRefused, match="manifest_schema_invalid"):
+        curate_dataset(
+            source,
+            tmp_path / "bad-no-date",
+            source_published_at_kind="upstream_release",
+        )
+    with pytest.raises(CurationRefused, match="manifest_schema_invalid"):
+        curate_dataset(
+            source,
+            tmp_path / "bad-no-kind",
+            source_published_at=published_at,
+            source_published_at_source=published_source,
+        )
+    with pytest.raises(CurationRefused, match="manifest_schema_invalid"):
+        curate_dataset(
+            source,
+            tmp_path / "bad-scheme",
+            source_published_at=published_at,
+            source_published_at_source="http://example.invalid/date",
+            source_published_at_kind="upstream_release",
+        )
 
 
 def test_a_stale_declared_digest_is_recorded_as_evidence_not_refused(

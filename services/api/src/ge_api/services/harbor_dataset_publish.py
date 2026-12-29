@@ -460,16 +460,38 @@ async def _resolve_source_published_at(
     session: AsyncSession,
     name: str,
     source_published_at: datetime | None,
-) -> datetime | None:
-    """Return the manifest's source date, or the earliest non-null sibling date."""
+    source_published_at_source: str | None = None,
+    source_published_at_kind: str | None = None,
+) -> tuple[datetime | None, str | None, str | None]:
+    """Return the manifest's date and provenance, or the earliest dated sibling's."""
     if source_published_at is not None:
-        return source_published_at
-    return await session.scalar(
-        sa.select(sa.func.min(CanonicalDatasetPublication.source_published_at)).where(
-            CanonicalDatasetPublication.name == name,
-            CanonicalDatasetPublication.source_published_at.is_not(None),
+        return (
+            source_published_at,
+            source_published_at_source,
+            source_published_at_kind,
         )
-    )
+    row = (
+        await session.execute(
+            sa.select(
+                CanonicalDatasetPublication.source_published_at,
+                CanonicalDatasetPublication.source_published_at_source,
+                CanonicalDatasetPublication.source_published_at_kind,
+            )
+            .where(
+                CanonicalDatasetPublication.name == name,
+                CanonicalDatasetPublication.source_published_at.is_not(None),
+            )
+            .order_by(
+                CanonicalDatasetPublication.source_published_at.asc(),
+                CanonicalDatasetPublication.source_published_at_kind.is_(None).asc(),
+                CanonicalDatasetPublication.created_at.asc(),
+            )
+            .limit(1)
+        )
+    ).one_or_none()
+    if row is None:
+        return (None, None, None)
+    return (row[0], row[1], row[2])
 
 
 async def _classify_license_diff(
@@ -497,18 +519,31 @@ async def _classify_license_diff(
     # and the row already holds a date: existing published rows store
     # time-of-day timestamps while curated manifests carry midnight UTC, so
     # rejecting date mismatches here would break re-imports of dated versions.
+    date_neutral: dict[str, object] = {}
+    if (
+        stored.provenance.source_published_at is None
+        and publication.source_published_at is not None
+    ):
+        date_neutral = {
+            "source_published_at": None,
+            "source_published_at_source": None,
+            "source_published_at_kind": None,
+        }
+    elif (
+        stored.provenance.source_published_at is not None
+        and stored.provenance.source_published_at_source is None
+        and stored.provenance.source_published_at_kind is None
+        and incoming.provenance.source_published_at
+        == stored.provenance.source_published_at
+    ):
+        date_neutral = {
+            "source_published_at_source": None,
+            "source_published_at_kind": None,
+        }
     incoming_neutral = incoming.model_copy(
         update={
             "provenance": incoming.provenance.model_copy(
-                update={
-                    **_LICENSE_FIELDS_NEUTRAL,
-                    **(
-                        {"source_published_at": None}
-                        if stored.provenance.source_published_at is None
-                        and publication.source_published_at is not None
-                        else {}
-                    ),
-                }
+                update={**_LICENSE_FIELDS_NEUTRAL, **date_neutral}
             )
         }
     )
@@ -1491,10 +1526,16 @@ class PostgresDatasetPublisher:
         session.add(dataset)
         await session.flush()
         revision = manifest.dataset.source_revision
-        source_published_at = await _resolve_source_published_at(
+        (
+            source_published_at,
+            source_published_at_source,
+            source_published_at_kind,
+        ) = await _resolve_source_published_at(
             session,
             manifest.dataset.name,
             manifest.provenance.source_published_at,
+            manifest.provenance.source_published_at_source,
+            manifest.provenance.source_published_at_kind,
         )
         session.add(
             CanonicalDatasetPublication(
@@ -1514,6 +1555,8 @@ class PostgresDatasetPublisher:
                 source_upstream=manifest.provenance.upstream,
                 source_digest=manifest.provenance.source_digest,
                 source_published_at=source_published_at,
+                source_published_at_source=source_published_at_source,
+                source_published_at_kind=source_published_at_kind,
                 license_expression=manifest.provenance.license_expression,
                 license_source=manifest.provenance.license_source,
                 notices=list(manifest.provenance.notices),
