@@ -318,10 +318,12 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     // A sort change keeps the prior page dimmed and aria-busy, as paging does; dropping it
     // would swap the table for "Loading leaderboard…" and unmount the header just clicked.
-    placeholderData: /** Retain prior scores only within the same comparison when not access-refused. */ (previous, previousQuery) => {
+    placeholderData: /** Retain prior scores for the same authorized comparison and filters. */ (previous, previousQuery) => {
       const comparisonPrefix = pageKey({ groupId: effectiveGroupId, partitionId, freshAfter });
+      const previousDimensions = previousQuery?.queryKey[ownerKey.length] as typeof dimensions | undefined;
       return !needsFullPage &&
         partialMatchKey(previousQuery?.queryKey ?? [], comparisonPrefix) &&
+        hashKey([previousDimensions?.filters]) === hashKey([filters]) &&
         !isQueryAccessRefused(previousQuery) &&
         !isQueryScopeAccessRefused(queryClient, { queryKey: pageScope })
         ? previous

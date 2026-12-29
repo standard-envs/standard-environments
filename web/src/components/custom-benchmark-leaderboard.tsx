@@ -1,5 +1,6 @@
 "use client";
 
+import type { ReactNode } from "react";
 import { accessFailure } from "@/lib/benchmark-query";
 import { effortLabel } from "@/lib/effort-label";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
@@ -122,10 +123,14 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
       {data.incomplete.length > 0 ? (
         <div>
           <h3>In progress · unranked</h3>
-          {data.incomplete.map(/** Render an incomplete configuration, its coverage and its figures so far. */ (row) => (
-            <div key={row.configuration_id} className="my-3 font-mono text-xs">
+          {data.incomplete.map(/** Render an incomplete configuration, its coverage and its figures so far. */ (row) => {
+            let competitor: ReactNode = null;
+            if (!row.team) {
+              competitor = row.competitor_kind === "unresolved" ? "Unresolved · " : <>{modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}{" · "}{effortLabel(row.configuration)} · </>;
+            }
+            return <div key={row.configuration_id} className="my-3 font-mono text-xs">
               <p className={row.unfinished ? "text-muted" : undefined}>
-                {row.team ? null : row.competitor_kind === "unresolved" ? "Unresolved · " : <>{modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}{" · "}{effortLabel(row.configuration)} · </>}
+                {competitor}
                 {row.covered_tasks}/{row.task_count} tasks
                 {row.mean_score != null ? ` · mean ${row.mean_score.toFixed(4)}` : ""}
                 {step ? ` · ${step} ${stepScore(row.step_scores, step)}` : ""}
@@ -134,8 +139,8 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
               {row.team && <TeamRosterDisclosure key={devUserId} team={row.team} />}
               {leaderboardCoveredUsageLine(row, row.usage) ? <p className={row.unfinished ? "text-muted" : undefined} title={leaderboardRoundUsageCells(row, row.usage).title}>{leaderboardCoveredUsageLine(row, row.usage)}</p> : null}
               <Evidence row={row} benchmarkId={benchmarkId} offset={offset} sort={sort} filters={filters} />
-            </div>
-          ))}
+            </div>;
+          })}
         </div>
       ) : null}
       {/* Only the current revision is completed: a new run joins it, never a historical one. */}

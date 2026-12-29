@@ -1332,3 +1332,27 @@ it("keeps a shared predicate's alternative roles and label values when applying 
     expect(JSON.parse(query.get("seat_filters")!)).toEqual([predicate]);
   });
 });
+
+it("hides a previous filter's rows while applying or narrowing a workflow filter", async () => {
+  const workflows = { ...TEAM_WORKFLOWS, modes: ["single", "team", "mixed"], counts: { single: 1, team: 1 } };
+  const unfiltered = page({ workflows, items: [row(), teamRow("Astra builders", 8)] });
+  const chosen = Promise.withResolvers<object>(), narrowed = Promise.withResolvers<object>();
+  const requests = mount((url) => {
+    if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
+    const params = new URL(url, "http://localhost").searchParams;
+    if (params.has("min_score")) return narrowed.promise;
+    if (params.get("competitor_kind") === "team") return chosen.promise;
+    return unfiltered;
+  });
+  await screen.findByText("0.1400");
+  fireEvent.click(screen.getByRole("button", { name: "Teams (1)" }));
+  await waitFor(() => expect(lastPageRead(requests)).toContain("competitor_kind=team"));
+  expect(screen.queryByText("0.1400")).not.toBeInTheDocument();
+  await act(async () => chosen.resolve(page({ workflows, items: [teamRow("Astra builders", 8)] })));
+  expect(await screen.findByText("Astra builders")).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Minimum score"), { target: { value: "0.5" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await waitFor(() => expect(lastPageRead(requests)).toContain("min_score=0.5"));
+  expect(screen.queryByText("Astra builders")).not.toBeInTheDocument();
+  await act(async () => narrowed.resolve(page({ workflows, items: [], total: 0 })));
+});

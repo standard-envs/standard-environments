@@ -536,9 +536,12 @@ operates on the loaded rows and keeps their original ranks. If the rest of the b
 identify the count as the current page's. Saved Standard and Model groups remain selectable.
 
 The workflow query parameters travel across benchmark tabs. Changing a filter starts the scores at
-the first page. Active filters can be cleared on a comparison with no workflow controls. The filter
-editor preserves each allowed value in a shared seat predicate. Changing viewers or losing access
-to a leaderboard clears the workflow selection. A new Zero withdrawal clears it when no replacement page
+the first page. A Standard comparison's REST placeholder retains scores while paging or sorting
+within the same filter set and authorization scope. Active filters can be cleared on a comparison with
+no workflow controls. The filter editor preserves each allowed value in a shared seat predicate.
+Changing viewers or losing access to a leaderboard clears the workflow selection. A custom benchmark
+detail refusal (401, 403 or 404) clears it even before the Leaderboard mounts and keeps the selected
+tab and comparison in the address. A new Zero withdrawal clears it when no replacement page
 is visible. A later filter change can read REST under the same withdrawal boundary.
 Dataset Standard combines declared modes from the groups read with observed modes
 from a Zero snapshot, so an empty declared team bench still shows workflow controls. See

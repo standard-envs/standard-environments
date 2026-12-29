@@ -173,3 +173,10 @@
   status: pass
   method: "Reread the changed workflow scope sections against TeamFacetBar and FilterForm, useClearWorkflowScope, and its Standard custom, Standard dataset and Model groups callers; did not reread unrelated consoles or Zero queries."
   details: "Shared predicate alternatives, clearing filters on single-agent comparisons, and consuming a withdrawal boundary once."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T12:54:05.884981Z"
+  kind: reread
+  status: pass
+  method: "Read lines 538\u2013545 against leaderboard-group-bar.tsx:294\u2013330, custom-benchmark-detail.tsx:167\u2013169 and 452\u2013454, benchmark-query.ts:4\u20135, and workflow-scope-url.ts:62\u201375 and 86\u201396. Unrelated sections were outside the reread."
+  details: "Standard comparison placeholders require the same workflow filters. A refused custom benchmark detail clears the workflow parameters while keeping the tab and comparison."

@@ -64,6 +64,7 @@ import { accessFailure } from "@/lib/benchmark-query";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
 import { useIdentity } from "@/lib/identity";
 import { canForkTask } from "@/lib/task-forks";
+import { useClearWorkflowScope } from "@/lib/workflow-scope-url";
 import { afterCurrentQueryReads, liveSubject, oneAtATime, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { useMarkContent, ViewShown } from "@/lib/page-reads";
 import { CUSTOM_BENCHMARK_VIEWS } from "@/lib/benchmark-views";
@@ -172,6 +173,7 @@ function CustomBenchmarkDetailView({
   );
   // Ordinary reads and transient failures retain drafts; a confirmed refusal clears them.
   const refused = accessFailure(benchmark.error);
+  useClearWorkflowScope(identity.userId, refused);
   const data = refused ? undefined : benchmark.data;
   // Run counts move only when a run group over this benchmark settles; members are reread then, never on a timer, since
   // a reread walks every member page. Groups wait for the header, which their summaries would hold back, and on Tasks for rows.

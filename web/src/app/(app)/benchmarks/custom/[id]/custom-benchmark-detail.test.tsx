@@ -3390,3 +3390,15 @@ it("opens the export drawer with the selected tasks", async (context) => {
   expect(screen.getByRole("combobox", { name: "Tasks" })).toHaveDisplayValue("Selected (1)");
   expect(screen.getByRole("option", { name: "Current page (2)" })).toBeInTheDocument();
 });
+
+it.each([401, 403, 404, 503])("handles workflow URL filters on a benchmark detail error %i before the leaderboard mounts", async (status) => {
+  serve([member(1)]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockRejectedValue(new customBenchmarksApi.CustomBenchmarkRequestError("Detail unavailable", status));
+  const params = `view=leaderboard&leaderboard_group=${BENCHMARK_ID}`;
+  window.history.replaceState(null, "", `/benchmarks/custom/${BENCHMARK_ID}?${params}&kind=team&group_by=role`);
+  renderDetail("leaderboard");
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("Detail unavailable");
+  const expected = status === 503 ? `${params}&kind=team&group_by=role` : params;
+  expect(window.location.search).toBe(`?${expected}`);
+});

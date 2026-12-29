@@ -70,6 +70,10 @@ function FilterForm({ filters, rows, workflows, team, apply }: {
   const choices = { seat: unique(rows.flatMap((row) => row.team?.seats.map((seat) => seat.name) ?? [])),
     role: unique(workflows?.roles ?? [], observed.roles), model: observed.models, reasoning: observed.reasoning, harness: observed.harnesses };
 
+  let seatButtonLabel = "Remove last seat filter";
+  if (count === 1) seatButtonLabel = "Add second seat filter";
+  else if (count === 2) seatButtonLabel = "Remove second seat filter";
+
   /** Commit the draft after validating that the two score bounds are ordered. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -94,7 +98,7 @@ function FilterForm({ filters, rows, workflows, team, apply }: {
         choices={Object.hasOwn(observed.labels, key) ? observed.labels[key] : []} values={held[index]?.labels?.[key]} />)}
     </fieldset>)}
     <div className="flex flex-wrap items-end gap-2">
-      {team && <Button size="sm" type="button" onClick={() => setCount(count === 1 ? 2 : count - 1)}>{count === 1 ? "Add second seat filter" : count === 2 ? "Remove second seat filter" : "Remove last seat filter"}</Button>}
+      {team && <Button size="sm" type="button" onClick={() => setCount(count === 1 ? 2 : count - 1)}>{seatButtonLabel}</Button>}
       <label className="grid gap-1">Minimum score<input className="input w-28" type="number" step="any" name="min_score" defaultValue={filters?.min_score} /></label>
       <label className="grid gap-1">Maximum score<input className="input w-28" type="number" step="any" name="max_score" defaultValue={filters?.max_score} /></label>
       <label className="flex items-center gap-2 py-1"><input type="checkbox" name="include_unscored" defaultChecked={filters?.include_unscored} />Include unscored</label>
@@ -119,7 +123,8 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
     <span className="text-muted">Filters active</span>{clear}
   </section> : null;
   const fields = team ? [...GROUP_FIELDS, ...(workflows?.label_keys ?? []).map((key) => [`label:${key}`, `Label: ${key}`])] : GROUP_FIELDS.slice(-1);
-  const kinds = KINDS.filter(([kind]) => kind === "all" || (kind === "unresolved" ? unresolved > 0 : kind === "single" ? mixed : team));
+  const kinds = KINDS.filter(/** Offer each competitor kind when the benchmark supports it. */ ([kind]) =>
+    kind === "all" || (kind === "unresolved" && unresolved > 0) || (kind === "single" && mixed) || (kind === "team" && team));
 
   return <section aria-label="Workflow leaderboard" className="space-y-3 rounded border border-border-soft bg-panel p-3 text-sm">
     <div className="flex flex-wrap items-center gap-2">

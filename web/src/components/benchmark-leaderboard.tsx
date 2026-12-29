@@ -19,7 +19,7 @@ import { configurationModelLabel, displayModelName } from "@/lib/self-hosted";
 import { leaderboardRetainedCostLabel } from "@/lib/retained-metrics";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -229,6 +229,14 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                 const runtimeCoverage = `${row.runtimeCoveredTasks}/${row.taskCount}`;
                 const extraAttempts = row.attemptCount - row.taskCount;
                 const options = optionsText(row.configuration.agentOptions);
+                let competitor: ReactNode;
+                if (row.team) competitor = <TeamRosterDisclosure team={row.team} />;
+                else if (row.competitorKind === "unresolved") competitor = "Unresolved";
+                else competitor = <>
+                  {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
+                  {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
+                  {frozenSuffix(row.configuration)}
+                </>;
                 // With no analysis yet, the cell stays empty when Analyze is offered below and shows a dash otherwise.
                 const noAnalysis = canAnalyze && row.roundId ? null : "—";
                 return (
@@ -236,11 +244,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                     {showRank && <td className="px-2 py-2">{row.rank ?? (filters ? "—" : index + 1)}</td>}
                     {!hidden.has("Mean score") && <td className="px-2 py-2 text-ok">{row.score.toFixed(3)}</td>}
                     {!hidden.has("Model") && <td className="px-2 py-2">
-                      {row.team ? <TeamRosterDisclosure team={row.team} /> : row.competitorKind === "unresolved" ? "Unresolved" : <>
-                        {configurationModelLabel(row.configuration.modelProvider, row.configuration.modelName)}
-                        {row.configuration.modelQuantization ? ` · ${row.configuration.modelQuantization}` : ""}
-                        {frozenSuffix(row.configuration)}
-                      </>}
+                      {competitor}
                     </td>}
                     {!hidden.has("Harness") && <td className="px-2 py-2">{row.team ? "—" : `${row.configuration.harness} ${row.configuration.harnessVersion}`}</td>}
                     {!hidden.has("Reasoning") && <td className="px-2 py-2">{row.team ? "—" : effortLabel(row.configuration)}</td>}
