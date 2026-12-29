@@ -72,3 +72,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because db/tables/__init__.py gains one export or main.py passes build_owed to CatalogSearchHolder. Searched each for catalog search, search index, receive_changed, on_reconnect and resync; no hit says when the catalog index is built. None was read in full."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:50:57.647195Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence in each that names the trigger test against test_every_column_the_index_reads_notifies, after watching it fail with a trigger narrowed and with one removed. The rest was not re-read since the first stamp."
+  details: "The test's new name, and in the ADR what it does not check."
+- note: "okf/adrs/adr-0118-catalog-index-builds-only-when-owed.md"
+  by: "claude/sta-1573-catalog-skip"
+  at: "2026-12-29T06:50:57.647195Z"
+  kind: reread
+  status: pass
+  method: "Re-read the sentence in each that names the trigger test against test_every_column_the_index_reads_notifies, after watching it fail with a trigger narrowed and with one removed. The rest was not re-read since the first stamp."
+  details: "The test's new name, and in the ADR what it does not check."
