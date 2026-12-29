@@ -16,6 +16,12 @@ import { formatViewerTime } from "@/lib/utils";
 import * as identityStore from "@/lib/identity-store";
 import { DATASET_ID, GROUP_ID, groupWire, pageOf, renderTable } from "./run-groups.test-support";
 import { RunGroupsTable } from "./run-groups-table";
+import { CREDIT_REFUSAL, expectUsageLink } from "@/components/credit-refusal.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 /** The admin has set up in-app analysis and lets everyone launch it. */
 function analysisLaunchable() {
@@ -1328,9 +1334,9 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
                 failure_reason: "gateway_transport",
                 operator_retry_reason: null,
                 next_attempt_at: null,
-                automatic_retry_decision: "scheduled",
+                automatic_retry_decision: "replacement_refused",
                 automatic_retry_state: "evaluated",
-                automatic_retry_error: "provider unavailable",
+                automatic_retry_error: CREDIT_REFUSAL,
                 automatic_retry_evaluated_at: "2026-09-01T15:00:00Z",
                 is_current: false,
               },
@@ -1386,11 +1392,9 @@ it("shows retained execution lineage with run links and retry scheduling evidenc
     "/tasks/138920ac-ccea-4887-b7f7-d8e53cd0d2f3",
   );
   expect(
-    screen.getByText("automatic retry decision: scheduled"),
+    screen.getByText("automatic retry decision: replacement_refused"),
   ).toBeInTheDocument();
-  expect(
-    screen.getByText("automatic retry error: provider unavailable"),
-  ).toBeInTheDocument();
+  expectUsageLink(screen.getByText(/^automatic retry error:/));
   expect(
     screen
       .getByText("automatic retry evaluated")

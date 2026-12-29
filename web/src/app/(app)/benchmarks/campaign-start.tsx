@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { BenchmarkSectionSwitch, type BenchmarkSection } from "@/components/benchmark-sections";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { RunNowToggle } from "@/components/campaign-board/run-now-toggle";
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Button } from "@/components/ui/button";
 import { type CampaignRangeError } from "@/data/campaigns-client";
 import { useStartCampaign } from "@/data/campaigns-hooks";
@@ -164,7 +165,7 @@ export function CampaignStart({
       </fieldset>
       {stopped ? (
         <p role="alert" className="mt-4 font-mono text-[11.5px] text-err">
-          {stopped.message}{" "}
+          <CreditRefusalText text={stopped.message} />{" "}
           <Link href={`/campaigns/${stopped.campaignId}`} className="text-accent hover:underline">Open the campaign</Link>
         </p>
       ) : benchmark ? (

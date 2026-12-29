@@ -117,3 +117,10 @@
   status: unknown
   method: "Dependency-only: searched okf/architectures/trace-data.md via rg for 402/Settings -> Usage/prepaid/refusalOf/pressFailure/trace-drop-zone/workflow-run-actions and read lines 885-900 and 1480-1495; full note not re-read."
   details: "Dependency-only: PR aligns workflow-refinement.refusalOf with line 892 (preserving HTTP 402 sentences) and wraps trace-drop-zone and workflow-run-actions refusal alerts in CreditRefusalText; documented server admission rules are unchanged."
+- note: "okf/adrs/adr-0050-retire-draft-app-catalog-selector.md"
+  by: "claude/sta-1856-s3-refusal-links"
+  at: "2026-12-29T07:31:25.457230Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read the whole ADR text against this PR's diff of web/src/app/(app)/tasks/drafts/[id]/workbench.tsx; the ADR's own claims about the catalog, the API routes and the tables were not checked against code."
+  details: "The draft workbench links Settings -> Usage in a refused save, and shows a refused run's reason in an alert it did not have before. The retired app selector, app_slugs and the kept tables are untouched."

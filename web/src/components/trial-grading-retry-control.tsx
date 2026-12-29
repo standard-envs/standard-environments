@@ -323,7 +323,7 @@ export function TrialGradingRetryControl({
           ) : null}
           {latestError ? (
             <span role="alert" className="text-err">
-              {latestError.message}
+              <CreditRefusalText text={latestError.message} />
             </span>
           ) : null}
         </>

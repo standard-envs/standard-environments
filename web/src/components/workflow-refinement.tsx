@@ -3,6 +3,7 @@
 import { useQuery, useQueryClient, type UseQueryOptions } from "@tanstack/react-query";
 import { useEffect, useEffectEvent, useMemo, type ReactNode } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { fetchAnalysisLaunchOptions, pluginLaunchOptionsKey } from "@/data/analyses-client";
 import {
@@ -39,7 +40,7 @@ export function refusalOf(error: unknown): string {
 export function Failure({ text, onRetry }: { text: string; onRetry?: () => void }) {
   return (
     <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
-      {text}
+      <span><CreditRefusalText text={text} /></span>
       {onRetry ? (
         <button type="button" className="button-secondary" onClick={onRetry}>
           Retry
@@ -344,7 +345,7 @@ export function WorkflowRefinementLine({ refinement }: { refinement: WorkflowRef
           {counted(workflow.review.length, "plan")} waiting for review: {workflow.review.map(({ kind, lane }) => lane ?? kind).join(", ")}
         </p>
       ) : null}
-      {workflow?.problem ? <p className="text-[11.5px] text-err">{workflow.problem}</p> : null}
+      {workflow?.problem ? <p className="text-[11.5px] text-err"><CreditRefusalText text={workflow.problem} /></p> : null}
       {refinement.stale ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
           {STALE}

@@ -34,7 +34,7 @@ export function ReasonLine({ reason, owned }: { reason: Reason; owned: boolean }
   const repository = owned && reason.code !== undefined && REPOSITORY_FAILURES.has(reason.code);
   return (
     <p className="text-[12.5px] text-err">
-      {reason.summary}
+      <CreditRefusalText text={reason.summary} />
       {reason.code === "sign_in" ? (
         <>
           {" "}

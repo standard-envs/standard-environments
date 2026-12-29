@@ -11,6 +11,12 @@ import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/li
 import { keepDraft, restoreDraft, untouched } from "./refine-draft";
 import RefinePage from "./page";
 import { RefineFormView } from "./refine-form";
+import { CREDIT_REFUSAL, expectUsageAlert } from "@/components/credit-refusal.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -442,4 +448,12 @@ it("disables Start over while a start is pending and after it succeeds", async (
   await userEvent.click(screen.getByRole("button", { name: "Start" }));
   await waitFor(() => expect(push).toHaveBeenCalledWith(`/tasks/workflows/${WF}`));
   expect(screen.getByRole("button", { name: "Start over" })).toBeDisabled();
+});
+
+it("links a start refused for spent credit to the balance", async () => {
+  renderForm([{ status: 402, body: { detail: CREDIT_REFUSAL } }]);
+  await pickLane("mac");
+  type("What went wrong", "Reviews come too late");
+  await userEvent.click(screen.getByRole("button", { name: "Start" }));
+  await expectUsageAlert();
 });

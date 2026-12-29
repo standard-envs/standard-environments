@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { MachineCost } from "@/components/machine-cost";
 import { WorkflowCrumbs } from "@/components/workflow-crumbs";
 import { Failure, refusalOf, SwitchedOn } from "@/components/workflow-refinement";
@@ -226,7 +227,7 @@ function Form({ userId, workflowId, draftWorkflowId, refinement }: {
         </label>
       ))}
       <MachineCost id="refine-cost" what="Starting a refinement" />
-      {start.isError ? <p role="alert" className="text-[12px] text-err">{failureOf(start.error)}</p> : null}
+      {start.isError ? <p role="alert" className="text-[12px] text-err"><CreditRefusalText text={failureOf(start.error)} /></p> : null}
       <div className="flex flex-wrap items-center gap-3">
         <button type="submit" className="button-primary" disabled={!ready || starting} aria-describedby="refine-cost">
           {starting ? "Starting…" : "Start"}

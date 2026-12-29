@@ -1285,7 +1285,7 @@ function GroupRow({
                           {execution.automaticRetryError === null ? null : (
                             <span className="text-err">
                               automatic retry error:{" "}
-                              {execution.automaticRetryError}
+                              <CreditRefusalText text={execution.automaticRetryError} />
                             </span>
                           )}
                         </div>

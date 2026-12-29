@@ -10,6 +10,12 @@ import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects }
 import { appears, outsideAct } from "@/test/events";
 
 import { TrialGradingRetryControl } from "./trial-grading-retry-control";
+import { CREDIT_REFUSAL, expectUsageAlert } from "@/components/credit-refusal.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
@@ -1008,4 +1014,19 @@ it("offers a one-task rerun when the agent left no output", async () => {
   expect(
     screen.queryByRole("button", { name: "Use latest version" }),
   ).toBeNull();
+});
+
+it("links a one-task rerun refused for spent credit to the balance", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init?: RequestInit) =>
+    init?.method === "POST"
+      ? Response.json({ detail: CREDIT_REFUSAL }, { status: 402 })
+      : Response.json({
+          ...TRIAL_DETAIL,
+          grading_retryable: false,
+          grading_retry_reason: "agent execution did not complete",
+          latest_version_rerun: { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
+        })));
+  mount();
+  await userEvent.click(await screen.findByRole("button", { name: "Use latest version" }));
+  await expectUsageAlert();
 });

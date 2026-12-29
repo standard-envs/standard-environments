@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { isOver, isWorking, type Reason, type RefinementRound, type RefinementStage } from "@/data/refinement-client";
 import { formatRelative } from "@/lib/utils";
@@ -95,7 +96,7 @@ export function WorkflowRound({ round, linked, withStatus = false, children }: {
         {round.retryOf ? <span className="font-mono">tried again after a failed round</span> : null}
       </p>
       <RoundSteps stages={round.stages} />
-      {round.failure ? <p className="text-[11.5px] text-err">{reasonText(round.failure, linked)}</p> : null}
+      {round.failure ? <p className="text-[11.5px] text-err"><CreditRefusalText text={reasonText(round.failure, linked)} /></p> : null}
       {children}
     </div>
   );

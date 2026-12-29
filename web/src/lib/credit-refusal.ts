@@ -1,4 +1,4 @@
-import { SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
+import { SETTINGS_SECTIONS, settingsSectionHref } from "@/app/(app)/settings/settings-sections";
 
 const PREPAID_CREDIT_EXHAUSTED = /\bno prepaid credit left\b/i;
 const SETTINGS_USAGE_PHRASE = /Settings\s*(?:→|->|>)\s*Usage/g;
@@ -17,9 +17,7 @@ export function isUsageSettingsInstalled(): boolean {
 /** Build the Settings Usage balance href, scoping to an explicit payer org when known. */
 export function creditRefusalHref(organizationId?: string | null): string {
   const org = organizationId?.trim();
-  return org
-    ? `/settings?section=usage&org=${encodeURIComponent(org)}#balance`
-    : "/settings?section=usage#balance";
+  return `${settingsSectionHref("usage")}${org ? `&org=${encodeURIComponent(org)}` : ""}#balance`;
 }
 
 /** True only for prepaid credit-exhaustion refusals, excluding ceilings, prices, or credentials. */

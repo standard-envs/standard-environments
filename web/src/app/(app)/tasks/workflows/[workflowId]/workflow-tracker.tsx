@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { counted } from "@/components/workflow-refinement";
 import { reasonText, RoundChip } from "@/components/workflow-round";
 import {
@@ -106,7 +107,7 @@ function RoundRowContent({
           ) : null}
         </span>
       </div>
-      {round.failure ? <p className="text-[11px] text-err">{reasonText(round.failure, linked)}</p> : null}
+      {round.failure ? <p className="text-[11px] text-err"><CreditRefusalText text={reasonText(round.failure, linked)} /></p> : null}
       {round.kind === "master" ? (
         <MasterRowExtras workflowId={workflowId} userId={userId} owned={owned} round={round} named={named} hasReplan={hasReplan} />
       ) : null}

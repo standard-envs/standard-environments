@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { ForkToEditButton } from "@/components/fork-to-edit";
 import { HarborChecks } from "@/components/harbor-checks";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
@@ -401,12 +402,17 @@ function DraftRunControls({
       ) : null}
       {save.error ? (
         <p role="alert" className="mx-3 mt-2 text-xs text-err">
-          Save failed: {save.error.message}
+          Save failed: <CreditRefusalText text={save.error.message} />
         </p>
       ) : null}
       {submit.error ? (
         <p role="alert" className="mx-3 mt-2 text-xs text-err">
           Submission failed: {submit.error.message}
+        </p>
+      ) : null}
+      {run.error && run.error.message !== run.unavailableReason ? (
+        <p role="alert" className="mx-3 mt-2 text-xs text-err">
+          <CreditRefusalText text={run.error.message} />
         </p>
       ) : null}
       {run.job ? <JobLogs jobId={run.job.id} terminal={!active} /> : null}

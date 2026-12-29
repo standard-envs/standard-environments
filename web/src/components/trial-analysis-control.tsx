@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { Button } from "@/components/ui/button";
+import { isCreditRefusal } from "@/lib/credit-refusal";
 import { isPlainLeftClick, saveBlob } from "@/lib/download";
 import { displayModelName } from "@/lib/self-hosted";
 import { Markdown } from "@/components/ui/markdown";
@@ -17,6 +18,7 @@ import {
   fetchTrialAnalysisHistory,
   fetchTrialAnalysisAttempt,
   fetchTrialAnalysisReport,
+  TrialAnalysisRefusedError,
   trialAnalysisReportUrl,
   type TrialAnalysis,
 } from "@/data/trial-stream";
@@ -172,6 +174,9 @@ export function TrialAnalysisControl({
     launch.mutate();
   }
 
+  // Another credential cannot pay for a spent balance, so that refusal offers only its own link.
+  const creditSpent = launch.error instanceof TrialAnalysisRefusedError &&
+    launch.error.status === 402 && isCreditRefusal(launch.error.message);
   const panel = open ? (
     <section
       ref={panelRef}
@@ -208,7 +213,7 @@ export function TrialAnalysisControl({
             </label>
           ) : null}
           {readiness.data?.blockedCode === "model_unknown" ? <label>Model<input className="input" value={analysisModel} onChange={(event) => setAnalysisModel(event.target.value)} /></label> : null}
-        <Link href="/settings">Manage credentials</Link>
+          {creditSpent ? null : <Link href="/settings">Manage credentials</Link>}
           <Button onClick={analyze} disabled={launch.isPending}>
             Retry analysis
           </Button>

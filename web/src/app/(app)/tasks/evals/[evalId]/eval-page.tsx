@@ -222,7 +222,7 @@ function Detail({ userId, data }: { userId: string; data: EvalDetail }) {
         </p>
       ) : null}
       {record.cancelAsked && isGoing(record) ? <p className="text-[12.5px] text-muted">Stopping the job and its containers.</p> : null}
-      {record.failure !== null ? <p className="break-words text-[12.5px] text-err">{record.failure}</p> : null}
+      {record.failure !== null ? <p className="break-words text-[12.5px] text-err"><CreditRefusalText text={record.failure} /></p> : null}
       {/* Review note: this sentence and the mapped eval's are states from the approved state table (the ticket asks the
           page to say why a team eval was held), not notes about figures (UI rule 2). */}
       {record.status === "held" && record.type === "mac" ? (

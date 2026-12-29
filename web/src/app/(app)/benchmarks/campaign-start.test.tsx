@@ -13,6 +13,12 @@ import * as identityStore from "@/lib/identity-store";
 
 import { CampaignStart } from "./campaign-start";
 import BenchmarksPage from "./page";
+import { CREDIT_REFUSAL, expectUsageAlert } from "@/components/credit-refusal.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 const push = vi.hoisted(() => vi.fn());
 const communityReplica = vi.hoisted(/** Control the Community replica answer. */ () => ({ rows: undefined as unknown }));
@@ -203,6 +209,15 @@ describe("CampaignStart", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
 
     await waitFor(() => expect(push).toHaveBeenCalledWith("/campaigns/c2?duplicate=reasoning_effort"));
+  });
+
+  it("links a start stopped by spent credit to the balance", async () => {
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(
+      new campaignsApi.CampaignRangeError(`500 tasks claimed, then: ${CREDIT_REFUSAL}`, "c3", 500),
+    );
+    renderStart();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start campaign" }));
+    await expectUsageAlert();
   });
 
   it("says how far a start got and why it stopped, and links its board", async () => {

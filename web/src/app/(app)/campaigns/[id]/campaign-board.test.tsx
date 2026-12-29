@@ -16,6 +16,12 @@ import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 
 import { CampaignBoard } from "./campaign-board";
+import { CREDIT_REFUSAL, expectUsageAlert } from "@/components/credit-refusal.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 const JOB = "55555555-5555-4555-8555-555555555555";
 
@@ -1300,6 +1306,15 @@ describe("joining", () => {
     expect(rerun).toHaveBeenCalledTimes(1);
     expect(rerun.mock.calls[0]?.[0]).toBe("g1");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("links a latest-version rerun refused for spent credit to the balance", async () => {
+    vi.spyOn(runGroupsApi, "fetchRunGroupRetryState").mockResolvedValue(retryState(["t1"]));
+    vi.spyOn(runGroupsApi, "rerunRunGroup").mockRejectedValue(new Error(CREDIT_REFUSAL));
+    synced({ g1: ["t1"] });
+    renderBoard(community(["g1"]), [tile(0), OPEN_TILE]);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Use latest version" }));
+    await expectUsageAlert();
   });
 
   it("still reruns the next group when one group's rerun is refused, and shows that refusal", async () => {

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useId, useState } from "react";
 
+import { CreditRefusalText } from "@/components/credit-refusal-text";
 import { REFINEMENTS_PLAN_SOURCE, workflowRoundHref } from "@/app/(app)/tasks/workflows/workflow-addresses";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { fetchRefinementCards, refinementCardsKey, type RefinementCard } from "@/data/refinement-cards-client";
@@ -176,7 +177,7 @@ function SavedRefinement({ card, folder, owned }: { card: RefinementCard; folder
           <span className="font-medium text-muted">Goal:</span> {card.goal}
         </p>
       )}
-      {card.selected.failure && <p className="break-words text-[11.5px] text-err">{card.selected.failure}</p>}
+      {card.selected.failure && <p className="break-words text-[11.5px] text-err"><CreditRefusalText text={card.selected.failure} /></p>}
       <PlanList card={card} />
     </article>
   );

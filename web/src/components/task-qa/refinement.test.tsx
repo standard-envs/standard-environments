@@ -9,6 +9,12 @@ import { fetchCustomBenchmark, fetchCustomBenchmarks, fetchCustomBenchmarkMember
 import { EVAL_TASK_PAGE_SIZE, MAX_EVAL_TASKS } from "./eval-task-limits";
 import { Refinement } from "./refinement";
 import { mount, preparedRevision, RefinementComposer, row } from "./refinement-test-helpers";
+import { CREDIT_REFUSAL, expectUsageAlert } from "@/components/credit-refusal.test-support";
+
+// A build with the Usage section, as the hosted one has.
+vi.mock("@/app/(app)/settings/settings-extensions", () => ({
+  EXTRA_SETTINGS_SECTIONS: [{ id: "usage", label: "Usage", audience: "all" }],
+}));
 
 vi.mock("@/data/task-qa-client", () => ({ qaRequest: vi.fn() }));
 // The panel reads the viewer's own list: every card for an admin, those open to everyone otherwise.
@@ -875,4 +881,17 @@ it("clears an ineligible revision parent after targets change while retaining th
       parent_id: null, editable_paths: ["review-security/SKILL.md"],
     }),
   ));
+});
+
+it("links a refinement launch refused for spent credit to the balance", async () => {
+  vi.mocked(qaRequest).mockImplementation(async (path) => {
+    if (path.endsWith("/launch")) throw new Error(CREDIT_REFUSAL);
+    if (path.includes("/refinements?")) return [preparedRevision({ objective: "Check the evidence", plugin: "run-analysis", editable_paths: [] })];
+    return [];
+  });
+  const user = userEvent.setup();
+  mount();
+  await user.click(screen.getByText("Refine a skill"));
+  await user.click(await screen.findByRole("button", { name: "Launch refinement" }));
+  await expectUsageAlert();
 });
