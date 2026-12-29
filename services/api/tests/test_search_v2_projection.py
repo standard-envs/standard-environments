@@ -1,0 +1,529 @@
+"""Unit tests for Search v2 field projection, normalization, and snapshot loaders."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy.dialects import postgresql
+
+from ge_api.services import search_v2_projection as projection
+from ge_api.services.search_v2_projection import (
+    SEARCH_V2_FIELD_REGISTRY,
+    AppFacetEntry,
+    AppSlugSource,
+    BenchmarkMembershipEdge,
+    FieldProvenance,
+    FieldRole,
+    SearchFieldRegistry,
+    SearchFieldSpec,
+    SearchSurface,
+    VisibilityScope,
+    current_benchmark_snapshot_query,
+    current_membership_snapshot_query,
+    extract_benchmark_basename,
+    extract_named_mcps,
+    load_search_v2_snapshot,
+    matches_embedded_term,
+    normalize_search_text,
+    parse_assigned_taxonomy,
+    parse_search_query,
+    project_benchmark_doc,
+    project_membership_edge,
+    project_task_doc,
+    resolve_task_taxonomy,
+    task_snapshot_query,
+    tokenize_search_text,
+)
+from ge_api.services.task_run_times import RunTimes
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.task_taxonomy import TaxonomyAxis
+
+
+def _compile_pg(stmt: object) -> str:
+    """Compile a SQLAlchemy statement with PostgreSQL dialect for inspection."""
+    return str(
+        stmt.compile(  # type: ignore[attr-defined]
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    )
+
+
+def _task_row(**overrides: object) -> SimpleNamespace:
+    """Build a synthetic task row matching the columns read by projection."""
+    defaults: dict[str, object] = {
+        "task_id": uuid4(),
+        "digest": "sha256:" + "a" * 64,
+        "org": "acme",
+        "name": "slack-triage-task",
+        "title": "Triage Slack alerts",
+        "summary": "Author summary from task.toml.",
+        "domain": None,
+        "category": None,
+        "difficulty": "medium",
+        "tags": ["ops", "alerts"],
+        "app_slugs": ["slack"],
+        "declared_agent_timeout_sec": 600.0,
+        "declared_mcp_servers": 2,
+        "visibility": TaskVisibility.BENCHMARK,
+        "superseded_by_task_id": None,
+    }
+    defaults.update(overrides)
+    return SimpleNamespace(**defaults)
+
+
+def test_normalize_and_parse_query_align_separators_and_basename() -> None:
+    """Separator normalization and query parsing agree and preserve basenames."""
+    assert (
+        normalize_search_text("google sheets")
+        == normalize_search_text("GOOGLE_SHEETS")
+        == "google sheets"
+    )
+    assert tokenize_search_text("acme/Terminal-Bench_v2\x00test") == (
+        "acme",
+        "terminal",
+        "bench",
+        "v2",
+        "test",
+    )
+
+    parsed = parse_search_query("  GOOGLE_SHEETS  google-sheets ")
+    assert parsed.normalized == "google sheets google sheets"
+    assert parsed.tokens == ("google", "sheets", "google", "sheets")
+    assert parsed.unique_tokens == ("google", "sheets")
+    assert not parsed.is_empty
+    assert parse_search_query("  ---___  ").is_empty
+
+    basename = extract_benchmark_basename("acme/Terminal-Bench_v2", "acme")
+    assert basename == "Terminal-Bench_v2"
+    assert normalize_search_text(basename) == "terminal bench v2"
+    assert extract_benchmark_basename("org-one/sub/eval-suite", "org-one") == (
+        "sub/eval-suite"
+    )
+    assert extract_benchmark_basename("plain-suite") == "plain-suite"
+
+
+def test_parse_search_query_resolves_controlled_subjects_from_registry() -> None:
+    """Controlled taxonomy subject queries map directly from `TAXONOMY_REGISTRY`."""
+    assert parse_search_query("finance").matched_taxonomy_terms == (
+        (TaxonomyAxis.DOMAIN, "finance_accounting"),
+    )
+    assert parse_search_query("robotics").matched_taxonomy_terms == (
+        (TaxonomyAxis.DOMAIN, "robotics"),
+    )
+    assert parse_search_query("Tool & API Use").matched_taxonomy_terms == (
+        (TaxonomyAxis.CAPABILITY, "tool_api_use"),
+    )
+    assert parse_search_query("data analysis modeling").matched_taxonomy_terms == (
+        (TaxonomyAxis.CAPABILITY, "data_analysis_modeling"),
+    )
+    assert parse_search_query("slack").matched_taxonomy_terms == ()
+
+
+def test_embedded_mentions_in_broad_text_stay_separate_from_exact_facets() -> None:
+    """Embedded identifier mentions match broad text without mutating exact facets."""
+    task = _task_row(
+        name="pyslack_notifier",
+        title="Notify team via SlackBot",
+        app_slugs=["google_sheets"],
+        tags=["chat_ops"],
+    )
+    doc = project_task_doc(
+        task,
+        metadata_document={
+            "judgment": {
+                "summary": "Uses a helper client.",
+                "keywords": ["workflow_alert"],
+                "software": ["slackclient", "pandas"],
+            }
+        },
+    )
+
+    tokens = doc.broad_search_tokens()
+    assert matches_embedded_term(tokens, "slack")
+    assert matches_embedded_term(tokens, "GOOGLE_SHEETS")
+    assert not matches_embedded_term(tokens, "jira")
+
+    facets = doc.projected_facet_values()
+    assert facets["apps"] == ("google_sheets",)
+    assert "slack" not in facets["apps"]
+    assert "slackclient" not in facets["apps"]
+
+
+def test_app_provenance_excludes_inferred_software_from_app_facets() -> None:
+    """`apps` holds exact `tasks.app_slugs` with source; software is text-only."""
+    task = _task_row(app_slugs=["slack", " google_sheets ", "slack", ""])
+    doc = project_task_doc(
+        task,
+        metadata_document={
+            "judgment": {
+                "software": ["slack", "excel", "python"],
+                "keywords": ["reporting"],
+            }
+        },
+        app_source=AppSlugSource.TASK_TOML_APP_SLUGS,
+    )
+
+    assert doc.apps == ("slack", "google_sheets")
+    assert doc.app_sources == (
+        AppFacetEntry(slug="slack", source=AppSlugSource.TASK_TOML_APP_SLUGS),
+        AppFacetEntry(slug="google_sheets", source=AppSlugSource.TASK_TOML_APP_SLUGS),
+    )
+    assert doc.software == ("slack", "excel", "python")
+    assert doc.projected_facet_values()["apps"] == ("slack", "google_sheets")
+    assert "excel" in doc.projected_text_fields()["software"]
+    assert "excel" not in doc.projected_facet_values()["apps"]
+
+
+def test_named_mcps_stay_separate_from_declared_mcp_count_and_apps() -> None:
+    """Named MCPs read only `$.mcp.servers[*].name` and never synthesize from count."""
+    count_only_task = _task_row(app_slugs=["slack"], declared_mcp_servers=4)
+    count_only_doc = project_task_doc(
+        count_only_task,
+        metadata_document={"mcp": {"count": 4, "hints": ["slack-like"]}},
+    )
+    assert count_only_doc.mcps == ()
+    assert count_only_doc.declared_mcp_server_count == 4
+    assert count_only_doc.projected_facet_values()["mcps"] == ()
+    assert "slack like" in count_only_doc.projected_text_fields()["metadata_text"]
+
+    named_doc = project_task_doc(
+        count_only_task,
+        metadata_document={
+            "mcp": {
+                "servers": [
+                    {"name": "sheets_server"},
+                    {"name": " slack "},
+                    {"name": "sheets_server"},
+                    {"name": ""},
+                    {"not_name": "ignored"},
+                    "bad-entry",
+                ]
+            }
+        },
+    )
+    assert named_doc.mcps == ("sheets_server", "slack")
+    assert named_doc.projected_facet_values()["mcps"] == ("sheets_server", "slack")
+    assert extract_named_mcps({"mcp": "malformed"}) == ()
+    assert extract_named_mcps(None) == ()
+
+
+def test_summary_keeps_supplied_and_generated_text_distinct() -> None:
+    """Supplied `tasks.summary` and `judgment.summary` stay distinct fields."""
+    doc = project_task_doc(
+        _task_row(summary="Author supplied summary."),
+        metadata_document={
+            "judgment": {"summary": "LLM generated task overview."},
+        },
+    )
+
+    assert doc.summary == "Author supplied summary."
+    assert doc.generated_summary == "LLM generated task overview."
+    text_fields = doc.projected_text_fields()
+    assert text_fields["summary"] == "author supplied summary"
+    assert text_fields["generated_summary"] == "llm generated task overview"
+
+
+def test_taxonomy_prefers_controlled_and_falls_back_only_when_unassigned() -> None:
+    """Legacy domain/category is consulted only on an axis with no assignment."""
+    domains, caps, labels = resolve_task_taxonomy(
+        {TaxonomyAxis.DOMAIN: ("finance_accounting",)},
+        legacy_domain="engineering",
+        legacy_category="Tool & API Use",
+    )
+    assert domains == ("finance_accounting",)
+    assert caps == ("tool_api_use",)
+    assert "Finance & Accounting" in labels
+    assert "Tool & API Use" in labels
+    assert "Engineering" not in labels
+
+    unmatched_domains, unmatched_caps, unmatched_labels = resolve_task_taxonomy(
+        None,
+        legacy_domain="custom_vertical",
+        legacy_category="   ",
+    )
+    assert unmatched_domains == ("custom_vertical",)
+    assert unmatched_caps == ()
+    assert unmatched_labels == ("custom_vertical",)
+
+
+def test_observed_runtime_keeps_missing_as_none_and_separate_from_timeout() -> None:
+    """Missing runtime stays `None` (never zero) and declared timeout stays separate."""
+    missing_doc = project_task_doc(
+        _task_row(declared_agent_timeout_sec=900.0),
+        run_times=None,
+    )
+    assert missing_doc.observed_runtime_seconds is None
+    assert missing_doc.observed_runtime_timing is None
+    assert missing_doc.observed_runtime_runs == 0
+    assert missing_doc.declared_agent_timeout_sec == 900.0
+
+    empty_runs_doc = project_task_doc(
+        _task_row(declared_agent_timeout_sec=300.0),
+        run_times=RunTimes(runs=0, median_seconds=0.0, timing="agent"),
+    )
+    assert empty_runs_doc.observed_runtime_seconds is None
+    assert empty_runs_doc.observed_runtime_timing is None
+
+    measured_doc = project_task_doc(
+        _task_row(declared_agent_timeout_sec=900.0),
+        run_times=RunTimes(
+            runs=7,
+            median_seconds=142.5,
+            p90_seconds=210.0,
+            timing="agent",
+            lineage="acme/slack-triage-task",
+        ),
+    )
+    assert measured_doc.observed_runtime_seconds == 142.5
+    assert measured_doc.observed_runtime_timing == "agent"
+    assert measured_doc.observed_runtime_lineage == "acme/slack-triage-task"
+    assert measured_doc.observed_runtime_runs == 7
+    assert measured_doc.declared_agent_timeout_sec == 900.0
+
+
+def test_project_benchmark_doc_preserves_provenance_and_unknown_dates() -> None:
+    """Benchmark projection preserves provenance, basename title, and unknown dates."""
+    dataset_id = uuid4()
+    published_at = datetime(2026, 6, 15, tzinfo=UTC)
+    pub = SimpleNamespace(
+        dataset_id=dataset_id,
+        name="acme/Finance-Eval_v2",
+        source_published_at=published_at,
+        source_published_at_kind="upstream_release",
+        source_published_at_source="https://example.org/releases/v2",
+        signed_in_scored_run_count=42,
+        public_scored_run_count=12,
+    )
+    dataset = SimpleNamespace(
+        org="acme",
+        description="Accounting and ledger tasks.",
+    )
+
+    doc = project_benchmark_doc(pub, dataset)
+    assert doc.dataset_id == dataset_id
+    assert doc.organization == "acme"
+    assert doc.basename == "Finance-Eval_v2"
+    assert doc.title == "Finance-Eval_v2"
+    assert doc.normalized_basename() == "finance eval v2"
+    assert doc.normalized_title() == "finance eval v2"
+    assert doc.source_published_at == published_at
+    assert doc.source_published_at_kind == "upstream_release"
+    assert doc.source_published_at_source == "https://example.org/releases/v2"
+    assert doc.signed_in_scored_run_count == 42
+    assert doc.public_scored_run_count == 12
+    assert doc.visibility_scope is VisibilityScope.PUBLIC_BENCHMARK
+
+    unknown_date_pub = SimpleNamespace(
+        dataset_id=uuid4(),
+        name="acme/NoDate-Suite",
+        org="acme",
+        description=None,
+        source_published_at=None,
+        source_published_at_kind=None,
+        source_published_at_source=None,
+        signed_in_scored_run_count=0,
+        public_scored_run_count=0,
+    )
+    unknown_doc = project_benchmark_doc(unknown_date_pub)
+    assert unknown_doc.source_published_at is None
+    assert unknown_doc.source_published_at_kind is None
+    assert unknown_doc.source_published_at_source is None
+
+
+def test_membership_edge_and_sql_retain_pinned_superseded_versions() -> None:
+    """Membership projection and SQL honor pinned `(task_id, digest)` if superseded."""
+    dataset_id = uuid4()
+    superseded_task = _task_row(superseded_by_task_id=uuid4())
+    task_doc = project_task_doc(superseded_task)
+    edge = project_membership_edge(
+        dataset_id, superseded_task.task_id, superseded_task.digest, ordinal=3
+    )
+
+    assert task_doc.is_superseded is True
+    assert task_doc.key == (superseded_task.task_id, superseded_task.digest)
+    assert edge == BenchmarkMembershipEdge(
+        dataset_id=dataset_id,
+        task_id=superseded_task.task_id,
+        digest=superseded_task.digest,
+        ordinal=3,
+    )
+    assert edge.task_key == task_doc.key
+
+    membership_sql = _compile_pg(current_membership_snapshot_query())
+    assert "canonical_dataset_tasks.task_id" in membership_sql
+    assert "canonical_dataset_tasks.task_digest" in membership_sql
+    assert "DISTINCT ON (canonical_dataset_publications.name)" in membership_sql
+    assert "superseded_by_task_id IS NULL" not in membership_sql
+
+
+def test_snapshot_sql_reuses_access_and_exact_metadata_digest_join() -> None:
+    """Snapshot SQL binds exact metadata digest and respects viewer visibility."""
+    bench_sql = _compile_pg(current_benchmark_snapshot_query())
+    assert "source_published_at_kind" in bench_sql
+    assert "source_published_at_source" in bench_sql
+    assert "signed_in_scored_run_count" in bench_sql
+    assert "DISTINCT ON (canonical_dataset_publications.name)" in bench_sql
+
+    anon_sql = _compile_pg(task_snapshot_query(principal=None, include_community=False))
+    assert "tasks.visibility = 'benchmark'" in anon_sql
+    assert "task_metadata_documents.digest = tasks.digest" in anon_sql
+    assert "custom_benchmark_tasks" not in anon_sql
+
+    community_sql = _compile_pg(
+        task_snapshot_query(principal=None, include_community=True)
+    )
+    assert "custom_benchmark_tasks" in community_sql
+
+    viewer = Principal(user_id="user-1", role=Role.CONTRIBUTOR)
+    viewer_sql = _compile_pg(task_snapshot_query(principal=viewer))
+    assert "tasks.contributor_id = 'user-1'" in viewer_sql
+
+
+def test_search_field_registry_enforces_invariants() -> None:
+    """Canonical registry validates cleanly and rejects facet/text drift."""
+    SEARCH_V2_FIELD_REGISTRY.validate()
+    assert SEARCH_V2_FIELD_REGISTRY.by_name(SearchSurface.TASK, "apps") is not None
+    assert SEARCH_V2_FIELD_REGISTRY.by_name(SearchSurface.TASK, "mcps") is not None
+    assert (
+        SEARCH_V2_FIELD_REGISTRY.by_name(SearchSurface.BENCHMARK, "basename")
+        is not None
+    )
+
+    bad_facet = SearchFieldRegistry(
+        fields=(
+            SearchFieldSpec(
+                name="apps",
+                surface=SearchSurface.TASK,
+                role=FieldRole.FACET,
+                provenance=FieldProvenance.SUPPLIED,
+                source="tasks.app_slugs",
+                normalized=True,
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match="facet field must not be normalized"):
+        bad_facet.validate()
+
+
+async def test_load_search_v2_snapshot_assembles_rows_and_run_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Read-only snapshot loader projects benchmarks, tasks, edges, and run times."""
+    dataset_id = uuid4()
+    task_id = uuid4()
+    digest = "sha256:" + "b" * 64
+    bench_row = SimpleNamespace(
+        dataset_id=dataset_id,
+        name="acme/office-suite",
+        org="acme",
+        description="Office workflows.",
+        source_published_at=datetime(2026, 5, 1, tzinfo=UTC),
+        source_published_at_kind="paper_publication",
+        source_published_at_source="https://example.org/paper",
+        signed_in_scored_run_count=15,
+        public_scored_run_count=5,
+    )
+    task_row = _task_row(
+        task_id=task_id,
+        digest=digest,
+        superseded_by_task_id=uuid4(),
+        assigned=["domain:business_operations"],
+        document={
+            "mcp": {"servers": [{"name": "sheets_server"}]},
+            "judgment": {
+                "summary": "Generated office summary.",
+                "keywords": ["spreadsheet"],
+                "software": ["libreoffice"],
+            },
+        },
+        is_community_member=False,
+    )
+    edge_row = SimpleNamespace(
+        dataset_id=dataset_id, task_id=task_id, task_digest=digest, ordinal=0
+    )
+
+    class _Result:
+        """Fake SQLAlchemy execution result returning preset rows."""
+
+        def __init__(self, rows: list[Any]) -> None:
+            """Store *rows* for `.all()`."""
+            self._rows = rows
+
+        def all(self) -> list[Any]:
+            """Return stored rows."""
+            return self._rows
+
+    session = AsyncMock()
+    session.execute = AsyncMock(
+        side_effect=[_Result([bench_row]), _Result([task_row]), _Result([edge_row])]
+    )
+    mock_run_times = AsyncMock(
+        return_value={
+            task_id: RunTimes(
+                runs=4,
+                median_seconds=95.0,
+                p90_seconds=130.0,
+                timing="agent",
+                lineage="acme/slack-triage-task",
+            )
+        }
+    )
+    monkeypatch.setattr(projection, "task_run_times", mock_run_times)
+
+    snapshot = await load_search_v2_snapshot(session)
+
+    assert len(snapshot.benchmarks) == 1
+    assert snapshot.benchmarks[0].basename == "office-suite"
+    assert len(snapshot.tasks) == 1
+    assert snapshot.tasks[0].key == (task_id, digest)
+    assert snapshot.tasks[0].is_superseded is True
+    assert snapshot.tasks[0].mcps == ("sheets_server",)
+    assert snapshot.tasks[0].domains == ("business_operations",)
+    assert snapshot.tasks[0].observed_runtime_seconds == 95.0
+    assert snapshot.memberships == (
+        BenchmarkMembershipEdge(
+            dataset_id=dataset_id, task_id=task_id, digest=digest, ordinal=0
+        ),
+    )
+    mock_run_times.assert_awaited_once()
+    assert mock_run_times.await_args is not None
+    called_ids: set[UUID] = set(mock_run_times.await_args.args[1])
+    assert called_ids == {task_id}
+
+
+def test_benchmark_projection_rejects_unknown_date_kind_and_parses_taxonomy() -> None:
+    """Unknown release-date kinds raise; malformed taxonomy pairs are ignored."""
+    bad_pub = SimpleNamespace(
+        dataset_id=uuid4(),
+        name="acme/bad-kind",
+        org="acme",
+        description=None,
+        source_published_at=datetime(2026, 6, 1, tzinfo=UTC),
+        source_published_at_kind="invented_kind",
+        source_published_at_source="https://example.org",
+        signed_in_scored_run_count=0,
+        public_scored_run_count=0,
+    )
+    with pytest.raises(ValueError, match="unknown source_published_at_kind"):
+        project_benchmark_doc(bad_pub)
+
+    parsed = parse_assigned_taxonomy(
+        [
+            "domain:finance_accounting",
+            "domain:finance_accounting",
+            "capability:tool_api_use",
+            "unknown_axis:foo",
+            "missing_sep",
+            "domain:   ",
+        ]
+    )
+    assert parsed == {
+        TaxonomyAxis.DOMAIN: ("finance_accounting",),
+        TaxonomyAxis.CAPABILITY: ("tool_api_use",),
+    }
