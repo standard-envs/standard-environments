@@ -833,6 +833,9 @@ async def create_gate_run(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     gate_env = body.env.as_mapping() if body is not None else None
     try:
+        # Review finding (PR 5095, match active replay before storage read) declined:
+        # POST /jobs, draft gates, and `gate.py` validate before replay matching; an
+        # unlocked router pre-check would duplicate `gate.py`'s 12-field intent check.
         requires_judge = await gate_requires_judge(
             services.storage,
             task.archive_digest,

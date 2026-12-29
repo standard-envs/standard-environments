@@ -292,6 +292,7 @@ from ge_api.services.soft_refusal_backfill import backfill_soft_refusals
 from ge_api.services.storage_sync import sync_storage
 from ge_api.services.task_metadata_import import import_task_metadata
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
+from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
 from ge_api.services.temporal_control import (
@@ -5114,7 +5115,15 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
             print(f"error: {exc}", file=sys.stderr)
             return 2
         meter = build_cost_meter(settings)
-        storage = build_object_storage(settings)
+        cached_storage: ObjectStorage | None = None
+
+        def _gate_storage() -> ObjectStorage:
+            """Construct object storage once only when a judge read is needed."""
+            nonlocal cached_storage
+            if cached_storage is None:
+                cached_storage = build_object_storage(settings)
+            return cached_storage
+
         for task, gate in rows:
             try:
                 rung = (
@@ -5123,7 +5132,7 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
                     else GateRung.NOP
                 )
                 requires_judge = await gate_requires_judge(
-                    storage,
+                    _gate_storage,
                     task.archive_digest,
                     env=env,
                     judge_credential_id=judge_credential_id,
@@ -5146,7 +5155,12 @@ async def _run_gate_all(args: argparse.Namespace) -> int:
                     queued += 1
                 else:
                     active += 1
-            except (GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
+            except (
+                GateRunRefused,
+                SpendRefused,
+                TaskStorageUnreachable,
+                *CREDENTIAL_ERRORS,
+            ) as exc:
                 # One task's refusal is not the run's. A corpus where some
                 # bundles are missing should gate the rest, and say how many it
                 # could not.
@@ -5195,7 +5209,7 @@ async def _run_gate(args: argparse.Namespace) -> int:
                 UUID(args.judge_credential_id) if args.judge_credential_id else None
             )
             requires_judge = await gate_requires_judge(
-                build_object_storage(settings),
+                lambda: build_object_storage(settings),
                 task.archive_digest,
                 env=gate_env,
                 judge_credential_id=judge_cred,
@@ -5214,7 +5228,13 @@ async def _run_gate(args: argparse.Namespace) -> int:
                 requires_judge=requires_judge,
             )
             job = enqueue.job
-        except (ValueError, GateRunRefused, SpendRefused, *CREDENTIAL_ERRORS) as exc:
+        except (
+            ValueError,
+            GateRunRefused,
+            SpendRefused,
+            TaskStorageUnreachable,
+            *CREDENTIAL_ERRORS,
+        ) as exc:
             # Roll back explicitly. `session_scope` is commit-on-success, and a
             # bare `return` from inside `async with` is a *success* exit --
             # `__aexit__(None, None, None)` runs the commit. So printing a
@@ -5341,6 +5361,7 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
             JobSubmissionRefused,
             SkillOverlayNotFound,
             SpendRefused,
+            TaskStorageUnreachable,
             *CREDENTIAL_ERRORS,
         ) as exc:
             # See the gate handler above: a bare `return` inside `session_scope`

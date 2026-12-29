@@ -10,13 +10,19 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ge_api.services.task_storage import task_storage_reachable
-from ge_core.bundle import LegacyTarballBundle, read_bundle_files
+from ge_core.bundle import (
+    CorruptBundleObject,
+    LegacyTarballBundle,
+    read_bundle_files,
+)
 from ge_core.harbor.continuation import (
     TaskContinuation,
     continuation_kwargs,
     task_continuation,
 )
+from ge_core.layer_manifest import LayerManifestError
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import TooLarge
 from ge_core.task_judge import task_requires_judge
 
 __all__ = [
@@ -38,7 +44,8 @@ _NO_FACTS = TaskContinuation(default=False)
 async def _read_task_toml(
     storage: ObjectStorage, archive_digest: str | None
 ) -> dict[str, Any] | None:
-    """Read and parse `task.toml`, returning None for missing or unreadable bundles."""
+    """Read and parse `task.toml`, returning None on missing/corrupt/oversized bundles
+    and raising only `TaskStorageUnreachable` on transient storage outages."""
     if archive_digest is None:
         return None
     try:
@@ -48,6 +55,9 @@ async def _read_task_toml(
     except (
         FileNotFoundError,
         LegacyTarballBundle,
+        CorruptBundleObject,
+        LayerManifestError,
+        TooLarge,
         KeyError,
         UnicodeDecodeError,
         tomllib.TOMLDecodeError,

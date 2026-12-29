@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
@@ -9,6 +10,7 @@ from uuid import uuid4
 
 import pytest
 
+from ge_api import cli as api_cli
 from ge_api.db.tables import JobEnv, JobSubmission, Task, Trial
 from ge_api.routers import run_groups as run_groups_router
 from ge_api.services import continuation as continuation_svc
@@ -24,13 +26,17 @@ from ge_api.services.jobs import (
 )
 from ge_api.services.regrade import RegradeTaskChoice
 from ge_api.services.run_groups import PreparedRunGroup, SelectedTask
+from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_core.bundle import CorruptBundleObject
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.harbor.continuation import TaskContinuation
+from ge_core.layer_manifest import LayerManifestError
 from ge_core.models.task import GateRung
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, CostMeter
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import TooLarge
 from ge_core.task_judge import LAUNCH_JUDGE_REQUIRED
 
 ARCHIVE_DIGEST = "sha256:" + "a" * 64
@@ -648,3 +654,201 @@ async def test_gate_and_regrade_judge_read_ignores_invalid_continuation_setting(
     assert (
         await continuation_svc.read_task_requires_judge(storage, ARCHIVE_DIGEST) is True
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error",
+    [
+        CorruptBundleObject(ARCHIVE_DIGEST, "corrupt"),
+        LayerManifestError("bad manifest"),
+        TooLarge("task.toml over cap"),
+    ],
+    ids=["corrupt_bundle", "layer_manifest", "too_large"],
+)
+async def test_read_task_requires_judge_returns_false_on_bundle_errors(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """Corrupt, malformed, or oversized bundles fall through instead of raising."""
+    monkeypatch.setattr(
+        continuation_svc, "read_bundle_files", AsyncMock(side_effect=error)
+    )
+    storage = MagicMock()
+    storage.is_transient.return_value = False
+
+    assert (
+        await continuation_svc.read_task_requires_judge(storage, ARCHIVE_DIGEST)
+        is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_gate_requires_judge_defers_lazy_storage_factory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Lazy storage factories run only when neither judge nor key is provided."""
+    storage = cast(ObjectStorage, object())
+    factory = MagicMock(return_value=storage)
+    read_spy = AsyncMock(return_value=True)
+    monkeypatch.setattr(gate_svc, "read_task_requires_judge", read_spy)
+
+    assert (
+        await gate_svc.gate_requires_judge(
+            factory,
+            ARCHIVE_DIGEST,
+            env={"REWARDKIT_JUDGE": "codex"},
+            judge_credential_id=None,
+        )
+        is False
+    )
+    assert (
+        await gate_svc.gate_requires_judge(
+            factory,
+            ARCHIVE_DIGEST,
+            env=None,
+            judge_credential_id=uuid4(),
+        )
+        is False
+    )
+    factory.assert_not_called()
+
+    assert (
+        await gate_svc.gate_requires_judge(
+            factory,
+            ARCHIVE_DIGEST,
+            env=None,
+            judge_credential_id=None,
+        )
+        is True
+    )
+    factory.assert_called_once_with()
+    read_spy.assert_awaited_once_with(storage, ARCHIVE_DIGEST)
+
+
+@pytest.mark.asyncio
+async def test_cli_run_gate_defers_storage_and_catches_storage_outage(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`ge-api gate` skips storage construction with an explicit judge and handles
+    TaskStorageUnreachable cleanly with rollback and exit code 2."""
+    task = _task()
+    session = AsyncMock()
+    session.get.return_value = task
+
+    @asynccontextmanager
+    async def _scope():
+        """Yield the mocked async session."""
+        yield session
+
+    fake_job = SimpleNamespace(
+        job_id=uuid4(), credentials=[], env=[], estimated_usd=0.0
+    )
+    build_storage = MagicMock(return_value=object())
+    monkeypatch.setattr(api_cli, "session_scope", _scope)
+    monkeypatch.setattr(api_cli, "_ensure_user", AsyncMock(return_value=PRINCIPAL))
+    monkeypatch.setattr(api_cli, "build_cost_meter", lambda _s: _meter())
+    monkeypatch.setattr(api_cli, "build_object_storage", build_storage)
+    monkeypatch.setattr(
+        api_cli,
+        "enqueue_gate_run_idempotent",
+        AsyncMock(return_value=SimpleNamespace(job=fake_job, created=True)),
+    )
+
+    explicit_args = SimpleNamespace(
+        all=False,
+        task_id=str(task.task_id),
+        as_user=PRINCIPAL.user_id,
+        credential_id=None,
+        judge_credential_id=None,
+        env=["REWARDKIT_JUDGE=codex"],
+        include_oracle=False,
+        max_oracle_usd=None,
+        estimated_usd=0.0,
+    )
+    assert await api_cli._run_gate(explicit_args) == 0  # type: ignore[arg-type]
+    build_storage.assert_not_called()
+
+    monkeypatch.setattr(
+        api_cli,
+        "gate_requires_judge",
+        AsyncMock(side_effect=TaskStorageUnreachable()),
+    )
+    no_judge_args = SimpleNamespace(**{**explicit_args.__dict__, "env": None})
+    assert await api_cli._run_gate(no_judge_args) == 2  # type: ignore[arg-type]
+    session.rollback.assert_awaited_once()
+    assert "Can't reach task storage" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_cli_run_gate_all_defers_storage_and_isolates_per_task_outage(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`ge-api gate --all` skips storage with an explicit judge and isolates a single
+    task's TaskStorageUnreachable without rolling back earlier enqueued tasks."""
+    t1 = _task("task-1", archive_digest=ARCHIVE_DIGEST)
+    t2 = _task("task-2", archive_digest=OTHER_DIGEST)
+
+    def _make_session() -> AsyncMock:
+        """Build a session returning zero active/awaiting counts and two task rows."""
+        s = AsyncMock()
+        r_active = MagicMock()
+        r_active.scalar_one.return_value = 0
+        r_await = MagicMock()
+        r_await.scalar_one.return_value = 0
+        r_rows = MagicMock()
+        r_rows.all.return_value = [(t1, None), (t2, None)]
+        s.execute.side_effect = [r_active, r_await, r_rows]
+        return s
+
+    current_session = _make_session()
+
+    @asynccontextmanager
+    async def _scope():
+        """Yield the current mocked async session."""
+        yield current_session
+
+    build_storage = MagicMock(return_value=object())
+    enqueue_spy = AsyncMock(
+        return_value=SimpleNamespace(job=SimpleNamespace(job_id=uuid4()), created=True)
+    )
+    monkeypatch.setattr(api_cli, "session_scope", _scope)
+    monkeypatch.setattr(api_cli, "_ensure_user", AsyncMock(return_value=PRINCIPAL))
+    monkeypatch.setattr(api_cli, "build_cost_meter", lambda _s: _meter())
+    monkeypatch.setattr(api_cli, "build_object_storage", build_storage)
+    monkeypatch.setattr(api_cli, "enqueue_gate_run_idempotent", enqueue_spy)
+
+    batch_args = SimpleNamespace(
+        as_user=PRINCIPAL.user_id,
+        org=None,
+        original_only=False,
+        include_oracle=False,
+        max_oracle_usd=None,
+        limit=10,
+        max_jobs=10,
+        max_spend_usd=None,
+        estimated_usd=0.0,
+        credential_id=None,
+        judge_credential_id=None,
+        env=["REWARDKIT_JUDGE=codex"],
+    )
+    assert await api_cli._run_gate_all(batch_args) == 0  # type: ignore[arg-type]
+    build_storage.assert_not_called()
+    assert enqueue_spy.await_count == 2
+
+    # Without an explicit judge, a transient outage on t2 refuses only t2 and keeps t1.
+    current_session = _make_session()
+    enqueue_spy.reset_mock()
+    read_spy = AsyncMock(side_effect=[False, TaskStorageUnreachable()])
+    monkeypatch.setattr(gate_svc, "read_task_requires_judge", read_spy)
+    no_judge_batch = SimpleNamespace(**{**batch_args.__dict__, "env": None})
+
+    rc = await api_cli._run_gate_all(no_judge_batch)  # type: ignore[arg-type]
+
+    assert rc == 0
+    assert build_storage.call_count == 1
+    assert enqueue_spy.await_count == 1
+    current_session.rollback.assert_not_awaited()
+    captured = capsys.readouterr()
+    assert "queued  1 gate rungs" in captured.out
+    assert "refused 1" in captured.out
+    assert "refused task-2:" in captured.err

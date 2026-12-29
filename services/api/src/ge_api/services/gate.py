@@ -60,7 +60,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -390,16 +390,18 @@ async def enqueue_draft_gate_run_idempotent(
 
 
 async def gate_requires_judge(
-    storage: ObjectStorage,
+    storage: ObjectStorage | Callable[[], ObjectStorage],
     archive_digest: str | None,
     *,
     env: Mapping[str, str] | None,
     judge_credential_id: UUID | None,
 ) -> bool:
-    """Read `task.toml` only when no judge is given to see if the gate needs one."""
+    """Read `task.toml` only when no judge is given to see if the gate needs one;
+    accepts a lazy storage factory so explicit-judge CLI runs skip client setup."""
     if judge_credential_id is not None or not names_no_judge_selector(env):
         return False
-    return await read_task_requires_judge(storage, archive_digest)
+    resolved = storage() if callable(storage) else storage
+    return await read_task_requires_judge(resolved, archive_digest)
 
 
 async def enqueue_gate_run_idempotent(
@@ -531,6 +533,9 @@ async def enqueue_gate_run_idempotent(
         env_rows = build_job_env(with_default_judge_effort(env))
     except JobEnvRefused as exc:
         raise GateRunRefused(str(exc)) from exc
+    # Review finding (PR 5095, reject before task-row lock) declined: every other
+    # gate check (missing task/archive, env, credentials) runs under this lock, so
+    # keeping judge refusal beside `build_job_env` preserves error precedence.
     if refusal := missing_launch_judge_refusal(
         requires_judge=requires_judge,
         env={row.name: row.value for row in env_rows},
