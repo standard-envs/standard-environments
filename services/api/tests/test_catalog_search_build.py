@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib.util
-import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -11,8 +10,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import sqlalchemy as sa
+import sqlglot
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql import visitors
+from sqlglot import exp
 
 from ge_api.db.tables import CatalogSearchChange, Task
 from ge_api.services import catalog_search_build
@@ -49,21 +50,36 @@ def _recorded(path: Path) -> Any:
     return module
 
 
-def _triggers() -> dict[tuple[str, str], str]:
-    """Each catalog notice trigger by table and name, as every migration leaves it."""
-    left: dict[tuple[str, str], str] = {}
+def _triggers() -> dict[tuple[str, str], exp.TriggerProperties]:
+    """Each catalog notice trigger by table and name, as every migration leaves it; a
+    statement on one that is not a plain `op.execute` CREATE or DROP fails."""
+    left: dict[tuple[str, str], exp.TriggerProperties] = {}
     for path in sorted(_VERSIONS.glob("*.py")):
-        if "notify_catalog_search" not in path.read_text():
+        if "catalog_search" not in path.read_text():
             continue
         migration = _recorded(path)
         migration.upgrade()
-        for call in migration.op.execute.call_args_list:
-            sql = " ".join(str(call.args[0]).split())
-            if dropped := re.match(r"DROP TRIGGER (?:IF EXISTS )?(\w+) ON (\w+)", sql):
-                left.pop((dropped[2], dropped[1]), None)
-            made = re.match(r"CREATE (?:OR REPLACE )?TRIGGER (\w+) .*? ON (\w+)", sql)
-            if made and "notify_catalog_search" in sql:
-                left[made[2], made[1]] = sql
+        for name, args, _ in migration.op.mock_calls:
+            sql = " ".join(str(arg) for arg in args)
+            if "catalog_search" not in sql or "trigger" not in sql.lower():
+                continue
+            assert name == "execute", (path.name, name, sql)
+            for statement in sqlglot.parse(sql, read="postgres"):
+                if isinstance(statement, exp.Command) and statement.this == "CREATE":
+                    # sqlglot leaves a PL/pgSQL function unparsed; all else must parse.
+                    words = statement.expression.upper().split()
+                    if "FUNCTION" in (words[0], words[2]):
+                        continue
+                assert isinstance(statement, exp.Create | exp.Drop), (path.name, sql)
+                assert statement.args["kind"] == "TRIGGER", (path.name, sql)
+                if isinstance(statement, exp.Drop):
+                    [dropped] = statement.args["tables"]
+                    del left[statement.args["cluster"].this.name, dropped.name]
+                    continue
+                [made] = statement.find_all(exp.TriggerProperties)
+                runs = made.args["execute"].this.name
+                assert runs.startswith("notify_catalog_search"), (path.name, sql)
+                left[made.args["table"].name, statement.this.name] = made
     return left
 
 
@@ -84,17 +100,23 @@ def test_every_column_the_index_reads_notifies() -> None:
     assert "skill2env_task_origins" in {table for table, _ in triggers}
     for table, columns in read.items():
         events = [
-            sql.split(" AFTER ")[1].split(f" ON {table}")[0]
-            for (name, _), sql in triggers.items()
+            event
+            for (name, _), trigger in triggers.items()
             if name == table
+            for event in trigger.args["events"]
         ]
-        for event in ("INSERT", "DELETE", "TRUNCATE"):
-            assert any(event in found for found in events), (table, event)
-        updates = [found for found in events if "UPDATE" in found]
+        assert {event.name for event in events} == {
+            "INSERT",
+            "UPDATE",
+            "DELETE",
+            "TRUNCATE",
+        }, table
+        updates = [event for event in events if event.name == "UPDATE"]
+        # Public tasks and published members each have their own `tasks` trigger.
         assert len(updates) == (2 if table == "tasks" else 1), table
         for update in updates:
-            named = re.search(r"UPDATE OF ([\w, ]+?)(?: OR |$)", update)
-            assert named is None or columns <= set(named[1].split(", ")), table
+            named = {column.name for column in update.args.get("columns") or ()}
+            assert not named or columns <= named, (table, columns - named)
 
 
 def _functions(migration: Any) -> dict[str, str]:
