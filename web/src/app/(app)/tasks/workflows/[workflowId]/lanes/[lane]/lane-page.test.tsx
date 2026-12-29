@@ -520,6 +520,7 @@ it.each([
     return;
   }
   await userEvent.click(ask as HTMLElement);
+  expect(within(unsent).getByText(/sends the missing end report/)).toBeInTheDocument();
   await userEvent.click(within(unsent).getByRole("button", { name: "Send end report" }));
   await waitFor(() => expect(end).toHaveBeenCalledWith(WF, "control-plane", "unsent"));
   expect(invalidate).toHaveBeenCalledWith({ queryKey: refinementKeys.workflow(USER, WF) });

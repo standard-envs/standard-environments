@@ -255,6 +255,7 @@ export function EndRun({
   /** Words on the button; "End run" closes an open run, "Send end report" reports one that ended. */
   label?: string;
 }) {
+  const report = label !== "End run";
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -292,7 +293,9 @@ export function EndRun({
   return (
     <span className="ml-auto flex flex-wrap items-center gap-2">
       <span className="text-[11px] text-muted">
-        This closes the run here. It does not stop the agent: steps it still sends are saved. Ending it can start refinement if the lane is on.
+        {report
+          ? "This sends the missing end report for a run that already ended. It can start refinement if the lane is on."
+          : "This closes the run here. It does not stop the agent: steps it still sends are saved. Ending it can start refinement if the lane is on."}
       </span>
       <button
         type="button"
@@ -305,10 +308,10 @@ export function EndRun({
       >
         Cancel
       </button>
-      <button type="button" className="button-danger" disabled={busy || disabled} onClick={() => void confirm()}>
+      <button type="button" className={report ? "button-secondary" : "button-danger"} disabled={busy || disabled} onClick={() => void confirm()}>
         {label}
       </button>
-      {failed ? <span role="alert" className="text-[11px] text-err">Could not end this run.</span> : null}
+      {failed ? <span role="alert" className="text-[11px] text-err">{report ? "Could not send the end report." : "Could not end this run."}</span> : null}
     </span>
   );
 }

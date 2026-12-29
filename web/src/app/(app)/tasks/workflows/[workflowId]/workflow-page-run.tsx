@@ -28,7 +28,7 @@ const GRADES = [
   ["wrong", "call struck", "calls struck", "Calls struck"],
 ] as const;
 
-/** One run row on level 3: time, status, link to level 4, figures, End run, and service records when present. */
+/** One run row on level 3: time, status, link to level 4, figures, End run or Send end report, and service records when present. */
 export function WorkflowPageRun({ run, records, owned, userId, linked, disabled = false }: {
   run: WorkflowRun;
   records: WorkflowRecords | null;
