@@ -35,7 +35,7 @@ SPLIT: dict[str, tuple[str, ...]] = {
 #: The board-wide sections stored apart from the rest, which change less often.
 APART = ("tasks",)
 #: Team sections stored as unkeyed lazy parts, hashed in `first_view.team_later`.
-TEAM_APART = ("team_seats", "team_seat_tasks")
+TEAM_APART = ("team_seats", "team_seat_tasks", "team_roles")
 REST = "board"
 
 
@@ -65,6 +65,8 @@ MARK = _name("stale")
 #: The part holding a board's document apart from the split lists: a board without it
 #: is a placeholder, not yet built.
 BOARD_PART = _name("board")
+TEAM_SEATS_PART = _name("team_seats")
+TEAM_ROLES_PART = _name("team_roles")
 #: The parts a modern first-view board opens from; `["board"]` already hashes `later`.
 VIEW_PARTS = (BOARD_PART, *(_name(section) for section in APART))
 #: Page evidence is stored beside board parts, but is not a board document section.

@@ -1,0 +1,48 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-d-team-roles"
+  at: "2026-12-29T21:19:24.737015Z"
+  kind: reread
+  status: pass
+  method: "Read the role, storage and delivery sections of analyze-board.md and decisions in ADR-0089 and ADR-0111 against analyze_queries.py, analyze_team.py, analyze_parts.py, analyze_stats.py and the Zero part filters. Unrelated board sections were not reread."
+  details: "Documented bounded role groups, overlapping configurations, deferred delivery and selective startup repair. Measured SQL and part sizes on scratch PostgreSQL 18.7."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "codex/sta-1840-d-team-roles"
+  at: "2026-12-29T21:19:24.737015Z"
+  kind: reread
+  status: pass
+  method: "Read the role, storage and delivery sections of analyze-board.md and decisions in ADR-0089 and ADR-0111 against analyze_queries.py, analyze_team.py, analyze_parts.py, analyze_stats.py and the Zero part filters. Unrelated board sections were not reread."
+  details: "Documented bounded role groups, overlapping configurations, deferred delivery and selective startup repair. Measured SQL and part sizes on scratch PostgreSQL 18.7."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-d-team-roles"
+  at: "2026-12-29T21:19:24.737015Z"
+  kind: reread
+  status: pass
+  method: "Read the role, storage and delivery sections of analyze-board.md and decisions in ADR-0089 and ADR-0111 against analyze_queries.py, analyze_team.py, analyze_parts.py, analyze_stats.py and the Zero part filters. Unrelated board sections were not reread."
+  details: "Documented bounded role groups, overlapping configurations, deferred delivery and selective startup repair. Measured SQL and part sizes on scratch PostgreSQL 18.7."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1840-d-team-roles"
+  at: "2026-12-29T21:20:09.245547Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for team_seats, team_roles, team_later, LATER_APART, TEAM_SPLIT, BOARD_SECTIONS, first_view and Analyze board references. Read the matching board references, not the full campaign note."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1840-d-team-roles"
+  at: "2026-12-29T22:54:38.953207Z"
+  kind: reread
+  status: pass
+  method: "Compared the team sections of ADR-0089, ADR-0111 and analyze-board with the unkeyed TEAM_APART loop, holding predicates, role projection and formatting, REST assembly and Zero laterParts filters. Did not reread unrelated sections."
+  details: "Team roles now use the unkeyed part registry. Startup repair checks for stored seat and role parts."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "codex/sta-1840-d-team-roles"
+  at: "2026-12-29T22:54:38.953207Z"
+  kind: reread
+  status: pass
+  method: "Compared the team sections of ADR-0089, ADR-0111 and analyze-board with the unkeyed TEAM_APART loop, holding predicates, role projection and formatting, REST assembly and Zero laterParts filters. Did not reread unrelated sections."
+  details: "Team roles now use the unkeyed part registry. Startup repair checks for stored seat and role parts."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "codex/sta-1840-d-team-roles"
+  at: "2026-12-29T22:54:38.953207Z"
+  kind: reread
+  status: pass
+  method: "Compared the team sections of ADR-0089, ADR-0111 and analyze-board with the unkeyed TEAM_APART loop, holding predicates, role projection and formatting, REST assembly and Zero laterParts filters. Did not reread unrelated sections."
+  details: "Team roles now use the unkeyed part registry. Startup repair checks for stored seat and role parts."

@@ -100,6 +100,8 @@ from ge_api.services.analyze_parts import (
     OWED,
     SCORE,
     SCORED,
+    TEAM_ROLES_PART,
+    TEAM_SEATS_PART,
     CountedBy,
     assemble_text,
     built_boards,
@@ -1093,6 +1095,7 @@ async def _team_sections(
         return None
     binds = {"configs": chosen["configs"], "trials": chosen["trials"]}
     seat_rows: list[dict[str, Any]] = []
+    role_rows: list[dict[str, Any]] = []
     task_rows: list[dict[str, Any]] = []
     if check_team:
         seat_rows = [
@@ -1100,6 +1103,10 @@ async def _team_sections(
             for r in await session.execute(sa.text(q.TEAM_SEATS), binds)
         ]
         if seat_rows:
+            role_rows = [
+                dict(r._mapping)
+                for r in await session.execute(sa.text(q.TEAM_ROLES), binds)
+            ]
             seat_configs, seat_names = select_seat_task_budget(seat_rows)
             if seat_configs:
                 task_rows = [
@@ -1120,6 +1127,7 @@ async def _team_sections(
         configs_meta=chosen["meta"],
         team_options=team_options,
         seat_rows=seat_rows,
+        role_rows=role_rows,
         task_rows=task_rows,
         has_steps=has_steps,
     )
@@ -1261,6 +1269,8 @@ async def _document(
                 document["workflow_modes"] = team_sections["workflow_modes"]
             if team_sections["team_seats"]:
                 document["team_seats"] = team_sections["team_seats"]
+            if team_sections["team_roles"]:
+                document["team_roles"] = team_sections["team_roles"]
             if team_sections["team_seat_tasks"]:
                 document["team_seat_tasks"] = team_sections["team_seat_tasks"]
     # Up to a second of numpy work per group: off the event loop, so requests move.
@@ -3029,6 +3039,11 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
             sa.not_(AnalyzeBoardPart.content["metrics"].contains(medians)),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unlisted),
             sa.and_(~AnalyzeBoardPart.content.has_key(TOOLS_BY_TASK), uneven.exists()),
+            # Rebuild boards that stored seats before the cross-lineup rollup existed.
+            sa.and_(
+                holding(AnalyzeBoardPart.board_id, TEAM_SEATS_PART),
+                ~holding(AnalyzeBoardPart.board_id, TEAM_ROLES_PART),
+            ),
             # A board built before its configurations, trials and cells were stored.
             # One naming none stores no rows (4 on production, 2026-11-04): skipped.
             sa.and_(

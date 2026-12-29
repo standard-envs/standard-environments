@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 
+from ge_api.services import analyze_queries as q
 from ge_api.services import analyze_stats
 from ge_api.services.analyze_parts import BOARD_PART, FIRST_VIEW, split
 from ge_api.services.leaderboard_facets import build_team_label
@@ -235,6 +236,31 @@ async def test_team_multistep_and_model_group_mixed_lineups_document_build(
                 ("acme/t1", "acme", "t1", None, True, True)
             ],
             "AS team_reward_when_assigned": [seat_row],
+            "AS seat_instances": [
+                _row_ns(
+                    {
+                        "role": "orchestrator",
+                        "labels": {"rung": "HIGH"},
+                        "cli": "claude-code",
+                        "model": "opus",
+                        "reasoning": "high",
+                        "lineups": 1,
+                        "seat_instances": 1,
+                        "seat_trials": 2,
+                        "scored_trials": 2,
+                        "completed": 2,
+                        "assigned_trials": 2,
+                        "known_cost_trials": 2,
+                        "estimated_cost_trials": 2,
+                        "unmeasured_call_trials": 2,
+                        "estimated_cost_usd_mean": Decimal("0.75"),
+                        "ttft_p50_ms_median": Decimal("410.0"),
+                        "ttft_p90_ms_median": Decimal("820.0"),
+                        "ttft_trials": 2,
+                        "team_reward_mean": Decimal("0.75"),
+                    }
+                )
+            ],
             "AS assigned_rate_arr": [
                 _row_ns(
                     {
@@ -295,6 +321,24 @@ async def test_team_multistep_and_model_group_mixed_lineups_document_build(
             },
         }
     ]
+    assert "team_roles" in doc
+    assert doc["team_roles"]["matched_substitutions"] == []
+    (role,) = doc["team_roles"]["appearances"]
+    assert role["role"] == "orchestrator"
+    assert role["labels"] == {"rung": "HIGH"}
+    assert (role["cli"], role["model"], role["reasoning"]) == (
+        "claude-code",
+        "opus",
+        "high",
+    )
+    assert (role["lineups"], role["seat_instances"], role["seat_trials"]) == (1, 1, 2)
+    assert role["team_reward_mean"] == 0.75
+    assert role["ttft_p50_ms_median"] == 410
+    assert role["ttft_p90_ms_median"] == 820
+    assert role["estimated_cost_usd_mean"] == 0.75
+    assert "cost_usd_mean" not in role
+    assert "workflow_steps" not in doc
+    assert role["cost_coverage"] == 1.0
     task_binds = [
         p
         for sql, p in zip(session.sqls, session.params, strict=True)
@@ -338,6 +382,8 @@ async def test_declared_multistep_tasks_preserve_multi_step_mode_without_phases(
     assert single_doc["workflow_modes"] == ["single", "multi_step"]
     assert single_doc["tasks"][0]["has_steps"] is True
     assert "workflow_steps" not in single_doc
+    assert "team_roles" not in single_doc
+    assert q.TEAM_ROLES not in single_session.sqls
 
 
 @pytest.mark.asyncio
@@ -405,6 +451,7 @@ async def test_task_tag_only_fallback_runs_team_queries_without_team_options(
     )
     assert doc is not None
     assert any("AS team_reward_when_assigned" in sql for sql in session.sqls)
+    assert q.TEAM_ROLES in session.sqls
     assert doc["workflow_modes"] == ["team"]
     assert doc["configurations"][0]["team"]["n_seats"] == 1
     assert doc["team_seats"][0]["seat_name"] == "lead"

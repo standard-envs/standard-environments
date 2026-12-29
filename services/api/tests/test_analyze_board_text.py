@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 from ge_api.services import analyze_stats
@@ -129,8 +129,8 @@ async def _serve(
     """`_served`'s body for a board (by default `_document`'s) and its judge pairing,
     with this viewer's hidden tasks, and the board's stored texts it served."""
     board, judge = (
-        SimpleNamespace(board_id=uuid4(), trial_ids=[uuid4()]),
-        SimpleNamespace(board_id=uuid4(), trial_ids=[uuid4()]),
+        Mock(board_id=uuid4(), trial_ids=[uuid4()]),
+        Mock(board_id=uuid4(), trial_ids=[uuid4()]),
     )
     texts = texts or _texts(_document())
     paired = _texts({"cells": [_cell("j1", HIDDEN), _cell("j1", SEEN)]})
@@ -151,7 +151,7 @@ async def _serve(
     monkeypatch.setattr(analyze_stats, "_status", status)
     monkeypatch.setattr(analyze_stats, "read_texts", read_texts)
     monkeypatch.setattr(analyze_stats, "_hidden_tasks", hidden)
-    body = await analyze_stats._served(None, None, board, judge, None, False)
+    body = await analyze_stats._served(AsyncMock(), Mock(), board, judge, Mock(), False)
     return body.decode(), texts
 
 
@@ -299,7 +299,7 @@ async def test_a_benchmark_read_names_its_public_history_and_a_dataset_read_does
         SimpleNamespace(board_id=uuid4(), trial_ids=[uuid4()]),
         SimpleNamespace(board_id=uuid4(), trial_ids=[uuid4()]),
     )
-    benchmark = SimpleNamespace(benchmark_id=uuid4())
+    benchmark = Mock(benchmark_id=uuid4())
     texts = _texts(_document())
 
     async def checked(*_: Any) -> tuple[Any, ...]:
@@ -325,8 +325,11 @@ async def test_a_benchmark_read_names_its_public_history_and_a_dataset_read_does
     monkeypatch.setattr(analyze_stats, "read_texts", read_texts)
     monkeypatch.setattr(analyze_stats, "_hidden_tasks", hidden)
     monkeypatch.setattr(analyze_stats, "_public_document", AsyncMock(return_value=None))
-    read = await analyze_stats.read_group_stats(None, None, benchmark, uuid4(), "")
-    dataset = await analyze_stats.read_dataset_stats(None, None, uuid4(), uuid4(), "")
+    session, viewer = AsyncMock(), Mock()
+    read = await analyze_stats.read_group_stats(session, viewer, benchmark, uuid4(), "")
+    dataset = await analyze_stats.read_dataset_stats(
+        session, viewer, uuid4(), uuid4(), ""
+    )
     named, aliased = _loads(read.decode()), _loads(dataset.decode())
     assert {c["task"] for c in named["board"]["cells"]} == {SEEN, HIDDEN}
     assert {c["task"] for c in named["judge"]["cells"]} == {SEEN, HIDDEN}
@@ -515,6 +518,10 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
     `["team_seat_tasks"]` without exposing raw hidden names."""
     document = _document() | {
         "workflow_modes": ["team", "multi_step"],
+        "team_roles": {
+            "appearances": [{"role": "orchestrator", "seat_trials": 2}],
+            "matched_substitutions": [],
+        },
         "team_seats": [
             {
                 "config": "c1",
@@ -538,11 +545,14 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
         ],
     }
     names, cases = {HIDDEN: "hidden task 1"}, {CASE: "hidden case 1"}
-    body, _ = await _serve(monkeypatch, names, cases, _texts(document))
+    texts = _texts(document)
+    assert '["team_roles"]' in dict(texts)
+    body, _ = await _serve(monkeypatch, names, cases, texts)
     served = _loads(body)
     assert not {HIDDEN, CASE} & _strings(served)
     board = served["board"]
     assert board["workflow_modes"] == ["team"]
+    assert board["team_roles"] == document["team_roles"]
     assert board["team_seats"] == document["team_seats"]
     assert board["team_seat_tasks"] == [
         {

@@ -1,4 +1,4 @@
-"""Pure team roster and per-seat rollups."""
+"""Pure team roster, seat and role rollups."""
 
 from __future__ import annotations
 
@@ -272,7 +272,7 @@ _SEAT_ID_FIELDS = (
 
 
 def _shared_metrics(row: Mapping[str, Any]) -> dict[str, Any]:
-    """Format direct seat metrics for `team_seats`."""
+    """Format direct metrics shared by seats and roles."""
     seat_trials = _int(row.get("seat_trials"))
     scored = _int(row.get("scored_trials"))
     assigned = _int(row.get("assigned_trials"))
@@ -463,6 +463,27 @@ def format_team_seats(
     return formatted
 
 
+def build_team_roles(role_rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Describe role appearances separately from paired substitutions."""
+    appearances = [
+        _strip_none(
+            {
+                "role": _text(row.get("role")),
+                "labels": _clean_labels(row.get("labels")),
+                "cli": _text(row.get("cli")),
+                "model": _text(row.get("model")),
+                "reasoning": _text(row.get("reasoning")),
+                "lineups": _int(row.get("lineups")),
+                "seat_instances": _int(row.get("seat_instances")),
+                **_shared_metrics(row),
+            },
+            keep=frozenset({"role", "labels", "cli", "model", "reasoning"}),
+        )
+        for row in role_rows
+    ]
+    return {"appearances": appearances, "matched_substitutions": []}
+
+
 def select_seat_task_budget(
     seat_rows: Sequence[Mapping[str, Any]],
 ) -> tuple[list[str], list[str]]:
@@ -525,14 +546,16 @@ def build_team_sections(
     configs_meta: Sequence[Mapping[str, Any]],
     team_options: Mapping[str, Mapping[str, Any]],
     seat_rows: Sequence[Mapping[str, Any]],
+    role_rows: Sequence[Mapping[str, Any]],
     task_rows: Sequence[Mapping[str, Any]],
     has_steps: bool = False,
 ) -> dict[str, Any]:
-    """Assemble team roster, seat, and seat-task board sections off the event loop."""
+    """Assemble the team roster and rollups off the event loop."""
     team_meta = build_config_team_meta(configs_meta, team_options, seat_rows)
     return {
         "team_meta": team_meta,
         "workflow_modes": workflow_modes(configs_meta, team_meta, has_steps),
         "team_seats": format_team_seats(seat_rows),
+        "team_roles": build_team_roles(role_rows) if role_rows else None,
         "team_seat_tasks": build_team_seat_tasks(task_rows),
     }

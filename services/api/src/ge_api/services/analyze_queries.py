@@ -406,6 +406,9 @@ MAX_ROLE_LABEL_BYTES = 1024
 #: Max uncompressed bytes for `trial_team_members` text columns before grouping
 #: (2026-12-29: measured PG 18.7 500×256 KiB TOAST bound).
 MAX_TEAM_TEXT_BYTES = 256
+#: 2026-12-29: even 32 compressed seats returned 16.3 MB of role rows.
+#: Bound both the identity fields and the number of groups.
+MAX_TEAM_ROLE_GROUPS = 200
 #: Max distinct seats kept per config in `TEAM_SEATS`
 #: (2026-12-29: measured PG 18.7 500×1,000 seat bound).
 MAX_CONFIG_SEATS = 100
@@ -774,6 +777,64 @@ SELECT o.config,
  GROUP BY o.config, tm.seat_name
  ORDER BY o.config, tm.seat_name
 """
+
+
+def _role_runtime(field: str) -> str:
+    """Prefer a bounded plan, then the observed value, for each runtime field."""
+    planned = _bounded_text(f"tm.planned_{field}")
+    observed = _bounded_text(f"tm.observed_{field}")
+    return f"COALESCE({planned}, {observed}, '') AS {field}"
+
+
+#: Count appearances across configurations, then use each run's seats once for
+#: metrics even when two model groups count the same trial.
+TEAM_ROLES = f"""
+WITH {_TEAM_OUTCOMES},
+raw_members AS MATERIALIZED (
+  SELECT o.config, o.root_trial_id,
+         {_bounded_text("tm.seat_name")} AS seat_name,
+         COALESCE({_bounded_text("tm.role")}, '') AS role,
+         {_BOUNDED_LABELS} AS labels,
+         {_role_runtime("cli")},
+         {_role_runtime("model")},
+         {_role_runtime("reasoning")},
+         tm.lifecycle_status, tm.assigned, tm.assignment_count, tm.n_steps,
+         tm.n_input_tokens, tm.n_cache_tokens, tm.n_output_tokens, tm.unpriced_requests
+    FROM o
+    JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
+   WHERE {_bounded_text("tm.seat_name")} IS NOT NULL
+),
+top_groups AS MATERIALIZED (
+  SELECT role, labels, cli, model, reasoning,
+         count(DISTINCT config) AS lineups,
+         count(DISTINCT (config, seat_name)) AS seat_instances
+    FROM raw_members
+   GROUP BY role, labels, cli, model, reasoning
+   ORDER BY count(*) DESC, role COLLATE "C", cli COLLATE "C", model COLLATE "C",
+            reasoning COLLATE "C", labels::text COLLATE "C"
+   LIMIT {MAX_TEAM_ROLE_GROUPS}
+),
+o_dedup AS (
+  SELECT DISTINCT ON (o.root_trial_id)
+         o.config, o.root_trial_id, o.outcome_class, o.score_reward
+    FROM o
+   ORDER BY o.root_trial_id, (o.outcome_class = 'scored') DESC,
+            (o.trial_id <> o.root_trial_id) DESC, o.trial_id DESC, o.config
+),
+role_metrics AS (
+  SELECT role, labels, cli, model, reasoning, tg.lineups, tg.seat_instances,
+         {_SEAT_METRIC_SELECT}
+    FROM o_dedup o
+    JOIN raw_members tm USING (config, root_trial_id)
+    JOIN top_groups tg USING (role, labels, cli, model, reasoning)
+    LEFT JOIN trial_actor_metric_projections am
+      ON am.trial_id = o.root_trial_id AND am.phase = '' AND am.actor = tm.seat_name
+   GROUP BY role, labels, cli, model, reasoning, tg.lineups, tg.seat_instances
+)
+SELECT * FROM role_metrics
+ ORDER BY role, cli, model, reasoning, labels::text
+"""
+
 
 #: Board-bounded, SQL-collapsed per-config × per-seat By-Task measures.
 TEAM_SEAT_TASKS = f"""
