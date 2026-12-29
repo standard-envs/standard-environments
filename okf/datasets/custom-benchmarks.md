@@ -2204,6 +2204,8 @@ does a switch of the Model groups audience or the Standard group or partition, w
 the panel (keyed by audience, or by the page's `group_id` and `partition_id`). The panel is
 built from the page already loaded. Its missing-task list (with contributors and routes) is
 read from `GET .../round-gap` only when the list opens, so a panel at rest makes no read.
+Standard and Model group round gaps and successful completion previews carry the matched
+row's public `competitor_kind` and `team` when present, preserving its lineup label.
 `Complete this round` calls
 `GET /custom-benchmarks/{id}/leaderboard/completion?configuration_id=&round_number=`
 (with the page's `group_id`/`partition_id`), or

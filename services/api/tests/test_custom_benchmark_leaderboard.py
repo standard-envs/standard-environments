@@ -1098,3 +1098,71 @@ def test_unstamped_team_launchers_follow_the_scored_harness(merged: bool) -> Non
             ("team", "gpt-6.3-astra [team]"),
             ("package", "gpt-6.3-astra [package]"),
         ]
+
+
+@pytest.mark.parametrize("kind", ["team", "single", "unresolved", None])
+async def test_round_gap_keeps_the_matched_competitor(
+    monkeypatch: pytest.MonkeyPatch, kind: str | None
+) -> None:
+    """Progress keeps the row's public identity even when its newest trial differs."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import round_completion as completion
+    from ge_api.services.evaluation_config import team_lineup
+    from ge_api.services.leaderboard_scoring import leaderboard_row
+    from ge_api.services.leaderboard_workflows import live_workflows
+
+    held, first, second = board(), task("first"), task("second")
+    keys = list(exact(first, second))
+    key = digest()
+    entry = scored(key, str(uuid4()), [first], rounds=0)
+    config = entry.samples[0]["config"]
+    if kind != "single":
+        lineup = team_lineup({"lead": {"cli": "codex", "model": "m"}})
+        assert lineup is not None
+        seats, lineup_digest = lineup
+        config.update(
+            harness="team-harness",
+            model_provider="team-harness",
+            model_name=lineup_digest,
+            agent_options={"seats": seats, "lineup_digest": lineup_digest},
+        )
+    row = leaderboard_row(key, entry, keys)
+    if kind == "unresolved":
+        row.original_configurations = [config, config | {"harness": "codex"}]
+    if kind is not None:
+        live_workflows([first, second], [row])
+    page = answered(held, digest()).with_scored([row], keys)
+    page.incomplete = [row]
+    current = {str(t.task_id): t for t in (first, second)}
+    stats = completion._RoundTrials(config, key, [], [], [], EARLIER)
+    monkeypatch.setattr(
+        completion, "_current_tasks", AsyncMock(return_value=(current, {}))
+    )
+    monkeypatch.setattr(completion, "_round_trials", AsyncMock(return_value=stats))
+    monkeypatch.setattr(completion, "observed_efforts", AsyncMock(return_value={}))
+
+    gap = await completion._row_gap(
+        AsyncMock(),
+        page,
+        lambda candidate: candidate.configuration_id == key,
+        1,
+        completion.TaskSource(custom_benchmark_id=held.benchmark_id),
+        principal=OWNER,
+        admitted=None,
+        task_range=None,
+        row_key=key,
+        missing_limit=20,
+        missing_offset=0,
+    )
+    progress = gap.progress.model_dump(mode="json")
+    assert gap.missing == [second.task_id]
+    if kind is None:
+        assert "competitor_kind" not in progress
+    else:
+        assert progress.get("competitor_kind") == kind
+    if kind == "team":
+        assert progress["team"]["label"] == "m"
+        assert progress["team"]["seats"][0]["name"] == "lead"
+    else:
+        assert "team" not in progress

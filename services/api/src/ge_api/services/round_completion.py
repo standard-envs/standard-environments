@@ -1327,7 +1327,7 @@ async def _row_gap(
     )
     covered = {e.task_key for e in in_round}
     missing_keys = [key for key in page.task_keys if key not in covered]
-    if not in_round or not missing_keys:
+    if row is None or not in_round or not missing_keys:
         raise RoundCompletionRefused(
             "this round is complete or no longer offered; refresh the leaderboard"
         )
@@ -1361,6 +1361,8 @@ async def _row_gap(
             )
     stats = await _round_trials(session, [e.trial_id for e in in_round])
     progress = DatasetLeaderboardProgressRead(
+        competitor_kind=row.competitor_kind,
+        team=row.team,
         configuration=progress_configuration(
             stats.document,
             stats.digest,
@@ -1399,9 +1401,7 @@ async def _row_gap(
         source,
         progress,
         [task.task_id for task in missing],
-        frozenset(e.configuration_id for e in row.evidence if e.configuration_id)
-        if row is not None
-        else frozenset(),
+        frozenset(e.configuration_id for e in row.evidence if e.configuration_id),
         admitted,
         row_key,
         stats.judges,

@@ -76,3 +76,15 @@
   kind: reread
   status: pass
   method: "Read the workflow and launcher paragraph against evaluate_configuration, merge_original_configurations, initial_metadata, _launcher and live_workflows. Other sections and browser behavior were not rechecked."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T10:42:59.935318Z"
+  kind: reread
+  status: pass
+  method: "Read the Standard and Model group gap paragraph against _row_gap, both gap callers, complete_gap, completion_read and the API routes. Other sections and browser behavior were not rechecked."
+- note: "okf/architectures/organizations.md"
+  by: "codex/sta-1841-dynamic-leaderboard-api"
+  at: "2026-12-29T10:43:01.548203Z"
+  kind: reread
+  status: pass
+  method: "Read the hidden task exception in Tasks and benchmarks against _current_tasks, _row_gap and the two task access regression tests in test_organization_access. The fixture carries the public competitor fields for successful progress. Other sections were not rechecked."
