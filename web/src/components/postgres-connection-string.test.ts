@@ -116,6 +116,19 @@ describe("parsePostgresConnectionString", () => {
         `postgresql://reader@db.example.com/lanes?Password=${querySecret}&opt=a`,
       ),
     ).toBe("postgresql://reader@db.example.com/lanes?opt=a");
+    expect(
+      withoutPassword("postgresql://reader:pw@db.example.com/lanes#mark"),
+    ).toBe("postgresql://reader@db.example.com/lanes#mark");
+    expect(
+      withoutPassword(
+        `postgresql://reader@db.example.com/lanes?password=${querySecret}#mark`,
+      ),
+    ).toBe("postgresql://reader@db.example.com/lanes#mark");
+    expect(
+      withoutPassword(
+        `postgresql://db.example.com/lanes?password=${querySecret}&opt=a`,
+      ),
+    ).toBe("postgresql://db.example.com/lanes?opt=a");
   });
 
   it("names a broken percent encoding", () => {

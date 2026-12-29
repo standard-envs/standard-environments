@@ -152,11 +152,14 @@ export function withoutPassword(value: string): string {
     marks.length ? Math.min(...marks) : rest.length,
   );
   const at = authority.lastIndexOf("@");
-  if (at < 0) return text;
-  const login = authority.slice(0, at).split(":")[0];
+  const head = at < 0 ? authority : `${authority.slice(0, at).split(":")[0]}@${authority.slice(at + 1)}`;
   const after = rest.slice(authority.length);
-  const queryAt = after.search(/[?#]/);
-  const path = queryAt < 0 ? after : after.slice(0, queryAt);
-  const query = queryAt < 0 ? "" : queryWithoutPassword(after.slice(queryAt));
-  return `${scheme[0]}${login}@${authority.slice(at + 1)}${path}${query}`;
+  // A "#" starts the fragment, which stays whole; only the query before it loses `password`.
+  const hashAt = after.indexOf("#");
+  const before = hashAt < 0 ? after : after.slice(0, hashAt);
+  const fragment = hashAt < 0 ? "" : after.slice(hashAt);
+  const queryAt = before.indexOf("?");
+  const path = queryAt < 0 ? before : before.slice(0, queryAt);
+  const query = queryAt < 0 ? "" : queryWithoutPassword(before.slice(queryAt));
+  return `${scheme[0]}${head}${path}${query}${fragment}`;
 }
