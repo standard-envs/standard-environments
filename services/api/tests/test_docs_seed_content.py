@@ -508,6 +508,34 @@ def test_runs_guide_names_every_get_runs_parameter():
         assert parameter in named
 
 
+def test_benchmark_guides_explain_rest_leaderboard_filters():
+    """Keep both guides aligned with the accepted query and its validation limits."""
+    from ge_api.routers.leaderboard_filters import parse_facet_filters
+    from ge_api.services.leaderboard_facets import (
+        MAX_SEAT_CHOICES,
+        MAX_SEAT_FILTERS,
+        MAX_SEAT_FILTERS_BYTES,
+        MAX_SEAT_LABEL_KEYS,
+    )
+
+    for slug in ("benchmarks", "custom-benchmarks"):
+        guide = next(g for g in load_seed_guides() if g["slug"] == slug)
+        text = " ".join(_text(b) for b in guide["blocks"] if b["type"] == "paragraph")
+        for name in inspect.signature(parse_facet_filters).parameters:
+            assert name in text, (slug, name)
+        for rule in (
+            f"{MAX_SEAT_FILTERS_BYTES:,} UTF-8 bytes",
+            f"{MAX_SEAT_FILTERS} distinct predicates",
+            f"{MAX_SEAT_LABEL_KEYS} label lists",
+            f"{MAX_SEAT_CHOICES} choices",
+            "same seat",
+            "without NUL",
+            "original ranks",
+            "Building",
+        ):
+            assert rule in text, (slug, rule)
+
+
 def test_benchmarks_guide_explains_empty_standard_task_qa():
     """The evidence guide explains a Standard start without saved groups."""
     evidence = _inline(_block("benchmarks", "benchmarks-task-qa-evidence")["content"])

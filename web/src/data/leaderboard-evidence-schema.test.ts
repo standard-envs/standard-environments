@@ -3,6 +3,14 @@ import fixture from "@/data/__fixtures__/code-review-leaderboard-group-page.json
 import { pageSchema, storedPageSchema } from "./custom-benchmark-leaderboard";
 import { storedModelGroupPageSchema } from "./leaderboard-model-groups";
 
+it("retains the enrichment flag on both stored page shapes", () => {
+  const page = { ...fixture, items: [], incomplete: [], workflow_enriched: true };
+  for (const schema of [storedPageSchema, storedModelGroupPageSchema]) {
+    expect(schema.parse(page)).toHaveProperty("workflow_enriched", true);
+  }
+  expect(pageSchema.parse(page)).not.toHaveProperty("workflow_enriched");
+});
+
 it("accepts either inline evidence or a complete part reference, never a missing row", () => {
   const page = structuredClone(fixture);
   expect(storedPageSchema.safeParse(page).success).toBe(true);

@@ -2036,7 +2036,8 @@ including ordinary reader copies, and uses the existing fallback for that viewer
 An overall score bound or a step without bounds can still use an older page.
 On the [dataset rounds and snapshot routes](dataset-taxonomy-publication.md), a specific
 kind, a nonempty seat filter or a score bound on a named step returns Building while
-the header lacks its workflows part, even with `include_unscored=true`.
+the header lacks its workflows part or any stored round for the dataset lacks
+`workflow_enriched`, even with `include_unscored=true`.
 
 ### Sorting and group reads
 

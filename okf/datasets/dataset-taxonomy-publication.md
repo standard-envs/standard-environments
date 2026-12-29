@@ -1264,8 +1264,8 @@ ADR-0053; affects both REST routes and the Benchmarks Library Standard view on e
 `score` mark serves the stored rows with `scores_updating: true` until the run-end rebuild
 lands. On both routes, a specific competitor kind, a nonempty seat filter or a score bound
 on a named step also requires the header's [workflows part](../architectures/analyze-board.md).
-Until the rebuild stores it, those requests return `building: true` with no rows,
-even with a data or score mark.
+If it is missing or any stored round for this dataset lacks `workflow_enriched`,
+those requests return `building: true` with no rows, even with a data or score mark.
 Since 2026-12-12 (STA-862), public dataset completion and Library campaign conversion
 (`round_completion._round_gap`) also read the settled stored board in one snapshot via
 `stored_dataset_leaderboard(..., missing_limit=ALL_ROWS, section="progress",

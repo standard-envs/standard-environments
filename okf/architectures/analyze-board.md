@@ -754,9 +754,11 @@ counts matches and limits held or nearest progress to matching rounds with publi
 Both dataset leaderboard GETs check for the header's `["workflows"]` part before
 reading round configurations when a request specifies a competitor kind other than
 `all`, a nonempty seat filter or a named step with a minimum or maximum score.
-If the part is absent, they return Building with empty rows until the rebuild stores it,
-even with `include_unscored=true`. A round score bound or a step without bounds
-does not by itself require the part.
+The first workflow builds stored that part without counted step scores. Both GETs
+return Building with empty rows if the part is absent or any stored round for that
+dataset lacks `workflow_enriched`, even with `include_unscored=true`. The check stops
+at the first missing marker and can inspect every round on a rebuilt dataset.
+An overall score bound or a step without bounds does not by itself require this check.
 The [seat filter rules](../datasets/custom-benchmarks.md#leaderboard-filters) limit
 each match to 16 distinct seat lookups. The API checks the decoded byte length
 before parsing and counts label keys and choices across those lookups before

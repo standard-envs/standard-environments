@@ -7,7 +7,7 @@ import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@ta
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
-import { hasFacetFilters, matchingIndices, replicaCompetitors } from "@/data/leaderboard-filters";
+import { hasFacetFilters, matchingIndices, replicaCompetitors, requiresWorkflowEnrichment } from "@/data/leaderboard-filters";
 import type { FacetFilters } from "./leaderboard-facets";
 import { isPurged } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
@@ -88,12 +88,13 @@ function nextRevocationBoundary(previous: number) {
 }
 
 /** Filter the stored order before paging. Let REST handle revisions, unsupported sorts and missing facets. */
-export function pageForRead<P extends { items: unknown[]; incomplete?: unknown[]; workflows?: unknown }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number },
+export function pageForRead<P extends { items: unknown[]; incomplete?: unknown[]; workflows?: unknown; workflow_enriched?: boolean }>(row: { page: P; pageOrders: Record<string, number[]>; scoresUpdating: boolean; scoresStale: boolean; computedAt: number },
   { revision = null, offset = 0, limit = PAGE_SIZE, sort = [], filters }: Cut): P | undefined {
   if (revision !== null || sort.length > 1) return undefined;
   const order = sort.length ? row.pageOrders[sort[0]] : undefined;
   if (sort.length && !order) return undefined;
   const page = row.page;
+  if (requiresWorkflowEnrichment(filters) && page.workflow_enriched !== true) return undefined;
   let items = order ? order.map((index) => page.items[index]) : page.items;
   let filtered;
   if (hasFacetFilters(filters)) {
@@ -108,8 +109,10 @@ export function pageForRead<P extends { items: unknown[]; incomplete?: unknown[]
   }
   // The replica publishes only the board's own row, so its page and its board share one time.
   const computed_at = new Date(row.computedAt).toISOString();
-  return { ...page, ...filtered, items: items.slice(offset, offset + limit), limit, offset,
+  const result = { ...page, ...filtered, items: items.slice(offset, offset + limit), limit, offset,
     scores_updating: row.scoresUpdating, scores_stale: row.scoresStale, computed_at, board_computed_at: computed_at };
+  delete result.workflow_enriched;
+  return result;
 }
 
 /** Share an existing read only with descendants using the same viewer, replica and stored page. */

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { hasFacetFilters, matchingIndices, replicaCompetitors, type Workflows } from "@/data/leaderboard-filters";
+import { hasFacetFilters, matchingIndices, replicaCompetitors, requiresWorkflowEnrichment, type Workflows } from "@/data/leaderboard-filters";
 import { extractWorkflowFacets, type CompetitorRow, type FacetFilters } from "./leaderboard-facets";
 import { byCodePoint } from "./by-code-point";
 import {
@@ -50,6 +50,7 @@ type Options = {
 /** Fill the contributor labels that REST resolves when it reads a stored row. */
 function publicRow(row: Row, names: Options["names"]) {
   const { contributor_shares, ...value } = publicRowSchema.parse(row.publicRow);
+  delete value.workflow_enriched;
   return {
     ...value,
     contributors: contributor_shares.map((share) => ({
@@ -97,7 +98,7 @@ function observedWorkflows(rows: CompetitorRow[]): NonNullable<Workflows> {
 /** Select the same rounds for paging, contributor names and missing-task membership. */
 export function selectZeroRounds<H extends Header>(header: H, filters?: FacetFilters): H | undefined {
   const { completedRows, incompleteRows } = header;
-  const rows = replicaCompetitors([...completedRows, ...incompleteRows].map((row) => row.publicRow));
+  const rows = replicaCompetitors([...completedRows, ...incompleteRows].map((row) => row.publicRow), requiresWorkflowEnrichment(filters));
   if (!rows || completedRows.length !== header.completeRoundCount) return hasFacetFilters(filters) ? undefined : header;
   const workflows = observedWorkflows(rows);
   if (!hasFacetFilters(filters)) return { ...header, workflows };

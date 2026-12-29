@@ -1132,12 +1132,12 @@ it("selects filtered round contributors and gap members before paging the Zero h
   const done = makeZeroCompletedRow("done", "user-2");
   const first = makeZeroIncompleteRow("first");
   const partial = makeZeroIncompleteRow("partial", "edd0bd3f-cd1b-43df-94b6-dd3528b9a7ba", [3], "user-2");
-  const team = { competitor_kind: "team", team: { label: "Astra", seats: [{ name: "developer", model: "Astra" }] } };
+  const team = { workflow_enriched: true, competitor_kind: "team", team: { label: "Astra", seats: [{ name: "developer", model: "Astra" }] } };
   act(() => boardOf()(makeZeroHeader(DATASET_A, "unused", {
     completeRoundCount: 2,
-    completedRows: [{ ...solo, publicRow: { ...solo.publicRow, competitor_kind: "single" } },
+    completedRows: [{ ...solo, publicRow: { ...solo.publicRow, competitor_kind: "single", workflow_enriched: true } },
       { ...done, publicRow: { ...done.publicRow, ...team } }],
-    incompleteRows: [{ ...first, publicRow: { ...first.publicRow, competitor_kind: "single" } },
+    incompleteRows: [{ ...first, publicRow: { ...first.publicRow, competitor_kind: "single", workflow_enriched: true } },
       { ...partial, publicRow: { ...partial.publicRow, ...team } }],
   }), "complete"));
   expect(screen.getByTestId("state")).toHaveTextContent("rows:done|prog:partial");

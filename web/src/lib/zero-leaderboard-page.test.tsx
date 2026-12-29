@@ -839,11 +839,23 @@ describe("team facet pages", () => {
     ...groupPage.items[0], ...row, configuration_id: String(row.rank),
   }));
   const base = pageRow({ benchmarkId: PAGE_BENCHMARK, groupId: null, partitionId: null }, { items, total: items.length });
-  const row = { ...base, page: { ...base.page, incomplete: [], workflows: golden.workflows } };
+  const legacy = { ...base, page: { ...base.page, incomplete: [], workflows: golden.workflows } };
+  const row = { ...legacy, page: { ...legacy.page, workflow_enriched: true } };
   const query = { filters: golden.filters, offset: golden.cut.offset, limit: golden.cut.limit };
 
   /** Try the same complete replica with each filter list. */
   const read = (seat_filters: SeatPredicate[]) => pageForRead(row, { filters: { seat_filters } });
+
+  it("requires enriched pages for workflow filters even when an old page carries a summary", () => {
+    for (const filters of [{ competitor_kind: "single" as const }, { seat_filters: [{ role: ["builder"] }] },
+      { step: "build", min_score: 0 }, { step: "build", max_score: 0, include_unscored: true }]) {
+      expect(pageForRead(legacy, { filters })).toBeUndefined();
+      expect(pageForRead(row, { filters })).toBeDefined();
+    }
+    expect(pageForRead(legacy, { filters: { step: "build" } })).toBeDefined();
+    expect(pageForRead(legacy, { filters: { min_score: 0 } })).toBeDefined();
+    expect(pageForRead(row, query)).not.toHaveProperty("workflow_enriched");
+  });
 
   it("leaves invalid bounds and text to REST even when unscored rows could match", () => {
     for (const filters of [{ min_score: 1, max_score: 0 }, { min_score: Number.NaN }, { max_score: Infinity }, { step: "x\0" }]) {

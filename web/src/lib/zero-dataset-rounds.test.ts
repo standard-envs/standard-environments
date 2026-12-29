@@ -374,12 +374,12 @@ describe("Zero dataset rounds", () => {
 });
 
 describe("team facet rounds", () => {
-  const team = { competitor_kind: "team", team: { label: "Astra/builder", seats: [{ name: "dev", role: "builder", model: "Astra" }] } };
+  const team = { workflow_enriched: true, competitor_kind: "team", team: { label: "Astra/builder", seats: [{ name: "dev", role: "builder", model: "Astra" }] } };
   const filters = { seat_filters: [{ role: ["builder"] }], min_score: 0.4 };
   const synced = {
     ...header, completeRoundCount: 3,
     completedRows: [
-      { publicRow: { ...complete.publicRow, competitor_kind: "single" } },
+      { publicRow: { ...complete.publicRow, competitor_kind: "single", workflow_enriched: true } },
       { publicRow: { ...complete.publicRow, ...team, score: 0.6, round_number: 2 } },
       { publicRow: { ...complete.publicRow, ...team, score: 0.5, round_number: 3 } },
     ],
@@ -388,6 +388,24 @@ describe("team facet rounds", () => {
       { ...held, publicRow: { ...held.publicRow, ...team } },
     ],
   };
+
+  it.each(["completedRows", "incompleteRows"] as const)("defers workflow reads with a pre-enrichment round in %s", (list) => {
+    const legacy = structuredClone(synced);
+    Reflect.deleteProperty(legacy[list][1].publicRow, "workflow_enriched");
+    for (const filters of [{ competitor_kind: "team" as const }, { seat_filters: [{ role: ["builder"] }] },
+      { step: "build", min_score: 0 }, { step: "build", max_score: 0, include_unscored: true }]) {
+      expect(zeroDatasetRoundsToPage(legacy, { names, members, query: { ...query, filters } })).toBeUndefined();
+    }
+    for (const filters of [{ step: "build" }, { min_score: 0 }]) {
+      expect(zeroDatasetRoundsToPage(legacy, { names, members, query: { ...query, filters } })).toBeDefined();
+    }
+    const page = zeroDatasetRoundsToPage(synced, { names, members, query: {
+      ...query, filters: { step: "build", min_score: 0, include_unscored: true },
+    } });
+    expect(page?.total).toBe(3);
+    expect(page?.items[0]).not.toHaveProperty("workflow_enriched");
+    expect(page?.nearestIncompleteRound).not.toHaveProperty("workflow_enriched");
+  });
 
   it("filters completed rounds before paging and preserves their original ranks", () => {
     const page = zeroDatasetRoundsToPage(synced, { names, members, query: { ...query, filters, offset: 1 } });

@@ -661,8 +661,8 @@ def public_round(
     task_count: int,
     observed: Mapping[str, Iterable[str]],
 ) -> dict[str, Any]:
-    """The round as REST serializes it, less `_READ_TIME`, with each share's user id
-    only where REST credits one; Zero publishes this and never the payload."""
+    """Publish the round without read-time fields, with the enrichment marker
+    and credited contributor IDs for Zero."""
     shares = stored.payload["contributors"]
     row = {
         **stored_round(stored),
@@ -682,10 +682,12 @@ def public_round(
     exclude = set(_READ_TIME)
     # An effort refresh can infer a kind from a legacy config before the rebuild
     # supplies the seat labels and step scores Zero needs for filtered reads.
-    if not stored.payload.get(WORKFLOW_ENRICHED):
+    enriched = stored.payload.get(WORKFLOW_ENRICHED) is True
+    if not enriched:
         exclude.update(("competitor_kind", "team", "step_scores"))
     return {
         **read.model_dump(mode="json", exclude=exclude),
+        **({WORKFLOW_ENRICHED: True} if enriched else {}),
         "contributor_shares": [
             {
                 "user_id": share["user_id"] if share["attributed"] else None,
@@ -1265,11 +1267,14 @@ async def stored_dataset_leaderboard(
         )
         return DatasetLeaderboard([], 0, 0, None, building=True)
     if requires_workflow_enrichment(filters):
-        # The rebuild stores the part and row facets together. Don't infer them
-        # by loading every offered configuration on a public page read.
+        # Earlier builds stored the summary before rounds carried counted step
+        # scores. A missing score is ambiguous until the row has been rebuilt.
         rebuilt = sa.exists().where(
             AnalyzeBoardPart.board_id == header.board_id,
             AnalyzeBoardPart.part == WORKFLOWS,
+        ) & ~sa.exists().where(
+            StoredDatasetRoundRow.dataset_id == dataset_id,
+            StoredDatasetRoundRow.payload[WORKFLOW_ENRICHED].is_(None),
         )
         if not await session.scalar(sa.select(rebuilt)):
             logger.info(

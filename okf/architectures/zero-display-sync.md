@@ -770,7 +770,9 @@ for a REST read. The effort backfill marks every stored page and board that show
 For Standard groups and Model groups on benchmarks and datasets, `pageForRead` keeps the
 stored order, filters before paging and retains the original ranks. A filtered read requires
 page-level `workflows` and a kind on each row, including incomplete and off-page rows.
-A team needs a roster with at least one seat. If these are missing, REST answers.
+A team needs a roster with at least one seat. A specific kind, a nonempty seat
+filter or a bounded named step also requires `workflow_enriched: true` on the
+stored page. If these are missing, REST answers.
 Both group and round reads defer nonfinite or reversed score bounds and invalid
 filter text to REST.
 [Custom benchmarks](../datasets/custom-benchmarks.md#leaderboard-filters) describes the query.
@@ -786,6 +788,7 @@ Rebuilt rows include agreed seat roles and labels, effort and drift on resolved 
 and `step_scores` for steps with scored rewards. The temporary grade-to-root map stays out
 of the published round.
 
+The public row carries `workflow_enriched: true` when its stored payload does.
 An effort refresh on a round whose payload lacks `workflow_enriched` omits the kind,
 team and step scores from `public_row`. This keeps a kind inferred from an older
 configuration from making the replica look complete before the rebuild.
@@ -793,8 +796,10 @@ configuration from making the replica look complete before the rebuild.
 The browser derives observed workflows from both round lists before filtering. REST also
 reads the public task flags. A filtered read falls back to REST when the completed count
 disagrees with the rows, a row lacks its kind or a team lacks seats. For a specific kind,
-a nonempty seat filter or a score bound on a named step, REST returns Building while the
-header lacks its workflows part. The browser selects matching rounds before looking up
+a nonempty seat filter or a score bound on a named step, Zero also requires that marker
+on every completed and incomplete public row. Older replicas use REST until refreshed.
+REST returns Building if the header lacks its workflows part or any stored round for
+that dataset lacks the marker. The browser selects matching rounds before looking up
 contributors and missing tasks. Snapshot and progress cache keys include the requested
 filters under the same viewer and dataset.
 

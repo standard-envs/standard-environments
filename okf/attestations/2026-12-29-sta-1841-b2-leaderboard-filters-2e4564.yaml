@@ -19,71 +19,36 @@
   details: "A stored group page missing required facets uses the existing uncut fallback for filtered reads. The cold wait still requires coldNoRow."
 - note: "okf/architectures/analyze-board.md"
   by: "codex/sta-1841-b2-leaderboard-filters"
-  at: "2026-12-29T16:58:37.762695Z"
+  at: "2026-12-29T19:19:28.200663Z"
   kind: reread
   status: pass
-  method: "Checked the edited dataset rounds and leaderboard filter paragraphs against the two dataset routes, stored_dataset_leaderboard, read_round_page, _replace_rows, _backfill_dataset_headers and the Zero fallback. Did not reread unrelated sections."
-  details: "A specific competitor kind or a nonempty seat filter requires the stored workflows part on both dataset rounds GETs. A missing part returns Building before a held or paged read. Score and unfiltered reads keep their prior behavior."
+  method: "Compared the edited leaderboard and guide paragraphs with both seeded guides, the filter parser, stored_dataset_leaderboard, public_round, both Zero selectors, stored page schemas and the PG18.7 synthetic marker plans. Did not reread unrelated sections."
+  details: "The guides describe filter options, limits, ranks and totals. Specific kinds, seat predicates or bounded named steps require workflow data. REST checks the dataset summary and row markers. Zero checks the group page marker or each public round marker."
 - note: "okf/architectures/zero-display-sync.md"
   by: "codex/sta-1841-b2-leaderboard-filters"
-  at: "2026-12-29T16:58:37.762695Z"
+  at: "2026-12-29T19:19:28.200663Z"
   kind: reread
   status: pass
-  method: "Checked the edited dataset rounds and leaderboard filter paragraphs against the two dataset routes, stored_dataset_leaderboard, read_round_page, _replace_rows, _backfill_dataset_headers and the Zero fallback. Did not reread unrelated sections."
-  details: "A specific competitor kind or a nonempty seat filter requires the stored workflows part on both dataset rounds GETs. A missing part returns Building before a held or paged read. Score and unfiltered reads keep their prior behavior."
+  method: "Compared the edited leaderboard and guide paragraphs with both seeded guides, the filter parser, stored_dataset_leaderboard, public_round, both Zero selectors, stored page schemas and the PG18.7 synthetic marker plans. Did not reread unrelated sections."
+  details: "The guides describe filter options, limits, ranks and totals. Specific kinds, seat predicates or bounded named steps require workflow data. REST checks the dataset summary and row markers. Zero checks the group page marker or each public round marker."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "codex/sta-1841-b2-leaderboard-filters"
-  at: "2026-12-29T16:58:37.762695Z"
+  at: "2026-12-29T19:19:28.200663Z"
   kind: reread
   status: pass
-  method: "Checked the edited dataset rounds and leaderboard filter paragraphs against the two dataset routes, stored_dataset_leaderboard, read_round_page, _replace_rows, _backfill_dataset_headers and the Zero fallback. Did not reread unrelated sections."
-  details: "A specific competitor kind or a nonempty seat filter requires the stored workflows part on both dataset rounds GETs. A missing part returns Building before a held or paged read. Score and unfiltered reads keep their prior behavior."
+  method: "Compared the edited leaderboard and guide paragraphs with both seeded guides, the filter parser, stored_dataset_leaderboard, public_round, both Zero selectors, stored page schemas and the PG18.7 synthetic marker plans. Did not reread unrelated sections."
+  details: "The guides describe filter options, limits, ranks and totals. Specific kinds, seat predicates or bounded named steps require workflow data. REST checks the dataset summary and row markers. Zero checks the group page marker or each public round marker."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "codex/sta-1841-b2-leaderboard-filters"
-  at: "2026-12-29T16:58:37.762695Z"
+  at: "2026-12-29T19:19:28.200663Z"
   kind: reread
   status: pass
-  method: "Checked the edited dataset rounds and leaderboard filter paragraphs against the two dataset routes, stored_dataset_leaderboard, read_round_page, _replace_rows, _backfill_dataset_headers and the Zero fallback. Did not reread unrelated sections."
-  details: "A specific competitor kind or a nonempty seat filter requires the stored workflows part on both dataset rounds GETs. A missing part returns Building before a held or paged read. Score and unfiltered reads keep their prior behavior."
-- note: "okf/architectures/analyze-board.md"
+  method: "Compared the edited leaderboard and guide paragraphs with both seeded guides, the filter parser, stored_dataset_leaderboard, public_round, both Zero selectors, stored page schemas and the PG18.7 synthetic marker plans. Did not reread unrelated sections."
+  details: "The guides describe filter options, limits, ranks and totals. Specific kinds, seat predicates or bounded named steps require workflow data. REST checks the dataset summary and row markers. Zero checks the group page marker or each public round marker."
+- note: "okf/architectures/docs-authoring.md"
   by: "codex/sta-1841-b2-leaderboard-filters"
-  at: "2026-12-29T17:37:13.884279Z"
+  at: "2026-12-29T19:19:28.200663Z"
   kind: reread
   status: pass
-  method: "Checked the changed dataset leaderboard and snapshot paragraphs against both route calls, stored_dataset_leaderboard, round_matches_facets and selectZeroRounds. Did not reread unrelated sections."
-  details: "A specific kind, nonempty seat filter or score bound on a named step requires the header workflows part. Both GETs return Building without it, even with include_unscored. Ordinary score bounds and a step without bounds do not require it by themselves."
-- note: "okf/architectures/zero-display-sync.md"
-  by: "codex/sta-1841-b2-leaderboard-filters"
-  at: "2026-12-29T17:37:13.884279Z"
-  kind: reread
-  status: pass
-  method: "Checked the changed dataset leaderboard and snapshot paragraphs against both route calls, stored_dataset_leaderboard, round_matches_facets and selectZeroRounds. Did not reread unrelated sections."
-  details: "A specific kind, nonempty seat filter or score bound on a named step requires the header workflows part. Both GETs return Building without it, even with include_unscored. Ordinary score bounds and a step without bounds do not require it by themselves."
-- note: "okf/datasets/custom-benchmarks.md"
-  by: "codex/sta-1841-b2-leaderboard-filters"
-  at: "2026-12-29T17:37:13.884279Z"
-  kind: reread
-  status: pass
-  method: "Checked the changed dataset leaderboard and snapshot paragraphs against both route calls, stored_dataset_leaderboard, round_matches_facets and selectZeroRounds. Did not reread unrelated sections."
-  details: "A specific kind, nonempty seat filter or score bound on a named step requires the header workflows part. Both GETs return Building without it, even with include_unscored. Ordinary score bounds and a step without bounds do not require it by themselves."
-- note: "okf/datasets/dataset-taxonomy-publication.md"
-  by: "codex/sta-1841-b2-leaderboard-filters"
-  at: "2026-12-29T17:37:13.884279Z"
-  kind: reread
-  status: pass
-  method: "Checked the changed dataset leaderboard and snapshot paragraphs against both route calls, stored_dataset_leaderboard, round_matches_facets and selectZeroRounds. Did not reread unrelated sections."
-  details: "A specific kind, nonempty seat filter or score bound on a named step requires the header workflows part. Both GETs return Building without it, even with include_unscored. Ordinary score bounds and a step without bounds do not require it by themselves."
-- note: "okf/architectures/zero-display-sync.md"
-  by: "codex/sta-1841-b2-leaderboard-filters"
-  at: "2026-12-29T18:17:04.375517Z"
-  kind: reread
-  status: pass
-  method: "Compared the edited leaderboard filter and effort refresh paragraphs with FilterText, parse_facet_filters, requires_workflow_enrichment, answer_from_store, reader_stored_page, public_round, matchingIndices and its two callers. Did not reread unrelated sections."
-  details: "Group filters requiring kind, seat or bounded step data skip pages without workflow_enriched. An effort refresh omits legacy round facets. Zero defers invalid bounds and text to REST. The parser rejects NUL and unpaired surrogates in step names, field choices, label keys and values."
-- note: "okf/datasets/custom-benchmarks.md"
-  by: "codex/sta-1841-b2-leaderboard-filters"
-  at: "2026-12-29T18:17:04.375517Z"
-  kind: reread
-  status: pass
-  method: "Compared the edited leaderboard filter and effort refresh paragraphs with FilterText, parse_facet_filters, requires_workflow_enrichment, answer_from_store, reader_stored_page, public_round, matchingIndices and its two callers. Did not reread unrelated sections."
-  details: "Group filters requiring kind, seat or bounded step data skip pages without workflow_enriched. An effort refresh omits legacy round facets. Zero defers invalid bounds and text to REST. The parser rejects NUL and unpaired surrogates in step names, field choices, label keys and values."
+  method: "Compared the edited leaderboard and guide paragraphs with both seeded guides, the filter parser, stored_dataset_leaderboard, public_round, both Zero selectors, stored page schemas and the PG18.7 synthetic marker plans. Did not reread unrelated sections."
+  details: "The guides describe filter options, limits, ranks and totals. Specific kinds, seat predicates or bounded named steps require workflow data. REST checks the dataset summary and row markers. Zero checks the group page marker or each public round marker."

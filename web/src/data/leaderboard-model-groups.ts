@@ -21,7 +21,9 @@ export const modelGroupPageSchema = pageSchema.extend({
 });
 /** The replicated model page names its evidence separately. */
 const storedModelGroupRowSchema = modelGroupRowSchema.omit({evidence: true}).and(storedEvidenceSchema);
-export const storedModelGroupPageSchema = modelGroupPageSchema.extend({items: z.array(storedModelGroupRowSchema), incomplete: z.array(storedModelGroupRowSchema)});
+export const storedModelGroupPageSchema = modelGroupPageSchema.extend({
+  workflow_enriched: z.boolean().optional(), items: z.array(storedModelGroupRowSchema), incomplete: z.array(storedModelGroupRowSchema),
+});
 export type ModelGroupPage = z.infer<typeof modelGroupPageSchema>;
 
 const identitySchema = z.object({ model_provider: z.string(), model_name: z.string(), reasoning_effort: z.string().nullable() });

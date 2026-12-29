@@ -62,7 +62,9 @@ export const storedEvidenceSchema = rowSchema.pick({evidence_count: true, eviden
   .extend({evidence: evidenceSchema.optional()}).refine(hasEvidenceSource)
   .transform(/** Hold no samples until a referenced evidence part arrives. */ row => ({...row, evidence: row.evidence ?? []}));
 const storedRowSchema = rowSchema.omit({evidence: true}).and(storedEvidenceSchema);
-export const storedPageSchema = pageSchema.extend({items: z.array(storedRowSchema), incomplete: z.array(storedRowSchema)});
+export const storedPageSchema = pageSchema.extend({
+  workflow_enriched: z.boolean().optional(), items: z.array(storedRowSchema), incomplete: z.array(storedRowSchema),
+});
 
 /** What a page shows while its build runs; the stored page replaces it when the build lands, with no reload. */
 export const BUILDING_PAGE = "Building this leaderboard; it appears here when the build finishes.";

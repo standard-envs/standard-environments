@@ -37,12 +37,18 @@ export function hasFacetFilters(filters?: FacetFilters): filters is FacetFilters
     || filters.step || filters.min_score !== undefined || filters.max_score !== undefined || filters.include_unscored);
 }
 
+/** Match the stored readers' requirement for seat data or counted step scores. */
+export function requiresWorkflowEnrichment(filters?: FacetFilters): boolean {
+  return !!filters && !!((filters.competitor_kind && filters.competitor_kind !== "all") || filters.seat_filters?.length
+    || (filters.step && (filters.min_score !== undefined || filters.max_score !== undefined)));
+}
+
 /** Require metadata for every candidate, including rows outside the requested slice. */
-export function replicaCompetitors(values: unknown[]): CompetitorRow[] | undefined {
+export function replicaCompetitors(values: unknown[], requireEnriched = false): CompetitorRow[] | undefined {
   const rows: CompetitorRow[] = [];
   for (const [index, value] of values.entries()) {
     const result = replicaSchema.safeParse(value);
-    if (!result.success) return undefined;
+    if (!result.success || (requireEnriched && result.data.workflow_enriched !== true)) return undefined;
     const { competitor_kind, team } = result.data;
     if (!competitor_kind || (competitor_kind === "team" && !team?.seats.length)) return undefined;
     rows.push({ ...result.data, competitor_kind, id: String(index), rank: result.data.rank ?? null });
@@ -96,5 +102,6 @@ export function matchingIndices(rows: CompetitorRow[], filters: FacetFilters) {
 }
 
 const replicaSchema = competitorSchema.extend({
+  workflow_enriched: z.boolean().optional(),
   rank: z.number().nullish(), mean_score: z.number().nullish(), score: z.number().nullish(), score_so_far: z.number().nullish(),
 });

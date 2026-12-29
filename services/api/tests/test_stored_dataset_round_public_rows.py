@@ -77,8 +77,8 @@ def _routed(row: StoredDatasetRoundRow) -> StoredDatasetRoundRow:
 async def test_public_row_is_rests_row_less_its_read_time_fields(
     monkeypatch: pytest.MonkeyPatch, incomplete_loaded: bool
 ) -> None:
-    """Public rows are REST's less read-time fields, with no argument text, uncredited
-    user or complete row's stored digest; incomplete rows keep REST's digest and key."""
+    """Only the replica gets the enrichment marker. Shares omit uncredited users,
+    and incomplete rounds keep the public digest and key."""
     dataset_id = uuid4()
     loaded = _config(load_settings={"llama_extra_args": [SECRET_ARGUMENT]})
     complete = _routed(_stored_row(dataset_id, config=loaded))
@@ -125,6 +125,9 @@ async def test_public_row_is_rests_row_less_its_read_time_fields(
     ]
 
     for mine, theirs, covered in zip(public, rest, (4, 2), strict=True):
+        assert mine.get("workflow_enriched") is True
+        assert "workflow_enriched" not in theirs
+        mine.pop("workflow_enriched")
         shares = mine.pop("contributor_shares")
         assert mine == {k: v for k, v in theirs.items() if k not in READ_TIME}
         assert shares == [
@@ -438,4 +441,5 @@ async def test_a_new_logged_level_relabels_its_digests_stored_rows_from_the_foll
     assert [row["row"] for row in written] == [defaulted.row_id]
     assert written[0]["shown"]["configuration"]["effective_reasoning_effort"] == "high"
     assert "competitor_kind" not in written[0]["shown"]
+    assert "workflow_enriched" not in written[0]["shown"]
     session.delete.assert_awaited_once_with(ask)
