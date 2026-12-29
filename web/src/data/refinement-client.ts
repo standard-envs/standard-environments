@@ -2180,6 +2180,7 @@ const evalMapSchema = z.object({
       ),
       open_questions: z.array(z.string()),
       needs_git_history: z.boolean(),
+      // Review note: the service normalizes stored outlooks; older responses can omit this field.
       outlook: z.object({
         mapped: z.boolean(),
         needs: z.array(z.object({ name: z.string(), support: z.string() })),
