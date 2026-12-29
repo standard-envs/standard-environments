@@ -16,3 +16,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for lane-contract, LaneSpec, RunnerLaunchMetering and VMX. The lane note links an operator experiment. Did not reread the rest of the metering note or audit billing code."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-963-osworld-vm-pilot"
+  at: "2026-12-29T06:39:52.080623Z"
+  kind: reread
+  status: pass
+  method: "Reread the SN-U14 paragraph against test_control_plane_stores_nothing.py, the boot-scoped EH row and the grader prefix read. Other sections were outside this check."

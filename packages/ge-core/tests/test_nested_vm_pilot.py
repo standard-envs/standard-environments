@@ -184,6 +184,7 @@ async def test_declared_artifact(
         await pilot.phase(store, uuid4(), "grade", "")
     with pytest.raises(RuntimeError, match="isolation"):
         await pilot.phase(store, uuid4(), "probe", BASE)
-    monkeypatch.setattr(store, "get_bytes", AsyncMock(return_value=b"wrong trial"))
-    with pytest.raises(RuntimeError, match="artifact"):
-        await pilot.phase(store, TRIAL, "grade", "")
+    for corrupt in (b"wrong trial", payload + b"!"):
+        store._path_for(digest).write_bytes(corrupt)
+        with pytest.raises(RuntimeError, match="artifact"):
+            await pilot.phase(store, TRIAL, "grade", "")

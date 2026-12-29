@@ -9,7 +9,6 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -140,6 +139,8 @@ async def submit(
 
 def boot(trial: UUID, pin: str) -> bytes:
     """Boot a private copy of the synthetic guest as an unprivileged KVM user."""
+    from tempfile import TemporaryDirectory
+
     if not KVM.is_char_device():
         raise RuntimeError(
             "missing /dev/kvm on N2, verify enable-vmx and device mapping"
@@ -211,7 +212,7 @@ async def phase(
         if proof not in console.splitlines():
             raise RuntimeError("guest did not confirm isolation and overlay writes")
         await store.put_bytes(proof, content_type="text/plain")
-    elif stage != "grade" or await store.get_bytes(digest) != proof:
+    elif stage != "grade" or await store.get_prefix(digest, len(proof) + 1) != proof:
         raise RuntimeError("invalid pilot artifact or stage")
     return digest
 
