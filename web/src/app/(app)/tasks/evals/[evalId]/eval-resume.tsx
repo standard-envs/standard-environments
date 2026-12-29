@@ -191,7 +191,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
     if (canOffer) {
       const roles: Record<string, string | null> = {};
       for (const row of roleRows) {
-        if (row.picked) roles[row.name] = row.picked;
+        roles[row.name] = row.picked || null;
       }
       if (Object.keys(roles).length > 0) body.roles = roles;
       for (const field of fields) {

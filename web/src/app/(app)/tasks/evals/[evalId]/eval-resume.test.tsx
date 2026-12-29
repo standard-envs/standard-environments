@@ -242,3 +242,30 @@ it("does not request resume-form for single-agent or running evals", async () =>
   await screen.findByRole("heading", { name: "Ticket triage" });
   expect(screen.queryByText(/Resume/)).not.toBeInTheDocument();
 });
+
+it("sends cleared role picks as null when retrying the same UUID after a lost answer", async () => {
+  const user = userEvent.setup();
+  let calls = 0;
+  const { sent } = setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    onResume: () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response(JSON.stringify({ detail: "Refinement is unavailable." }), { status: 503 });
+      }
+      return new Response(JSON.stringify({ format: 1, evals: [{ id: CHILD }], tasks: [], gates: [] }), { status: 200 });
+    },
+  });
+
+  const picker = await screen.findByLabelText("Builder sign-in or key");
+  await user.selectOptions(picker, CRED_B);
+  await user.click(screen.getByRole("button", { name: "Resume mapping" }));
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0].roles).toEqual({ builder: CRED_B });
+
+  await user.selectOptions(picker, "");
+  await user.click(screen.getByRole("button", { name: "Resume mapping" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1].id).toBe(sent[0].id);
+  expect(sent[1].roles).toEqual({ builder: null });
+});
