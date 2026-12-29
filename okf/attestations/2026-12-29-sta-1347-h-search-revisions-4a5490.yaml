@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Searched for db/tables/__init__.py, catalog search, search_v2 and SearchV2Revision. Checked the shared export diff and the graded count references in run submission. Did not reread these notes in full."
   details: "The shared table module imports and exports SearchV2Revision."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/sta-1347-h-search-revisions"
+  at: "2026-12-29T08:27:14.446087Z"
+  kind: reread
+  status: pass
+  method: "Checked the catalog note against the v1 builder, v2 migration, reader, access predicates and runtime inputs. Exercised grants, rollback, concurrency and reconnect on PostgreSQL 18.7. EXPLAIN ANALYZE showed zero search trigger calls for projected_at updates on 200 and 1000 jobs."
+  details: "Document the outcome column filter and transaction-local coalescing. No live rollout checked."

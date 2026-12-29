@@ -18,6 +18,7 @@ class _Input(NamedTuple):
     content: str = ""
     access: str = ""
     where: str = ""
+    row_update: bool = False
 
 
 _TASK_SCOPE = "task_id visibility state generated_origin"
@@ -68,7 +69,9 @@ _INPUTS = {
         content=(
             "job_id root_trial_id task_org task_name authoritative outcome_class "
             "no_answer failure_class"
-        )
+        ),
+        # ADR-0056 §9: no BEFORE trigger sets these columns. Skip projected_at writes.
+        row_update=True,
     ),
     "job_submissions": _Input(
         content="job_id status retry_of_job_id retry_of_trial_id purged_at",
@@ -139,8 +142,25 @@ def _changed(fields: str, where: str) -> str:
     return f"{removed} OR EXISTS ({new} EXCEPT ALL {old})"
 
 
+def _update(inputs: _Input) -> str:
+    """Coalesce outcome updates per transaction and compare other inputs in bulk."""
+    if inputs.row_update:
+        return """
+        IF current_setting('ge.v2_outcome_xid', true)
+                IS DISTINCT FROM pg_current_xact_id()::text THEN
+            PERFORM search_v2_advance(true, false);
+            PERFORM set_config('ge.v2_outcome_xid', pg_current_xact_id()::text, true);
+        END IF;"""
+    return f"""
+        content_changed := {_changed(inputs.content, inputs.where)};
+        access_changed := {_changed(inputs.access, inputs.where)};
+        IF content_changed OR access_changed THEN
+            PERFORM search_v2_advance(content_changed, access_changed);
+        END IF;"""
+
+
 def _handler(table: str, inputs: _Input) -> str:
-    """Render one statement trigger function for the table's four events."""
+    """Render one trigger function for the table's four events."""
     content = str(bool(inputs.content)).lower()
     access = str(bool(inputs.access)).lower()
     return f"""
@@ -151,11 +171,7 @@ DECLARE
     access_changed boolean;
 BEGIN
     IF TG_OP = 'UPDATE' THEN
-        content_changed := {_changed(inputs.content, inputs.where)};
-        access_changed := {_changed(inputs.access, inputs.where)};
-        IF content_changed OR access_changed THEN
-            PERFORM search_v2_advance(content_changed, access_changed);
-        END IF;
+{_update(inputs)}
     ELSIF TG_OP = 'INSERT' THEN
         IF EXISTS (SELECT 1 FROM new_rows{inputs.where}) THEN
             PERFORM search_v2_advance({content}, {access});
@@ -186,10 +202,18 @@ def upgrade() -> None:
         # bounded: create one function per input table
         op.execute(_handler(table, inputs))
         for event, transition in _EVENTS.items():
+            verb = event
+            scope = f"{transition} FOR EACH STATEMENT"
+            if event == "UPDATE" and inputs.row_update:
+                fields = [_quote(field) for field in inputs.content.split()]
+                verb = f"UPDATE OF {', '.join(fields)}"
+                old = ", ".join(f"OLD.{field}" for field in fields)
+                new = ", ".join(f"NEW.{field}" for field in fields)
+                scope = f"FOR EACH ROW WHEN (({old}) IS DISTINCT FROM ({new}))"
             # bounded: create one trigger per input table and event
             op.execute(
-                f"CREATE TRIGGER search_v2_{event.lower()} AFTER {event} "
-                f"ON {_quote(table)} {transition} FOR EACH STATEMENT "
+                f"CREATE TRIGGER search_v2_{event.lower()} AFTER {verb} "
+                f"ON {_quote(table)} {scope} "
                 f"EXECUTE FUNCTION {_quote('search_v2_' + table)}()"
             )
 

@@ -56,8 +56,11 @@ reading revisions, read again on reconnect and check `task_access.visible_to`
 on each request.
 
 Migration `a2f7c4e91d68` lists the inputs for each counter in `_INPUTS`.
-Statement triggers compare the selected columns on update and check for
-matching rows on insert and delete. Truncation advances the table's counters.
+Statement triggers check for matching rows on insert and delete. Truncation
+advances the table's counters. Updates compare the selected columns in
+bulk except on `trial_outcomes`. There, an `UPDATE OF` row trigger skips
+the score worker's `projected_at` writes and advances content once per
+transaction when a selected value changes.
 Runtime metric and audience filters follow `task_run_times.TIMINGS` and
 `run_visibility.account_run_keys`.
 
