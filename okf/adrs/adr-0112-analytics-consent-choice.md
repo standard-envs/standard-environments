@@ -1,0 +1,80 @@
+---
+type: adr
+title: "ADR-0112: One analytics choice for both sites"
+description: "A visitor is asked once before anything tracks them. The answer is one cookie both sites read, and Google Tag Manager loads only on the public guides, only after Allow, in a document no signed-in page shares."
+resource: "web/src/lib/analytics-consent.ts"
+tags: [adr, web, privacy, analytics]
+timestamp: "2026-12-28T00:00:00Z"
+status: stable
+sources:
+  - "web/src/lib/analytics-consent.ts"
+  - "web/src/lib/analytics-settings.ts"
+  - "web/src/lib/tag-manager.ts"
+  - "web/src/components/analytics-consent.tsx"
+related:
+  - "okf/architectures/security-threat-model.md"
+  - "okf/runbooks/workos-auth-foundation.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1749"
+  - "https://linear.app/standard-environments/issue/STA-1808"
+  - "https://linear.app/standard-environments/issue/STA-1816"
+---
+
+# ADR-0112: One analytics choice for both sites
+
+## Status
+
+Accepted on 2026-12-28 for [STA-1808](https://linear.app/standard-environments/issue/STA-1808).
+The principal's decisions are in [STA-1749](https://linear.app/standard-environments/issue/STA-1749).
+
+## Context
+
+The principal wants Google Analytics to show where visitors to `standardenvs.com` and to the app's
+public guides at `dev.standardenvs.com` come from. The app's other pages name private benchmarks, runs and traces in their addresses.
+
+The container was tried on 2026-12-28 in a browser that recorded and blocked every request to
+Google's collection hosts. With Google's own snippet it tried to send the page's full query string and, as
+the referrer, the address of the private benchmark the visitor came from.
+
+## Decision
+
+1. **One cookie holds the choice.** `se_consent` is `1.allow` or `1.deny` for 180 days, on
+   `.standardenvs.com` there and on the page's own host anywhere else. Any other value counts as
+   no choice, so raising the version asks everyone again (`web/src/lib/analytics-consent.ts`).
+2. **A tracker asks `trackingAllowed()` before it loads.** It is true after Allow, and false for
+   `navigator.webdriver` or `HeadlessChrome`, which is how our own agents browse.
+3. **No thanks undoes Allow.** It removes Google's and PostHog's cookies, sets Google's off switch
+   (`ga-disable-<property>`) and reloads a page that already loaded the container. A page that
+   opens with No thanks stored removes any such cookie again. A tag's click listener on the page does not
+   get the No thanks click, unless it listens in the capture phase, which runs before the choice is made.
+4. **Keys are runtime settings.** `GE_WEB_GTM_ID` names the container. With no analytics key set,
+   no bar and no "Analytics choices" link show, and nothing loads
+   (`web/src/lib/analytics-settings.ts`).
+5. **Tag Manager stays on the public guides.** It loads on `/docs` and `/docs/<slug>`, and only in a
+   document that opened there on a page marked `data-public-guide`. The address alone is not enough: when
+   account verification is unavailable, the signed-in app answers there with its own shell. While it is
+   loaded, a plain click on a same-site link is a full page load. Any other move to a signed-in page in
+   that document switches Google off and reloads.
+6. **Our code sends the page view.** One per document, with the origin and path as its address and
+   the origin alone as its referrer. The five `utm_` tags go in Google's `campaign_*` fields, so the
+   ad source survives a clean address. Google's click ID (`gclid`) does not.
+
+## Consequences
+
+- A visitor who reaches a guide from the app without a page load is not counted.
+- Moving between guides after Allow is a full page load.
+- The bar floats in the bottom right corner, and across the bottom of a phone. What is on screen
+  stays where it is, and every control can be reached: on a phone the app ends where the bar
+  begins, and a scrolling pane that ends under the bar gets room at its end. The room is worked out again
+  when the bar or window changes size, something scrolls, or elements are added or removed. On a computer
+  the card still lies over what is behind it until that is scrolled clear or someone chooses.
+- Our agents see the bar and can answer it, but nothing loads for them.
+- Whoever can publish the container can run script on the app's origin in a guide that loaded it
+  ([threat model](../architectures/security-threat-model.md), TM-34).
+- The container's own settings still matter: it also collects scrolls and form events.
+- `GE_WEB_GTM_ID` stays empty in production until those settings are cleaned up
+  ([STA-1816](https://linear.app/standard-environments/issue/STA-1816)). The privacy page's "Site
+  analytics" section ([STA-1809](https://linear.app/standard-environments/issue/STA-1809)) has to be live
+  first too, since the bar's Details opens it.
+- No page is marked `data-public-guide` yet, so the container never loads until
+  [STA-1805](https://linear.app/standard-environments/issue/STA-1805) serves the guides and marks them.

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AnalyticsConsentProvider } from "@/components/analytics-consent";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import * as identityStore from "@/lib/identity-store";
 
@@ -53,6 +54,15 @@ afterEach(() => {
 });
 
 describe("SettingsSurface", () => {
+  it("opens the analytics bar again from any section", () => {
+    document.cookie = "se_consent=1.deny; Path=/";
+    render(<AnalyticsConsentProvider settings={{ gtmId: "GTM-TEST" }}><SettingsSurface section="profile" /></AnalyticsConsentProvider>);
+    expect(screen.queryByRole("button", { name: "Allow analytics" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Analytics choices" }));
+    expect(screen.getByRole("button", { name: "Allow analytics" })).toBeInTheDocument();
+    document.cookie = "se_consent=; Max-Age=0; Path=/";
+  });
+
   /** The settings host answers a row's `ui.openGuide` by selecting that guide and passage in the reader. */
   it("opens the guide a Credentials row asks for beside the page", () => {
     window.history.replaceState(null, "", "/settings");

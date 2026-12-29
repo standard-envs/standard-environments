@@ -499,3 +499,14 @@
 .harness-code .hljs-comment, .harness-code .hljs-quote { color: var(--color-faint); }
 .harness-code .hljs-number, .harness-code .hljs-literal { color: #b77a40; }
 .harness-code .hljs-title, .harness-code .hljs-built_in { color: #668bd7; }
+
+/* While the consent bar shows, every control stays reachable (ADR-0112): a page that scrolls as a
+   whole gets room at its end, and on a phone the app ends where the full-width bar begins. */
+:root[data-consent-bar] body:not(:has([data-app-shell])) {
+  padding-bottom: calc(var(--consent-bar-height) + 6rem);
+}
+@media (width < 40rem) {
+  :root[data-consent-bar] [data-app-shell] {
+    height: calc(100dvh - var(--consent-bar-height));
+  }
+}

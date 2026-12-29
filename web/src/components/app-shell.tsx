@@ -33,7 +33,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 /** Keep role-neutral navigation available until the account is reverified. */
 export function AccountRecoveryShell({ notice }: { notice: string }) {
   return (
-    <div className="app-atmosphere grid h-screen grid-rows-[auto_1fr]">
+    <div data-app-shell className="app-atmosphere grid h-screen grid-rows-[auto_1fr]">
       <header className="flex h-[62px] items-center gap-4 border-b border-border px-4">
         <Link href={DEFAULT_APP_PATH} prefetch={false}>{SITE_NAME.toLowerCase()}</Link>
         <nav className="flex gap-4"><Link href="/tasks" prefetch={false}>Evaluations</Link><Link href="/benchmarks" prefetch={false}>Benchmarks</Link></nav>
@@ -67,7 +67,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   useLayoutEffect(() => startNavigation(), [pathname, search]);
 
   return (
-    <div className="app-atmosphere grid h-screen w-full grid-cols-1 min-w-0 max-w-full grid-rows-[auto_1fr] min-h-0 overflow-clip">
+    <div data-app-shell className="app-atmosphere grid h-screen w-full grid-cols-1 min-w-0 max-w-full grid-rows-[auto_1fr] min-h-0 overflow-clip">
       <header inert={docsModal ? true : undefined} className={cn("relative z-30 flex h-[62px] w-full min-w-0 max-w-full shrink-0 items-center gap-2 overflow-hidden border-b border-border bg-panel/80 px-2 backdrop-blur-xl sm:gap-4 sm:px-4", !docs.open && "shadow-[0_12px_36px_color-mix(in_oklab,var(--bg)_62%,transparent)]")}>
         <Link href={DEFAULT_APP_PATH} className="group flex items-center gap-2.5 font-semibold tracking-[-0.02em]">
           <span className="grid h-8 w-8 place-items-center rounded-xl border border-accent/45 bg-accent-dim text-accent shadow-[0_0_26px_var(--accent-dim)] transition-transform group-hover:-rotate-3 group-hover:scale-105">

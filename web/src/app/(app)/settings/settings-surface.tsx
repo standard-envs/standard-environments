@@ -18,6 +18,7 @@
 
 import Link from "next/link";
 
+import { AnalyticsChoicesButton } from "@/components/analytics-consent";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -153,7 +154,7 @@ export function SettingsSurface({
         sticky={false}
         title="Settings"
         description="Credentials, identity context, and dataset publication controls."
-        actions={<Chip>{roleLabel(identity.role)}</Chip>}
+        actions={<><AnalyticsChoicesButton className="text-xs" /><Chip>{roleLabel(identity.role)}</Chip></>}
       />
 
       <nav
