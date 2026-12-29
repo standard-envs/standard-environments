@@ -895,10 +895,13 @@ sandbox routes and the pages do today. The local Linux Docker section covers Git
 access for one repository with `se github docker` and `se github pr create`,
 including the connected-repository `--source` option. The guide also names
 `--github-app-source` and `--github-app-scope` on `se sandbox create` and `run`.
-Its browser terminal section calls the first tab Main. Its live tracing section covers
+Network maps the web choices to CLI and manifest values and covers setup revision
+hosts, web exceptions and blocked-host reports. Secrets explains Credential hosts.
+The schedule commands explain how to clear a network override on the web.
+The browser terminal section calls the first tab Main. Its live tracing section covers
 setup workflows, project and environment routing, run links and the host image dependency.
 It says that the data a sandbox sends is charged
 and where the price of a GiB is shown. It names no price, machine type, region, private
-repository or ticket, and leaves out the MCP tab page, ports, and making or editing a
-setup on the site. Import adds it as a private draft (`import_guides` in
+repository or ticket, and leaves out the MCP tab page, ports, and setup editing apart from
+Network and Allowed hosts. Import adds it as a private draft (`import_guides` in
 services/api/src/ge_api/services/docs_seed.py).

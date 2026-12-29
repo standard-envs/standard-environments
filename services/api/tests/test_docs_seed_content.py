@@ -1683,6 +1683,50 @@ def _sandboxes_guide_text() -> str:
     return "\n".join(_text(block) for block in walk_blocks(guide["blocks"]))
 
 
+def test_sandboxes_guide_explains_network_picker_and_revision_hosts():
+    """Network guidance covers choices, inheritance and the pinned host list."""
+    launch = _text(_block("sandboxes", "sandboxes-launch-network"))
+    for choice in ("Open", "Listed hosts", "Off", "Use setup default"):
+        assert choice in launch
+    assert "only choice" not in launch
+
+    network = _section("sandboxes", "sandboxes-network")
+    for fact in (
+        "Open (open) allows direct internet access",
+        "Listed hosts (list) uses the setup revision's Allowed hosts",
+        "Off (off) ignores the list",
+        "Triggers and schedules use the current revision",
+        "launch repository",
+        "save sandbox outputs",
+        "Authorized MCP tools",
+        "Reported blocked hosts",
+        "Copy host",
+    ):
+        assert fact in network
+    assert "server refuses list and off" not in network
+
+    trigger = _text(_block("sandboxes", "sandboxes-trig-network"))
+    schedule = _text(_block("sandboxes", "sandboxes-schedules-new-p"))
+    assert "Use setup default to follow" in trigger
+    assert "Use setup default removes a network override" in schedule
+    update = _text(_block("sandboxes", "sandboxes-schedule-update-p"))
+    assert "--network can change the override but cannot clear it" in update
+    assert "Use setup default" in update
+
+    credentials = _text(_block("sandboxes", "sandboxes-secrets-stand-in"))
+    assert "Credential hosts" in credentials
+    assert "does not grant network access" in credentials
+    carry = _text(_block("sandboxes", "sandboxes-carry-in-p"))
+    assert "Carry-in requires an Open network" in carry
+    trouble = _text(_block("sandboxes", "sandboxes-trouble-network"))
+    assert "refused when the sandbox launches" not in trouble
+    assert "Reported blocked hosts" in trouble
+    assert "Allowed hosts" in trouble
+    assert "launch again with Listed hosts" in trouble
+    requirements = _text(_block("sandboxes", "sandboxes-trouble-open"))
+    assert "Carry-in and Tailscale require Open" in requirements
+
+
 @cache
 def _se_root() -> TyperGroup:
     """The registered CLI used by the sandbox guide examples."""

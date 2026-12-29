@@ -20,6 +20,7 @@ related:
   - "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-1152"
+  - "https://linear.app/standard-environments/issue/STA-1846"
 ---
 
 # ADR-0090: Sandboxes
@@ -46,6 +47,13 @@ Read `[sandbox]` in `se.toml` on its own, like `[harness]`, so it works beside `
 and `[team]`. It holds secret names, never values. A launch may override size, expiry,
 prompt, repository, branch, secrets, MCP servers, network and `privileged`. `stop_after`
 defaults to one hour when nothing names it.
+
+Launch, Triggers and Schedules offer Open (`open`), Listed hosts (`list`) and Off
+(`off`). Launch defaults to Open without a setup. With a setup, Use setup default
+inherits the mode from its revision. An explicit choice overrides the mode even
+when it matches the default. Triggers and schedules use the current setup revision
+when they run. Each launch pins that revision and its hosts regardless of the mode
+override. Later setup edits affect future launches. Carry-in and Tailscale require Open.
 
 An optional `registry_secret` names a build-only private registry credential used when
 pulling `FROM` images during builds and is omitted from dumps when unset; see
@@ -212,6 +220,13 @@ The gateway runs two host-network containers from one image. Core (UID 65532)
 reads the CA secret. The web proxy (UID 65533, TCP 8444) gets the signing key
 in memory through core's bearer-authenticated listener on `127.0.0.1:8082`.
 A compromise of either process can still expose the signing key that sandboxes trust.
+
+For Listed hosts, the proxy checks the pinned setup revision's allowed hosts.
+Off ignores the list. Both modes allow HTTPS exceptions for Git reads of the
+launch repository and valid PUT requests to the sandbox's output prefix while
+saving. Authorized MCP tools use the gateway separately. A sandbox request to a URL
+returned by a tool still follows the sandbox's network policy. Credential hosts
+limit where the gateway can substitute a stand-in key and do not grant network access.
 
 The startup script [checks the firewall rules](../../infra/sandboxes/README.md#proxy-certificate-authority)
 before enabling the gateway services. The host nftables table
