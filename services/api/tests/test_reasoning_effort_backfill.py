@@ -105,6 +105,40 @@ def test_each_step_of_a_trial_keeps_the_level_of_its_own_log(tmp_path: Path) -> 
     assert backfill.logged_levels(trial, "claude-code") == {"high", "low"}
 
 
+def test_seat_selection_skips_unsupported_levels_and_keeps_cli_choices() -> None:
+    """An observed CLI takes precedence over the plan when judging an effort."""
+    from selected_reads_support import selected_rows
+
+    from ge_api.db.tables import TrialTeamMember
+
+    rows = [
+        TrialTeamMember(
+            trial_id=uuid4(),
+            seat_name=name,
+            planned_cli="pi",
+            observed_cli=cli,
+            observed_reasoning=level,
+            lifecycle_status="completed",
+        )
+        for name, cli, level in (
+            ("unknown", "pi", "unsupported"),
+            ("default", "pi", "provider_default"),
+            ("changed", "codex", "off"),
+            ("planned", None, "off"),
+            ("observed", "pi", "off"),
+            ("common", "codex", "high"),
+        )
+    ]
+    selected = sa.select(TrialTeamMember.seat_name).where(
+        backfill._accepted_seat_level(TrialTeamMember.observed_reasoning)
+    )
+    assert set(selected_rows(selected, rows)) == {
+        ("planned",),
+        ("observed",),
+        ("common",),
+    }
+
+
 def test_a_regrade_with_no_route_default_is_selected_for_its_sources_levels() -> None:
     """With no route default, a regrade whose own logs name no level is still selected
     when its source trial logged one, so the backfill can copy it."""

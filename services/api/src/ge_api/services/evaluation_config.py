@@ -1875,6 +1875,11 @@ def explicit_reasoning_effort(*, harness: object, value: object) -> str | None:
     harness = _text(harness)
     if harness is None or not isinstance(value, str):
         return None
+    return value if value in accepted_reasoning_efforts(harness) else None
+
+
+def accepted_reasoning_efforts(harness: str) -> set[str]:
+    """The public levels plus the choices declared by this harness."""
     effort_key = reasoning_effort_kwarg(harness)
     accepted_efforts = set(PUBLIC_REASONING_EFFORTS)
     try:
@@ -1890,9 +1895,7 @@ def explicit_reasoning_effort(*, harness: object, value: object) -> str | None:
         launch_option = None
     if launch_option is not None:
         accepted_efforts.update(launch_option.choices)
-    if value not in accepted_efforts:
-        return None
-    return value
+    return accepted_efforts
 
 
 def has_own_effort(harness: object) -> bool:

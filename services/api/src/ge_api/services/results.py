@@ -3280,17 +3280,20 @@ async def ingest_trial_result(
             .add_columns(
                 Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("logged")
             )
-            .join(Trial, TrialTeamMember.trial_id == Trial.trial_id)
+            .outerjoin_from(
+                Trial, TrialTeamMember, TrialTeamMember.trial_id == Trial.trial_id
+            )
             .where(Trial.trial_id == source_trial_id(sa.literal(job_id), root=True))
         )
-        run_members = [dict(row._mapping) for row in source_rows.all()]
+        source_facts = [dict(row._mapping) for row in source_rows.all()]
+        run_members = [row for row in source_facts if row["seat_name"] is not None]
         is_team = (
             is_team or bool(run_members) or _is_team_payload(lineage.source_payload)
         )
         if evidence.agent_record is None:
             logged = ()
-        if run_members:
-            logged = (*logged, *(run_members[0]["logged"] or ()))
+        if source_facts:
+            logged = (*logged, *(source_facts[0]["logged"] or ()))
     elif (
         previous_trial is not None and previous_trial.has_members and not authoritative
     ):

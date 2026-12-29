@@ -257,6 +257,9 @@ def test_observed_fallback_and_drift_detection() -> None:
     assert seat_drifted("codex", None, None, "pi", None, None)
     assert seat_drifted("pi", "deepseek-flash", None, "pi", "deepseek-pro", None)
     assert seat_drifted("codex", None, "high", "codex", None, "high, low")
+    assert not seat_drifted("codex", None, "high, low", "codex", None, "low, high")
+    assert not seat_drifted("codex", None, "high, low", "codex", None, "low")
+    assert seat_drifted("codex", None, "high, low", "codex", None, "medium")
 
 
 @pytest.mark.parametrize("missing", [False, True])
@@ -286,22 +289,46 @@ async def test_a_metadata_replay_keeps_the_stored_observations(
     assert stored.team_members[first["trial_id"]][0]["observed_model"] == "gpt-6-luna"
 
 
+@pytest.mark.parametrize("has_members", [True, False])
 @pytest.mark.parametrize("retry", [True, False])
 async def test_grades_take_the_original_runs_seats_and_efforts(
-    stored: _MockIngestSession, monkeypatch: pytest.MonkeyPatch, retry: bool
+    stored: _MockIngestSession,
+    monkeypatch: pytest.MonkeyPatch,
+    retry: bool,
+    has_members: bool,
 ) -> None:
     """Neither a replacement nor a job-level grade can substitute its own roster."""
     from types import SimpleNamespace
 
     from session_reads_support import Rows
 
-    from ge_api.services.evaluation_config_lineage import SourceAgentQuantization
-
-    source = await _ingest(
-        stored,
-        {"lead": {"cli": "codex", "model": "gpt-6-luna", "reasoning": "high"}},
-        logged=("medium",),
+    from ge_api.services.evaluation_config_lineage import (
+        SourceAgentQuantization,
+        team_seat_config_map,
     )
+
+    if has_members:
+        source = await _ingest(
+            stored,
+            {"lead": {"cli": "codex", "model": "gpt-6-luna", "reasoning": "high"}},
+            logged=("medium",),
+        )
+    else:
+        job_id = uuid4()
+        stored.job_seats = _job_seats(job_id)
+        payload = _team_payload()
+        setup = evaluate_configuration(
+            payload,
+            team_seats=team_seat_config_map(stored.job_seats),
+            credential_source=CredentialSource.BYO_API_KEY,
+        )
+        assert not isinstance(setup, UnrecordedReason)
+        source = {
+            "trial_id": UUID(payload["id"]),
+            "job_id": job_id,
+            "harbor_payload": {**payload, "_ge_reasoning_efforts": ["medium"]},
+            "evaluation_config_digest": setup[1],
+        }
     original_read = stored.execute
     original_scalar = stored.scalar
     lineage = SimpleNamespace(
@@ -315,11 +342,19 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
     async def read(stmt: Any, params: Any = None) -> Any:
         """Return the run's stored members for the grade's source lookup."""
         sql = str(stmt)
-        if "FROM trial_team_members" in sql and "source_agent_job_id" in sql:
+        if "trial_team_members" in sql and "source_agent_job_id" in sql:
+            members = stored.team_members.get(source["trial_id"], [])
+            if not members and stmt.get_final_froms()[0].isouter:
+                members = [{"seat_name": None}]
             return Rows(
                 [
-                    SimpleNamespace(_mapping={**row, "logged": ["medium"]})
-                    for row in stored.team_members[source["trial_id"]]
+                    SimpleNamespace(
+                        _mapping={
+                            **row,
+                            "logged": source["harbor_payload"]["_ge_reasoning_efforts"],
+                        }
+                    )
+                    for row in members
                 ]
             )
         if "source_agent_provenance" in sql:
@@ -352,6 +387,8 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
         **_team_payload(seats={"other": {"cli": "pi", "reasoning": "low"}}),
         **_codex(),
     }
+    if not has_members:
+        grade = _team_payload()
     await results.ingest_trial_result(
         cast(AsyncSession, stored),
         grade,
@@ -361,5 +398,6 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
     )
     graded = stored.trials[UUID(grade["id"])]
     assert graded["evaluation_config_digest"] == source["evaluation_config_digest"]
-    assert graded["harbor_payload"]["_ge_reasoning_efforts"] == ["high", "medium"]
+    expected = ["high", "medium"] if has_members else ["medium"]
+    assert graded["harbor_payload"].get("_ge_reasoning_efforts") == expected
     assert UUID(grade["id"]) not in stored.team_members

@@ -182,7 +182,9 @@ async def test_trial_detail_projects_a_nullable_task_target_separately(
         close=AsyncMock(),
     )
 
-    response = await trial_routes.get_trial(STRANGER, session, None, trial.trial_id)
+    response = await trial_routes.get_trial(
+        STRANGER, cast(AsyncSession, session), cast(Any, None), trial.trial_id
+    )
     session.execute.assert_awaited_once()
     statement, values = session.execute.await_args.args
     bound = statement.params(values).compile().params.values()
@@ -574,6 +576,7 @@ def _detail_session(
     rewards: tuple[TrialReward, ...] = (),
     criteria: tuple[TrialCriterionResult, ...] = (),
     team_members: tuple[Any, ...] = (),
+    seat_owner: Trial | None = None,
     solved: bool | None = None,
     judge_env: tuple[tuple[UUID | None, str, str], ...] = (),
     reasoning: Any = None,
@@ -593,7 +596,9 @@ def _detail_session(
         list(team_members),
     ]
     return _session(
-        scalar=(trial, solved),
+        scalar=(trial, seat_owner, solved)
+        if job and (job.retry_of_trial_id or job.source_agent_job_id)
+        else (trial, solved),
         scalars=tuple(scalars_seq),
         execute=execute,
         get=(job,) if trial.job_id is not None else (),
@@ -826,6 +831,45 @@ async def test_trial_projection_exposes_seat_labels() -> None:
         ("agent1", {"rung": "HIGH", "team_role": "builder"}),
         ("agent2", {}),
     ]
+
+
+@pytest.mark.parametrize("retry", [True, False])
+async def test_a_grade_displays_the_runs_seats_and_redacts_its_errors(
+    retry: bool,
+) -> None:
+    """A grade can have a different owner from the trial that holds its seats."""
+    from selected_reads_support import selected_rows
+
+    root = _trial(agent_name=TEAM_HARNESS, submitted_by=STRANGER.user_id)
+    grade = _trial(agent_name=TEAM_HARNESS)
+    job = JobSubmission(
+        job_id=grade.job_id,
+        retry_of_trial_id=root.trial_id if retry else None,
+        source_agent_job_id=root.job_id,
+    )
+    member = TrialTeamMember(
+        trial_id=root.trial_id,
+        seat_name="lead",
+        planned_cli="codex",
+        planned_reasoning="low",
+        observed_reasoning="high",
+        lifecycle_status="startup_failed",
+        startup_error="private error",
+    )
+    session = _detail_session(grade, job=job, seat_owner=root)
+
+    async def read(statement: Any) -> list[Any]:
+        """Look up persisted members by the requested trial ID."""
+        if statement.column_descriptions[0]["entity"] is TrialTeamMember:
+            return [row for (row,) in selected_rows(statement, [member])]
+        return []
+
+    session.scalars.side_effect = read
+    detail = await _detail(session, grade, OWNER)
+    assert [(m.seat_name, m.drifted, m.startup_error) for m in detail.team_members] == [
+        ("lead", True, None)
+    ]
+    assert detail.effective_reasoning_effort == "high"
 
 
 def _imported_job(trial: Trial, **history: Any) -> JobSubmission:
@@ -1130,6 +1174,7 @@ async def test_the_list_says_whether_each_rows_history_read_would_be_served(
 ) -> None:
     """One call to the history read's own function answers every row of the page."""
     mine, theirs = _trial(), _trial()
+    assert mine.job_id is not None
     asked = AsyncMock(wraps=trial_routes.readable_history_jobs)
     monkeypatch.setattr(trial_routes, "readable_history_jobs", asked)
     jobs = [(trial.job_id, True, None) for trial in (mine, theirs)]
@@ -1180,6 +1225,7 @@ async def test_the_list_answers_job_status_by_the_job_routes_own_rule(
     )
     statement, values = session.execute.await_args_list[1].args
     ((when, then),) = statement.params(values).selected_columns[2].whens
+    assert trial.job_id is not None
     asked = sa.select(sa.func.unnest(uuid_array([trial.job_id])))
     rule = job_readable_to(viewer, asked, board=True)
     assert _inlined(when.element) == _inlined(rule)
@@ -1282,6 +1328,7 @@ async def test_a_page_with_more_jobs_than_one_launch_may_name_is_answered(
 ) -> None:
     """Every job of the page is asked about, past the most one launch may name."""
     trials = [_trial() for _ in range(MAX_ANALYSIS_JOBS + 1)]
+    assert trials[-1].job_id is not None
     jobs = [(trial.job_id, True, None) for trial in trials]
     items, _ = await _listed(
         monkeypatch, OWNER, trials, jobs, history=(trials[-1].job_id,)

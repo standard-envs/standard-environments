@@ -31,7 +31,9 @@ from ge_api.services.effective_effort import (
 )
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
+    PUBLIC_REASONING_EFFORTS,
     RETAINED_REASONING_EFFORTS_KEY,
+    accepted_reasoning_efforts,
 )
 from ge_api.services.live_changes import notify_leaderboard_pages
 from ge_api.services.payload_patch import patch_payload
@@ -43,6 +45,8 @@ from ge_api.services.trial_artifacts import (
     run_file_pages,
 )
 from ge_cli_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
+from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.harbor.team_evidence import LEVEL_SEPARATOR
 
 logger = logging.getLogger(__name__)
@@ -173,6 +177,23 @@ def needs_no_log(retained: object, agent_name: str, harnesses: list[str]) -> boo
     return retained == [] or (retained is None and agent_name not in harnesses)
 
 
+def _accepted_seat_level(level: Any) -> sa.ColumnElement[bool]:
+    """Match team_levels for the observed CLI or its planned fallback."""
+    with local_litellm_model_cost_map():
+        from harbor.agents.factory import AgentFactory
+
+        harnesses = {name.value for name in AgentFactory._AGENT_MAP}
+    harnesses.update(binding.name for binding in CUSTOM_AGENT_BINDINGS)
+    cli = sa.func.coalesce(TrialTeamMember.observed_cli, TrialTeamMember.planned_cli)
+    public = PUBLIC_REASONING_EFFORTS - {PROVIDER_DEFAULT}
+    accepted = [level.in_(sorted(public))]
+    for harness in sorted(harnesses):
+        extra = accepted_reasoning_efforts(harness) - public - {PROVIDER_DEFAULT}
+        if extra:
+            accepted.append(sa.and_(cli == harness, level.in_(sorted(extra))))
+    return sa.or_(*accepted)
+
+
 def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
     """A default request with no level stored on a logging harness or where its route
     states one, or with stored levels its digest does not hold yet."""
@@ -192,6 +213,12 @@ def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
     logged = owner.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]
     recorded = sa.func.coalesce(efforts.efforts, sa.text("ARRAY[]::text[]"))
     observed = sa.func.string_to_array(member.observed_reasoning, LEVEL_SEPARATOR)
+    level = sa.func.unnest(observed).column_valued("seat_level")
+    missing_level = sa.exists(
+        sa.select(1)
+        .where(_accepted_seat_level(level), level != sa.all_(recorded))
+        .correlate(member, efforts)
+    )
     missing_seat = sa.exists(
         sa.select(1)
         .select_from(member)
@@ -200,10 +227,8 @@ def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
         .where(
             member.trial_id == run,
             sa.or_(
-                ~recorded.bool_op("@>")(
-                    sa.func.array_remove(observed, PROVIDER_DEFAULT)
-                ),
-                ~sa.func.to_jsonb(recorded).bool_op("@>")(logged),
+                missing_level,
+                ~sa.func.to_jsonb(recorded).bool_op("@>")(logged - PROVIDER_DEFAULT),
             ),
         )
         .correlate(Trial)

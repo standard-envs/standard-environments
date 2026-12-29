@@ -312,14 +312,10 @@ def seat_drifted(
         and observed_model.partition("/")[2] != planned_model
     ):
         return True
-    return bool(
-        planned_reasoning
-        and observed_reasoning
-        and any(
-            level != planned_reasoning
-            for level in observed_reasoning.split(LEVEL_SEPARATOR)
-        )
-    )
+    if not planned_reasoning or not observed_reasoning:
+        return False
+    planned = set(planned_reasoning.split(LEVEL_SEPARATOR))
+    return not planned.issuperset(observed_reasoning.split(LEVEL_SEPARATOR))
 
 
 def member_seat_config_map(
@@ -328,6 +324,7 @@ def member_seat_config_map(
     """Use each seat's whole plan when known, else the runtime it reported."""
     seats: dict[str, dict[str, Any]] = {}
     for member in members:
+        # ADR-0111 decision 2 keeps the planned identity even when a seat drifts.
         if cli := member["planned_cli"]:
             seat = {
                 "cli": cli,

@@ -1320,8 +1320,11 @@ differ, else `default effort`. A team takes its levels from its stored agents
 the trial's `_ge_reasoning_efforts` too. When no agent has a level, or one has `default effort`, the levels there that no
 agent has show instead: results stored before each agent had its own log's level have it only there.
 For leaderboard and board rows, ingest and `ge-ingest backfill-reasoning-efforts` combine the run's
-observed seat levels with its logged levels (`observed_team_levels`, STA-1837). The backfill checks
-for missing levels even when the digest already holds some. [ADR-0063](../adrs/adr-0063-team-evaluations.md)
+observed seat levels with its logged levels (`observed_team_levels`, STA-1837). A team regrade keeps
+the source trial's logged levels even if the trial has no member rows. The backfill checks for missing
+levels even when the digest already holds some. It skips unsupported seat levels and `provider_default`.
+For CLI-specific choices it uses the observed CLI, falling back to the planned CLI.
+[ADR-0063](../adrs/adr-0063-team-evaluations.md)
 explains why the digest can show `default effort` where a trial shows a plan.
 A harness with no effort of its own (`has_own_effort`: a team, `nop`, `oracle`) claims no default, and a level stored for a
 `nop` or `oracle` trial, as when a solution script leaves a trace, does not show. So the runs list
@@ -3159,11 +3162,13 @@ preserves `"withheld"`, `"errored"`, and `"incomplete"` in `_grade_status`, copi
 for non-withheld trials lacking rewards and a retry parent, while genuine `reward = 0.0` stays
 `score_reward = 0.0`, `solved = false`, `TrialGrade.status = "scored"`.
 
-`TrialDetail` exposes `grader_task_digest`, `rubric_revision`, `grade_status`, and `team_members`
-(`trial_projection.load_trial_detail` queries `TrialTeamMember` by `trial_id`, masks
-`startup_error` when `detail.redacted` is true, and computes team reasoning-effort labels when
-`trial.agent_name == "team-harness"` or persisted `TrialTeamMember` rows exist, while
-`display_solved` vs `TrialOutcome.solved` stays gated on `trial.agent_name == "team-harness"`). `trial_policy.grade_status_unscored` and
+`TrialDetail` exposes `grader_task_digest`, `rubric_revision`, `grade_status`, and `team_members`.
+For a regrade, `trial_projection.load_trial_detail` reads the original run's members when the
+viewer can see the run and it has member rows. Otherwise it reads the requested trial's members.
+It hides `startup_error` when the detail is redacted or `viewer_owns` is false for the trial
+that holds the seats. It computes team reasoning-effort labels for `team-harness` and any trial
+with members. It uses `display_solved` for `team-harness` and `TrialOutcome.solved` otherwise.
+`trial_policy.grade_status_unscored` and
 `trial_projection.apply_trial_grade_summary` suppress reward and solved values for `"withheld"`,
 `"errored"`, and `"incomplete"` grades consistently across `/trials/{id}` detail, `/trials` list
 (`routers/trials.list_trials`), and shared `runs.trial_grade_summaries`.
@@ -3177,9 +3182,9 @@ Other launchers keep their own option checks. A custom team's `agent_options` al
 [ADR-0063](../adrs/adr-0063-team-evaluations.md) sets the order of lineup evidence. For a seat with no
 plan, `member_seat_config_map` takes the first harness that `seat_harnesses` gives for its program and model,
 or the program itself. Trial detail derives `drifted` with `seat_drifted`. It compares known harnesses
-and models, accepts a model reported without its provider and flags any observed level that differs from
-a stated plan. A regrade looks for members on the retry parent's projected root, falling back to the
-parent itself or, without a parent, the source agent job's trial.
+and models and accepts a model reported without its provider. When a plan names effort levels, an
+observed level outside that set counts as drift. A regrade looks for members on the retry parent's
+projected root, falling back to the parent itself or, without a parent, the source agent job's trial.
 
 A team run as one ordinary task ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md))
 names `team_harness.harbor:PlainTeam` as its agent, in the task's own environment, on GCP Batch and
