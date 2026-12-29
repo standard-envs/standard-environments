@@ -196,6 +196,24 @@ async def test_incompatible_manifest(
     assert list(root.iterdir()) == [active.path]
 
 
+async def test_rejects_v1_schema_manifest_before_extraction(
+    pair: Pair, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Older v1 generations fail validation before extraction once schema bumps."""
+    storage, manifest, first, _ = pair
+    assert manifest.schema_version == 2
+    root = tmp_path / "reader"
+    holder = SearchV2Holder(storage, root)
+    await holder.load(first)
+    active = holder.current()
+    v1_digest = await _manifest(storage, manifest, schema_version=1)
+    monkeypatch.setattr(storage, "extract_dir", _unexpected_extract)
+    with pytest.raises(ValueError, match="schema_version_changed"):
+        await holder.load(v1_digest)
+    assert holder.current() is active
+    assert list(root.iterdir()) == [active.path]
+
+
 async def test_bad_manifest(pair: Pair, tmp_path: Path) -> None:
     """Unreadable, oversized and substituted CAS manifests cannot install a pair."""
     storage, manifest, digest, _ = pair

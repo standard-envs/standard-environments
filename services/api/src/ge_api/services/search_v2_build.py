@@ -37,7 +37,7 @@ from ge_core.task_taxonomy import TAXONOMY_REGISTRY
 from ge_core.taxonomy_report import canonical_taxonomy_report_json
 from ge_core.thread_work import joined, shielded_thread
 
-SEARCH_V2_SCHEMA_VERSION = 1
+SEARCH_V2_SCHEMA_VERSION = 2
 SEARCH_V2_NORMALIZER_VERSION = 1
 
 type RebuildReason = Literal[

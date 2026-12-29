@@ -136,7 +136,13 @@ positive finite seconds, a source field and its original unit.
 `task_search_metrics` and `benchmark_search_metrics` store separate `public`
 and `signed_in` rows per task version or publication. A runtime-only row
 has zero models, null scores and no empirical difficulty band. Benchmark
-metrics also record the scored and total task counts.
+metrics also record the scored and total task counts. Search v2 builds
+(`read_search_v2_build_snapshot`, `SEARCH_V2_SCHEMA_VERSION = 2`) project
+only `audience = 'public'` rows into the shared Tantivy index, while live
+viewer reads select `public` or `signed_in` via
+`load_task_search_metrics_for_audience` and
+`load_benchmark_search_metrics_for_audience`
+([catalog-search-index.md](../architectures/catalog-search-index.md#search-v2-index-pair)).
 
 ## Idempotent snapshot import
 

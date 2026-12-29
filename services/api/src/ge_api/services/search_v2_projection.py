@@ -2,28 +2,32 @@
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.base import uuid_array
+from ge_api.db.tables import (
+    BenchmarkSearchMetric,
+    Dataset,
+    Task,
+    TaskMetadataDocument,
+    TaskSearchMetric,
+    TaskTaxonomyAssignment,
+)
 from ge_api.db.tables import (
     CanonicalDatasetPublication as Publication,
 )
 from ge_api.db.tables import (
     CanonicalDatasetTask as Membership,
-)
-from ge_api.db.tables import (
-    Dataset,
-    Task,
-    TaskMetadataDocument,
-    TaskTaxonomyAssignment,
 )
 from ge_api.services.dataset_filters import (
     controlled_filter_keys,
@@ -48,6 +52,19 @@ _TOKEN_PATTERN = re.compile(r"[^\W_]+", re.UNICODE)
 _FILTER_TAXONOMY_AXES: tuple[TaxonomyAxis, ...] = (
     TaxonomyAxis.DOMAIN,
     TaxonomyAxis.CAPABILITY,
+)
+
+EmpiricalMetricAudience = Literal["public", "signed_in"]
+EmpiricalMetricSource = Literal["internal_ge", "public_leaderboard", "blended"]
+
+#: Audiences stored in `task_search_metrics` and `benchmark_search_metrics`.
+EMPIRICAL_METRIC_AUDIENCES: tuple[EmpiricalMetricAudience, ...] = (
+    "public",
+    "signed_in",
+)
+#: Allowed provenance labels for persisted empirical search metric rows.
+EMPIRICAL_METRIC_SOURCES: frozenset[str] = frozenset(
+    {"internal_ge", "public_leaderboard", "blended"}
 )
 
 
@@ -181,6 +198,17 @@ def _validate_task_separations(registry: SearchFieldRegistry) -> None:
     timeout = registry.by_name(SearchSurface.TASK, "declared_agent_timeout_sec")
     if runtime and timeout and runtime.provenance is timeout.provenance:
         raise ValueError("observed runtime and declared timeout must stay distinct")
+    emp_runtime = registry.by_name(SearchSurface.TASK, "empirical_typical_runtime_sec")
+    if emp_runtime and timeout and emp_runtime.provenance is timeout.provenance:
+        raise ValueError(
+            "empirical typical runtime and declared timeout must stay distinct"
+        )
+    declared_diff = registry.by_name(SearchSurface.TASK, "difficulty")
+    emp_diff = registry.by_name(SearchSurface.TASK, "empirical_difficulty_band")
+    if declared_diff and emp_diff and declared_diff.provenance is emp_diff.provenance:
+        raise ValueError(
+            "declared difficulty and empirical difficulty band must stay distinct"
+        )
 
 
 def _field(
@@ -290,6 +318,69 @@ SEARCH_V2_FIELD_REGISTRY = SearchFieldRegistry(
             "canonical_dataset_publications.public_scored_run_count",
         ),
         _field(_B, "visibility_scope", FieldRole.FACET, _DRV, "visibility_scope"),
+        _field(
+            _B,
+            "empirical_source",
+            FieldRole.METADATA,
+            _OBS,
+            "benchmark_search_metrics.source",
+        ),
+        _field(
+            _B,
+            "empirical_model_count",
+            FieldRole.NUMERIC,
+            _OBS,
+            "benchmark_search_metrics.model_count",
+        ),
+        _field(
+            _B,
+            "empirical_strongest_score",
+            FieldRole.NUMERIC,
+            _OBS,
+            "benchmark_search_metrics.strongest_score",
+        ),
+        _field(
+            _B,
+            "empirical_weakest_score",
+            FieldRole.NUMERIC,
+            _OBS,
+            "benchmark_search_metrics.weakest_score",
+        ),
+        _field(
+            _B,
+            "empirical_mean_score",
+            FieldRole.NUMERIC,
+            _OBS,
+            "benchmark_search_metrics.mean_score",
+        ),
+        _field(
+            _B,
+            "empirical_difficulty_band",
+            FieldRole.FACET,
+            _OBS,
+            "benchmark_search_metrics.difficulty_band",
+        ),
+        _field(
+            _B,
+            "empirical_typical_runtime_sec",
+            FieldRole.NUMERIC,
+            _OBS,
+            "benchmark_search_metrics.typical_runtime_sec",
+        ),
+        _field(
+            _B,
+            "empirical_scored_task_count",
+            FieldRole.NUMERIC,
+            _OBS,
+            "benchmark_search_metrics.scored_task_count",
+        ),
+        _field(
+            _B,
+            "empirical_total_task_count",
+            FieldRole.NUMERIC,
+            _OBS,
+            "benchmark_search_metrics.total_task_count",
+        ),
         # Task surface
         _field(_T, "task_id", FieldRole.EXACT_KEY, _SUP, "tasks.task_id"),
         _field(_T, "digest", FieldRole.EXACT_KEY, _SUP, "tasks.digest"),
@@ -440,6 +531,55 @@ SEARCH_V2_FIELD_REGISTRY = SearchFieldRegistry(
             _SUP,
             "tasks.declared_agent_timeout_sec",
         ),
+        _field(
+            _T,
+            "empirical_source",
+            FieldRole.METADATA,
+            _OBS,
+            "task_search_metrics.source",
+        ),
+        _field(
+            _T,
+            "empirical_model_count",
+            FieldRole.NUMERIC,
+            _OBS,
+            "task_search_metrics.model_count",
+        ),
+        _field(
+            _T,
+            "empirical_strongest_score",
+            FieldRole.NUMERIC,
+            _OBS,
+            "task_search_metrics.strongest_score",
+        ),
+        _field(
+            _T,
+            "empirical_weakest_score",
+            FieldRole.NUMERIC,
+            _OBS,
+            "task_search_metrics.weakest_score",
+        ),
+        _field(
+            _T,
+            "empirical_mean_score",
+            FieldRole.NUMERIC,
+            _OBS,
+            "task_search_metrics.mean_score",
+        ),
+        _field(
+            _T,
+            "empirical_difficulty_band",
+            FieldRole.FACET,
+            _OBS,
+            "task_search_metrics.difficulty_band",
+        ),
+        _field(
+            _T,
+            "empirical_typical_runtime_sec",
+            FieldRole.NUMERIC,
+            _OBS,
+            "task_search_metrics.typical_runtime_sec",
+        ),
     )
 )
 SEARCH_V2_FIELD_REGISTRY.validate()
@@ -545,6 +685,161 @@ def parse_search_query(raw_query: str) -> ParsedSearchQuery:
 
 
 @dataclass(frozen=True, slots=True)
+class TaskEmpiricalMetrics:
+    """Audience-scoped empirical scores and runtime for one exact task version."""
+
+    source: EmpiricalMetricSource
+    model_count: int
+    strongest_score: float | None = None
+    weakest_score: float | None = None
+    mean_score: float | None = None
+    difficulty_band: str | None = None
+    typical_runtime_sec: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BenchmarkEmpiricalMetrics:
+    """Audience-scoped empirical metrics and coverage for one canonical publication."""
+
+    source: EmpiricalMetricSource
+    model_count: int
+    strongest_score: float | None = None
+    weakest_score: float | None = None
+    mean_score: float | None = None
+    difficulty_band: str | None = None
+    typical_runtime_sec: float | None = None
+    scored_task_count: int = 0
+    total_task_count: int = 0
+
+
+def empirical_metric_audience(
+    principal: Principal | None,
+) -> EmpiricalMetricAudience:
+    """Map viewer identity to `public` (anonymous) or `signed_in` metrics."""
+    return "public" if principal is None else "signed_in"
+
+
+def _require_empirical_audience(audience: str) -> EmpiricalMetricAudience:
+    """Validate an empirical metrics audience name against stored CHECK values."""
+    if audience not in EMPIRICAL_METRIC_AUDIENCES:
+        raise ValueError(f"unknown empirical metric audience: {audience!r}")
+    return cast(EmpiricalMetricAudience, audience)
+
+
+def _require_empirical_source(source: object) -> EmpiricalMetricSource:
+    """Validate an empirical metrics source label against stored CHECK values."""
+    cleaned = _clean_optional(source)
+    if cleaned is None or cleaned not in EMPIRICAL_METRIC_SOURCES:
+        raise ValueError(f"unknown empirical metric source: {source!r}")
+    return cast(EmpiricalMetricSource, cleaned)
+
+
+def _optional_finite_score(value: object, name: str) -> float | None:
+    """Coerce an optional score in `[0, 1]` to `float` or reject invalid values."""
+    if value is None:
+        return None
+    score = float(cast(float | int, value))
+    if not math.isfinite(score) or score < 0.0 or score > 1.0:
+        raise ValueError(f"invalid {name}: {value!r}")
+    return score
+
+
+def _optional_positive_runtime(value: object) -> float | None:
+    """Coerce an optional measured runtime to a positive finite `float`."""
+    if value is None:
+        return None
+    seconds = float(cast(float | int, value))
+    if not math.isfinite(seconds) or seconds <= 0.0:
+        raise ValueError(f"invalid empirical typical_runtime_sec: {value!r}")
+    return seconds
+
+
+def _validate_empirical_core(
+    metrics: Any,
+) -> tuple[
+    EmpiricalMetricSource,
+    int,
+    float | None,
+    float | None,
+    float | None,
+    str | None,
+    float | None,
+]:
+    """Validate shared empirical metric columns against the storage CHECK contract."""
+    source = _require_empirical_source(metrics.source)
+    model_count = int(metrics.model_count)
+    strongest = _optional_finite_score(
+        metrics.strongest_score, "empirical_strongest_score"
+    )
+    weakest = _optional_finite_score(metrics.weakest_score, "empirical_weakest_score")
+    mean = _optional_finite_score(metrics.mean_score, "empirical_mean_score")
+    band = _clean_optional(metrics.difficulty_band)
+    runtime = _optional_positive_runtime(metrics.typical_runtime_sec)
+    if model_count == 0:
+        if any(v is not None for v in (strongest, weakest, mean, band)) or (
+            runtime is None
+        ):
+            raise ValueError(
+                "runtime-only empirical metrics require null scores/band and runtime"
+            )
+    elif model_count >= 1:
+        if (
+            strongest is None
+            or weakest is None
+            or mean is None
+            or not (weakest <= mean <= strongest)
+        ):
+            raise ValueError(
+                "scored empirical metrics require ordered weakest <= mean <= strongest"
+            )
+    else:
+        raise ValueError(f"invalid empirical model_count: {model_count!r}")
+    return source, model_count, strongest, weakest, mean, band, runtime
+
+
+def _coerce_task_empirical_metrics(
+    metrics: TaskEmpiricalMetrics | Any,
+) -> TaskEmpiricalMetrics:
+    """Validate and normalize one task empirical metrics object or SQL row."""
+    source, model_count, strongest, weakest, mean, band, runtime = (
+        _validate_empirical_core(metrics)
+    )
+    return TaskEmpiricalMetrics(
+        source=source,
+        model_count=model_count,
+        strongest_score=strongest,
+        weakest_score=weakest,
+        mean_score=mean,
+        difficulty_band=band,
+        typical_runtime_sec=runtime,
+    )
+
+
+def _coerce_benchmark_empirical_metrics(
+    metrics: BenchmarkEmpiricalMetrics | Any,
+) -> BenchmarkEmpiricalMetrics:
+    """Validate and normalize one benchmark empirical metrics object or SQL row."""
+    source, model_count, strongest, weakest, mean, band, runtime = (
+        _validate_empirical_core(metrics)
+    )
+    scored = int(metrics.scored_task_count)
+    total = int(metrics.total_task_count)
+    if scored < 0 or scored > total:
+        raise ValueError(f"invalid empirical task coverage: {scored!r} of {total!r}")
+    return BenchmarkEmpiricalMetrics(
+        source=source,
+        model_count=model_count,
+        strongest_score=strongest,
+        weakest_score=weakest,
+        mean_score=mean,
+        difficulty_band=band,
+        typical_runtime_sec=runtime,
+        scored_task_count=scored,
+        total_task_count=total,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class BenchmarkSearchDoc:
     """Typed Search v2 projection for one current canonical benchmark."""
 
@@ -560,6 +855,15 @@ class BenchmarkSearchDoc:
     signed_in_scored_run_count: int | None
     visibility_scope: VisibilityScope
     public_scored_run_count: int = 0
+    empirical_source: EmpiricalMetricSource | None = None
+    empirical_model_count: int | None = None
+    empirical_strongest_score: float | None = None
+    empirical_weakest_score: float | None = None
+    empirical_mean_score: float | None = None
+    empirical_difficulty_band: str | None = None
+    empirical_typical_runtime_sec: float | None = None
+    empirical_scored_task_count: int | None = None
+    empirical_total_task_count: int | None = None
 
     def normalized_basename(self) -> str:
         """Return normalized basename for exact and prefix title precedence."""
@@ -622,6 +926,13 @@ class TaskSearchDoc:
     mcp_hints: tuple[str, ...] = ()
     declared_description: str | None = None
     organization: str = ""
+    empirical_source: EmpiricalMetricSource | None = None
+    empirical_model_count: int | None = None
+    empirical_strongest_score: float | None = None
+    empirical_weakest_score: float | None = None
+    empirical_mean_score: float | None = None
+    empirical_difficulty_band: str | None = None
+    empirical_typical_runtime_sec: float | None = None
 
     @property
     def key(self) -> tuple[UUID, str]:
@@ -661,6 +972,11 @@ class TaskSearchDoc:
             "domains": self.domains,
             "capabilities": self.capabilities,
             "difficulty": (self.difficulty,) if self.difficulty else (),
+            "empirical_difficulty_band": (
+                (self.empirical_difficulty_band,)
+                if self.empirical_difficulty_band
+                else ()
+            ),
             "visibility_scope": (self.visibility_scope.value,),
             "is_superseded": ("true" if self.is_superseded else "false",),
         }
@@ -795,6 +1111,7 @@ def project_benchmark_doc(
     *,
     visibility_scope: VisibilityScope = VisibilityScope.PUBLIC_BENCHMARK,
     title: str | None = None,
+    empirical_metrics: BenchmarkEmpiricalMetrics | None = None,
 ) -> BenchmarkSearchDoc:
     """Project a current canonical publication into a `BenchmarkSearchDoc`."""
     meta = dataset if dataset is not None else publication
@@ -817,6 +1134,11 @@ def project_benchmark_doc(
         else None
     )
     raw_signed_in = getattr(publication, "signed_in_scored_run_count", None)
+    empirical = (
+        _coerce_benchmark_empirical_metrics(empirical_metrics)
+        if empirical_metrics is not None
+        else None
+    )
     return BenchmarkSearchDoc(
         dataset_id=publication.dataset_id,
         name=name,
@@ -832,6 +1154,27 @@ def project_benchmark_doc(
         ),
         public_scored_run_count=int(getattr(publication, "public_scored_run_count", 0)),
         visibility_scope=visibility_scope,
+        empirical_source=empirical.source if empirical is not None else None,
+        empirical_model_count=empirical.model_count if empirical is not None else None,
+        empirical_strongest_score=(
+            empirical.strongest_score if empirical is not None else None
+        ),
+        empirical_weakest_score=(
+            empirical.weakest_score if empirical is not None else None
+        ),
+        empirical_mean_score=empirical.mean_score if empirical is not None else None,
+        empirical_difficulty_band=(
+            empirical.difficulty_band if empirical is not None else None
+        ),
+        empirical_typical_runtime_sec=(
+            empirical.typical_runtime_sec if empirical is not None else None
+        ),
+        empirical_scored_task_count=(
+            empirical.scored_task_count if empirical is not None else None
+        ),
+        empirical_total_task_count=(
+            empirical.total_task_count if empirical is not None else None
+        ),
     )
 
 
@@ -841,6 +1184,7 @@ def project_task_doc(
     metadata_document: Mapping[str, Any] | None = None,
     assigned_taxonomy: Mapping[TaxonomyAxis, Sequence[str]] | None = None,
     run_times: RunTimes | None = None,
+    empirical_metrics: TaskEmpiricalMetrics | None = None,
     visibility_scope: VisibilityScope | None = None,
     app_source: AppSlugSource = AppSlugSource.TASKS_APP_SLUGS,
 ) -> TaskSearchDoc:
@@ -865,6 +1209,11 @@ def project_task_doc(
         if run_times is not None
         and run_times.runs > 0
         and run_times.median_seconds is not None
+        else None
+    )
+    empirical = (
+        _coerce_task_empirical_metrics(empirical_metrics)
+        if empirical_metrics is not None
         else None
     )
     raw_timeout = getattr(task, "declared_agent_timeout_sec", None)
@@ -912,6 +1261,21 @@ def project_task_doc(
         deliverable=_clean_optional(judgment.get("deliverable")),
         mcp_hints=_dedupe_strings(mcp.get("hints")),
         declared_description=_clean_optional(declared.get("description")),
+        empirical_source=empirical.source if empirical is not None else None,
+        empirical_model_count=empirical.model_count if empirical is not None else None,
+        empirical_strongest_score=(
+            empirical.strongest_score if empirical is not None else None
+        ),
+        empirical_weakest_score=(
+            empirical.weakest_score if empirical is not None else None
+        ),
+        empirical_mean_score=empirical.mean_score if empirical is not None else None,
+        empirical_difficulty_band=(
+            empirical.difficulty_band if empirical is not None else None
+        ),
+        empirical_typical_runtime_sec=(
+            empirical.typical_runtime_sec if empirical is not None else None
+        ),
     )
 
 
@@ -1079,24 +1443,97 @@ def classify_task_visibility_scope(row: Any) -> VisibilityScope:
     return VisibilityScope.SCOPED_PRIVATE
 
 
+async def load_benchmark_search_metrics_for_audience(
+    session: AsyncSession,
+    dataset_ids: Collection[UUID],
+    *,
+    audience: EmpiricalMetricAudience,
+) -> dict[UUID, BenchmarkEmpiricalMetrics]:
+    """Batch-load persisted benchmark empirical metrics for one audience."""
+    resolved_audience = _require_empirical_audience(audience)
+    expected_ids = set(dataset_ids)
+    if not expected_ids:
+        return {}
+    unique_ids = sorted(expected_ids)
+    statement = sa.select(
+        BenchmarkSearchMetric.dataset_id,
+        BenchmarkSearchMetric.source,
+        BenchmarkSearchMetric.model_count,
+        BenchmarkSearchMetric.strongest_score,
+        BenchmarkSearchMetric.weakest_score,
+        BenchmarkSearchMetric.mean_score,
+        BenchmarkSearchMetric.difficulty_band,
+        BenchmarkSearchMetric.typical_runtime_sec,
+        BenchmarkSearchMetric.scored_task_count,
+        BenchmarkSearchMetric.total_task_count,
+    ).where(
+        BenchmarkSearchMetric.audience == resolved_audience,
+        BenchmarkSearchMetric.dataset_id == sa.any_(uuid_array(unique_ids)),
+    )
+    rows = (await session.execute(statement)).all()
+    found: dict[UUID, BenchmarkEmpiricalMetrics] = {}
+    for row in rows:
+        if row.dataset_id not in expected_ids:
+            continue
+        found[row.dataset_id] = _coerce_benchmark_empirical_metrics(row)
+    return found
+
+
+async def load_task_search_metrics_for_audience(
+    session: AsyncSession,
+    task_keys: Collection[tuple[UUID, str]],
+    *,
+    audience: EmpiricalMetricAudience,
+) -> dict[tuple[UUID, str], TaskEmpiricalMetrics]:
+    """Batch-load task empirical metrics matching exact `(task_id, digest)` pairs."""
+    resolved_audience = _require_empirical_audience(audience)
+    expected_keys = {(task_id, str(digest)) for task_id, digest in task_keys}
+    if not expected_keys:
+        return {}
+    unique_ids = sorted({task_id for task_id, _ in expected_keys})
+    statement = sa.select(
+        TaskSearchMetric.task_id,
+        TaskSearchMetric.digest,
+        TaskSearchMetric.source,
+        TaskSearchMetric.model_count,
+        TaskSearchMetric.strongest_score,
+        TaskSearchMetric.weakest_score,
+        TaskSearchMetric.mean_score,
+        TaskSearchMetric.difficulty_band,
+        TaskSearchMetric.typical_runtime_sec,
+    ).where(
+        TaskSearchMetric.audience == resolved_audience,
+        TaskSearchMetric.task_id == sa.any_(uuid_array(unique_ids)),
+    )
+    rows = (await session.execute(statement)).all()
+    found: dict[tuple[UUID, str], TaskEmpiricalMetrics] = {}
+    for row in rows:
+        key = (row.task_id, str(row.digest))
+        if key not in expected_keys:
+            continue
+        found[key] = _coerce_task_empirical_metrics(row)
+    return found
+
+
 async def read_search_v2_snapshot(
     session: AsyncSession,
     *,
     principal: Principal | None = None,
     include_run_times: bool = True,
 ) -> SearchV2Snapshot:
-    """Read benchmarks, tasks, memberships, and run times on a caller session."""
+    """Read benchmarks, tasks, memberships, runtimes, and viewer metrics."""
     return await _read_snapshot(
         session,
         current_benchmark_snapshot_query(principal=principal),
         task_snapshot_query(principal=principal),
         principal=principal,
+        metric_audience=empirical_metric_audience(principal),
         include_run_times=include_run_times,
     )
 
 
 async def read_search_v2_build_snapshot(session: AsyncSession) -> SearchV2Snapshot:
-    """Include both publication counts and published Community tasks for indexing."""
+    """Include publication counts, Community tasks, and public metrics only."""
     community = public_member()
     return await _read_snapshot(
         session,
@@ -1107,6 +1544,7 @@ async def read_search_v2_build_snapshot(session: AsyncSession) -> SearchV2Snapsh
             fork=sa.literal(False),
         ),
         principal=None,
+        metric_audience="public",
         include_run_times=True,
     )
 
@@ -1117,9 +1555,13 @@ async def _read_snapshot(
     tasks_query: sa.Select[Any],
     *,
     principal: Principal | None,
+    metric_audience: EmpiricalMetricAudience,
     include_run_times: bool,
 ) -> SearchV2Snapshot:
-    """Project the selected rows with memberships and runtimes for the audience."""
+    """Project selected rows with memberships, runtimes, and audience metrics."""
+    resolved_audience = _require_empirical_audience(metric_audience)
+    if principal is None and resolved_audience != "public":
+        raise ValueError("anonymous snapshots may read only public empirical metrics")
     benchmark_rows = (await session.execute(benchmarks_query)).all()
     task_rows = (await session.execute(tasks_query)).all()
     dataset_ids = [row.dataset_id for row in benchmark_rows]
@@ -1134,6 +1576,13 @@ async def _read_snapshot(
         if dataset_ids
         else []
     )
+    benchmark_metrics = await load_benchmark_search_metrics_for_audience(
+        session, dataset_ids, audience=resolved_audience
+    )
+    task_keys = [(row.task_id, str(row.digest)) for row in task_rows]
+    task_metrics = await load_task_search_metrics_for_audience(
+        session, task_keys, audience=resolved_audience
+    )
     runtime_keys = audience_keys(None) if principal is None else account_run_keys()
     runtimes: Mapping[UUID, RunTimes] = (
         await task_run_times(
@@ -1142,13 +1591,19 @@ async def _read_snapshot(
         if include_run_times and task_rows
         else {}
     )
-    benchmarks = tuple(project_benchmark_doc(row) for row in benchmark_rows)
+    benchmarks = tuple(
+        project_benchmark_doc(
+            row, empirical_metrics=benchmark_metrics.get(row.dataset_id)
+        )
+        for row in benchmark_rows
+    )
     tasks = tuple(
         project_task_doc(
             row,
             metadata_document=row.document,
             assigned_taxonomy=parse_assigned_taxonomy(row.assigned),
             run_times=runtimes.get(row.task_id),
+            empirical_metrics=task_metrics.get((row.task_id, str(row.digest))),
             visibility_scope=classify_task_visibility_scope(row),
         )
         for row in task_rows

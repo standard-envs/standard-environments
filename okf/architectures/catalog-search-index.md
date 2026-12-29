@@ -92,15 +92,26 @@ access counter and the v1 `catalog_search_changed` channel alone.
 one `REPEATABLE READ READ ONLY` transaction that ends before indexing.
 `read_search_v2_build_snapshot` selects both public and signed-in run
 counts. Its task query includes benchmark tasks and published Community
-members. Membership and runtime queries use the anonymous audience.
-The anonymous viewer query still omits Community-only tasks and
-signed-in counts.
+members. Membership, runtime, and empirical metric queries use the
+anonymous `public` audience (`audience = 'public'`), so `signed_in` rows
+from `task_search_metrics` and `benchmark_search_metrics` never enter the
+shared Tantivy index or CAS artifact. The anonymous viewer query still
+omits Community-only tasks and signed-in counts.
 
 The writer uses the projection registry for positional text, raw terms
-and numeric fields. A task keeps its exact organization and separate
-`skills` and `mcp_hints` positions alongside the combined `metadata_text`.
-An unknown runtime leaves the numeric field empty. Membership edges give
-each benchmark its `member_task_count` and each exact `(task_id, digest)`
+and numeric fields (`SEARCH_V2_SCHEMA_VERSION = 2`). A task keeps its
+exact organization and separate `skills` and `mcp_hints` positions
+alongside the combined `metadata_text`. Empirical metric fields
+(`empirical_source`, `empirical_model_count`, `empirical_strongest_score`,
+`empirical_weakest_score`, `empirical_mean_score`,
+`empirical_difficulty_band`, `empirical_typical_runtime_sec`, plus
+`empirical_scored_task_count` and `empirical_total_task_count` on
+benchmarks) are indexed as raw or numeric fast fields separately from
+declared `difficulty` and `declared_agent_timeout_sec`. Missing metrics
+and unknown runtimes leave their Tantivy fields empty; runtime-only rows
+index `empirical_model_count = 0` and `empirical_typical_runtime_sec`
+while leaving score and band fields empty. Membership edges give each
+benchmark its `member_task_count` and each exact `(task_id, digest)`
 its `member_dataset_ids`, including pinned superseded versions.
 
 `store_search_v2_snapshot` archives `benchmark/` and `task/` together in
@@ -488,17 +499,26 @@ the v1 index and word-set builder untouched.
   (`tasks.app_slugs` with recorded provenance) stay separate from inferred `software`,
   named `mcps` (`$.mcp.servers[*].name`) stay separate from `declared_mcp_server_count`,
   supplied `summary` stays separate from `generated_summary`, active controlled taxonomy
-  consults legacy columns only on unassigned axes, and `observed_runtime_seconds` from
+  consults legacy columns only on unassigned axes, `observed_runtime_seconds` from
   `task_run_times` keeps unknown runtimes as `None` separate from
-  `declared_agent_timeout_sec`.
+  `declared_agent_timeout_sec`, and persisted `empirical_*` metrics from
+  `task_search_metrics` and `benchmark_search_metrics` (`FieldProvenance.OBSERVED`)
+  stay separate from supplied `tasks.difficulty` and `declared_agent_timeout_sec`
+  with missing rows remaining `None`.
 - **Read-only snapshot loaders:** `current_benchmark_snapshot_query` (omitting
   `signed_in_scored_run_count` as `NULL` when `principal is None`),
   `current_membership_snapshot_query`, `task_snapshot_query`,
+  `empirical_metric_audience` (`"public"` for `principal is None`, `"signed_in"`
+  otherwise), `load_benchmark_search_metrics_for_audience` and
+  `load_task_search_metrics_for_audience` (batched `uuid_array` primary-key lookups
+  pinning exact `(task_id, digest)` pairs and validating storage invariants),
   `read_search_v2_snapshot` (pure caller-session read that pins membership reads to the
-  loaded benchmark IDs and scopes `task_run_times` via `run_visibility.audience_keys(None)`
-  for anonymous snapshots or `account_run_keys()` for signed-in snapshots), and
-  `load_search_v2_snapshot` (opening a fresh `REPEATABLE READ READ ONLY` transaction from
-  an `async_sessionmaker`) reuse `dataset_filters.current_publication_ids`,
-  `dataset_filters.member_task_join` (retaining pinned superseded versions),
-  `task_access.visible_to`, `task_access.public_member`, `task_access.returned_fork`,
-  and `task_run_times`.
+  loaded benchmark IDs, scopes `task_run_times` via `run_visibility.audience_keys(None)`
+  for anonymous snapshots or `account_run_keys()` for signed-in snapshots, and loads
+  empirical metrics for `empirical_metric_audience(principal)`),
+  `read_search_v2_build_snapshot` (hardcoded to `principal=None` and
+  `metric_audience="public"`), and `load_search_v2_snapshot` (opening a fresh
+  `REPEATABLE READ READ ONLY` transaction from an `async_sessionmaker`) reuse
+  `dataset_filters.current_publication_ids`, `dataset_filters.member_task_join`
+  (retaining pinned superseded versions), `task_access.visible_to`,
+  `task_access.public_member`, `task_access.returned_fork`, and `task_run_times`.
