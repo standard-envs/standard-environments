@@ -151,8 +151,7 @@ def test_a_long_context_rate_needs_the_size_of_each_request(
     monkeypatch: pytest.MonkeyPatch, prompt: int, requests: int, rate: int | None
 ) -> None:
     """Junie and Pi record several requests as one turn, whose sum can pass a size that
-    none of them did, and the higher rate is for the whole of a long request. A flat
-    list cannot tell either, but still prices a model that the tiered one lacks."""
+    none did. A flat list cannot tell either, but prices models the tiered one lacks."""
     from ge_api.services.seat_cost import SeatCall, seat_cost
 
     entry = {
