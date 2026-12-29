@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "agent3/sta-1893-eval-library-task-detail"
+  at: "2026-12-29T09:40:54.059139Z"
+  kind: reread
+  status: pass
+  method: "Compared the new STA-1893 paragraph and Linear link against eval-library-task-page.tsx, eval-files.tsx, and refinement-client.ts. Other ADR sections were not re-read in this pass."
+  details: "STA-1893 adds the owner-scoped /tasks/eval-library/[taskId] UUID detail page behind RefinementAvailability."
+- note: "okf/architectures/trace-data.md"
+  by: "agent3/sta-1893-eval-library-task-detail"
+  at: "2026-12-29T09:41:03.797337Z"
+  kind: reread
+  status: pass
+  method: "Compared the new STA-1893 Eval library task detail paragraph and frontmatter sources/covers against eval-library-task-page.tsx, eval-files.tsx, refinement-client.ts, and eval-library-task-page.test.tsx. Other trace-data sections were not re-read in this pass."
+  details: "STA-1893 documents /tasks/eval-library/[taskId] UI, owner isolation, live refresh, provenance, PR/map links, gate rounds, and TaskFilesBrowser All files/Tests filtering."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent3/sta-1893-eval-library-task-detail"
+  at: "2026-12-29T09:41:13.077740Z"
+  kind: reread
+  status: pass
+  method: "Compared the STA-1893 summary against tasks-evals-files-p and tasks-evals-library-detail-p in services/api/src/ge_api/docs_seed/tasks.json and test_docs_seed_content.py. Other docs-authoring sections were not re-read in this pass."
+  details: "STA-1893 documents the tasks.json Evals files Tests filter and /tasks/eval-library/<taskId> detail guide paragraph."
+- note: "okf/architectures/trace-data.md"
+  by: "agent3/sta-1893-eval-library-task-detail"
+  at: "2026-12-29T09:54:11.259178Z"
+  kind: reread
+  status: pass
+  method: "Re-read trace-data.md lines 885-910 after tightening 401/403 refusal wording against eval-library-task-page.tsx. Other sections were not re-read in this pass."
+  details: "STA-1893 clarified that 401/403 refusals hide loaded task data and render an access refusal."

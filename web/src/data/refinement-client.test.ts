@@ -10,10 +10,12 @@ import {
   fetchEvals,
   fetchRefinementList,
   fetchRoundPlan,
+  fetchTaskFile,
   fetchWorkflowRefinement,
   markRun,
   recordsOf,
   refineRun,
+  refinementKeys,
   resolvedTrackerOf,
   savePlanComment,
   saveRefinementSetting,
@@ -1548,6 +1550,23 @@ it("reads one Eval library task detail with its eval, task, gates and files", as
     code: "gate_held",
   })]);
   expect(detail.files).toEqual([{ path: "instruction.md", size: 12, binary: false, truncated: false }]);
+  expect(refinementKeys.evalLibraryTask("u1", LIBRARY_TASK)).toEqual(["refinement-eval-library-task", "u1", LIBRARY_TASK]);
+});
+
+it("accepts optional withheld flags on library files and task file reads", async () => {
+  const payload = libraryDetail();
+  payload.library_files = [{ path: "secret.txt", size: 16, binary: false, truncated: false, withheld: true } as never];
+  mockFetch(200, payload);
+  const detail = await fetchEvalLibraryTask(LIBRARY_TASK);
+  expect(detail.files).toEqual([{ path: "secret.txt", size: 16, binary: false, truncated: false, withheld: true }]);
+
+  mockFetch(200, { binary: false, truncated: false, text: null, withheld: true });
+  await expect(fetchTaskFile(LIBRARY_EVAL, LIBRARY_TASK, "secret.txt")).resolves.toEqual({
+    binary: false,
+    truncated: false,
+    text: null,
+    withheld: true,
+  });
 });
 
 it("retains builder CLI, round reference, task previous, step scores, trial model, seat CLI/model, and criteria", async () => {
