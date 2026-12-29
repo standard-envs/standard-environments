@@ -79,9 +79,9 @@ NOT_PUBLIC = (
 #: The same for a closed port, silence and a server that is no Postgres, so the words
 #: don't tell these three apart. The time an answer takes still can.
 NO_ANSWER = (
-    "Couldn't connect to a Postgres server at this address and port. Check both, that "
-    "the server is on, accepts connections and takes a password for this login, and "
-    "that a public server offers TLS 1.2 or newer."
+    "Couldn't connect to Postgres. Check the address and port and that the server "
+    "accepts connections. Check whether it takes a password for this login. "
+    "A public server must offer TLS 1.2 or newer."
 )
 NO_TLS = (
     "This server does not offer TLS, so the password and your rows would cross the "
@@ -93,8 +93,8 @@ WRONG_CERTIFICATE = (
 )
 #: One sentence with every cause, since the driver does not say which it was.
 LOGIN_REFUSED = (
-    "The server refused this login. Check the login, the password and the name of the "
-    "database. If all three are right, the server may be full, starting or shutting "
+    "The server refused this login. Check the login, the name of the database and "
+    "the password if required. The server may be full, starting or shutting "
     "down, or may not let this login in: check its access rules (pg_hba.conf), its "
     "connection limits and whether the login may open this database."
 )
@@ -171,17 +171,18 @@ class _Address(BaseModel):
 
 
 class WorkflowDatabaseWrite(_Address):
-    """A connection to save. The password is always sent again: one kept from before
-    would go to whatever server the new address names."""
+    """A public address requires a password on every save. For a .ts.net host with a
+    Tailscale key, an empty or omitted password requests a passwordless login."""
 
     model_config = ConfigDict(extra="forbid")
 
-    password: Annotated[SecretStr, Field(min_length=1)]
+    password: SecretStr = SecretStr("")
 
     @model_validator(mode="after")
     def one_way_in(self) -> WorkflowDatabaseWrite:
         """Take a Tailscale name with its key and a public name without one."""
-        if "\x00" in self.password.get_secret_value():
+        password = self.password.get_secret_value()
+        if "\x00" in password:
             raise ValueError("a password holds no NUL")
         private = self.host.endswith(".ts.net")
         if private and self.tailnet_id is None:
@@ -192,6 +193,8 @@ class WorkflowDatabaseWrite(_Address):
             )
         if private and self.ca_certificate is not None:
             raise ValueError("a CA certificate is only for a public address")
+        if not private and not password:
+            raise ValueError("enter a password for a public address")
         return self
 
 
@@ -518,11 +521,15 @@ def _authorities(own: str | None) -> Iterator[str]:
 async def _refusal(body: WorkflowDatabaseWrite, **way: str) -> str | None:
     """Why the login failed, or None when it worked. Returned, not raised, so that no
     traceback carries the driver's words, which name the address and the login."""
+    password = body.password.get_secret_value()
+    if not password:
+        # Never answer a password challenge with libpq's environment or password file.
+        way["require_auth"] = "none"
     try:
         connection = await psycopg.AsyncConnection.connect(
             dbname=body.database,
             user=body.login,
-            password=body.password.get_secret_value(),
+            password=password or None,
             connect_timeout=_ANSWER_SECONDS,
             gssencmode="disable",
             **way,  # type: ignore[arg-type]

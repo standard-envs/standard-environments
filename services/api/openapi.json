@@ -39284,7 +39284,7 @@
       },
       "WorkflowDatabaseWrite": {
         "additionalProperties": false,
-        "description": "A connection to save. The password is always sent again: one kept from before\nwould go to whatever server the new address names.",
+        "description": "A public address requires a password on every save. For a .ts.net host with a\nTailscale key, an empty or omitted password requests a passwordless login.",
         "properties": {
           "ca_certificate": {
             "anyOf": [
@@ -39312,8 +39312,8 @@
             "type": "string"
           },
           "password": {
+            "default": "",
             "format": "password",
-            "minLength": 1,
             "title": "Password",
             "type": "string",
             "writeOnly": true
@@ -39341,8 +39341,7 @@
         "required": [
           "host",
           "database",
-          "login",
-          "password"
+          "login"
         ],
         "title": "WorkflowDatabaseWrite",
         "type": "object"

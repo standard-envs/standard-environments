@@ -2185,6 +2185,18 @@ def test_settings_guide_documents_databases_section():
         assert phrase in body, phrase
 
 
+def test_loop_settings_explains_when_a_database_password_is_optional() -> None:
+    """Loop settings distinguishes a passwordless Tailscale login from public access."""
+    prefix = "tasks-agent-traces-loop-settings-database"
+    form = _inline(_block("tasks", f"{prefix}-p")["content"])
+    private = _inline(_block("tasks", f"{prefix}-tailscale-p")["content"])
+    public = _inline(_block("tasks", f"{prefix}-public-p")["content"])
+
+    assert "password if required" in form
+    assert "without a password" in private and "leave Password blank" in private
+    assert "a password is required" in public
+
+
 def test_quickstart_is_the_setup_page():
     """The setup page covers access, install, connect and one first run."""
     guide = next(g for g in load_seed_guides() if g["slug"] == "quickstart")
