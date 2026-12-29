@@ -1011,12 +1011,24 @@ async def test_resume_form_claims_owned_workflows_and_resolves_scope(
 async def test_resume_form_and_resume_hide_foreign_evals(
     form: Presses, who: Principal
 ) -> None:
-    """Anyone who does not own the eval receives 404 Eval not found."""
-    form.answer = lambda _request: httpx.Response(404, json={"error": "not_found"})
+    """No claim names a workflow of someone else, which the service would answer for."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Serve the eval only to a claim naming its workflow."""
+        if str(WORKFLOW) not in _claim(request)["workflows"]:
+            return httpx.Response(404, json={"error": "not_found"})
+        if request.url.path == f"/v1/evals/{EVAL}/resume-form":
+            return httpx.Response(200, json=_resume_doc())
+        if request.url.path == f"/v1/rounds/{ROUND}":
+            return httpx.Response(200, json=_round_doc())
+        return httpx.Response(200, json=DOCUMENT)
+
+    form.answer = answer
     read = await form.get(who, RESUME_FORM)
     pressed = await form.press(who, RESUME, {"id": str(FORM_ID)})
     assert (read.status_code, read.content) == NOT_FOUND
     assert (pressed.status_code, pressed.content) == NOT_FOUND
+    assert all(str(WORKFLOW) not in _claim(call)["workflows"] for call in form.calls)
 
 
 async def test_resume_saves_fixed_role_picks_and_forwards_only_id_and_limits(

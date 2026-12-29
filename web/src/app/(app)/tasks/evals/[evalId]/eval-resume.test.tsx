@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -371,6 +371,20 @@ it("preserves in-memory picks and limits on submit when sessionStorage is unavai
   expect(await screen.findByText("The lane is being deleted.")).toBeInTheDocument();
   expect(screen.getByLabelText("Builder sign-in or key")).toHaveValue(CRED_B);
   expect(screen.getByLabelText("Map workflow")).toHaveValue(25);
+});
+
+it("stores the exact request before the click returns, so a reload at any later moment can replay it", async () => {
+  const { sent } = setup({ resumeBody: resumePayload({ mapOnly: true }), onResume: () => new Promise<Response>(() => {}) });
+  const button = await screen.findByRole("button", { name: "Resume mapping" });
+  await screen.findByLabelText("Builder sign-in or key");
+  let stored: { submitted?: unknown } = {};
+  await act(async () => {
+    // A native click, read back at once: React has not rendered or run effects yet.
+    button.click();
+    stored = JSON.parse(window.sessionStorage.getItem(`ge.eval-resume.v1:${USER}:${EVAL}`) ?? "{}");
+  });
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(stored.submitted).toEqual(sent[0]);
 });
 
 it("keeps the started child across a reload when storage only starts working after the press", async () => {

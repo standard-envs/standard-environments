@@ -278,7 +278,8 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
             event.preventDefault();
             if (resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked || started) return;
             const sent = payload();
-            // Keep the exact request so reload recovery replays it verbatim.
+            // Stored before the request goes out, not by the effect after it, so a reload replays it verbatim.
+            store(slot, { ...kept, submitted: sent });
             change({ submitted: sent });
             resume.mutate(sent);
           }}
