@@ -341,8 +341,9 @@ re-mints every client.
   that stack before turning `legacy_public_management_enabled` off.
   In a build that takes payments, Stripe Checkout reads `GE_API_STRIPE_SECRET_KEY`,
   `GE_API_STRIPE_WEBHOOK_SECRET`, optional `GE_API_STRIPE_PUBLISHABLE_KEY` and
-  `GE_API_WEB_ORIGIN` from the control-plane env file. `GE_API_STRIPE_PUBLISHABLE_KEY` is the
-  runtime publishable key for Stripe Payment Element; omitting it keeps the hosted Checkout
+  `GE_API_WEB_ORIGIN` from the control-plane env file. In that build, the API returns
+  `GE_API_STRIPE_PUBLISHABLE_KEY` in the checkout response for Stripe Payment Element, so it
+  lives in `control-plane.env` rather than `web.env`; omitting it keeps the hosted Checkout
   redirect. It is a public key, so compose does not mask it in workers. This repository's
   settings have none of these Stripe values since STA-1061 slice 1.17 and ignore them.
   Compose overrides `GE_API_STRIPE_SECRET_KEY` and `GE_API_STRIPE_WEBHOOK_SECRET` with empty
