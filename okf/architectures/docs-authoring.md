@@ -928,7 +928,10 @@ The Triggers section covers Command triggers (five-field form, Play cards, liter
 message, branch refresh and build-before-launch, status and history states, and the
 `on_timeout = "stop"` exception) alongside Webhook (labeled "Only for these event
 names"), Linear and GitHub event triggers.
-The schedule commands explain how to clear a network override on the web.
+The schedule commands explain how to clear a network override on the web. The expiry
+choices include 48 hours, Extend offers `+48 h`, and the Sandboxes table section
+documents the `Total cost` and `Time left` columns and the `Columns` toggle (`Name`
+stays visible).
 The browser terminal section calls the first tab Main. Its live tracing section covers
 setup workflows, project and environment routing, run links and the host image dependency.
 It says that the data a sandbox sends is charged

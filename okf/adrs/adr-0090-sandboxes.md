@@ -22,6 +22,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1152"
   - "https://linear.app/standard-environments/issue/STA-1846"
   - "https://linear.app/standard-environments/issue/STA-1822"
+  - "https://linear.app/standard-environments/issue/STA-1905"
 ---
 
 # ADR-0090: Sandboxes
@@ -261,10 +262,14 @@ the page is unchanged.
 ### Charge so far
 
 A sandbox page may show its posted compute charges plus an estimate for the charge
-in progress, calculated from the row it already holds. A one-shot timer may refresh the
-figure after one minute and be set again while a charge runs, including while the sandbox
-is stopped. It stops once the sandbox ends. The timer reads no server state. The charges
-page retains its existing refresh behavior. [ADR-0020](adr-0020-accounts-see-charges-not-cost.md)
+in progress, calculated from the row it already holds. The Sandboxes list table may
+show the same charge so far plus the recorded customer-paid outbound data charge in
+its Total cost column, and the time to expiry, or the time it is kept while stopped,
+in its Time left column, calculated from the same row. One-shot minute timers may
+refresh those figures after one minute and be set again while the sandbox has not
+ended, including while a charge runs or the sandbox is stopped. They stop once the
+sandbox or the list's last row has ended and read no server state. The charges page
+retains its existing refresh behavior. [ADR-0020](adr-0020-accounts-see-charges-not-cost.md)
 defines the sandbox information sent to an authorized viewer.
 
 ### Paid time and the balance

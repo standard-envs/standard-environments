@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0109-sandbox-image-push-and-private-registries.md"
+  by: "agent10/sta-1905-docs-table-columns-48h"
+  at: "2026-12-29T18:57:07.898496Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched ADR-0109 for ADR-0090, sandbox, registry, push, credential, expiry, Total cost, Time left, Columns and 48; matches concern registry build credentials and CLI push commands. Did not reread the full note."
+  details: "ADR-0090's Time left and Total cost table display note does not change the registry build or push design."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/sta-1905-docs-table-columns-48h"
+  at: "2026-12-29T18:57:11.283255Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md lines 913-941 against the updated sandboxes-launch-expiry and sandboxes-list-head/sandboxes-list-p blocks in services/api/src/ge_api/docs_seed/sandboxes.json, ADR-0090 Charge so far lines 262-273, and hosted commit 5395db0 sandbox-launch.ts:5-6,226-244, sandbox-cost.ts:26,80-89,105-111,118-126, sandbox-list.tsx:17,46-83,96-148 and use-minute-clock.ts:5-28. Unrelated guides and docs-authoring sections were not reread."
+  details: "Document 48h expiry and Extend choices plus the Sandboxes table Total cost, Time left and Columns toggle."

@@ -1046,6 +1046,28 @@ def test_sandboxes_guide_documents_command_triggers_and_webhook_label():
     assert "—" not in command
 
 
+def test_sandboxes_guide_covers_48h_expiry_and_list_columns():
+    """The guide offers 48h expiry and Extend and documents the list's columns."""
+    expiry = _text(_block("sandboxes", "sandboxes-launch-expiry"))
+    for phrase in (
+        "1, 4, 12, 24 and 48 hours",
+        "Schedules offer the same choices",
+        "+48 h",
+    ):
+        assert phrase in expiry, phrase
+    table = _section("sandboxes", "sandboxes-list-head")
+    for phrase in (
+        "Columns",
+        "Name always stays visible",
+        "Total cost",
+        "Time left",
+        "compute and storage charges so far",
+        "customer-paid outbound data charges",
+        "Kept ",
+    ):
+        assert phrase in table, phrase
+
+
 def test_workflow_setup_offers_the_three_ways_to_trace_a_run():
     """Trace your first run names live calls, one hosted trial and saved uploads, and
     the CLI guide links it."""
