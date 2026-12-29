@@ -1,0 +1,42 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1347-l-ranked-http"
+  at: "2026-12-29T12:03:42.883632Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for catalog-search-index, search_v2 and the ranked routes. Read the builder search table and catalog paragraph and checked the task_catalog_search import and its v1 catalog dependency. Did not reread other sections or run builder tools."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "codex/sta-1347-l-ranked-http"
+  at: "2026-12-29T12:03:44.411018Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for main.py, create_app, _apply_private_cache_boundary, search_v2 and both ranked paths. Compared the main.py changes to the listener and OpenAPI code and checked the existing router mounts. Did not reread the full notes or exercise startup or deployments."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "codex/sta-1347-l-ranked-http"
+  at: "2026-12-29T12:03:44.411018Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for main.py, create_app, _apply_private_cache_boundary, search_v2 and both ranked paths. Compared the main.py changes to the listener and OpenAPI code and checked the existing router mounts. Did not reread the full notes or exercise startup or deployments."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1347-l-ranked-http"
+  at: "2026-12-29T12:03:44.411018Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for main.py, create_app, _apply_private_cache_boundary, search_v2 and both ranked paths. Compared the main.py changes to the listener and OpenAPI code and checked the existing router mounts. Did not reread the full notes or exercise startup or deployments."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1347-l-ranked-http"
+  at: "2026-12-29T12:03:44.411018Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for main.py, create_app, _apply_private_cache_boundary, search_v2 and both ranked paths. Compared the main.py changes to the listener and OpenAPI code and checked the existing router mounts. Did not reread the full notes or exercise startup or deployments."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1347-l-ranked-http"
+  at: "2026-12-29T12:03:44.411018Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for main.py, create_app, _apply_private_cache_boundary, search_v2 and both ranked paths. Compared the main.py changes to the listener and OpenAPI code and checked the existing router mounts. Did not reread the full notes or exercise startup or deployments."
+- note: "okf/runbooks/refinement-service.md"
+  by: "codex/sta-1347-l-ranked-http"
+  at: "2026-12-29T12:03:44.411018Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for main.py, create_app, _apply_private_cache_boundary, search_v2 and both ranked paths. Compared the main.py changes to the listener and OpenAPI code and checked the existing router mounts. Did not reread the full notes or exercise startup or deployments."

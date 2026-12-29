@@ -36,6 +36,10 @@ A POST that only reads and does not end in `/preview` is labelled `write` until 
 
 ## Call sites
 
+The ranked reads at `/search/benchmarks` and `/search/tasks` introduce the
+`search` root. The scanner now lists the relative `/search?q=…` in
+`docs-client.ts` under `unresolved`. That helper prepends `/docs` at runtime.
+
 The scan parses each non-test `.ts` and `.tsx` file under `web/src/data` (not a `__fixtures__` or `test-support` folder, or a `test`, `test-support` or `fixture` file, as in `x.test.ts` or `test-support.ts`) and takes every string or template literal that starts with `/`. A `${x}` reads as each string literal its type allows, such as the two branches of a conditional or a parameter typed `"cancel" | "pause"`, so one literal can read as several paths. Any other `${x}` reads as `{}`. The scan types each file by itself and follows no imports, so a type declared in another file reads as `{}`. A leading base URL (an identifier ending in `BASE_URL`, such as `${API_BASE_URL}`) is dropped, and everything from `?` on is ignored. A template that opens with any other expression, such as `${taskPath(id)}/open`, is not read. The literal reaches an operation when its path equals the operation's with each `{name}` read as `{}`.
 
 When the call passes an object with a string `method:`, only operations with that method are reached. With none, every operation at the path is reached, so a file that only reads can appear on a PUT row. The search for that call stops at a function, so a path inside a callback does not take the `method:` of the call that receives the callback. A row's `files` says a data file names the route; it does not say which page loads that file. File names read with `/` on every platform.

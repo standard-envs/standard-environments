@@ -90,6 +90,7 @@ from ge_api.routers import (
     run_groups,
     run_purge,
     runs,
+    search,
     skill_overlays,
     sync_reads,
     task_deletion,
@@ -596,6 +597,7 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
     existing_private_read = request.method == "GET" and (
         path.startswith("/harnesses")
         or path == "/agents"
+        or path.startswith("/search/")
         or path == "/tasks"
         or path.startswith("/tasks/")
         or path.startswith("/jobs/")
@@ -908,6 +910,7 @@ def create_app(
     app.include_router(team_plans.router)
     app.include_router(tasks.router)
     app.include_router(datasets.router)
+    app.include_router(search.router)
     app.include_router(custom_benchmarks.router)
     app.include_router(leaderboard_model_groups.router)
     app.include_router(forks.router)

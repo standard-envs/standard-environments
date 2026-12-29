@@ -3259,6 +3259,35 @@
         "title": "BenchmarkDeletionRead",
         "type": "object"
       },
+      "BenchmarkHit": {
+        "description": "One current publication and the visible membership behind its rank.",
+        "properties": {
+          "dataset_id": {
+            "format": "uuid",
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "matching_task_count": {
+            "title": "Matching Task Count",
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/MatchReason"
+          },
+          "visible_member_count": {
+            "title": "Visible Member Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "matching_task_count",
+          "visible_member_count",
+          "reason"
+        ],
+        "title": "BenchmarkHit",
+        "type": "object"
+      },
       "BenchmarkLeaderboardEvidence": {
         "description": "One original fractional grade and its pooled round membership.",
         "properties": {
@@ -18868,6 +18897,37 @@
         "title": "MasterAgain",
         "type": "object"
       },
+      "MatchReason": {
+        "description": "Identify the strongest evidence and the contributing search fields.",
+        "properties": {
+          "fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "exact",
+              "prefix",
+              "coverage",
+              "direct",
+              "member",
+              "task",
+              "filter"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "MatchReason",
+        "type": "object"
+      },
       "MatchedBenchmarkRead": {
         "description": "The caller's live benchmark holding exactly the asked versions, or none.",
         "properties": {
@@ -25316,6 +25376,111 @@
         "title": "QualityCheckReportRead",
         "type": "object"
       },
+      "RankedPage_BenchmarkHit_": {
+        "properties": {
+          "facets": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "title": "Facets",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BenchmarkHit"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/SearchV2RequestRevision"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "facets",
+          "revision",
+          "next_cursor"
+        ],
+        "title": "RankedPage[BenchmarkHit]",
+        "type": "object"
+      },
+      "RankedPage_TaskHit_": {
+        "properties": {
+          "facets": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "title": "Facets",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TaskHit"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/SearchV2RequestRevision"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "facets",
+          "revision",
+          "next_cursor"
+        ],
+        "title": "RankedPage[TaskHit]",
+        "type": "object"
+      },
+      "RebuildReason": {
+        "enum": [
+          "schema_version_changed",
+          "normalizer_version_changed",
+          "taxonomy_version_changed",
+          "content_generation_advanced"
+        ],
+        "type": "string"
+      },
       "ReceivedInvitationRead": {
         "description": "An invitation the caller can accept or decline, and who sent it.",
         "properties": {
@@ -31435,6 +31600,62 @@
         "title": "RunStatus",
         "type": "string"
       },
+      "RunTimes": {
+        "description": "The spread of one task's or benchmark's run times; no runs gives no figures.",
+        "properties": {
+          "lineage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lineage"
+          },
+          "median_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Seconds"
+          },
+          "p90_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "P90 Seconds"
+          },
+          "runs": {
+            "default": 0,
+            "title": "Runs",
+            "type": "integer"
+          },
+          "timing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timing"
+          }
+        },
+        "title": "RunTimes",
+        "type": "object"
+      },
       "RunTrialSummaryBatchRequest": {
         "additionalProperties": false,
         "description": "A bounded set of retained trial IDs whose inline details were expanded.",
@@ -31801,6 +32022,91 @@
           "credential"
         ],
         "title": "SavedLogin",
+        "type": "object"
+      },
+      "SearchError": {
+        "description": "FastAPI error envelope for ranked search.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/SearchErrorDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "SearchError",
+        "type": "object"
+      },
+      "SearchErrorDetail": {
+        "description": "Tell clients when to restart paging or retry later.",
+        "properties": {
+          "code": {
+            "enum": [
+              "invalid_cursor",
+              "stale_cursor",
+              "search_unavailable"
+            ],
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "SearchErrorDetail",
+        "type": "object"
+      },
+      "SearchV2Binding": {
+        "description": "The index and access portion of a continuation cursor.",
+        "properties": {
+          "access_generation": {
+            "title": "Access Generation",
+            "type": "integer"
+          },
+          "content_generation": {
+            "title": "Content Generation",
+            "type": "integer"
+          },
+          "manifest_digest": {
+            "title": "Manifest Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "manifest_digest",
+          "content_generation",
+          "access_generation"
+        ],
+        "title": "SearchV2Binding",
+        "type": "object"
+      },
+      "SearchV2RequestRevision": {
+        "description": "The served revision and the reason a future build is needed, if any.",
+        "properties": {
+          "binding": {
+            "$ref": "#/components/schemas/SearchV2Binding"
+          },
+          "rebuild_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RebuildReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "binding",
+          "rebuild_reason"
+        ],
+        "title": "SearchV2RequestRevision",
         "type": "object"
       },
       "SeatChoices": {
@@ -34121,6 +34427,46 @@
           "tasks"
         ],
         "title": "TaskForkLineageRead",
+        "type": "object"
+      },
+      "TaskHit": {
+        "description": "An exact task version with its viewer's measured runtime.",
+        "properties": {
+          "digest": {
+            "title": "Digest",
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/MatchReason"
+          },
+          "runtime": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunTimes"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task_id",
+          "digest",
+          "score",
+          "reason",
+          "runtime"
+        ],
+        "title": "TaskHit",
         "type": "object"
       },
       "TaskMemberCountsRead": {
@@ -64093,6 +64439,423 @@
         "summary": "Run Human Review",
         "tags": [
           "human-review"
+        ]
+      }
+    },
+    "/search/benchmarks": {
+      "get": {
+        "description": "Rank current publications by direct evidence and visible task matches.",
+        "operationId": "searchBenchmarks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_slug",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "App Slug",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mcp",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Mcp",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Domain",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "capability",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Capability",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "difficulty",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Difficulty",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_runtime_sec",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Runtime Sec"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_runtime_sec",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Runtime Sec"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RankedPage_BenchmarkHit_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchError"
+                }
+              }
+            },
+            "description": "Invalid or altered cursor."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchError"
+                }
+              }
+            },
+            "description": "Search changed. Restart paging."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchError"
+                }
+              }
+            },
+            "description": "Ranked search is unavailable."
+          }
+        },
+        "summary": "Search Benchmarks",
+        "tags": [
+          "search"
+        ]
+      }
+    },
+    "/search/tasks": {
+      "get": {
+        "description": "Rank visible tasks globally or within a publication's pinned versions.",
+        "operationId": "searchTasks",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "app_slug",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "App Slug",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mcp",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Mcp",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "domain",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Domain",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "capability",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Capability",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "difficulty",
+            "required": false,
+            "schema": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "title": "Difficulty",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "min_runtime_sec",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Min Runtime Sec"
+            }
+          },
+          {
+            "in": "query",
+            "name": "max_runtime_sec",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Max Runtime Sec"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dataset_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RankedPage_TaskHit_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchError"
+                }
+              }
+            },
+            "description": "Invalid or altered cursor."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchError"
+                }
+              }
+            },
+            "description": "Search changed. Restart paging."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchError"
+                }
+              }
+            },
+            "description": "Ranked search is unavailable."
+          }
+        },
+        "summary": "Search Tasks",
+        "tags": [
+          "search"
         ]
       }
     },

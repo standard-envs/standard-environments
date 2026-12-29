@@ -119,6 +119,8 @@ Both benchmark guides describe Download training data. The public guide requires
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
 Its Labels section says when to pick Robotics & Embodied AI and when Engineering (STA-1079).
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
+Its Ranked search API section explains filters, task drill-down, paging and error recovery
+on the [ranked routes](catalog-search-index.md#ranked-http-search).
 The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
 dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
 Its Team and multi-step workflows section describes Team Comparison, By Role / Seat Viability, Member Breakdown and Step Breakdown.
