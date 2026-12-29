@@ -2083,8 +2083,10 @@ reads it yet.
   exist), leaving `first_view.later` and `VIEW_PARTS` unchanged. Single-agent, single-step
   boards run zero team SQL queries and emit none of these parts (`team_analytics` in
   `BOARD_SECTIONS` rebuilds existing built boards once). REST `_alias_edits` aliases hidden
-  task keys inside `["team_seat_tasks", <config>]`, and no part holds `startup_error`,
-  `trajectory_path`, or `trace_digest`.
+  task keys inside `["team_seat_tasks", <config>]`, `analyze_team` sanitizes seat names,
+  identity fields, and labels via shared `leaderboard_workflows.safe_team_text` /
+  `safe_team_labels` (dropping unsafe seat names, private paths, and secret markers), and no
+  part holds `startup_error`, `trajectory_path`, or `trace_digest`.
 
 Neither is part of the document. `document_parts` leaves the values parts out of every
 document read, and `assemble` and `assemble_text` drop both. `_stored_digests` does list the values

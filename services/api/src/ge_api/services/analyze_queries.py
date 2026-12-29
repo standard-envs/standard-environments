@@ -398,10 +398,12 @@ o AS MATERIALIZED (
 #: Max label-map bytes kept in `TEAM_SEATS` (2026-12-29: bounds 500 tasks × 256 KiB).
 MAX_ROLE_LABEL_BYTES = 1024
 #: Max bytes for any `trial_team_members` text column before grouping/storage
-#: (2026-12-29: bounds 500 tasks × 256 KiB text columns).
+#: (2026-12-29: bounds 500 tasks × 256 KiB text columns). Deliberate DoS bound
+#: (review requests to allow unbounded text/labels declined; see analyze-board.md).
 MAX_TEAM_TEXT_BYTES = 256
 #: Max distinct seats kept per config in `TEAM_SEATS` and `TEAM_SEAT_TASKS`
-#: (2026-12-29: bounds 500 tasks × 8 attempts × 1,024 seats = 4M rows).
+#: (2026-12-29: bounds 500 tasks × 8 attempts × 1,024 seats = 4M rows). Deliberate
+#: DoS bound (review requests to emit >100 seats declined; see analyze-board.md).
 MAX_CONFIG_SEATS = 100
 _SMALL_LABEL = (
     "pg_column_compression(tm.labels) IS NULL "

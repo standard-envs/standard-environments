@@ -7,7 +7,9 @@ from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 
+from ge_api.schemas import WorkflowMode
 from ge_api.services.leaderboard_facets import lineup_labels
+from ge_api.services.leaderboard_workflows import safe_team_labels, safe_team_text
 from ge_api.services.trace_tool_metrics import TOOL_CLASS_NAMES
 from ge_cli_core.team import TEAM_HARNESS
 
@@ -44,20 +46,8 @@ def _int(value: Any) -> int:
     return 0 if value is None else int(value)
 
 
-def _clean_labels(raw: Any) -> dict[str, str]:
-    """Normalize a seat's open `labels` map to sorted non-empty string pairs."""
-    if not isinstance(raw, Mapping):
-        return {}
-    return {
-        str(k): str(v)
-        for k, v in sorted(raw.items())
-        if isinstance(k, str) and k and isinstance(v, str) and v
-    }
-
-
-def _text(value: Any) -> str | None:
-    """Return a non-empty string, else None."""
-    return value if isinstance(value, str) and value else None
+_clean_labels = safe_team_labels
+_text = safe_team_text
 
 
 def _is_team_config_dict(entry: Mapping[str, Any]) -> bool:
@@ -277,8 +267,17 @@ def build_config_team_meta(
         if opt is None and not own_rows:
             continue
         opt = opt or {}
-        opt_seats: Mapping[str, Any] = opt.get("seats") or {}
-        by_seat = {str(r["seat_name"]): r for r in own_rows}
+        raw_opt_seats: Mapping[str, Any] = opt.get("seats") or {}
+        opt_seats = {
+            safe_name: val
+            for raw_name, val in raw_opt_seats.items()
+            if (safe_name := _text(raw_name)) is not None
+        }
+        by_seat = {
+            safe_name: r
+            for r in own_rows
+            if (safe_name := _text(r.get("seat_name"))) is not None
+        }
         seat_names = sorted({*opt_seats.keys(), *by_seat.keys()})
         seats: dict[str, dict[str, Any]] = {}
         label_seats: list[dict[str, Any]] = []
@@ -355,13 +354,13 @@ def workflow_modes(
     configs_meta: Sequence[Mapping[str, Any]],
     team_configs: Mapping[str, Any],
     has_multi_step: bool,
-) -> list[str] | None:
+) -> list[WorkflowMode] | None:
     """Return ordered workflow modes for team/multi-step boards, else None."""
     has_team = bool(team_configs)
     if not has_team and not has_multi_step:
         return None
     has_single = any(str(cfg["key"]) not in team_configs for cfg in configs_meta)
-    modes: list[str] = []
+    modes: list[WorkflowMode] = []
     if has_single:
         modes.append("single")
     if has_team:
@@ -377,16 +376,19 @@ def format_team_seats(
     seat_rows: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     """Format per-config seat rollups with cost share."""
+    safe_rows = [
+        (str(row["config"]), seat_name, row)
+        for row in seat_rows
+        if (seat_name := _text(row.get("seat_name"))) is not None
+    ]
     config_cost_totals: dict[str, float] = {}
-    for row in seat_rows:
+    for cfg, _, row in safe_rows:
         eff = _num(row.get("effective_cost_usd_total"))
         if eff is not None and eff > 0:
-            cfg = str(row["config"])
             config_cost_totals[cfg] = config_cost_totals.get(cfg, 0.0) + float(eff)
 
     formatted: list[dict[str, Any]] = []
-    for row in seat_rows:
-        cfg, seat_name = str(row["config"]), str(row["seat_name"])
+    for cfg, seat_name, row in safe_rows:
         eff_total = _num(row.get("effective_cost_usd_total"))
         cfg_total = config_cost_totals.get(cfg, 0.0)
         cost_share = (
@@ -428,19 +430,18 @@ def build_team_seat_tasks(
     task_rows: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     """Pack per-task × per-seat vectors sparsely (`task_indices`, O(rows) slots)."""
-    by_config: dict[str, list[Mapping[str, Any]]] = {}
+    by_config: dict[str, list[tuple[str, Mapping[str, Any]]]] = {}
     for row in task_rows:
-        if row.get("seat_name") is not None:
-            by_config.setdefault(str(row["config"]), []).append(row)
+        if (seat_name := _text(row.get("seat_name"))) is not None:
+            by_config.setdefault(str(row["config"]), []).append((seat_name, row))
 
     parts: list[dict[str, Any]] = []
     for cfg in sorted(by_config):
         rows = by_config[cfg]
-        tasks = sorted({str(r["task"]) for r in rows})
+        tasks = sorted({str(r["task"]) for _, r in rows})
         pos_by_task = {task: idx for idx, task in enumerate(tasks)}
         by_seat: dict[str, dict[int, Mapping[str, Any]]] = {}
-        for row in rows:
-            seat = str(row["seat_name"])
+        for seat, row in rows:
             by_seat.setdefault(seat, {})[pos_by_task[str(row["task"])]] = row
         seats_out: dict[str, dict[str, Any]] = {}
         for seat in sorted(by_seat):

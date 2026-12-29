@@ -367,6 +367,38 @@ class ActorPass:
         for name, largest in _LARGEST.items():
             if (row[name] or 0) > largest:
                 row[name] = None
+        if available:
+            raw_commands = document.get("commands")
+            cmd_total = (
+                sum(
+                    int(v)
+                    for v in raw_commands.values()
+                    if isinstance(v, (int, float)) and not isinstance(v, bool)
+                )
+                if isinstance(raw_commands, Mapping)
+                else None
+            )
+            metrics["commands_total"] = measurement(
+                cmd_total, covered=1 if cmd_total is not None else 0
+            )
+            raw_skills = document.get("skills")
+            skills_used = (
+                len(raw_skills)
+                if row["skill_calls"] is not None and isinstance(raw_skills, Mapping)
+                else None
+            )
+            metrics["skills_used"] = measurement(
+                skills_used, covered=1 if skills_used is not None else 0
+            )
+            raw_mcp = document.get("mcp_servers")
+            mcp_used = (
+                len(raw_mcp)
+                if row["mcp_calls"] is not None and isinstance(raw_mcp, Mapping)
+                else None
+            )
+            metrics["mcp_servers_used"] = measurement(
+                mcp_used, covered=1 if mcp_used is not None else 0
+            )
         return row
 
 

@@ -138,3 +138,59 @@
   status: pass
   method: "read edited lines in analyze-board.md (L2045-2085) and adr-0111 (L40-171) against analyze_queries.py (L395-689), analyze_parts.py (L190-250), analyze_stats.py (L1055-1065), and test_analyze_team_parts.py (L320-355); did not re-read unrelated sections of analyze-board.md"
   details: "Round 10: O(1) precomputed scalar map counts (commands_total/skills_used/mcp_servers_used), bounded-unanimous suppression on oversized text/labels, bounded-vs-oversized drift, and rebased onto origin/main a624e4a9b with measured PG 18.7 timings"
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:48.052836Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in prepared-display-reads.md (L185-205) and analyze-board.md (L2070-2098) against actor_metrics.py (L355-410), analyze_team.py (L255-465), leaderboard_workflows.py (L50-85), and schemas.py (L4930-4948); did not re-read unrelated sections"
+  details: "Round 11: actor_metrics._row persists O(1) precomputed commands_total/skills_used/mcp_servers_used scalar counts in document.metrics; analyze_team uses shared leaderboard_workflows.safe_team_text/safe_team_labels across seat names, identity fields, and labels; shared WorkflowMode Literal in schemas.py"
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:48.052836Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in prepared-display-reads.md (L185-205) and analyze-board.md (L2070-2098) against actor_metrics.py (L355-410), analyze_team.py (L255-465), leaderboard_workflows.py (L50-85), and schemas.py (L4930-4948); did not re-read unrelated sections"
+  details: "Round 11: actor_metrics._row persists O(1) precomputed commands_total/skills_used/mcp_servers_used scalar counts in document.metrics; analyze_team uses shared leaderboard_workflows.safe_team_text/safe_team_labels across seat names, identity fields, and labels; shared WorkflowMode Literal in schemas.py"
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/architectures/task-qa.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T21:56:49.784791Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because schemas.py extracted WorkflowMode = Literal[\"single\", \"team\", \"multi_step\", \"mixed\"] alias for LeaderboardWorkflowsRead.modes with identical OpenAPI schema; rg searched all 6 notes for WorkflowMode|LeaderboardWorkflowsRead|workflow_modes (0 matches); notes were not re-read"
+  details: "No behavior or OpenAPI contract change to these 6 notes"

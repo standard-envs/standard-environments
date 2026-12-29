@@ -28,6 +28,7 @@ from ge_api.services.analyze_team import (
     FORBIDDEN_SEAT_FIELDS,
     build_config_team_meta,
     build_team_seat_tasks,
+    build_team_sections,
     extract_team_option,
     format_team_seats,
     workflow_modes,
@@ -774,6 +775,19 @@ async def test_team_multistep_and_model_group_mixed_lineups_document_build(
     )
     assert doc["team_seats"][0]["cost_share"] == 1.0
     assert doc["team_seats"][0]["ttft_p50_ms_median"] == 410.0
+    assert doc["team_seat_tasks"] == [
+        {
+            "config": cfg_key,
+            "tasks": ["acme/t1"],
+            "seats": {
+                "lead": {
+                    "task_indices": [0],
+                    "mean": {"cost_usd": [0.5]},
+                    "n": [2],
+                }
+            },
+        }
+    ]
     assert "team_roles" not in doc
     assert "workflow_steps" not in doc
     assert workflow_modes([{"key": "c1"}, {"key": "c2"}], {"c1": team_meta}, False) == [
@@ -867,3 +881,189 @@ async def test_declared_multistep_tasks_preserve_multi_step_mode_without_phases(
     assert team_doc is not None
     assert team_doc["workflow_modes"] == ["team", "multi_step"]
     assert "workflow_steps" not in team_doc
+
+
+@pytest.mark.asyncio
+async def test_task_tag_only_fallback_runs_team_queries_without_team_options(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Boards with empty `team_options` still run TEAM_SEATS / TEAM_SEAT_TASKS when a
+    task carries a team tag (`has_team_tag=True`)."""
+
+    async def _noop(*_: Any, **__: Any) -> Any:
+        """No-op async helper."""
+        return None
+
+    monkeypatch.setattr(analyze_stats, "_add_attempts", _stub_add_attempts)
+    monkeypatch.setattr(analyze_stats, "read_cells", _noop)
+    monkeypatch.setattr(
+        analyze_stats, "labels_query", lambda *_a, **_kw: sa.text("-- labels")
+    )
+
+    cfg = "sha256:" + "f" * 64
+    item = _leaderboard_row(
+        config_id=cfg,
+        harness="codex",
+        model_name="gpt-6.1-terra",
+        provider="openai",
+        trial_id=uuid4(),
+    )
+    cfg_key = analyze_stats.config_keys([cfg])[cfg]
+    session = _RecordingSession(
+        {
+            "bool_or(COALESCE(t.runtime_has_explicit_steps": [
+                ("acme/t1", "acme", "t1", None, False, True)
+            ],
+            "AS team_reward_when_assigned": [
+                _row_ns(
+                    {
+                        "config": cfg_key,
+                        "seat_name": "lead",
+                        "role": "orchestrator",
+                        "labels": {"rung": "HIGH"},
+                        "planned_cli": "codex",
+                        "planned_model": "gpt-6.1-terra",
+                        "seat_trials": 2,
+                        "scored_trials": 2,
+                        "completed": 2,
+                        "assigned_trials": 2,
+                        "cost_usd_total": Decimal("1.0"),
+                        "effective_cost_usd_total": Decimal("1.0"),
+                    }
+                )
+            ],
+            "AS assigned_rate": [
+                _row_ns(
+                    {
+                        "config": cfg_key,
+                        "task": "acme/t1",
+                        "seat_name": "lead",
+                        "n": 2,
+                        "cost_usd": Decimal("0.5"),
+                    }
+                )
+            ],
+        }
+    )
+    source = analyze_stats.BoardSource(
+        scope=cast(Any, None), runs=False, counted=sa.true()
+    )
+    _, _, doc, _ = await analyze_stats._document(
+        cast(Any, session),
+        source,
+        [item],
+        {"id": "g-tag", "name": "Tag-only team", "partition_id": "", "revision": None},
+    )
+    assert doc is not None
+    assert any("AS team_reward_when_assigned" in sql for sql in session.sqls)
+    assert doc["workflow_modes"] == ["team"]
+    assert doc["configurations"][0]["team"]["n_seats"] == 1
+    assert doc["team_seats"][0]["seat_name"] == "lead"
+    assert doc["team_seat_tasks"] == [
+        {
+            "config": cfg_key,
+            "tasks": ["acme/t1"],
+            "seats": {
+                "lead": {
+                    "task_indices": [0],
+                    "mean": {"cost_usd": [0.5]},
+                    "n": [2],
+                }
+            },
+        }
+    ]
+
+
+def test_analyze_team_strips_private_paths_and_secret_markers() -> None:
+    """Private path markers, sk- tokens, and secret label keys are dropped from
+    configurations[*].team, lineup_label, team_seats, and team_seat_tasks, and
+    unsafe seat_name values are skipped across all sections."""
+    configs_meta = [{"key": "c1"}]
+    team_options = {
+        "c1": {
+            "lineup_digest": "sha256:" + "a" * 64,
+            "launcher": "hosted",
+            "seats": {
+                "lead": {
+                    "cli": "claude-code",
+                    "model": "claude-opus-4-6",
+                },
+                "/home/user/secret-seat": {
+                    "cli": "codex",
+                    "model": "sk-secret1234567890",
+                },
+            },
+        }
+    }
+    seat_rows = [
+        {
+            "config": "c1",
+            "seat_name": "lead",
+            "role": "/home/user/proj",
+            "labels": {
+                "rung": "HIGH",
+                "api_key": "123",
+                "path": "/Users/alice/repo",
+                "note": "sk-abcd12345678",
+            },
+            "planned_cli": "claude-code",
+            "planned_model": "claude-opus-4-6",
+            "observed_cli": "claude-code",
+            "observed_model": "sk-secret1234567890",
+            "drifted": True,
+            "seat_trials": 2,
+            "scored_trials": 2,
+            "completed": 2,
+            "assigned_trials": 2,
+            "effective_cost_usd_total": Decimal("1.0"),
+        },
+        {
+            "config": "c1",
+            "seat_name": "/home/user/secret-seat",
+            "role": "worker",
+            "labels": {"rung": "LOW"},
+            "seat_trials": 1,
+            "scored_trials": 1,
+            "completed": 1,
+            "assigned_trials": 1,
+            "effective_cost_usd_total": Decimal("1.0"),
+        },
+    ]
+    task_rows = [
+        {
+            "config": "c1",
+            "task": "acme/t1",
+            "seat_name": "lead",
+            "n": 2,
+            "cost_usd": Decimal("0.5"),
+        },
+        {
+            "config": "c1",
+            "task": "acme/t1",
+            "seat_name": "/home/user/secret-seat",
+            "n": 1,
+            "cost_usd": Decimal("0.5"),
+        },
+    ]
+    sections = build_team_sections(
+        configs_meta=configs_meta,
+        team_options=team_options,
+        seat_rows=seat_rows,
+        task_rows=task_rows,
+    )
+    meta = sections["team_meta"]["c1"]
+    assert list(meta["seats"]) == ["lead"]
+    assert meta["n_seats"] == 1
+    assert meta["seats"]["lead"]["role"] is None
+    assert meta["seats"]["lead"]["labels"] == {"rung": "HIGH"}
+    assert "/home/" not in meta["lineup_label"]
+    assert "sk-" not in meta["lineup_label"]
+
+    assert [s["seat_name"] for s in sections["team_seats"]] == ["lead"]
+    seat = sections["team_seats"][0]
+    assert seat["role"] is None
+    assert seat["labels"] == {"rung": "HIGH"}
+    assert "observed_model" not in seat
+    assert seat["cost_share"] == 1.0
+
+    assert list(sections["team_seat_tasks"][0]["seats"]) == ["lead"]

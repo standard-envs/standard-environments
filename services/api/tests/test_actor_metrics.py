@@ -1356,3 +1356,75 @@ async def test_backfill_asks_for_seats_that_were_never_measured(
         await display_preparation.backfill_display_jobs(session, kind="trial")
         named = [call.kwargs["trial_id"] for call in queue.await_args_list]
         assert sorted(named) == sorted(run.trial.trial_id for run in asked)
+
+
+async def test_actor_metrics_persists_precomputed_scalar_map_counts(
+    prepare: Callable[..., Any], tmp_path: Path
+) -> None:
+    """Available actor rows store O(1) precomputed commands_total, skills_used, and
+    mcp_servers_used scalar counts in document.metrics (None when skill/MCP counts
+    are not reported by the CLI)."""
+    shell_lead = _trace(
+        "claude-code",
+        "claude-haiku-5-5",
+        _turn(
+            0,
+            (
+                ("Bash", {"command": "pytest -q"}),
+                ("Bash", {"command": "git status"}),
+                ("Skill", {"skill": "pdf"}),
+                ("mcp__github__search", {}),
+            ),
+            metrics=_usage(1000, 40, 400),
+        ),
+    )
+    opencode_dev = _trace(
+        "opencode",
+        "gpt-6-luna",
+        _turn(
+            0,
+            (("bash", {"command": "ls -la"}),),
+            metrics=_usage(500, 20),
+        ),
+    )
+    unknown_dev = _trace(
+        "custom-cli",
+        "gpt-6-luna",
+        _turn(0, (("mystery_tool", {}),), metrics=_usage(200, 10)),
+    )
+    _write(
+        tmp_path / "trial",
+        {
+            "agent/lead/trajectory.json": shell_lead,
+            "agent/dev/trajectory.json": opencode_dev,
+            "agent/custom/trajectory.json": unknown_dev,
+        },
+    )
+    run = SavedRun({}, seats=("lead", "dev", "custom", "missing"))
+    await prepare(run)
+
+    lead_metrics = run.actor_rows[("", "lead")]["document"]["metrics"]
+    assert lead_metrics["commands_total"]["value"] == 2
+    assert lead_metrics["skills_used"]["value"] == 1
+    assert lead_metrics["mcp_servers_used"]["value"] == 1
+
+    dev_row = run.actor_rows[("", "dev")]
+    assert dev_row["skill_calls"] == 0
+    assert dev_row["mcp_calls"] is None
+    dev_metrics = dev_row["document"]["metrics"]
+    assert dev_metrics["commands_total"]["value"] == 1
+    assert dev_metrics["skills_used"]["value"] == 0
+    assert dev_metrics["mcp_servers_used"]["value"] is None
+
+    custom_row = run.actor_rows[("", "custom")]
+    assert custom_row["skill_calls"] is None
+    assert custom_row["mcp_calls"] is None
+    custom_metrics = custom_row["document"]["metrics"]
+    assert custom_metrics["commands_total"]["value"] == 0
+    assert custom_metrics["skills_used"]["value"] is None
+    assert custom_metrics["mcp_servers_used"]["value"] is None
+
+    missing_metrics = run.actor_rows[("", "missing")]["document"]["metrics"]
+    assert "commands_total" not in missing_metrics
+    assert "skills_used" not in missing_metrics
+    assert "mcp_servers_used" not in missing_metrics
