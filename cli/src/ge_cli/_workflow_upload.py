@@ -12,8 +12,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-import httpx
-
 if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
     from ge_cli._workflow_cli import AcceptedHook, WorkflowCli
@@ -260,6 +258,7 @@ def _flush(
     try:
         group = target.cli.read_group(lead, target, load_session)
     except UploadFailed as exc:
+        lead.error(exc)
         return None, exc.retryable
     if len(seen) != known:
         state.write_state(meta_path, meta)
@@ -358,13 +357,12 @@ def _cut_and_flush(
     lead: Session,
     target: Destination,
     batches: list[list[str]],
-) -> bool:
-    """Cut at the next prompt after `done` and report a retryable failure."""
+) -> tuple[bool, bool]:
+    """Cut at the next prompt after `done`; return retryable and final ending."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_cli import find_next_prompt
     from ge_cli_core.harbor.safe_read import ConfinedReadRefusedError
 
-    retryable = False
     done_at = meta.get("done_at")
     if meta.get("done") and isinstance(done_at, (int, float)) and not meta.get("named"):
         if logs := meta.get("files", {}).get(lead.row["session"]):
@@ -397,9 +395,9 @@ def _cut_and_flush(
             or not target.cli.new_work_events
         ):
             lead.cutting = True
-            group, retryable = _flush(meta_path, meta, lead, target, batches)
+            group, cut_retryable = _flush(meta_path, meta, lead, target, batches)
             if group is None or lead.row.get("pending"):
-                return retryable
+                return cut_retryable, bool(lead.row.get("ending"))
             meta.setdefault("closed", []).append((meta["run"], found))
             lead_sid = meta["session"]
             meta.update(
@@ -445,12 +443,14 @@ def _cut_and_flush(
             state.write_state(meta_path, meta)
             lead, target = new_lead, replace(target, run=_run_dict(meta))
         elif found is not None:
-            _, retryable = _flush(meta_path, meta, lead, target, batches, waiting=True)
-            return retryable
+            _, waiting_retryable = _flush(
+                meta_path, meta, lead, target, batches, waiting=True
+            )
+            return waiting_retryable, bool(lead.row.get("ending"))
     group, final_retryable = _flush(meta_path, meta, lead, target, batches)
     if group is None:
-        return final_retryable
-    return retryable or final_retryable
+        return final_retryable, bool(lead.row.get("ending"))
+    return final_retryable, bool(lead.row.get("ending"))
 
 
 def _take_wakes(
@@ -535,7 +535,6 @@ def _send_locked(
     adapter: WorkflowCli,
     meta_path: Path,
     accepted: AcceptedHook,
-    project: Path,
     workflow: str,
     lane: str,
     named_run: str,
@@ -544,7 +543,7 @@ def _send_locked(
     project_cwd: Path | None,
     take_wakes: bool,
     wake_idle: bool = False,
-    deadline: float = math.inf,
+    deadline: float | None = None,
 ) -> tuple[bool, bool, bool, bool]:
     """Reload under the send lock; return sent, retryable, idle and ending."""
     from ge_cli import _push
@@ -552,7 +551,7 @@ def _send_locked(
     from ge_cli._entry import notice_marker
     from ge_cli._workflow_batches import Destination, UploadFailed
 
-    project = project if project_cwd is None else project_cwd
+    project = Path.cwd() if project_cwd is None else project_cwd
     settings = state.Settings.read(adapter)
     connection = state.connection(project, settings)
     resolved, current_workflow = connection.project, connection.workflow
@@ -598,9 +597,9 @@ def _send_locked(
         return False, False, had_idle, False
     if (
         not take_wakes
-        and not had_idle
         and not lead.row.get("ending")
         and not meta.get("end_pending")
+        and not (had_idle and lead.row.get("pending"))
     ):
         return False, False, had_idle, False
     auth: state.Credentials | None = None
@@ -622,12 +621,6 @@ def _send_locked(
             )
         )
         return False, False, had_idle, False
-    if math.isfinite(deadline):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            client.close()
-            return False, False, had_idle, False
-        client.timeout = httpx.Timeout(remaining)
     with client:
         target = Destination(
             client,
@@ -640,16 +633,16 @@ def _send_locked(
             adapter,
             settings.seat,
             notice_marker(adapter.name, accepted.session_id),
+            deadline=deadline,
         )
-        retryable = _cut_and_flush(meta_path, meta, lead, target, batches)
-    return True, retryable, had_idle, bool(lead.row.get("ending"))
+        retryable, ending = _cut_and_flush(meta_path, meta, lead, target, batches)
+    return True, retryable, had_idle, ending
 
 
 def _retry_final_send(
     adapter: WorkflowCli,
     meta_path: Path,
     accepted: AcceptedHook,
-    project: Path,
     workflow: str,
     lane: str,
     named_run: str,
@@ -678,7 +671,6 @@ def _retry_final_send(
                     adapter,
                     meta_path,
                     accepted,
-                    project,
                     workflow,
                     lane,
                     named_run,
@@ -686,7 +678,7 @@ def _retry_final_send(
                     project_cwd=project_cwd,
                     take_wakes=False,
                     wake_idle=had_idle,
-                    deadline=deadline,
+                    deadline=deadline if math.isfinite(deadline) else None,
                 )
             if not sent or not retryable:
                 break
@@ -737,21 +729,18 @@ def _enqueue(
             adapter,
             meta_path,
             accepted,
-            project,
             workflow,
             lane,
             named_run,
             folder=folder,
             project_cwd=project_cwd,
             take_wakes=True,
-            deadline=deadline,
         )
     if sent and retryable and (ending or had_idle):
         _retry_final_send(
             adapter,
             meta_path,
             accepted,
-            project,
             workflow,
             lane,
             named_run,

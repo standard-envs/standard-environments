@@ -1051,10 +1051,9 @@ def test_wait_retry_stays_within_grok_budget(
 
 
 def test_wait_retry_bounds_request_timeout(transcript, monkeypatch):
-    """wait=True bounds each request timeout by the remaining 8 s budget."""
+    """wait=True keeps the first timeout and caps retries by the shared deadline."""
     from ge_cli._workflow_upload import upload
 
-    clients = []
     observed = []
     sleeps = []
     clock = 0.0
@@ -1071,9 +1070,10 @@ def test_wait_retry_bounds_request_timeout(transcript, monkeypatch):
         clock += seconds
 
     def accept(request):
-        """Record the client timeout, refuse the first batch, then accept."""
-        nonlocal attempts
-        observed.append(clients[-1].timeout.connect)
+        """Record request timeouts; fail once, then consume 2 s before accepting."""
+        nonlocal attempts, clock
+        timeout = request.extensions["timeout"]
+        observed.append((timeout["connect"], timeout["read"], timeout["write"]))
         route = request.url.path.split("/")[-1]
         if route == "end":
             return httpx.Response(
@@ -1082,24 +1082,26 @@ def test_wait_retry_bounds_request_timeout(transcript, monkeypatch):
         attempts += 1
         if attempts == 1:
             return httpx.Response(503, text="busy")
+        clock += 2
         body = json.loads(request.content)
         return _receipt(body["batch"], body["steps"][-1]["step_id"])
 
     def factory():
-        """Make a mock-transport client and keep it for timeout inspection."""
-        client = httpx.Client(transport=httpx.MockTransport(accept))
-        clients.append(client)
-        return client
+        """Make a client with the upload-sized timeout used in production."""
+        return httpx.Client(
+            transport=httpx.MockTransport(accept),
+            timeout=httpx.Timeout(30.0, read=600.0, write=600.0),
+        )
 
     monkeypatch.setattr(_push, "client", factory)
     monkeypatch.setattr(time, "monotonic", monotonic)
     monkeypatch.setattr(time, "sleep", sleep)
     transcript.write_text(_answer("done").rstrip())
     upload(_event(transcript, "SessionEnd"), wait=True)
-    assert observed[0] == pytest.approx(7.0)
-    assert observed[1] == pytest.approx(6.0)
-    assert observed[2] == pytest.approx(6.0)
-    assert all(0 < value <= 8 for value in observed)
+    assert observed[0][0] == pytest.approx(30.0)
+    assert observed[0][1] == pytest.approx(600.0)
+    assert observed[1] == (pytest.approx(6.0),) * 3
+    assert observed[2] == (pytest.approx(4.0),) * 3
 
 
 def test_read_group_upload_failure_is_retried(transcript, monkeypatch):
@@ -1144,6 +1146,32 @@ def test_read_group_upload_failure_is_retried(transcript, monkeypatch):
     upload(_event(transcript, "SessionEnd"))
     assert calls == [1, 1]
     assert routes == ["batches", "end"] and sleeps == [1, 1]
+
+
+def test_read_group_upload_failure_is_recorded(transcript, monkeypatch):
+    """A non-retryable read_group failure leaves a last_error for status."""
+    from dataclasses import replace
+
+    from ge_cli import _workflow_cli as registry
+    from ge_cli._workflow_batches import UploadFailed
+    from ge_cli._workflow_upload import upload
+
+    original = registry.WORKFLOW_CLIS["claude-code"]
+    sleeps = []
+
+    def read_group(lead, target, load_session):
+        """Raise a settings-style permanent failure before any batch."""
+        raise UploadFailed("workflow tracing settings changed")
+
+    monkeypatch.setitem(
+        registry.WORKFLOW_CLIS, "claude-code", replace(original, read_group=read_group)
+    )
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    transcript.write_text(_answer("done").rstrip())
+    upload(_event(transcript, "SessionEnd"))
+    [(_, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert row["last_error"]["message"] == "workflow tracing settings changed"
+    assert sleeps == [1]
 
 
 def test_incomplete_turn_waits_for_force(transcript, sent):
