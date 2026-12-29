@@ -2483,8 +2483,6 @@ const evalResumeFormSchema = z.object({
   lane: z.string().nullable().optional(),
 });
 
-export type EvalResumeRole = z.infer<typeof evalResumeRoleSchema>;
-
 /** The service's `resume_form` paired with the owning workflow and lane resolved by the app. */
 export interface EvalResumeForm {
   readonly form: z.infer<typeof evalResumeFormSchema>["resume_form"];

@@ -41,18 +41,19 @@ const CLI_LABELS: Readonly<Record<string, string>> = {
 };
 const LIMIT_FIELDS = new Set(["builder_timeout_minutes", "map_timeout_minutes"]);
 
-/** What the tab keeps for one eval's resume draft so a lost answer reuses its UUID. */
+/** What the tab keeps for one eval's resume draft so a lost answer replays its exact request. */
 interface Kept {
   readonly id: string;
   readonly values: Readonly<Record<string, string>>;
   readonly picks: Readonly<Record<string, string>>;
-  readonly pending: boolean;
+  /** Exact request persisted before dispatch so reload or retry replays it verbatim. */
+  readonly submitted: EvalResumeRequest | null;
   readonly startedId: string | null;
 }
 
 /** A fresh resume draft with a new idempotent UUID. */
 function untouched(): Kept {
-  return { id: crypto.randomUUID(), values: {}, picks: {}, pending: false, startedId: null };
+  return { id: crypto.randomUUID(), values: {}, picks: {}, submitted: null, startedId: null };
 }
 
 /** Persist *kept* in sessionStorage; falls back to in-memory state if storage is disabled. */
@@ -69,7 +70,10 @@ function store(slot: string, kept: Kept): Kept {
 function restore(slot: string): Kept {
   try {
     const saved = JSON.parse(window.sessionStorage.getItem(slot) ?? "null") as Partial<Kept> | null;
-    if (saved && typeof saved.id === "string") return { ...untouched(), ...saved };
+    if (saved && typeof saved.id === "string") {
+      const submitted = saved.submitted && typeof saved.submitted.id === "string" ? saved.submitted : null;
+      return { ...untouched(), ...saved, submitted };
+    }
   } catch {
     return untouched();
   }
@@ -124,7 +128,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
   const { form, workflowId, workflowName, lane } = data;
   const action = form.actions.find((each) => each.id === "resume");
   const canOffer = Boolean(action && form.warning && !form.refused);
-  const followEnabled = Boolean(workflowId && canOffer);
+  const followEnabled = Boolean(workflowId && canOffer && !kept.submitted);
   useFollowPlugins(followEnabled);
   const credentials = useRefinementCredentials(userId, workflowId ?? "", lane || undefined, followEnabled);
 
@@ -132,14 +136,21 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
     mutationFn: (body: EvalResumeRequest) => resumeEval(evalId, body),
     onSuccess: (childId, sent) => {
       const nextId = crypto.randomUUID();
-      const renewed = (was: Kept) => (was.id === sent.id ? { ...was, id: nextId, pending: false, startedId: childId } : was);
+      const renewed = (was: Kept) =>
+        was.id === sent.id || was.submitted?.id === sent.id
+          ? { ...was, id: nextId, submitted: null, startedId: childId }
+          : was;
       setKept(renewed);
       store(slot, renewed(restore(slot)));
       void client.invalidateQueries({ queryKey: refinementKeys.evals(userId) });
       void client.invalidateQueries({ queryKey: refinementKeys.eval(userId, evalId) });
     },
-    onError: (error) => {
-      if (pressFailure(error, "eval").startsWith("No answer")) change({ pending: true });
+    onError: (error, sent) => {
+      if (!pressFailure(error, "eval").startsWith("No answer")) {
+        const cleared = (was: Kept) => (was.submitted?.id === sent.id ? { ...was, submitted: null } : was);
+        setKept(cleared);
+        store(slot, cleared(restore(slot)));
+      }
       void client.invalidateQueries({ queryKey: refinementKeys.evalResumeForm(userId, evalId) });
     },
   });
@@ -209,7 +220,7 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
     return body;
   }
 
-  if (!canOffer && !form.refused && !kept.startedId && !kept.pending) return null;
+  if (!canOffer && !form.refused && !kept.startedId && !kept.submitted) return null;
 
   return (
     <section aria-labelledby={headingId} className="surface-card space-y-3 px-4 py-3 text-[12px]">
@@ -232,13 +243,43 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
         </p>
       ) : null}
       {form.refused ? <p className="break-words text-err">{form.refused.summary}</p> : null}
-      {canOffer ? (
+      {kept.submitted ? (
+        <div className="space-y-2">
+          <p className="text-warn">{failed ?? unconfirmed("Retry resume")}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className="button-secondary"
+              disabled={resume.isPending}
+              onClick={() => resume.mutate(kept.submitted!)}
+            >
+              {resume.isPending ? "Checking…" : "Retry resume"}
+            </button>
+            {canOffer && !resume.isPending ? (
+              <button
+                type="button"
+                className="button-secondary"
+                onClick={() => {
+                  resume.reset();
+                  change({ id: crypto.randomUUID(), submitted: null });
+                }}
+              >
+                Start over
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : canOffer ? (
         <form
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault();
             if (resume.isPending || fieldProblems.length > 0 || missingCreds.length > 0 || credsBlocked || started) return;
-            resume.mutate(payload());
+            const sent = payload();
+            // Persist the immutable snapshot before dispatch so reload recovery replays it verbatim.
+            const saved = store(slot, { ...restore(slot), submitted: sent });
+            setKept(saved);
+            resume.mutate(sent);
           }}
         >
           <p className="break-words text-warn">{form.warning}</p>
@@ -323,18 +364,6 @@ function ResumePanel({ userId, evalId, data }: { userId: string; evalId: string;
             {missingCreds.length > 0 ? <p className="text-[11.5px] text-warn">Choose a key or sign-in for {missingCreds.join(" and ")}.</p> : null}
           </div>
         </form>
-      ) : kept.pending ? (
-        <div className="space-y-2">
-          <p className="text-warn">{failed ?? unconfirmed("Retry resume")}</p>
-          <button
-            type="button"
-            className="button-secondary"
-            disabled={resume.isPending}
-            onClick={() => resume.mutate(payload())}
-          >
-            {resume.isPending ? "Checking…" : "Retry resume"}
-          </button>
-        </div>
       ) : null}
     </section>
   );

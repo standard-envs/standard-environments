@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, Literal, Protocol
+from typing import Annotated, Any, Literal, NamedTuple, Protocol
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -1709,6 +1709,37 @@ async def get_refinement_eval_files(
     )
 
 
+async def _find_owned_eval_document(
+    eval_id: str,
+    suffix: str,
+    principal: CurrentUser,
+    session: DbSession,
+    refinement: Refinement,
+    *,
+    refusable: bool = False,
+) -> tuple[OwnedWorkflows, dict[str, Any]]:
+    """Find the owning claim batch and document at `/v1/evals/{eval_id}/{suffix}`."""
+    # The service answers only a claim that names the eval's workflow, so the
+    # caller's own workflows are probed one claim batch at a time.
+    readable = await readable_workflow_owners(session, principal)
+    await session.commit()
+    for part in for_claims(row for row in readable if row[0] == principal.user_id):
+        try:
+            document = await refinement.read(
+                principal.user_id,
+                part,
+                f"/v1/evals/{eval_id}/{suffix}",
+                missing=NO_SUCH_EVAL,
+                refusable=refusable,
+            )
+        except HTTPException as exc:
+            if exc.status_code != status.HTTP_404_NOT_FOUND:
+                raise
+            continue
+        return part, document
+    raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+
+
 @router.get(
     "/evals/{eval_id}/target",
     response_model=dict[str, Any],
@@ -1722,23 +1753,10 @@ async def get_refinement_eval_target(
     refinement: Refinement,
 ) -> dict[str, Any]:
     """The repository as the service knows it now, and whether it is public."""
-    # The service answers only a claim that names the eval's workflow, and no record
-    # says which that is, so the caller's own are named, one claim's worth at a time.
-    readable = await readable_workflow_owners(session, principal)
-    await session.commit()
-    for part in for_claims(row for row in readable if row[0] == principal.user_id):
-        try:
-            return await refinement.read(
-                principal.user_id,
-                part,
-                f"/v1/evals/{eval_id}/target",
-                missing=NO_SUCH_EVAL,
-                refusable=True,
-            )
-        except HTTPException as exc:
-            if exc.status_code != status.HTTP_404_NOT_FOUND:
-                raise
-    raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+    _, document = await _find_owned_eval_document(
+        eval_id, "target", principal, session, refinement, refusable=True
+    )
+    return document
 
 
 async def _eval_press(
@@ -1850,29 +1868,13 @@ class EvalResume(BaseModel):
     map_timeout_minutes: Annotated[StrictInt, Field(ge=0)] | None = None
 
 
-async def _find_resume_form(
-    eval_id: str,
-    principal: CurrentUser,
-    session: DbSession,
-    refinement: Refinement,
-) -> tuple[OwnedWorkflows, dict[str, Any]]:
-    """Find the owning claim batch and `resume_form` document for *eval_id*."""
-    readable = await readable_workflow_owners(session, principal)
-    await session.commit()
-    for part in for_claims(row for row in readable if row[0] == principal.user_id):
-        try:
-            document = await refinement.read(
-                principal.user_id,
-                part,
-                f"/v1/evals/{eval_id}/resume-form",
-                missing=NO_SUCH_EVAL,
-            )
-        except HTTPException as exc:
-            if exc.status_code != status.HTTP_404_NOT_FOUND:
-                raise
-            continue
-        return part, document
-    raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
+class _ResumeScope(NamedTuple):
+    """Owning workflow, display name, lane, and deleting flag for a resume round."""
+
+    workflow_id: UUID
+    workflow_name: str
+    lane: str
+    deleting: bool
 
 
 async def _resolve_resume_scope(
@@ -1881,8 +1883,8 @@ async def _resolve_resume_scope(
     form: dict[str, Any],
     session: DbSession,
     refinement: Refinement,
-) -> tuple[UUID, str, str, bool] | None:
-    """Return `(workflow_id, workflow_name, lane, deleting)` for a resume form round."""
+) -> _ResumeScope | None:
+    """Resolve the owning workflow metadata and deleting flag for a resume form."""
     round_id = form.get("round")
     if not isinstance(round_id, str) or not re.fullmatch(ROUND_ID, round_id):
         return None
@@ -1926,11 +1928,11 @@ async def _resolve_resume_scope(
         return None
     deleting = await open_lane_removals(session, workflow_id)
     await session.commit()
-    return (
-        workflow_id,
-        name,
-        lane,
-        _round_document_hides_lane(round_doc, workflow_id, deleting),
+    return _ResumeScope(
+        workflow_id=workflow_id,
+        workflow_name=name,
+        lane=lane,
+        deleting=_round_document_hides_lane(round_doc, workflow_id, deleting),
     )
 
 
@@ -1947,25 +1949,26 @@ async def get_refinement_eval_resume_form(
     refinement: Refinement,
 ) -> dict[str, Any]:
     """Return the service's `resume_form` with owning workflow and lane metadata."""
-    part, document = await _find_resume_form(eval_id, principal, session, refinement)
+    part, document = await _find_owned_eval_document(
+        eval_id, "resume-form", principal, session, refinement
+    )
     form = document.get("resume_form")
     if not isinstance(form, dict):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
     scope = await _resolve_resume_scope(
         principal.user_id, part, form, session, refinement
     )
-    if scope is not None and scope[3]:
+    if scope is not None and scope.deleting:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
     if scope is None and form.get("refused") is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
     if scope is None:
         return {**document, "workflow_id": None, "workflow_name": None, "lane": None}
-    workflow_id, workflow_name, lane, _ = scope
     return {
         **document,
-        "workflow_id": str(workflow_id),
-        "workflow_name": workflow_name,
-        "lane": lane,
+        "workflow_id": str(scope.workflow_id),
+        "workflow_name": scope.workflow_name,
+        "lane": scope.lane,
     }
 
 
@@ -1984,7 +1987,9 @@ async def resume_refinement_eval(
     refinement: Refinement,
 ) -> dict[str, Any]:
     """Save optional fixed-role picks under `sent.id` and forward only id and limits."""
-    part, document = await _find_resume_form(eval_id, principal, session, refinement)
+    part, document = await _find_owned_eval_document(
+        eval_id, "resume-form", principal, session, refinement
+    )
     form = document.get("resume_form")
     if not isinstance(form, dict):
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, UNAVAILABLE)
@@ -1995,10 +2000,9 @@ async def resume_refinement_eval(
     if form.get("refused") is None:
         if scope is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, NO_SUCH_EVAL)
-        workflow_id, _, _, deleting = scope
-        if deleting:
+        if scope.deleting:
             raise HTTPException(status.HTTP_409_CONFLICT, LANE_DELETING)
-        claim = OwnedWorkflows(principal.user_id, (workflow_id,))
+        claim = OwnedWorkflows(principal.user_id, (scope.workflow_id,))
         if sent.roles:
             form_roles = form.get("roles")
             picks: dict[str, tuple[str, UUID | None]] = {}
@@ -2017,7 +2021,7 @@ async def resume_refinement_eval(
                 await save_eval_choices(
                     session,
                     principal.user_id,
-                    workflow_id,
+                    scope.workflow_id,
                     sent.id,
                     picks,
                     gateway=gateway,
@@ -2026,7 +2030,7 @@ async def resume_refinement_eval(
                 raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
             await session.commit()
     elif scope is not None:
-        claim = OwnedWorkflows(principal.user_id, (scope[0],))
+        claim = OwnedWorkflows(principal.user_id, (scope.workflow_id,))
     forwarded: dict[str, Any] = {"id": str(sent.id)}
     for name in _RESUME_LIMITS:
         if name in sent.model_fields_set:

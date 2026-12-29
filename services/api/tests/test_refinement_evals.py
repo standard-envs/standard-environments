@@ -1105,13 +1105,19 @@ async def test_resume_rejects_unknown_role_and_extra_fields(form: Presses) -> No
     assert all(call.method == "GET" for call in form.calls)
 
 
+@pytest.mark.parametrize(
+    "round_status",
+    [200, 404],
+    ids=["round-resolved", "round-missing"],
+)
 async def test_resume_replays_lost_answer_when_resume_form_is_refused(
-    form: Presses,
+    form: Presses, round_status: int
 ) -> None:
-    """Refused resume_form skips save_eval_choices and forwards the retry UUID."""
+    """Refused resume_form skips save_eval_choices even when round lookup is 404."""
     stale_cred = uuid4()
 
     def answer(request: httpx.Request) -> httpx.Response:
+        """Serve a refused resume form and either a round document or 404."""
         if request.url.path == f"/v1/evals/{EVAL}/resume-form":
             return httpx.Response(
                 200,
@@ -1120,6 +1126,8 @@ async def test_resume_replays_lost_answer_when_resume_form_is_refused(
                 ),
             )
         if request.url.path == f"/v1/rounds/{ROUND}":
+            if round_status == 404:
+                return httpx.Response(404, json={"error": "not_found"})
             return httpx.Response(200, json=_round_doc())
         return httpx.Response(200, json=DOCUMENT)
 

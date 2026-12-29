@@ -16,6 +16,7 @@ const CRED_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const CRED_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 const ROUND = "round-1";
 
+/** Build a mock `resume-form` API response payload. */
 function resumePayload({
   mapOnly = false,
   refused = null,
@@ -80,6 +81,7 @@ function resumePayload({
   };
 }
 
+/** Build a mock workflow credentials response for Codex. */
 function credentialsBody() {
   return {
     clis: [
@@ -98,6 +100,7 @@ function credentialsBody() {
   };
 }
 
+/** Mount `EvalPageView` with stubbed fetch handlers for resume tests. */
 function setup({
   evalOverrides = {},
   resumeStatus = 200,
@@ -194,31 +197,56 @@ it("renders Resume mapping with warning, fixed builder role, credential picker, 
   expect(stored.startedId).toBe(CHILD);
 });
 
-it("keeps request UUID on lost answer and replays even if resume_form becomes refused", async () => {
+it("persists the submitted snapshot before dispatch and replays it verbatim across remount even if refused", async () => {
   const user = userEvent.setup();
   let calls = 0;
-  const { sent, state } = setup({
+  const firstRun = setup({
     onResume: () => {
       calls += 1;
       if (calls === 1) {
-        state.resumeBody = resumePayload({ refused: { code: "map_changed", summary: "Inputs changed." } });
         return new Response(JSON.stringify({ detail: "Refinement is unavailable." }), { status: 503 });
       }
       return new Response(JSON.stringify({ format: 1, evals: [{ id: CHILD }], tasks: [], gates: [] }), { status: 200 });
     },
   });
 
-  const button = await screen.findByRole("button", { name: "Resume map and build" });
-  await user.click(button);
+  const picker = await screen.findByLabelText("Builder sign-in or key");
+  await user.selectOptions(picker, CRED_B);
+  await user.click(screen.getByRole("button", { name: "Resume map and build" }));
+  await screen.findByRole("button", { name: "Retry resume" });
+  await waitFor(() => expect(firstRun.sent).toHaveLength(1));
+  const original = firstRun.sent[0];
+  expect(original.roles).toEqual({ builder: CRED_B, solver: null });
 
+  // Simulate reload while only sessionStorage survives and resume-form is now refused.
+  cleanup();
+  const secondRun = setup({
+    resumeBody: resumePayload({ refused: { code: "map_changed", summary: "Inputs changed." } }),
+    onResume: () =>
+      new Response(JSON.stringify({ format: 1, evals: [{ id: CHILD }], tasks: [], gates: [] }), { status: 200 }),
+  });
   const retry = await screen.findByRole("button", { name: "Retry resume" });
   expect(screen.getByText("Inputs changed.")).toBeInTheDocument();
-  await waitFor(() => expect(sent).toHaveLength(1));
-  const firstId = sent[0].id;
-
   await user.click(retry);
-  await waitFor(() => expect(sent).toHaveLength(2));
-  expect(sent[1]).toEqual({ id: firstId });
+  await waitFor(() => expect(secondRun.sent).toHaveLength(1));
+  expect(secondRun.sent[0]).toEqual(original);
+  expect(await screen.findByRole("link", { name: "Open resumed eval" })).toHaveAttribute("href", `/tasks/evals/${CHILD}`);
+});
+
+it("recovers an in-flight submission persisted before reload when resume_form becomes refused", async () => {
+  const user = userEvent.setup();
+  const inFlight = { id: "12345678-1234-4234-8234-123456789abc", roles: { builder: CRED_B } };
+  window.sessionStorage.setItem(
+    `ge.eval-resume.v1:${USER}:${EVAL}`,
+    JSON.stringify({ id: inFlight.id, values: {}, picks: { builder: CRED_B }, submitted: inFlight, startedId: null }),
+  );
+  const { sent } = setup({
+    resumeBody: resumePayload({ refused: { code: "map_changed", summary: "Inputs changed." } }),
+  });
+  const retry = await screen.findByRole("button", { name: "Retry resume" });
+  await user.click(retry);
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toEqual(inFlight);
   expect(await screen.findByRole("link", { name: "Open resumed eval" })).toHaveAttribute("href", `/tasks/evals/${CHILD}`);
 });
 
@@ -251,7 +279,7 @@ it("does not request resume-form for single-agent or running evals", async () =>
   expect(screen.queryByText(/Resume/)).not.toBeInTheDocument();
 });
 
-it("sends cleared role picks as null when retrying the same UUID after a lost answer", async () => {
+it("locks edits while pending, replays unchanged payload on Retry resume, and unlocks with fresh UUID on Start over", async () => {
   const user = userEvent.setup();
   let calls = 0;
   const { sent } = setup({
@@ -270,12 +298,30 @@ it("sends cleared role picks as null when retrying the same UUID after a lost an
   await user.click(screen.getByRole("button", { name: "Resume mapping" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0].roles).toEqual({ builder: CRED_B });
+  expect(screen.queryByLabelText("Builder sign-in or key")).not.toBeInTheDocument();
 
-  await user.selectOptions(picker, "");
+  // Start over mints a new UUID so clearing the pick cannot overwrite the earlier request.
+  await user.click(screen.getByRole("button", { name: "Start over" }));
+  const reopened = await screen.findByLabelText("Builder sign-in or key");
+  await user.selectOptions(reopened, "");
   await user.click(screen.getByRole("button", { name: "Resume mapping" }));
   await waitFor(() => expect(sent).toHaveLength(2));
-  expect(sent[1].id).toBe(sent[0].id);
+  expect(sent[1].id).not.toBe(sent[0].id);
   expect(sent[1].roles).toEqual({ builder: null });
+});
+
+it("clears the submitted snapshot and unlocks the form after a definite 409 refusal", async () => {
+  const user = userEvent.setup();
+  setup({
+    resumeBody: resumePayload({ mapOnly: true }),
+    onResume: () => new Response(JSON.stringify({ detail: "The lane is being deleted." }), { status: 409 }),
+  });
+
+  await user.click(await screen.findByRole("button", { name: "Resume mapping" }));
+  expect(await screen.findByText("The lane is being deleted.")).toBeInTheDocument();
+  expect(screen.getByLabelText("Builder sign-in or key")).toBeInTheDocument();
+  const stored = JSON.parse(window.sessionStorage.getItem(`ge.eval-resume.v1:${USER}:${EVAL}`) ?? "{}");
+  expect(stored.submitted).toBeNull();
 });
 
 it("blocks submit when credential loading fails before data arrives", async () => {
@@ -297,7 +343,8 @@ it("disables resume after a child eval has started so a second click cannot star
   await user.click(button);
   await screen.findByRole("link", { name: "Open resumed eval" });
   expect(sent).toHaveLength(1);
-  expect(button).toBeDisabled();
-  await user.click(button);
+  const after = screen.getByRole("button", { name: "Resume mapping" });
+  expect(after).toBeDisabled();
+  await user.click(after);
   expect(sent).toHaveLength(1);
 });
