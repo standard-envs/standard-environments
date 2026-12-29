@@ -31,20 +31,21 @@ export function mergeWorkflows(page?: Workflows, declared?: Workflows): Workflow
 function unique(...lists: string[][]) { return [...new Set(lists.flat())].sort(byCodePoint); }
 
 /** Give a free-text input any values already seen on this page or in the owner summary. */
-function SuggestionInput({ label, name, choices, value }: { label: string; name: string; choices: string[]; value?: string }) {
+function SuggestionInput({ label, name, choices, values }: { label: string; name: string; choices: string[]; values?: string[] }) {
   const list = useId();
-  return <label className="grid gap-1">{label}
-    <input className="input min-w-0" name={name} defaultValue={value} list={choices.length ? list : undefined} />
+  return <div className="grid gap-1">
+    {(values?.length ? values : [""]).map((value, index) => <label key={index} className="grid gap-1">
+      {index ? `${label} alternative ${index}` : label}
+      <input className="input min-w-0" name={name} defaultValue={value} list={choices.length ? list : undefined} />
+    </label>)}
     {choices.length > 0 && <datalist id={list}>{choices.map((choice) => <option key={choice} value={choice} />)}</datalist>}
-  </label>;
+  </div>;
 }
 
 /** Gather all of one fieldset's values into one predicate. */
 function readPredicate(data: FormData, index: number, keys: string[]): SeatPredicate {
-  const allowed = (field: string) => {
-    const value = String(data.get(`${index}:${field}`) ?? "").trim();
-    return value ? [value] : [];
-  };
+  /** Read each of this field's allowed values. */
+  const allowed = (field: string) => data.getAll(`${index}:${field}`).map((value) => String(value).trim()).filter(Boolean);
   const fields = Object.entries(SEAT_FIELDS).flatMap(([field]) => {
     const values = allowed(field);
     return values.length ? [[field, values]] : [];
@@ -61,7 +62,8 @@ function FilterForm({ filters, rows, workflows, team, apply }: {
   filters?: FacetFilters; rows: CompetitorRow[]; workflows: Workflows; team: boolean; apply: (filters: FacetFilters) => void;
 }) {
   const held = filters?.seat_filters ?? [];
-  const [second, setSecond] = useState(held.length > 1);
+  const [count, setCount] = useState(Math.max(1, held.length));
+  const indices = Array.from({ length: count }, (_, index) => index);
   const [rangeError, setRangeError] = useState(false);
   const observed = extractWorkflowFacets(rows);
   const keys = unique(workflows?.label_keys ?? [], Object.keys(observed.labels), ...held.map((item) => Object.keys(item.labels ?? {})));
@@ -79,20 +81,20 @@ function FilterForm({ filters, rows, workflows, team, apply }: {
       return;
     }
     setRangeError(false);
-    const seat_filters = team ? [0, ...(second ? [1] : [])].map((index) => readPredicate(data, index, keys)).filter((item) => Object.keys(item).length) : undefined;
+    const seat_filters = team ? indices.map((index) => readPredicate(data, index, keys)).filter((item) => Object.keys(item).length) : filters?.seat_filters;
     apply({ ...filters, seat_filters, min_score, max_score, include_unscored: data.has("include_unscored") || undefined });
   }
 
   return <form onSubmit={submit} className="space-y-2">
-    {team && [0, ...(second ? [1] : [])].map((index) => <fieldset key={index} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] items-end gap-2">
-      <legend className="mb-1 text-muted">{index === 0 ? "Seat filter" : "Second seat filter"}</legend>
+    {team && indices.map((index) => <fieldset key={index} className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] items-end gap-2">
+      <legend className="mb-1 text-muted">{index === 0 ? "Seat filter" : index === 1 ? "Second seat filter" : `Seat filter ${index + 1}`}</legend>
       {(Object.keys(SEAT_FIELDS) as (keyof typeof SEAT_FIELDS)[]).map((field) => <SuggestionInput key={field}
-        label={SEAT_FIELDS[field]} name={`${index}:${field}`} choices={choices[field]} value={held[index]?.[field]?.[0]} />)}
+        label={SEAT_FIELDS[field]} name={`${index}:${field}`} choices={choices[field]} values={held[index]?.[field]} />)}
       {keys.map((key) => <SuggestionInput key={key} label={`Label: ${key}`} name={`${index}:label:${key}`}
-        choices={Object.hasOwn(observed.labels, key) ? observed.labels[key] : []} value={held[index]?.labels?.[key]?.[0]} />)}
+        choices={Object.hasOwn(observed.labels, key) ? observed.labels[key] : []} values={held[index]?.labels?.[key]} />)}
     </fieldset>)}
     <div className="flex flex-wrap items-end gap-2">
-      {team && <Button size="sm" type="button" onClick={() => setSecond(!second)}>{second ? "Remove second seat filter" : "Add second seat filter"}</Button>}
+      {team && <Button size="sm" type="button" onClick={() => setCount(count === 1 ? 2 : count - 1)}>{count === 1 ? "Add second seat filter" : count === 2 ? "Remove second seat filter" : "Remove last seat filter"}</Button>}
       <label className="grid gap-1">Minimum score<input className="input w-28" type="number" step="any" name="min_score" defaultValue={filters?.min_score} /></label>
       <label className="grid gap-1">Maximum score<input className="input w-28" type="number" step="any" name="max_score" defaultValue={filters?.max_score} /></label>
       <label className="flex items-center gap-2 py-1"><input type="checkbox" name="include_unscored" defaultChecked={filters?.include_unscored} />Include unscored</label>
@@ -110,8 +112,12 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
   const steps = workflows?.steps ?? [];
   const counts = workflows?.counts ?? {};
   const unresolved = counts.unresolved ?? 0;
-  if (!team && !multiStep && !unresolved) return null;
   const { filters, groupBy, setScope } = scope;
+  const clear = filters && <Button size="sm" type="button" onClick={() => setScope(undefined, groupBy)}>Clear filters</Button>;
+  if (!team && !multiStep && !unresolved) return filters ? <section aria-label="Workflow leaderboard"
+    className="flex flex-wrap items-center gap-3 rounded border border-border-soft bg-panel p-3 text-sm">
+    <span className="text-muted">Filters active</span>{clear}
+  </section> : null;
   const fields = team ? [...GROUP_FIELDS, ...(workflows?.label_keys ?? []).map((key) => [`label:${key}`, `Label: ${key}`])] : GROUP_FIELDS.slice(-1);
   const kinds = KINDS.filter(([kind]) => kind === "all" || (kind === "unresolved" ? unresolved > 0 : kind === "single" ? mixed : team));
 
@@ -140,6 +146,6 @@ export function TeamFacetBar({ workflows, rows, scope }: { workflows?: Workflows
     </div>
     <FilterForm key={JSON.stringify([filters?.seat_filters, filters?.min_score, filters?.max_score, filters?.include_unscored])}
       filters={filters} rows={rows} workflows={workflows} team={team} apply={(next) => setScope(next, groupBy)} />
-    {filters && <Button size="sm" type="button" onClick={() => setScope(undefined, groupBy)}>Clear filters</Button>}
+    {clear}
   </section>;
 }

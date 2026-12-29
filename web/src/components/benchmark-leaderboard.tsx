@@ -123,9 +123,10 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
   useLiveSubjects([fromZero && liveSubject.comparisonDefinition(datasetId),
     fromZero && liveSubject.comparisonDefinition(datasetId, identity.userId)], summaryKey);
   const summaryRefused = useQueryScopeAccessRefused(summaryKey);
-  const withdrawn = accessFailure(leaderboard.error) || ("withdrawnAt" in leaderboard && leaderboard.withdrawnAt !== undefined)
-    || (fromZero && (summaryRefused || accessFailure(summary.error)));
-  useClearWorkflowScope(identity.userId, withdrawn);
+  const refused = accessFailure(leaderboard.error) || (fromZero && (summaryRefused || accessFailure(summary.error)));
+  const removedAt = "withdrawnAt" in leaderboard ? leaderboard.withdrawnAt : undefined;
+  const withdrawn = refused || removedAt !== undefined;
+  useClearWorkflowScope(identity.userId, refused, removedAt, !!page);
   const workflows = mergeWorkflows(page?.workflows, fromZero && !summaryRefused ? summary.data?.workflows : undefined);
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
   const toolbar = !withdrawn && <TeamFacetBar scope={scope} workflows={workflows} rows={page?.items.map(roundCompetitor) ?? []} />;

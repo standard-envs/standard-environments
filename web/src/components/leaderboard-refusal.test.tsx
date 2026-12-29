@@ -6,6 +6,7 @@ import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-s
 import { BenchmarkSession } from "@/lib/benchmark-session";
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import { useLeaderboardComparison } from "./leaderboard-group-bar";
+import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 import { ModelGroupsLeaderboard } from "./leaderboard-model-groups";
 import { ID, page as modelPage, settings, SETUP } from "./leaderboard-model-groups.test-support";
 
@@ -244,3 +245,30 @@ it("reads nothing for a disabled board when a refusal elsewhere purges its cache
   const list = client.getQueryCache().getAll().find((query) => query.queryKey.includes("groups-summary"))!;
   expect(list.state.error).toMatchObject({ status: 401, purged: true });
 });
+
+it.each(["Standard custom", "Model custom", "Model dataset"] as const)(
+  "keeps new %s filters after a withdrawn replica recovers through REST",
+  async (kind) => {
+    const replica = pageReplica(stored() as never);
+    synced.zero = replica;
+    const workflows = { modes: ["team"], roles: ["builder"], label_keys: [], steps: [], counts: { team: 1 } };
+    const model = kind !== "Standard custom";
+    if (!model) localStorage.setItem(`ge.leaderboard-grouping:owner:custom:${ID}`,
+      JSON.stringify({ mode: "standard", opening: JSON.stringify(["custom", SETUP]) }));
+    window.history.replaceState(null, "", `/benchmarks/custom/${ID}?leaderboard_group=${group.group_id}&group_by=role`);
+    const { count } = serve(({ read }) => read === "page" ? json({ ...(model ? modelPage() : standardPage), workflows })
+      : read === "summary" ? json({ ...(model ? settings() : standardGroups), workflows }) : undefined);
+    mount(<section aria-label={ID}>{model ? <ModelGroupsLeaderboard benchmarkId={ID} devUserId="owner"
+      ownerKind={kind === "Model dataset" ? "dataset" : "custom"} /> : <CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" />}</section>);
+    await screen.findByRole("table", { name: "Ranked configurations" });
+    const before = count("page");
+    await act(async () => { replica.publish(() => undefined); });
+    await waitFor(() => expect(new URLSearchParams(window.location.search).has("group_by")).toBe(false));
+    await waitFor(() => expect(count("page")).toBeGreaterThan(before));
+    await screen.findByRole("table", { name: "Ranked configurations" });
+    fireEvent.change(await screen.findByLabelText("Minimum score"), { target: { value: "0.2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    expect(new URLSearchParams(window.location.search).get("min_score")).toBe("0.2");
+    expect(await screen.findByRole("button", { name: "Clear filters" })).toBeVisible();
+  },
+);

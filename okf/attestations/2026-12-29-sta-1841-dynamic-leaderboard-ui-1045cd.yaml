@@ -159,3 +159,17 @@
   status: pass
   method: "Read Analyze board lines 726\u2013728 against stored_dataset_rounds.py lines 831\u2013932 and _stored_snapshot_query lines 979\u20131044. Confirmed the shared predicate feeds counts and progress, and the rank window precedes filtering. Other passages were outside the reread."
   details: "Verified the existing stored dataset page contract used by the new controls."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T12:13:05.399806Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed workflow scope sections against TeamFacetBar and FilterForm, useClearWorkflowScope, and its Standard custom, Standard dataset and Model groups callers; did not reread unrelated consoles or Zero queries."
+  details: "Shared predicate alternatives, clearing filters on single-agent comparisons, and consuming a withdrawal boundary once."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1841-dynamic-leaderboard-ui"
+  at: "2026-12-29T12:13:05.399806Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed workflow scope sections against TeamFacetBar and FilterForm, useClearWorkflowScope, and its Standard custom, Standard dataset and Model groups callers; did not reread unrelated consoles or Zero queries."
+  details: "Shared predicate alternatives, clearing filters on single-agent comparisons, and consuming a withdrawal boundary once."

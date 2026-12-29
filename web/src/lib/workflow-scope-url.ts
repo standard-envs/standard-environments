@@ -82,11 +82,16 @@ export function useWorkflowScope() {
   return { ...scope, setScope: writeScope };
 }
 
-/** Clear a previous viewer's filters and any withdrawn scope before the next paint. */
-export function useClearWorkflowScope(viewerId: string, withdrawn = false) {
-  const previous = useRef(viewerId);
+/** Clear a previous viewer's filters, a refused scope or a newly withdrawn page without a replacement. */
+export function useClearWorkflowScope(viewerId: string, refused = false, removedAt = 0, hasReplacement = false) {
+  const previous = useRef({ viewerId, removedAt: 0 });
   useLayoutEffect(() => {
-    if (withdrawn || (previous.current !== viewerId && BENCHMARK_DETAIL.test(window.location.pathname))) writeScope(undefined, "", true);
-    previous.current = viewerId;
-  }, [viewerId, withdrawn]);
+    const changedViewer = previous.current.viewerId !== viewerId;
+    const last = changedViewer ? 0 : previous.current.removedAt;
+    const removed = Number.isFinite(removedAt) && removedAt > last;
+    if (refused || (removed && !hasReplacement) || (changedViewer && BENCHMARK_DETAIL.test(window.location.pathname))) {
+      writeScope(undefined, "", true);
+    }
+    previous.current = { viewerId, removedAt: removed ? removedAt : last };
+  }, [viewerId, refused, removedAt, hasReplacement]);
 }

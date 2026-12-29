@@ -1295,3 +1295,40 @@ it("draws every action of the group bar as an outlined button", async () => {
     expect(screen.getByRole("button", { name })).toHaveClass("border", "border-border", "disabled:opacity-45");
   }
 });
+
+it("keeps a team filter clearable after switching to a single-agent comparison", async () => {
+  const fetch = mount((url) => {
+    if (/\/groups(?:\/summary)?$/.test(url)) return groupSettings();
+    const params = new URL(url, "http://localhost").searchParams;
+    if (params.get("group_id") === SECOND) {
+      const items = params.has("competitor_kind") ? [] : [row()];
+      return page({ workflows: { ...TEAM_WORKFLOWS, modes: ["single"], counts: { single: 1 } }, items, total: items.length });
+    }
+    return page({ workflows: { ...TEAM_WORKFLOWS, modes: ["single", "team", "mixed"], counts: { single: 1, team: 1 } }, items: [teamRow("Current team", 7)] });
+  });
+  await screen.findByRole("button", { name: "Teams (1)" });
+  fireEvent.click(screen.getByRole("button", { name: "Teams (1)" }));
+  fireEvent.change(screen.getByLabelText("Leaderboard group"), { target: { value: SECOND } });
+  await waitFor(() => expect(lastPageRead(fetch)).toContain(`group_id=${SECOND}`));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Teams (1)" })).toBeNull());
+  const summary = screen.getByRole("region", { name: "Workflow leaderboard" });
+  expect(summary).toHaveTextContent("Filters active");
+  fireEvent.click(within(summary).getByRole("button", { name: "Clear filters" }));
+  expect(await screen.findByText("0.1400")).toBeVisible();
+  expect(new URLSearchParams(window.location.search).has("kind")).toBe(false);
+});
+
+it("keeps a shared predicate's alternative roles and label values when applying a score bound", async () => {
+  const predicate = { role: ["builder", "lead"], labels: { rung: ["high", "medium"] } };
+  const shared = new URLSearchParams({ seat_filter: JSON.stringify([predicate]) });
+  window.history.replaceState(null, "", `/benchmarks/custom/${ID}?${shared}`);
+  const fetch = mount((url) => /\/groups(?:\/summary)?$/.test(url)
+    ? groupSettings() : page({ workflows: TEAM_WORKFLOWS, items: [teamRow("Shared lineup", 7)] }));
+  fireEvent.change(await screen.findByLabelText("Minimum score"), { target: { value: "0.25" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+  await waitFor(() => {
+    const query = new URL(lastPageRead(fetch)!, "http://localhost").searchParams;
+    expect(query.get("min_score")).toBe("0.25");
+    expect(JSON.parse(query.get("seat_filters")!)).toEqual([predicate]);
+  });
+});

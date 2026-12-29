@@ -536,8 +536,11 @@ operates on the loaded rows and keeps their original ranks. If the rest of the b
 identify the count as the current page's. Saved Standard and Model groups remain selectable.
 
 The workflow query parameters travel across benchmark tabs. Changing a filter starts the scores at
-the first page. Changing viewers or withdrawing a leaderboard removes the workflow selection and
-the withdrawn rows. Dataset Standard combines declared modes from the groups read with observed modes
+the first page. Active filters can be cleared on a comparison with no workflow controls. The filter
+editor preserves each allowed value in a shared seat predicate. Changing viewers or losing access
+to a leaderboard clears the workflow selection. A new Zero withdrawal clears it when no replacement page
+is visible. A later filter change can read REST under the same withdrawal boundary.
+Dataset Standard combines declared modes from the groups read with observed modes
 from a Zero snapshot, so an empty declared team bench still shows workflow controls. See
 [Leaderboard filters](../datasets/custom-benchmarks.md#leaderboard-filters) for predicate semantics.
 

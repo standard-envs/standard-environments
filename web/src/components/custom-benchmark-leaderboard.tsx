@@ -36,8 +36,9 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   const scope = useWorkflowScope();
   const { filters, groupBy } = scope;
   const { settings, query, groupsQuery, retry, refreshList, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored, live, pageRefused, summaryRefused } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, filters, keepComparisonFocus, onCreateModelGroup });
-  const withdrawn = pageRefused || summaryRefused || accessFailure(query.error) || (!query.data && live.freshAfter > 0 && Number.isFinite(live.freshAfter));
-  useClearWorkflowScope(devUserId, withdrawn);
+  const refused = pageRefused || summaryRefused || accessFailure(query.error);
+  const withdrawn = refused || (!query.data && live.freshAfter > 0 && Number.isFinite(live.freshAfter));
+  useClearWorkflowScope(devUserId, refused, live.freshAfter, !!query.data);
   const data = query.data;
   const workflows = mergeWorkflows(data?.workflows, groupsQuery.data?.workflows);
   const step = filters?.step && workflows?.steps.includes(filters.step) ? filters.step : undefined;
