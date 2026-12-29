@@ -3327,7 +3327,8 @@ For [STA-1839](https://linear.app/standard-environments/issue/STA-1839),
 A recorded cost takes precedence over an estimate for the same request ID.
 For standard calls with token counts, the estimator tries a matching frozen route,
 then provider-qualified prices. GE's stored OpenRouter catalog, read at any age, can price
-`google/gemini-helium` when the bundled list lacks it.
+`google/gemini-helium` when the bundled list lacks it. The bundled list does not price a turn of
+several requests whose summed prompt passes a long-context rate's limit.
 A missing price or a request count larger than the inventory leaves the complete
 amounts empty and keeps the priced subtotal. A complete amount that includes an
 estimate goes in `estimated_usd`. A wholly recorded amount goes in `measured_usd`.

@@ -135,6 +135,32 @@ def test_a_catalog_price_needs_each_count_that_has_its_own_rate(bucket: str) -> 
         assert priced(None) == 1
 
 
+@pytest.mark.parametrize(
+    ("prompt", "requests", "rate"),
+    [(272_000, 2, 1), (300_000, 1, 2), (300_000, 2, None)],
+    ids=["below for each", "one long request", "unknown for each"],
+)
+def test_a_long_context_rate_needs_the_size_of_each_request(
+    monkeypatch: pytest.MonkeyPatch, prompt: int, requests: int, rate: int | None
+) -> None:
+    """Junie and Pi record several requests as one turn, whose sum can pass a size that
+    none of them did, and the higher rate is for the whole of a long request."""
+    from ge_api.services.seat_cost import SeatCall, seat_cost
+
+    entry = {
+        "input_cost_per_token": 1e-6,
+        "input_cost_per_token_above_272k_tokens": 2e-6,
+        "output_cost_per_token": 1e-6,
+        "output_cost_per_token_above_272k_tokens": 2e-6,
+        "litellm_provider": "openai",
+        "mode": "chat",
+    }
+    monkeypatch.setitem(litellm.model_cost, "gpt-5.5", entry)
+    call = SeatCall("openai", "gpt-5.5", prompt, 1000, requests=requests)
+    wanted = None if rate is None else pytest.approx((prompt + 1000) * rate / 1e6)
+    assert seat_cost([call]).estimated_usd == wanted
+
+
 def test_recorded_calls_supersede_estimates_only_for_the_same_request() -> None:
     """Missing IDs within one inventory do not collapse equal calls."""
     from ge_api.services.seat_cost import SeatCall, seat_cost

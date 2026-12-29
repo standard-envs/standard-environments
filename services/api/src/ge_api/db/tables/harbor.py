@@ -431,6 +431,8 @@ class TrialActorMetricProjection(Base):
     kind: Mapped[str] = mapped_column(sa.Text, nullable=False)
     source_revision: Mapped[str] = mapped_column(sa.Text, nullable=False)
     extractor_version: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    #: The masking rules and secrets `document` was scrubbed with.
+    scrub_fingerprint: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: `unavailable` when no trajectory of this row could be read.
     status: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: A total only when every call had a recorded amount; else `estimated_cost_usd`,

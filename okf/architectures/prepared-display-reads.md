@@ -195,7 +195,9 @@ The table also allows a `step_seat` row, one seat in one step, which nothing wri
   such estimate, the call counts and the partial sum come from the hub's `usage.json`. The hub's log of each call,
   `model_calls.json`, is not read until STA-1839-C, which is to stream it. A CLI's estimate stays in
   `estimated_cost_usd`, also when Harbor copied it as a step's cost (`harness_estimate_total`). A trace's turn is
-  priced at its own time. A call whose cached or written count is unknown has no price if those have a rate of their own.
+  priced at its own time. In a single agent's step, a call to the job's model has the price frozen with the job:
+  its own-key route's, else its admitted target's (`_frozen_route`). A regrade uses its source job's. A call whose
+  cached or written count is unknown has no price if those have a rate of their own.
 - `score` is the trial's own `<step>/reward`. A regrade's counted score is on another trial
   ([ADR-0067](../adrs/adr-0067-run-facts-and-grade-facts.md)).
 - Each kept document is masked with the run's own scrubber first. A trial's documents may add up to
@@ -210,6 +212,9 @@ The table also allows a `step_seat` row, one seat in one step, which nothing wri
 
 A row's `source_revision` covers the trial's source and its seats' names and CLIs. A repeated import that adds a
 seat or its CLI writes the trial's row, whose trigger queues the preparation (`task_history._project`).
+Its `scrub_fingerprint` names the masking rules and secrets, as a transcript's does: a preparation that finds
+another one reads the trial again. As with transcripts, a new secret alone queues nothing.
+A saved page whose file is gone does not count as a seat or step, so a part that an import dropped loses its row.
 
 Historical backfill (`backfill_display_jobs`) also queues a trial with seats or steps whose rows are missing or
 from an older source or extractor, even when its display is current, and one that lost its seats and steps but

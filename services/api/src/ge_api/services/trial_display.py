@@ -524,7 +524,13 @@ async def save_trial_display(
             )
         )
         actors = await actor_pass(
-            session, trial, job, source, scrubber, MAX_TRIAL_BYTES
+            session,
+            trial,
+            job,
+            source,
+            scrubber,
+            f"{SCRUB_VERSION}:{fingerprint}",
+            MAX_TRIAL_BYTES,
         )
         # Release the connection before queuing for a slot, as each extraction does.
         await session.close()
@@ -542,6 +548,7 @@ async def save_trial_display(
                 phase=AGENT_PHASE,
             ),
         )
+        listed = set(paths)
         paths = list(
             dict.fromkeys(
                 [
@@ -555,7 +562,9 @@ async def save_trial_display(
         for path in paths:
             if not valid_artifact_path(path):
                 continue
-            observe = actors.observe if actors and actors.expect(path) else None
+            # A saved page of a seat or step that is gone is no part of the run.
+            part = actors is not None and path in listed and actors.expect(path)
+            observe = actors.observe if actors and part else None
             cached = await session.get(TrialDisplayProjection, (trial_id, path))
             revision = display_revision(source, path, fingerprint)
             if (

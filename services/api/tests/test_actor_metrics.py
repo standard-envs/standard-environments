@@ -29,7 +29,11 @@ from test_private_family_trigger_registry import (
 )
 from test_session_ttft import CODEX, _codex, _stored
 
-from ge_api.db.tables import TrialActorMetricProjection, TrialDisplayProjection
+from ge_api.db.tables import (
+    JobGatewayRoute,
+    TrialActorMetricProjection,
+    TrialDisplayProjection,
+)
 from ge_api.services import (
     actor_metrics,
     display_preparation,
@@ -227,6 +231,8 @@ class SavedRun:
             trial_id=uuid4(),
             job_id=uuid4(),
             agent_name="team-harness" if seats else "codex",
+            model_name="openrouter/vendor/m-1",
+            model_provider=None,
             finished_at=FINISHED,
             artifacts_digest="sha256:" + "0" * 64,
             harbor_payload=payload,
@@ -251,6 +257,12 @@ class SavedRun:
         self.rewards: list[Any] = []
         self.stored: list[Any] = []
         self.displays: dict[str, Any] = {}
+        #: Pages with a saved playback, whose files can be gone.
+        self.kept: list[str] = []
+        #: The own-key route of each job, and the models its launch admitted.
+        self.job_routes: dict[UUID, Any] = {}
+        self.targets: list[Any] = []
+        self.fingerprint = "fp"
         self.generation = 1
         self.open = False
         self.actor_rows: dict[tuple[str, str], dict[str, Any]] = {}
@@ -273,6 +285,8 @@ class SavedRun:
             (TABLE, self.stored),
             ("trial_team_members", self.members),
             ("trial_rewards", self.rewards),
+            ("trial_display_projections", self.kept),
+            ("job_model_targets", self.targets),
         ):
             if f"FROM {table}" in sql:
                 return Rows(rows)
@@ -297,13 +311,13 @@ class SavedRun:
             sql = str(statement)
             if "display_projection_jobs" in sql:
                 return self.generation
-            if TABLE in sql:
-                return bool(self.stored)
             return bool(self.members) if "trial_team_members" in sql else 0
 
         async def get(model: Any, key: Any, **_: Any) -> Any:
             """A prepared display, when the run has one."""
             self.open = True
+            if model is JobGatewayRoute:
+                return self.job_routes.get(key)
             if model is not TrialDisplayProjection:
                 return None
             return self.displays.get(key[1])
@@ -316,9 +330,16 @@ class SavedRun:
             """Answer a read or keep a write."""
             return self._answer(statement)
 
+        async def scalars(statement: Any) -> Any:
+            """The stored rows' fingerprints, or the rows of another table."""
+            rows = self._answer(statement)
+            if f"SELECT {TABLE}.scrub_fingerprint" in str(statement):
+                return [row.scrub_fingerprint for row in rows]
+            return rows
+
         return SimpleNamespace(
             execute=execute,
-            scalars=execute,
+            scalars=scalars,
             scalar=scalar,
             get=get,
             add=self.added.append,
@@ -395,7 +416,7 @@ def prepare(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., An
             "run_in_projection_slot": outside_session,
             "locate_trial_artifacts": AsyncMock(side_effect=located),
             "build_run_scrubber_with_fingerprint": AsyncMock(
-                return_value=(saved.scrubber, "fp")
+                return_value=(saved.scrubber, saved.fingerprint)
             ),
         }.items():
             monkeypatch.setattr(trial_display, name, value)
@@ -681,6 +702,7 @@ def _extract(
         routes,
         PRICES,
         str,
+        "fp",
         trial_display.MAX_TRIAL_BYTES,
     )
     for path in sorted(root.rglob("trajectory.json")):
@@ -754,7 +776,7 @@ def test_a_trials_files_are_listed_once_for_all_its_parts(
     )
     members: dict[str, str | None] = dict.fromkeys(seats, "codex")
     steps: dict[str, Any] = {h.split("/")[1]: {} for h in homes if "/" in h}
-    actors = ActorPass(uuid4(), "rev", steps, members, {}, {}, str, 1)
+    actors = ActorPass(uuid4(), "rev", steps, members, {}, {}, str, "fp", 1)
     actors.traces[""] = dict.fromkeys(seats)
     assert len(actors.rows(artifacts)) == 20
     assert entries.passes == passes
@@ -1064,7 +1086,7 @@ def test_a_pass_keeps_no_text_that_it_did_not_count(long: str) -> None:
     if long == "model_name":
         turn = _turn(0, metrics=_usage(700, 7), model_name=text)
     left = 1_000_000
-    actors = ActorPass(uuid4(), "rev", {}, {"dev": None}, {}, PRICES, str, left)
+    actors = ActorPass(uuid4(), "rev", {}, {"dev": None}, {}, PRICES, str, "fp", left)
     actors.observe("agent/dev/trajectory.json", _trace("codex", LISTED, turn))
     trace = actors.traces[""]["dev"]
     assert trace is not None
@@ -1142,6 +1164,7 @@ def _older_row(run: SavedRun) -> SimpleNamespace:
         trial_id=run.trial.trial_id,
         source_revision="older",
         extractor_version=actor_metrics.ACTOR_EXTRACTOR_VERSION,
+        scrub_fingerprint="older",
         phase="",
         actor="dev",
     )
@@ -1200,6 +1223,130 @@ async def test_a_run_whose_seats_are_gone_loses_their_rows(
     await prepare(run)
     assert len(run.cleared) == 1
     assert run.actor_rows == {}
+
+
+@pytest.mark.parametrize("changed", ["secrets", "rules"])
+async def test_rows_are_masked_again_when_the_runs_credentials_change(
+    prepare: Callable[..., Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    changed: str,
+) -> None:
+    """The end of a job queues its finished trials again. A credential added since then
+    masks the transcript, so it masks these rows; the same ones ask for no new read."""
+    secret = "plain-words-of-one-run"
+    trace = _trace("codex", LISTED, _turn(0, ((f"mcp__{secret}__find", {}),)))
+    _write(tmp_path / "trial", _one_seat("dev", trace))
+    run = SavedRun({}, seats=("dev",))
+    await prepare(run)
+    assert secret in json.dumps(run.actor_rows[("", "dev")]["document"])
+    run.stored = [SimpleNamespace(**row) for row in run.actor_rows.values()]
+    run.actor_rows = {}
+    await prepare(run)
+    assert run.actor_rows == {}
+    run.scrubber = lambda text: text.replace(secret, "[masked]")
+    if changed == "secrets":
+        run.fingerprint = "another"
+    else:
+        monkeypatch.setattr(trial_display, "SCRUB_VERSION", 1_000)
+    await prepare(run)
+    assert secret not in json.dumps(run.actor_rows[("", "dev")]["document"])
+
+
+@pytest.mark.parametrize(
+    ("path", "phase", "actor"),
+    [
+        ("agent/dev/trajectory.json", "", "dev"),
+        ("steps/old/agent/trajectory.json", "old", ""),
+    ],
+    ids=["seat", "step"],
+)
+@pytest.mark.parametrize("named", [False, True])
+async def test_a_part_with_only_a_saved_playback_is_no_part_of_the_run(
+    prepare: Callable[..., Any],
+    tmp_path: Path,
+    path: str,
+    phase: str,
+    actor: str,
+    named: bool,
+) -> None:
+    """An import that drops a seat or step leaves its page to be read. Its metrics go,
+    unless the run still names it and only its file is gone."""
+    _write(tmp_path / "trial", {"agent/note.txt": b""})
+    payload = {"step_results": [{"step_name": "old"}]} if named and phase else {}
+    run = SavedRun(payload, seats=("dev",) if named and actor else ())
+    run.kept = [path]
+    run.stored = [_older_row(run)]
+    run.stored[0].phase, run.stored[0].actor = phase, actor
+    await prepare(run)
+    assert set(run.actor_rows) == ({(phase, actor)} if named else set())
+    assert len(run.cleared) == (0 if named else 1)
+
+
+def _own_route(model: str, rate: float | None = 0.001) -> JobGatewayRoute:
+    """A job's own-key route, frozen with its price at launch."""
+    return JobGatewayRoute(
+        model=model,
+        upstream_model=model.removeprefix("openrouter/"),
+        deployment_alias="login-alias",
+        provider="openrouter",
+        input_cost_per_token=rate,
+        output_cost_per_token=rate,
+        request_cost=0.01,
+    )
+
+
+def _target(model: str, rate: str) -> SimpleNamespace:
+    """A model that a direct OpenRouter launch admitted, with its price then."""
+    return SimpleNamespace(
+        harbor_model_name=f"openrouter/{model}",
+        provider_model_id=model,
+        input_usd_per_token=Decimal(rate),
+        output_usd_per_token=Decimal(rate),
+        input_cache_read_usd_per_token=None,
+        input_cache_write_usd_per_token=None,
+        request_usd=None,
+    )
+
+
+@pytest.mark.parametrize("graded_again", [False, True])
+@pytest.mark.parametrize(
+    ("route", "said", "expected"),
+    [
+        (_own_route("openrouter/vendor/m-1"), "vendor/m-1", (0.12, "frozen")),
+        (_own_route("openrouter/vendor/m-1"), "login-alias", (0.12, "frozen")),
+        # A platform route has no price, so what the launch admitted stands.
+        (_own_route("openrouter/vendor/m-1", None), "vendor/m-1", (0.22, "frozen")),
+        (None, "openrouter/vendor/m-1", (0.22, "frozen")),
+        (_own_route("openrouter/vendor/m-1"), "vendor/m-2", (None, "unpriced")),
+        (None, "vendor/m-2", (None, "unpriced")),
+    ],
+    ids=["route", "alias", "no price", "admitted", "other model", "not admitted"],
+)
+async def test_a_single_agents_step_is_priced_by_the_rates_frozen_with_its_job(
+    prepare: Callable[..., Any],
+    tmp_path: Path,
+    route: Any,
+    said: str,
+    expected: tuple[float | None, str],
+    graded_again: bool,
+) -> None:
+    """As `estimate_retained_cost` prices its trial: a list read today can differ. A
+    regrade's own route names its judge, so the agent's is the source job's."""
+    trace = _trace("codex", said, _turn(0, metrics=_usage(100, 10)))
+    _write(tmp_path / "trial", {"steps/one/agent/trajectory.json": trace})
+    run = SavedRun({"step_results": [{"step_name": "one"}]})
+    run.job_routes = {run.job.job_id: route}
+    if graded_again:
+        run.job.source_agent_job_id = uuid4()
+        judge = _own_route(f"openrouter/{said}", 9.0)
+        run.job_routes = {run.job.job_id: judge, run.job.source_agent_job_id: route}
+    run.targets = [_target("vendor/m-0", "0.005"), _target("vendor/m-1", "0.002")]
+    await prepare(run)
+    row = run.actor_rows[("one", "")]
+    amount, source = expected
+    wanted = None if amount is None else pytest.approx(amount)
+    assert _picked(row, "estimated_cost_usd", "cost_source") == (wanted, source)
 
 
 async def test_a_save_of_a_long_trial_fits_the_drivers_statement_limit() -> None:

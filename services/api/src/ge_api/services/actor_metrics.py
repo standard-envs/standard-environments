@@ -18,6 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
+    JobGatewayRoute,
+    JobModelRoute,
+    JobModelTarget,
     JobSubmission,
     PluginRunGatewayRoute,
     Trial,
@@ -28,7 +31,9 @@ from ge_api.db.tables import (
 from ge_api.services.gateway_ttft import TTFT_METRIC_KEYS, _instant, seat_ttft
 from ge_api.services.metric_registry import TrialMetricInput, _seconds, extract_metrics
 from ge_api.services.retained_agent_metadata import _MAX_RETAINED_STEP_ENTRIES
+from ge_api.services.retained_metrics import canonical_model
 from ge_api.services.seat_cost import (
+    Route,
     SeatCall,
     SeatCostSummary,
     seat_cost,
@@ -76,7 +81,7 @@ from ge_core.storage_stream import TooLarge
 
 #: Raise the last three digits for a change here; the trace extractor raises the rest.
 ACTOR_EXTRACTOR_VERSION = EXTRACTOR_VERSION * 1000 + 1
-#: Rows of one insert: asyncpg binds at most 32,767 values, and a row has 31. Review
+#: Rows of one insert: asyncpg binds at most 32,767 values, and a row has 32. Review
 #: finding (limit bytes) shown invalid: 122 MB peaked at 815 MB in 1 row, 822 in 400.
 SAVE_BATCH_ROWS = 500
 #: Columns the score drain owns: a saver's rewrite of them alone is no change.
@@ -132,13 +137,11 @@ class _Part:
     timing: tuple[tuple[float, ...], int, int] | None = None
 
 
-def _identity(
-    model: str, recorded: Any, route: PluginRunGatewayRoute | None
-) -> tuple[str, str]:
-    """A call's vendor and model: the seat's own route, the vendor its trace recorded,
+def _identity(model: str, recorded: Any, route: Route | None) -> tuple[str, str]:
+    """A call's vendor and model: its actor's own route, the vendor its trace recorded,
     the name's own prefix, then the model family; an unknown family names no vendor."""
     if route is not None and model in (
-        route.cli_model,
+        getattr(route, "cli_model", None),
         route.model,
         route.deployment_alias,
         route.upstream_model,
@@ -160,7 +163,7 @@ def _identity(
 def _trace_calls(
     document: Mapping[str, Any],
     usage: Mapping[str, Any],
-    route: PluginRunGatewayRoute | None,
+    route: Route | None,
 ) -> list[SeatCall]:
     """One call per agent turn, its cached and written tokens taken out of its input. A
     turn that omits its cached count had none when the others make up the total."""
@@ -309,10 +312,12 @@ class ActorPass:
     source: str
     steps: dict[str, Mapping[str, Any]]
     members: dict[str, str | None]
-    routes: dict[str, PluginRunGatewayRoute]
+    #: By seat; a single agent's under the empty name its steps have.
+    routes: dict[str, Route]
     prices: dict[str, ModelPrice]
     #: Masks what the run's own scrubber knows, before anything is kept.
     mask: Callable[[str], str]
+    fingerprint: str
     #: Bytes of documents that may still be kept; a trajectory past them is unread.
     #: The documents of 200 seats held 715 MB without it (2026-12-29).
     room: int
@@ -550,6 +555,7 @@ class ActorPass:
             "kind": "seat" if seat else "phase",
             "source_revision": self.source,
             "extractor_version": ACTOR_EXTRACTOR_VERSION,
+            "scrub_fingerprint": self.fingerprint,
             "status": "available" if available else "unavailable",
             **{column: part.figures.get(column) for column in _FIGURES},
             **dict(zip(TTFT_COLUMNS, pair, strict=True)),
@@ -617,12 +623,45 @@ async def trials_with_actor_rows(
     return set(found)
 
 
+async def _frozen_route(
+    session: AsyncSession, trial: Trial, job_id: UUID
+) -> JobGatewayRoute | None:
+    """The prices frozen with a single agent's job, as `estimate_retained_cost` ranks
+    them: its own-key route's, else those of the model its launch admitted."""
+    route = await session.get(JobGatewayRoute, job_id)
+    if route and None not in (route.input_cost_per_token, route.output_cost_per_token):
+        return route
+    model = canonical_model(trial.model_name, trial.model_provider)
+    for target in await session.scalars(
+        sa.select(JobModelTarget)
+        .join(JobModelRoute)
+        .where(
+            JobModelRoute.job_id == job_id,
+            JobModelTarget.harness_name == trial.agent_name,
+            JobModelTarget.price_observed_at.is_not(None),
+        )
+    ):
+        if canonical_model(target.harbor_model_name) == model:
+            return JobGatewayRoute(
+                model=target.harbor_model_name,
+                upstream_model=target.provider_model_id,
+                provider=CredentialProvider.OPENROUTER,
+                input_cost_per_token=target.input_usd_per_token,
+                output_cost_per_token=target.output_usd_per_token,
+                cache_read_input_token_cost=target.input_cache_read_usd_per_token,
+                cache_creation_input_token_cost=target.input_cache_write_usd_per_token,
+                request_cost=target.request_usd,
+            )
+    return None
+
+
 async def actor_pass(
     session: AsyncSession,
     trial: Trial,
     job: JobSubmission,
     source: str,
     scrubber: Callable[[str], str],
+    fingerprint: str,
     room: int,
 ) -> ActorPass | None:
     """What a trial's rows need from the database; None when there is none to write."""
@@ -636,16 +675,24 @@ async def actor_pass(
         )
     }
     steps = step_records(trial.harbor_payload)
-    saved = sa.select(sa.exists().where(table.trial_id == trial.trial_id))
-    if not members and not steps and not await session.scalar(saved):
+    masked = set(
+        await session.scalars(
+            sa.select(table.scrub_fingerprint).where(table.trial_id == trial.trial_id)
+        )
+    )
+    if not members and not steps and not masked:
         return None
-    if await current_actor_trials(session, {trial.trial_id: (source, len(steps))}):
+    # The backfill cannot see a new secret: building each trial's scrubber reads the
+    # secret store. The transcripts' own check has the same limit.
+    if masked <= {fingerprint} and await current_actor_trials(
+        session, {trial.trial_id: (source, len(steps))}
+    ):
         return None
     route = PluginRunGatewayRoute
     # A regrade's seats ran under its source job's routes. Review finding (both may have
     # one) shown invalid: a job that names a source only grades, so it gets no seats.
     jobs = [job.job_id, *filter(None, [job.source_agent_job_id])]
-    routes = {
+    routes: dict[str, Route] = {
         row.role.removeprefix(SEAT_ROLE_PREFIX): row
         for row in await session.scalars(
             sa.select(route).where(
@@ -654,6 +701,8 @@ async def actor_pass(
             )
         )
     }
+    if frozen := await _frozen_route(session, trial, jobs[-1]):
+        routes[""] = frozen
     return ActorPass(
         trial.trial_id,
         _with_roster(source, members.items()),
@@ -662,6 +711,7 @@ async def actor_pass(
         routes,
         await seat_prices(session),
         lambda text: scrub(scrubber(text)),
+        fingerprint,
         room,
     )
 
