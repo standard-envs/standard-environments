@@ -100,3 +100,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for image publication, DatasetImagesWorkflow, submit_team_job, admit_launch, enforce_ceiling, version_admission and retry-and-rerun. Unrelated sections were not read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/sta-1826-regrade-publish-order"
+  at: "2026-12-29T01:00:04.869576Z"
+  kind: reread
+  status: pass
+  method: "Checked the single team lineup paragraph against hold_seat_keys, _write_team_jobs, add_team_rows, submit_team_job, create_job and get_session."

@@ -1,6 +1,7 @@
 """Image publication spends resources even if a later refusal rolls the job back."""
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
@@ -10,8 +11,18 @@ from fastapi import HTTPException
 from test_launch_organization import LAUNCHES, _session, payers  # noqa: F401
 from test_sandbox_preflight import _docker_bundle
 from test_start_sh_judge import _regrade, _start_sh_job
-from test_team_jobs import _agent_body, _body, _replay, _single_agent, launch, listed  # noqa: F401
+from test_team_jobs import (  # noqa: F401
+    _agent_body,
+    _body,
+    _replay,
+    _single_agent,
+    launch,
+    listed,
+    pi_launch,
+)
 
+from ge_api.db.tables import JobSeatCredential
+from ge_api.deps import get_session
 from ge_api.routers import jobs as job_router
 from ge_api.routers import run_groups, trials
 from ge_api.routers.run_groups import _resolve_sandboxes
@@ -197,6 +208,33 @@ async def test_operator_waits_for_both_payers(monkeypatch, missing, outcome):
         assert at_publish == [[PAYER, OTHER]]
 
 
+def _admin_submitter(monkeypatch, missing, case, body, publisher):
+    """Use the real sandbox resolver with an unmapped image on a single job."""
+    monkeypatch.setattr(job_router, "resolve_sandbox", sandbox.resolve_sandbox)
+    case.services.settings.gcpbatch = missing.gcpbatch
+    case.services.settings.storage = missing.storage
+
+    async def submit():
+        """Submit as an admin with an enabled publisher."""
+        return await job_router.create_job(
+            ADMIN,
+            case.session,
+            case.services,
+            MagicMock(
+                job_estimated_tokens_per_trial=100,
+                job_blended_usd_per_million_tokens=2.0,
+                credential_model_catalogs=[],
+            ),
+            case.catalogs,
+            case.registry,
+            body,
+            publisher,
+            None,
+        )
+
+    return submit
+
+
 @pytest.mark.parametrize("team", [False, True])
 @pytest.mark.parametrize("refuse", [False, True])
 async def test_single_job_does_not_publish_on_refusal_or_replay(
@@ -211,9 +249,6 @@ async def test_single_job_does_not_publish_on_refusal_or_replay(
         _single_agent(launch, monkeypatch)
     gate = AsyncMock(return_value=PAYER, side_effect=_refused() if refuse else None)
     monkeypatch.setattr(team_submission if team else jobs, "admit_launch", gate)
-    monkeypatch.setattr(job_router, "resolve_sandbox", sandbox.resolve_sandbox)
-    launch.services.settings.gcpbatch = missing.gcpbatch
-    launch.services.settings.storage = missing.storage
     if not team:
         launch.services.settings.runner.source_image_mirrors = ()
         monkeypatch.setattr(
@@ -226,24 +261,7 @@ async def test_single_job_does_not_publish_on_refusal_or_replay(
     publisher = AsyncMock(return_value=("dataset-images/plain/o", "first"))
     body = _body() if team else _agent_body("oracle", sandbox={"provider": "docker"})
 
-    async def submit():
-        """Submit as an admin with an enabled publisher."""
-        return await job_router.create_job(
-            ADMIN,
-            launch.session,
-            launch.services,
-            MagicMock(
-                job_estimated_tokens_per_trial=100,
-                job_blended_usd_per_million_tokens=2.0,
-                credential_model_catalogs=[],
-            ),
-            launch.catalogs,
-            launch.registry,
-            body,
-            publisher,
-            None,
-        )
-
+    submit = _admin_submitter(monkeypatch, missing, launch, body, publisher)
     if refuse:
         with pytest.raises(HTTPException) as caught:
             await submit()
@@ -257,6 +275,51 @@ async def test_single_job_does_not_publish_on_refusal_or_replay(
         assert await submit() is job
         publisher.assert_awaited_once_with("o")
         gate.assert_awaited_once()
+
+
+@pytest.mark.parametrize("revoked", [True, False], ids=["revoked-seat", "outage"])
+async def test_team_publishes_after_seat_writes_but_before_commit(
+    monkeypatch,
+    missing,
+    pi_launch,  # noqa: F811
+    revoked,
+):
+    """A late key refusal starts nothing. A publisher outage rolls back the lineup."""
+    session = pi_launch.session
+    request = MagicMock()
+    request.app.state.sessionmaker.return_value.__aenter__.return_value = session
+    session.commit = AsyncMock()
+    session.rollback = AsyncMock()
+    flushed: list[str] = []
+
+    async def flush():
+        """Remember which seat credentials had reached a flush before publication."""
+        flushed[:] = [row.seat_name for row in session.of(JobSeatCredential)]
+
+    session.flush.side_effect = flush
+    if revoked:
+
+        async def revoke(key, **kwargs):
+            """Refresh the worker key after a concurrent revocation."""
+            key.revoked_at = datetime.now(UTC)
+
+        session.refresh.side_effect = revoke
+
+    publisher = AsyncMock(side_effect=RuntimeError("publisher unreachable"))
+    submit = _admin_submitter(monkeypatch, missing, pi_launch, _body(), publisher)
+    with pytest.raises(HTTPException) as caught:
+        async with asynccontextmanager(get_session)(request):
+            await submit()
+    assert caught.value.status_code == 409
+    session.rollback.assert_awaited_once()
+    session.commit.assert_not_called()
+    if revoked:
+        publisher.assert_not_called()
+        assert "credential became unusable before enqueue" in caught.value.detail
+    else:
+        assert "publisher unreachable" in caught.value.detail
+        publisher.assert_awaited_once_with("o")
+        assert set(flushed) == {"lead", "worker-1", "worker-2"}
 
 
 @pytest.mark.usefixtures("payers")

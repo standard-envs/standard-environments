@@ -1443,9 +1443,11 @@ async def submit_team_job(
         estimated_usd=job.estimated_usd or 0.0,
     )
     job.organization_id = await admit_launch(session, user_id=user_id)
+    await _write_team_jobs(session, [(job, task, target, team)], context.seat_gateway)
+    # Like submit_group, publish before commit so a publisher outage
+    # returns 409 and rolls back the jobs. An after-commit outbox loses that rollback.
     if image_publish_plan is not None:
         await image_publish_plan.start()
-    await _write_team_jobs(session, [(job, task, target, team)], context.seat_gateway)
     return job
 
 
