@@ -363,6 +363,9 @@ re-mints every client.
   after the key and meter are ready. Attempts must also meet `charges_from`.
   The worker logs permanent failures with their ledger entry ID. Read
   `stripe_usage_deliveries` for that ID to see the outcome and retry deadline.
+  `GE_WORKER_RESEND_API_KEY` and `GE_WORKER_BILLING_EMAIL_FROM` (the From address) in the same file
+  are for a build that sends billing email; this repository's settings have neither. Use a Resend
+  key limited to sending. Compose masks the key in the API, score and finish workers.
   The five `GE_API_GITHUB_APP_*` rows are the laptop's values: one App serves every origin
   whose callback it registers (`okf/architectures/repo-sources.md`). They first reached
   production as version 13 on 2026-10-11; before that, prod's GitHub routes answered 503.
