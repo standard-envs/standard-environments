@@ -16,7 +16,6 @@ covers:
   - "web/src/app/docs/layout.tsx"
   - "web/src/app/docs/page.tsx"
   - "web/src/app/docs/[[]slug[]]/page.tsx"
-  - "web/src/app/docs/request-catalog.ts"
   - "web/src/components/docs/docs-code.tsx"
   - "web/src/lib/code-languages.ts"
   - "web/src/components/docs/docs-diagram.tsx"
@@ -221,8 +220,9 @@ route and passage transitions, browser history restoration and fragment preserva
 `/docs` and `/docs/<slug>` (`web/src/app/docs/layout.tsx`, `page.tsx`, `[slug]/page.tsx`) sit
 outside `(app)` and render the 30 guides opted into `services/api/src/ge_api/docs_public.json`
 directly from checked-in `docs_seed/*.json` files via the pure projection module
-`web/src/lib/public-docs.ts` (deduplicated per request via React `cache()` in
-`web/src/app/docs/request-catalog.ts`, [ADR-0111](../adrs/adr-0111-public-guides-from-checked-in-files.md)).
+`web/src/lib/public-docs.ts` (cached once per process as a deeply frozen snapshot outside
+`NODE_ENV === "development"`, with explicit `docsDir` loads uncached,
+[ADR-0111](../adrs/adr-0111-public-guides-from-checked-in-files.md)).
 `DocsBlocks` imports its block interfaces from `web/src/lib/docs-block-types.ts`, so public pages
 import no identity, discussion, proposal, or API client modules and never mount `DocsReader`.
 `projectPublicBlocks` unwraps links targeting unlisted `/docs/<slug>` or `/docs/<slug>/...` routes

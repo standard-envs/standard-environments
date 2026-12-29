@@ -2,9 +2,8 @@ import type { Metadata } from "next";
 
 import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { authConfiguration } from "@/lib/auth-config";
-import { PUBLIC_SETUP_SLUG } from "@/lib/public-docs";
+import { loadPublicDocsCatalog, PUBLIC_SETUP_SLUG } from "@/lib/public-docs";
 import { SITE_NAME } from "@/lib/site";
-import { getRequestPublicDocsCatalog } from "./request-catalog";
 
 const DOCS_INDEX_TITLE = `Documentation — ${SITE_NAME}`;
 const DOCS_INDEX_DESCRIPTION = "Install the standardenvs CLI, author Harbor evaluations, configure agents and graders, run benchmarks, trace workflows, and manage billing.";
@@ -33,7 +32,7 @@ export function generateMetadata(): Metadata {
 
 /** Public documentation index leading with the setup guide followed by all opted-in guides. */
 export default function PublicDocsIndexPage() {
-  const catalog = getRequestPublicDocsCatalog();
+  const catalog = loadPublicDocsCatalog();
   const setupGuide = catalog.bySlug.get(PUBLIC_SETUP_SLUG);
 
   return (

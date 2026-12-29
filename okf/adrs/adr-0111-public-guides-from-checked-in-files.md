@@ -19,7 +19,6 @@ sources:
   - "web/src/app/docs/layout.tsx"
   - "web/src/app/docs/page.tsx"
   - "web/src/app/docs/[slug]/page.tsx"
-  - "web/src/app/docs/request-catalog.ts"
   - "web/src/lib/docs-editor-return.ts"
   - "web/src/components/docs/docs-feedback.tsx"
   - "images/web/Dockerfile"
@@ -52,7 +51,7 @@ Research (`STA-1787`) verified that production holds no unmerged edits beyond th
 ## Decision
 
 1. **Opt-in public manifest.** `services/api/src/ge_api/docs_public.json` lists the 30 opt-in public guides (the 29 non-admin core guides plus `billing`) with search-friendly titles and descriptions. `settings-admin` and hosted-only guides (`settings-billing-organizations`, `settings-people-usage`) are excluded by default. Guide JSON schemas stay unchanged and no database migration is added.
-2. **Pure shared projection module.** `web/src/lib/public-docs.ts` (using pure types in `web/src/lib/docs-block-types.ts`, with zero Next.js, React, identity, or API client imports) loads only slugs opted into `docs_public.json` and projects their blocks for public rendering so both `web/` and `landing/` (`sitemap.ts`, `llms.txt`) share one source of truth:
+2. **Pure shared projection module with process-lifetime snapshot caching.** `web/src/lib/public-docs.ts` (using pure types in `web/src/lib/docs-block-types.ts`, with zero Next.js, React, identity, or API client imports) loads only slugs opted into `docs_public.json` and projects their blocks for public rendering so both `web/` and `landing/` (`sitemap.ts`, `llms.txt`) share one source of truth. Because the checked-in JSON files are immutable assets baked into the web image (not mutable database rows), `loadPublicDocsEntries()` and `loadPublicDocsCatalog()` deeply freeze and cache the default bundled snapshot once per process outside `NODE_ENV === "development"` (keeping explicit `docsDir` loads uncached), so requests and unknown-slug redirects do O(1) lookups with zero per-request disk I/O while routes remain dynamic for runtime `GE_WEB_ORIGIN` and `GE_WEB_GTM_ID` settings (`ADR-0112`):
    - Links targeting unlisted `/docs/<slug>` or `/docs/<slug>/...` routes (such as `credentials` linking to `/docs/settings-admin`) unwrap into their plain inline text spans.
    - `video` blocks and authenticated documentation `image` blocks (`^(?:/api/ge)?/docs/(?:images|videos)/`) are omitted on public pages (such as `benchmarks-start-a-campaign-video` in `benchmarks`), preventing signed-out 401 media fetches.
 3. **Public SSR routes outside `(app)`.** `web/src/app/docs/layout.tsx`, `page.tsx`, and `[slug]/page.tsx` sit outside `(app)` so signed-out visitors and crawlers receive full server-rendered HTML with canonical URLs (`${origin}/docs` and `${origin}/docs/<slug>`), titles, descriptions, and Open Graph tags.

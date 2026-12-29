@@ -7,9 +7,8 @@ import { PublicDocsBlockScroll } from "@/components/docs/public-docs-block-scrol
 import { DEFAULT_APP_PATH } from "@/lib/app-path";
 import { authConfiguration } from "@/lib/auth-config";
 import { guideHref } from "@/lib/guide-links";
-import { extractGuideHeadings, isValidPublicSlug, lookupPublicGuide, type PublicDocsGuide, type PublicDocsTreeNode } from "@/lib/public-docs";
+import { extractGuideHeadings, getPublicGuide, isValidPublicSlug, loadPublicDocsCatalog, lookupPublicGuide, type PublicDocsGuide, type PublicDocsTreeNode } from "@/lib/public-docs";
 import { SITE_NAME } from "@/lib/site";
-import { getRequestPublicDocsCatalog, getRequestPublicGuide } from "../request-catalog";
 
 /** Build the identical in-app redirect used for unlisted, private, or unknown guide slugs. */
 function unlistedGuideRedirect(slug: string, rawBlock?: string | string[]): string {
@@ -26,7 +25,7 @@ function flattenTree(nodes: PublicDocsTreeNode[]): PublicDocsGuide[] {
 /** Emit canonical, search, and social metadata for opted-in public guides only. */
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const guide = getRequestPublicGuide(slug);
+  const guide = getPublicGuide(slug);
   if (!guide) return {};
   const canonical = new URL(`/docs/${guide.slug}`, authConfiguration().origin).toString();
   const title = `${guide.seoTitle} — ${SITE_NAME}`;
@@ -62,7 +61,7 @@ export default async function PublicGuidePage({
   const docsBlock = typeof rawBlock === "string" && rawBlock ? rawBlock : undefined;
 
   if (!isValidPublicSlug(slug)) redirect(unlistedGuideRedirect(slug, rawBlock));
-  const catalog = getRequestPublicDocsCatalog();
+  const catalog = loadPublicDocsCatalog();
   const guide = lookupPublicGuide(catalog, slug);
   if (!guide) redirect(unlistedGuideRedirect(slug, rawBlock));
 

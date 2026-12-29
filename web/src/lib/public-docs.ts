@@ -101,21 +101,27 @@ function projectTableCell(cell: DocsTableCell, publicSlugs: ReadonlySet<string>)
     : { ...cell, content: projectInline(cell.content, publicSlugs) };
 }
 
+/** Project inline spans or table content for a block, or return undefined when absent. */
+function projectBlockContent(
+  content: DocsBlock["content"],
+  publicSlugs: ReadonlySet<string>,
+): DocsBlock["content"] {
+  if (!content) return undefined;
+  if (Array.isArray(content)) return projectInline(content, publicSlugs);
+  return {
+    ...content,
+    rows: content.rows.map(/** Project every cell in this table row. */ (row) => ({
+      cells: row.cells.map(/** Project one table cell. */ (cell) => projectTableCell(cell, publicSlugs)),
+    })),
+  };
+}
+
 /** Strip private media blocks and flatten links to unlisted guides into plain text. */
 export function projectPublicBlocks(blocks: DocsBlock[], publicSlugs: ReadonlySet<string>): DocsBlock[] {
   const projected: DocsBlock[] = [];
   for (const block of blocks) {
     if (isPrivateMediaBlock(block)) continue;
-    const content = Array.isArray(block.content)
-      ? projectInline(block.content, publicSlugs)
-      : block.content
-        ? {
-            ...block.content,
-            rows: block.content.rows.map(/** Project every cell in this table row. */ (row) => ({
-              cells: row.cells.map(/** Project one table cell. */ (cell) => projectTableCell(cell, publicSlugs)),
-            })),
-          }
-        : undefined;
+    const content = projectBlockContent(block.content, publicSlugs);
     const children = block.children ? projectPublicBlocks(block.children, publicSlugs) : undefined;
     projected.push({ ...block, content, children });
   }
@@ -207,9 +213,24 @@ export function resolveDocsSeedDir(customDir?: string): string {
   throw new Error(`Unable to locate docs_public.json from ${process.cwd()}`);
 }
 
-/** Read and validate the opt-in public guide allowlist from `docs_public.json`. */
-export function loadPublicDocsEntries(docsDir?: string): PublicDocsEntry[] {
-  const dir = resolveDocsSeedDir(docsDir);
+let bundledEntries: PublicDocsEntry[] | null = null;
+let bundledCatalog: PublicDocsCatalog | null = null;
+
+/** Recursively freeze checked-in guide data cached for the process lifetime. */
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === "object") {
+    if (value instanceof Map) {
+      for (const item of value.values()) deepFreeze(item);
+    } else if (!Object.isFrozen(value)) {
+      Object.freeze(value);
+      for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child);
+    }
+  }
+  return value;
+}
+
+/** Read and validate `docs_public.json` directly from a resolved directory. */
+function readPublicDocsEntries(dir: string): PublicDocsEntry[] {
   const parsed: unknown = JSON.parse(readGuideFile(resolve(dir, "docs_public.json")));
   if (!Array.isArray(parsed)) throw new Error("docs_public.json must contain a JSON array");
   return parsed.map(/** Validate one opt-in public guide entry. */ (item, index) => {
@@ -222,10 +243,8 @@ export function loadPublicDocsEntries(docsDir?: string): PublicDocsEntry[] {
   });
 }
 
-/** Load only the seed files opted into `docs_public.json` and project them for public display. */
-export function loadPublicDocsCatalog(docsDir?: string): PublicDocsCatalog {
-  const dir = resolveDocsSeedDir(docsDir);
-  const entries = loadPublicDocsEntries(dir);
+/** Read opted-in seed files from `dir` and build their projected catalog. */
+function readPublicDocsCatalog(dir: string, entries: readonly PublicDocsEntry[]): PublicDocsCatalog {
   const allowed = new Set(entries.map(/** Extract each allowed slug. */ (entry) => entry.slug));
   const manifest: string[] = JSON.parse(readGuideFile(resolve(dir, "docs_seed.json")));
   const seedGuides = new Map<string, SeedGuideRecord>();
@@ -234,6 +253,29 @@ export function loadPublicDocsCatalog(docsDir?: string): PublicDocsCatalog {
     if (allowed.has(guide.slug)) seedGuides.set(guide.slug, guide);
   }
   return buildPublicDocsCatalog(entries, seedGuides);
+}
+
+/** Read and validate the opt-in public guide allowlist, cached once per process for bundled assets. */
+export function loadPublicDocsEntries(docsDir?: string): PublicDocsEntry[] {
+  if (!docsDir && process.env.NODE_ENV !== "development") {
+    bundledEntries ??= deepFreeze(readPublicDocsEntries(resolveDocsSeedDir()));
+    return bundledEntries;
+  }
+  return readPublicDocsEntries(resolveDocsSeedDir(docsDir));
+}
+
+/** Load only the seed files opted into `docs_public.json`, cached once per process for bundled assets. */
+export function loadPublicDocsCatalog(docsDir?: string): PublicDocsCatalog {
+  if (!docsDir && process.env.NODE_ENV !== "development") {
+    if (!bundledCatalog) {
+      const dir = resolveDocsSeedDir();
+      const entries = loadPublicDocsEntries();
+      bundledCatalog = deepFreeze(readPublicDocsCatalog(dir, entries));
+    }
+    return bundledCatalog;
+  }
+  const dir = resolveDocsSeedDir(docsDir);
+  return readPublicDocsCatalog(dir, readPublicDocsEntries(dir));
 }
 
 const PUBLIC_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

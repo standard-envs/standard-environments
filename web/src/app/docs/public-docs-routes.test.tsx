@@ -26,6 +26,7 @@ vi.mock("next/navigation", /** Capture server redirects as thrown sentinel error
 }));
 
 import { AnalyticsConsentProvider } from "@/components/analytics-consent";
+import { loadPublicDocsCatalog, loadPublicDocsEntries } from "@/lib/public-docs";
 import PublicDocsLayout from "./layout";
 import PublicDocsIndexPage, { generateMetadata as indexMetadata } from "./page";
 import PublicGuidePage, { generateMetadata as guideMetadata } from "./[slug]/page";
@@ -119,25 +120,31 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
     ).rejects.toThrow("redirect:/benchmarks?docs=settings-admin&docsBlock=section+one");
   });
 
-  it("loads the public docs catalog once inside PublicGuidePage, skips disk reads on malformed slugs, and wires routes through React cache()", /** Verify single-page load count, malformed-slug early exit, and route wiring to the React cache() helper. */ async () => {
+  it("caches the bundled catalog and entries once per process with zero disk reads on subsequent valid and nonexistent requests", /** Verify once-per-process frozen caching prevents per-request sync disk reads across routes and unknown slugs. */ async () => {
+    const firstCatalog = loadPublicDocsCatalog();
+    const firstEntries = loadPublicDocsEntries();
+    expect(Object.isFrozen(firstCatalog)).toBe(true);
+    expect(Object.isFrozen(firstCatalog.guides)).toBe(true);
+    expect(Object.isFrozen(firstCatalog.guides[0])).toBe(true);
+    expect(Object.isFrozen(firstCatalog.guides[0]!.blocks)).toBe(true);
+    expect(Object.isFrozen(firstEntries)).toBe(true);
+    expect(Object.isFrozen(firstEntries[0])).toBe(true);
+
     readDocsPublicSpy.mockClear();
+    renderToStaticMarkup(
+      <PublicDocsLayout>
+        <PublicDocsIndexPage />
+      </PublicDocsLayout>,
+    );
+    await guideMetadata({ params: Promise.resolve({ slug: "quickstart" }) });
     await PublicGuidePage({ params: Promise.resolve({ slug: "quickstart" }) });
-    expect(readDocsPublicSpy).toHaveBeenCalledTimes(1);
-
-    readDocsPublicSpy.mockClear();
-    await expect(
-      PublicGuidePage({ params: Promise.resolve({ slug: "../settings-admin" }) }),
-    ).rejects.toThrow("redirect:/benchmarks?docs=..%2Fsettings-admin");
-    expect(readDocsPublicSpy).toHaveBeenCalledTimes(0);
-
-    for (const rel of ["src/app/docs/layout.tsx", "src/app/docs/page.tsx", "src/app/docs/[slug]/page.tsx"]) {
-      const source = readFileSync(resolve(process.cwd(), rel), "utf8");
-      expect(source, `${rel} should use request-catalog`).toContain("request-catalog");
-      expect(source, `${rel} should not call loadPublicDocsCatalog directly`).not.toContain("loadPublicDocsCatalog");
+    for (const slug of ["nonexistent-cache-bust-1", "nonexistent-cache-bust-2", "../settings-admin"]) {
+      expect(await guideMetadata({ params: Promise.resolve({ slug }) })).toEqual({});
+      await expect(PublicGuidePage({ params: Promise.resolve({ slug }) })).rejects.toThrow("redirect:/benchmarks?docs=");
     }
-    const helperSource = readFileSync(resolve(process.cwd(), "src/app/docs/request-catalog.ts"), "utf8");
-    expect(helperSource).toContain('import { cache } from "react"');
-    expect(helperSource).toContain("cache(");
+    expect(loadPublicDocsEntries()).toBe(firstEntries);
+    expect(loadPublicDocsCatalog()).toBe(firstCatalog);
+    expect(readDocsPublicSpy).toHaveBeenCalledTimes(0);
   });
 
   it("enforces static import boundaries on all public docs modules", /** Prove public docs never import identity, discussion, proposal, or API client modules. */ () => {
@@ -145,7 +152,6 @@ describe("public /docs SSR routes", /** Verify public SSR rendering, metadata, r
       "src/app/docs/layout.tsx",
       "src/app/docs/page.tsx",
       "src/app/docs/[slug]/page.tsx",
-      "src/app/docs/request-catalog.ts",
       "src/components/docs/public-docs-block-scroll.tsx",
       "src/components/docs/docs-blocks.tsx",
       "src/lib/public-docs.ts",

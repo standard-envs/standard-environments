@@ -9,6 +9,7 @@ import {
   loadPublicDocsCatalog,
   loadPublicDocsEntries,
   projectPublicBlocks,
+  resolveDocsSeedDir,
 } from "./public-docs";
 import type { DocsBlock, DocsInline } from "./docs-block-types";
 
@@ -162,5 +163,23 @@ describe("public docs opt-in manifest and projection", /** Verify opt-in allowli
       { slug: "a", title: "A", description: "Desc" },
       { slug: "a", title: "A2", description: "Desc 2" },
     ], seed)).toThrow(/duplicate/i);
+  });
+
+  it("caches bundled default loads as frozen snapshots while keeping explicit docsDir loads fresh and handling empty block content", /** Verify bundled caching, uncached custom dir reads, and undefined block content projection. */ () => {
+    const bundledCatalog = loadPublicDocsCatalog();
+    expect(loadPublicDocsCatalog()).toBe(bundledCatalog);
+    expect(Object.isFrozen(bundledCatalog)).toBe(true);
+
+    const bundledEntries = loadPublicDocsEntries();
+    expect(loadPublicDocsEntries()).toBe(bundledEntries);
+    expect(Object.isFrozen(bundledEntries)).toBe(true);
+
+    const explicitDir = resolveDocsSeedDir();
+    expect(loadPublicDocsCatalog(explicitDir)).not.toBe(bundledCatalog);
+    expect(loadPublicDocsCatalog(explicitDir)).not.toBe(loadPublicDocsCatalog(explicitDir));
+    expect(loadPublicDocsEntries(explicitDir)).not.toBe(bundledEntries);
+
+    const projected = projectPublicBlocks([{ id: "empty", type: "divider" }], new Set());
+    expect(projected).toEqual([{ id: "empty", type: "divider", content: undefined, children: undefined }]);
   });
 });
