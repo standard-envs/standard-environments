@@ -641,6 +641,17 @@ async def test_a_saved_connection_reads_back_without_its_password(world):
     assert world.told == [WORKFLOW, WORKFLOW]
 
 
+async def test_a_public_server_requires_a_password_even_on_change(world):
+    """Omission cannot reuse the previous password or try a public login without one."""
+    previous = await world.keep()
+
+    answer = await world.page("PUT", **PUBLIC)
+
+    assert answer.status_code == 422
+    assert (world.asked, world.tries, world.discarded()) == ([], [], [])
+    assert world.saved() == [previous]
+
+
 async def test_others_learn_only_that_there_is_a_database(world):
     """A sharee sees a yes; a stranger sees no workflow; neither may change it."""
     await world.keep()
@@ -950,6 +961,39 @@ async def test_a_private_server_is_reached_over_the_owners_network(
     assert not os.path.exists(way["host"])
     (row,) = world.saved()
     assert (row.host, row.tailnet_id) == (PRIVATE["host"], NETWORK)
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [({}, ""), ({"password": ""}, ""), ({"password": PASSWORD}, PASSWORD)],
+    ids=["omitted", "empty", "supplied"],
+)
+async def test_a_tailnet_login_replaces_the_password_for_the_job(
+    world, helper, fields, expected
+):
+    """A new trial and its job use the submitted password or no password at all."""
+    await world.network()
+    old = (await world.keep()).secret_ref
+    helper("ready")
+
+    answer = await world.page("PUT", **PRIVATE, **fields)
+    await _left()
+
+    assert answer.status_code == 200, answer.text
+    assert "password" not in answer.json()
+    (way,) = world.tries
+    assert way["leads_to"] == "peer"
+    assert way["password"] == (expected or None)
+    assert way.get("require_auth") == (None if expected else "none")
+    assert world.discarded() == [old]
+    (saved,) = world.saved()
+    assert saved.secret_ref != old
+    assert await world.vault.get(saved.secret_ref) == expected
+    await world.admit()
+    job = await world.ask()
+    assert job.status_code == 200, job.text
+    assert job.json()["password"] == expected
+    assert job.json()["tailscale_key"] == NETWORK_KEY
 
 
 async def test_each_way_a_private_server_is_missed_is_told_apart(world, helper):

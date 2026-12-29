@@ -50,6 +50,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1441"
   - "https://linear.app/standard-environments/issue/STA-1646"
   - "https://linear.app/standard-environments/issue/STA-1431"
+  - "https://linear.app/standard-environments/issue/STA-1854"
   - "https://linear.app/standard-environments/issue/STA-1637"
   - "https://linear.app/standard-environments/issue/STA-1667"
   - "https://linear.app/standard-environments/issue/STA-1757"
@@ -486,9 +487,13 @@ another: every job's machine runs as the same Google account.
     and the server writes in its own language. None holds the server's words, the address
     or the login.
 
-    The password goes to the vault and never comes back to a page. It has to be typed again
-    for every change, since one kept from before would go to whatever server the new address
-    names. Anyone the workflow is shared with sees only that there is a database.
+    A public name requires a nonempty password on every save (STA-1854). For a
+    `.ts.net` name with a saved Tailscale key, an omitted or empty password asks
+    Postgres to accept the login without a password. The app sets `require_auth=none`
+    for that check so libpq cannot use a password from its environment or a file.
+    The vault and the job receive an empty string in this case. A save never reuses
+    a previous password, and no password comes back to a page. Anyone the workflow
+    is shared with sees only that there is a database.
 
 18. **The first plan fixes the round’s Linear references** ([STA-1667](https://linear.app/standard-environments/issue/STA-1667)).
     On `POST /jobs` the service can supply `linear_targets` to identify an initial

@@ -772,8 +772,9 @@ owner-only `source_id` visibility. A lane with no row in `workflow_lane_reposito
 
 `workflow_databases` keeps a workflow's team database (STA-1431,
 [ADR-0092](../adrs/adr-0092-refinement-job-admission.md)): one row for the workflow, whose
-`lane` is empty, and one for each lane that has its own. The password is in the vault and
-the row holds its place there. The owner can read, save and remove these connections via
+`lane` is empty, and one for each lane that has its own. Each row references a vault
+entry that holds the password or, for a passwordless Tailscale login, an empty string
+(STA-1854). The owner can read, save and remove these connections via
 `/refinement/workflows/{id}/database`, and list all connections across workflows they own
 via `GET /refinement/databases` (for `Settings → Databases`, STA-1778, owner-only with
 active owned Tailscale key labels and no passwords, excluding shared and other users'

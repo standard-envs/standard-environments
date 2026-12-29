@@ -127,6 +127,18 @@ async def test_put_then_get_returns_the_secret_and_stores_only_ciphertext(
     assert base64.b64decode(body["additionalAuthenticatedData"]).decode() == ref
 
 
+async def test_an_empty_password_round_trips_through_the_vault(tmp_path: Path) -> None:
+    """A passwordless database still has a stored value distinct from a missing one."""
+    store, _ = _store(tmp_path, FakeKms())
+
+    ref = await store.put("")
+
+    assert await store.get(ref) == ""
+    await store.delete(ref)
+    with pytest.raises(SecretNotFound):
+        await store.get(ref)
+
+
 async def test_a_scoped_reference_keeps_the_file_stores_hex(tmp_path: Path) -> None:
     store, _ = _store(tmp_path, FakeKms())
     local = LocalFileSecretStore(tmp_path / "files")
