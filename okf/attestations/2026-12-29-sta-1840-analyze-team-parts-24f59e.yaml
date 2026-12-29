@@ -75,3 +75,24 @@
   status: pass
   method: "read edited lines in analyze-board.md (L2058-2105), prepared-display-reads.md (L185-208), adr-0089 (L112-130), and adr-0111 (L80-176) against actor_metrics.py (L205-250), analyze_parts.py, analyze_queries.py (L395-525), analyze_team.py, and analyze_stats.py; did not re-read unrelated sections"
   details: "Round 12: bump ACTOR_EXTRACTOR_VERSION (+2) and reuse extract_metrics in _document_figures; unkeyed TEAM_APART parts for rolling-deploy safety; canonical seat_drifted SQL equivalence; has_planned_* conflict guards; known_cost_trials/unmeasured_call_trials cost_coverage; included_digests filter in extract_team_option; board-wide TEAM_SEAT_TASKS budget (256 seats / 32,000 cells) with SQL array_agg collapse and 32x500x100 PG 18.7 proof; split test_analyze_team_document.py"
+- note: "okf/architectures/analyze-board.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T23:09:51.335870Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in analyze-board.md (L2070-2112) and adr-0111 (L145-179) against analyze_queries.py (L405-580), analyze_team.py (L75-150), analyze_stats.py (L5835-5855), and docs_seed/analyze.json; did not re-read unrelated sections"
+  details: "Round 13 redesign: O(1) _nonempty_o1 + both-oversized drift; all-scored unmeasured_call_trials & unclamped _coverage; pre-GROUP BY LATERAL LIMIT scan cap (4,000/64,000) with PG 18.7 proof; hidden-task multi_step redaction in _alias_edits; unconditional 32k task_budget; included-only originals check in extract_team_option; in-app docs_seed/analyze.json team API section"
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T23:09:51.335870Z"
+  kind: reread
+  status: pass
+  method: "read edited lines in analyze-board.md (L2070-2112) and adr-0111 (L145-179) against analyze_queries.py (L405-580), analyze_team.py (L75-150), analyze_stats.py (L5835-5855), and docs_seed/analyze.json; did not re-read unrelated sections"
+  details: "Round 13 redesign: O(1) _nonempty_o1 + both-oversized drift; all-scored unmeasured_call_trials & unclamped _coverage; pre-GROUP BY LATERAL LIMIT scan cap (4,000/64,000) with PG 18.7 proof; hidden-task multi_step redaction in _alias_edits; unconditional 32k task_budget; included-only originals check in extract_team_option; in-app docs_seed/analyze.json team API section"
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/sta-1840-analyze-team-parts"
+  at: "2026-12-29T23:09:53.074933Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs_seed/analyze.json added one analyze-metrics-team-api paragraph block; rg searched docs-authoring.md for team_seats|team_seat_tasks|workflow_modes|analyze-metrics-team-api|analyze.json (0 matches); note was not re-read"
+  details: "No docs-authoring workflow or seed schema change"

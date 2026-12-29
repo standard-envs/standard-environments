@@ -162,7 +162,10 @@ read. The table sizes and row widths were chosen for the test and are not produc
   Adversarial 500-task × 1,000-seat check: 100/64 rows, 56.5 ms, 0 disk spill (and 256 KiB TOASTed
   text / >256 B `seat_name` rejected in O(1)). Adversarial 32-config × 500-task × 100-seat
   `TEAM_SEAT_TASKS` board-wide check: 64 rows (<=256), 32,000 cells (<=32,000), 734.6 KiB raw
-  (752,193 B), 173.8 ms warm median, 0 disk spill. Matched Substitutions and bounded per-seat
+  (752,193 B), 196.7 ms warm median, 0 disk spill. Adversarial 500-trial × 100-seat (50,000 seat
+  rows) `TEAM_SEATS` pre-`GROUP BY` scan-cap check (`MAX_CONFIG_SEAT_SCAN = 4,000`,
+  `MAX_BOARD_SEAT_SCAN = 64,000`): `LATERAL ... LIMIT` stopped at 4,000 rows in 30.89 ms, 100
+  seats returned, 308.7 ms warm median, 0 disk spill. Matched Substitutions and bounded per-seat
   skill/MCP name maps (`TEAM_SEAT_MAPS`) are tracked in `STA-1840-B`; `workflow_steps` and
   `team_seats[*].steps` in `STA-1840-C`; `["team_roles"]` in `STA-1840-D`.
 

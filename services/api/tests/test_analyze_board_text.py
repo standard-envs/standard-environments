@@ -514,7 +514,7 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
     """REST `_served` splices team lazy parts and aliases hidden task keys inside
     `["team_seat_tasks"]` without exposing raw hidden names."""
     document = _document() | {
-        "workflow_modes": ["team"],
+        "workflow_modes": ["team", "multi_step"],
         "team_seats": [
             {
                 "config": "c1",
@@ -557,3 +557,6 @@ async def test_team_parts_splice_and_alias_hidden_tasks_in_team_seat_tasks(
             },
         }
     ]
+    single_step_doc = _document() | {"workflow_modes": ["single", "multi_step"]}
+    single_body, _ = await _serve(monkeypatch, names, cases, _texts(single_step_doc))
+    assert "workflow_modes" not in _loads(single_body)["board"]

@@ -409,6 +409,12 @@ MAX_TEAM_TEXT_BYTES = 256
 #: Max distinct seats kept per config in `TEAM_SEATS`
 #: (2026-12-29: measured PG 18.7 500×1,000 seat bound).
 MAX_CONFIG_SEATS = 100
+#: Max `trial_team_members` rows scanned per config before grouping in `TEAM_SEATS`
+#: (2026-12-29: measured PG 18.7 pre-GROUP BY scan bound).
+MAX_CONFIG_SEAT_SCAN = 4_000
+#: Max board-wide `trial_team_members` rows scanned before grouping in `TEAM_SEATS`
+#: (2026-12-29: measured PG 18.7 pre-GROUP BY board scan bound).
+MAX_BOARD_SEAT_SCAN = 64_000
 #: Max board-wide `(config, seat_name)` rows kept in `TEAM_SEAT_TASKS`
 #: (2026-12-29: measured PG 18.7 32×500×100 board-wide bound).
 MAX_BOARD_SEAT_TASK_SEATS = 256
@@ -466,11 +472,16 @@ def _cli_harness_sql(cli_expr: str, model_expr: str) -> str:
     return f"CASE {' '.join(clauses)} ELSE {cli_expr} END"
 
 
+def _nonempty_o1(col: str) -> str:
+    """O(1) non-empty check that short-circuits before reading oversized text."""
+    return f"({col} IS NOT NULL AND (NOT ({_text_ok(col)}) OR {col} <> ''))"
+
+
 def _oversized_mismatch(planned: str, observed: str, p: str, obs: str) -> str:
-    """Flag bounded-vs-oversized non-null drift in O(1) without detoasting."""
+    """Flag drift in O(1) when both sides are non-empty and either exceeds bounds."""
     return (
-        f"(NULLIF({planned}, '') IS NOT NULL AND NULLIF({observed}, '') IS NOT NULL "
-        f"AND (({p} IS NULL) <> ({obs} IS NULL)))"
+        f"({_nonempty_o1(planned)} AND {_nonempty_o1(observed)} "
+        f"AND ({p} IS NULL OR {obs} IS NULL))"
     )
 
 
@@ -514,18 +525,40 @@ def _seat_drifted_sql() -> str:
 
 
 _TOP_CONFIG_SEATS = f"""
+config_seat_budget AS MATERIALIZED (
+  SELECT LEAST(
+           {MAX_CONFIG_SEAT_SCAN},
+           GREATEST(
+             {MAX_CONFIG_SEATS},
+             {MAX_BOARD_SEAT_SCAN} / GREATEST(count(DISTINCT config)::integer, 1)
+           )
+         ) AS max_scan
+    FROM o
+),
+config_seat_sample AS (
+  SELECT cfgs.config, s.seat_name
+    FROM (SELECT DISTINCT config FROM o) cfgs
+    CROSS JOIN config_seat_budget cb
+    CROSS JOIN LATERAL (
+      SELECT tm.seat_name
+        FROM o o2
+        JOIN trial_team_members tm ON tm.trial_id = o2.root_trial_id
+       WHERE o2.config = cfgs.config
+         AND {_text_ok("tm.seat_name")}
+       ORDER BY o2.root_trial_id, tm.seat_name
+       LIMIT cb.max_scan
+    ) s
+),
 top_seats AS MATERIALIZED (
   SELECT config, seat_name
     FROM (
-      SELECT o.config, tm.seat_name,
+      SELECT config, seat_name,
              row_number() OVER (
-               PARTITION BY o.config
-               ORDER BY count(*) DESC, tm.seat_name COLLATE "C"
+               PARTITION BY config
+               ORDER BY count(*) DESC, seat_name COLLATE "C"
              ) AS rn
-        FROM o
-        JOIN trial_team_members tm ON tm.trial_id = o.root_trial_id
-       WHERE {_text_ok("tm.seat_name")}
-       GROUP BY o.config, tm.seat_name
+        FROM config_seat_sample
+       GROUP BY config, seat_name
     ) ranked
    WHERE rn <= {MAX_CONFIG_SEATS}
 )"""
@@ -615,9 +648,7 @@ _SEAT_METRIC_SELECT = f"""
            AND (am.cost_usd IS NOT NULL OR am.estimated_cost_usd IS NOT NULL)
        ) AS known_cost_trials,
        count(*) FILTER (
-         WHERE o.outcome_class = 'scored'
-           AND (am.cost_usd IS NOT NULL OR am.estimated_cost_usd IS NOT NULL)
-           AND am.total_calls IS NULL
+         WHERE o.outcome_class = 'scored' AND am.total_calls IS NULL
        ) AS unmeasured_call_trials,
        avg(COALESCE(am.cost_usd, am.estimated_cost_usd))
          FILTER (WHERE o.outcome_class = 'scored') AS effective_cost_usd_mean,
@@ -758,13 +789,10 @@ scored_o AS MATERIALIZED (
    WHERE outcome_class = 'scored'
 ),
 task_budget AS MATERIALIZED (
-  SELECT GREATEST(
-           1,
-           LEAST(
-             {MAX_BOARD_SEAT_TASK_SEATS},
-             {MAX_BOARD_SEAT_TASK_CELLS}
-               / GREATEST(count(DISTINCT task)::integer, 1)
-           )
+  SELECT LEAST(
+           {MAX_BOARD_SEAT_TASK_SEATS},
+           {MAX_BOARD_SEAT_TASK_CELLS}
+             / GREATEST(count(DISTINCT task)::integer, 1)
          ) AS max_seats
     FROM scored_o
 ),

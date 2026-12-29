@@ -174,14 +174,25 @@ def test_team_sql_joins_root_trial_id_and_enforces_board_wide_budget() -> None:
     assert "strpos(" in q.TEAM_SEATS
     assert "string_to_array(" in q.TEAM_SEATS
     assert "@>" in q.TEAM_SEATS
+    assert "IS NULL OR" in q.TEAM_SEATS
     assert "has_planned_cli" in q.TEAM_SEATS
     assert "has_planned_model" in q.TEAM_SEATS
     assert "has_planned_reasoning" in q.TEAM_SEATS
     assert "known_cost_trials" in q.TEAM_SEATS
-    assert "unmeasured_call_trials" in q.TEAM_SEATS
+    assert "WHERE o.outcome_class = 'scored' AND am.total_calls IS NULL" in q.TEAM_SEATS
 
-    # Board-wide TEAM_SEAT_TASKS cell/seat budget & SQL collapse.
+    # TASKS workflow flag predicates for multi-step and team-tag detection.
+    assert "t.runtime_has_explicit_steps" in q.TASKS
+    assert "'multi-step'" in q.TASKS
+    assert "'team-harness'" in q.TASKS
+    assert "'start-sh'" in q.TASKS
+
+    # Pre-GROUP BY seat scan cap + board-wide TEAM_SEAT_TASKS cell/seat budget.
     assert q.MAX_CONFIG_SEATS == 100
+    assert q.MAX_CONFIG_SEAT_SCAN == 4_000
+    assert q.MAX_BOARD_SEAT_SCAN == 64_000
+    assert "CROSS JOIN LATERAL" in q.TEAM_SEATS
+    assert "LIMIT cb.max_scan" in q.TEAM_SEATS
     assert q.MAX_BOARD_SEAT_TASK_SEATS == 256
     assert q.MAX_BOARD_SEAT_TASK_CELLS == 32_000
     assert "CAST(:seat_configs AS text[])" in q.TEAM_SEAT_TASKS
@@ -295,7 +306,7 @@ def test_extract_team_option_filters_excluded_originals_and_infers_package() -> 
             harness="codex",
             model_name="gpt-6",
             model_provider="openai",
-            agent_options={},
+            agent_options={"seats": "Mixed"},
         ),
         original_configurations=[
             {"configuration_id": "sha256:" + "1" * 64, "harness": "codex"},

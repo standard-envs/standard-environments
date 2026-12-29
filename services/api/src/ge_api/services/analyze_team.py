@@ -16,7 +16,7 @@ from ge_cli_core.team import TEAM_HARNESS
 
 #: Private seat fields that must never enter any Analyze board part (ADR-0111).
 FORBIDDEN_SEAT_FIELDS = frozenset({"startup_error", "trajectory_path", "trace_digest"})
-#: Core per-task seat measures stored in compact `["team_seat_tasks", <config>]` parts.
+#: Core per-task seat measures stored in compact `["team_seat_tasks"]` parts.
 SEAT_TASK_MEASURES: tuple[tuple[str, int], ...] = (
     ("cost_usd", 6),
     ("estimated_cost_usd", 6),
@@ -89,9 +89,13 @@ def extract_team_option(
         "model_provider": cfg.model_provider,
         "agent_options": options,
     }
-    if not _is_team_config_dict(cfg_dict) and not any(
-        _is_team_config_dict(item) for item in originals
-    ):
+    if raw_originals and included_digests is not None:
+        is_team = any(_is_team_config_dict(item) for item in originals)
+    else:
+        is_team = _is_team_config_dict(cfg_dict) or any(
+            _is_team_config_dict(item) for item in originals
+        )
+    if not is_team:
         return None
     raw_seats = options.get("seats")
     launcher = _text(options.get("launcher"))
@@ -133,9 +137,9 @@ def _coverage(
     if tc > 0 and priced_calls is not None:
         if unmeasured_call_trials > 0:
             return None
-        return round(min(_int(priced_calls) / tc, 1.0), 4)
+        return round(_int(priced_calls) / tc, 4)
     if scored_trials > 0:
-        return round(min(known_cost_trials / scored_trials, 1.0), 4)
+        return round(known_cost_trials / scored_trials, 4)
     return None
 
 

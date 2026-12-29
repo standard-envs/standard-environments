@@ -2071,29 +2071,34 @@ reads it yet.
   bounded per-seat skill/MCP name maps in `STA-1840-B`, and workflow-step rollups
   (`["workflow_steps", <config>]` and `team_seats[*].steps`) in `STA-1840-C`. Each seat inside
   `["team_seat_tasks"]` stores sparse `task_indices` with aligned `n` and `mean` arrays
-  unpacked from SQL-collapsed `array_agg` rows; `TEAM_SEATS` keeps at most `MAX_CONFIG_SEATS`
-  (100) seats per config (`count(*) DESC, seat_name COLLATE "C"`, rejecting TOAST-compressed
-  or `> 256`-byte `seat_name` in O(1)), and `TEAM_SEAT_TASKS` enforces a board-wide round-robin
-  budget (`MAX_BOARD_SEAT_TASK_SEATS = 256`, `MAX_BOARD_SEAT_TASK_CELLS = 32,000`) before
-  joining `trial_team_members` / `trial_actor_metric_projections` on PK. `TEAM_SEATS` bounds
-  all 8 singular text identity columns (`role`, `planned_*`, `observed_*`) to uncompressed
-  `<= 256` B in O(1) before grouping/drift checks, preserves canonical `seat_drifted`
-  equivalence (CLI aliases from `PINNED_HARNESS_PROVIDER_SUPPORT`, provider-qualified vs
-  unqualified models, `LEVEL_SEPARATOR` reasoning subsets, plus O(1) bounded-vs-oversized
-  drift), emits singular identity and bounded `labels` (`<= 1,024` B uncompressed) only when
-  every non-null pooled trial value is within bounds and agrees, tracks `has_planned_*` so
-  conflicting pooled plans never fall back to `observed_*`, reads strict
-  `trial_actor_metric_projections.cost_usd` only, computes `cost_coverage` with
-  `known_cost_trials` and `unmeasured_call_trials`, and reads O(1) registry-derived scalar
-  `commands_total`, `skills_used`, and `mcp_servers_used` counts from `am.document->'metrics'`.
-  Their names and digests are hashed into `first_view.team_later` (omitted when none exist),
-  leaving `first_view.later` and `VIEW_PARTS` unchanged. Single-agent, single-step boards run
-  zero team SQL queries and emit none of these parts (`team_analytics` in `BOARD_SECTIONS`
-  rebuilds existing built boards once). REST `_alias_edits` aliases hidden task keys inside
-  `["team_seat_tasks"]`, `analyze_team` sanitizes seat names, identity fields, and labels via
-  shared `leaderboard_workflows.safe_team_text` / `safe_team_labels` (dropping unsafe seat
-  names, private paths, and secret markers), and no part holds `startup_error`,
-  `trajectory_path`, or `trace_digest`.
+  unpacked from SQL-collapsed `array_agg` rows; `TEAM_SEATS` caps scanned `trial_team_members`
+  rows per config before `GROUP BY` (`CROSS JOIN LATERAL` ordered by `(root_trial_id, seat_name)`
+  with `MAX_CONFIG_SEAT_SCAN = 4,000` / `MAX_BOARD_SEAT_SCAN = 64,000`) and keeps at most
+  `MAX_CONFIG_SEATS` (100) seats per config (`count(*) DESC, seat_name COLLATE "C"`, rejecting
+  TOAST-compressed or `> 256`-byte `seat_name` in O(1)), and `TEAM_SEAT_TASKS` enforces an
+  unconditional board-wide round-robin budget (`MAX_BOARD_SEAT_TASK_SEATS = 256`,
+  `MAX_BOARD_SEAT_TASK_CELLS = 32,000`, 0 seats if tasks exceed 32,000) before joining
+  `trial_team_members` / `trial_actor_metric_projections` on PK. `TEAM_SEATS` bounds all 8
+  singular text identity columns (`role`, `planned_*`, `observed_*`) to uncompressed `<= 256` B
+  in O(1) before grouping/drift checks, preserves canonical `seat_drifted` equivalence (CLI
+  aliases from `PINNED_HARNESS_PROVIDER_SUPPORT`, provider-qualified vs unqualified models,
+  `LEVEL_SEPARATOR` reasoning subsets, plus O(1) non-detoasting drift when either or both
+  non-empty sides exceed 256 B), emits singular identity and bounded `labels` (`<= 1,024` B
+  uncompressed) only when every non-null pooled trial value is within bounds and agrees, tracks
+  `has_planned_*` so conflicting pooled plans never fall back to `observed_*`, reads strict
+  `trial_actor_metric_projections.cost_usd` only, computes unclamped `cost_coverage` using
+  `known_cost_trials` and all-scored `unmeasured_call_trials` (`am.total_calls IS NULL`), and
+  reads O(1) registry-derived scalar `commands_total`, `skills_used`, and `mcp_servers_used`
+  counts from `am.document->'metrics'`. Their names and digests are hashed into
+  `first_view.team_later` (omitted when none exist), leaving `first_view.later` and
+  `VIEW_PARTS` unchanged. Single-agent, single-step boards run zero team SQL queries and emit
+  none of these parts (`team_analytics` in `BOARD_SECTIONS` rebuilds existing built boards
+  once). REST `_alias_edits` aliases hidden task keys inside `["team_seat_tasks"]` and redacts
+  `"multi_step"` from `workflow_modes` whenever hidden tasks are present, `analyze_team`
+  sanitizes seat names, identity fields, and labels via shared
+  `leaderboard_workflows.safe_team_text` / `safe_team_labels` (dropping unsafe seat names,
+  private paths, and secret markers), and no part holds `startup_error`, `trajectory_path`, or
+  `trace_digest`.
 
 Neither is part of the document. `document_parts` leaves the values parts out of every
 document read, and `assemble` and `assemble_text` drop both. `_stored_digests` does list the values

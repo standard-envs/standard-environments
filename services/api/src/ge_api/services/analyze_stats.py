@@ -5839,6 +5839,12 @@ def _alias_edits(
         # hold: on a board of RandomBench's 6,172 parts it is 1.07 MB of 34.7 MB, and
         # the whole splice, this parse included, took 18-26 ms against the old 422 ms.
         rest = _relabel(rest, names) if names else rest
+        if names and isinstance(rest.get("workflow_modes"), list):
+            modes = [m for m in rest["workflow_modes"] if m != "multi_step"]
+            if modes and modes != ["single"]:
+                rest["workflow_modes"] = modes
+            else:
+                rest.pop("workflow_modes", None)
         if stats is not None:
             _trim_hidden_sectors(rest, set(names.values()))
             rest.setdefault("stats", {}).update(stats)
