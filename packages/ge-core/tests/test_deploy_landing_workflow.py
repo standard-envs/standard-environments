@@ -89,8 +89,7 @@ def test_node_and_bun_come_from_the_repo_pins_not_the_runner_image() -> None:
     assert fetch["working-directory"] == "."
     assert (
         "python3 images/web/fetch_bun.py .bun-version "
-        'images/web/bun-releases.json "$RUNNER_TEMP/bun"'
-        in fetch["run"]
+        'images/web/bun-releases.json "$RUNNER_TEMP/bun"' in fetch["run"]
     )
     assert 'echo "$RUNNER_TEMP/bun/bin" >> "$GITHUB_PATH"' in fetch["run"]
     assert not any("corepack" in step.get("run", "") for step in steps)
