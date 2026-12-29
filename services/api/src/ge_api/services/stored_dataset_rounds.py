@@ -48,6 +48,7 @@ from ge_api.services.dataset_leaderboard import (
     round_shares,
 )
 from ge_api.services.effective_effort import observed_efforts
+from ge_api.services.leaderboard_workflows import TaskWorkflowFlag
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import public_task_clause, trial_readable_to
 from ge_core.process_logging import info_line
@@ -695,6 +696,18 @@ async def with_names(
     ]
 
 
+def _workflow_flags(flags: Mapping[str, Any]) -> list[TaskWorkflowFlag]:
+    """Build descriptor flags from the scalar SQL summary without losing tags."""
+    multi = bool(flags.get("multi"))
+    tag: tuple[str, ...] = ("multi-step",) if multi else ()
+    out: list[TaskWorkflowFlag] = []
+    if flags.get("team"):
+        out.append(TaskWorkflowFlag(("team-harness", *tag), multi))
+    if flags.get("single") or (multi and not flags.get("team")):
+        out.append(TaskWorkflowFlag(tag, multi))
+    return out
+
+
 def _unpack_stored_row(row: Mapping[Any, Any], *, prefix: str = "") -> dict[str, Any]:
     """Unpack one stored round's columns and JSON payload from a query mapping."""
     return {
@@ -1253,16 +1266,9 @@ async def stored_dataset_leaderboard(
             stored_at=snapshot_stored_at,
         )
 
-    from ge_api.services.leaderboard_workflows import TaskWorkflowFlag
+    from ge_api.services.leaderboard_workflows import workflow_descriptor
 
-    flags = first.get("workflow_flags") or {}
-    workflow_flags = []
-    if flags.get("team"):
-        workflow_flags.append(TaskWorkflowFlag(("team-harness",), False))
-    if flags.get("single"):
-        workflow_flags.append(TaskWorkflowFlag((), False))
-    if flags.get("multi"):
-        workflow_flags.append(TaskWorkflowFlag(("multi-step",), True))
+    workflow_flags = _workflow_flags(first.get("workflow_flags") or {})
     ranked_rows = [row for row in fetched if row["config_digest"] is not None]
     has_progress = first["progress_config_digest"] is not None
     resolved_offset = (
@@ -1305,8 +1311,6 @@ async def stored_dataset_leaderboard(
         if has_progress
         else None
     )
-    from ge_api.services.leaderboard_workflows import workflow_descriptor
-
     workflows = workflow_descriptor(workflow_flags, first.get("workflow_rows") or ())
     return DatasetLeaderboard(
         rows,

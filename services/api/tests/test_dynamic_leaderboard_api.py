@@ -488,6 +488,9 @@ async def test_automatic_group_is_persisted_and_reused_by_the_rebuild(
             self.added: list[Any] = []
             self.flushes = 0
 
+        async def execute(self, _statement: Any) -> None:
+            return None
+
         async def scalars(self, _statement: Any) -> list[Any]:
             return list(self.rows)
 
@@ -525,3 +528,76 @@ def test_live_initial_metadata_labels_team_from_config_seats() -> None:
     assert kind == "team"
     assert team is not None and team.label == "Opus/orchestrator"
     assert steps is None
+
+
+def test_workflow_flags_keep_team_and_multi_step_tags() -> None:
+    """A team multi-step task must not be reported as single as well."""
+    from ge_api.services.stored_dataset_rounds import _workflow_flags
+
+    team_multi = workflow_descriptor(
+        _workflow_flags({"team": True, "single": False, "multi": True})
+    )
+    assert team_multi.modes == ["team", "multi_step"]
+    assert workflow_descriptor(
+        _workflow_flags({"team": False, "single": True, "multi": True})
+    ).modes == ["single", "multi_step"]
+    assert workflow_descriptor(
+        _workflow_flags({"team": True, "single": False, "multi": False})
+    ).modes == ["team"]
+
+
+def test_read_dataset_groups_replaces_a_stale_persisted_automatic_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored automatic row is never served after its members change."""
+    import asyncio
+
+    dataset_id = uuid4()
+    old_task: Any = SimpleNamespace(
+        task_id=uuid4(),
+        version=1,
+        org="org",
+        name="old",
+        tags=["team-harness"],
+        runtime_has_explicit_steps=False,
+    )
+    new_task: Any = SimpleNamespace(
+        task_id=uuid4(),
+        version=1,
+        org="org",
+        name="new",
+        tags=["team-harness"],
+        runtime_has_explicit_steps=False,
+    )
+    stale = dataset_groups.automatic_group_row(dataset_id, [old_task])
+    assert stale is not None
+
+    async def rows(*_args: object, **_kwargs: object) -> list[Any]:
+        return [stale]
+
+    async def members(*_args: object, **_kwargs: object) -> list[Any]:
+        return [new_task]
+
+    async def choices(
+        *_args: object, **_kwargs: object
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        return {}, {}
+
+    monkeypatch.setattr(dataset_groups, "_rows", rows)
+    monkeypatch.setattr(dataset_groups, "_members", members)
+    monkeypatch.setattr(dataset_groups, "observed_harness_choices", choices)
+
+    class _Session:
+        async def execute(self, *_args: object, **_kwargs: object) -> Any:
+            return []
+
+    read = asyncio.run(
+        dataset_groups.read_dataset_groups(
+            cast(Any, _Session()),
+            dataset_id,
+            Principal(user_id="u", role=Role.CONTRIBUTOR),
+        )
+    )
+    assert len(read.groups) == 1
+    assert read.groups[0].task_ids == [new_task.task_id]
+    assert read.groups[0].editable is False

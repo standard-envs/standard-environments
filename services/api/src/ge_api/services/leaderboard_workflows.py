@@ -88,9 +88,7 @@ def _flag_of(value: Any) -> TaskWorkflowFlag:
 def _row_mapping(row: Any) -> Mapping[str, Any]:
     if isinstance(row, Mapping):
         return row
-    if hasattr(row, "model_dump"):
-        return row.model_dump(mode="json")
-    return {}
+    return row.model_dump(mode="json") if hasattr(row, "model_dump") else {}
 
 
 def workflow_descriptor(
@@ -252,19 +250,16 @@ def _seat_from_member(member: Mapping[str, Any]) -> LeaderboardTeamSeatRead:
     planned_reasoning = _safe_text(member.get("planned_reasoning"), max_len=128)
     observed_reasoning = _safe_text(member.get("observed_reasoning"), max_len=128)
     cli = observed_cli or planned_cli
-    reasoning = planned_reasoning
     effective = observed_reasoning or planned_reasoning
     if effective is None and cli and cli != "script":
         effective = DEFAULT_EFFORT_LABEL
-    if reasoning == effective:
-        reasoning = None
     return LeaderboardTeamSeatRead(
         name=_safe_text(member.get("seat_name"), max_len=128) or "",
         role=_safe_text(member.get("role"), max_len=128),
         labels=_safe_labels(member.get("labels")),
         cli=cli,
         model=observed_model or planned_model,
-        reasoning=reasoning,
+        reasoning=planned_reasoning if planned_reasoning != effective else None,
         effective_reasoning=effective,
         harness_version=_safe_text(member.get("observed_version"), max_len=64),
         drifted=seat_drifted(
@@ -297,8 +292,6 @@ def _seats_from_config(config: Mapping[str, Any]) -> list[LeaderboardTeamSeatRea
         effective = reasoning
         if effective is None and cli and cli != "script":
             effective = DEFAULT_EFFORT_LABEL
-        if reasoning == effective:
-            reasoning = None
         built.append(
             LeaderboardTeamSeatRead(
                 name=safe_name,
@@ -306,7 +299,7 @@ def _seats_from_config(config: Mapping[str, Any]) -> list[LeaderboardTeamSeatRea
                 labels=_safe_labels(entry.get("labels")),
                 cli=cli,
                 model=model,
-                reasoning=reasoning,
+                reasoning=reasoning if reasoning != effective else None,
                 effective_reasoning=effective,
                 harness_version=_safe_text(entry.get("harness_version"), max_len=64),
                 drifted=False,

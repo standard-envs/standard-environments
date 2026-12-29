@@ -182,6 +182,7 @@ async def _rows(
         sa.select(LeaderboardGroup)
         .where(
             LeaderboardGroup.dataset_id == dataset_id,
+            LeaderboardGroup.system_key.is_distinct_from(AUTOMATIC_GROUP_KEY),
             sa.or_(
                 LeaderboardGroup.kind == "public",
                 LeaderboardGroup.created_by == principal.user_id,
@@ -196,6 +197,11 @@ async def _rows(
     if for_update:
         statement = statement.with_for_update()
     return list(await session.scalars(statement))
+
+
+def _saved_rows(rows: Sequence[LeaderboardGroup]) -> list[LeaderboardGroup]:
+    """The rows a viewer reads, without the rebuild-persisted automatic default."""
+    return [row for row in rows if row.system_key != AUTOMATIC_GROUP_KEY]
 
 
 def _read(
@@ -256,10 +262,10 @@ async def read_dataset_groups(
     harness_versions, harness_models = await observed_harness_choices(
         session, group_evidence(creator_scope(dataset_id, principal.user_id))
     )
-    rows = await _rows(session, dataset_id, principal)
-    automatic = None
-    if not any(row.kind == "public" for row in rows):
-        automatic = automatic_group_row(dataset_id, members)
+    rows = _saved_rows(await _rows(session, dataset_id, principal))
+    automatic = automatic_group_row(dataset_id, members)
+    if any(row.kind == "public" for row in rows):
+        automatic = None
     if automatic is not None:
         rows = [automatic, *rows]
     groups = [_read(row, principal, members) for row in rows]
@@ -634,12 +640,13 @@ async def readable_group(
 ) -> LeaderboardGroup | None:
     """One group this viewer reads: a public group, the viewer's own custom group, or
     the automatic default group when the dataset has no saved public group."""
-    rows = await _rows(session, dataset_id, principal, group_id=group_id)
+    rows = _saved_rows(await _rows(session, dataset_id, principal, group_id=group_id))
     if rows:
         return rows[0]
     if group_id != automatic_group_id(dataset_id):
         return None
-    if any(row.kind == "public" for row in await _rows(session, dataset_id, principal)):
+    saved = _saved_rows(await _rows(session, dataset_id, principal))
+    if any(row.kind == "public" for row in saved):
         return None
     members = await _members(session, dataset_id, principal)
     automatic = automatic_group_row(dataset_id, members)

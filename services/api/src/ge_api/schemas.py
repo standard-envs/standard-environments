@@ -4894,11 +4894,8 @@ class DatasetLeaderboardJudgeConfigurationRead(BaseModel):
     model_quantization: str | None = None
 
 
-def _omit_none(value: Any) -> bool:
-    return value is None
-
-
 def _omit_empty(value: Any) -> bool:
+    """Whether a JSON dump leaves an empty optional field out."""
     return not value
 
 
@@ -4929,8 +4926,8 @@ class LeaderboardTeamSeatRead(BaseModel):
     cli: str | None = Field(default=None, exclude_if=lambda value: value is None)
     model: str | None = Field(default=None, exclude_if=lambda value: value is None)
     reasoning: str | None = Field(default=None, exclude_if=lambda value: value is None)
-    effective_reasoning: str | None = Field(default=None, exclude_if=_omit_none)
-    harness_version: str | None = Field(default=None, exclude_if=_omit_none)
+    effective_reasoning: str | None = Field(default=None, exclude_if=_omit_empty)
+    harness_version: str | None = Field(default=None, exclude_if=_omit_empty)
     drifted: bool = Field(default=False, exclude_if=_omit_empty)
 
 
@@ -4941,7 +4938,7 @@ class LeaderboardTeamRead(BaseModel):
 
     label: str = ""
     launcher: Literal["team", "package"] | None = Field(
-        default=None, exclude_if=_omit_none
+        default=None, exclude_if=_omit_empty
     )
     seats: list[LeaderboardTeamSeatRead] = Field(default_factory=list)
 
@@ -4952,8 +4949,8 @@ CompetitorKind = Literal["single", "team", "unresolved"]
 class LeaderboardCompetitorMeta(BaseModel):
     """Public competitor kind, team roster and step scores a leaderboard row carries."""
 
-    competitor_kind: CompetitorKind | None = Field(default=None, exclude_if=_omit_none)
-    team: LeaderboardTeamRead | None = Field(default=None, exclude_if=_omit_none)
+    competitor_kind: CompetitorKind | None = Field(default=None, exclude_if=_omit_empty)
+    team: LeaderboardTeamRead | None = Field(default=None, exclude_if=_omit_empty)
     step_scores: dict[str, float | None] | None = Field(
         default=None, exclude_if=_omit_empty
     )

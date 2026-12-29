@@ -2137,9 +2137,16 @@ async def _judge_pairing(
 async def _dataset_groups(
     session: AsyncSession, dataset_id: UUID
 ) -> list[LeaderboardGroup]:
-    """Every group saved on a public dataset, public and custom, in group id order;
-    plus the automatic default group when no public group is saved on a team or
-    multi-step dataset."""
+    """Every saved group on a public dataset plus the automatic default group when no
+    public group is saved on a team or multi-step dataset."""
+    from ge_api.services.dataset_groups import (
+        AUTOMATIC_GROUP_KEY,
+        _members,
+        automatic_group_row,
+        lock_dataset_groups,
+    )
+
+    await lock_dataset_groups(session, dataset_id)
     rows = list(
         await session.scalars(
             sa.select(LeaderboardGroup)
@@ -2147,25 +2154,16 @@ async def _dataset_groups(
             .order_by(LeaderboardGroup.group_id)
         )
     )
-    from ge_api.services.dataset_groups import (
-        AUTOMATIC_GROUP_KEY,
-        _members,
-        automatic_group_row,
-    )
-
-    saved_public = [
-        row
-        for row in rows
-        if row.kind == "public" and row.system_key != AUTOMATIC_GROUP_KEY
-    ]
     existing = next(
         (row for row in rows if row.system_key == AUTOMATIC_GROUP_KEY), None
     )
-    automatic = (
-        None
-        if saved_public
-        else automatic_group_row(dataset_id, await _members(session, dataset_id, None))
-    )
+    automatic = None
+    if not any(
+        row.kind == "public" and row.system_key != AUTOMATIC_GROUP_KEY for row in rows
+    ):
+        automatic = automatic_group_row(
+            dataset_id, await _members(session, dataset_id, None)
+        )
     if automatic is None:
         if existing is not None:
             await session.delete(existing)
@@ -2173,11 +2171,12 @@ async def _dataset_groups(
         return rows
     if existing is None:
         session.add(automatic)
-        await session.flush()
         rows.insert(0, automatic)
     elif existing.definition != automatic.definition:
         existing.definition = automatic.definition
-        await session.flush()
+    else:
+        return rows
+    await session.flush()
     return rows
 
 
