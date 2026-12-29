@@ -28,6 +28,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import BenchmarkLeaderboardPage, LeaderboardComparisonGroup
 from ge_api.services import custom_benchmark_leaderboard as lb
+from ge_api.services.leaderboard_facets import FacetFilter
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.services.leaderboard_scoring import (
     BenchmarkRevisionNotFound,
@@ -1243,6 +1244,8 @@ async def _workflow_page(
     entry: Any,
     seats: list[dict[str, Any]],
     rewards: list[tuple[Any, ...]] | None = None,
+    *,
+    filters: FacetFilter | None = None,
 ) -> BenchmarkLeaderboardPage:
     """Score one comparison from the given attempt, root and grade facts."""
     held = board()
@@ -1263,7 +1266,14 @@ async def _workflow_page(
         },
     )
     return await lb.benchmark_leaderboard(
-        session, held, OWNER, revision=None, limit=1, offset=0, include_usage=False
+        session,
+        held,
+        OWNER,
+        revision=None,
+        limit=1,
+        offset=0,
+        include_usage=False,
+        filters=filters,
     )
 
 
@@ -1379,6 +1389,40 @@ async def test_enrichment_requires_counted_step_provenance(
     assert page.items[0].step_scores == {"verify": 0.25}
     assert page.workflows and page.workflows.steps == ["verify"]
     assert page.workflows.modes == ["single", "multi_step"]
+
+
+@pytest.mark.parametrize(("minimum", "total"), [(0.25, 1), (0.5, 0)])
+async def test_step_filter_uses_the_counted_grade_before_paging(
+    seams: SimpleNamespace, minimum: float, total: int
+) -> None:
+    """Filter by the replacement grade's verifier score, keeping the board's steps."""
+    versions = [task("one", runtime_has_explicit_steps=True)]
+    entry = scored("m", str(uuid4()), versions, 1)
+    [sample] = entry.samples
+    sample["trial_id"] = uuid4()
+    rewards = [
+        (
+            trial,
+            [
+                {
+                    "step_name": "verify",
+                    "verifier_result": {"rewards": {"reward": score}},
+                }
+            ],
+            {"verify/reward": score},
+        )
+        for trial, score in [(sample["root_trial_id"], 1.0), (sample["trial_id"], 0.25)]
+    ]
+    page = await _workflow_page(
+        seams,
+        versions,
+        entry,
+        [],
+        rewards,
+        filters=FacetFilter(step="verify", min_score=minimum),
+    )
+    assert page.total == len(page.items) == total
+    assert page.workflows and page.workflows.steps == ["verify"]
 
 
 async def test_enrichment_matches_stored_and_live_model_groups(

@@ -331,11 +331,13 @@ def test_model_page_counts_matching_unranked_rows(
     monkeypatch.setattr(models, "scores_state", AsyncMock(return_value=(False, False)))
     monkeypatch.setattr(models, "reads_stored_setup", AsyncMock(return_value=True))
     monkeypatch.setattr(leaderboard_sort, "populate_usage", AsyncMock())
-    monkeypatch.setattr(
-        models,
-        "_model_rows",
-        Mock(return_value=[LeaderboardModelRow.model_validate(r) for r in rows]),
-    )
+    model_rows = [LeaderboardModelRow.model_validate(r) for r in rows]
+    monkeypatch.setattr(models, "_model_rows", Mock(return_value=model_rows))
+    if source == "live":
+        roots = {e.trial_id: e.trial_id for row in model_rows for e in row.evidence}
+        monkeypatch.setattr(models, "sample_roots", Mock(return_value=roots))
+        result.mappings.return_value.all.return_value = []
+        result.all.return_value = []
     response = client.get(
         f"{owner}/model-groups",
         params={
@@ -454,5 +456,14 @@ async def test_legacy_round_filters_bind_the_inferred_matches(
     )
     filters = FacetFilter.model_validate({**predicates, "min_score": 0.5})
     await _read(session, OWNER, filters=filters)
-    params = session.executed_statements[-1].compile().params
+    # The legacy lookup unpacks pairs, while peer labels need a full round key.
+    legacy, page = session.executed_statements
+    assert list(legacy.selected_columns.keys()) == ["config_digest", "config"]
+    assert {
+        "peer_config_digest",
+        "peer_round_pool",
+        "peer_round_number",
+        "peer_config",
+    } <= set(page.selected_columns.keys())
+    params = page.compile().params
     assert [digests[expected]] in params.values()

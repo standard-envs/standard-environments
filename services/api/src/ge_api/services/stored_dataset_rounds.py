@@ -70,6 +70,7 @@ from ge_api.services.leaderboard_facets import (
 from ge_api.services.leaderboard_workflows import (
     WORKFLOW_ENRICHED,
     TaskWorkflowFlag,
+    batch_metadata,
     enriched_metadata,
     workflow_descriptor,
 )
@@ -869,7 +870,9 @@ async def _legacy_facet_matches(
     rebuilt = sa.exists().where(
         AnalyzeBoardPart.board_id == board_id, AnalyzeBoardPart.part == WORKFLOWS
     )
-    result = await session.execute(offered.where(~rebuilt).distinct())
+    columns = offered.selected_columns
+    configs_only = offered.with_only_columns(columns.config_digest, columns.config)
+    result = await session.execute(configs_only.where(~rebuilt).distinct())
     configs = dict(result.tuples().all())
     metadata = batch_metadata(configs.values())
     rows = [
@@ -892,8 +895,7 @@ def round_matches_facets(
     terms: list[sa.ColumnElement[bool]] = []
     if filters.min_score is not None or filters.max_score is not None:
         if filters.step:
-            # STA-1841-ENRICH owns counted step scores. Until a row has them, the
-            # selected step is unscored, even when the whole round has a score.
+            # A missing verifier step is unscored even when the round has a score.
             score = sa.cast(payload["step_scores"][filters.step].astext, sa.Float)
         bounds = []
         if filters.min_score is not None:
