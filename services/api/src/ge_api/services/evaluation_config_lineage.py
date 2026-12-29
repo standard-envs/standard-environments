@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -22,12 +22,20 @@ from ge_api.db.tables import (
     TrialTeamMember,
     UserCredential,
 )
-from ge_api.services.evaluation_config import TeamClasses
+from ge_api.services.evaluation_config import (
+    RETAINED_REASONING_EFFORTS_KEY,
+    TeamClasses,
+)
 from ge_cli_core.models.model_shapes import self_hosted_canonical_model
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.gcp_batch.manifest import InstalledTeamOperator
 from ge_core.harbor.compaction import compaction_values
 from ge_core.harbor.provider_support import seat_harnesses
-from ge_core.harbor.team_evidence import LEVEL_SEPARATOR
+from ge_core.harbor.team_evidence import (
+    LEVEL_SEPARATOR,
+    is_team_trial_payload,
+    parse_team_evidence,
+)
 from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.models.load_settings import LOAD_SETTINGS, published_load_settings
 from ge_core.models.sampling import SAMPLING_FIELDS
@@ -362,3 +370,55 @@ MEMBER_FACTS = (
     TrialTeamMember.observed_reasoning,
     TrialTeamMember.observed_version,
 )
+
+
+@dataclass(slots=True)
+class RunTeam:
+    """The run's seats and the levels it logged, even before it stored seats."""
+
+    members: list[Mapping[str, Any]] = field(default_factory=list)
+    logged: tuple[str, ...] = ()
+    is_team: bool = False
+
+
+async def load_run_teams(
+    session: AsyncSession, owners: sa.Select[Any]
+) -> dict[UUID, RunTeam]:
+    """Read stored members or the custom seats retained on the run."""
+    targets = owners.subquery()
+    rows = await session.execute(
+        sa.select(
+            targets.c.trial_id,
+            Trial.agent_name,
+            *MEMBER_FACTS,
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("logged"),
+            sa.case((TrialTeamMember.seat_name.is_(None), Trial.harbor_payload)).label(
+                "source_payload"
+            ),
+        )
+        .select_from(targets)
+        .join(Trial, Trial.trial_id == targets.c.run_id)
+        .outerjoin(TrialTeamMember, TrialTeamMember.trial_id == Trial.trial_id)
+    )
+    teams: dict[UUID, RunTeam] = {}
+    for row in rows.all():
+        facts = dict(row._mapping)
+        team = teams.setdefault(
+            row.trial_id, RunTeam(logged=tuple(facts["logged"] or ()))
+        )
+        if facts["seat_name"] is not None:
+            team.is_team = True
+            team.members.append(facts)
+            continue
+        payload = facts["source_payload"]
+        team.is_team = is_team_trial_payload(payload, agent_name=facts["agent_name"])
+        if not team.is_team or facts["agent_name"] == TEAM_HARNESS:
+            continue
+        info = payload.get("agent_info")
+        if isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS:
+            continue
+        team.members = [
+            {column.key: getattr(member, column.key) for column in MEMBER_FACTS}
+            for member in parse_team_evidence(None, payload).members
+        ]
+    return teams

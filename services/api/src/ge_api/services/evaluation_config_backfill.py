@@ -16,7 +16,6 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobSubmission,
     Trial,
-    TrialTeamMember,
 )
 from ge_api.services.evaluation_config import (
     API_PROXY_PROVIDER,
@@ -33,11 +32,11 @@ from ge_api.services.evaluation_config import (
 from ge_api.services.evaluation_config_lineage import (
     EVALUATION_CREDENTIALS,
     FROZEN_COMPACTION,
-    MEMBER_FACTS,
     FrozenCompaction,
     ModelParameters,
     frozen_settings,
     load_job_team_seat_rows,
+    load_run_teams,
     member_seat_config_map,
     scoring_seats,
     self_hosted_route_facts,
@@ -76,24 +75,16 @@ async def _run_seats(
     session: AsyncSession, trials: list[Trial]
 ) -> dict[UUID, list[Mapping[str, Any]]]:
     """Read the page's seat facts from the run even when a grade lacks team metadata."""
-    grouped: dict[UUID, list[Mapping[str, Any]]] = {}
-    if trials:
-        rows = await session.execute(
-            sa.select(*MEMBER_FACTS)
-            .add_columns(Trial.trial_id)
-            .join_from(
-                Trial,
-                TrialTeamMember,
-                TrialTeamMember.trial_id
-                == sa.func.coalesce(
-                    source_trial_id(Trial.job_id, root=True), Trial.trial_id
-                ),
-            )
-            .where(Trial.trial_id.in_([t.trial_id for t in trials]))
-        )
-        for row in rows.all():
-            grouped.setdefault(row.trial_id, []).append(dict(row._mapping))
-    return grouped
+    if not trials:
+        return {}
+    owners = sa.select(
+        Trial.trial_id,
+        sa.func.coalesce(
+            source_trial_id(Trial.job_id, root=True), Trial.trial_id
+        ).label("run_id"),
+    ).where(Trial.trial_id.in_([t.trial_id for t in trials]))
+    runs = await load_run_teams(session, owners)
+    return {trial_id: run.members for trial_id, run in runs.items() if run.is_team}
 
 
 async def backfill_evaluation_configs(
@@ -434,7 +425,8 @@ async def backfill_evaluation_configs(
                     team_seats_by_job.get(agent_job_id, {}),
                     member_seat_config_map(members.get(trial.trial_id, [])),
                     operator,
-                ),
+                )
+                or ({} if trial.trial_id in members else None),
                 team_operator=operator,
             )
         except (TypeError, ValueError, OverflowError):

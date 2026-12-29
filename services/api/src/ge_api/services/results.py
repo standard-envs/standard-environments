@@ -108,6 +108,7 @@ from ge_api.services.evaluation_config_lineage import (
     FrozenCompaction,
     ModelParameters,
     load_job_team_seat_rows,
+    load_run_teams,
     member_seat_config_map,
     route_frozen_compaction,
     route_model_parameters,
@@ -2065,6 +2066,21 @@ async def ingest_job_result(
         n_rewards += rewards
         n_costs += int(costed)
 
+    team_run = (
+        ingestion_context.team_run
+        or _any_team_trial(trial_candidates)
+        or runs_team(locked_job.harbor_job_config)
+    )
+    if (
+        team_run
+        and gateway_usage is not None
+        and (
+            locked_job.source_agent_job_id is not None
+            or locked_job.retry_of_trial_id is not None
+        )
+    ):
+        # Even without a copied agent record, a regrade's key metered its judge.
+        gateway_usage = None
     await project_retained_job_metrics(
         session,
         job_id,
@@ -2081,8 +2097,7 @@ async def ingest_job_result(
         gateway_usage=gateway_usage,
         harbor_replay_costs=harbor_replay_costs,
         previous_partial_trial_cost=previous_partial_trial_cost,
-        team_run=_any_team_trial(trial_candidates)
-        or runs_team(locked_job.harbor_job_config),
+        team_run=team_run,
     )
     await session.flush()
     # Store the per-provider calls direct-lane trials counted, beside gateway rows.
@@ -2134,6 +2149,7 @@ class _TrialIngestionContext:
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
     #: Digests that gained an observed level; their pages are woken after the trials.
     labelled: set[str] = field(default_factory=set)
+    team_run: bool = False
 
 
 async def _route_default_efforts(
@@ -2797,6 +2813,22 @@ async def ingest_trial_result(
             )
         )
 
+    run_members: list[Mapping[str, Any]] = []
+    logged = evidence.reasoning_efforts
+    authoritative = team_sidecars_allowed and evidence.team_evidence_authoritative
+    if grading_only and lineage is not None:
+        owners = sa.select(
+            sa.literal(trial_id).label("trial_id"),
+            source_trial_id(sa.literal(job_id), root=True).label("run_id"),
+        )
+        run = (await load_run_teams(session, owners)).get(trial_id)
+        if evidence.agent_record is None:
+            logged = ()
+        if run is not None:
+            run_members = run.members
+            is_team = is_team or run.is_team
+            logged = (*logged, *run.logged)
+
     usage_record = (
         dict(evidence.agent_record)
         if evidence.agent_record is not None
@@ -2825,7 +2857,6 @@ async def ingest_trial_result(
         and math.isclose(cost, estimate, rel_tol=1e-12, abs_tol=1e-12)
     ):
         cost, cost_source = None, None
-    hub_usage = evidence.team_usage if is_team and team_sidecars_allowed else None
     trial_gateway = _per_trial_gateway_usage(
         _agent_gateway_usage(
             _gateway_usage, evidence.agent_record, grading_only=grading_only
@@ -2835,37 +2866,6 @@ async def ingest_trial_result(
     n_input, n_output, cost, cost_source = _merge_gateway_usage(
         n_input, n_output, cost, cost_source, trial_gateway
     )
-    hub = hub_usage or TeamUsageSummary()
-    if is_team and hub_usage is None:
-        # `result.json` names a seat that left no trace, even with the files withheld.
-        seats = evidence.team_usage
-        if evidence.retained_metrics is None:
-            seats = parse_team_evidence(None, usage_record).usage
-        hub = replace(hub, untraced_seats=seats.untraced_seats if seats else 0)
-    team_known: float | None = None
-    coverage: dict[str, Any] = {}
-    if is_team:
-        # Harbor adds up only the seats that report it a cost, and the hub skips calls
-        # it has no price for, so a total needs every trace or every call priced.
-        traces = atif_number(evidence.atif_final_metrics or {}, "total_cost_usd")
-        traced = atif_number(evidence.retained_metrics or {}, "known_cost_usd")
-        *_, metered, _ = _merge_gateway_usage(None, None, None, None, trial_gateway)
-        team_known, cost_source, whole = settled_cost(
-            (traces, CostMeasurementSource.ATIF_FINAL_METRICS, not hub.untraced_seats),
-            (hub.cost_usd, CostMeasurementSource.HARBOR_CONTEXT, hub.covers_trial),
-            (metered, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT, True),
-            (cost, None, False),
-            (traced, None, False),
-        )
-        if not whole and cost_source == CostMeasurementSource.HARBOR_CONTEXT:
-            coverage = _hub_coverage(hub)
-        cost, cost_source = (team_known, cost_source) if whole else (None, None)
-    self_hosted = _gateway_meters_agent_cost(
-        _canonical_model_provider, evidence.agent_record, grading_only=grading_only
-    )
-    if self_hosted:
-        team_known = None
-        cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     harbor_payload = dict(scrubbed_trial)
     harbor_payload.pop("lineup_digest", None)
     harbor_payload.update(evidence_projection)
@@ -3271,31 +3271,11 @@ async def ingest_trial_result(
         source_agent_source,
     )
     team_seat_rows: tuple[JobTeamSeat, ...] = ()
-    run_members: list[Mapping[str, Any]] = []
-    logged = evidence.reasoning_efforts
-    authoritative = team_sidecars_allowed and evidence.team_evidence_authoritative
-    if grading_only and lineage is not None:
-        source_rows = await session.execute(
-            sa.select(*MEMBER_FACTS)
-            .add_columns(
-                Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("logged")
-            )
-            .outerjoin_from(
-                Trial, TrialTeamMember, TrialTeamMember.trial_id == Trial.trial_id
-            )
-            .where(Trial.trial_id == source_trial_id(sa.literal(job_id), root=True))
-        )
-        source_facts = [dict(row._mapping) for row in source_rows.all()]
-        run_members = [row for row in source_facts if row["seat_name"] is not None]
-        is_team = (
-            is_team or bool(run_members) or _is_team_payload(lineage.source_payload)
-        )
-        if evidence.agent_record is None:
-            logged = ()
-        if source_facts:
-            logged = (*logged, *(source_facts[0]["logged"] or ()))
-    elif (
-        previous_trial is not None and previous_trial.has_members and not authoritative
+    if (
+        not grading_only
+        and previous_trial is not None
+        and previous_trial.has_members
+        and not authoritative
     ):
         previous = await session.execute(
             sa.select(*MEMBER_FACTS)
@@ -3309,6 +3289,38 @@ async def ingest_trial_result(
             is_team = True
             run_members = [dict(row._mapping) for row in prior_members]
             logged = (*logged, *(previous_trial.logged or ()))
+    hub_usage = evidence.team_usage if is_team and team_sidecars_allowed else None
+    hub = hub_usage or TeamUsageSummary()
+    if is_team and hub_usage is None:
+        # `result.json` names a seat that left no trace, even with the files withheld.
+        seats = evidence.team_usage
+        if evidence.retained_metrics is None:
+            seats = parse_team_evidence(None, usage_record).usage
+        hub = replace(hub, untraced_seats=seats.untraced_seats if seats else 0)
+    team_known: float | None = None
+    coverage: dict[str, Any] = {}
+    if is_team:
+        # Harbor adds up only the seats that report it a cost, and the hub skips calls
+        # it has no price for, so a total needs every trace or every call priced.
+        traces = atif_number(evidence.atif_final_metrics or {}, "total_cost_usd")
+        traced = atif_number(evidence.retained_metrics or {}, "known_cost_usd")
+        *_, metered, _ = _merge_gateway_usage(None, None, None, None, trial_gateway)
+        team_known, cost_source, whole = settled_cost(
+            (traces, CostMeasurementSource.ATIF_FINAL_METRICS, not hub.untraced_seats),
+            (hub.cost_usd, CostMeasurementSource.HARBOR_CONTEXT, hub.covers_trial),
+            (metered, CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT, True),
+            (cost, None, False),
+            (traced, None, False),
+        )
+        if not whole and cost_source == CostMeasurementSource.HARBOR_CONTEXT:
+            coverage = _hub_coverage(hub)
+        cost, cost_source = (team_known, cost_source) if whole else (None, None)
+    self_hosted = _gateway_meters_agent_cost(
+        _canonical_model_provider, evidence.agent_record, grading_only=grading_only
+    )
+    if self_hosted:
+        team_known = None
+        cost, cost_source = _gateway_metered_cost(_gateway_usage, _trials_in_job)
     if is_team:
         if _job_team_seats is not _JOB_TEAM_SEATS_UNSET:
             team_seat_rows = cast(tuple[JobTeamSeat, ...], _job_team_seats)
@@ -3855,6 +3867,7 @@ async def ingest_trial_result(
             ),
         )
 
+    context.team_run |= is_team
     return n_rewards, costed
 
 

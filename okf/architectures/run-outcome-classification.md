@@ -3146,10 +3146,10 @@ totals whenever `result.json` satisfies `is_team_trial_payload` (`team-harness` 
 `agent_result.metadata.team.seats` on the trial or a step via `has_explicit_team_metadata`), and
 `harbor_inventory_matches` counts the declared traced seats of each step that started an agent (or
 `1` where a step declares none). In `results.py`, `_is_team_payload` delegates to
-`is_team_trial_payload` and `ingest_trial_result` uses `_is_team_payload(scrubbed_trial) or
-_is_team_payload(evidence.agent_record)` for team usage, cost settlement, and `TrialTeamMember`
-persistence (still honoring `team_sidecars_allowed` and preserving original `agent_name`,
-`agent_version`, and rewards). The same team check selects the roster at ingest and on history import.
+`is_team_trial_payload`. Ingest checks the trial and agent records for a team. A regrade also
+checks the original run. A replay without authoritative seat evidence can reuse stored members.
+These checks govern team usage, cost and member writes. History import reads a matched version's
+roster for a team attempt without a parent.
 The repeated-name rule in `storable_criterion_rows` still requires `team-harness`.
 
 `trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
@@ -3185,6 +3185,9 @@ or the program itself. Trial detail derives `drifted` with `seat_drifted`. It co
 and models and accepts a model reported without its provider. When a plan names effort levels, an
 observed level outside that set counts as drift. A regrade looks for members on the retry parent's
 projected root, falling back to the parent itself or, without a parent, the source agent job's trial.
+Without member rows, ingest and configuration repair read explicit custom seats from the run's
+retained result. A bare `team-harness` result cannot supply a plan. Ingest checks the run's team
+evidence before deciding whether a regrade or replay has a complete cost.
 
 A team run as one ordinary task ([ADR-0095](../adrs/adr-0095-a-hosted-team-runs-as-one-ordinary-task.md))
 names `team_harness.harbor:PlainTeam` as its agent, in the task's own environment, on GCP Batch and
@@ -3336,8 +3339,9 @@ regrade of a team trial follows the same rule on every lane.
 a team trial has a cost only when the hub's count covers the trial, and a known amount otherwise.
 
 `_project_team_run` settles a run's cost, for a job whose config names the team harness (`runs_team`, which leaves out a launch from a package's own `start.sh`) or
-whose ingest read a team trial. It compares the gateway's reading (left out when a grader's copy or no
-trial was read), the job's previous cost, its stored trials' costs and Harbor's sum. The gateway's
+whose ingest read a team trial. A trial identified as a team from stored seats or the original run
+counts here too. It compares the gateway's reading (left out for a regrade, a grader's copy or no
+readable trials), the job's previous cost, its stored trials' costs and Harbor's sum. The gateway's
 reading, a previous gateway cost with no partial marker, and the trials' sum when every trial was read
 and has a total can be the whole cost. Otherwise the job keeps the amount under
 `_ge_partial_trial_cost`: pages read it as partial, and the retry limit

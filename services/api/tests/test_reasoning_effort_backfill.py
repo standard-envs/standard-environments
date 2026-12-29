@@ -105,6 +105,21 @@ def test_each_step_of_a_trial_keeps_the_level_of_its_own_log(tmp_path: Path) -> 
     assert backfill.logged_levels(trial, "claude-code") == {"high", "low"}
 
 
+@pytest.fixture
+def seat_effort_choices(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Load the agents with observed levels without importing unrelated adapters."""
+    from ge_api.services.evaluation_config import accepted_reasoning_efforts
+
+    def levels(harness: str) -> set[str]:
+        """Use the real choices for Pi and Codex."""
+        return (
+            accepted_reasoning_efforts(harness) if harness in {"pi", "codex"} else set()
+        )
+
+    monkeypatch.setattr(backfill, "accepted_reasoning_efforts", levels)
+
+
+@pytest.mark.usefixtures("seat_effort_choices")
 def test_seat_selection_skips_unsupported_levels_and_keeps_cli_choices() -> None:
     """An observed CLI takes precedence over the plan when judging an effort."""
     from selected_reads_support import selected_rows
@@ -200,6 +215,7 @@ async def test_a_regrade_reads_its_unbackfilled_sources_logs_before_its_route(
     assert stored == [["high"]]
 
 
+@pytest.mark.usefixtures("seat_effort_choices")
 @pytest.mark.parametrize("grade", [False, True])
 async def test_backfill_includes_observed_seats_beside_retained_logs(
     monkeypatch: pytest.MonkeyPatch,

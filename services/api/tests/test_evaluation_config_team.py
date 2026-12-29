@@ -190,7 +190,10 @@ async def test_team_observed_efforts_recorded_in_configuration_observed_efforts(
     assert set(trial["harbor_payload"]["_ge_reasoning_efforts"]) == written
 
 
-async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist() -> None:
+@pytest.mark.parametrize("retained_only", [True, False])
+async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist(
+    retained_only: bool,
+) -> None:
     """Rebuilding a custom team keeps its plan over the observation."""
     from types import SimpleNamespace
 
@@ -210,7 +213,10 @@ async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist() ->
         credential_source=CredentialSource.BYO_API_KEY,
         harbor_payload={**_team_payload(trial_id=trial_id), **_codex()},
     )
-    member = {
+    source_job = uuid4() if retained_only else None
+    if retained_only:
+        trial.harbor_payload = _codex()
+    member: dict[str, Any] = {
         "seat_name": "lead",
         "planned_cli": "pi",
         "planned_model": "deepseek-flash",
@@ -221,13 +227,28 @@ async def test_config_backfill_uses_the_run_members_when_no_job_seats_exist() ->
         "observed_version": None,
     }
 
+    if retained_only:
+        source = _team_payload(seats={"lead": {"cli": "pi", "model": "deepseek-flash"}})
+        member = {"seat_name": None, "source_payload": {**source, **_codex()}}
+
     async def read(statement: Any) -> Rows:
         """Serve the retained seat and the original job's execution settings."""
         sql = str(statement)
         if "trial_team_members" in sql:
-            return Rows([SimpleNamespace(trial_id=trial_id, _mapping=member)])
+            if retained_only and not statement.get_final_froms()[0].isouter:
+                return Rows([])
+            return Rows(
+                [
+                    SimpleNamespace(
+                        trial_id=trial_id,
+                        _mapping={**member, "logged": None, "agent_name": "codex"},
+                    )
+                ]
+            )
         if "harbor_job_config" in sql and "job_submissions.environment" in sql:
-            return Rows([(job_id, None, None, "gcpbatch", FINISHED, {})])
+            return Rows([(job_id, None, source_job, "gcpbatch", FINISHED, {})])
+        if source_job and "job_submissions.credential_source" in sql:
+            return Rows([(source_job, None, None, CredentialSource.BYO_API_KEY)])
         return Rows([])
 
     session = AsyncMock()
@@ -262,10 +283,10 @@ def test_observed_fallback_and_drift_detection() -> None:
     assert seat_drifted("codex", None, "high, low", "codex", None, "medium")
 
 
-@pytest.mark.parametrize("missing", [False, True])
+@pytest.mark.parametrize("missing", [None, "agent_result", "metadata"])
 async def test_a_metadata_replay_keeps_the_stored_observations(
     stored: _MockIngestSession,
-    missing: bool,
+    missing: str | None,
 ) -> None:
     """A thinner result keeps both the trial's key and its retained log levels."""
     first = await _ingest(
@@ -275,8 +296,10 @@ async def test_a_metadata_replay_keeps_the_stored_observations(
     )
     key = first["evaluation_config_digest"]
     replay = _team_payload(trial_id=first["trial_id"], seats={"lead": {"cli": "codex"}})
-    if missing:
-        replay.pop("agent_result")
+    if missing == "metadata":
+        replay["agent_result"].pop("metadata")
+    elif missing:
+        replay.pop(missing)
     await results.ingest_trial_result(
         cast(AsyncSession, stored),
         {**replay, **_codex()},
@@ -285,10 +308,12 @@ async def test_a_metadata_replay_keeps_the_stored_observations(
     )
     after = stored.trials[first["trial_id"]]
     assert after["evaluation_config_digest"] == key
+    assert after["cost_usd"] is None
     assert after["harbor_payload"]["_ge_reasoning_efforts"] == ["high", "medium"]
     assert stored.team_members[first["trial_id"]][0]["observed_model"] == "gpt-6-luna"
 
 
+@pytest.mark.parametrize("marked", [True, False])
 @pytest.mark.parametrize("has_members", [True, False])
 @pytest.mark.parametrize("retry", [True, False])
 async def test_grades_take_the_original_runs_seats_and_efforts(
@@ -296,23 +321,32 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
     monkeypatch: pytest.MonkeyPatch,
     retry: bool,
     has_members: bool,
+    marked: bool,
 ) -> None:
     """Neither a replacement nor a job-level grade can substitute its own roster."""
     from types import SimpleNamespace
 
+    import sqlalchemy as sa
     from session_reads_support import Rows
+    from test_team_ingest_and_rubrics import FINISHED
 
+    from ge_api.db.tables import JobSubmission
     from ge_api.services.evaluation_config_lineage import (
         SourceAgentQuantization,
         team_seat_config_map,
     )
+    from ge_core.models.trial import CostMeasurementSource
+    from ge_core.ports.gateway_route import GatewayUsage
 
-    if has_members:
+    if has_members or not marked:
         source = await _ingest(
             stored,
             {"lead": {"cli": "codex", "model": "gpt-6-luna", "reasoning": "high"}},
             logged=("medium",),
         )
+        if not has_members:
+            # A source stored before the seat rows were available.
+            stored.team_members.pop(source["trial_id"])
     else:
         job_id = uuid4()
         stored.job_seats = _job_seats(job_id)
@@ -339,9 +373,45 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
         source_job_id=source["job_id"] if retry else None,
     )
 
+    job_cost: dict[str, Any] = {}
+
     async def read(stmt: Any, params: Any = None) -> Any:
-        """Return the run's stored members for the grade's source lookup."""
+        """Return the run's members and project the grade's job from its trial."""
         sql = str(stmt)
+        if isinstance(stmt, sa.Update) and cast(sa.Table, stmt.table).name == "jobs":
+            _, bound = stored._compile(stmt)
+            job_cost.update(next(v for v in bound.values() if isinstance(v, dict)))
+            job_cost["cost_usd"] = bound["cost_usd"]
+        if "endpoint_models" in sql:
+            return Rows([])
+        if sql.startswith("SELECT trials.harbor_payload") and "n_input_tokens" in sql:
+            trial = stored.trials[UUID(grade["id"])]
+            return Rows(
+                [
+                    (
+                        trial["harbor_payload"].get(results.RETAINED_METRICS_KEY),
+                        trial["n_input_tokens"],
+                        trial["n_cache_tokens"],
+                        trial["n_output_tokens"],
+                        trial["cost_usd"],
+                        trial["cost_measurement_source"],
+                    )
+                ]
+            )
+        if sql.startswith("SELECT jobs.cost_usd") and "judge_cost_usd" not in sql:
+            return SimpleNamespace(
+                one=lambda: SimpleNamespace(
+                    cost_usd=0.25,
+                    cost_measurement_source=CostMeasurementSource.HARBOR_CONTEXT,
+                )
+            )
+        if (
+            "evaluation_credentials.credential_id" in sql
+            and "evaluation_credentials.role," not in sql
+        ):
+            return SimpleNamespace(
+                tuples=lambda: SimpleNamespace(one_or_none=lambda: None)
+            )
         if "trial_team_members" in sql and "source_agent_job_id" in sql:
             members = stored.team_members.get(source["trial_id"], [])
             if not members and stmt.get_final_froms()[0].isouter:
@@ -349,10 +419,17 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
             return Rows(
                 [
                     SimpleNamespace(
+                        trial_id=UUID(grade["id"]),
                         _mapping={
                             **row,
+                            "agent_name": source["harbor_payload"]["agent_info"][
+                                "name"
+                            ],
+                            "source_payload": None
+                            if has_members
+                            else source["harbor_payload"],
                             "logged": source["harbor_payload"]["_ge_reasoning_efforts"],
-                        }
+                        },
                     )
                     for row in members
                 ]
@@ -387,17 +464,45 @@ async def test_grades_take_the_original_runs_seats_and_efforts(
         **_team_payload(seats={"other": {"cli": "pi", "reasoning": "low"}}),
         **_codex(),
     }
-    if not has_members:
+    if not has_members and marked:
         grade = _team_payload()
-    await results.ingest_trial_result(
-        cast(AsyncSession, stored),
-        grade,
-        job_id=uuid4(),
-        _evidence=results._TrialEvidence(reasoning_efforts=("low",)),
-        **_direct_ingest_kwargs(credential_source=CredentialSource.BYO_API_KEY),
-    )
+    evidence = results._TrialEvidence(reasoning_efforts=("low",))
+    if not marked:
+        grade["agent_result"].pop("metadata")
+        stored.job_submission = JobSubmission(
+            job_id=uuid4(),
+            environment="gcpbatch",
+            submitted_at=FINISHED,
+            source_agent_job_id=source["job_id"],
+            retry_of_trial_id=lineage.retry_of_trial_id,
+            harbor_job_config={"agents": [{"name": "codex"}]},
+        )
+        monkeypatch.setattr(results, "record_trial_serving_providers", AsyncMock())
+        monkeypatch.setattr(results, "prelock_trial_identities", AsyncMock())
+        await results.ingest_job_result(
+            cast(AsyncSession, stored),
+            stored.job_submission.job_id,
+            {"n_total_trials": 1, "stats": {"cost_usd": 0.25}},
+            credential_source=CredentialSource.BYO_API_KEY,
+            _trial_candidates=[results._TrialCandidate(grade, evidence)],
+            gateway_usage=GatewayUsage(5, 10, 10, 5.0),
+        )
+    else:
+        await results.ingest_trial_result(
+            cast(AsyncSession, stored),
+            grade,
+            job_id=uuid4(),
+            _evidence=evidence,
+            **_direct_ingest_kwargs(credential_source=CredentialSource.BYO_API_KEY),
+        )
     graded = stored.trials[UUID(grade["id"])]
     assert graded["evaluation_config_digest"] == source["evaluation_config_digest"]
-    expected = ["high", "medium"] if has_members else ["medium"]
+    if not marked:
+        assert graded["cost_usd"] is None
+        summary = graded["harbor_payload"][results.RETAINED_METRICS_KEY]
+        assert summary["known_cost_usd"] == 0.25
+        assert job_cost.get(results.PARTIAL_TRIAL_COST_KEY) is True
+        assert job_cost["cost_usd"] == 0.25
+    expected = ["high", "medium"] if has_members or not marked else ["medium"]
     assert graded["harbor_payload"].get("_ge_reasoning_efforts") == expected
     assert UUID(grade["id"]) not in stored.team_members
