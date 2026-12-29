@@ -10,10 +10,12 @@ import type { SavedTailnet } from "@/contracts";
 import { savedTailnets } from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
+  fetchOwnedWorkflowDatabases,
   fetchWorkflowDatabases,
   refinementKeys,
   removeWorkflowDatabase,
   saveWorkflowDatabase,
+  type DatabaseCopy,
   type DatabaseWrite,
   type SavedDatabase,
 } from "@/data/refinement-client";
@@ -27,8 +29,53 @@ import {
   withoutPassword,
 } from "@/components/postgres-connection-string";
 
-/** What a save is given to work on: all of a connection but its password. */
-export type DatabaseSavePayload = Omit<DatabaseWrite, "password">;
+/** Settings and the owner picker share a list and the event that refreshes it. */
+export function useOwnedDatabases(userId: string) {
+  const queryKey = refinementKeys.databases(userId);
+  useLiveSubjects([liveSubject.traceFolders(userId)], queryKey);
+  return useQuery({ queryKey, queryFn: ({ signal }) => fetchOwnedWorkflowDatabases(signal) });
+}
+
+type SaveArgs = { workflowId: string; lane: string; payload: Omit<DatabaseWrite, "password"> | DatabaseCopy };
+
+/** Send the selected scope even if the page changes while saving. Keep passwords out of mutation arguments. */
+export function useDatabaseSave(userId: string, workflowId: string, lane: string, done: () => void) {
+  const client = useQueryClient();
+  const unsent = useRef("");
+  const save = useMutation({
+    networkMode: "always",
+    /** Release the password when the request starts. */
+    mutationFn: ({ workflowId, lane, payload }: SaveArgs) => {
+      const password = unsent.current;
+      unsent.current = "";
+      return saveWorkflowDatabase(workflowId, "source_workflow_id" in payload ? payload : { ...payload, password }, lane);
+    },
+    /** Refresh both pages before leaving the form. */
+    onSuccess: async (_, target) => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: refinementKeys.database(userId, target.workflowId) }),
+        client.invalidateQueries({ queryKey: refinementKeys.databases(userId) }),
+      ]);
+      done();
+    },
+  });
+  /** Save an exact selection or the typed fields. */
+  function send(connection: DatabaseWrite | DatabaseCopy, refused: () => void) {
+    if ("password" in connection) {
+      const { password, ...payload } = connection;
+      unsent.current = password;
+      save.mutate({ workflowId, lane, payload }, { onError: refused });
+    } else {
+      save.mutate({ workflowId, lane, payload: connection }, {
+        /** Refresh stale selections without issuing a read after an uncertain save. */
+        onError: (error) => {
+          if (error instanceof DatasetRequestError && (error.status === 409 || error.status === 404)) refused();
+        },
+      });
+    }
+  }
+  return { ...save, send };
+}
 
 /** A saved key by its name, with the day it was saved where one was kept. */
 export function keyName({ label, saved_at }: SavedTailnet): string {
@@ -69,6 +116,7 @@ export function WorkflowDatabase({ place, embedded = false }: {
   const errStatus = accessErrorStatus(databases.error) ?? accessErrorStatus(refused);
   const accessLost = errStatus !== null;
   const data = accessLost ? undefined : databases.data;
+  const owned = place.owned && data?.connections;
   const content = (
     <div className="space-y-2 text-[12px]">
       {accessLost ? (
@@ -79,8 +127,8 @@ export function WorkflowDatabase({ place, embedded = false }: {
         <SettingFailure text="Could not load the database." onRetry={() => void databases.refetch()} />
       ) : null}
       {!data && !databases.isError ? <p role="status" className="font-mono text-[11px] text-faint">Loading database…</p> : null}
-      {data?.connections ? <OwnerDatabase connections={data.connections} place={place} /> : null}
-      {data && !data.connections ? (
+      {owned ? <OwnerDatabase connections={owned} place={place} /> : null}
+      {data && !owned ? (
         <p>{data.is_set ? "This workflow has a database connection." : "This workflow has no database connection."}</p>
       ) : null}
     </div>
@@ -123,21 +171,7 @@ function OwnerDatabase({ connections, place }: { connections: SavedDatabase[]; p
       client.invalidateQueries({ queryKey: refinementKeys.database(userId, workflowId) }),
       client.invalidateQueries({ queryKey: refinementKeys.databases(userId) }),
     ]);
-  /** The password of a save not yet sent: the query client keeps a mutation's argument, so it isn't in it. */
-  const unsent = useRef("");
-  const save = useMutation({
-    /** Let go of the password as the request starts. */
-    mutationFn: (connection: DatabaseSavePayload) => {
-      const password = unsent.current;
-      unsent.current = "";
-      return saveWorkflowDatabase(workflowId, { ...connection, password }, lane);
-    },
-    /** Stays "Saving…" until the connection is read again. */
-    onSuccess: async () => {
-      await reread();
-      setStep("view");
-    },
-  });
+  const save = useDatabaseSave(userId, workflowId, lane, () => setStep("view"));
   const remove = useMutation({
     mutationFn: () => removeWorkflowDatabase(workflowId, lane),
     onSuccess: async () => {
@@ -151,14 +185,9 @@ function OwnerDatabase({ connections, place }: { connections: SavedDatabase[]; p
     remove.reset();
     setStep(next);
   };
-  /** Save what the form typed, and tell it of a refusal. */
-  const send = ({ password, ...connection }: DatabaseWrite, refused: () => void) => {
-    unsent.current = password;
-    save.mutate(connection, { onError: refused });
-  };
-
   if (step === "form") {
-    return <DatabaseForm saved={own} userId={userId} save={save} onSave={send} onCancel={() => go("view")} />;
+    return <DatabaseForm saved={own} userId={userId} target={{ workflowId, workflowName: place.workflowName, lane }}
+      save={save} onSave={save.send} onCancel={() => go("view")} />;
   }
   if (!own) {
     return (
@@ -229,14 +258,100 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** The fields of one connection. The password starts empty and is emptied again by a refusal. */
-export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
+type DatabaseFormProps = {
   saved: SavedDatabase | undefined;
   userId: string;
-  save: { readonly isPending: boolean; readonly isError: boolean; readonly error: Error | null };
-  onSave: (connection: DatabaseWrite, refused: () => void) => void;
+  target: { workflowId: string; workflowName: string; lane: string };
+  save: Pick<ReturnType<typeof useDatabaseSave>, "isPending" | "isError" | "error" | "reset">;
+  onSave: (connection: DatabaseWrite | DatabaseCopy, refused: () => void) => void;
   onCancel: () => void;
-}) {
+};
+
+/** Switching to copy unmounts the manual fields, including any typed password or URI. */
+export function DatabaseForm(props: DatabaseFormProps) {
+  const [copying, setCopying] = useState(false);
+  const { save, target } = props;
+  return (
+    <div className="grid gap-2">
+      <button type="button" className="w-fit font-mono text-[10.5px] text-link" disabled={save.isPending}
+        onClick={() => { save.reset(); setCopying(!copying); }}>
+        {copying ? "Enter a connection manually" : "Copy a saved database"}
+      </button>
+      {copying ? (
+        <CopyDatabaseForm key={JSON.stringify([target.workflowId, target.lane])} {...props} />
+      ) : <ManualDatabaseForm {...props} />}
+      {save.isError ? (
+        <SettingFailure field="Database" text={save.error instanceof DatasetRequestError ? save.error.message : "Could not save the database."} />
+      ) : null}
+    </div>
+  );
+}
+
+/** A source is selectable only while the listed version still exists at a different scope. */
+function CopyDatabaseForm({ target, userId, save, onSave, onCancel, saved }: DatabaseFormProps) {
+  const list = useOwnedDatabases(userId);
+  const [choice, setChoice] = useState("");
+  const { workflowId, workflowName, lane } = target;
+  const options = (list.isError ? [] : list.data ?? [])
+    .filter((row) => row.workflow_id !== workflowId || row.lane !== lane)
+    .map((row) => ({ row, id: JSON.stringify([row.workflow_id, row.lane, row.saved_at]) }));
+  const source = options.find(({ id }) => id === choice)?.row;
+  const replacing = saved || list.data?.some((row) => row.workflow_id === workflowId && row.lane === lane);
+
+  /** Send just the version chosen, never any editable fields. */
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!source || save.isPending) return;
+    onSave({
+      source_workflow_id: source.workflow_id, source_lane: source.lane, source_saved_at: source.saved_at,
+    }, () => {
+      setChoice("");
+      void list.refetch();
+    });
+  }
+
+  return (
+    <form className="grid min-w-0 gap-2" onSubmit={submit}>
+      {list.isError ? (
+        <SettingFailure field="Database" text="Could not load saved databases." onRetry={() => void list.refetch()} />
+      ) : list.isPending ? (
+        <p role="status" className="text-muted">Loading saved databases…</p>
+      ) : options.length ? (
+        <>
+          <Field label="Saved database">
+            <select className="input min-w-0 max-w-full text-[12px]" required disabled={save.isPending}
+              value={source ? choice : ""} onChange={(event) => { save.reset(); setChoice(event.target.value); }}>
+              <option value="">Choose a saved database</option>
+              {options.map(({ id, row }) => (
+                <option key={id} value={id}>
+                  {row.workflow_name} · {row.lane ? `Lane · ${row.lane}` : "Whole workflow"} · {row.host}:{row.port} · {row.database} · {row.login}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <p className="break-words text-muted">
+            {replacing ? "Replace the connection for" : "Copy the connection to"} {workflowName} · {lane ? `Lane · ${lane}` : "Whole workflow"}
+          </p>
+        </>
+      ) : <p role="status" className="text-muted">No other saved databases to copy.</p>}
+      <SaveButtons pending={save.isPending} disabled={!source} onCancel={onCancel} />
+    </form>
+  );
+}
+
+/** Both entry modes wait for the save and its refresh before closing. */
+function SaveButtons({ pending, disabled, onCancel }: { pending: boolean; disabled: boolean; onCancel: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="submit" variant="primary" disabled={pending || disabled}>Save</Button>
+      <Button type="button" disabled={pending} onClick={onCancel}>Cancel</Button>
+      {pending ? <span role="status" className="text-[11px] text-muted">Saving…</span> : null}
+    </div>
+  );
+}
+
+/** The password starts empty and is cleared again on refusal. */
+function ManualDatabaseForm({ saved, userId, save, onSave, onCancel }: DatabaseFormProps) {
   const [host, setHost] = useState(saved?.host ?? "");
   const [port, setPort] = useState(String(saved?.port ?? 5432));
   const [database, setDatabase] = useState(saved?.database ?? "");
@@ -460,15 +575,8 @@ export function DatabaseForm({ saved, userId, save, onSave, onCancel }: {
         ) : null}
       </fieldset>
       {tailscale && keys.isError ? <SettingFailure text="Could not load Tailscale keys." onRetry={() => void keys.refetch()} /> : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" variant="primary" disabled={save.isPending || noKey}>Save</Button>
-        <Button type="button" disabled={save.isPending} onClick={onCancel}>Cancel</Button>
-        {save.isPending ? <span role="status" className="text-[11px] text-muted">Saving…</span> : null}
-      </div>
+      <SaveButtons pending={save.isPending} disabled={noKey} onCancel={onCancel} />
       {stringError ? <p role="alert" className="text-[11px] text-warn">{stringError}</p> : null}
-      {save.isError ? (
-        <SettingFailure field="Database" text={save.error instanceof DatasetRequestError ? save.error.message : "Could not save the database."} />
-      ) : null}
     </form>
   );
 }

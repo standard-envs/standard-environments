@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -34,6 +35,10 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY], ser
     writes: [] as { method: string; path: string; body?: unknown }[],
     keyReads: 0,
     databaseReads: 0,
+    listReads: 0,
+    failList: false,
+    offline: false,
+    sources: [{ ...connection("", "source.example.com"), workflow_name: "Reports", workflow_id: "f0000000-0000-4000-8000-000000000002", tailnet_label: null }],
     failRead: false,
     failKeys: false,
     hold: null as Promise<void> | null,
@@ -42,6 +47,10 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY], ser
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(/^.*?(\/refinement\/|\/settings\/)/, "$1");
+    if (path === "/refinement/databases") {
+      made.listReads += 1;
+      return made.failList ? new Response(null, { status: 503 }) : Response.json(made.sources);
+    }
     if (path === "/settings/tailnets") {
       made.keyReads += 1;
       if (made.failKeys) return new Response("{}", { status: 503 });
@@ -53,9 +62,18 @@ function app({ owner = USER, connections = [] as Connection[], keys = [KEY], ser
     if (!path.startsWith(DATABASE)) throw new Error(`unexpected fetch ${String(input)}`);
     const lane = new URLSearchParams(path.split("?")[1]).get("lane") ?? "";
     const others = made.connections.filter((each) => each.lane !== lane);
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body));
+      made.writes.push({ method: "POST", path, body });
+      if (made.offline) throw new TypeError("private");
+      const saved = { ...connection(lane, made.sources[0].host), saved_at: "2026-12-24T07:00:00Z" };
+      made.connections = [...others, saved];
+      return Response.json(saved);
+    }
     if (init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
       made.writes.push({ method: "PUT", path, body });
+      if (made.offline) throw new TypeError("private");
       await made.hold;
       if (made.refusal) return new Response(JSON.stringify({ detail: made.refusal }), { status: 422 });
       const saved = { ...body, lane, saved_at: "2026-12-24T07:00:00Z" };
@@ -265,6 +283,7 @@ it("tells a reader who does not own the workflow only whether there is a connect
   expect(shown.queryByRole("button")).toBeNull();
   expect(shown.queryByText(/db\.example\.com/)).toBeNull();
   expect(made.keyReads).toBe(0);
+  expect(made.listReads).toBe(0);
 });
 
 it("retries Database and saved and editing Tailscale reads while folded without submitting the form", async () => {
@@ -345,3 +364,67 @@ it.each(["save", "remove"])("keeps a pending database %s refusal visible when fo
   expect(screen.queryByRole("alert")).toBeNull();
   expect(made.writes).toHaveLength(1);
 });
+
+it.each([undefined, "mac"])("copies the chosen saved version into Loop settings for %s", async (lane) => {
+  const made = app();
+  renderPage(lane);
+  const shown = await card();
+  fireEvent.click(await shown.findByRole("button", { name: /Connect/ }));
+  expect(made.listReads).toBe(0);
+  fireEvent.click(shown.getByText("Copy a saved database"));
+  const picker = await shown.findByLabelText("Saved database") as HTMLSelectElement;
+  expect(shown.getByText("Save")).toBeDisabled();
+  expect(picker.options[1].text).toBe("Reports · Whole workflow · source.example.com:5432 · boards · board_reader");
+  fireEvent.change(picker, { target: { value: picker.options[1].value } });
+  expect(made.writes).toEqual([]);
+  fireEvent.click(shown.getByText("Save"));
+  expect(await shown.findByText("source.example.com:5432")).toBeVisible();
+  expect(made.writes).toEqual([{ method: "POST", path: lane ? `${DATABASE}?lane=mac` : DATABASE, body: {
+    source_workflow_id: made.sources[0].workflow_id, source_lane: "", source_saved_at: "2026-12-04T10:00:00Z",
+  } }]);
+  expect(made.listReads).toBeGreaterThan(1);
+});
+
+it("keeps manual entry usable after a failed list and drops typed secrets on switching", async () => {
+  const made = app();
+  made.failList = true;
+  renderPage();
+  const shown = await card();
+  fireEvent.click(await shown.findByText("Connect a database"));
+  fireEvent.change(shown.getByLabelText("Connection string"), { target: { value: "postgres://reader:private@db.example.com/board" } });
+  fireEvent.click(shown.getByText("Copy a saved database"));
+  expect(shown.queryByLabelText("Connection string")).toBeNull();
+  expect(await shown.findByRole("alert")).toHaveTextContent("Could not load saved databases.");
+  made.failList = false;
+  made.sources = [];
+  fireEvent.click(shown.getByText("Retry"));
+  expect(await shown.findByText("No other saved databases to copy.")).toBeVisible();
+  fireEvent.click(shown.getByText("Enter a connection manually"));
+  expect(shown.getByLabelText("Connection string")).toHaveValue("");
+});
+
+it.each(["manual", "copy"])("shows an offline %s failure while folded and never replays it", async (mode) => {
+  const made = app();
+  made.offline = true;
+  const client = renderPage();
+  const shown = await card();
+  fireEvent.click(await shown.findByText("Connect a database"));
+  if (mode === "manual") {
+    fireEvent.change(shown.getByLabelText("Connection string"), { target: { value: "postgres://reader:private@db.example.com/board" } });
+  } else {
+    fireEvent.click(shown.getByText("Copy a saved database"));
+    const picker = await shown.findByLabelText("Saved database") as HTMLSelectElement;
+    fireEvent.change(picker, { target: { value: picker.options[1].value } });
+  }
+  onlineManager.setOnline(false);
+  try {
+    fireEvent.click(shown.getByText("Save"));
+    fireEvent.click(screen.getByRole("region", { name: "Loop settings" }).querySelector("summary")!);
+    expect(await screen.findByText(/We couldn't reach the site/, {}, { timeout: 500 })).toBeVisible();
+    expect(JSON.stringify(client.getMutationCache().getAll().map((each) => each.state))).not.toContain("private");
+  } finally {
+    onlineManager.setOnline(true);
+  }
+  await client.resumePausedMutations();
+  expect(made.writes).toHaveLength(1);
+}, 1000);

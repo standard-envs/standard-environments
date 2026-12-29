@@ -443,6 +443,8 @@ unusable one stops, and what a public CLI proxy sends to the refinement's machin
 one does not. Since STA-1431 it also covers the database embedded right after Linear: saving,
 changing and removing it, what others see, a login that can only read it, and both ways to reach
 the server.
+The Settings and Tasks guides also explain how to copy a saved database, which
+changes remain independent and where to check an unanswered save (STA-1909).
 The inheritance paragraph (`tasks-agent-traces-loop-settings-inherit-p`, STA-1703)
 explains the preview when clearing a number, a missing preview and a refused save.
 The saves paragraph (`tasks-agent-traces-loop-settings-save-p`, STA-1694) covers

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { WorkflowDatabase } from "@/components/workflow-database";
+import { refinementKeys } from "@/data/refinement-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { DocsProvider } from "@/lib/docs-context";
 import * as identityStore from "@/lib/identity-store";
@@ -53,6 +54,7 @@ function installApi({
     connections: [...connections],
     writes: [] as { method: string; path: string; body?: unknown }[],
     failList: false,
+    gatewayFailure: false,
   };
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = String(input);
@@ -98,6 +100,15 @@ function installApi({
     if (dbMatch) {
       const workflowId = decodeURIComponent(dbMatch[1]);
       const lane = new URLSearchParams(dbMatch[2] ?? "").get("lane") ?? "";
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        state.writes.push({ method: "POST", path, body });
+        if (state.gatewayFailure) return new Response("<html>private", { status: 504 });
+        const source = state.connections.find((row) => row.workflow_id === body.source_workflow_id && row.lane === body.source_lane)!;
+        const saved = { ...source, workflow_id: workflowId, workflow_name: folderNames.get(workflowId)!, lane };
+        state.connections = [...state.connections.filter((row) => row.workflow_id !== workflowId || row.lane !== lane), saved];
+        return Response.json(saved);
+      }
       if (init?.method === "PUT") {
         const body = JSON.parse(String(init.body));
         state.writes.push({ method: "PUT", path, body });
@@ -388,4 +399,56 @@ describe("Settings → Databases", () => {
     expect(within(settingsPane).getByLabelText("Login")).toHaveValue("reader");
     expect(within(settingsPane).getByLabelText("Password")).toHaveValue("pw");
   });
+});
+
+it.each(["Connect", "Change"])("requires a current source and destination on Settings %s", async (mode) => {
+  const source = {
+    workflow_id: WF_TWO, workflow_name: "workflow-two", lane: "nightly", host: "source.example.com",
+    port: 5432, database: "boards", login: "reader", tailnet_id: null, tailnet_label: null,
+    ca_certificate: null, saved_at: "2026-12-28T10:00:00.123456Z",
+  };
+  const target = { ...source, workflow_id: WF_ONE, workflow_name: "workflow-one", lane: "mac", host: "old.example.com" };
+  const state = installApi({ connections: [target, source] });
+  const { Wrapper, client } = liveWrapper();
+  render(<DocsProvider><SettingsSurface section="databases" /></DocsProvider>, { wrapper: Wrapper });
+  const row = (await screen.findByText("old.example.com:5432")).closest("li")!;
+  if (mode === "Connect") {
+    fireEvent.click(screen.getByText("Connect a database"));
+    fireEvent.change(await screen.findByLabelText("Lane (optional)"), { target: { value: "__custom__" } });
+    fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "mac" } });
+  } else {
+    fireEvent.click(within(row).getByText("Change"));
+  }
+  fireEvent.click(screen.getByText("Copy a saved database"));
+  expect(screen.queryByLabelText("Password")).toBeNull();
+  expect(screen.getByText("Replace the connection for workflow-one · Lane · mac")).toBeVisible();
+  /** Pick the single non-target version. */
+  function selectSource() {
+    const picker = screen.getByLabelText("Saved database") as HTMLSelectElement;
+    expect(picker.options).toHaveLength(2);
+    expect(picker.options[1].text).toContain("workflow-two · Lane · nightly");
+    fireEvent.change(picker, { target: { value: picker.options[1].value } });
+  }
+  selectSource();
+  if (mode === "Connect") {
+    fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "other" } });
+    expect(screen.getByText("Save")).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Lane name"), { target: { value: "  mac " } });
+    selectSource();
+  }
+  const changed = { ...source, saved_at: "2026-12-28T10:00:00.123457Z" };
+  state.connections = [target, changed];
+  await client.invalidateQueries({ queryKey: refinementKeys.databases(USER) });
+  await waitFor(() => expect(screen.getByText("Save")).toBeDisabled());
+  selectSource();
+  state.gatewayFailure = true;
+  fireEvent.click(screen.getByText("Save"));
+  expect(await screen.findByText(/The site didn't answer/)).toBeVisible();
+  state.gatewayFailure = false;
+  selectSource();
+  fireEvent.click(screen.getByText("Save"));
+  await waitFor(() => expect(screen.getAllByText("source.example.com:5432")).toHaveLength(2));
+  expect(state.writes.at(-1)).toEqual({ method: "POST", path: `/refinement/workflows/${WF_ONE}/database?lane=mac`,
+    body: { source_workflow_id: WF_TWO, source_lane: "nightly", source_saved_at: changed.saved_at } });
+  expect(screen.queryByText("old.example.com:5432")).toBeNull();
 });

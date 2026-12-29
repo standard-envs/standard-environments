@@ -8,11 +8,8 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  DatabaseForm,
-  type DatabaseSavePayload,
-} from "@/components/workflow-database";
-import type { SavedDatabase } from "@/data/refinement-client";
+import { DatabaseForm } from "@/components/workflow-database";
+import type { DatabaseWrite, SavedDatabase } from "@/data/refinement-client";
 import { liveWrapper } from "@/lib/live-events.test-support";
 
 const KEY = {
@@ -34,21 +31,24 @@ const SAVED: SavedDatabase = {
 /** Render the form against a stubbed Tailscale key list and capture each save. */
 function mount(saved?: SavedDatabase, isPending = false) {
   const saves: {
-    body: DatabaseSavePayload & { password: string };
+    body: DatabaseWrite;
     refused: () => void;
   }[] = [];
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => new Response(JSON.stringify([KEY]))),
   );
-  const save = { isPending, isError: false, error: null };
+  const save = { reset: vi.fn(), isPending, isError: false, error: null };
   const { Wrapper } = liveWrapper();
   render(
     <DatabaseForm
       saved={saved}
       userId="user-1"
+      target={{ workflowId: "wf", workflowName: "Test", lane: "" }}
       save={save}
-      onSave={(body, refused) => saves.push({ body, refused })}
+      onSave={(body, refused) => {
+        if ("password" in body) saves.push({ body, refused });
+      }}
       onCancel={() => undefined}
     />,
     { wrapper: Wrapper },

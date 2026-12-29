@@ -75,6 +75,7 @@ from ge_api.services.workflow_databases import (
     DatabaseRefused,
     OwnedWorkflowDatabaseRead,
     SavedLane,
+    WorkflowDatabaseCopy,
     WorkflowDatabaseRead,
     WorkflowDatabasesRead,
     WorkflowDatabaseWrite,
@@ -1879,6 +1880,40 @@ async def put_workflow_database(
 ) -> WorkflowDatabaseRead:
     """Logs in once first, so a private machine must be on; a connection that fails is
     not saved, and the answer says why."""
+    return await _save_database(workflow_id, body, principal, session, services, lane)
+
+
+@app_owned_router.post(
+    "/workflows/{workflow_id}/database",
+    responses={
+        **_WORKFLOW_NOT_FOUND,
+        403: {"description": "A signed-in browser session is required"},
+        409: {"description": "The connection changed or a lane is being deleted"},
+        422: {"description": "The selection or connection was refused"},
+    },
+    summary="Copy an owned database connection to another workflow or lane",
+)
+async def copy_workflow_database(
+    workflow_id: UUID,
+    body: WorkflowDatabaseCopy,
+    principal: SessionUser,
+    session: DbSession,
+    services: CoreServices,
+    lane: Annotated[SavedLane, Query()] = "",
+) -> WorkflowDatabaseRead:
+    """Verify the selected connection and save an independent copy of its password."""
+    return await _save_database(workflow_id, body, principal, session, services, lane)
+
+
+async def _save_database(
+    workflow_id: UUID,
+    body: WorkflowDatabaseWrite | WorkflowDatabaseCopy,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    lane: str,
+) -> WorkflowDatabaseRead:
+    """Commit one verified connection or return the app's refusal."""
     try:
         saved = await save_workflow_database(
             session, services.secrets, principal, workflow_id, lane, body

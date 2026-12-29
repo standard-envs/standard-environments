@@ -787,6 +787,12 @@ workflows even for admins), even while the refinement service is unconfigured;
 shared readers of a workflow see only whether a connection exists. `close_trace_folder` deletes these rows
 when the workflow is deleted, 30 days before its other rows, and hands their passwords to the cleanup.
 
+POST on the database route copies an exact owned source row to another scope
+(STA-1909). Both phases lock the distinct folders in UUID order. The session
+closes for vault reads and the login check. Under the secret registry lock the app
+checks the source again, writes a new password reference and queues any previous
+destination reference for cleanup. The destination folder announces the change.
+
 `workflow_staged_settings` keeps the Loop settings an owner saves while the refinement service
 has no address (STA-1775, [ADR-0110](../adrs/adr-0110-staged-loop-settings.md)): one row for each
 setting of the workflow, whose `lane` is empty, or of a lane. The owner reads them with

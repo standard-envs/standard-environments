@@ -189,6 +189,10 @@ STA-1778 adds `GET /refinement/databases` (tagged `refinement`, ungated on `app_
 `Settings → Databases`, classified as `page-read` and called from `web/src/data/refinement-client.ts`
 (`fetchOwnedWorkflowDatabases`).
 
+STA-1909 adds `POST /refinement/workflows/{workflow_id}/database` (`write`, tagged
+`refinement`) to copy a connection. Both forms use `web/src/data/refinement-client.ts`
+for this action and the owner list.
+
 STA-1774 adds `GET /refinement/status`; the inventory classifies it as a `page-read`
 called by `web/src/data/refinement-status-client.ts`.
 
