@@ -215,6 +215,25 @@ def test_named_mcps_stay_separate_from_declared_mcp_count_and_apps() -> None:
     assert extract_named_mcps(None) == ()
 
 
+def test_project_task_keeps_organization_and_distinct_skills_and_hints() -> None:
+    """Keep the exact organization and searchable evidence in separate fields."""
+    doc = project_task_doc(
+        _task_row(org="Example_Team"),
+        metadata_document={
+            "judgment": {"skills": ["Report_Writing"], "deliverable": "Memo"},
+            "mcp": {"hints": ["Contact-List"]},
+        },
+    )
+    registered = SEARCH_V2_FIELD_REGISTRY.names_for(SearchSurface.TASK)
+    assert {"organization", "skills", "mcp_hints"} <= set(registered)
+    assert doc.organization == "Example_Team"
+    text = doc.projected_text_fields()
+    assert text["skills"] == "report writing"
+    assert text["mcp_hints"] == "contact list"
+    assert text["metadata_text"] == "report writing memo contact list"
+    assert not doc.mcps
+
+
 def test_summary_keeps_supplied_and_generated_text_distinct() -> None:
     """Supplied `tasks.summary` and `judgment.summary` stay distinct fields."""
     doc = project_task_doc(

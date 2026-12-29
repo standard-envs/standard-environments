@@ -337,6 +337,9 @@ SN-U14 removed `get_bytes` from the port (adapters keep it for tests), and a sta
 guard, `packages/ge-core/tests/test_control_plane_stores_nothing.py` with its
 `control_plane_allowlist.toml`, fails on the next control-plane whole read, temp tree or
 data-dir path that does not name its host and reason.
+The [Search v2 writer](catalog-search-index.md#search-v2-index-pair) uses
+`SCRATCH` for the two indexes it packs with `put_dir`. It removes the staging
+tree in `finally` and stores the manifest separately with `put_bytes`.
 The `STREAM` entry covers the [workflow ZIP](trace-data.md#downloading-a-workflow-sta-1417)
 reader's bounded in-memory GCS requests for one response.
 

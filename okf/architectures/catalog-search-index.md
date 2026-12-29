@@ -36,6 +36,8 @@ covers:
   - "services/api/tests/test_library_search_metadata_migration.py"
   - "services/api/src/ge_api/services/search_v2_projection.py"
   - "services/api/tests/test_search_v2_projection.py"
+  - "services/api/src/ge_api/services/search_v2_build.py"
+  - "services/api/tests/test_search_v2_build.py"
 ---
 
 # Catalog search index
@@ -71,6 +73,32 @@ or insert one when none is available. `read_search_v2_revisions(session)`
 sums both columns in one query, returning zero for each on an empty table.
 Two writers can commit in either order and each commit increases the sum
 of the counters it changed.
+
+## Search v2 index pair
+
+`publish_search_v2_index` reads both revisions and the shared projection in
+one `REPEATABLE READ READ ONLY` transaction. It requests Community members
+with no viewer identity, so runtime evidence uses the public audience.
+The transaction ends before indexing starts.
+
+The writer uses the projection registry for positional text, raw terms
+and numeric fields. A task keeps its exact organization and separate
+`skills` and `mcp_hints` positions alongside the combined `metadata_text`.
+An unknown runtime leaves the numeric field empty. Membership edges give
+each benchmark its `member_task_count` and each exact `(task_id, digest)`
+its `member_dataset_ids`, including pinned superseded versions.
+
+`store_search_v2_snapshot` archives `benchmark/` and `task/` together in
+the CAS. It then stores a separate JSON `SearchV2Manifest` with the archive
+digest, unpacked file bytes, record and membership counts, build time,
+versions and both revisions. The caller receives the manifest and its
+own digest. The v1 reader still uses `catalog_search_indexes`.
+
+`needs_rebuild` reports the first change in schema version, normalizer
+version or taxonomy registry digest, then checks for a higher content
+generation. A label edit changes the digest even under the same taxonomy
+version. An access revision alone leaves the pair usable under live
+permission checks.
 
 ## Current v1 index
 

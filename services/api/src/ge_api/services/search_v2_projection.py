@@ -293,6 +293,7 @@ SEARCH_V2_FIELD_REGISTRY = SearchFieldRegistry(
         # Task surface
         _field(_T, "task_id", FieldRole.EXACT_KEY, _SUP, "tasks.task_id"),
         _field(_T, "digest", FieldRole.EXACT_KEY, _SUP, "tasks.digest"),
+        _field(_T, "organization", FieldRole.EXACT_KEY, _SUP, "tasks.org"),
         _text(_T, "name", _SUP, "tasks.name", boost=8.0, embedded=True),
         _text(_T, "title", _SUP, "tasks.title", boost=8.0, embedded=True),
         _field(
@@ -364,6 +365,22 @@ SEARCH_V2_FIELD_REGISTRY = SearchFieldRegistry(
             _GEN,
             "task_metadata_documents.document:$.judgment.summary",
             boost=1.0,
+        ),
+        _text(
+            _T,
+            "skills",
+            _GEN,
+            "task_metadata_documents.document:$.judgment.skills",
+            boost=1.0,
+            embedded=True,
+        ),
+        _text(
+            _T,
+            "mcp_hints",
+            _GEN,
+            "task_metadata_documents.document:$.mcp.hints",
+            boost=1.0,
+            embedded=True,
         ),
         _text(
             _T,
@@ -604,6 +621,7 @@ class TaskSearchDoc:
     deliverable: str | None = None
     mcp_hints: tuple[str, ...] = ()
     declared_description: str | None = None
+    organization: str = ""
 
     @property
     def key(self) -> tuple[UUID, str]:
@@ -622,6 +640,8 @@ class TaskSearchDoc:
             "software": _normalize_values(self.software),
             "summary": normalize_search_text(self.summary or ""),
             "generated_summary": normalize_search_text(self.generated_summary or ""),
+            "skills": _normalize_values(self.skills),
+            "mcp_hints": _normalize_values(self.mcp_hints),
             "metadata_text": _normalize_values(
                 (
                     *self.skills,
@@ -852,6 +872,7 @@ def project_task_doc(
     return TaskSearchDoc(
         task_id=task.task_id,
         digest=str(task.digest),
+        organization=task.org,
         name=str(task.name),
         title=str(task.title),
         is_superseded=getattr(task, "superseded_by_task_id", None) is not None,
