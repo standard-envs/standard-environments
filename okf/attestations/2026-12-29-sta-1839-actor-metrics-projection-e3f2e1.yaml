@@ -89,3 +89,10 @@
   status: pass
   method: "Read the added sentence on seats whose files no step holds against ActorPass.rows and _seats in actor_metrics.py and parse_team_evidence in team_evidence.py. The rest of the note was not re-read."
   details: "STA-1839: seat rows fall back to the trial's agent folder when no step holds a seat's files."
+- note: "okf/adrs/adr-0111-team-agent-analytics.md"
+  by: "claude/sta-1839-actor-metrics-projection"
+  at: "2026-12-29T04:12:18.879126Z"
+  kind: reread
+  status: pass
+  method: "Read the note after the rebase onto 1ddcc024a. Checked the status rows for STA-1836 and STA-1839 against migrations 20261229_team_member_labels and 20261229_trial_actor_metric_projections. Its measurements were not re-run and its other decisions were not checked against code."
+  details: "STA-1839: kept the labels row from #5053 and named PR 04a and 04b in the seat and step metrics row."
