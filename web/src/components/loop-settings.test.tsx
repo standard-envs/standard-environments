@@ -1978,6 +1978,7 @@ it("keeps open Target picker and typed Database form intact across 503 retry and
   expect(repoSelect).toHaveValue("src-1");
 
   await user.click(await screen.findByRole("button", { name: "Connect a database" }));
+  await user.click(screen.getByRole("button", { name: "Enter fields separately" }));
   fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "db.example.com" } });
   fireEvent.change(screen.getByLabelText("Database name"), { target: { value: "boards" } });
   fireEvent.change(screen.getByLabelText("Login"), { target: { value: "board_reader" } });
@@ -2031,6 +2032,7 @@ it("keeps open Target picker and typed Database form intact across 503 retry and
   await user.click(screen.getByRole("button", { name: "Link a repository" }));
   await screen.findByLabelText("Connected repository");
   await user.click(await screen.findByRole("button", { name: "Connect a database" }));
+  await user.click(screen.getByRole("button", { name: "Enter fields separately" }));
   fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "delayed.example.com" } });
 
   act(() => releaseGet());

@@ -94,6 +94,7 @@ async function card() {
 
 /** Type into the form's four fields that start empty. */
 async function fill(user: ReturnType<typeof userEvent.setup>, host: string) {
+  await user.click(screen.getByRole("button", { name: "Enter fields separately" }));
   await user.type(screen.getByLabelText("Server name"), host);
   await user.type(screen.getByLabelText("Database name"), "boards");
   await user.type(screen.getByLabelText("Login"), "board_reader");
@@ -118,6 +119,7 @@ it.each([undefined, "mac"])("connects a database for lane %s while refinement is
   fireEvent.click((await screen.findByRole("region", { name: lane ? "Loop settings for mac" : "Loop settings" })).querySelector("summary")!);
   const shown = await card();
   fireEvent.click(await shown.findByRole("button", { name: lane ? "Connect one for this lane" : "Connect a database" }));
+  fireEvent.click(shown.getByRole("button", { name: "Enter fields separately" }));
   fireEvent.change(shown.getByLabelText("Server name"), { target: { value: "boards.example.ts.net" } });
   fireEvent.change(shown.getByLabelText("Database name"), { target: { value: "boards" } });
   fireEvent.change(shown.getByLabelText("Login"), { target: { value: "board_reader" } });
@@ -225,6 +227,7 @@ it("says where to add a Tailscale key when none is saved, and saves nothing", as
   const shown = await card();
 
   await user.click(await shown.findByRole("button", { name: "Connect a database" }));
+  await user.click(shown.getByRole("button", { name: "Enter fields separately" }));
   await user.selectOptions(shown.getByLabelText("Reached by"), "Tailscale");
 
   expect(await shown.findByText("No saved Tailscale key. Add one in Settings, under Tailscale keys.")).toBeInTheDocument();
@@ -286,10 +289,10 @@ it("retries Database and saved and editing Tailscale reads while folded without 
   expect(shown.getByText(/Tailscale · Office/)).toBeVisible();
   made.failKeys = true;
   await user.click(shown.getByRole("button", { name: "Change" }));
-  const form = shown.getByLabelText("Password").closest("form")!;
+  const form = shown.getByLabelText("Password (optional)").closest("form")!;
   const submit = vi.fn();
   form.addEventListener("submit", submit);
-  fireEvent.change(shown.getByLabelText("Password"), { target: { value: "made-up" } });
+  fireEvent.change(shown.getByLabelText("Password (optional)"), { target: { value: "made-up" } });
   expect(form.checkValidity()).toBe(true);
   const inline = await shown.findByRole("button", { name: "Retry" });
   expect(inline).toHaveAttribute("type", "button");
@@ -301,7 +304,7 @@ it("retries Database and saved and editing Tailscale reads while folded without 
   await user.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   await user.click(summary);
-  expect(shown.getByLabelText("Password")).toHaveValue("made-up");
+  expect(shown.getByLabelText("Password (optional)")).toHaveValue("made-up");
   expect(submit).not.toHaveBeenCalled();
   expect(made.writes).toEqual([]);
   expect(made.databaseReads).toBe(2);

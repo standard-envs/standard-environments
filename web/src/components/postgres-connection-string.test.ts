@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  parsePostgresConnectionString,
+  withoutPassword,
+} from "@/components/postgres-connection-string";
+
+describe("parsePostgresConnectionString", () => {
+  it("accepts a Tailscale URI with no password", () => {
+    expect(
+      parsePostgresConnectionString(
+        "postgresql://lanes_reader@davids-macbook-pro-2.tail4e125c.ts.net:5432/lanes",
+      ),
+    ).toEqual({
+      host: "davids-macbook-pro-2.tail4e125c.ts.net",
+      port: 5432,
+      database: "lanes",
+      login: "lanes_reader",
+      password: "",
+      tailscale: true,
+    });
+  });
+
+  it("decodes a percent-encoded password and defaults the port", () => {
+    expect(
+      parsePostgresConnectionString(
+        "postgres://lanes_reader:p%40ss%3A%2F%3F%23@box.example.com/lanes",
+      ),
+    ).toEqual({
+      host: "box.example.com",
+      port: 5432,
+      database: "lanes",
+      login: "lanes_reader",
+      password: "p@ss:/?#",
+      tailscale: false,
+    });
+  });
+
+  it("drops the query and the fragment from the database name", () => {
+    expect(
+      parsePostgresConnectionString(
+        "postgresql://reader:pw@db.example.com:5433/lanes?sslmode=require#mark",
+      ),
+    ).toMatchObject({ database: "lanes", port: 5433, password: "pw" });
+  });
+
+  it("refuses a public host with no password", () => {
+    expect(
+      parsePostgresConnectionString("postgresql://reader@db.example.com/lanes"),
+    ).toEqual({
+      error:
+        "The connection string needs a password. Add :password after the login.",
+    });
+  });
+
+  it("removes the password, encoded or not", () => {
+    const secret = ["super", "secret"].join("-");
+    expect(
+      withoutPassword(
+        `postgresql://reader:${secret}@db.example.com:5432/lanes`,
+      ),
+    ).toBe("postgresql://reader@db.example.com:5432/lanes");
+    expect(
+      withoutPassword("postgresql://reader:p%40ss@db.example.com/lanes"),
+    ).toBe("postgresql://reader@db.example.com/lanes");
+  });
+
+  it.each([
+    [
+      "mysql://reader:pw@db.example.com/lanes",
+      "Use a postgresql:// or postgres:// connection string.",
+    ],
+    [
+      "postgresql://reader:pw@:5432/lanes",
+      "The connection string needs a host.",
+    ],
+    [
+      "postgresql://reader:pw@db.example.com",
+      "The connection string needs a database name.",
+    ],
+    [
+      "postgresql://:pw@db.example.com/lanes",
+      "The connection string needs a login.",
+    ],
+    [
+      "postgresql://reader:pw@db.example.com:0/lanes",
+      "The connection string's port is not between 1 and 65535.",
+    ],
+    [
+      "postgresql://reader:pw@db.example.com:99999/lanes",
+      "The connection string's port is not between 1 and 65535.",
+    ],
+  ])("refuses %s", (value, error) => {
+    expect(parsePostgresConnectionString(value)).toEqual({ error });
+  });
+});
